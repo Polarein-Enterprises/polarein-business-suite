@@ -29,8 +29,8 @@ export function TeamspaceIconEditor({ teamspaceId, emoji, url }: { teamspaceId: 
       value={value}
       onChange={save}
       trigger={
-        <button type="button" aria-label={empty ? "Add icon" : "Change icon"} className="grid h-10 min-w-10 shrink-0 place-items-center rounded-md px-1 text-ink-3 hover:outline hover:outline-1 hover:outline-line-strong">
-          <TeamspaceIcon emoji={value.emoji} url={value.url} size={32} wide fallback={<IconPlus size={18} />} />
+        <button type="button" aria-label={empty ? "Add icon" : "Change icon"} className="grid size-10 shrink-0 place-items-center rounded-full text-ink-3 hover:outline hover:outline-1 hover:outline-line-strong">
+          <TeamspaceIcon emoji={value.emoji} url={value.url} size={28} fallback={<IconPlus size={18} />} />
         </button>
       }
     />
