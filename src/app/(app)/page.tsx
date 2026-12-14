@@ -175,7 +175,7 @@ function Recent({ rows }: { rows: WorkspaceHome["recent"] }) {
         <ul className="border-t border-line">
           {rows.map((p, i) => (
             <li key={p.id} className="enter border-b border-line" style={{ "--i": i } as React.CSSProperties}>
-              <PageLink id={p.id} title={p.title} className={`${ROW} min-h-11 ${RECENT_GRID}`}>
+              <PageLink id={p.id} title={p.title} glyph={<Glyph emoji={p.iconEmoji} fallback={<IconPage size={16} className="text-ink-3" />} />} className={`${ROW} min-h-11 ${RECENT_GRID}`}>
                 <span className="flex min-w-0 items-center gap-3">
                   <Glyph emoji={p.iconEmoji} fallback={<IconPage size={16} className="text-ink-3" />} />
                   <span className="flex min-w-0 flex-col">
@@ -204,7 +204,7 @@ function PageList({ rows, empty }: { rows: WorkspaceHome["myPages"]; empty: stri
     <ul className="border-t border-line">
       {rows.map((p, i) => (
         <li key={p.id} className="enter border-b border-line" style={{ "--i": i } as React.CSSProperties}>
-          <PageLink id={p.id} title={p.title} className="group grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 py-2">
+          <PageLink id={p.id} title={p.title} glyph={<Glyph emoji={p.iconEmoji} fallback={<IconPage size={16} className="text-ink-3" />} />} className="group grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 py-2">
             <span className="flex min-w-0 items-center gap-3">
               <Glyph emoji={p.iconEmoji} fallback={<IconPage size={16} className="text-ink-3" />} />
               <Title>{p.title || "Untitled"}</Title>

@@ -1,0 +1,32 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { PersonDetails } from "@/components/people/PersonPanel";
+import { getPersonProfile } from "@/server/pages";
+import { getCurrentUser } from "@/server/session";
+
+const load = async (id: string) => (/^[0-9a-f-]{36}$/.test(id) ? getPersonProfile(await getCurrentUser(), id) : null);
+
+/** One person's profile: the same card as PersonPanel, full width. Roles are edited from a teamspace. */
+export default async function PersonPage({ params }: { params: Promise<{ id: string }> }) {
+  const data = await load((await params).id);
+  if (!data) notFound();
+  return (
+    <div className="mx-auto flex max-w-3xl flex-col gap-6">
+      <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-ink-2">
+        <Link href="/people" className="hover:text-ink">
+          People
+        </Link>
+        <span className="text-ink-3">/</span>
+        <span aria-current="page" className="truncate text-ink">
+          {data.person.name}
+        </span>
+      </nav>
+      <PersonDetails data={data} />
+    </div>
+  );
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  const data = await load((await params).id).catch(() => null);
+  return { title: data ? data.person.name : "Not found" };
+}

@@ -1,0 +1,249 @@
+"use client";
+
+/*
+ * PBS's own blocks and inline content for the page editor (WS-4, WS-7, WS-14), next to BlockNote's
+ * defaults. All MIT/MPL code: columns are BlockNote core layout blocks, not @blocknote/xl-multi-column.
+ */
+import { BlockNoteSchema, createBlockSpec, defaultBlockSpecs, defaultInlineContentSpecs, defaultStyleSpecs } from "@blocknote/core";
+import { createReactBlockSpec, createReactInlineContentSpec } from "@blocknote/react";
+import Link from "next/link";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { IconPicker } from "@/components/ui/IconPicker";
+import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
+import { isAllowedEmbedSrc, toEmbed } from "@/lib/embeds";
+import type { EditorDirectory } from "@/server/editor-actions";
+import { boardBlock } from "../page/Board";
+
+/* Directory: people and pages for mention chips, provided by the Editor ---------------------------- */
+
+export const DirectoryContext = createContext<EditorDirectory | null>(null);
+
+/* Callout ------------------------------------------------------------------------------------------- */
+
+export const calloutBlock = createReactBlockSpec(
+  // Icon: an emoji, a monochrome "icon:<name>" glyph (the default) or an uploaded image, as for teamspaces.
+  { type: "callout", propSchema: { icon: { default: "icon:bulb" }, iconUrl: { default: "" } }, content: "inline" },
+  {
+    render: ({ block, editor, contentRef }) => (
+      <div className="pbs-callout">
+        <IconPicker
+          value={{ emoji: block.props.icon || null, url: block.props.iconUrl || null }}
+          onChange={(v) => editor.updateBlock(block, { props: { icon: v.emoji ?? "", iconUrl: v.url ?? "" } })}
+          trigger={
+            <button type="button" contentEditable={false} aria-label="Change callout icon" className="pbs-callout-icon">
+              <TeamspaceIcon emoji={block.props.icon} url={block.props.iconUrl} size={18} fallback={<span className="pbs-callout-dot" />} />
+            </button>
+          }
+        />
+        <div ref={contentRef} className="pbs-callout-text" />
+      </div>
+    ),
+    toExternalHTML: ({ contentRef }) => (
+      <blockquote data-callout>
+        <span ref={contentRef} />
+      </blockquote>
+    ),
+  },
+);
+
+/* Columns: a column list holds 2–3 columns side by side, each column any blocks ------------------- */
+
+const frame = (className: string) => () => {
+  const dom = document.createElement("div");
+  dom.className = className;
+  return { dom, slot: dom };
+};
+
+export const columnListBlock = createBlockSpec(
+  { type: "columnList", propSchema: {}, content: "none", layoutOnly: true, children: { allow: ["column"], min: 2 } },
+  { renderFrame: frame("pbs-columns") },
+);
+export const columnBlock = createBlockSpec(
+  { type: "column", propSchema: {}, content: "none", layoutOnly: true, placeable: "namedOnly" },
+  { renderFrame: frame("pbs-column") },
+);
+
+/* Embed and bookmark --------------------------------------------------------------------------------- */
+
+type Card = { title: string; description: string; icon: string };
+
+function EmbedView({ url, card, onUrl, onCard }: { url: string; card: Card; onUrl: (url: string) => void; onCard: (c: Card) => void }) {
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const embed = url ? toEmbed(url) : null;
+  const fetched = useRef(false);
+
+  useEffect(() => {
+    if (!url || embed || card.title || fetched.current) return;
+    fetched.current = true;
+    fetch(`/api/unfurl?url=${encodeURIComponent(url)}`)
+      .then((r) => r.json())
+      .then((d: Partial<Card> & { error?: string }) => (d.error ? setError(d.error) : onCard({ title: d.title || url, description: d.description ?? "", icon: d.icon ?? "" })))
+      .catch(() => setError("Couldn't load a preview."));
+  }, [url, embed, card.title, onCard]);
+
+  if (!url)
+    return (
+      <form
+        className="pbs-embed-empty"
+        contentEditable={false}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const v = draft.trim();
+          if (!/^https?:\/\//i.test(v)) return setError("Paste a link that starts with https://");
+          onUrl(v);
+        }}
+      >
+        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Paste a link: YouTube, Vimeo, Figma, Loom, Google Maps, CodePen, X, Spotify… or any page" aria-label="Link to embed" />
+        <button type="submit">Embed</button>
+        {error ? <p role="alert">{error}</p> : null}
+      </form>
+    );
+
+  if (embed && isAllowedEmbedSrc(embed.src))
+    return (
+      <div className="pbs-embed" contentEditable={false}>
+        <iframe
+          src={embed.src}
+          title={`${embed.provider} embed`}
+          style={embed.height === "video" ? { aspectRatio: "16 / 9" } : { height: embed.height }}
+          sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation allow-forms"
+          allow="autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write"
+          allowFullScreen
+          referrerPolicy="strict-origin-when-cross-origin"
+          loading="lazy"
+        />
+        <a href={url} target="_blank" rel="noopener noreferrer" className="pbs-embed-source">
+          {embed.provider} · Open original
+        </a>
+      </div>
+    );
+
+  let host = url;
+  try {
+    host = new URL(url).hostname.replace(/^www\./, "");
+  } catch {}
+  return (
+    <a className="pbs-bookmark" href={url} target="_blank" rel="noopener noreferrer" contentEditable={false}>
+      <span className="pbs-bookmark-title">{card.title || (error ? url : "Loading preview…")}</span>
+      {card.description ? <span className="pbs-bookmark-desc">{card.description}</span> : null}
+      <span className="pbs-bookmark-url">
+        {/^https:\/\//.test(card.icon) ? <img src={card.icon} alt="" width={14} height={14} referrerPolicy="no-referrer" /> : null}
+        {host}
+      </span>
+    </a>
+  );
+}
+
+export const embedBlock = createReactBlockSpec(
+  { type: "embed", propSchema: { url: { default: "" }, title: { default: "" }, description: { default: "" }, icon: { default: "" } }, content: "none" },
+  {
+    render: ({ block, editor }) => (
+      <EmbedView
+        url={block.props.url}
+        card={block.props}
+        onUrl={(url) => editor.updateBlock(block, { props: { url, title: "", description: "", icon: "" } })}
+        onCard={(c) => editor.updateBlock(block.id, { props: c })}
+      />
+    ),
+    toExternalHTML: ({ block }) => <a href={block.props.url}>{block.props.title || block.props.url}</a>,
+  },
+);
+
+/* Mentions: people, pages and dates ------------------------------------------------------------------ */
+
+export const todayISO = (offsetDays = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+export function dateLabel(iso: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "Pick a date";
+  if (iso === todayISO()) return "Today";
+  if (iso === todayISO(1)) return "Tomorrow";
+  if (iso === todayISO(-1)) return "Yesterday";
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: y === new Date().getFullYear() ? undefined : "numeric" });
+}
+
+function DateChip({ value, onChange }: { value: string; onChange: (iso: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const open = () => {
+    try {
+      input.current?.showPicker();
+    } catch {
+      input.current?.focus();
+    }
+  };
+  useEffect(() => {
+    if (!value) open(); // "Pick a date…" from the @ menu
+  }, [value]);
+  return (
+    <span className="pbs-mention" data-kind="date" contentEditable={false}>
+      <button type="button" onClick={open}>
+        @{dateLabel(value)}
+      </button>
+      <input ref={input} type="date" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} tabIndex={-1} aria-label="Date" className="pbs-mention-date" />
+    </span>
+  );
+}
+
+function PageChip({ id, label }: { id: string; label: string }) {
+  const dir = useContext(DirectoryContext);
+  const page = dir?.pages.find((p) => p.id === id);
+  return (
+    <Link href={`/p/${id}`} className="pbs-mention" data-kind="page" contentEditable={false} draggable={false}>
+      {page?.iconEmoji ?? "📄"} {page ? page.title || "Untitled" : label || "Page you can't open"}
+    </Link>
+  );
+}
+
+function PersonChip({ id, label }: { id: string; label: string }) {
+  const dir = useContext(DirectoryContext);
+  return (
+    <span className="pbs-mention" data-kind="user">
+      @{dir?.people.find((p) => p.id === id)?.name ?? label}
+    </span>
+  );
+}
+
+export const mentionSpec = createReactInlineContentSpec(
+  {
+    type: "mention",
+    propSchema: { kind: { default: "user", values: ["user", "page", "date"] as const }, id: { default: "" }, label: { default: "" }, mid: { default: "" }, by: { default: "" } },
+    content: "none",
+  },
+  {
+    render: ({ inlineContent: { props }, updateInlineContent }) =>
+      props.kind === "date" ? (
+        <DateChip value={props.id} onChange={(id) => updateInlineContent({ type: "mention", props: { ...props, id, label: id } })} />
+      ) : props.kind === "page" ? (
+        <PageChip id={props.id} label={props.label} />
+      ) : (
+        <PersonChip id={props.id} label={props.label} />
+      ),
+    toExternalHTML: ({ inlineContent: { props } }) => <span>@{props.kind === "date" ? dateLabel(props.id) : props.label}</span>,
+  },
+);
+
+/* Schemas -------------------------------------------------------------------------------------------- */
+
+export const pageSchema = BlockNoteSchema.create({
+  blockSpecs: {
+    ...defaultBlockSpecs,
+    board: boardBlock(),
+    callout: calloutBlock(),
+    columnList: columnListBlock(),
+    column: columnBlock(),
+    embed: embedBlock(),
+  },
+  inlineContentSpecs: { ...defaultInlineContentSpecs, mention: mentionSpec },
+});
+export type PageEditor = typeof pageSchema.BlockNoteEditor;
+
+/** Comment bodies: text with mentions, images and files (attachments). */
+export const commentSchema = BlockNoteSchema.create({
+  blockSpecs: { paragraph: defaultBlockSpecs.paragraph, image: defaultBlockSpecs.image, file: defaultBlockSpecs.file },
+  inlineContentSpecs: { ...defaultInlineContentSpecs, mention: mentionSpec },
+  styleSpecs: defaultStyleSpecs,
+});

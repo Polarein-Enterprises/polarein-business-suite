@@ -1,0 +1,386 @@
+"use client";
+
+/*
+ * The page "⋯" menu, laid out like Notion's: style, page actions, display options, history and comments,
+ * import/export/template, and a footer with the word count and the last edit. It owns the dialogs it opens.
+ * Exported pieces (PageActions) can back the sidebar row menu too.
+ */
+import { DropdownMenu as DM } from "radix-ui";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
+import { duplicatePage, movePage, trashPage } from "@/server/actions";
+import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
+import { FAMILIES } from "@/lib/appearance";
+import { COMMENTS_EVENT } from "@/components/editor/CommentsButton";
+import type { FontStyle, PageOptionKey, ResolvedPageOptions } from "@/lib/page-options";
+import { Button, IconButton } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { Field, Input } from "@/components/ui/Input";
+import {
+  IconCheck,
+  IconChevronRight,
+  IconClock,
+  IconCopy,
+  IconDocument,
+  IconEye,
+  IconLink,
+  IconMore,
+  IconSliders,
+  IconStar,
+  IconTrash,
+  IconUndo,
+  IconUpload,
+  IconArrowUpRight,
+  IconPage,
+} from "@/components/ui/icons";
+import { cx } from "@/components/ui/cx";
+import { menuClass, itemClass } from "@/components/database/AddMenu";
+import { Destinations, type Destination } from "./Destinations";
+import { HistoryPanel, formatWhen } from "./HistoryPanel";
+
+export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
+type Notify = (text: string, undo?: () => void) => void;
+
+const STYLES: [FontStyle, string, string][] = [
+  ["default", "Default", "var(--font-global)"],
+  ["serif", "Serif", FAMILIES.serif.stack],
+  ["mono", "Mono", FAMILIES.mono.stack],
+];
+
+/** Words in the page body as shown (the editor's text, split on whitespace). */
+const wordCount = () => {
+  const text = document.querySelector<HTMLElement>("[data-page-body] .bn-editor")?.innerText ?? "";
+  return text.trim() ? text.trim().split(/\s+/).length : 0;
+};
+
+/** Undo in the editor: the same Mod-Z the editor's keymap handles. */
+function undoInEditor() {
+  const el = document.querySelector<HTMLElement>("[data-page-body] .bn-editor");
+  if (!el) return;
+  el.focus();
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  el.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+}
+
+/** Copy link, Duplicate, Move to Trash: shared with the sidebar row menu if it wants them. */
+export function usePageActions(pageId: string, homeHref: string, notify: Notify) {
+  const router = useRouter();
+  const [, start] = useTransition();
+  return {
+    copyLink: async () => {
+      await navigator.clipboard.writeText(new URL(`/p/${pageId}`, location.origin).href);
+      notify("Link copied");
+    },
+    duplicate: () =>
+      start(async () => {
+        const r = await duplicatePage(pageId);
+        if (!r.ok) return notify(r.error);
+        router.push(`/p/${r.data}`);
+      }),
+    trash: () =>
+      start(async () => {
+        const r = await trashPage(pageId);
+        if (!r.ok) return notify(r.error);
+        router.push(homeHref);
+      }),
+  };
+}
+
+function Check({ on }: { on: boolean }) {
+  return <span className="grid w-[15px] place-items-center">{on ? <IconCheck size={14} /> : null}</span>;
+}
+
+export function PageMenu({
+  page,
+  homeHref,
+  opts,
+  setOption,
+  fav,
+  toggleFav,
+  lastEdited,
+  notify,
+}: {
+  page: { id: string; title: string };
+  homeHref: string;
+  opts: ResolvedPageOptions;
+  setOption: SetOption;
+  fav: boolean;
+  toggleFav: () => void;
+  lastEdited: { name: string | null; at: string } | null;
+  notify: Notify;
+}) {
+  const router = useRouter();
+  const [dialog, setDialog] = useState<null | "move" | "import" | "template" | "customize" | "history">(null);
+  const [words, setWords] = useState(0);
+  const actions = usePageActions(page.id, homeHref, notify);
+  const close = (o: boolean) => !o && setDialog(null);
+  const item = (icon: ReactNode, label: ReactNode, onSelect: () => void, opts?: { disabled?: boolean; hint?: string }) => (
+    <DM.Item className={itemClass} disabled={opts?.disabled} onSelect={onSelect}>
+      {icon} <span className="flex-1">{label}</span>
+      {opts?.hint ? <span className="text-xs text-ink-3">{opts.hint}</span> : null}
+    </DM.Item>
+  );
+  const toggle = (label: string, key: PageOptionKey, on: boolean, disabled = false) => (
+    <DM.CheckboxItem className={itemClass} checked={on} disabled={disabled} onSelect={(e) => e.preventDefault()} onCheckedChange={(v) => setOption(key, v === true)}>
+      <span className="flex-1">{label}</span>
+      <span aria-hidden className={cx("relative h-4 w-7 rounded-full border transition-colors", on ? "border-ink bg-ink" : "border-line-strong")}>
+        <span className={cx("absolute top-1/2 size-2.5 -translate-y-1/2 rounded-full transition-[left]", on ? "left-[13px] bg-canvas" : "left-[2px] bg-ink-3")} />
+      </span>
+    </DM.CheckboxItem>
+  );
+  const sep = <DM.Separator className="my-1 h-px bg-line" />;
+
+  return (
+    <>
+      <DM.Root onOpenChange={(o) => o && setWords(wordCount())}>
+        <DM.Trigger asChild>
+          <IconButton label="Page options" icon={<IconMore size={16} />} />
+        </DM.Trigger>
+        <DM.Portal>
+          <DM.Content align="end" sideOffset={4} collisionPadding={12} className={`${menuClass} w-[268px] max-h-[min(720px,calc(100dvh-24px))] overflow-y-auto`}>
+            <DM.Label className="px-2.5 pt-1 pb-1.5 text-xs text-ink-3">Style</DM.Label>
+            <div role="radiogroup" aria-label="Font style" className="grid grid-cols-3 gap-1 px-1 pb-1">
+              {STYLES.map(([key, label, stack]) => (
+                <DM.Item
+                  key={key}
+                  role="radio"
+                  aria-checked={opts.font === key}
+                  disabled={opts.locked}
+                  onSelect={(e) => (e.preventDefault(), setOption("font", key))}
+                  className={cx(
+                    "flex cursor-default flex-col items-center gap-0.5 rounded-xs border py-1.5 outline-none data-[disabled]:opacity-45 data-[highlighted]:border-ink-3",
+                    opts.font === key ? "border-ink text-ink" : "border-transparent text-ink-2",
+                  )}
+                >
+                  <span style={{ fontFamily: stack }} className="text-[20px] leading-tight">
+                    Ag
+                  </span>
+                  <span className="text-xs">{label}</span>
+                </DM.Item>
+              ))}
+            </div>
+            {sep}
+            {item(<IconLink size={15} />, "Copy link", () => void actions.copyLink())}
+            {item(<IconCopy size={15} />, "Duplicate", actions.duplicate)}
+            {item(<IconArrowUpRight size={15} />, "Move to…", () => setDialog("move"))}
+            {item(<IconTrash size={15} />, "Move to Trash", actions.trash)}
+            {sep}
+            {toggle("Small text", "smallText", opts.smallText, opts.locked)}
+            {toggle("Full width", "fullWidth", opts.fullWidth, opts.locked)}
+            {item(<IconSliders size={15} />, "Customize page", () => setDialog("customize"))}
+            {sep}
+            {toggle("Lock page", "locked", opts.locked)}
+            {item(<IconStar size={15} />, fav ? "Remove from Favorites" : "Add to Favorites", toggleFav)}
+            {sep}
+            {item(<IconUndo size={15} />, "Undo", undoInEditor, { disabled: opts.locked, hint: /Mac/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘Z" : "Ctrl+Z" })}
+            {item(<IconClock size={15} />, "Page history", () => setDialog("history"))}
+            <DM.Sub>
+              <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
+                <IconEye size={15} /> <span className="flex-1">Comments</span> <IconChevronRight size={14} className="text-ink-3" />
+              </DM.SubTrigger>
+              <DM.Portal>
+                <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-60`}>
+                  {item(<IconEye size={15} />, "Open comments", () => window.dispatchEvent(new Event(COMMENTS_EVENT)))}
+                  {toggle("Page comments", "showComments", opts.showComments)}
+                  {toggle("Inline comments", "showInlineComments", opts.showInlineComments)}
+                </DM.SubContent>
+              </DM.Portal>
+            </DM.Sub>
+            {sep}
+            {item(<IconUpload size={15} />, "Import", () => setDialog("import"), { disabled: opts.locked })}
+            <DM.Sub>
+              <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
+                <IconDocument size={15} /> <span className="flex-1">Export</span> <IconChevronRight size={14} className="text-ink-3" />
+              </DM.SubTrigger>
+              <DM.Portal>
+                <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-64`}>
+                  <DM.Item className={itemClass} onSelect={() => (location.href = `/api/pages/${page.id}/export`)}>
+                    <span className="flex flex-col py-1">
+                      <span>Markdown</span>
+                      <span className="text-sm text-ink-3">.md, or .zip with subpages</span>
+                    </span>
+                  </DM.Item>
+                  <DM.Item className={itemClass} onSelect={() => window.open(`/p/${page.id}/print`, "_blank", "noopener")}>
+                    <span className="flex flex-col py-1">
+                      <span>PDF</span>
+                      <span className="text-sm text-ink-3">Opens a print view; choose Save as PDF</span>
+                    </span>
+                  </DM.Item>
+                </DM.SubContent>
+              </DM.Portal>
+            </DM.Sub>
+            {item(<IconPage size={15} />, "Save as template", () => setDialog("template"))}
+            {/* ponytail: no page notification settings yet; they come with the Inbox and alerts (7.8). */}
+            {sep}
+            <div className="flex flex-col gap-0.5 px-2.5 py-1.5 text-xs text-ink-3">
+              <span className="num">Word count: {words.toLocaleString()}</span>
+              {lastEdited ? (
+                <span>
+                  Last edited by {lastEdited.name ?? "someone"}, {formatWhen(lastEdited.at)}
+                </span>
+              ) : null}
+            </div>
+          </DM.Content>
+        </DM.Portal>
+      </DM.Root>
+
+      {dialog === "move" ? (
+        <Dialog open onOpenChange={close} title="Move to" description={`Move “${page.title || "Untitled"}” and its subpages.`}>
+          <Destinations
+            exclude={page.id}
+            onSelect={async (d) => {
+              const r = await movePage({ pageId: page.id, parentId: d.parentId, teamspaceId: d.teamspaceId });
+              if (!r.ok) return notify(r.error);
+              setDialog(null);
+              notify(`Moved to ${d.label}`);
+              router.refresh();
+            }}
+          />
+        </Dialog>
+      ) : null}
+      {dialog === "import" ? <ImportDialog pageId={page.id} onClose={() => setDialog(null)} notify={notify} /> : null}
+      {dialog === "template" ? <TemplateDialog page={page} onClose={() => setDialog(null)} notify={notify} /> : null}
+      {dialog === "customize" ? <CustomizeDialog opts={opts} setOption={setOption} onClose={() => setDialog(null)} /> : null}
+      <HistoryPanel pageId={page.id} open={dialog === "history"} onOpenChange={close} locked={opts.locked} />
+    </>
+  );
+}
+
+function CustomizeDialog({ opts, setOption, onClose }: { opts: ResolvedPageOptions; setOption: SetOption; onClose: () => void }) {
+  const rows: [PageOptionKey & ("showBacklinks" | "showComments" | "showProperties"), string, string][] = [
+    ["showBacklinks", "Backlinks", "Pages that link to this one, under the title."],
+    ["showComments", "Page comments", "The comments button in the page header."],
+    ["showProperties", "Property bar", "A table row's properties, under the title."],
+  ];
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Customize page"
+      description="Choose what this page shows. Your defaults are in Settings ▸ Pages."
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => rows.forEach(([k]) => setOption(k, null))}>
+            Use my defaults
+          </Button>
+          <Button variant="primary" onClick={onClose}>
+            Done
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col">
+        {rows.map(([key, label, hint]) => (
+          <label key={key} className="flex items-start gap-3 border-b border-line py-3 last:border-b-0">
+            <input type="checkbox" checked={opts[key]} onChange={(e) => setOption(key, e.target.checked)} className="mt-0.5 size-4 accent-[var(--color-ink)]" />
+            <span className="flex flex-col">
+              <span className="text-base text-ink">{label}</span>
+              <span className="text-sm text-ink-3">{hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </Dialog>
+  );
+}
+
+function ImportDialog({ pageId, onClose, notify }: { pageId: string; onClose: () => void; notify: Notify }) {
+  const router = useRouter();
+  const [file, setFile] = useState<File | null>(null);
+  const [dest, setDest] = useState<Destination & { key: string }>({ key: pageId, parentId: pageId, teamspaceId: null, label: "this page" });
+  const [error, setError] = useState("");
+  const [pending, start] = useTransition();
+  const submit = () =>
+    start(async () => {
+      const body = new FormData();
+      body.append("file", file!);
+      if (dest.parentId) body.append("parentId", dest.parentId);
+      else if (dest.teamspaceId) body.append("teamspaceId", dest.teamspaceId);
+      const res = await fetch("/api/pages/import", { method: "POST", body }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as { id?: string; count?: number; error?: string } | null;
+      if (!res?.ok || !data?.id) return setError(data?.error ?? "Couldn't import the file. Try again.");
+      onClose();
+      notify(`Imported ${data.count} page${data.count === 1 ? "" : "s"}`);
+      router.push(`/p/${data.id}`);
+      router.refresh();
+    });
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Import"
+      description="A Markdown file, or a .zip of them (folders become subpages), as PBS or Notion exports them."
+      footer={
+        <>
+          {error ? (
+            <p role="alert" className="mr-auto self-center text-sm text-off-track-ink">
+              {error}
+            </p>
+          ) : null}
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={!file || pending} onClick={submit}>
+            {pending ? "Importing…" : `Import into ${dest.label}`}
+          </Button>
+        </>
+      }
+    >
+      <input type="file" accept=".md,.markdown,.zip,text/markdown,application/zip" aria-label="File to import" onChange={(e) => (setFile(e.target.files?.[0] ?? null), setError(""))} className="text-sm text-ink-2 file:mr-3 file:rounded-sm file:border file:border-line-strong file:bg-transparent file:px-2.5 file:py-1 file:text-ink-2" />
+      <p className="text-sm text-ink-2">Import into</p>
+      <Destinations selected={dest.key} onSelect={(d) => setDest(d.parentId === pageId ? { ...d, label: "this page" } : d)} />
+    </Dialog>
+  );
+}
+
+function TemplateDialog({ page, onClose, notify }: { page: { id: string; title: string }; onClose: () => void; notify: Notify }) {
+  const [name, setName] = useState(page.title || "Untitled");
+  const [subpages, setSubpages] = useState(true);
+  const [mine, setMine] = useState<{ id: string; name: string }[]>([]);
+  const [error, setError] = useState<string>();
+  const [pending, start] = useTransition();
+  useEffect(() => void listPageTemplates().then((t) => setMine(t.filter((x) => x.mine))), []);
+  const existing = mine.find((t) => t.name.trim().toLowerCase() === name.trim().toLowerCase());
+  const save = () =>
+    start(async () => {
+      const r = await savePageTemplate(page.id, { name, includeSubpages: subpages, replaceId: existing?.id ?? null });
+      if (!r.ok) return setError(r.error);
+      onClose();
+      notify(existing ? `Template “${name.trim()}” updated` : `Saved “${name.trim()}” as a template`);
+    });
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Save as template"
+      description="Everyone in the workspace can start a page from it under + ▸ Page. Pages made from it keep their own copy."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={save} disabled={pending}>
+            {existing ? "Replace template" : "Save template"}
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={(e) => (e.preventDefault(), save())} className="flex flex-col gap-3">
+        <Field label="Name" error={error}>
+          {(p) => <Input {...p} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus list="pbs-my-page-templates" />}
+        </Field>
+        <datalist id="pbs-my-page-templates">
+          {mine.map((t) => (
+            <option key={t.id} value={t.name} />
+          ))}
+        </datalist>
+        {existing ? <p className="text-sm text-ink-2">You already have a template with this name. Saving replaces its content; pages made from it stay as they are.</p> : null}
+        <label className="flex items-center gap-2 text-base text-ink-2">
+          <input type="checkbox" checked={subpages} onChange={(e) => setSubpages(e.target.checked)} className="size-4 accent-[var(--color-ink)]" />
+          Include subpages
+        </label>
+      </form>
+    </Dialog>
+  );
+}
+

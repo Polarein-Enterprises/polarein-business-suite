@@ -3,13 +3,61 @@
  * stored in page_docs (v2 spec: Yjs is the source of truth from day one, DR-3).
  * ponytail: listens on 127.0.0.1 with no auth, because sign-in (7.6) isn't built. Before this is
  * reachable by anyone else: verify a session token in onAuthenticate and run requirePage on it.
+ *
+ * Page history (WS-10): each store may also snapshot the state into page_versions, at most once per
+ * 5 minutes per page (the last edits of a burst land when the 5 minutes are up) plus once when everyone
+ * has left. Editors are the people (awareness user names) whose connections changed the doc since the last
+ * snapshot. Restores come in as ordinary changes from src/server/live-doc.ts.
+ * ponytail: versions are kept forever. Prune when page_versions grows (e.g. keep all for a day, then
+ * hourly for 30 days, then daily) with a delete on created_at.
+ * ponytail: editors are matched to users by name, because connections carry no user id until sign-in (7.6).
  */
-import { Server } from "@hocuspocus/server";
+import { Server, type Connection, type Document } from "@hocuspocus/server";
 import postgres from "postgres";
 import * as Y from "yjs";
+import { notifyMentions } from "./notify-mentions";
 
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 5 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SNAPSHOT_EVERY = Number(process.env.PBS_SNAPSHOT_EVERY_MS ?? 5 * 60_000);
+
+type Track = { lastSnapshot: number; dirty: boolean; editors: Set<string>; state?: Buffer; timer?: ReturnType<typeof setTimeout> };
+const tracks = new Map<string, Track>();
+const track = (name: string) => {
+  let t = tracks.get(name);
+  if (!t) tracks.set(name, (t = { lastSnapshot: 0, dirty: false, editors: new Set() }));
+  return t;
+};
+
+async function snapshot(name: string) {
+  const t = track(name);
+  clearTimeout(t.timer);
+  t.timer = undefined;
+  if (!t.dirty || !t.state) return;
+  const names = [...t.editors];
+  t.dirty = false;
+  t.editors.clear();
+  t.lastSnapshot = Date.now();
+  const ids = names.length ? (await sql`select id from users where name = any(${names})`).map((r) => r.id as string) : [];
+  await sql`insert into page_versions (page_id, state, editor_ids) values (${name}, ${t.state}, ${ids}::uuid[])`;
+}
+
+/** Throttled snapshot: now if 5 minutes have passed since the last one, else once they have. */
+function scheduleSnapshot(name: string) {
+  const t = track(name);
+  const wait = t.lastSnapshot + SNAPSHOT_EVERY - Date.now();
+  if (wait <= 0) return snapshot(name);
+  t.timer ??= setTimeout(() => void snapshot(name).catch((e) => console.error("[snapshot]", e)), wait);
+}
+
+/** Names of the people behind the connection that made a change (its awareness states). */
+function editorNames(document: Document, connection: Connection | undefined): string[] {
+  const states = document.awareness.getStates();
+  return [...(connection ? (document.connections.get(connection)?.clients ?? []) : [])].flatMap((id) => {
+    const name = (states.get(id) as { user?: { name?: unknown } } | undefined)?.user?.name;
+    return typeof name === "string" && name ? [name] : [];
+  });
+}
 
 const server = new Server({
   address: "127.0.0.1",
@@ -26,14 +74,38 @@ const server = new Server({
   async onLoadDocument({ documentName, document }) {
     const [row] = await sql`select state from page_docs where page_id = ${documentName}`;
     if (row) Y.applyUpdate(document, new Uint8Array(row.state));
+    const [last] = await sql`select max(created_at) as at from page_versions where page_id = ${documentName}`;
+    track(documentName).lastSnapshot = last?.at ? new Date(last.at).getTime() : 0;
     return document;
+  },
+  async onChange({ documentName, document, connection }) {
+    const t = track(documentName);
+    t.dirty = true;
+    for (const n of editorNames(document, connection)) t.editors.add(n);
   },
   async onStoreDocument({ documentName, document }) {
     const state = Buffer.from(Y.encodeStateAsUpdate(document));
     await sql`
       insert into page_docs (page_id, state, updated_at) values (${documentName}, ${state}, now())
       on conflict (page_id) do update set state = excluded.state, updated_at = now()`;
-    await sql`update pages set last_edited_at = now(), updated_at = now() where id = ${documentName}`;
+    const t = track(documentName);
+    t.state = state;
+    const [editor] = t.editors.size ? await sql`select id from users where name = any(${[...t.editors]}) limit 1` : [];
+    await sql`update pages set last_edited_at = now(), updated_at = now(), last_edited_by = coalesce(${editor?.id ?? null}::uuid, last_edited_by) where id = ${documentName}`;
+    // WS-7 mention notifications (server/notify-mentions.ts). A failed notice must never fail the save.
+    await notifyMentions(sql, documentName, document).catch((e) => console.error("[mentions]", e));
+    // Everyone has left: the session is idle, keep what they did. Otherwise throttle.
+    if (document.getConnectionsCount() === 0) await snapshot(documentName);
+    else await scheduleSnapshot(documentName);
+  },
+  // The last person left with no store pending (their edits were already stored): take the idle snapshot now.
+  async onDisconnect({ documentName, document, instance }) {
+    const id = `onStoreDocument-${documentName}`;
+    if (document.getConnectionsCount() === 0 && !instance.debouncer.isDebounced(id) && !instance.debouncer.isCurrentlyExecuting(id)) await snapshot(documentName);
+  },
+  async afterUnloadDocument({ documentName }) {
+    const t = tracks.get(documentName);
+    if (t && !t.timer) tracks.delete(documentName);
   },
 });
 

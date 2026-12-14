@@ -23,6 +23,8 @@ import {
 } from "drizzle-orm/pg-core";
 import type { PropOption, PropType } from "@/lib/db-props";
 import type { Definition } from "@/lib/db-templates";
+import type { PageOptions } from "@/lib/page-options";
+import type { TemplatePage } from "@/lib/page-templates";
 
 const bytea = customType<{ data: Uint8Array }>({ dataType: () => "bytea" });
 /** Fractional sort key (fractional-indexing); compared byte-wise so keys sort the same everywhere. */
@@ -53,7 +55,8 @@ export const users = pgTable("users", {
 });
 
 export const teamspaceVisibility = pgEnum("teamspace_visibility", ["open", "closed", "private"]);
-export const teamspaceRole = pgEnum("teamspace_role", ["owner", "member"]);
+/** Notion's teamspace roles (src/lib/teamspace-roles.ts). */
+export const teamspaceRole = pgEnum("teamspace_role", ["owner", "member", "viewer", "guest"]);
 export const teamspaceStatus = pgEnum("teamspace_status", ["planning", "active", "on_hold", "done"]);
 
 export const teamspaces = pgTable("teamspaces", {
@@ -108,8 +111,10 @@ export const teamspaceMembers = pgTable(
     sidebarPosition: sortKey("sidebar_position"),
     isCollapsed: boolean("is_collapsed").notNull().default(false),
     createdAt: createdAt(),
+    /** Role in this project, e.g. "Lead designer" or "SPOC". Free text, not a permission. */
+    title: text("title"),
   },
-  (t) => [primaryKey({ columns: [t.teamspaceId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.teamspaceId, t.userId] }), check("teamspace_members_title", sql`char_length(${t.title}) <= 60`)],
 );
 
 /**
@@ -139,6 +144,12 @@ export const pages = pgTable(
     kind: text("kind").notNull().default("page").$type<"page" | "database">(),
     /** 7.2: a row's cell values keyed by database_props.id (see src/lib/db-props.ts for each type's shape). */
     props: jsonb("props").$type<Record<string, unknown>>(),
+    /** Notion-style page options, sparse (src/lib/page-options.ts): unset keys fall back to the person's defaults in Settings. */
+    pageOptions: jsonb("page_options").$type<PageOptions>().notNull().default({}),
+    /** WS-15 cover: "/api/files/<uuid>" or "gallery:<id>" (src/lib/page-options.ts). */
+    coverUrl: text("cover_url"),
+    /** Vertical focus of the cover image, 0 (top) to 100 (bottom). */
+    coverPosition: integer("cover_position").notNull().default(50),
   },
   (t) => [
     check("pages_home", sql`${t.teamspaceId} is not null or ${t.ownerId} is not null`),
@@ -211,3 +222,117 @@ export const dbTemplates = pgTable("db_templates", {
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
 });
+
+/* 7.1 page history and templates --------------------------------------- */
+
+/**
+ * WS-10 page history: snapshots of a page body's Yjs state, written by server/collab.ts (at most one per
+ * 5 minutes per page, plus one when everyone leaves) and before each restore. editor_ids: who changed it since the last one.
+ */
+export const pageVersions = pgTable(
+  "page_versions",
+  {
+    id: id(),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    state: bytea("state").notNull(),
+    editorIds: uuid("editor_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    createdAt: createdAt(),
+  },
+  (t) => [index("page_versions_page").on(t.pageId, t.createdAt)],
+);
+
+/** WS-9 page templates, workspace-wide. content[0] is the page itself, then its subpages (src/lib/page-templates.ts). */
+export const pageTemplates = pgTable("page_templates", {
+  id: id(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+  name: text("name").notNull(),
+  content: jsonb("content").$type<TemplatePage[]>().notNull(),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/* 7.1 WS-7 notifications (Inbox) ------------------------------------- */
+
+/**
+ * "X mentioned you on <page>". Written by the collab server when a stored page body or comment holds a
+ * new person mention (src/lib/mentions.ts). The primary key (user_id, source_id) is the de-dupe:
+ * source_id is the mention chip's own id, so the same mention never notifies twice.
+ */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").notNull().defaultRandom().unique(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().$type<"mention" | "comment_mention">(),
+    sourceId: text("source_id").notNull(),
+    createdAt: createdAt(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.sourceId] }), index("notifications_inbox").on(t.userId, t.createdAt)],
+);
+
+/* 7.1 WS-18 proofing ---------------------------------------------------- */
+
+/** A file under review (an image, PDF or video). Each upload of it is a version; pins belong to one version. */
+export const proofAssets = pgTable("proof_assets", {
+  id: id(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+  /** The page the file sits on; access follows it (src/server/proof.ts). Null for files with no page. */
+  pageId: uuid("page_id").references(() => pages.id, { onDelete: "set null" }),
+  title: text("title").notNull(),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+});
+
+/** Version n of an asset. A file is in at most one asset, so /proof/<fileId> finds its asset. */
+export const proofVersions = pgTable(
+  "proof_versions",
+  {
+    id: id(),
+    assetId: uuid("asset_id").notNull().references(() => proofAssets.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    fileId: uuid("file_id").notNull().unique().references(() => files.id),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("proof_versions_asset").on(t.assetId, t.number)],
+);
+
+/**
+ * A numbered pin on a version. x and y are hundredths of a percent of the media box (0–10000), so pins
+ * stay put at any zoom. time_ms: video position. page: PDF page (pins sit on the page as the browser fits it).
+ */
+export const proofPins = pgTable(
+  "proof_pins",
+  {
+    id: id(),
+    versionId: uuid("version_id").notNull().references(() => proofVersions.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    x: integer("x").notNull(),
+    y: integer("y").notNull(),
+    timeMs: integer("time_ms"),
+    page: integer("page"),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedBy: uuid("resolved_by").references(() => users.id),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("proof_pins_version").on(t.versionId, t.number), check("proof_pins_xy", sql`${t.x} between 0 and 10000 and ${t.y} between 0 and 10000`)],
+);
+
+/** The thread on a pin, oldest first. */
+export const proofComments = pgTable(
+  "proof_comments",
+  {
+    id: id(),
+    pinId: uuid("pin_id").notNull().references(() => proofPins.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("proof_comments_pin").on(t.pinId, t.createdAt)],
+);

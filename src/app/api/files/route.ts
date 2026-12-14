@@ -1,10 +1,12 @@
 /*
  * POST /api/files: multipart form-data with `file` and optional `pageId`.
  * Returns { id, url, name, size, mime }. Errors are { error } with a plain message.
+ * iPhone HEIC/HEIF photos are stored as JPEG named <name>.jpg (src/server/heic.ts).
  */
 import { z } from "zod";
 import { cleanName, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
 import { saveFile } from "@/server/files";
+import { normalizeImage } from "@/server/heic";
 import { AppError } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
 
@@ -27,7 +29,9 @@ export async function POST(request: Request) {
   try {
     const user = await getCurrentUser();
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const row = await saveFile(user, { bytes, name: cleanName(file.name), mime: resolveMime(bytes, file.type), pageId: pageId.data });
+    const upload = await normalizeImage({ bytes, name: cleanName(file.name), mime: resolveMime(bytes, file.type) }).catch(() => null);
+    if (!upload) return fail(400, "Couldn't read this HEIC photo. Export it as JPEG and try again.");
+    const row = await saveFile(user, { ...upload, pageId: pageId.data });
     return Response.json({ id: row.id, url: `/api/files/${row.id}`, name: row.name, size: row.size, mime: row.mime }, { status: 201 });
   } catch (e) {
     if (e instanceof AppError) return fail(STATUS[e.code], e.message);

@@ -6,8 +6,12 @@
  */
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, useTransition, type ReactNode } from "react";
-import { createTeamspace } from "@/server/actions";
+import { useMemo, useOptimistic, useState, useTransition, type ReactNode } from "react";
+import { useDndMonitor } from "@dnd-kit/core";
+import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { createTeamspace, moveTeamspace } from "@/server/actions";
+import { DndProvider, type DragData } from "@/components/dnd/DndProvider";
+import { sortDrop } from "@/lib/dnd";
 import type { Sidebar } from "@/server/pages";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
@@ -31,12 +35,7 @@ import {
   IconWorkspace,
 } from "@/components/ui/icons";
 import { byPosition } from "@/lib/tree";
-import {
-  ExpansionProvider,
-  HomeSection,
-  TreeProvider,
-  useTrees,
-} from "./PageTree";
+import { ExpansionProvider, HomeSection, TreeProvider } from "./PageTree";
 import { TrashDrop } from "./TrashDrop";
 import { SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle } from "./SidebarCollapse";
 import { SidebarPeople } from "@/components/people/SidebarPeople";
@@ -58,6 +57,7 @@ const MY_DAY: NavItem = { href: "/my-day", label: "My day", icon: IconMyDay };
 const TRASH: NavItem = { href: "/trash", label: "Trash", icon: IconTrash };
 const PEOPLE: NavItem = { href: "/people", label: "People", icon: IconUsers };
 const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: IconGear };
+const CAPTURE: NavItem = { href: "/capture", label: "Quick capture", icon: IconPlus };
 
 const isActive = (pathname: string, href: string) =>
   href === "/"
@@ -227,7 +227,7 @@ export function NewTeamspace({ trigger }: { trigger?: ReactNode }) {
   );
 }
 
-/** The page trees: Favorites, every teamspace, then My pages. Used in the sidebar and on the Workspace page. */
+/** The page trees: Favorites, every teamspace, then My pages (the sidebar). */
 export function WorkspaceTree({
   sidebar,
   inSidebar = false,
@@ -235,12 +235,9 @@ export function WorkspaceTree({
   sidebar: Sidebar;
   inSidebar?: boolean;
 }) {
-  const trees = useTrees(sidebar);
+  const storageKey = inSidebar ? "pbs.sidebar.expanded" : "pbs.workspace.expanded";
   return (
-    <ExpansionProvider
-      storageKey={inSidebar ? "pbs.sidebar.expanded" : "pbs.workspace.expanded"}
-      followActive={inSidebar}
-    >
+    <ExpansionProvider storageKey={storageKey} followActive={inSidebar}>
       <div className="flex flex-col gap-4">
         {sidebar.favorites.length ? (
           <div className="flex flex-col">
@@ -268,26 +265,55 @@ export function WorkspaceTree({
             <span className="flex-1">Teamspaces</span>
             <NewTeamspace />
           </div>
-          {[...sidebar.teamspaces].sort(byPosition).map((t, _, sorted) => (
-            <HomeSection
-              key={t.id}
-              order={inSidebar ? sorted.map((x) => x.id) : undefined}
-              label={t.name}
-              icon={t.iconEmoji || t.iconUrl ? <TeamspaceIcon emoji={t.iconEmoji} url={t.iconUrl} /> : null}
-              href={`/t/${t.id}`}
-              teamspaceId={t.id}
-              showProgress={t.showProgress}
-              roots={trees.get(`ts:${t.id}`) ?? []}
-            />
-          ))}
+          <TeamspaceSections teamspaces={sidebar.teamspaces} scope={storageKey} sortable={inSidebar} />
         </div>
-        <HomeSection
-          label="My pages"
-          teamspaceId={null}
-          roots={trees.get("mine") ?? []}
-        />
+        <HomeSection label="My pages" teamspaceId={null} />
       </div>
     </ExpansionProvider>
+  );
+}
+
+/**
+ * The teamspace sections, dragged by their headers to reorder (@dnd-kit/sortable): the others slide aside on the
+ * list spring, and the new order shows at once (optimistic) so the dropped header settles into its new place.
+ */
+function TeamspaceSections({ teamspaces, scope, sortable }: { teamspaces: Sidebar["teamspaces"]; scope: string; sortable: boolean }) {
+  const sorted = useMemo(() => [...teamspaces].sort(byPosition), [teamspaces]);
+  const byId = new Map(sorted.map((t) => [t.id, t]));
+  const [order, setOrder] = useOptimistic(sorted.map((t) => t.id));
+  const [, start] = useTransition();
+  useDndMonitor({
+    onDragEnd: ({ active, over }) => {
+      const a = active.data.current as DragData | undefined;
+      const o = over?.data.current as DragData | undefined;
+      if (a?.kind !== "teamspace" || a.scope !== `${scope}:ts` || !a.id || !o?.id) return;
+      const to = sortDrop(order, a.id, o.id);
+      if (!to) return;
+      const next = arrayMove(order, order.indexOf(a.id), order.indexOf(o.id));
+      start(async () => {
+        setOrder(next);
+        const r = await moveTeamspace(a.id!, to.beforeId, to.afterId);
+        if (!r.ok) alert(r.error);
+      });
+    },
+  });
+  return (
+    <SortableContext items={order.map((id) => `${scope}:ts:${id}`)} strategy={verticalListSortingStrategy}>
+      {order.map((id) => {
+        const t = byId.get(id);
+        return t ? (
+          <HomeSection
+            key={t.id}
+            sortable={sortable}
+            label={t.name}
+            icon={t.iconEmoji || t.iconUrl ? <TeamspaceIcon emoji={t.iconEmoji} url={t.iconUrl} /> : null}
+            href={`/t/${t.id}`}
+            teamspaceId={t.id}
+            showProgress={t.showProgress}
+          />
+        ) : null;
+      })}
+    </SortableContext>
   );
 }
 
@@ -409,7 +435,7 @@ function BottomBar() {
       </button>
       <Sheet open={more} onOpenChange={setMore} title="More">
         <nav aria-label="More" className="flex flex-col gap-1">
-          {[APPS[2], INBOX, PEOPLE, TRASH, SETTINGS].map((item) => {
+          {[CAPTURE, APPS[2], INBOX, PEOPLE, TRASH, SETTINGS].map((item) => {
             const Icon = item.icon;
             return (
               <Link
@@ -442,6 +468,7 @@ export function Shell({
 }) {
   return (
     <TreeProvider sidebar={sidebar}>
+      <DndProvider>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-canvas focus:px-3 focus:py-2 focus:text-base"
@@ -470,6 +497,7 @@ export function Shell({
       </div>
       <BottomBar />
       <SidebarControls />
+      </DndProvider>
     </TreeProvider>
   );
 }

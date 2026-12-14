@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 
-/** Areas in the navigation that aren't built yet (7.3 Meetings, 7.4 Calendar and My day, 7.7 Inbox). */
-const SECTIONS: Record<string, string> = { meetings: "Meetings", calendar: "Calendar", inbox: "Inbox", "my-day": "My day" };
+/** Areas in the navigation that aren't built yet (7.3 Meetings, 7.4 Calendar and My day). Inbox has its own route.. */
+const SECTIONS: Record<string, string> = { meetings: "Meetings", calendar: "Calendar", "my-day": "My day" };
 
 export const dynamicParams = false;
 export function generateStaticParams() {

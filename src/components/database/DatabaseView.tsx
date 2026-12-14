@@ -9,7 +9,12 @@
 import { DropdownMenu as DM, Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useEffect, useMemo, useOptimistic, useRef, useState, useTransition, type DragEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from "react";
+import { useDndMonitor } from "@dnd-kit/core";
+import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
+import { sortDrop } from "@/lib/dnd";
 import { setFavorite, trashPage, updatePageMeta } from "@/server/actions";
 import { addProp, addRow, changePropType, deleteProp, moveProp, saveDbTemplate, setCell, updateProp } from "@/server/database-actions";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -116,23 +121,31 @@ export function DatabaseView({
 
   const setOptions = (propId: string) => (options: PropOption[]) => act(mapProp(propId, (p) => ({ ...p, options })), () => updateProp(propId, { options }));
 
-  /* column drag */
-  const [dragCol, setDragCol] = useState<string | null>(null);
-  const [dropAt, setDropAt] = useState<{ id: string; side: "left" | "right" } | null>(null);
-  const onColDrop = (e: DragEvent, target: Prop) => {
-    e.preventDefault();
-    const id = dragCol;
-    const side = dropAt?.side ?? "left";
-    setDragCol(null);
-    setDropAt(null);
-    if (!id || id === target.id) return;
-    const rest = state.props.filter((p) => p.id !== id);
-    const i = rest.findIndex((p) => p.id === target.id) + (side === "right" ? 1 : 0);
-    const beforeId = rest[i - 1]?.id ?? null;
-    const afterId = rest[i]?.id ?? null;
-    const moved = state.props.find((p) => p.id === id)!;
-    void act((s) => ({ ...s, props: [...rest.slice(0, i), moved, ...rest.slice(i)] }), () => moveProp(id, beforeId, afterId));
-  };
+  /*
+   * Column drag (@dnd-kit/sortable): headers slide aside on the list spring, and the body cells follow through a
+   * CSS variable per column that the header writes, so no row re-renders while the pointer moves.
+   */
+  const table = useRef<HTMLTableElement>(null);
+  const [colDrag, setColDrag] = useState<string | null>(null);
+  const mine = (d: unknown): d is DragData => (d as DragData | undefined)?.kind === "column" && (d as DragData).scope === page.id;
+  useDndMonitor({
+    onDragStart: ({ active }) => mine(active.data.current) && setColDrag(active.data.current.id ?? null),
+    onDragCancel: () => setColDrag(null),
+    onDragEnd: ({ active, over }) => {
+      setColDrag(null);
+      const a = active.data.current;
+      const o = over?.data.current as DragData | undefined;
+      if (!mine(a) || !a.id || !o?.id) return;
+      const ids = state.props.map((p) => p.id);
+      const to = sortDrop(ids, a.id, o.id);
+      if (!to) return;
+      const from = ids.indexOf(a.id);
+      const into = ids.indexOf(o.id);
+      void act((s) => ({ ...s, props: arrayMove(s.props, from, into) }), () => moveProp(a.id!, to.beforeId, to.afterId));
+    },
+  });
+  const cellStyle = (p: Prop): React.CSSProperties | undefined =>
+    colDrag ? { transform: `translateX(var(--dx-${p.id}, 0px))`, opacity: p.id === colDrag ? 0.4 : undefined, transition: "transform var(--duration-spring-list) var(--ease-spring-list)" } : undefined;
 
   const tableWidth = state.props.reduce((n, p) => n + widthOf(p), 0) + 48;
 
@@ -184,7 +197,7 @@ export function DatabaseView({
         ) : null}
 
         <div className="max-h-[calc(100dvh-320px)] min-h-48 overflow-auto">
-          <table className="num table-fixed border-collapse text-base" style={{ width: tableWidth }}>
+          <table ref={table} className="num table-fixed border-collapse text-base" style={{ width: tableWidth }}>
             <colgroup>
               {state.props.map((p) => (
                 <col key={p.id} style={{ width: widthOf(p) }} />
@@ -193,27 +206,9 @@ export function DatabaseView({
             </colgroup>
             <thead className="sticky top-0 z-10 bg-canvas">
               <tr className="border-b border-line">
+                <SortableContext items={state.props.map((p) => `col:${p.id}`)} strategy={horizontalListSortingStrategy}>
                 {state.props.map((p) => (
-                  <th
-                    key={p.id}
-                    scope="col"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.effectAllowed = "move";
-                      setDragCol(p.id);
-                    }}
-                    onDragEnd={() => (setDragCol(null), setDropAt(null))}
-                    onDragOver={(e) => {
-                      if (!dragCol || dragCol === p.id) return;
-                      e.preventDefault();
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setDropAt({ id: p.id, side: e.clientX - r.left < r.width / 2 ? "left" : "right" });
-                    }}
-                    onDragLeave={() => setDropAt(null)}
-                    onDrop={(e) => onColDrop(e, p)}
-                    className={cx("relative h-8 p-0 text-left font-normal", dragCol === p.id && "opacity-45")}
-                  >
-                    {dropAt?.id === p.id ? <span aria-hidden className={cx("absolute inset-y-1 w-px bg-ink", dropAt.side === "left" ? "left-0" : "right-0")} /> : null}
+                  <SortableTh key={p.id} prop={p} scope={page.id} table={table}>
                     <ColumnMenu
                       prop={p}
                       sort={sort}
@@ -233,8 +228,9 @@ export function DatabaseView({
                       onDelete={() => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id))}
                       onSort={(dir) => setParams((q) => q.set("sort", formatSort({ propId: p.id, dir })))}
                     />
-                  </th>
+                  </SortableTh>
                 ))}
+                </SortableContext>
                 <th scope="col" className="h-8 p-0">
                   <AddColumn
                     onAdd={(name, type) =>
@@ -249,7 +245,7 @@ export function DatabaseView({
               {visible.map((r, i) => (
                 <tr key={r.id} style={{ "--i": i } as React.CSSProperties} className="enter group h-9 border-b border-line hover:text-ink">
                   {state.props.map((p) => (
-                    <td key={p.id} className="h-9 overflow-hidden p-0 align-middle">
+                    <td key={p.id} style={cellStyle(p)} className="h-9 overflow-hidden p-0 align-middle">
                       {p.type === "title" ? (
                         <span className="flex items-center">
                           <TitleInput
@@ -493,6 +489,49 @@ function SaveTemplate({ databaseId, defaultName, onClose }: { databaseId: string
 }
 
 /* ---------- column header menu: rename, type, sort, delete ---------- */
+
+/**
+ * A column header that drags to reorder: grab it anywhere (4 px of travel, so a click still opens the menu), or
+ * focus it and press Space. It writes its slide to `--dx-<id>` on the table, which the column's cells follow.
+ */
+function SortableTh({ prop, scope, table, children }: { prop: Prop; scope: string; table: RefObject<HTMLTableElement | null>; children: ReactNode }) {
+  const Icon = TYPE_ICON[prop.type];
+  const s = useSortable({
+    id: `col:${prop.id}`,
+    transition: { duration: 400, easing: "var(--ease-spring-list)" },
+    attributes: { role: "columnheader", roleDescription: "sortable column" },
+    data: {
+      kind: "column",
+      id: prop.id,
+      label: prop.name,
+      scope,
+      accepts: ["column"],
+      overlay: () => (
+        <DragCard className="gap-1.5 px-2 text-sm text-ink-2">
+          <Icon size={14} />
+          <span className="truncate">{prop.name}</span>
+        </DragCard>
+      ),
+    } satisfies DragData & { accepts: DragData["kind"][] },
+  });
+  const x = s.transform?.x ?? 0;
+  useLayoutEffect(() => {
+    table.current?.style.setProperty(`--dx-${prop.id}`, `${x}px`);
+  }, [table, prop.id, x]);
+  return (
+    <th
+      ref={s.setNodeRef}
+      scope="col"
+      {...s.attributes}
+      {...s.listeners}
+      {...noNativeDrag}
+      style={{ transform: CSS.Translate.toString(s.transform), transition: s.transition }}
+      className={cx("relative h-8 touch-manipulation p-0 text-left font-normal outline-offset-[-2px]", s.isDragging && "opacity-40")}
+    >
+      {children}
+    </th>
+  );
+}
 
 function ColumnMenu({
   prop,

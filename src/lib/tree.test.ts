@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildTrees, isSelfOrDescendant, type PageNode } from "./tree";
+import { buildTrees, isSelfOrDescendant, movePageRows, type PageNode } from "./tree";
 
 const p = (id: string, parentId: string | null, position: string, teamspaceId: string | null = "t1"): PageNode => ({ id, parentId, teamspaceId, title: id, iconEmoji: null, position });
 
@@ -17,4 +17,15 @@ test("isSelfOrDescendant blocks moving a page into itself or its subtree", () =>
   assert.equal(isSelfOrDescendant(parents, "a", "c"), true);
   assert.equal(isSelfOrDescendant(parents, "b", "x"), false);
   assert.equal(isSelfOrDescendant(parents, "c", null), false);
+});
+
+test("movePageRows: between two siblings, last under a new parent, to another home, missing page", () => {
+  const rows = [p("a", null, "a0"), p("b", null, "a1"), p("c", null, "a2"), p("k", "a", "a0")];
+  const order = (rs: PageNode[], parent: string | null) => buildTrees(rs).get("ts:t1")!.flatMap((n) => (parent ? (n.id === parent ? n.children : []) : [n])).map((n) => n.id);
+  assert.deepEqual(order(movePageRows(rows, { pageId: "c", parentId: null, teamspaceId: "t1", beforeId: "a", afterId: "b" }), null), ["a", "c", "b"]);
+  assert.deepEqual(order(movePageRows(rows, { pageId: "a", parentId: null, teamspaceId: "t1", beforeId: "c", afterId: null }), null), ["b", "c", "a"]);
+  assert.deepEqual(order(movePageRows(rows, { pageId: "b", parentId: "a", teamspaceId: "t1" }), "a"), ["k", "b"]);
+  const mine = movePageRows(rows, { pageId: "b", parentId: null, teamspaceId: null });
+  assert.deepEqual(buildTrees(mine).get("mine")!.map((n) => n.id), ["b"]);
+  assert.equal(movePageRows(rows, { pageId: "zz", parentId: null, teamspaceId: "t1" }), rows);
 });

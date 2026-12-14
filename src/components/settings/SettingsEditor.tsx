@@ -40,7 +40,7 @@ function applyVars(s: Settings) {
 }
 
 const familyLabel = (v: string) => (isFamilyId(v) ? FAMILIES[v].label : v);
-type SetFn = (key: SettingKey, value: string | number | undefined) => void;
+type SetFn = (key: SettingKey, value: string | number | boolean | undefined) => void;
 
 export function SettingsEditor({ initial }: { initial: Settings }) {
   const [settings, setSettings] = useState(initial);
@@ -66,7 +66,8 @@ export function SettingsEditor({ initial }: { initial: Settings }) {
   const q = query.trim().toLowerCase();
   const visible = SETTINGS.filter((d) => !q || `${d.title} ${d.key} ${d.description}`.toLowerCase().includes(q));
   const global = visible.filter((d) => d.section === "global");
-  const sections = visible.filter((d) => d.section !== "global");
+  const sections = visible.filter((d) => d.section !== "global" && d.section !== "pages");
+  const pageDefs = visible.filter((d) => d.section === "pages");
   const modifiedCount = Object.keys(settings).length;
 
   const saveJson = () => {
@@ -99,6 +100,9 @@ export function SettingsEditor({ initial }: { initial: Settings }) {
               {label}
             </a>
           ))}
+          <a href="#pages" className="mt-2 flex h-8 items-center font-semibold text-ink-2 hover:text-ink">
+            Pages
+          </a>
         </nav>
 
         <div id="appearance" className="flex min-w-0 flex-col gap-6">
@@ -205,7 +209,18 @@ export function SettingsEditor({ initial }: { initial: Settings }) {
                   ))}
                 </section>
               ) : null}
-              {!global.length && !sections.length ? <p className="text-base text-ink-3">No settings match “{query}”.</p> : null}
+              {pageDefs.length ? (
+                <section id="pages" aria-labelledby="settings-pages" className="flex flex-col">
+                  <h2 id="settings-pages" className="text-md font-semibold">
+                    Pages
+                  </h2>
+                  <p className="pb-1 text-sm text-ink-3">Defaults for every page. A page’s own choice in its ⋯ menu wins.</p>
+                  {pageDefs.map((d) => (
+                    <Row key={d.key} def={d} settings={settings} set={set} />
+                  ))}
+                </section>
+              ) : null}
+              {!global.length && !sections.length && !pageDefs.length ? <p className="text-base text-ink-3">No settings match “{query}”.</p> : null}
             </>
           )}
 
@@ -248,6 +263,10 @@ function Row({ def, settings, set }: { def: SettingDef; settings: Settings; set:
       <div className="mt-1">
         {def.kind === "family" ? (
           <FamilyControl {...control} global={(settings["global.fontFamily"] as string | undefined) ?? DEFAULTS["global.fontFamily"]} />
+        ) : def.kind === "choice" ? (
+          <ChoiceControl {...control} />
+        ) : def.kind === "toggle" ? (
+          <ToggleControl {...control} />
         ) : (
           <NumberControl {...control} />
         )}
@@ -256,7 +275,36 @@ function Row({ def, settings, set }: { def: SettingDef; settings: Settings; set:
   );
 }
 
-type ControlProps = { id: string; def: SettingDef; value: string | number | undefined; set: SetFn; describedBy: string };
+type ControlProps = { id: string; def: SettingDef; value: string | number | boolean | undefined; set: SetFn; describedBy: string };
+const fallbackOf = (def: SettingDef) => (DEFAULTS as Record<string, string | number | boolean>)[def.key];
+
+function ChoiceControl({ id, def, value, set, describedBy }: ControlProps) {
+  return (
+    <select
+      id={id}
+      aria-describedby={describedBy}
+      value={String(value ?? fallbackOf(def))}
+      onChange={(e) => set(def.key, e.target.value)}
+      className={cx(fieldClass, "h-8 max-w-64 border-line-input px-2 text-base")}
+    >
+      {def.choices?.map(([v, label]) => (
+        <option key={v} value={v}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function ToggleControl({ id, def, value, set, describedBy }: ControlProps) {
+  const on = typeof value === "boolean" ? value : Boolean(fallbackOf(def));
+  return (
+    <label className="flex w-fit items-center gap-2 text-base text-ink-2">
+      <input id={id} type="checkbox" aria-describedby={describedBy} checked={on} onChange={(e) => set(def.key, e.target.checked)} className="size-4 accent-[var(--color-ink)]" />
+      {on ? "On" : "Off"}
+    </label>
+  );
+}
 
 function FamilyControl({ id, def, value, set, describedBy, global }: ControlProps & { global: string }) {
   const isGlobal = def.section === "global";

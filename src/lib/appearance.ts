@@ -5,6 +5,7 @@
  * Pure: no React, no server code, so the settings page, the (app) layout and the test share it.
  */
 import { z } from "zod";
+import { FONT_STYLES, PAGE_OPTION_DEFAULTS } from "./page-options";
 
 /** Preset families. No web fonts are downloaded: Switzer is bundled, the rest are system stacks. */
 export const FAMILIES = {
@@ -21,7 +22,17 @@ export const SIZE_MIN = 12;
 export const SIZE_MAX = 20;
 export const LH_MIN = 1;
 export const LH_MAX = 2.4;
-export const DEFAULTS = { "global.fontFamily": "switzer", "global.fontSize": 14, "editor.lineHeight": 1.6 } as const;
+export const DEFAULTS = {
+  "global.fontFamily": "switzer",
+  "global.fontSize": 14,
+  "editor.lineHeight": 1.6,
+  // Page defaults (Settings ▸ Pages); each page can override them from its "⋯" menu (src/lib/page-options.ts).
+  "pages.fontStyle": PAGE_OPTION_DEFAULTS.font,
+  "pages.smallText": PAGE_OPTION_DEFAULTS.smallText,
+  "pages.fullWidth": PAGE_OPTION_DEFAULTS.fullWidth,
+  "pages.showBacklinks": PAGE_OPTION_DEFAULTS.showBacklinks,
+  "pages.showComments": PAGE_OPTION_DEFAULTS.showComments,
+} as const;
 
 /** A custom family stack may hold letters, digits, spaces, hyphens, commas and quotes, nothing else. */
 const CUSTOM_RE = /^[A-Za-z0-9 ,'"-]+$/;
@@ -66,6 +77,11 @@ export const settingsSchema = z
     "code.fontSize": size.optional(),
     "ui.fontFamily": family.optional(),
     "ui.fontSize": size.optional(),
+    "pages.fontStyle": z.enum(FONT_STYLES, "Use default, serif or mono.").optional(),
+    "pages.smallText": z.boolean("Use true or false.").optional(),
+    "pages.fullWidth": z.boolean("Use true or false.").optional(),
+    "pages.showBacklinks": z.boolean("Use true or false.").optional(),
+    "pages.showComments": z.boolean("Use true or false.").optional(),
   })
   .strict();
 export type Settings = z.infer<typeof settingsSchema>;
@@ -74,7 +90,15 @@ export type SettingKey = keyof Settings;
 export const SECTIONS = ["sidebar", "editor", "tables", "headings", "code", "ui"] as const;
 export type Section = (typeof SECTIONS)[number];
 
-export type SettingDef = { key: SettingKey; title: string; description: string; kind: "family" | "size" | "lineHeight"; section: "global" | Section };
+export type SettingDef = {
+  key: SettingKey;
+  title: string;
+  description: string;
+  kind: "family" | "size" | "lineHeight" | "choice" | "toggle";
+  section: "global" | Section | "pages";
+  /** For "choice": value and label of each option. */
+  choices?: readonly (readonly [string, string])[];
+};
 
 const SECTION_LABEL: Record<Section, [string, string]> = {
   sidebar: ["Sidebar", "the sidebar: apps, page tree and people"],
@@ -98,6 +122,11 @@ export const SETTINGS: SettingDef[] = [
     if (s === "editor") defs.push({ key: "editor.lineHeight", title: "Editor: Line height", description: "Line spacing of the page body, as a multiple of the font size.", kind: "lineHeight", section: s });
     return defs;
   }),
+  { key: "pages.fontStyle", title: "Pages: Font style", description: "Typeface of new and existing pages that haven't picked their own in the page's ⋯ menu.", kind: "choice", section: "pages", choices: [["default", "Default"], ["serif", "Serif"], ["mono", "Mono"]] },
+  { key: "pages.smallText", title: "Pages: Small text", description: "Smaller body text on pages, unless a page turns it off.", kind: "toggle", section: "pages" },
+  { key: "pages.fullWidth", title: "Pages: Full width", description: "Pages use the full width of the window instead of a reading column.", kind: "toggle", section: "pages" },
+  { key: "pages.showBacklinks", title: "Pages: Backlinks", description: "Show the pages that link to a page under its title.", kind: "toggle", section: "pages" },
+  { key: "pages.showComments", title: "Pages: Page comments", description: "Show the comments at the top of a page.", kind: "toggle", section: "pages" },
 ];
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
@@ -107,7 +136,7 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
  * Use for DB values; use settingsSchema for user input.
  */
 export function readSettings(raw: unknown): Settings {
-  const out: Record<string, string | number> = {};
+  const out: Record<string, string | number | boolean> = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   for (const def of SETTINGS) {
     const v = (raw as Record<string, unknown>)[def.key];
@@ -116,6 +145,8 @@ export function readSettings(raw: unknown): Settings {
       if (s) out[def.key] = s;
     } else if (def.kind === "size" && typeof v === "number" && Number.isFinite(v)) out[def.key] = clamp(Math.round(v), SIZE_MIN, SIZE_MAX);
     else if (def.kind === "lineHeight" && typeof v === "number" && Number.isFinite(v)) out[def.key] = clamp(Math.round(v * 100) / 100, LH_MIN, LH_MAX);
+    else if (def.kind === "toggle" && typeof v === "boolean") out[def.key] = v;
+    else if (def.kind === "choice" && typeof v === "string" && def.choices?.some(([c]) => c === v)) out[def.key] = v;
   }
   return normalize(out as Settings);
 }
@@ -123,7 +154,7 @@ export function readSettings(raw: unknown): Settings {
 /** Drop unset keys and keys equal to their default, so "Modified" means "differs from the default". */
 export function normalize(s: Settings): Settings {
   const out: Settings = {};
-  for (const [k, v] of Object.entries(s) as [SettingKey, string | number | undefined][]) {
+  for (const [k, v] of Object.entries(s) as [SettingKey, string | number | boolean | undefined][]) {
     if (v === undefined || v === "" || (DEFAULTS as Record<string, unknown>)[k] === v) continue;
     (out as Record<string, unknown>)[k] = v;
   }

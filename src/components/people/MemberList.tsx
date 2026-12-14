@@ -8,14 +8,16 @@
  * `addTo` swaps the menu for one teamspace's "Add selected" button and a per-row "Add".
  */
 import { DropdownMenu as DM } from "radix-ui";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useState, type ComponentProps, type KeyboardEvent } from "react";
+import { useDndMonitor, useDraggable } from "@dnd-kit/core";
 import { Button } from "@/components/ui/Button";
 import { IconChevronDown } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { emptySelection, select, type Selection } from "@/lib/people-selection";
-import { PEOPLE_MIME } from "@/lib/dnd";
+import { DragStack, handles, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
 import { useAddPeople } from "./TeamspaceDropTarget";
+import { PersonPanel } from "./PersonPanel";
 
 export type MemberListPerson = { id: string; name: string; jobTitle: string | null; email: string; employeeId?: string | null; active?: boolean };
 export type MemberListTeamspace = { id: string; name: string; iconEmoji: string | null; iconUrl?: string | null };
@@ -30,6 +32,7 @@ export function MemberList({
   compact = false,
   hint = "Drag people onto a teamspace",
   addTo,
+  onOpen: onOpenProp,
 }: {
   people: MemberListPerson[];
   teamspaces: MemberListTeamspace[];
@@ -43,10 +46,14 @@ export function MemberList({
   hint?: string;
   /** Add straight to this teamspace: "Add selected" and a per-row "Add" replace the menu. */
   addTo?: MemberListTeamspace;
+  /** Open a person (their panel): double-click or Enter, as in Finder. A single click only selects. */
+  onOpen?: (p: MemberListPerson) => void;
 }) {
   const [sel, setSel] = useState<Selection>(emptySelection);
   const [active, setActive] = useState<string | null>(null);
-  const ghost = useRef<HTMLDivElement>(null);
+  // With no onOpen, opening a person shows their PersonPanel (one per list).
+  const [opened, setOpened] = useState<MemberListPerson | null>(null);
+  const onOpen = onOpenProp ?? setOpened;
   const { status, add } = useAddPeople();
   const uid = useId();
   const optId = (id: string) => `${uid}-${id}`;
@@ -55,6 +62,71 @@ export function MemberList({
   const selectedSet = new Set(sel.selected);
   /** Inactive people can be selected but are never sent: the server only adds active people. */
   const sendable = (s: Selection) => people.filter((p) => s.selected.includes(p.id) && p.active !== false);
+
+  /** Who a drag from `p` carries: the selection if `p` is in it, else just `p`; `p` first. */
+  const dragged = (p: MemberListPerson) => (selectedSet.has(p.id) ? [p, ...people.filter((x) => x.id !== p.id && selectedSet.has(x.id))] : [p]);
+  const dragData = (p: MemberListPerson): DragData => ({
+    kind: "people",
+    label: dragged(p).length === 1 ? p.name : `${dragged(p).length} people`,
+    ids: () => dragged(p).filter((x) => x.active !== false).map((x) => x.id),
+    overlay: () => {
+      const list = dragged(p);
+      const top = document.getElementById(optId(p.id))?.getBoundingClientRect().top ?? 0;
+      return <DragStack names={list.map((x) => x.name)} from={list.map((x) => (document.getElementById(optId(x.id))?.getBoundingClientRect().top ?? top) - top)} />;
+    },
+  });
+  // Dragging an unselected row selects just it, as in Finder; every dragged row dims while its copy is away.
+  const [lifted, setLifted] = useState<Set<string>>(new Set());
+  useDndMonitor({
+    onDragStart: ({ active: a }) => {
+      const id = String(a.id);
+      const p = id.startsWith(`${uid}:`) && people.find((x) => x.id === id.slice(uid.length + 1));
+      if (!p) return;
+      if (!selectedSet.has(p.id)) setSel((s) => select(ids, s, p.id, "one"));
+      setActive(p.id);
+      setLifted(new Set(dragged(p).map((x) => x.id)));
+    },
+    onDragEnd: () => setLifted(new Set()),
+    onDragCancel: () => setLifted(new Set()),
+  });
+
+  /**
+   * Rubber-band selection, Finder style: press on empty space in the list and drag; a translucent rectangle selects
+   * every row it crosses. Shift or Cmd keeps the rows already selected.
+   */
+  const marquee = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || e.pointerType !== "mouse" || (e.target as Element).closest('[role="option"]')) return;
+    e.preventDefault();
+    e.currentTarget.focus();
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const keep = e.shiftKey || e.metaKey || e.ctrlKey ? sel.selected : [];
+    const rows = people.flatMap((p) => {
+      const r = document.getElementById(optId(p.id))?.getBoundingClientRect();
+      return r ? [{ id: p.id, r }] : [];
+    });
+    const box = document.createElement("div");
+    box.className = "marquee";
+    document.body.append(box);
+    let last = "";
+    const move = (ev: PointerEvent) => {
+      const [l, r, t, b] = [Math.min(x0, ev.clientX), Math.max(x0, ev.clientX), Math.min(y0, ev.clientY), Math.max(y0, ev.clientY)];
+      box.style.cssText = `left:${l}px;top:${t}px;width:${r - l}px;height:${b - t}px`;
+      const hit = rows.filter((x) => x.r.top < b && x.r.bottom > t && x.r.left < r && x.r.right > l).map((x) => x.id);
+      const key = hit.join();
+      if (key === last) return;
+      last = key;
+      setSel({ selected: ids.filter((id) => keep.includes(id) || hit.includes(id)), anchor: hit[0] ?? null });
+      if (hit[0]) setActive(hit[0]);
+    };
+    const up = () => {
+      box.remove();
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
 
   useEffect(() => {
     if (active) document.getElementById(optId(active))?.scrollIntoView({ block: "nearest" });
@@ -72,6 +144,10 @@ export function MemberList({
     } else if (e.key === " " && active) {
       e.preventDefault();
       setSel((s) => select(ids, s, active, "toggle"));
+    } else if (e.key === "Enter" && active && onOpen) {
+      e.preventDefault();
+      const p = people.find((x) => x.id === active);
+      if (p) onOpen(p);
     } else if (e.key === "Escape" && sel.selected.length) {
       e.preventDefault();
       setSel(emptySelection);
@@ -149,46 +225,51 @@ export function MemberList({
         tabIndex={0}
         onKeyDown={onKeyDown}
         onFocus={() => !active && ids[0] && setActive(ids[0])}
-        className={cx("group/list flex flex-col outline-none", !compact && "-mt-2")}
+        onPointerDown={marquee}
+        // Room below the rows to start a rubber band from.
+        className={cx("group/list flex flex-col outline-none", compact ? "pb-4" : "-mt-2 pb-8")}
       >
         {people.map((p, i) => {
           const on = selectedSet.has(p.id);
           return (
-            <div
+            <DraggableRow
               key={p.id}
+              dragId={`${uid}:${p.id}`}
+              data={dragData(p)}
+              lifted={lifted.has(p.id)}
               style={{ "--i": i } as React.CSSProperties}
               id={optId(p.id)}
               role="option"
               aria-selected={on}
+              data-selected={on || undefined}
               data-active={p.id === active || undefined}
-              draggable
               onClick={(e) => {
                 const touch = (e.nativeEvent as PointerEvent).pointerType === "touch";
                 setSel((s) => select(ids, s, p.id, e.shiftKey ? "range" : e.metaKey || e.ctrlKey || touch ? "toggle" : "one"));
                 setActive(p.id);
               }}
-              onDragStart={(e) => {
-                const next = on ? sel : select(ids, sel, p.id, "one");
-                setSel(next);
-                setActive(p.id);
-                const chosen = sendable(next);
-                e.dataTransfer.effectAllowed = "copy";
-                e.dataTransfer.setData(PEOPLE_MIME, JSON.stringify(chosen.map((x) => x.id)));
-                if (ghost.current) {
-                  ghost.current.textContent = chosen.length === 1 ? chosen[0].name : `${chosen.length} people`;
-                  e.dataTransfer.setDragImage(ghost.current, -12, -12);
-                }
-              }}
+              onDoubleClick={onOpen && (() => onOpen(p))}
               className={cx(
                 "enter",
                 grid,
-                compact ? "min-h-8 cursor-default select-none rounded-xs text-base" : "min-h-11 cursor-default py-1.5 select-none rounded-xs border-b border-line text-base",
-                "group-focus-visible/list:data-active:outline group-focus-visible/list:data-active:outline-1 group-focus-visible/list:data-active:-outline-offset-1 group-focus-visible/list:data-active:outline-ink",
-                on ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
+                "select-row",
+                compact ? "min-h-8 cursor-default select-none text-base" : "min-h-11 cursor-default py-1.5 select-none border-b border-line text-base",
+                "group-focus-visible/list:data-active:outline group-focus-visible/list:data-active:outline-1 group-focus-visible/list:data-active:-outline-offset-1 rounded-[6px] group-focus-visible/list:data-active:outline-ink",
+                on ? "text-ink" : "text-ink-2 hover:text-ink",
               )}
             >
               <span className={cx("truncate", compact && "flex-1", (on || p.active !== false) && "text-ink")}>
-                {p.name}
+                {/* The name is a link to the profile; a plain click opens the panel (and still selects the row). */}
+                <a
+                  href={`/people/${p.id}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onOpen(p);
+                  }}
+                  className="hover:underline hover:decoration-ink-3 hover:underline-offset-4"
+                >
+                  {p.name}
+                </a>
                 {p.id === meId ? <span className="ml-2 text-sm font-normal text-ink-3">You</span> : null}
                 {p.active === false ? <span className="ml-2 text-sm font-normal text-ink-3">Inactive</span> : null}
               </span>
@@ -205,6 +286,7 @@ export function MemberList({
                   variant="ghost"
                   aria-label={`Add ${p.name}`}
                   disabled={p.active === false}
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     add(addTo.id, addTo.name, [p.id]);
@@ -213,11 +295,17 @@ export function MemberList({
                   Add
                 </Button>
               ) : null}
-            </div>
+            </DraggableRow>
           );
         })}
       </div>
-      <div ref={ghost} aria-hidden className="fixed top-0 -left-[9999px] rounded-xs border border-ink bg-canvas px-2 py-1 text-sm font-semibold text-ink" />
+      {opened ? <PersonPanel key={opened.id} userId={opened.id} name={opened.name} open onOpenChange={(o) => !o && setOpened(null)} /> : null}
     </div>
   );
+}
+
+/** A person row that drags (mouse: press and move 4 px; touch: hold 250 ms). The keyboard path is the menu above. */
+function DraggableRow({ dragId, data, lifted, className, ...props }: ComponentProps<"div"> & { dragId: string; data: DragData; lifted: boolean }) {
+  const { listeners, setNodeRef } = useDraggable({ id: dragId, data });
+  return <div ref={setNodeRef} {...props} {...noNativeDrag} {...handles(listeners).pointer} className={cx(className, "touch-manipulation transition-opacity", lifted && "opacity-40")} />;
 }

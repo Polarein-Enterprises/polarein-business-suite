@@ -1,0 +1,90 @@
+"use client";
+
+/*
+ * A member's teamspace role as a quiet badge. For owners it opens a menu of the four roles, each with its one-line
+ * meaning; the menu stays open while saving and shows the server's refusal (e.g. the last owner) in place.
+ */
+import { DropdownMenu as DM } from "radix-ui";
+import { useState, useTransition } from "react";
+import { IconCheck, IconChevronDown } from "@/components/ui/icons";
+import { cx } from "@/components/ui/cx";
+import { ROLE_HINT, ROLE_LABEL, TEAMSPACE_ROLES, type TeamspaceRole } from "@/lib/teamspace-roles";
+import { setTeamspaceMember } from "@/server/member-actions";
+
+/** Presses inside the menu or on its badge never reach the row underneath (drag sensors, selection). */
+const stop = { onPointerDown: (e: React.SyntheticEvent) => e.stopPropagation(), onMouseDown: (e: React.SyntheticEvent) => e.stopPropagation(), onTouchStart: (e: React.SyntheticEvent) => e.stopPropagation(), onClick: (e: React.SyntheticEvent) => e.stopPropagation() };
+const badge = "inline-flex h-6 shrink-0 items-center gap-1 rounded-xs border border-line px-1.5 text-xs text-ink-2";
+
+export function RoleMenu({
+  teamspaceId,
+  userId,
+  role,
+  editable,
+  onChanged,
+  className,
+}: {
+  teamspaceId: string;
+  userId: string;
+  role: TeamspaceRole;
+  /** Owners only; everyone else sees the badge read-only. */
+  editable: boolean;
+  onChanged?: () => void;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string>();
+  const [pending, start] = useTransition();
+  if (!editable) return <span className={cx(badge, className)}>{ROLE_LABEL[role]}</span>;
+
+  const pick = (next: TeamspaceRole) =>
+    start(async () => {
+      if (next === role) return setOpen(false);
+      const r = await setTeamspaceMember(teamspaceId, userId, { role: next });
+      if (!r.ok) return setError(r.error);
+      setOpen(false);
+      onChanged?.();
+    });
+
+  return (
+    <DM.Root
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        setError(undefined);
+      }}
+    >
+      <DM.Trigger asChild {...stop}>
+        <button type="button" aria-label={`Role: ${ROLE_LABEL[role]}. Change role`} className={cx(badge, "hover:border-line-strong hover:text-ink", className)}>
+          {ROLE_LABEL[role]}
+          <IconChevronDown size={12} />
+        </button>
+      </DM.Trigger>
+      <DM.Portal>
+        <DM.Content align="end" sideOffset={4} className="pop-in z-50 w-64 rounded-md border border-line bg-canvas p-1" {...stop}>
+          {TEAMSPACE_ROLES.map((r) => (
+            <DM.Item
+              key={r}
+              disabled={pending}
+              onSelect={(e) => {
+                e.preventDefault();
+                pick(r);
+              }}
+              className="flex cursor-default gap-2 rounded-xs px-2.5 py-1.5 text-ink-2 outline-none data-[disabled]:opacity-60 data-[highlighted]:text-ink"
+            >
+              <span className="flex w-4 shrink-0 justify-center pt-0.5">{r === role ? <IconCheck size={14} /> : null}</span>
+              <span className="flex flex-col">
+                <span className={cx("text-base", r === role && "font-semibold text-ink")}>{ROLE_LABEL[r]}</span>
+                <span className="text-sm text-ink-3">{ROLE_HINT[r]}</span>
+              </span>
+            </DM.Item>
+          ))}
+          {error ? (
+            <p role="alert" className="border-t border-line px-2.5 pt-2 pb-1.5 text-sm text-off-track-ink">
+              {error}
+            </p>
+          ) : null}
+        </DM.Content>
+      </DM.Portal>
+    </DM.Root>
+  );
+}

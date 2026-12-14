@@ -42,3 +42,11 @@ test("parseRange handles single ranges", () => {
   assert.equal(parseRange(null, 1000), null);
   assert.equal(parseRange("bytes=0-1,5-6", 1000), null);
 });
+
+test("HEIC and AVIF are told apart by their brands", () => {
+  const ftyp = (major: string, ...compat: string[]) => bytes([0, 0, 0, 16 + 4 * compat.length], "ftyp", major, [0, 0, 0, 0], ...compat);
+  assert.equal(resolveMime(ftyp("heic", "mif1", "heic"), ""), "image/heic");
+  assert.equal(resolveMime(ftyp("mif1", "mif1", "heic"), ""), "image/heic");
+  assert.equal(resolveMime(ftyp("mif1", "mif1", "avif"), ""), "image/avif");
+  assert.equal(resolveMime(ftyp("hevc", "mif1"), ""), "image/heic");
+});

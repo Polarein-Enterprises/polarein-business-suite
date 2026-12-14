@@ -8,6 +8,7 @@ import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { isSelfOrDescendant } from "@/lib/tree";
+import { removeMemberError } from "@/lib/teamspace-roles";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
@@ -174,16 +175,18 @@ export async function addTeamspaceMembers(teamspaceId: string, userIds: string[]
   });
 }
 
-/** Removes someone from the teamspace. The last owner can't be removed. */
+/** Removes someone from the teamspace (rules in removeMemberError: anyone may leave, the last owner stays). */
 export async function removeTeamspaceMember(teamspaceId: string, userId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, userId: uuid }).parse({ teamspaceId, userId });
-    await requireTeamspace(user, v.teamspaceId);
+    await requireTeamspace(user, v.teamspaceId, "view");
     await db.transaction(async (tx) => {
-      // Lock the owner rows so two removals at once can't leave the teamspace without an owner.
-      const owners = await tx.select({ userId: teamspaceMembers.userId }).from(teamspaceMembers).where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.role, "owner"))).for("update");
-      if (owners.length === 1 && owners[0].userId === v.userId) throw new AppError("CONFLICT", "A teamspace needs at least one owner.");
+      // Lock the teamspace's rows so two removals at once can't leave it without an owner.
+      const rows = await tx.select({ userId: teamspaceMembers.userId, role: teamspaceMembers.role }).from(teamspaceMembers).where(eq(teamspaceMembers.teamspaceId, v.teamspaceId)).for("update");
+      const roleOf = (id: string) => rows.find((r) => r.userId === id)?.role ?? null;
+      const err = removeMemberError({ actor: roleOf(user.id), target: roleOf(v.userId), self: v.userId === user.id, ownerCount: rows.filter((r) => r.role === "owner").length });
+      if (err) throw new AppError("FORBIDDEN", err);
       await tx.delete(teamspaceMembers).where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.userId, v.userId)));
     });
   });
@@ -197,7 +200,7 @@ export async function moveTeamspace(teamspaceId: string, beforeId: string | null
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, beforeId: uuid.nullable(), afterId: uuid.nullable() }).parse({ teamspaceId, beforeId, afterId });
-    await requireTeamspace(user, v.teamspaceId);
+    await requireTeamspace(user, v.teamspaceId, "view");
     const mine = await db.select({ id: teamspaceMembers.teamspaceId, p: teamspaceMembers.sidebarPosition }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, user.id));
     const pos = (id: string | null) => (id ? (mine.find((m) => m.id === id)?.p ?? null) : null);
     let before = pos(v.beforeId);
@@ -346,7 +349,7 @@ export async function deletePageForever(pageId: string) {
   });
 }
 
-/** Copies the page and its live subpages (titles, icons, bodies) right after the original. */
+/** Copies the page and its live subpages (titles, icons, covers, options, bodies, tables with their columns and rows) right after the original. */
 export async function duplicatePage(pageId: string) {
   return run(async () => {
     const user = await getCurrentUser();
@@ -361,6 +364,12 @@ export async function duplicatePage(pageId: string) {
       const src = await tx.select().from(pages).where(inArray(pages.id, ids));
       const docs = await tx.select().from(pageDocs).where(inArray(pageDocs.pageId, ids));
       const newId = new Map(ids.map((id) => [id, crypto.randomUUID()]));
+      // Tables in the copy get their own columns; their rows' values move onto the new column ids.
+      const dbIds = src.filter((p) => p.kind === "database").map((p) => p.id);
+      const cols = dbIds.length ? await tx.select().from(schema.databaseProps).where(inArray(schema.databaseProps.databasePageId, dbIds)) : [];
+      const newCol = new Map(cols.map((c) => [c.id, crypto.randomUUID()]));
+      if (cols.length) await tx.insert(schema.databaseProps).values(cols.map((c) => ({ ...c, id: newCol.get(c.id)!, databasePageId: newId.get(c.databasePageId)!, createdAt: undefined })));
+      const remap = (props: Record<string, unknown> | null) => (props ? Object.fromEntries(Object.entries(props).map(([k, v]) => [newCol.get(k) ?? k, v])) : props);
       const [next] = await tx
         .select({ p: pages.position })
         .from(pages)
@@ -380,6 +389,11 @@ export async function duplicatePage(pageId: string) {
             parentId: isRoot ? s.parentId : newId.get(s.parentId!)!,
             title: isRoot ? `${s.title || "Untitled"} (copy)` : s.title,
             iconEmoji: s.iconEmoji,
+            kind: s.kind,
+            props: remap(s.props),
+            pageOptions: s.pageOptions,
+            coverUrl: s.coverUrl,
+            coverPosition: s.coverPosition,
             position: isRoot ? generateKeyBetween(root.position, next?.p ?? null) : s.position,
             createdBy: user.id,
             lastEditedBy: user.id,
@@ -396,7 +410,7 @@ export async function duplicatePage(pageId: string) {
 export async function setFavorite(pageId: string, on: boolean) {
   return run(async () => {
     const user = await getCurrentUser();
-    const page = await requirePage(user, uuid.parse(pageId));
+    const page = await requirePage(user, uuid.parse(pageId), "view");
     if (!on) {
       await db.delete(favorites).where(and(eq(favorites.userId, user.id), eq(favorites.pageId, page.id)));
       return;

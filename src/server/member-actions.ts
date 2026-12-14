@@ -1,0 +1,61 @@
+"use server";
+/*
+ * Teamspace member roles and project titles, and the person card. Same shape as actions.ts.
+ * ponytail: full 7.6 permissions (page shares, guests limited to shared pages, workspace roles) come later;
+ * today roles gate role changes (owners), removals and edits (viewers read only).
+ */
+import { and, eq } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { memberChangeError, PROJECT_TITLE_MAX, TEAMSPACE_ROLES } from "@/lib/teamspace-roles";
+import { db, schema } from "./db";
+import { AppError, getPersonProfile, requireTeamspace } from "./pages";
+import { getCurrentUser } from "./session";
+
+const { teamspaceMembers } = schema;
+
+const input = z.object({
+  teamspaceId: z.uuid(),
+  userId: z.uuid(),
+  patch: z.object({
+    role: z.enum(TEAMSPACE_ROLES).optional(),
+    /** Blank clears it. */
+    title: z.string().trim().max(PROJECT_TITLE_MAX, `Keep the role in this project to ${PROJECT_TITLE_MAX} characters.`).transform((s) => s || null).nullable().optional(),
+  }),
+});
+
+/** Changes someone's role (owners only; the last owner stays) and/or their role in this project. */
+export async function setTeamspaceMember(teamspaceId: string, userId: string, patch: { role?: (typeof TEAMSPACE_ROLES)[number]; title?: string | null }) {
+  try {
+    const user = await getCurrentUser();
+    const v = input.parse({ teamspaceId, userId, patch });
+    await requireTeamspace(user, v.teamspaceId, "view");
+    await db.transaction(async (tx) => {
+      // Lock the teamspace's rows so two demotions at once can't leave it without an owner.
+      const rows = await tx.select({ userId: teamspaceMembers.userId, role: teamspaceMembers.role }).from(teamspaceMembers).where(eq(teamspaceMembers.teamspaceId, v.teamspaceId)).for("update");
+      const roleOf = (id: string) => rows.find((r) => r.userId === id)?.role ?? null;
+      const err = memberChangeError({
+        actor: roleOf(user.id),
+        target: roleOf(v.userId),
+        self: v.userId === user.id,
+        role: v.patch.role,
+        title: v.patch.title !== undefined,
+        ownerCount: rows.filter((r) => r.role === "owner").length,
+      });
+      if (err) throw new AppError("FORBIDDEN", err);
+      if (v.patch.role === undefined && v.patch.title === undefined) return;
+      await tx.update(teamspaceMembers).set(v.patch).where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.userId, v.userId)));
+    });
+    revalidatePath(`/t/${v.teamspaceId}`);
+    return { ok: true as const };
+  } catch (e) {
+    if (e instanceof AppError) return { ok: false as const, error: e.message };
+    if (e instanceof z.ZodError) return { ok: false as const, error: e.issues[0]?.message ?? "Check the values and try again." };
+    throw e;
+  }
+}
+
+/** The person card for PersonPanel; null if they're not in this workspace. */
+export async function getPerson(userId: string) {
+  return getPersonProfile(await getCurrentUser(), z.uuid().parse(userId));
+}

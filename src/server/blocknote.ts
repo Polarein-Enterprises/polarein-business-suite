@@ -1,0 +1,56 @@
+import "server-only";
+/*
+ * Page bodies on the server: Yjs state <-> Markdown, HTML and BlockNote blocks (export, import, print,
+ * history preview, built-in templates). The work runs in server/blocknote-worker.mjs, a worker thread,
+ * because ServerBlockNoteEditor sets DOM globals and loads React's client build, which must not reach
+ * the Next server itself.
+ */
+import type { PartialBlock } from "@blocknote/core";
+import { statSync } from "node:fs";
+import path from "node:path";
+import type { Worker } from "node:worker_threads";
+
+type Pending = Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>;
+const g = globalThis as unknown as { pbsBlocknote?: { worker: Worker; pending: Pending; next: number; mtime: number } };
+const FILE = path.join(process.cwd(), "server", "blocknote-worker.mjs");
+
+function worker() {
+  const mtime = statSync(FILE).mtimeMs; // an edited worker file gets a fresh worker (dev keeps globalThis)
+  if (g.pbsBlocknote?.mtime === mtime) return g.pbsBlocknote;
+  void g.pbsBlocknote?.worker.terminate();
+  // Through getBuiltinModule so the bundler leaves the worker alone: Node loads the plain .mjs file itself.
+  const { Worker: NodeWorker } = process.getBuiltinModule("node:worker_threads") as typeof import("node:worker_threads");
+  const w = new NodeWorker(FILE);
+  const pending: Pending = new Map();
+  const state = { worker: w, pending, next: 1, mtime };
+  w.unref();
+  w.on("message", ({ id, result, error }: { id: number; result?: unknown; error?: string }) => {
+    const p = pending.get(id);
+    pending.delete(id);
+    if (error !== undefined) p?.reject(new Error(error));
+    else p?.resolve(result);
+  });
+  const fail = (e: unknown) => {
+    for (const p of pending.values()) p.reject(e instanceof Error ? e : new Error("The page converter stopped."));
+    pending.clear();
+    if (g.pbsBlocknote === state) g.pbsBlocknote = undefined;
+  };
+  w.on("error", fail);
+  w.on("exit", fail);
+  return (g.pbsBlocknote = state);
+}
+
+function call<T>(op: string, arg: unknown): Promise<T> {
+  const s = worker();
+  const id = s.next++;
+  return new Promise<T>((resolve, reject) => {
+    s.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+    s.worker.postMessage({ id, op, arg });
+  });
+}
+
+const bytes = (v: Uint8Array | null) => (v ? new Uint8Array(v) : null);
+export const stateToMarkdown = (state: Uint8Array | null | undefined) => call<string>("stateToMarkdown", state ?? null);
+export const stateToHTML = (state: Uint8Array | null | undefined) => call<string>("stateToHTML", state ?? null);
+export const markdownToState = async (md: string) => bytes(await call<Uint8Array | null>("markdownToState", md));
+export const blocksToState = async (blocks: PartialBlock[]) => bytes(await call<Uint8Array | null>("blocksToState", blocks));

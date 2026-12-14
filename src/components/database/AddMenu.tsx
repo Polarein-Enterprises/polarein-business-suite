@@ -15,9 +15,15 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
 import { IconCheck, IconChevronRight, IconPage, IconPencil, IconTable, IconTrash } from "@/components/ui/icons";
 import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
+import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
+import { createPageFromTemplate, deletePageTemplate, listPageTemplates, renamePageTemplate } from "@/server/page-tools";
 
 type Saved = Awaited<ReturnType<typeof listDbTemplates>>[number];
 let savedCache: Saved[] | null = null;
+type SavedPage = Awaited<ReturnType<typeof listPageTemplates>>[number];
+let savedPagesCache: SavedPage[] | null = null;
+/** A saved table or page template, for the shared rename and delete dialogs. */
+type AnySaved = { kind: "table" | "page"; id: string; name: string };
 
 export const menuClass = "pop-in z-50 min-w-48 rounded-md border border-line bg-canvas p-1";
 export const itemClass = "flex min-h-8 cursor-default items-center gap-2.5 rounded-xs px-2.5 text-base text-ink-2 outline-none data-[highlighted]:text-ink data-[disabled]:opacity-45";
@@ -39,12 +45,13 @@ export function AddMenu({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<Saved[] | null>(savedCache);
-  const [renaming, setRenaming] = useState<Saved | null>(null);
-  const [deleting, setDeleting] = useState<Saved | null>(null);
+  const [savedPages, setSavedPages] = useState<SavedPage[] | null>(savedPagesCache);
+  const [renaming, setRenaming] = useState<AnySaved | null>(null);
+  const [deleting, setDeleting] = useState<AnySaved | null>(null);
   const [pending, start] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const refresh = () => listDbTemplates().then((t) => setSaved((savedCache = t)));
+  const refresh = () => Promise.all([listDbTemplates().then((t) => setSaved((savedCache = t))), listPageTemplates().then((t) => setSavedPages((savedPagesCache = t)))]);
   useEffect(() => {
     if (open) void refresh();
   }, [open]);
@@ -59,9 +66,13 @@ export function AddMenu({
     onPointerLeave: (e: PointerEvent) => e.pointerType === "mouse" && later(false),
   };
 
-  const make = (template?: string) =>
+  const make = (template?: string, pageTemplate?: string) =>
     start(async () => {
-      const r = template ? await createDatabase({ teamspaceId, parentId, template }) : await createPage({ teamspaceId, parentId });
+      const r = pageTemplate
+        ? await createPageFromTemplate({ teamspaceId, parentId, template: pageTemplate })
+        : template
+          ? await createDatabase({ teamspaceId, parentId, template })
+          : await createPage({ teamspaceId, parentId });
       if (!r.ok) return alert(r.error);
       onCreated?.();
       router.push(`/p/${r.data}`);
@@ -86,9 +97,64 @@ export function AddMenu({
         </DM.Trigger>
         <DM.Portal>
           <DM.Content align="start" sideOffset={4} className={menuClass} {...hover}>
-            <DM.Item className={itemClass} onSelect={() => make()}>
-              <IconPage size={15} /> Page
-            </DM.Item>
+            <DM.Sub>
+              <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
+                <IconPage size={15} /> <span className="flex-1">Page</span> <IconChevronRight size={14} className="text-ink-3" />
+              </DM.SubTrigger>
+              <DM.Portal>
+                <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} max-h-[min(560px,80dvh)] w-80 overflow-y-auto`} {...hover}>
+                  <DM.Item className={`${itemClass} items-start py-1.5`} textValue="Blank" onSelect={() => make()}>
+                    <IconPage size={15} className="mt-0.5 shrink-0" />
+                    <span className="flex min-w-0 flex-col">
+                      <span>Blank</span>
+                      <span className="truncate text-sm text-ink-3">An empty page</span>
+                    </span>
+                  </DM.Item>
+                  {BUILTIN_PAGE_TEMPLATES.map((t) => (
+                    <DM.Item key={t.key} className={`${itemClass} items-start py-1.5`} textValue={t.name} onSelect={() => make(undefined, t.key)}>
+                      <span className="w-4 shrink-0 pt-px text-center text-sm">{t.icon}</span>
+                      <span className="flex min-w-0 flex-col">
+                        <span>{t.name}</span>
+                        <span className="truncate text-sm text-ink-3">{t.description}</span>
+                      </span>
+                    </DM.Item>
+                  ))}
+                  {savedPages?.length ? (
+                    <>
+                      <DM.Separator className="my-1 h-px bg-line" />
+                      <DM.Label className="px-2.5 py-1 text-xs text-ink-3">Saved templates</DM.Label>
+                      {savedPages.map((t) => (
+                        <div key={t.id} className="group flex items-start">
+                          <DM.Item className={`${itemClass} min-w-0 flex-1 items-start py-1.5`} textValue={t.name} onSelect={() => make(undefined, t.id)}>
+                            <span className="w-4 shrink-0 pt-px text-center text-sm">{t.icon ?? <IconPage size={15} className="inline" />}</span>
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate">{t.name}</span>
+                              {t.subpages ? <span className="truncate text-sm text-ink-3">With {t.subpages} subpage{t.subpages === 1 ? "" : "s"}</span> : null}
+                            </span>
+                          </DM.Item>
+                          <DM.Item
+                            aria-label={`Rename ${t.name}`}
+                            className={`${itemClass} size-8 justify-center px-0 opacity-0 group-hover:opacity-100 data-[highlighted]:opacity-100`}
+                            onSelect={() => setRenaming({ kind: "page", id: t.id, name: t.name })}
+                          >
+                            <IconPencil size={14} />
+                          </DM.Item>
+                          {t.mine ? (
+                            <DM.Item
+                              aria-label={`Delete ${t.name}`}
+                              className={`${itemClass} size-8 justify-center px-0 opacity-0 group-hover:opacity-100 data-[highlighted]:opacity-100`}
+                              onSelect={() => setDeleting({ kind: "page", id: t.id, name: t.name })}
+                            >
+                              <IconTrash size={14} />
+                            </DM.Item>
+                          ) : null}
+                        </div>
+                      ))}
+                    </>
+                  ) : null}
+                </DM.SubContent>
+              </DM.Portal>
+            </DM.Sub>
             <DM.Sub>
               <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
                 <IconTable size={15} /> <span className="flex-1">Table</span> <IconChevronRight size={14} className="text-ink-3" />
@@ -120,7 +186,7 @@ export function AddMenu({
                           <DM.Item
                             aria-label={`Rename ${t.name}`}
                             className={`${itemClass} size-8 justify-center px-0 opacity-0 group-hover:opacity-100 data-[highlighted]:opacity-100`}
-                            onSelect={() => setRenaming(t)}
+                            onSelect={() => setRenaming({ kind: "table", id: t.id, name: t.name })}
                           >
                             <IconPencil size={14} />
                           </DM.Item>
@@ -128,7 +194,7 @@ export function AddMenu({
                             <DM.Item
                               aria-label={`Delete ${t.name}`}
                               className={`${itemClass} size-8 justify-center px-0 opacity-0 group-hover:opacity-100 data-[highlighted]:opacity-100`}
-                              onSelect={() => setDeleting(t)}
+                              onSelect={() => setDeleting({ kind: "table", id: t.id, name: t.name })}
                             >
                               <IconTrash size={14} />
                             </DM.Item>
@@ -165,7 +231,7 @@ export function AddMenu({
         open={Boolean(deleting)}
         onOpenChange={(o) => !o && setDeleting(null)}
         title="Delete template?"
-        description={`“${deleting?.name}” will be removed for everyone in the workspace. Tables made from it stay as they are.`}
+        description={`“${deleting?.name}” will be removed for everyone in the workspace. ${deleting?.kind === "page" ? "Pages" : "Tables"} made from it stay as they are.`}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleting(null)}>
@@ -175,7 +241,7 @@ export function AddMenu({
               variant="danger"
               onClick={() =>
                 start(async () => {
-                  const r = await deleteDbTemplate(deleting!.id);
+                  const r = deleting!.kind === "page" ? await deletePageTemplate(deleting!.id) : await deleteDbTemplate(deleting!.id);
                   if (!r.ok) alert(r.error);
                   setDeleting(null);
                   await refresh();
@@ -191,13 +257,13 @@ export function AddMenu({
   );
 }
 
-function RenameTemplate({ template, onDone }: { template: Saved; onDone: () => void }) {
+function RenameTemplate({ template, onDone }: { template: AnySaved; onDone: () => void }) {
   const [name, setName] = useState(template.name);
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
   const save = () =>
     start(async () => {
-      const r = await renameDbTemplate(template.id, name);
+      const r = template.kind === "page" ? await renamePageTemplate(template.id, name) : await renameDbTemplate(template.id, name);
       if (!r.ok) return setError(r.error);
       onDone();
     });

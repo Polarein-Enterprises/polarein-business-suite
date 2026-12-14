@@ -5,13 +5,22 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Popover as RP } from "radix-ui";
-import { Fragment, useEffect, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useRef, useState, useTransition, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { restorePage, setFavorite, updatePageMeta } from "@/server/actions";
-import { RowMenu } from "@/components/shell/PageTree";
+import { setPageCover, updatePageOptions } from "@/server/page-tools";
+import { FAMILIES } from "@/lib/appearance";
+import { patchPageOptions, resolvePageOptions, type PageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
-import { IconStar, IconStarFilled } from "@/components/ui/icons";
+import { IconLock, IconStar, IconStarFilled } from "@/components/ui/icons";
+import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
+import { cx } from "@/components/ui/cx";
+import { PageCover, randomGalleryCover, type CoverValue } from "@/components/page-tools/Cover";
+import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButton";
+import { PageMenu, type SetOption } from "@/components/page-tools/PageMenu";
 
-const Editor = dynamic(() => import("./Editor"), { ssr: false, loading: () => <div className="h-40" /> });
+// ponytail: Editor.tsx doesn't take readOnly yet (owned by the editor work). The prop is passed for when it
+// does; until then the locked body is made inert below.
+const Editor = dynamic(() => import("./Editor"), { ssr: false, loading: () => <div className="h-40" /> }) as ComponentType<{ pageId: string; userName: string; readOnly?: boolean }>;
 
 type Crumb = { id: string; title: string; iconEmoji: string | null };
 const EMOJIS = "📄 📝 📌 📎 📁 🗂️ 📊 📈 📅 ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🖼️ 🧭 🏭 📦 🚚 🗓️ 📣 👋".split(" ");
@@ -41,17 +50,17 @@ function Crumbs({ home, crumbs, title }: { home: { name: string; iconEmoji: stri
   );
 }
 
-function IconPicker({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
+function IconPicker({ value, onChange, disabled }: { value: string | null; onChange: (v: string | null) => void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const pick = (v: string | null) => {
     onChange(v);
     setOpen(false);
   };
   return (
-    <RP.Root open={open} onOpenChange={setOpen}>
+    <RP.Root open={open} onOpenChange={(o) => setOpen(o && !disabled)}>
       <RP.Trigger asChild>
         {value ? (
-          <button type="button" aria-label="Change icon" className="w-fit text-[44px] leading-none">
+          <button type="button" aria-label="Change icon" disabled={disabled} className="w-fit text-[44px] leading-none">
             {value}
           </button>
         ) : (
@@ -80,26 +89,78 @@ function IconPicker({ value, onChange }: { value: string | null; onChange: (v: s
   );
 }
 
+/** Pages that link to this one, under the title (Notion's backlinks). */
+function Backlinks({ links }: { links: { id: string; title: string; iconEmoji: string | null }[] }) {
+  const [open, setOpen] = useState(false);
+  if (!links.length) return null;
+  return (
+    <div className="flex flex-col gap-1 text-sm">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="w-fit text-ink-3 hover:text-ink">
+        ↗ {links.length} backlink{links.length === 1 ? "" : "s"}
+      </button>
+      {open ? (
+        <ul className="flex flex-col gap-0.5 border-l border-line pl-3">
+          {links.map((l) => (
+            <li key={l.id}>
+              <Link href={`/p/${l.id}`} className="text-ink-2 hover:text-ink">
+                {l.iconEmoji ? `${l.iconEmoji} ` : ""}
+                {l.title || "Untitled"}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/** Font style, small text and full width as the editor's own variables (globals.css `.pbs-editor`). */
+function pageStyle(font: PageOptions["font"], small: boolean | undefined): CSSProperties {
+  const style: Record<string, string> = {};
+  if (font === "serif" || font === "mono") style["--font-editor"] = style["--font-headings"] = FAMILIES[font].stack;
+  // ponytail: small text is 13/14 of the global size, so it ignores an Editor font size set in Settings.
+  if (small) style["--fs-editor"] = "calc(var(--fs-global, 14px) * 13 / 14)";
+  return style as CSSProperties;
+}
+
 export function PageView({
   page,
   home,
   crumbs,
   isFavorite,
   userName,
+  options: initialOptions = {},
+  defaults = {},
+  cover: initialCover = { url: null, position: 50 },
+  backlinks = [],
+  lastEdited = null,
+  properties,
 }: {
   page: { id: string; title: string; iconEmoji: string | null; inTrash: boolean };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
   crumbs: Crumb[];
   isFavorite: boolean;
   userName: string;
+  /** The page's own options (sparse) and the person's defaults from Settings ▸ Pages (src/lib/page-options.ts). */
+  options?: PageOptions;
+  defaults?: PageOptions;
+  cover?: CoverValue;
+  backlinks?: { id: string; title: string; iconEmoji: string | null }[];
+  lastEdited?: { name: string | null; at: string } | null;
+  /** A table row's property bar, shown under the title unless the page hides it. */
+  properties?: ReactNode;
 }) {
   const router = useRouter();
   const [title, setTitle] = useState(page.title);
   const [icon, setIcon] = useState(page.iconEmoji);
   const [fav, setFav] = useState(isFavorite);
+  const [raw, setRaw] = useState(initialOptions);
+  const [cover, setCover] = useState(initialCover);
   const [, start] = useTransition();
+  const { status, show } = useUndo();
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const opts = resolvePageOptions(raw, defaults);
 
   // Grow the title box with its text.
   useEffect(() => {
@@ -108,12 +169,35 @@ export function PageView({
       el.style.height = "auto";
       el.style.height = `${el.scrollHeight}px`;
     }
-  }, [title]);
+  }, [title, opts.font, opts.fullWidth]);
 
   const saveTitle = (v: string) => {
     setTitle(v);
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => start(async () => void (await updatePageMeta(page.id, { title: v }))), 500);
+  };
+
+  const setOption: SetOption = (key, value) => {
+    setRaw((r) => patchPageOptions(r, { [key]: value }));
+    start(async () => {
+      const r = await updatePageOptions(page.id, { [key]: value });
+      if (!r.ok) show(r.error);
+    });
+  };
+  const changeCover = (patch: { coverUrl?: string | null; coverPosition?: number }) => {
+    setCover((c) => ({ url: patch.coverUrl !== undefined ? patch.coverUrl : c.url, position: patch.coverUrl !== undefined ? 50 : (patch.coverPosition ?? c.position) }));
+    start(async () => {
+      const r = await setPageCover(page.id, patch);
+      if (!r.ok) show(r.error);
+    });
+  };
+  const toggleFav = () => {
+    setFav(!fav);
+    start(async () => void (await setFavorite(page.id, !fav)));
+  };
+  const addComment = () => {
+    if (!opts.showComments) setOption("showComments", true);
+    window.dispatchEvent(new Event(COMMENTS_EVENT)); // the editor's comments panel listens for this
   };
 
   if (page.inTrash)
@@ -127,49 +211,82 @@ export function PageView({
       </div>
     );
 
+  const width = opts.fullWidth ? "max-w-none" : "max-w-[720px]";
+  const locked = opts.locked;
   return (
-    <article className="mx-auto flex max-w-[720px] flex-col gap-6">
-      <div className="flex items-center gap-2">
+    <div className="flex flex-col" style={pageStyle(opts.font, opts.smallText)} data-page-font={opts.font}>
+      <div className={cx("mx-auto flex w-full items-center gap-2", width)}>
         <Crumbs home={home} crumbs={crumbs} title={title} />
-        <span className="ml-auto flex items-center">
-          <IconButton
-            label={fav ? "Remove from Favorites" : "Add to Favorites"}
-            icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />}
-            onClick={() => {
-              setFav(!fav);
-              start(async () => void (await setFavorite(page.id, !fav)));
-            }}
-          />
-          <RowMenu node={{ id: page.id, title }} />
+        <span className="ml-auto flex items-center gap-1">
+          {locked ? (
+            <Button variant="ghost" size="sm" icon={<IconLock size={14} />} onClick={() => setOption("locked", false)} title="Unlock the page to edit it">
+              Locked
+            </Button>
+          ) : null}
+          <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
+          {opts.showComments ? <CommentsButton /> : null}
+          <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} />
         </span>
       </div>
-      <header className="flex flex-col gap-3 pt-4">
-        <IconPicker
-          value={icon}
-          onChange={(v) => {
-            setIcon(v);
-            start(async () => void (await updatePageMeta(page.id, { iconEmoji: v })));
-          }}
-        />
-        <textarea
-          ref={titleRef}
-          rows={1}
-          value={title}
-          maxLength={500}
-          onChange={(e) => saveTitle(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              document.querySelector<HTMLElement>(".bn-editor")?.focus();
-            }
-          }}
-          placeholder="Untitled"
-          autoFocus={!page.title}
-          aria-label="Page title"
-          className="w-full resize-none overflow-hidden bg-transparent text-[32px] leading-tight font-semibold tracking-[-0.01em] text-ink outline-none placeholder:text-ink-3"
-        />
-      </header>
-      <Editor pageId={page.id} userName={userName} />
-    </article>
+      {cover.url ? (
+        <div className="mt-4">
+          <PageCover pageId={page.id} cover={cover} locked={locked} onChange={changeCover} />
+        </div>
+      ) : null}
+      <article className={cx("mx-auto flex w-full flex-col gap-6", width)}>
+        <header className={cx("group/header relative flex flex-col gap-3", cover.url ? (icon ? "-mt-16" : "pt-6") : "pt-10")}>
+          {locked ? null : (
+            <div className="-ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
+              {icon ? null : (
+                <span className="ml-2.5">
+                  <IconPicker value={null} onChange={(v) => (setIcon(v), start(async () => void (await updatePageMeta(page.id, { iconEmoji: v }))))} />
+                </span>
+              )}
+              {cover.url ? null : (
+                <Button variant="ghost" size="sm" onClick={() => changeCover({ coverUrl: randomGalleryCover() })}>
+                  Add cover
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" onClick={addComment}>
+                Add comment
+              </Button>
+            </div>
+          )}
+          {icon ? <IconPicker value={icon} disabled={locked} onChange={(v) => (setIcon(v), start(async () => void (await updatePageMeta(page.id, { iconEmoji: v }))))} /> : null}
+          <textarea
+            ref={titleRef}
+            rows={1}
+            value={title}
+            maxLength={500}
+            readOnly={locked}
+            onChange={(e) => saveTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                document.querySelector<HTMLElement>("[data-page-body] .bn-editor")?.focus();
+              }
+            }}
+            placeholder="Untitled"
+            autoFocus={!page.title && !locked}
+            aria-label="Page title"
+            style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
+            className="w-full resize-none overflow-hidden bg-transparent text-[32px] leading-tight font-semibold tracking-[-0.01em] text-ink outline-none placeholder:text-ink-3"
+          />
+          {opts.showBacklinks ? <Backlinks links={backlinks} /> : null}
+        </header>
+        {properties && opts.showProperties ? properties : null}
+        <div
+          data-page-body
+          inert={locked || undefined}
+          className={cx(
+            locked && "[&_.bn-side-menu]:hidden [&_.bn-formatting-toolbar]:hidden",
+            !opts.showInlineComments && "[&_.bn-thread-mark]:!bg-transparent [&_.bn-thread-mark]:!border-transparent",
+          )}
+        >
+          <Editor pageId={page.id} userName={userName} readOnly={locked} />
+        </div>
+      </article>
+      <UndoStatus status={status} toast />
+    </div>
   );
 }

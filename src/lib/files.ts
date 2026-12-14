@@ -9,6 +9,7 @@ export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const INLINE_IMAGES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"]);
 export const isInline = (mime: string) => INLINE_IMAGES.has(mime) || mime === "application/pdf" || mime.startsWith("video/") || mime.startsWith("audio/");
 
+const HEIC_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1"]);
 const ascii = (b: Uint8Array, from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
 const starts = (b: Uint8Array, sig: number[], at = 0) => sig.every((x, i) => b[at + i] === x);
 
@@ -26,8 +27,10 @@ export function sniffMime(b: Uint8Array): string | null {
   }
   if (ascii(b, 4, 8) === "ftyp") {
     const brand = ascii(b, 8, 12);
-    if (brand === "avif" || brand === "avis") return "image/avif";
-    if (["heic", "heix", "mif1", "msf1"].includes(brand)) return "image/heic";
+    // Compatible brands follow the minor version: a "mif1" file is AVIF if it lists avif, else HEIC.
+    const compat = ascii(b, 16, Math.min(b.length, 256, (b[2] << 8) | b[3]));
+    if (brand === "avif" || brand === "avis" || ((brand === "mif1" || brand === "msf1") && /avif/.test(compat))) return "image/avif";
+    if (HEIC_BRANDS.has(brand)) return "image/heic";
     if (brand === "M4A ") return "audio/mp4";
     if (brand === "qt  ") return "video/quicktime";
     return "video/mp4";
@@ -55,6 +58,9 @@ export function resolveMime(bytes: Uint8Array, clientMime: string): string {
 
 /** Original filename, trimmed of path parts and control characters. */
 export const cleanName = (name: string) => name.replace(/^.*[\\/]/, "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 255) || "file";
+
+/** iPhone photos are stored as JPEG (src/server/heic.ts): same name, .jpg. */
+export const jpegName = (name: string) => `${name.replace(/\.(heic|heif)$/i, "")}.jpg`;
 
 export function contentDisposition(mime: string, name: string): string {
   const fallback = name.replace(/[^\x20-\x7e]|["\\]/g, "_");

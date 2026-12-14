@@ -693,7 +693,7 @@
   padding-top: 16px;
   line-height: 1.35;
 }
-.pbs-editor [data-content-type="heading"][data-level="1"] { --level: calc(var(--fs-headings, 1em) * 1.6); padding-top: 28px; } /* 24 px */
+.pbs-editor [data-content-type="heading"]:is([data-level="1"], :not([data-level])) { --level: calc(var(--fs-headings, 1em) * 1.6); padding-top: 28px; } /* 24 px */
 .pbs-editor [data-content-type="heading"][data-level="2"] { --level: calc(var(--fs-headings, 1em) * 1.3334); padding-top: 24px; } /* 20 px */
 .pbs-editor [data-content-type="heading"][data-level="3"] { --level: calc(var(--fs-headings, 1em) * 1.1334); padding-top: 20px; } /* 17 px */
 .pbs-editor [data-prev-level="1"] { --prev-level: calc(var(--fs-headings, 1em) * 1.6); }
@@ -1028,6 +1028,173 @@
   border-color: var(--line-strong);
 }
 
+/* Callout (WS-4): an icon and text in a hairline box, no fill. */
+.pbs-editor .pbs-callout {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  margin: 4px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.pbs-editor .pbs-callout-icon {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: calc(1em * var(--lh-editor, 1.6));
+  color: var(--ink-2);
+  font-size: 18px;
+  border-radius: 4px;
+}
+.pbs-editor .pbs-callout-icon:hover { color: var(--ink); outline: 1px solid var(--line-strong); }
+.pbs-editor .pbs-callout-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
+.pbs-editor .pbs-callout-text { flex: 1; min-width: 0; }
+
+/* Columns (WS-4): BlockNote core layout blocks. The column list is a grid; each column holds blocks. */
+.pbs-editor .pbs-columns {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 24px;
+  width: 100%;
+  margin: 4px 0;
+}
+.pbs-editor .pbs-column { min-width: 0; }
+.pbs-editor .pbs-column + .pbs-column { position: relative; }
+.pbs-editor .pbs-column + .pbs-column::before {
+  content: "";
+  position: absolute;
+  inset-block: 4px;
+  left: -12px;
+  border-left: 1px solid var(--line);
+  pointer-events: none;
+}
+@media (max-width: 639px) {
+  .pbs-editor .pbs-columns { grid-auto-flow: row; }
+  .pbs-editor .pbs-column + .pbs-column::before { display: none; }
+}
+
+/* Embeds and bookmark cards (WS-14). */
+.pbs-editor .pbs-embed { width: 100%; display: flex; flex-direction: column; gap: 6px; margin: 4px 0; }
+.pbs-editor .pbs-embed iframe { width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); }
+.pbs-editor .pbs-embed-source { align-self: flex-start; font-size: 12px; color: var(--ink-3) !important; text-decoration: none !important; }
+.pbs-editor .pbs-embed-source:hover { color: var(--ink) !important; }
+.pbs-editor .pbs-embed-empty { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+.pbs-editor .pbs-embed-empty input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--line-input);
+  border-radius: 4px;
+}
+.pbs-editor .pbs-embed-empty input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
+.pbs-editor .pbs-embed-empty button { height: 32px; padding: 0 12px; font-size: 13px; color: var(--ink); border: 1px solid var(--ink); border-radius: 4px; }
+.pbs-editor .pbs-embed-empty p { width: 100%; font-size: 12px; color: var(--danger); }
+.pbs-editor a.pbs-bookmark {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin: 4px 0;
+  padding: 12px 14px;
+  color: var(--ink);
+  text-decoration: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.pbs-editor a.pbs-bookmark:hover { border-color: var(--line-strong); text-decoration: none; }
+.pbs-editor .pbs-bookmark-title { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pbs-editor .pbs-bookmark-desc { font-size: 13px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pbs-editor .pbs-bookmark-url { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
+.pbs-editor .pbs-bookmark-url img { border-radius: 2px; }
+
+/* "Embed this link?" after pasting a bare URL, placed against the editor container. */
+.pbs-editor .bn-container { position: relative; }
+.pbs-editor .pbs-paste-menu {
+  position: absolute;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.pbs-editor .pbs-paste-menu button { height: 30px; padding: 0 10px; text-align: left; font-size: 13px; color: var(--ink-2); border-radius: 4px; }
+.pbs-editor .pbs-paste-menu button:hover,
+.pbs-editor .pbs-paste-menu button:focus-visible { color: var(--ink); outline: 1px solid var(--line-strong); outline-offset: -1px; }
+
+/* @ mention chips (WS-7): ink-2 text, no fill; a page chip is a link. */
+.pbs-editor .pbs-mention {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  padding: 0 3px;
+  color: var(--ink-2) !important;
+  font-weight: 500;
+  text-decoration: none !important;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.pbs-editor a.pbs-mention { text-decoration: underline !important; text-decoration-color: var(--line-strong) !important; text-underline-offset: 3px; }
+.pbs-editor .pbs-mention:hover { color: var(--ink) !important; outline: 1px solid var(--line-strong); }
+.pbs-editor .pbs-mention > button { color: inherit; font: inherit; }
+.pbs-editor .pbs-mention-date { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+/* Comments (WS-8): highlighted text gets an underline, not a fill; cards are hairlines. */
+.pbs-editor .bn-thread-mark { background: transparent !important; border-bottom: 2px solid var(--line-strong); }
+.pbs-editor .bn-thread-mark .bn-thread-mark-selected { background: transparent !important; }
+.pbs-editor .bn-thread-mark:has(.bn-thread-mark-selected) { border-bottom-color: var(--ink); }
+.pbs-editor .bn-thread,
+.pbs-comments .bn-thread {
+  background: var(--canvas) !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: none !important;
+}
+.pbs-editor .bn-thread[data-selected="true"],
+.pbs-comments .pbs-panel-thread:focus-within .bn-thread { border-color: var(--line-strong) !important; }
+.pbs-editor .pbs-floating-comment { display: flex; flex-direction: column; gap: 4px; background: var(--canvas); }
+.pbs-comment-attach { display: flex; align-items: center; gap: 8px; padding: 2px 4px; font-size: 12px; color: var(--ink-3); }
+.pbs-comment-attach button { color: var(--ink-2); }
+.pbs-comment-attach button:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.pbs-comment-attach [role="alert"] { color: var(--danger); }
+.pbs-editor .pbs-comments {
+  position: fixed;
+  z-index: 30;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, 100vw);
+  background: var(--canvas);
+  border-left: 1px solid var(--line);
+}
+.pbs-comments > header { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.pbs-comments > header h2 { font-size: 15px; font-weight: 600; }
+.pbs-comments > header [role="tablist"] { display: flex; gap: 12px; }
+.pbs-comments > header [role="tab"] { height: 56px; font-size: 13px; color: var(--ink-2); border-bottom: 2px solid transparent; }
+.pbs-comments > header [role="tab"][aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+.pbs-comments > header [role="tab"] .num { color: var(--ink-3); }
+.pbs-comments-close { margin-left: auto; width: 28px; height: 28px; font-size: 18px; color: var(--ink-2); }
+.pbs-comments-close:hover { color: var(--ink); }
+.pbs-comment-new { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.pbs-comment-new .bn-editor { min-height: 56px; padding: 8px 10px; border: 1px solid var(--line-input); border-radius: 4px; font-size: 14px; }
+.pbs-comment-new .bn-editor:focus-within { outline: 2px solid var(--ink); outline-offset: -1px; }
+.pbs-comment-new-bar { display: flex; align-items: center; }
+.pbs-comment-send { margin-left: auto; height: 28px; padding: 0 12px; font-size: 13px; color: var(--ink); border: 1px solid var(--ink); border-radius: 4px; }
+.pbs-comments-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 24px; }
+.pbs-comments-empty { font-size: 13px; color: var(--ink-3); }
+.pbs-panel-thread .bn-thread { width: 100% !important; }
+
 /* ProgressBar sheen: a soft light band drifting across the fill. */
 .pbs-sheen {
   background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.25), transparent);
@@ -1304,4 +1471,128 @@ main textarea[aria-label="Page title"] {
       animation: reckon-fade-out var(--duration-fade) ease-out forwards !important;
     }
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Drag and drop (src/components/dnd/DndProvider.tsx)                   */
+/* ------------------------------------------------------------------ */
+/*
+ * The one shadow PBS allows (DESIGN.md, PBS-only exceptions): the lifted copy that follows the pointer.
+ * Reckon's --shadow-pop, so a drag looks the same in both apps.
+ */
+:root {
+  --shadow-drag: 0 24px 48px -16px oklch(0 0 0 / 0.8), 0 0 0 1px var(--line-strong);
+}
+
+/*
+ * macOS selection and drop states: the one place PBS fills (DESIGN.md, PBS-only exceptions). Monochrome:
+ * ink at 14 % while the list has focus, 8 % when it doesn't (macOS's accent / inactive grey).
+ */
+:root {
+  --select-fill: color-mix(in oklch, var(--ink) 14%, transparent);
+  --select-fill-idle: color-mix(in oklch, var(--ink) 8%, transparent);
+  --drop-fill: color-mix(in oklch, var(--ink) 7%, transparent);
+}
+
+/*
+ * A drop target. While a fitting drag hovers it (data-over), a rounded 2 px ink outline with a faint fill fades
+ * in and grows from 0.96 to 1 on the popover spring, like Finder highlighting a folder. Transform and opacity only.
+ */
+@utility drop-target {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 6px;
+    background: var(--drop-fill);
+    box-shadow: inset 0 0 0 2px var(--ink);
+    opacity: 0;
+    transform: scale(0.96);
+    transition:
+      opacity var(--duration-fade) ease-out,
+      transform var(--duration-spring-popover) var(--ease-spring-popover);
+    pointer-events: none;
+  }
+  &[data-over]::after {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/*
+ * A selectable row (data-selected): a filled, 6 px rounded highlight inset 4 px from the list's edges. Runs of
+ * selected rows join into one block, rounded only at its ends, as macOS draws a range.
+ */
+@utility select-row {
+  position: relative;
+  isolation: isolate;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 4px;
+    z-index: -1;
+    border-radius: 6px;
+    background: var(--select-fill-idle);
+    opacity: 0;
+    pointer-events: none;
+  }
+  &[data-selected]::before {
+    opacity: 1;
+  }
+  :focus-within > &[data-selected]::before {
+    background: var(--select-fill);
+  }
+  &[data-selected] + &[data-selected]::before {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+  &[data-selected]:has(+ [data-selected])::before {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+}
+
+/* Rubber-band selection: a translucent rectangle with a 1 px border. */
+.marquee {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  background: var(--select-fill-idle);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ink) 45%, transparent);
+}
+
+/* macOS list insertion point: a 2 px ink line with a small open circle at its left end. */
+.insertion-line {
+  position: absolute;
+  left: 0;
+  right: 4px;
+  top: -1px;
+  height: 2px;
+  background: var(--ink);
+  border-radius: 1px;
+  pointer-events: none;
+  transition:
+    transform var(--duration-spring-list) var(--ease-spring-list),
+    opacity var(--duration-fade) ease-out;
+  &::before {
+    content: "";
+    position: absolute;
+    left: -6px;
+    top: -3px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 2px solid var(--ink);
+    background: var(--canvas);
+  }
+}
+
+/* Page tree while one of its rows is dragged: rows and headers slide on the list spring. */
+[data-tree-dragging] [data-tree-item] {
+  transition: transform var(--duration-spring-list) var(--ease-spring-list);
+}
+/* The dragged block stays in place of the gap, dimmed. */
+[data-tree-item][data-lifted] {
+  opacity: 0.4;
 }

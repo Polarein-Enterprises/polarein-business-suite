@@ -1,3 +1,4 @@
+import { generateKeyBetween } from "fractional-indexing";
 /** Page tree helpers shared by the server and the sidebar. Pure, so they're tested on their own. */
 export type PageNode = {
   id: string;
@@ -36,4 +37,29 @@ export function isSelfOrDescendant(parents: Map<string, string | null>, pageId: 
     if (cur === pageId) return true;
   }
   return false;
+}
+
+export type PageMove = { pageId: string; parentId: string | null; teamspaceId: string | null; beforeId?: string | null; afterId?: string | null };
+
+/**
+ * The rows after a move, as the server will store it (the optimistic sidebar): under `parentId`, or at the top of
+ * `teamspaceId` (null: My pages), between `beforeId` and `afterId`, or last when neither is given.
+ * Unchanged when the page is missing or the keys are unusable.
+ */
+export function movePageRows<T extends PageNode>(rows: T[], m: PageMove): T[] {
+  if (!rows.some((r) => r.id === m.pageId)) return rows;
+  const parent = m.parentId ? rows.find((r) => r.id === m.parentId) : undefined;
+  const teamspaceId = parent ? parent.teamspaceId : m.teamspaceId;
+  const pos = (id: string | null | undefined) => (id ? (rows.find((r) => r.id === id)?.position ?? null) : null);
+  const last = rows
+    .filter((r) => r.id !== m.pageId && (m.parentId ? r.parentId === m.parentId : !r.parentId && r.teamspaceId === teamspaceId))
+    .sort(byPosition)
+    .at(-1);
+  const append = m.beforeId === undefined && m.afterId === undefined;
+  try {
+    const position = generateKeyBetween(append ? (last?.position ?? null) : pos(m.beforeId), append ? null : pos(m.afterId));
+    return rows.map((r) => (r.id === m.pageId ? { ...r, parentId: m.parentId, teamspaceId, position } : r));
+  } catch {
+    return rows;
+  }
 }

@@ -4,7 +4,7 @@
 import { useId, useMemo, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { addResource, removeResource, updateTeamspace } from "@/server/actions";
 import type { TeamspaceOverview } from "@/server/pages";
-import { ExpansionProvider, HomeSection } from "@/components/shell/PageTree";
+import { ExpansionProvider, HomeSection, useTree } from "@/components/shell/PageTree";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
@@ -223,9 +223,11 @@ export function Resources({ teamspaceId, resources }: { teamspaceId: string; res
 /** The teamspace's page tree, the same rows as the sidebar but with its own open-row state. */
 export function TeamspacePages({ ts, rows }: { ts: Pick<Ts, "id" | "name" | "iconEmoji" | "iconUrl" | "showProgress">; rows: TeamspaceOverview["pages"] }) {
   const roots = useMemo(() => buildTrees(rows).get(`ts:${ts.id}`) ?? [], [rows, ts.id]);
+  // The sidebar's tree for this teamspace moves optimistically when a row is dropped; fall back to the page's rows.
+  const { trees } = useTree();
   return (
     <ExpansionProvider storageKey={`pbs.teamspace.${ts.id}.expanded`}>
-      <HomeSection label={ts.name} icon={ts.iconEmoji || ts.iconUrl ? <TeamspaceIcon emoji={ts.iconEmoji} url={ts.iconUrl} /> : null} teamspaceId={ts.id} roots={roots} showProgress={ts.showProgress} />
+      <HomeSection label={ts.name} icon={ts.iconEmoji || ts.iconUrl ? <TeamspaceIcon emoji={ts.iconEmoji} url={ts.iconUrl} /> : null} teamspaceId={ts.id} roots={trees.has(`ts:${ts.id}`) ? undefined : roots} showProgress={ts.showProgress} />
     </ExpansionProvider>
   );
 }

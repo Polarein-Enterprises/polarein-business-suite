@@ -1,0 +1,192 @@
+"use client";
+
+/*
+ * WS-8 comments, on BlockNote's comments feature (@blocknote/core/comments + @blocknote/react, MPL-2.0;
+ * not an xl-* package). Threads live in the page's Yjs doc (YjsThreadStore, map "threads"), so they
+ * save with the page body and sync live between co-editors.
+ * - Block comments: select text (or "Comment" in a block's drag-handle menu) and the floating composer opens.
+ * - Page comments: the side panel's composer; a thread with metadata { page: true } and no mark in the text.
+ * Attachments: images and files uploaded with uploadFile, added to the comment as image / file blocks.
+ * ponytail: YjsThreadStore trusts every client that can write the doc (BlockNote's own caveat). Move to a
+ * server-checked thread store once sign-in (7.6) gives the collab server real identities.
+ */
+import type { BlockNoteEditor } from "@blocknote/core";
+import { CommentEditorSubmitExtension, CommentsExtension, type ThreadData, type ThreadStore } from "@blocknote/core/comments";
+import { BlockNoteView } from "@blocknote/mantine";
+import {
+  FloatingComposer,
+  getReferenceText,
+  SuggestionMenuController,
+  Thread,
+  useBlockNoteEditor,
+  useCreateBlockNote,
+  useExtensionState,
+  useThreads,
+} from "@blocknote/react";
+import { useContext, useRef, useState, type ComponentProps } from "react";
+import { uploadFile } from "@/lib/upload-client";
+import type { EditorDirectory } from "@/server/editor-actions";
+import { commentSchema, DirectoryContext } from "./blocks";
+import { mentionItems } from "./menus";
+
+/** A monochrome initials avatar as a data URL (BlockNote's comment cards want an image). */
+export function avatarFor(name: string) {
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect x="0.5" y="0.5" width="39" height="39" rx="19.5" fill="black" stroke="#5c5c5c"/><text x="20" y="25" font-family="system-ui,sans-serif" font-size="14" font-weight="600" fill="#eee" text-anchor="middle">${initials.replace(/[<&>]/g, "")}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export const resolveUsersFrom = (get: () => EditorDirectory) => async (ids: string[]) =>
+  ids.map((id) => {
+    const name = get().people.find((p) => p.id === id)?.name ?? "Someone";
+    return { id, username: name, avatarUrl: avatarFor(name) };
+  });
+
+/** Uploads a picked file and appends it to a comment editor as an image or file block. */
+export function AttachButton({ editor, pageId }: { editor: BlockNoteEditor<any, any, any>; pageId: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  return (
+    <div className="pbs-comment-attach">
+      <button type="button" onClick={() => input.current?.click()} disabled={state.busy}>
+        {state.busy ? "Uploading…" : "Attach image or file"}
+      </button>
+      {state.error ? <span role="alert">{state.error}</span> : null}
+      <input
+        ref={input}
+        type="file"
+        hidden
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          setState({ busy: true });
+          try {
+            const url = await uploadFile(file, pageId);
+            const block = file.type.startsWith("image/") ? { type: "image", props: { url, name: file.name, previewWidth: 240 } } : { type: "file", props: { url, name: file.name } };
+            const doc = editor.document;
+            editor.insertBlocks([block as never, { type: "paragraph" } as never], doc[doc.length - 1], "after");
+            setState({ busy: false });
+          } catch (err) {
+            setState({ busy: false, error: err instanceof Error ? err.message : "Couldn't upload the file." });
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+/** A comment editor of our own: the comment schema, uploads, and the @ picker. */
+function useCommentEditor(pageId: string, placeholder: string, onSubmit: (editor: BlockNoteEditor<any, any, any>) => Promise<void>) {
+  const submit = useRef(onSubmit);
+  submit.current = onSubmit;
+  return useCreateBlockNote({
+    schema: commentSchema,
+    trailingBlock: false,
+    uploadFile: (file: File) => uploadFile(file, pageId),
+    placeholders: { emptyDocument: placeholder, default: placeholder },
+    extensions: [CommentEditorSubmitExtension({ submitOnEnter: true, onSubmit: (ed) => submit.current(ed) })],
+  });
+}
+
+const isEmptyBody = (ed: BlockNoteEditor<any, any, any>) =>
+  ed.document.every((b) => b.type === "paragraph" && (!Array.isArray(b.content) || b.content.length === 0) && !b.children.length);
+
+/** New page-level comment: composer at the top of the panel. */
+function PageComposer({ threadStore, pageId }: { threadStore: ThreadStore; pageId: string }) {
+  const dir = useContext(DirectoryContext)!;
+  const editor = useCommentEditor(pageId, "Comment on this page… (@ to mention)", async (ed) => {
+    if (isEmptyBody(ed)) return;
+    await threadStore.createThread({ initialComment: { body: ed.document }, metadata: { page: true } });
+    ed.removeBlocks(ed.document);
+  });
+  return (
+    <div className="pbs-comment-new">
+      <BlockNoteView editor={editor} theme="dark" sideMenu={false} slashMenu={false} formattingToolbar={false} tableHandles={false} className="pbs-comment-editor">
+        <SuggestionMenuController triggerCharacter="@" getItems={async (q) => mentionItems(editor, dir, q)} />
+      </BlockNoteView>
+      <div className="pbs-comment-new-bar">
+        <AttachButton editor={editor} pageId={pageId} />
+        <button type="button" className="pbs-comment-send" onClick={() => void editor.getExtension(CommentEditorSubmitExtension)?.submit()}>
+          Comment
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** One thread in the panel; its reply box is our own editor so replies can carry attachments too. */
+function PanelThread({ thread, threadStore, pageId, referenceText, selected, onSelect }: { thread: ThreadData; threadStore: ThreadStore; pageId: string; referenceText: string; selected: boolean; onSelect: () => void }) {
+  const reply = useCommentEditor(pageId, "Reply…", async (ed) => {
+    if (isEmptyBody(ed)) return;
+    await threadStore.addComment({ comment: { body: ed.document }, threadId: thread.id });
+    ed.removeBlocks(ed.document);
+  });
+  return (
+    <div className="pbs-panel-thread" onFocus={onSelect} onClick={onSelect}>
+      <Thread thread={thread} selected={selected} referenceText={referenceText} newCommentEditor={reply} tabIndex={0} />
+      {selected ? <AttachButton editor={reply} pageId={pageId} /> : null}
+    </div>
+  );
+}
+
+/** Side panel: page comments plus every block thread, open or resolved. Rendered inside BlockNoteView. */
+export function CommentsPanel({ pageId, onClose }: { pageId: string; onClose: () => void }) {
+  const editor = useBlockNoteEditor<any, any, any>();
+  const comments = editor.getExtension(CommentsExtension)!;
+  const threads = useThreads();
+  const positions = useExtensionState(CommentsExtension, { editor, selector: (s) => s.threadPositions });
+  const [tab, setTab] = useState<"open" | "resolved">("open");
+  const [selected, setSelected] = useState<string | null>(null);
+  const all = [...threads.values()].filter((t) => !t.deletedAt);
+  const list = all.filter((t) => t.resolved === (tab === "resolved")).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const count = (resolved: boolean) => all.filter((t) => t.resolved === resolved).length;
+  return (
+    <aside className="pbs-comments" aria-label="Comments">
+      <header>
+        <h2>Comments</h2>
+        <div role="tablist" aria-label="Show">
+          {(["open", "resolved"] as const).map((t) => (
+            <button key={t} role="tab" type="button" aria-selected={tab === t} onClick={() => setTab(t)}>
+              {t === "open" ? "Open" : "Resolved"} <span className="num">{count(t === "resolved")}</span>
+            </button>
+          ))}
+        </div>
+        <button type="button" aria-label="Close comments" className="pbs-comments-close" onClick={onClose}>
+          ×
+        </button>
+      </header>
+      {tab === "open" ? <PageComposer threadStore={comments.threadStore} pageId={pageId} /> : null}
+      <div className="pbs-comments-list">
+        {list.length ? null : <p className="pbs-comments-empty">{tab === "open" ? "No open comments." : "No resolved comments."}</p>}
+        {list.map((t) => {
+          const pos = positions.get(t.id);
+          const ref = t.metadata?.page ? "On this page" : pos ? `On “${getReferenceText(editor, pos)}”` : "On text that was removed";
+          return <PanelThread key={t.id} thread={t} threadStore={comments.threadStore} pageId={pageId} referenceText={ref} selected={selected === t.id} onSelect={() => setSelected(t.id)} />;
+        })}
+      </div>
+    </aside>
+  );
+}
+
+/** BlockNote's floating composer (new block comment) with an attach button under it. */
+export const composerWithAttach = (pageId: string) =>
+  function ComposerWithAttach(props: ComponentProps<typeof FloatingComposer>) {
+    return (
+      <div className="pbs-floating-comment">
+        <FloatingComposer {...props} />
+        <AttachButton editor={props.newCommentEditor} pageId={pageId} />
+      </div>
+    );
+  };
+
+/** BlockNote's floating thread (click a highlighted comment) with an attach button for the reply. */
+export const threadWithAttach = (pageId: string) =>
+  function ThreadWithAttach(props: ComponentProps<typeof Thread>) {
+    return (
+      <div className="pbs-floating-comment">
+        <Thread {...props} />
+        {props.newCommentEditor ? <AttachButton editor={props.newCommentEditor} pageId={pageId} /> : null}
+      </div>
+    );
+  };

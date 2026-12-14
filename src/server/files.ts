@@ -47,7 +47,7 @@ export async function saveFile(user: CurrentUser, input: { bytes: Uint8Array; na
 export async function requireFile(user: CurrentUser, id: string) {
   const [file] = await db.select().from(schema.files).where(and(eq(schema.files.id, id), eq(schema.files.workspaceId, user.workspaceId)));
   if (!file) throw new AppError("NOT_FOUND", "This file doesn't exist or you can't open it.");
-  if (file.pageId) await requirePage(user, file.pageId);
+  if (file.pageId) await requirePage(user, file.pageId, "view");
   return file;
 }
 

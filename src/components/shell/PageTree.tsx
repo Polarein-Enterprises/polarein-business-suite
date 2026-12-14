@@ -3,73 +3,67 @@
 import { DropdownMenu as DM } from "radix-ui";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useMemo, useState, useTransition, type DragEvent, type ReactNode } from "react";
-import { createPage, duplicatePage, movePage, moveTeamspace, setFavorite, trashPage } from "@/server/actions";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import { useDndMonitor, useDraggable, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from "@dnd-kit/core";
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { createPage, duplicatePage, movePage, setFavorite, trashPage } from "@/server/actions";
 import { IconButton } from "@/components/ui/Button";
 import { IconChevronRight, IconCopy, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
 import { AddMenu } from "@/components/database/AddMenu";
 import { cx } from "@/components/ui/cx";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
-import { PAGE_MIME, TEAMSPACE_MIME, carries, dropNeighbours, isId, readDrag } from "@/lib/dnd";
-import { buildTrees, type TreeNode } from "@/lib/tree";
+import { DragCard, handles, noNativeDrag, useDnd, type DragData } from "@/components/dnd/DndProvider";
+import { placement, treeHit, treeShifts, type Box, type Placement, type TreeItemKind, type TreeRow } from "@/lib/dnd";
+import { buildTrees, movePageRows, type PageMove, type TreeNode } from "@/lib/tree";
 import type { Sidebar } from "@/server/pages";
 
-/* ---------- shared state: favourites, the row being dragged ---------- */
+/* ---------- shared state: favourites and the (optimistic) page trees ---------- */
 
 type Ctx = {
   favIds: Set<string>;
-  dragId: string | null;
-  setDragId: (id: string | null) => void;
-  siblingsOf: (n: TreeNode) => TreeNode[];
+  trees: Map<string, TreeNode[]>;
   parents: Map<string, string | null>;
+  /** Moves a page at once in every tree, then on the server; the server's answer replaces the guess. */
+  move: (m: PageMove) => void;
 };
 const TreeCtx = createContext<Ctx | null>(null);
-const useTree = () => useContext(TreeCtx)!;
-
-export function useTrees(sidebar: Sidebar) {
-  return useMemo(() => buildTrees(sidebar.pages), [sidebar.pages]);
-}
+export const useTree = () => useContext(TreeCtx)!;
 
 export function TreeProvider({ sidebar, children }: { sidebar: Sidebar; children: ReactNode }) {
-  const [dragId, setDragId] = useState<string | null>(null);
-  const trees = useTrees(sidebar);
-  const parents = useMemo(() => new Map(sidebar.pages.map((p) => [p.id, p.parentId])), [sidebar.pages]);
+  const [pages, guess] = useOptimistic(sidebar.pages, (rows: Sidebar["pages"], m: PageMove) => movePageRows(rows, m));
+  const [, start] = useTransition();
+  const trees = useMemo(() => buildTrees(pages), [pages]);
+  const parents = useMemo(() => new Map(pages.map((p) => [p.id, p.parentId])), [pages]);
   const ctx: Ctx = {
     favIds: new Set(sidebar.favorites.map((f) => f.id)),
-    dragId,
-    setDragId,
+    trees,
     parents,
-    siblingsOf: (n) => {
-      if (n.parentId) {
-        const find = (list: TreeNode[]): TreeNode[] | undefined => {
-          for (const x of list) {
-            if (x.id === n.parentId) return x.children;
-            const r = find(x.children);
-            if (r) return r;
-          }
-        };
-        for (const roots of trees.values()) {
-          const r = find(roots);
-          if (r) return r;
-        }
-      }
-      return trees.get(n.teamspaceId ? `ts:${n.teamspaceId}` : "mine") ?? [];
-    },
+    move: (m) =>
+      start(async () => {
+        guess(m);
+        const r = await movePage(m);
+        if (!r.ok) alert(r.error);
+      }),
   };
   return <TreeCtx.Provider value={ctx}>{children}</TreeCtx.Provider>;
 }
 
-/* ---------- which rows are open: one set per tree, so the sidebar and the Workspace page open independently ---------- */
+/* ---------- which rows are open: one set per tree, so the sidebar and a teamspace page open independently ---------- */
 
-type Expansion = { expanded: Set<string>; toggle: (id: string, open?: boolean) => void };
+type Expansion = { expanded: Set<string>; toggle: (id: string, open?: boolean) => void; scope: string };
 const ExpansionCtx = createContext<Expansion | null>(null);
 const useExpansion = () => useContext(ExpansionCtx)!;
 
-/** `storageKey` remembers open rows across visits; `followActive` also opens the ancestors of the page being viewed. */
+/**
+ * One page tree. `storageKey` remembers open rows across visits (and names the tree for drag and drop);
+ * `followActive` also opens the ancestors of the page being viewed.
+ */
 export function ExpansionProvider({ storageKey, followActive = false, children }: { storageKey: string; followActive?: boolean; children: ReactNode }) {
   const pathname = usePathname();
   const { parents } = useTree();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     try {
@@ -89,6 +83,7 @@ export function ExpansionProvider({ storageKey, followActive = false, children }
 
   const value: Expansion = {
     expanded,
+    scope: storageKey,
     toggle: (id, open) =>
       setExpanded((prev) => {
         const next = new Set(prev);
@@ -98,138 +93,409 @@ export function ExpansionProvider({ storageKey, followActive = false, children }
         return next;
       }),
   };
-  return <ExpansionCtx.Provider value={value}>{children}</ExpansionCtx.Provider>;
+  useTreeDrag(root, value);
+  return (
+    <ExpansionCtx.Provider value={value}>
+      <div ref={root} className="relative">
+        {children}
+        <div aria-hidden data-insertion-line className="insertion-line opacity-0" />
+      </div>
+    </ExpansionCtx.Provider>
+  );
+}
+
+/* ---------- dragging a row inside its tree (the gap maths is src/lib/dnd.ts) ---------- */
+
+type Anchor = { id: string; where: "before" | "after" } | { home: string | null };
+type TreeDrag = {
+  id: string;
+  depth: number;
+  els: HTMLElement[];
+  items: (Box & { kind: TreeItemKind })[];
+  /** The dragged block: its row and open children, items[b0..b1]. */
+  b0: number;
+  b1: number;
+  /** Visible rows without the block. */
+  rows: TreeRow[];
+  origin: Placement;
+  /** The gap: the block sits right before items[at]. */
+  at: number;
+  anchor: Anchor | null;
+  nest: string | null;
+  header: HTMLElement | null;
+  hold: { id: string; timer: ReturnType<typeof setTimeout> } | null;
+  inside: boolean;
+  pointer: { x: number; y: number } | null;
+  off: () => void;
+};
+
+const NEST_HOLD_MS = 500;
+const INDENT = 14;
+
+const rowOf = (el: HTMLElement): TreeRow => ({ id: el.dataset.id!, parentId: el.dataset.parent || null, home: el.dataset.home || null, depth: Number(el.dataset.depth) });
+const isRow = (el: HTMLElement | undefined) => el?.dataset.treeItem === "row";
+/** Layout top inside `root`, ignoring transforms (offsetTop), so a moving row measures where it really is. */
+function topWithin(el: HTMLElement, root: HTMLElement) {
+  let y = 0;
+  for (let cur: HTMLElement | null = el; cur && cur !== root; cur = cur.offsetParent as HTMLElement | null) y += cur.offsetTop;
+  return y;
+}
+const sameAnchor = (a: Anchor | null, b: Anchor | null) => JSON.stringify(a) === JSON.stringify(b);
+const samePlace = (a: Placement, b: Placement) => a.parentId === b.parentId && a.home === b.home && a.beforeId === b.beforeId && a.afterId === b.afterId;
+
+/**
+ * macOS-style tree dragging. The dragged row (with its open children) is the dimmed placeholder; it slides to the
+ * gap under the pointer while the rows in between slide aside on the list spring. Holding the middle of a row for
+ * 500 ms nests into it (highlight, and a collapsed page springs open, like Finder's spring-loaded folders); a
+ * section header takes the page at its top level. Everything moves by transform, set straight on the elements,
+ * so React renders nothing while the pointer moves.
+ */
+function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansion) {
+  const { move } = useTree();
+  const { announce } = useDnd();
+  const st = useRef<TreeDrag | null>(null);
+  const latest = useRef(expansion);
+  useLayoutEffect(() => {
+    latest.current = expansion;
+  });
+  const own = (e: { active: { data: { current?: unknown } } }) => (e.active.data.current as DragData | undefined)?.tree === expansion.scope;
+
+  const placeOf = (d: TreeDrag, a: Anchor | null): Placement | null =>
+    !a ? null : "home" in a ? { parentId: null, home: a.home, beforeId: null, afterId: null, depth: 0 } : placement(d.rows, a.id, a.where);
+
+  function measure(d: TreeDrag) {
+    const r = root.current!;
+    d.els = [...r.querySelectorAll<HTMLElement>("[data-tree-item]")];
+    d.items = d.els.map((el) => ({ top: topWithin(el, r), height: el.offsetHeight, kind: el.dataset.treeItem as TreeItemKind }));
+    d.b0 = d.els.findIndex((el) => isRow(el) && el.dataset.id === d.id);
+    d.b1 = d.b0;
+    while (isRow(d.els[d.b1 + 1]) && Number(d.els[d.b1 + 1].dataset.depth) > d.depth) d.b1++;
+    d.rows = d.els.flatMap((el, i) => (isRow(el) && (i < d.b0 || i > d.b1) ? [rowOf(el)] : []));
+    // Find the gap again from what it was anchored to (rows may have opened since).
+    const a = d.anchor;
+    const i = !a ? -1 : "home" in a ? d.els.findIndex((el) => el.dataset.treeItem === "empty" && (el.dataset.home || null) === a.home) : d.els.findIndex((el) => isRow(el) && el.dataset.id === a.id);
+    if (i < 0) {
+      d.anchor = null;
+      d.at = d.b0;
+    } else d.at = a && "where" in a && a.where === "after" ? i + 1 : i;
+    for (let k = d.b0; k <= d.b1; k++) d.els[k].setAttribute("data-lifted", "");
+  }
+
+  const lineEl = () => root.current?.querySelector<HTMLElement>(":scope > [data-insertion-line]");
+
+  function apply(d: TreeDrag) {
+    const s = treeShifts(d.items, d.b0, d.b1, d.at);
+    const p = placeOf(d, d.anchor);
+    const dx = p ? (p.depth - d.depth) * INDENT : 0;
+    d.els.forEach((el, i) => {
+      const x = i >= d.b0 && i <= d.b1 ? dx : 0;
+      el.style.transform = s[i] || x ? `translate3d(${x}px, ${s[i]}px, 0)` : "";
+    });
+    // macOS insertion point at the top of the gap, indented to the depth the page will land at.
+    const line = lineEl();
+    if (!line) return;
+    const show = Boolean(p && !d.nest && !d.header);
+    if (p) {
+      const appearing = show && line.style.opacity !== "1";
+      if (appearing) line.style.transition = "none"; // appear in place, then glide between gaps
+      line.style.transform = `translate3d(${4 + p.depth * INDENT + 30}px, ${d.items[d.b0].top + s[d.b0]}px, 0)`;
+      if (appearing) void line.offsetWidth, (line.style.transition = "");
+    }
+    line.style.opacity = show ? "1" : "0";
+  }
+
+  const flag = (el: HTMLElement | null | undefined, on: boolean) => (on ? el?.setAttribute("data-over", "") : el?.removeAttribute("data-over"));
+  const rowEl = (d: TreeDrag, id: string) => d.els.find((el) => isRow(el) && el.dataset.id === id);
+  const setNest = (d: TreeDrag, id: string | null) => {
+    if (d.nest === id) return;
+    if (d.nest) flag(rowEl(d, d.nest), false);
+    d.nest = id;
+    if (id) flag(rowEl(d, id), true);
+    apply(d);
+  };
+  const setHeader = (d: TreeDrag, el: HTMLElement | null) => {
+    if (d.header === el) return;
+    flag(d.header, false);
+    d.header = el;
+    flag(el, true);
+    apply(d);
+  };
+  const clearHold = (d: TreeDrag) => {
+    if (d.hold) clearTimeout(d.hold.timer);
+    d.hold = null;
+  };
+  const say = (d: TreeDrag) => {
+    const a = d.anchor;
+    if (!a) return;
+    if ("home" in a) return announce("At the top of an empty section.");
+    announce(`${a.where === "before" ? "Before" : "After"} ${rowEl(d, a.id)?.dataset.title || "Untitled"}.`);
+  };
+
+  function start(e: DragStartEvent) {
+    const r = root.current;
+    const data = e.active.data.current as DragData;
+    const el = r?.querySelector<HTMLElement>(`[data-tree-item="row"][data-id="${data.page!.id}"]`);
+    if (!r || !el) return;
+    const d: TreeDrag = { id: data.page!.id, depth: Number(el.dataset.depth), els: [], items: [], b0: 0, b1: 0, rows: [], origin: null!, at: 0, anchor: null, nest: null, header: null, hold: null, inside: true, pointer: null, off: () => {} };
+    const ev = e.activatorEvent;
+    if (ev instanceof MouseEvent) d.pointer = { x: ev.clientX, y: ev.clientY };
+    else if (typeof TouchEvent !== "undefined" && ev instanceof TouchEvent && ev.touches[0]) d.pointer = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+    if (d.pointer) {
+      const onPointer = (p: PointerEvent) => void (d.pointer = { x: p.clientX, y: p.clientY });
+      const onTouch = (t: TouchEvent) => void (t.touches[0] && (d.pointer = { x: t.touches[0].clientX, y: t.touches[0].clientY }));
+      window.addEventListener("pointermove", onPointer, { passive: true });
+      window.addEventListener("touchmove", onTouch, { passive: true });
+      d.off = () => {
+        window.removeEventListener("pointermove", onPointer);
+        window.removeEventListener("touchmove", onTouch);
+      };
+    }
+    measure(d);
+    const all = d.els.filter(isRow).map(rowOf);
+    const me = all.find((x) => x.id === d.id)!;
+    const sibs = all.filter((x) => x.parentId === me.parentId && (me.parentId !== null || x.home === me.home));
+    const j = sibs.indexOf(me);
+    d.origin = { parentId: me.parentId, home: me.home, beforeId: sibs[j - 1]?.id ?? null, afterId: sibs[j + 1]?.id ?? null, depth: me.depth };
+    r.setAttribute("data-tree-dragging", "");
+    st.current = d;
+  }
+
+  function moved(e: DragMoveEvent) {
+    const d = st.current;
+    const r = root.current;
+    if (!d || !r) return;
+    const rect = e.active.rect.current.translated;
+    const p = d.pointer ?? (rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null);
+    if (!p) return;
+    const box = r.getBoundingClientRect();
+    d.inside = !e.over && p.x >= box.left - 8 && p.x <= box.right + 8 && p.y >= box.top - 24 && p.y <= box.bottom + 24;
+    if (!d.inside) {
+      // Off the tree (or over Trash, a teamspace on the page...): everything slides back home.
+      clearHold(d);
+      setNest(d, null);
+      setHeader(d, null);
+      if (d.anchor || d.at !== d.b0) {
+        d.anchor = null;
+        d.at = d.b0;
+        apply(d);
+      }
+      return;
+    }
+    const hit = treeHit(d.items, d.b0, d.b1, d.at, p.y - box.top);
+    if (hit.type === "keep") return clearHold(d);
+    const el = d.els[hit.index];
+    if (hit.type === "gap") {
+      clearHold(d);
+      setNest(d, null);
+      setHeader(d, null);
+      const anchor: Anchor = el.dataset.treeItem === "empty" ? { home: el.dataset.home || null } : { id: el.dataset.id!, where: hit.where };
+      if (hit.at === d.at && sameAnchor(anchor, d.anchor)) return;
+      d.at = hit.at;
+      d.anchor = anchor;
+      apply(d);
+      return say(d);
+    }
+    if (el.dataset.treeItem === "header") {
+      clearHold(d);
+      setNest(d, null);
+      if (d.header !== el) announce(`Into ${el.dataset.title}, at the top level.`);
+      return setHeader(d, el);
+    }
+    setHeader(d, null);
+    const id = el.dataset.id!;
+    if (d.nest === id || d.hold?.id === id) return;
+    clearHold(d);
+    setNest(d, null);
+    d.hold = {
+      id,
+      timer: setTimeout(() => {
+        if (st.current !== d) return;
+        d.hold = null;
+        setNest(d, id);
+        announce(`Inside ${el.dataset.title || "Untitled"}.`);
+        // Spring-loaded: a collapsed page opens while you hold it.
+        if (el.dataset.kids !== undefined && !latest.current.expanded.has(id)) latest.current.toggle(id, true);
+      }, NEST_HOLD_MS),
+    };
+  }
+
+  function finish(e: DragEndEvent | null) {
+    const d = st.current;
+    if (!d) return;
+    st.current = null;
+    d.off();
+    clearHold(d);
+    root.current?.removeAttribute("data-tree-dragging"); // first: the rows below snap home without a transition
+    const line = lineEl();
+    if (line) line.style.opacity = "0";
+    for (const el of d.els) {
+      el.style.transform = "";
+      el.removeAttribute("data-lifted");
+      el.removeAttribute("data-over");
+    }
+    if (!e || e.over || !d.inside) return; // cancelled, or a target outside the tree (Trash...) took it
+    const pageId = d.id;
+    if (d.header) return move({ pageId, parentId: null, teamspaceId: d.header.dataset.home || null });
+    if (d.nest) {
+      latest.current.toggle(d.nest, true);
+      return move({ pageId, parentId: d.nest, teamspaceId: rowEl(d, d.nest)?.dataset.home || null });
+    }
+    const p = placeOf(d, d.anchor);
+    if (!p || samePlace(p, d.origin)) return;
+    move({ pageId, parentId: p.parentId, teamspaceId: p.home, beforeId: p.beforeId, afterId: p.afterId });
+  }
+
+  useDndMonitor({
+    onDragStart: (e) => own(e) && start(e),
+    onDragMove: (e) => own(e) && moved(e),
+    onDragEnd: (e) => own(e) && finish(e),
+    onDragCancel: (e) => own(e) && finish(null),
+  });
+
+  // A row sprang open mid-drag: measure again and redraw the gap.
+  useLayoutEffect(() => {
+    const d = st.current;
+    if (!d) return;
+    measure(d);
+    apply(d);
+  }, [expansion.expanded]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /* ---------- a home: a teamspace or My pages ---------- */
 
+const LIST_SPRING = { duration: 400, easing: "var(--ease-spring-list)" };
+/** Keeps a press on a row's buttons from picking the row up. */
+const stop = { onMouseDown: (e: SyntheticEvent) => e.stopPropagation(), onTouchStart: (e: SyntheticEvent) => e.stopPropagation() };
+
 /**
  * `href` turns the label into a link (a teamspace's overview). The header takes dropped pages and people
- * (TeamspaceDropTarget); with `order` (teamspace ids in sidebar order) it can be dragged to reorder.
+ * (TeamspaceDropTarget); with `sortable` the whole section drags by its header to reorder (Shell's WorkspaceTree).
+ * `roots` defaults to the sidebar's (optimistic) tree for that home.
  */
-export function HomeSection({ label, icon, href, teamspaceId, roots, order, showProgress }: { label: string; icon?: ReactNode; href?: string; teamspaceId: string | null; roots: TreeNode[]; order?: string[]; showProgress?: boolean }) {
+export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = false, showProgress }: { label: string; icon?: ReactNode; href?: string; teamspaceId: string | null; roots?: TreeNode[]; sortable?: boolean; showProgress?: boolean }) {
   const pathname = usePathname();
+  const { scope } = useExpansion();
+  const { trees } = useTree();
+  const list = roots ?? trees.get(teamspaceId ? `ts:${teamspaceId}` : "mine") ?? [];
   const active = Boolean(href) && pathname === href;
-  const [over, setOver] = useState<"before" | "after" | null>(null);
-  const [, start] = useTransition();
-  const reorder = Boolean(order && teamspaceId);
-  const half = (e: DragEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return e.clientY < r.top + r.height / 2 ? "before" : "after";
-  };
+  const s = useSortable({
+    id: `${scope}:ts:${teamspaceId}`,
+    disabled: !(sortable && teamspaceId),
+    transition: LIST_SPRING,
+    data: {
+      kind: "teamspace",
+      id: teamspaceId ?? undefined,
+      label,
+      scope: `${scope}:ts`,
+      accepts: ["teamspace"],
+      overlay: () => (
+        <DragCard className="text-sm text-ink">
+          {icon ? <span className="w-4 text-center text-sm">{icon}</span> : null}
+          <span className="truncate">{label}</span>
+        </DragCard>
+      ),
+    } satisfies DragData & { accepts: DragData["kind"][] },
+  });
+  const drag = sortable && teamspaceId;
+  const h = handles(drag ? s.listeners : undefined, true);
   return (
-    <div className="flex flex-col">
-      <TeamspaceDropTarget teamspaceId={teamspaceId} name={label}>
+    <div ref={s.setNodeRef} style={{ transform: CSS.Translate.toString(s.transform), transition: s.transition }} className={cx("flex flex-col", s.isDragging && "opacity-40")}>
+      <TeamspaceDropTarget teamspaceId={teamspaceId} name={label} tree={scope}>
         <div
-          draggable={reorder || undefined}
-          onDragStart={(e) => {
-            if (!reorder || carries(e.dataTransfer, PAGE_MIME)) return;
-            e.dataTransfer.effectAllowed = "move";
-            e.dataTransfer.setData(TEAMSPACE_MIME, JSON.stringify(teamspaceId));
-          }}
-          onDragOver={(e) => {
-            if (!reorder || !carries(e.dataTransfer, TEAMSPACE_MIME)) return;
-            e.preventDefault();
-            setOver(half(e));
-          }}
-          onDragLeave={() => setOver(null)}
-          onDrop={(e) => {
-            if (!reorder || !carries(e.dataTransfer, TEAMSPACE_MIME)) return;
-            e.preventDefault();
-            setOver(null);
-            const id = readDrag(e.dataTransfer, TEAMSPACE_MIME, isId);
-            const to = id && dropNeighbours(order!, id, teamspaceId!, half(e));
-            if (to) start(async () => void (await moveTeamspace(id, to.beforeId, to.afterId)));
-          }}
-          className="group relative flex h-8 items-center gap-2 px-2.5 text-sm text-ink-3"
+          data-tree-item="header"
+          data-home={teamspaceId ?? ""}
+          data-title={label}
+          {...noNativeDrag}
+          {...h.pointer}
+          className={cx("drop-target group relative flex h-8 items-center gap-2 rounded-xs px-2.5 text-sm text-ink-3", drag && "touch-manipulation select-none")}
         >
-          {over ? <span aria-hidden className={cx("absolute inset-x-1 h-px bg-ink", over === "before" ? "top-0" : "bottom-0")} /> : null}
           {icon ? <span className="w-4 text-center text-sm">{icon}</span> : null}
           {href ? (
-            <Link href={href} aria-current={active ? "page" : undefined} className={cx("flex-1 truncate hover:text-ink", active && "font-semibold text-ink")}>
+            <Link
+              ref={drag ? s.setActivatorNodeRef : undefined}
+              href={href}
+              aria-current={active ? "page" : undefined}
+              {...(drag ? { "aria-roledescription": "draggable teamspace", "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
+              className={cx("flex-1 truncate hover:text-ink", active && "font-semibold text-ink")}
+            >
               {label}
             </Link>
           ) : (
             <span className="flex-1 truncate">{label}</span>
           )}
-          <AddMenu
-            teamspaceId={teamspaceId}
-            showProgress={showProgress}
-            trigger={<IconButton label={`Add to ${label}`} noTooltip icon={<IconPlus size={14} />} size="sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100" />}
-          />
+          <span {...stop} className="flex">
+            <AddMenu
+              teamspaceId={teamspaceId}
+              showProgress={showProgress}
+              trigger={<IconButton label={`Add to ${label}`} noTooltip icon={<IconPlus size={14} />} size="sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100" />}
+            />
+          </span>
         </div>
       </TeamspaceDropTarget>
-      {roots.length ? roots.map((n) => <Row key={n.id} node={n} depth={0} />) : <p className="px-2.5 py-1 pl-8 text-sm text-ink-3">No pages</p>}
+      {list.length ? (
+        list.map((n) => <Row key={n.id} node={n} depth={0} />)
+      ) : (
+        <p data-tree-item="empty" data-home={teamspaceId ?? ""} className="px-2.5 py-1 pl-8 text-sm text-ink-3">
+          No pages
+        </p>
+      )}
     </div>
   );
 }
 
 /* ---------- one page row ---------- */
 
-type Drop = "before" | "inside" | "after" | null;
+const PageGlyph = ({ node }: { node: TreeNode }) => (
+  <span className="w-4 shrink-0 text-center text-sm">{node.iconEmoji ?? (node.kind === "database" ? <IconTable size={15} className="inline text-ink-3" /> : <IconPage size={15} className="inline text-ink-3" />)}</span>
+);
 
 function Row({ node, depth, index = 0 }: { node: TreeNode; depth: number; index?: number }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { dragId, setDragId, siblingsOf } = useTree();
-  const { expanded, toggle } = useExpansion();
-  const [drop, setDrop] = useState<Drop>(null);
+  const { expanded, toggle, scope } = useExpansion();
   const [, start] = useTransition();
   const open = expanded.has(node.id);
   const active = pathname === `/p/${node.id}`;
+  const title = node.title || "Untitled";
+  const pad = 4 + depth * 14;
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef } = useDraggable({
+    id: `${scope}:${node.id}`,
+    data: {
+      kind: "page",
+      label: title,
+      tree: scope,
+      page: { id: node.id, title: node.title },
+      // A copy of the row: same indent, glyph and title.
+      overlay: () => (
+        <DragCard style={{ paddingLeft: pad + 28 }}>
+          <PageGlyph node={node} />
+          <span className="truncate">{title}</span>
+        </DragCard>
+      ),
+    } satisfies DragData,
+  });
 
-  const zone = (e: DragEvent<HTMLDivElement>): Drop => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const y = (e.clientY - r.top) / r.height;
-    return y < 0.28 ? "before" : y > 0.72 ? "after" : "inside";
-  };
-  const onDrop = (e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const where = zone(e);
-    const id = dragId;
-    setDrop(null);
-    setDragId(null);
-    if (!id || id === node.id) return;
-    if (where === "inside") {
-      toggle(node.id, true);
-      start(async () => void (await movePage({ pageId: id, parentId: node.id, teamspaceId: node.teamspaceId })));
-      return;
-    }
-    const sibs = siblingsOf(node).filter((s) => s.id !== id);
-    const i = sibs.findIndex((s) => s.id === node.id);
-    const beforeId = where === "before" ? (sibs[i - 1]?.id ?? null) : node.id;
-    const afterId = where === "before" ? node.id : (sibs[i + 1]?.id ?? null);
-    start(async () => void (await movePage({ pageId: id, parentId: node.parentId, teamspaceId: node.teamspaceId, beforeId, afterId })));
-  };
-
+  const h = handles(listeners, true);
   return (
     <>
       <div
-        draggable
-        onDragStart={(e) => {
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData(PAGE_MIME, JSON.stringify({ id: node.id, title: node.title }));
-          setDragId(node.id);
-        }}
-        onDragEnd={() => setDragId(null)}
-        onDragOver={(e) => {
-          if (!dragId || dragId === node.id) return;
-          e.preventDefault();
-          setDrop(zone(e));
-        }}
-        onDragLeave={() => setDrop(null)}
-        onDrop={onDrop}
-        style={{ paddingLeft: 4 + depth * 14, "--i": index } as React.CSSProperties}
+        ref={setNodeRef}
+        data-tree-item="row"
+        data-id={node.id}
+        data-depth={depth}
+        data-parent={depth ? (node.parentId ?? "") : ""}
+        data-home={node.teamspaceId ?? ""}
+        data-title={title}
+        data-kids={node.children.length ? "" : undefined}
+        {...noNativeDrag}
+        {...h.pointer}
+        style={{ paddingLeft: pad, "--i": index } as React.CSSProperties}
         className={cx(
           depth > 0 && "enter",
-          "group relative flex h-8 items-center gap-1 rounded-xs pr-1 text-base",
+          "drop-target group relative flex h-8 touch-manipulation items-center gap-1 rounded-xs pr-1 text-base select-none",
           active ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
-          dragId === node.id && "opacity-45",
-          drop === "inside" && "outline outline-1 -outline-offset-1 outline-ink",
         )}
       >
-        {drop === "before" ? <span aria-hidden className="absolute inset-x-1 top-0 h-px bg-ink" /> : null}
-        {drop === "after" ? <span aria-hidden className="absolute inset-x-1 bottom-0 h-px bg-ink" /> : null}
         <button
           type="button"
           aria-label={open ? "Collapse" : "Expand"}
@@ -238,11 +504,19 @@ function Row({ node, depth, index = 0 }: { node: TreeNode; depth: number; index?
         >
           <IconChevronRight size={14} className={cx("transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")} />
         </button>
-        <Link href={`/p/${node.id}`} className="flex min-w-0 flex-1 items-center gap-2" aria-current={active ? "page" : undefined}>
-          <span className="w-4 shrink-0 text-center text-sm">{node.iconEmoji ?? (node.kind === "database" ? <IconTable size={15} className="inline text-ink-3" /> : <IconPage size={15} className="inline text-ink-3" />)}</span>
-          <span className="truncate">{node.title || "Untitled"}</span>
+        <Link
+          ref={setActivatorNodeRef}
+          href={`/p/${node.id}`}
+          className="flex min-w-0 flex-1 items-center gap-2"
+          aria-current={active ? "page" : undefined}
+          aria-roledescription="draggable page"
+          aria-describedby={attributes["aria-describedby"]}
+          {...h.keys}
+        >
+          <PageGlyph node={node} />
+          <span className="truncate">{title}</span>
         </Link>
-        <span className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100">
+        <span {...stop} className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100">
           <RowMenu node={node} />
           {node.kind !== "database" ? (
             <AddMenu parentId={node.id} onCreated={() => toggle(node.id, true)} trigger={<IconButton label="Add inside" noTooltip icon={<IconPlus size={14} />} size="sm" />} />

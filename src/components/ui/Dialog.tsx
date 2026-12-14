@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useMotionTokens } from "@/lib/motion";
 import { IconClose } from "./icons";
 import { cx } from "./cx";
+import { isDragging } from "@/components/dnd/DndProvider";
 
 interface BaseProps {
   open?: boolean;
@@ -63,7 +64,8 @@ export function Dialog({ open, onOpenChange, trigger, title, description, childr
       <RD.Portal>
         <Overlay />
         <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center p-4">
-          <RD.Content asChild {...(description ? {} : { "aria-describedby": undefined })}>
+          {/* Escape mid-drag cancels the drag, not the dialog. */}
+          <RD.Content asChild onEscapeKeyDown={(e) => isDragging() && e.preventDefault()} {...(description ? {} : { "aria-describedby": undefined })}>
             <motion.div
               initial={t.presets.popover.initial}
               animate={t.presets.popover.animate}
