@@ -4,7 +4,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { IconChevronDown, IconChevronRight, IconUsers } from "@/components/ui/icons";
+import { IconChevronRight, IconUsers } from "@/components/ui/icons";
+import { cx } from "@/components/ui/cx";
+import { SidebarPill } from "@/components/shell/PageTree";
 import { MemberList, type MemberListPerson, type MemberListTeamspace } from "./MemberList";
 
 const KEY = "pbs.sidebar.people";
@@ -14,12 +16,10 @@ export function SidebarPeople({ people, teamspaces }: { people: MemberListPerson
   const active = usePathname() === "/people";
   useEffect(() => setOpen(localStorage.getItem(KEY) !== "closed"), []);
   return (
-    <div className="flex flex-col">
-      <div className={`flex h-7 items-center rounded-sm text-base text-ink-2 transition-colors hover:bg-hover ${active ? "bg-active" : ""}`}>
-        <Link href="/people" aria-current={active ? "page" : undefined} className={`flex h-full flex-1 items-center gap-3 rounded-sm px-2.5 hover:text-ink ${active ? "font-medium text-ink" : ""}`}>
-          <IconUsers size={18} />
-          People
-        </Link>
+    <div className="sb-people flex flex-col">
+      {/* On the sidebar grid: the list toggle in the chevron gutter, the icon box, the label. */}
+      <div data-active={active || undefined} className="sb-row group hover:bg-hover">
+        {active ? <SidebarPill /> : null}
         <button
           type="button"
           aria-expanded={open}
@@ -28,10 +28,16 @@ export function SidebarPeople({ people, teamspaces }: { people: MemberListPerson
             localStorage.setItem(KEY, open ? "closed" : "open");
             setOpen(!open);
           }}
-          className="grid size-7 place-items-center rounded-sm text-ink-4 hover:bg-hover hover:text-ink"
+          className="sb-chev"
         >
-          {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+          <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
         </button>
+        <Link href="/people" aria-current={active ? "page" : undefined} className="sb-link">
+          <span className="sb-ico">
+            <IconUsers size={18} />
+          </span>
+          <span className="sb-label">People</span>
+        </Link>
       </div>
       {open ? <MemberList compact people={people} teamspaces={teamspaces} label="People" /> : null}
     </div>

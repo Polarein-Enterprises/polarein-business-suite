@@ -1778,9 +1778,7 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   display: none;
 }
 @media (min-width: 768px) {
-  .app-frame {
-    transition: grid-template-columns var(--duration-spring-layout) var(--ease-spring-layout);
-  }
+  /* No grid transition: the column snaps once and the content glides by transform (SidebarCollapse.tsx, FLIP). */
   .app-frame > #app-sidebar ~ * {
     grid-column: 2;
   }
@@ -1790,7 +1788,7 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   html[data-sidebar="collapsed"] .app-frame {
     grid-template-columns: 0 minmax(0, 1fr);
   }
-  /* Collapsed: off screen; peeking: an overlay below the open button, with a hairline and no shadow. */
+  /* Collapsed: off screen; peeking: a floating panel below the open button, lifted by the large shadow. */
   html[data-sidebar="collapsed"] #app-sidebar {
     position: fixed;
     z-index: 40;
@@ -1799,11 +1797,11 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
     left: 0;
     width: 64px;
     height: auto;
-    border: 0;
-    border-radius: 0 var(--radius-md) var(--radius-md) 0;
-    background: var(--sidebar);
-    box-shadow: var(--shadow-lg);
-    transform: translateX(-100%);
+    border: 1px solid var(--line);
+    border-left: 0;
+    border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+    box-shadow: var(--shadow-lg), inset 0 1px 0 oklch(1 0 0 / 0.06);
+    transform: translateX(calc(-100% - 24px));
     visibility: hidden;
     transition: transform var(--duration-spring-layout) var(--ease-spring-layout), visibility 0s linear var(--duration-spring-layout);
   }
@@ -1864,9 +1862,6 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
     outline: none;
   }
 }
-html[data-sidebar-resizing] .app-frame {
-  transition: none;
-}
 html[data-sidebar-resizing] {
   cursor: col-resize;
   user-select: none;
@@ -1876,6 +1871,238 @@ html[data-sidebar-resizing] {
   #app-sidebar {
     transition: none !important;
   }
+}
+
+/*
+ * Sidebar grid (Shell.tsx, PageTree.tsx, SidebarPeople.tsx; owner, 15 Dec 2026: "better alignment, Notion-style").
+ * Every row is the same: [gutter: chevron column][20 px icon box][8 px][label, fading out][actions at the right edge].
+ * Rows without a chevron leave the gutter empty, so icons share one left edge and labels one text start at every
+ * depth; nesting adds --sb-step per level and the chevron sits under the parent's icon. Section labels start at the
+ * icon edge. Phones: 44 px rows. Rail (768–1179 px): icons centred, labels hidden.
+ */
+:root {
+  --sb-x: 6px; /* the sidebar's inner padding */
+  --sb-lead: 2px; /* row padding before the chevron column */
+  --sb-chev: 18px; /* chevron column */
+  --sb-ico: 20px; /* icon box */
+  --sb-gap: 8px; /* icon to label */
+  --sb-step: 16px; /* one nesting level */
+  --sb-row: var(--row-sidebar);
+  /* The surface: the sidebar grey with a breath of the accent, so it reads apart from the canvas. */
+  --sb-bg: color-mix(in oklch, var(--sidebar) 97%, var(--accent-mark));
+}
+@media (width < 768px) {
+  :root {
+    --sb-row: var(--row-list);
+    --sb-x: 12px;
+  }
+}
+#app-sidebar {
+  background: var(--sb-bg);
+  --row-under: var(--sb-bg);
+  padding-inline: var(--sb-x);
+}
+@layer components {
+  .sb-row {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: var(--sb-row);
+    padding-left: calc(var(--sb-lead) + var(--sb-chev) + var(--sb-depth, 0) * var(--sb-step));
+    padding-right: 4px;
+    border-radius: var(--radius-sm);
+    color: var(--ink-2);
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+    transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  /* Nav rows spring back from a press; tree rows don't animate transform (drag and drop moves them by transform). */
+  a.sb-row,
+  button.sb-row {
+    transition-property: background-color, color, transform;
+    transition-duration: 140ms, 140ms, var(--duration-spring-micro);
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1), cubic-bezier(0.2, 0, 0, 1), var(--ease-spring-micro);
+  }
+  a.sb-row:hover,
+  .sb-row:has(> a:hover) {
+    color: var(--ink);
+  }
+  a.sb-row:hover {
+    background-color: var(--hover);
+  }
+  /* Press: rows give a little (transform only). */
+  :is(a, button).sb-row:active,
+  .sb-row:has(> a:active) {
+    transform: scale(0.985);
+    transition-duration: 140ms, 140ms, 90ms;
+  }
+  /* The chevron lives in the gutter, left of the icon. */
+  .sb-chev {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: var(--sb-chev);
+    height: var(--sb-chev);
+    margin-left: calc(-1 * var(--sb-chev));
+    border-radius: var(--radius-xs);
+    color: var(--ink-4);
+  }
+  .sb-chev:hover {
+    background-color: var(--hover);
+    color: var(--ink);
+  }
+  .sb-row:hover .sb-chev {
+    color: var(--ink-3);
+  }
+  .sb-ico {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: var(--sb-ico);
+    height: var(--sb-ico);
+    color: var(--ink-3);
+    font-size: var(--text-sm);
+    line-height: 1;
+    transition: color 140ms ease-out;
+  }
+  /* A row's link (tree rows): fills the row between the chevron and the actions. */
+  .sb-link {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border-radius: var(--radius-xs);
+  }
+  .sb-label {
+    flex: 1;
+    min-width: 0;
+    margin-left: var(--sb-gap);
+    overflow: hidden;
+    white-space: nowrap;
+    /* A long title fades out instead of an ellipsis; short ones never reach the fade. */
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
+  /* Current page: accent-tinted, ink text, accent icon. The fill is .sb-pill, which glides between rows. */
+  .sb-row:is([aria-current="page"], [data-active]) {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .sb-row:is([aria-current="page"], [data-active]) .sb-ico {
+    color: var(--accent-mark);
+  }
+  .sb-pill {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent-mark) 10%, transparent);
+  }
+  /* Section labels (Favorites, Teamspaces, My pages, Shared with me, People): small caps-ish, at the icon edge. */
+  .sb-section {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: var(--sb-row);
+    padding-left: calc(var(--sb-lead) + var(--sb-chev));
+    padding-right: 4px;
+    border-radius: var(--radius-sm);
+    color: var(--ink-3);
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .sb-section > :first-child {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  /* The hover actions of a section label: shown on hover or focus; always on touch. */
+  .sb-section-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity 140ms ease-out;
+  }
+  .sb-section:is(:hover, :focus-within) .sb-section-actions,
+  .sb-section-actions:has([data-state="open"]) {
+    opacity: 1;
+  }
+  @media (pointer: coarse) {
+    .sb-section-actions {
+      opacity: 1;
+    }
+  }
+  /* Teamspace initials when a teamspace has no icon. */
+  .sb-initial {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-xs);
+    background: var(--active);
+    color: var(--ink-2);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  /* One hairline between the scrolling tree and the pinned header and footer. */
+  .sb-rule {
+    height: 1px;
+    margin-inline: calc(var(--sb-lead) + var(--sb-chev));
+    background: var(--line);
+    flex: none;
+  }
+}
+/* Rail (768–1179 px, docked or peeking): icons centred, labels and gutters gone. */
+@media (768px <= width < 1180px) {
+  #app-sidebar .sb-row {
+    justify-content: center;
+    height: 36px;
+    padding: 0;
+  }
+  #app-sidebar :is(.sb-label, .sb-chev) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* Tree rows (Notion): the chevron shows on hover or focus; on touch it always shows. */
+@media (pointer: fine) {
+  [data-tree-item="row"] > .sb-chev {
+    opacity: 0;
+    transition: opacity 120ms ease-out, background-color 140ms ease-out, color 140ms ease-out;
+  }
+  [data-tree-item="row"]:is(:hover, :focus-within) > .sb-chev {
+    opacity: 1;
+  }
+}
+/* Reduced motion: rows don't scale on press. */
+html:is([data-motion="reduced"], [data-motion="off"]) :is(:is(a, button).sb-row:active, .sb-row:has(> a:active)) {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(:is(a, button).sb-row:active, .sb-row:has(> a:active)) {
+    transform: none;
+  }
+}
+/* People (MemberList compact) in the sidebar: names start at the text column. */
+#app-sidebar .sb-people [role="option"] {
+  padding-left: calc(var(--sb-lead) + var(--sb-chev) + var(--sb-ico) + var(--sb-gap));
+}
+#app-sidebar .sb-people > div > div:first-child {
+  padding-left: calc(var(--sb-lead) + var(--sb-chev) + var(--sb-ico) + var(--sb-gap));
 }
 
 /*

@@ -4,7 +4,7 @@ import { DropdownMenu as DM } from "radix-ui";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type CSSProperties, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { useDndMonitor, useDraggable, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -54,7 +54,8 @@ export function TreeProvider({ sidebar, children }: { sidebar: Sidebar; children
 /* ---------- which rows are open: one set per tree, so the sidebar and a teamspace page open independently ---------- */
 
 /** `ready`: the remembered rows have been restored, so later opening and closing animates (the first paint doesn't). */
-type Expansion = { expanded: Set<string>; toggle: (id: string, open?: boolean) => void; scope: string; ready: boolean };
+/** `sidebar`: this is the app sidebar's tree, which owns the gliding current-page fill (Shell's SidebarPill). */
+type Expansion = { expanded: Set<string>; toggle: (id: string, open?: boolean) => void; scope: string; ready: boolean; sidebar: boolean };
 const ExpansionCtx = createContext<Expansion | null>(null);
 const useExpansion = () => useContext(ExpansionCtx)!;
 
@@ -90,6 +91,7 @@ export function ExpansionProvider({ storageKey, followActive = false, children }
   const value: Expansion = {
     expanded,
     ready,
+    sidebar: followActive,
     scope: storageKey,
     toggle: (id, open) =>
       setExpanded((prev) => {
@@ -137,7 +139,11 @@ type TreeDrag = {
 };
 
 const NEST_HOLD_MS = 500;
-const INDENT = 14;
+/** The sidebar grid (globals.css "Sidebar grid"): --sb-step per level; the icon column starts after --sb-lead + --sb-chev. */
+const INDENT = 16;
+const ICON_X = 2 + 18;
+/** Pages under a teamspace row sit one level in; My pages' sit under its section label. */
+const baseOf = (home: string | null) => (home ? 1 : 0);
 
 const rowOf = (el: HTMLElement): TreeRow => ({ id: el.dataset.id!, parentId: el.dataset.parent || null, home: el.dataset.home || null, depth: Number(el.dataset.depth) });
 const isRow = (el: HTMLElement | undefined) => el?.dataset.treeItem === "row";
@@ -193,7 +199,7 @@ function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansio
   function apply(d: TreeDrag) {
     const s = treeShifts(d.items, d.b0, d.b1, d.at);
     const p = placeOf(d, d.anchor);
-    const dx = p ? (p.depth - d.depth) * INDENT : 0;
+    const dx = p ? (baseOf(p.home) + p.depth - baseOf(d.els[d.b0].dataset.home || null) - d.depth) * INDENT : 0;
     d.els.forEach((el, i) => {
       const x = i >= d.b0 && i <= d.b1 ? dx : 0;
       el.style.transform = s[i] || x ? `translate3d(${x}px, ${s[i]}px, 0)` : "";
@@ -205,7 +211,7 @@ function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansio
     if (p) {
       const appearing = show && line.style.opacity !== "1";
       if (appearing) line.style.transition = "none"; // appear in place, then glide between gaps
-      line.style.transform = `translate3d(${4 + p.depth * INDENT + 30}px, ${d.items[d.b0].top + s[d.b0]}px, 0)`;
+      line.style.transform = `translate3d(${ICON_X + (baseOf(p.home) + p.depth) * INDENT}px, ${d.items[d.b0].top + s[d.b0]}px, 0)`;
       if (appearing) void line.offsetWidth, (line.style.transition = "");
     }
     line.style.opacity = show ? "1" : "0";
@@ -426,26 +432,33 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           data-title={label}
           {...noNativeDrag}
           {...h.pointer}
+          data-active={active || undefined}
           className={cx(
-            "drop-target group relative flex h-7 items-center gap-2 rounded-sm px-2.5 text-sm font-medium text-ink-3 transition-colors",
+            // A teamspace is a row (its icon on the icon column); My pages is a section label.
+            teamspaceId ? "sb-row font-medium" : "sb-section",
+            "drop-target group",
             ROW_FILL,
-            "has-[a[aria-current=page]]:[--row-fill:var(--active)]",
+            active && "bg-transparent! [--row-fill:var(--accent-soft)]!",
             drag && "touch-manipulation select-none",
           )}
         >
-          {icon ? <span className="w-4 shrink-0 text-center text-sm">{icon}</span> : null}
+          {active ? <ActiveFill /> : null}
+          {teamspaceId ? <span className="sb-ico">{icon}</span> : null}
           {href ? (
             <Link
               ref={drag ? s.setActivatorNodeRef : undefined}
               href={href}
+              title={label}
               aria-current={active ? "page" : undefined}
               {...(drag ? { "aria-roledescription": "draggable teamspace", "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
-              className={cx("min-w-0 flex-1 truncate rounded-xs hover:text-ink", active ? "text-ink" : "group-hover:text-ink-2")}
+              className="sb-label rounded-xs"
             >
               {label}
             </Link>
           ) : (
-            <span className="min-w-0 flex-1 truncate">{label}</span>
+            <span className={teamspaceId ? "sb-label" : undefined} title={label}>
+              {label}
+            </span>
           )}
           <span {...stop} data-row-actions className={ACTIONS}>
             <AddMenu
@@ -459,8 +472,9 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
       {list.length ? (
         list.map((n) => <Row key={n.id} node={n} depth={0} />)
       ) : (
-        <p data-tree-item="empty" data-home={teamspaceId ?? ""} className="flex h-7 items-center pl-8 text-sm text-ink-3">
-          No pages
+        <p data-tree-item="empty" data-home={teamspaceId ?? ""} style={{ "--sb-depth": baseOf(teamspaceId) } as CSSProperties} className="sb-row text-sm text-ink-3!">
+          <span className="sb-ico" />
+          <span className="sb-label">No pages</span>
         </p>
       )}
     </div>
@@ -470,17 +484,22 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
 /* ---------- one page row ---------- */
 
 const PageGlyph = ({ node }: { node: TreeNode }) => (
-  <span className="w-4 shrink-0 text-center text-sm">
-    {node.iconEmoji ??
-      (node.kind === "database" ? (
-        <IconTable size={15} className="inline text-ink-3" />
-      ) : node.kind === "dashboard" ? (
-        <IconDashboard size={15} className="inline text-ink-3" />
-      ) : (
-        <IconPage size={15} className="inline text-ink-3" />
-      ))}
+  <span className="sb-ico">
+    {node.iconEmoji ?? (node.kind === "database" ? <IconTable size={16} /> : node.kind === "dashboard" ? <IconDashboard size={16} /> : <IconPage size={16} />)}
   </span>
 );
+
+/**
+ * The current row's fill. In the app sidebar there is one, and as the current page changes it glides from the old
+ * row to the new one (layoutId) on the layout spring; reduced motion moves it at once. Other trees get a still fill.
+ */
+export function SidebarPill() {
+  const t = useMotionTokens();
+  return <motion.span layoutId="sb-active" transition={t.move.layout} aria-hidden className="sb-pill" />;
+}
+function ActiveFill() {
+  return useExpansion().sidebar ? <SidebarPill /> : <span aria-hidden className="sb-pill" />;
+}
 
 /**
  * A row's open children. Height and opacity ease open and shut on the list spring (ζ 1, no overshoot), clipped
@@ -519,7 +538,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
   const open = expanded.has(node.id);
   const active = pathname === `/p/${node.id}`;
   const title = node.title || "Untitled";
-  const pad = 4 + depth * 14;
+  const level = baseOf(node.teamspaceId) + depth;
   const { attributes, listeners, setNodeRef, setActivatorNodeRef } = useDraggable({
     id: `${scope}:${node.id}`,
     data: {
@@ -529,7 +548,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
       page: { id: node.id, title: node.title },
       // A copy of the row: same indent, glyph and title.
       overlay: () => (
-        <DragCard style={{ paddingLeft: pad + 28 }}>
+        <DragCard style={{ paddingLeft: `calc(var(--sb-lead) + var(--sb-chev) + ${level} * var(--sb-step))` }}>
           <PageGlyph node={node} />
           <span className="truncate">{title}</span>
         </DragCard>
@@ -551,32 +570,32 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         data-kids={node.children.length ? "" : undefined}
         {...noNativeDrag}
         {...h.pointer}
-        style={{ paddingLeft: pad }}
-        className={cx(
-          "drop-target group relative flex h-7 touch-manipulation items-center gap-1 rounded-sm pr-1 text-base transition-colors select-none",
-          ROW_FILL,
-          active ? "font-medium text-ink [--row-fill:var(--active)]!" : "text-ink-2 hover:text-ink",
-        )}
+        data-active={active || undefined}
+        style={{ "--sb-depth": level } as CSSProperties}
+        className={cx("sb-row drop-target group touch-manipulation select-none", ROW_FILL, active && "bg-transparent! [--row-fill:var(--accent-soft)]!")}
       >
+        {active ? <ActiveFill /> : null}
         <button
           type="button"
           aria-label={open ? "Collapse" : "Expand"}
+          aria-expanded={node.children.length ? open : undefined}
           onClick={() => toggle(node.id)}
-          className={cx("grid size-6 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink", !node.children.length && "invisible")}
+          className={cx("sb-chev", !node.children.length && "invisible")}
         >
-          <IconChevronRight size={14} className={cx("transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+          <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
         </button>
         <Link
           ref={setActivatorNodeRef}
           href={`/p/${node.id}`}
-          className="flex min-w-0 flex-1 items-center gap-2"
+          title={title}
+          className="sb-link"
           aria-current={active ? "page" : undefined}
           aria-roledescription="draggable page"
           aria-describedby={attributes["aria-describedby"]}
           {...h.keys}
         >
           <PageGlyph node={node} />
-          <span className="truncate">{title}</span>
+          <span className="sb-label">{title}</span>
         </Link>
         <span {...stop} data-row-actions className={ACTIONS}>
           <RowMenu node={node} />

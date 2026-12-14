@@ -44,10 +44,30 @@ export const useSidebarState = () => useSyncExternalStore(subscribe, snapshot, (
 /** Synchronous: focus() recalculates style, so the control just shown by the <html> attribute is focusable. */
 const focusById = (id: string) => document.getElementById(id)?.focus();
 
+/** Movement allowed: neither the OS nor Settings ▸ Motion asks for less. */
+const moves = () => !html().dataset.motion?.match(/reduced|off/) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * Docking and undocking without animating layout: the grid column snaps once, then the main panel glides from where
+ * it was (FLIP, transform only) on the layout spring, and a sidebar coming back from off screen slides in.
+ */
+function glide(change: () => void) {
+  const main = document.getElementById("main");
+  const sidebar = document.getElementById(SIDEBAR_ID);
+  const hidden = snapshot().collapsed && !snapshot().peek;
+  const before = main?.getBoundingClientRect().left ?? 0;
+  change();
+  if (!main || !sidebar || !moves() || innerWidth < 768) return;
+  const opts = { duration: 550, easing: getComputedStyle(html()).getPropertyValue("--ease-spring-layout").trim() || "ease-out" };
+  const dx = before - main.getBoundingClientRect().left;
+  if (dx) main.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], opts);
+  if (hidden && !snapshot().collapsed) sidebar.animate([{ transform: "translateX(-100%)" }, { transform: "none" }], opts);
+}
+
 function setCollapsed(collapsed: boolean) {
   const sidebar = document.getElementById(SIDEBAR_ID);
   const focusInside = Boolean(sidebar?.contains(document.activeElement));
-  set({ collapsed, peek: false });
+  glide(() => set({ collapsed, peek: false }));
   try {
     localStorage.setItem(KEY, collapsed ? "collapsed" : "open");
   } catch {}

@@ -21,6 +21,7 @@ import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
 import { Logo, LogoMark } from "@/components/ui/Logo";
 import { Tooltip } from "@/components/ui/Tooltip";
+import { Kbd } from "@/components/ui/Kbd";
 import { cx } from "@/components/ui/cx";
 import { IconPicker, type IconValue } from "@/components/ui/IconPicker";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
@@ -45,7 +46,7 @@ import {
 } from "@/components/ui/icons";
 import { byPosition } from "@/lib/tree";
 import { startScrollFadeFallback } from "@/lib/scroll-fade";
-import { ExpansionProvider, HomeSection, TreeProvider } from "./PageTree";
+import { ExpansionProvider, HomeSection, SidebarPill, TreeProvider } from "./PageTree";
 import { TrashDrop } from "./TrashDrop";
 import { MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
 import { PALETTE_EVENT } from "@/lib/shortcuts";
@@ -79,24 +80,35 @@ const isActive = (pathname: string, href: string) =>
     ? pathname === "/" || pathname.startsWith("/p/") || pathname.startsWith("/t/")
     : pathname === href || pathname.startsWith(`${href}/`);
 
-function SidebarLink({ item, className }: { item: NavItem; className?: string }) {
+/** A sidebar row: icon box, label, the gliding current-page fill. `pill={false}` for rows that would duplicate it. */
+function SidebarLink({ item, pill = true, trailing }: { item: NavItem; pill?: boolean; trailing?: ReactNode }) {
   const active = isActive(usePathname(), item.href);
   const Icon = item.icon;
   return (
     <Tooltip content={item.label} side="right">
-      <Link
-        href={item.href}
-        aria-current={active ? "page" : undefined}
-        className={cx(
-          "flex h-9 items-center justify-center gap-2 rounded-sm px-2.5 text-base transition-colors sb-full:h-7 sb-full:justify-start max-[767px]:h-(--row-list)!",
-          active ? "bg-active font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-          className,
-        )}
-      >
-        <Icon size={18} className={cx("shrink-0", active ? "text-ink" : "text-ink-3")} />
-        <span className="sr-only sb-full:not-sr-only">{item.label}</span>
+      <Link href={item.href} aria-current={active ? "page" : undefined} className="sb-row">
+        {active && pill ? <SidebarPill /> : null}
+        {active && !pill ? <span aria-hidden className="sb-pill" /> : null}
+        <span className="sb-ico">
+          <Icon size={18} />
+        </span>
+        <span className="sb-label">{item.label}</span>
+        {trailing}
       </Link>
     </Tooltip>
+  );
+}
+
+/** ⌘K as a sidebar row (Notion's "Search"): opens the command palette. */
+function SearchRow() {
+  return (
+    <button type="button" onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="sb-row w-full text-left hover:bg-hover hover:text-ink">
+      <span className="sb-ico">
+        <IconSearch size={18} />
+      </span>
+      <span className="sb-label">Search</span>
+      <Kbd className="hidden sb-full:inline-flex max-[767px]:hidden!">⌘K</Kbd>
+    </button>
   );
 }
 
@@ -135,7 +147,7 @@ function AppTabs() {
     router.push(target);
   };
   return (
-    <nav aria-label="Apps" className="hidden gap-0.5 rounded-md bg-hover p-0.5 sb-full:flex">
+    <nav aria-label="Apps" className="hidden gap-0.5 rounded-md border border-line bg-canvas/60 p-0.5 shadow-[inset_0_1px_1px_oklch(0.2_0.01_265/0.04)] sb-full:flex">
       {APPS.map((item) => {
         const active = shown === item.href;
         const Icon = item.icon;
@@ -153,7 +165,7 @@ function AppTabs() {
               go(item.href);
             }}
             // The active app grows to fit its name; the others shrink to icons. Width, pill and label all spring together.
-            style={active ? { flexGrow: 1, flexBasis: 0 } : { flexGrow: 0, flexBasis: 32 }}
+            style={active ? { flexGrow: 1, flexBasis: 0 } : { flexGrow: 0, flexBasis: 36 }}
             className={cx(
               "relative flex h-7 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-sm px-2 text-sm outline-none transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)",
               active ? "font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink",
@@ -163,7 +175,7 @@ function AppTabs() {
               <motion.span
                 layoutId="app-tab-pill"
                 transition={springs.layout}
-                className="absolute inset-0 rounded-sm bg-surface-raised shadow-xs dark:bg-active"
+                className="absolute inset-0 rounded-sm bg-surface-raised shadow-[0_0_0_1px_var(--line),0_1px_2px_oklch(0.2_0.01_265/0.08),inset_0_1px_0_oklch(1_0_0/0.08)] dark:bg-active"
               />
             )}
             <motion.span layout="position" transition={springs.layout} className="relative flex shrink-0">
@@ -306,6 +318,21 @@ export function NewTeamspace({ trigger }: { trigger?: ReactNode }) {
   );
 }
 
+/** A page outside the tree (Favorites, Shared with me): a row on the grid. Its fill doesn't glide; the tree row's does. */
+function PageLinkRow({ page }: { page: { id: string; title: string; iconEmoji?: string | null; kind?: string } }) {
+  const active = usePathname() === `/p/${page.id}`;
+  const title = page.title || "Untitled";
+  return (
+    <Link href={`/p/${page.id}`} title={title} aria-current={active ? "page" : undefined} className="sb-row">
+      {active ? <span aria-hidden className="sb-pill" /> : null}
+      <span className="sb-ico">
+        {page.iconEmoji ?? (page.kind === "database" ? <IconTable size={16} /> : page.kind === "dashboard" ? <IconDashboard size={16} /> : <IconPage size={16} />)}
+      </span>
+      <span className="sb-label">{title}</span>
+    </Link>
+  );
+}
+
 /** The page trees: Favorites, every teamspace, then My pages (the sidebar). */
 export function WorkspaceTree({
   sidebar,
@@ -317,32 +344,23 @@ export function WorkspaceTree({
   const storageKey = inSidebar ? "pbs.sidebar.expanded" : "pbs.workspace.expanded";
   return (
     <ExpansionProvider storageKey={storageKey} followActive={inSidebar}>
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3">
         {sidebar.favorites.length ? (
           <div className="flex flex-col">
-            <p className="flex h-7 items-center px-2.5 text-xs font-medium text-ink-3">
-              Favorites
+            <p className="sb-section">
+              <span>Favorites</span>
             </p>
             {[...sidebar.favorites].sort(byPosition).map((f) => (
-              <Link
-                key={f.id}
-                href={`/p/${f.id}`}
-                className="flex h-7 items-center gap-2 rounded-sm pr-2.5 pl-8 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-              >
-                <span className="w-4 shrink-0 text-center text-sm">
-                  {f.iconEmoji ?? (
-                    <IconPage size={15} className="inline text-ink-3" />
-                  )}
-                </span>
-                <span className="truncate">{f.title || "Untitled"}</span>
-              </Link>
+              <PageLinkRow key={f.id} page={f} />
             ))}
           </div>
         ) : null}
-        <div className="flex flex-col gap-1">
-          <div className="flex h-7 items-center pr-0.5 pl-2.5 text-xs font-medium text-ink-3">
-            <span className="flex-1">Teamspaces</span>
-            <NewTeamspace />
+        <div className="flex flex-col">
+          <div className="sb-section">
+            <span>Teamspaces</span>
+            <span className="sb-section-actions">
+              <NewTeamspace />
+            </span>
           </div>
           <TeamspaceSections teamspaces={sidebar.teamspaces} scope={storageKey} sortable={inSidebar} />
         </div>
@@ -350,21 +368,11 @@ export function WorkspaceTree({
         {/* 7.6: pages shared with me from teamspaces I'm not in, or from someone's My pages. */}
         {sidebar.shared.length ? (
           <div className="flex flex-col">
-            <p className="flex h-7 items-center px-2.5 text-xs font-medium text-ink-3">Shared with me</p>
+            <p className="sb-section">
+              <span>Shared with me</span>
+            </p>
             {[...sidebar.shared].sort((a, b) => a.title.localeCompare(b.title)).map((p) => (
-              <Link key={p.id} href={`/p/${p.id}`} className="flex h-7 items-center gap-2 rounded-sm pr-2.5 pl-8 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink">
-                <span className="w-4 shrink-0 text-center text-sm">
-                  {p.iconEmoji ??
-                    (p.kind === "database" ? (
-                      <IconTable size={15} className="inline text-ink-3" />
-                    ) : p.kind === "dashboard" ? (
-                      <IconDashboard size={15} className="inline text-ink-3" />
-                    ) : (
-                      <IconPage size={15} className="inline text-ink-3" />
-                    ))}
-                </span>
-                <span className="truncate">{p.title || "Untitled"}</span>
-              </Link>
+              <PageLinkRow key={p.id} page={p} />
             ))}
           </div>
         ) : null}
@@ -406,7 +414,7 @@ function TeamspaceSections({ teamspaces, scope, sortable }: { teamspaces: Sideba
             key={t.id}
             sortable={sortable}
             label={t.name}
-            icon={t.iconEmoji || t.iconUrl ? <TeamspaceIcon emoji={t.iconEmoji} url={t.iconUrl} /> : null}
+            icon={<TeamspaceIcon emoji={t.iconEmoji} url={t.iconUrl} fallback={<span className="sb-initial">{t.name.trim().charAt(0)}</span>} />}
             href={`/t/${t.id}`}
             teamspaceId={t.id}
             showProgress={t.showProgress}
@@ -430,72 +438,61 @@ function SidebarPanel({
     <aside
       id={SIDEBAR_ID}
       aria-label="Primary"
-      className="sticky top-0 flex h-dvh flex-col gap-3 border-r border-line bg-sidebar px-2 py-3 sb-full:px-2.5"
+      className="sticky top-0 flex h-dvh flex-col gap-3 border-r border-line py-2.5"
     >
       <SidebarResizer />
-      <div className="flex flex-col gap-1">
-        <div className="flex flex-col items-center gap-2 sb-full:flex-row sb-full:gap-1">
-        <Link
-          href="/"
-          aria-label="PBS, workspace"
-          className="flex h-8 items-center justify-center rounded-sm px-1.5 transition-colors hover:bg-hover sb-full:flex-1 sb-full:justify-start"
-        >
-          <span className="sb-full:hidden">
-            <LogoMark />
+      {/* Workspace header: the mark in the icon column, the name on the text column, collapse at the right edge. */}
+      <div className="flex flex-col items-center gap-1 sb-full:flex-row sb-full:items-center sb-full:gap-0.5">
+        <Link href="/" title={workspaceName} className="sb-row h-8! flex-1 text-ink! hover:bg-hover">
+          <span className="sb-ico">
+            <LogoMark size={20} />
           </span>
-          <span className="hidden sb-full:inline-flex">
-            <Logo />
-          </span>
+          <span className="sb-label font-semibold">{workspaceName}</span>
         </Link>
         <span className="hidden min-[768px]:contents">
           <SidebarToggle />
         </span>
         {/* Phones: the drawer's own close button (the collapse toggle is a desktop control). */}
         <IconButton id={`${SIDEBAR_ID}-close`} label="Close menu" noTooltip icon={<IconClose size={16} />} onClick={() => setDrawer(false)} className="text-ink-3 min-[768px]:hidden" />
-        </div>
-        <p
-          className="hidden truncate px-1.5 text-sm text-ink-3 sb-full:block"
-          title={workspaceName}
-        >
-          {workspaceName}
-        </p>
       </div>
       <AppTabs />
-      <nav aria-label="Main" className="flex flex-col gap-0.5">
+      <nav aria-label="Main" className="flex flex-col gap-px">
         {/* Rail (768–1179): no room for a row, so the apps stack as icons. */}
         {APPS.map((item) => (
           <span key={item.href} className="sb-full:hidden">
-            <SidebarLink item={item} />
+            <SidebarLink item={item} pill={false} />
           </span>
         ))}
+        <SearchRow />
         <SidebarLink item={MY_DAY} />
         <SidebarLink item={INBOX} />
       </nav>
-      <div className="-mx-1 hidden min-h-0 flex-1 overflow-y-auto px-1 pt-1 sb-full:block">
+      {/* layoutScroll: the gliding current-page fill measures rows correctly while the tree is scrolled. */}
+      <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-y-auto px-(--sb-x) sb-full:block">
         <WorkspaceTree sidebar={sidebar} inSidebar />
-        <div className="mt-4">
+        <div className="mt-3">
           <SidebarPeople people={sidebar.people} teamspaces={[...sidebar.teamspaces].sort(byPosition)} />
         </div>
-      </div>
-      <div className="mt-auto flex flex-col gap-0.5 sb-full:mt-0">
+      </motion.div>
+      <div className="mt-auto flex flex-col gap-px sb-full:mt-0">
+        <div aria-hidden className="sb-rule mb-2 hidden sb-full:block" />
         {/* Full sidebar: People is the expandable row above (link + draggable list); the rail keeps the plain link. */}
         <span className="sb-full:hidden">
-          <SidebarLink item={PEOPLE} />
+          <SidebarLink item={PEOPLE} pill={false} />
         </span>
-        <div className="flex flex-col gap-0.5 sb-full:flex-row sb-full:items-center sb-full:justify-between sb-full:gap-1">
-          <div className="min-w-0 sb-full:flex-1">
-            <TrashDrop>
-              <SidebarLink item={TRASH} className="sb-full:gap-2 sb-full:pr-2" />
-            </TrashDrop>
-          </div>
-          <div className="min-w-0 shrink-0">
-            <SidebarLink item={TEMPLATES} className="sb-full:gap-2 sb-full:px-2" />
-          </div>
-        </div>
+        <SidebarLink item={TEMPLATES} />
+        <TrashDrop>
+          <SidebarLink item={TRASH} />
+        </TrashDrop>
         <SidebarLink item={SETTINGS} />
-        <p className="hidden truncate px-2.5 pt-2 text-sm text-ink-3 sb-full:block">
-          {userName}
-        </p>
+        <div className="sb-row hidden text-ink-3! sb-full:flex" title={userName}>
+          <span className="sb-ico">
+            <span aria-hidden className="grid size-5 place-items-center rounded-full bg-accent-soft text-[11px] font-semibold text-accent uppercase">
+              {userName.trim().charAt(0)}
+            </span>
+          </span>
+          <span className="sb-label text-sm">{userName}</span>
+        </div>
       </div>
     </aside>
   );
@@ -551,7 +548,7 @@ function BottomBar() {
     <nav
       aria-label="Main"
       data-bottom-bar
-      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-sidebar px-2 pb-[env(safe-area-inset-bottom)] min-[768px]:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-[color-mix(in_oklch,var(--sb-bg)_82%,transparent)] px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl backdrop-saturate-150 min-[768px]:hidden"
     >
       {items.map((item) => {
         const active = isActive(pathname, item.href);
@@ -561,15 +558,12 @@ function BottomBar() {
             key={item.href}
             href={item.href}
             aria-current={active ? "page" : undefined}
-            className="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium"
+            className="press flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium [--press-scale:0.94]"
           >
-            <span
-              className={cx(
-                "flex h-7 w-12 items-center justify-center rounded-full transition-colors",
-                active ? "bg-accent-soft text-accent" : "text-ink-3",
-              )}
-            >
-              <Icon size={19} />
+            <span className={cx("relative flex h-7 w-12 items-center justify-center rounded-full transition-colors", active ? "text-accent" : "text-ink-3")}>
+              {/* The active pill glides between tabs. */}
+              {active ? <motion.span layoutId="bottom-bar-pill" transition={springs.layout} aria-hidden className="absolute inset-0 rounded-full bg-accent-soft" /> : null}
+              <Icon size={19} className="relative" />
             </span>
             <span className={active ? "text-ink" : "text-ink-3"}>
               {item.label}
@@ -580,7 +574,7 @@ function BottomBar() {
       <button
         type="button"
         onClick={() => setMore(true)}
-        className="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-ink-3"
+        className="press flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-ink-3 [--press-scale:0.94]"
       >
         <span className="flex h-7 w-12 items-center justify-center rounded-full">
           <IconMore size={19} />
@@ -596,7 +590,7 @@ function BottomBar() {
                 key={item.href}
                 href={item.href}
                 onClick={() => setMore(false)}
-                className="flex h-12 items-center gap-3 rounded-sm px-3 text-base text-ink active:bg-active"
+                className="press flex h-12 items-center gap-3 rounded-sm px-3 text-base text-ink [--press-scale:0.98] active:bg-active"
               >
                 <Icon size={19} className="text-ink-3" />
                 {item.label}
