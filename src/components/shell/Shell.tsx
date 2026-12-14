@@ -29,6 +29,7 @@ import {
   IconMyDay,
   IconPage,
   IconPlus,
+  IconTemplate,
   IconTrash,
   IconGear,
   IconUsers,
@@ -54,6 +55,7 @@ const APPS: NavItem[] = [
 ];
 const INBOX: NavItem = { href: "/inbox", label: "Inbox", icon: IconInbox };
 const MY_DAY: NavItem = { href: "/my-day", label: "My day", icon: IconMyDay };
+const TEMPLATES: NavItem = { href: "/templates", label: "Templates", icon: IconTemplate };
 const TRASH: NavItem = { href: "/trash", label: "Trash", icon: IconTrash };
 const PEOPLE: NavItem = { href: "/people", label: "People", icon: IconUsers };
 const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: IconGear };
@@ -73,7 +75,7 @@ function SidebarLink({ item }: { item: NavItem }) {
         href={item.href}
         aria-current={active ? "page" : undefined}
         className={cx(
-          "flex h-9 items-center justify-center gap-3 px-2.5 text-base transition-colors min-[1180px]:justify-start",
+          "flex h-9 items-center justify-center gap-3 px-2.5 text-base min-[1180px]:h-7 min-[1180px]:justify-start",
           active ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
         )}
       >
@@ -241,14 +243,14 @@ export function WorkspaceTree({
       <div className="flex flex-col gap-4">
         {sidebar.favorites.length ? (
           <div className="flex flex-col">
-            <p className="flex h-8 items-center px-2.5 text-sm text-ink-3">
+            <p className="flex h-7 items-center px-2.5 text-sm text-ink-3">
               Favorites
             </p>
             {[...sidebar.favorites].sort(byPosition).map((f) => (
               <Link
                 key={f.id}
                 href={`/p/${f.id}`}
-                className="flex h-8 items-center gap-2 px-2.5 pl-[34px] text-base text-ink-2 hover:text-ink"
+                className="flex h-7 items-center gap-2 pr-2.5 pl-8 text-base text-ink-2 hover:text-ink"
               >
                 <span className="w-4 shrink-0 text-center text-sm">
                   {f.iconEmoji ?? (
@@ -261,13 +263,25 @@ export function WorkspaceTree({
           </div>
         ) : null}
         <div className="flex flex-col gap-2">
-          <div className="flex h-8 items-center px-2.5 text-sm text-ink-3">
+          <div className="flex h-7 items-center px-2.5 text-sm text-ink-3">
             <span className="flex-1">Teamspaces</span>
             <NewTeamspace />
           </div>
           <TeamspaceSections teamspaces={sidebar.teamspaces} scope={storageKey} sortable={inSidebar} />
         </div>
         <HomeSection label="My pages" teamspaceId={null} />
+        {/* 7.6: pages shared with me from teamspaces I'm not in, or from someone's My pages. */}
+        {sidebar.shared.length ? (
+          <div className="flex flex-col">
+            <p className="flex h-8 items-center px-2.5 text-sm text-ink-3">Shared with me</p>
+            {[...sidebar.shared].sort((a, b) => a.title.localeCompare(b.title)).map((p) => (
+              <Link key={p.id} href={`/p/${p.id}`} className="flex h-8 items-center gap-2 px-2.5 pl-[34px] text-base text-ink-2 hover:text-ink">
+                <span className="w-4 shrink-0 text-center text-sm">{p.iconEmoji ?? <IconPage size={15} className="inline text-ink-3" />}</span>
+                <span className="truncate">{p.title || "Untitled"}</span>
+              </Link>
+            ))}
+          </div>
+        ) : null}
       </div>
     </ExpansionProvider>
   );
@@ -378,6 +392,7 @@ function SidebarPanel({
         <span className="min-[1180px]:hidden">
           <SidebarLink item={PEOPLE} />
         </span>
+        <SidebarLink item={TEMPLATES} />
         <TrashDrop>
           <SidebarLink item={TRASH} />
         </TrashDrop>
@@ -435,7 +450,7 @@ function BottomBar() {
       </button>
       <Sheet open={more} onOpenChange={setMore} title="More">
         <nav aria-label="More" className="flex flex-col gap-1">
-          {[CAPTURE, APPS[2], INBOX, PEOPLE, TRASH, SETTINGS].map((item) => {
+          {[CAPTURE, APPS[2], INBOX, PEOPLE, TEMPLATES, TRASH, SETTINGS].map((item) => {
             const Icon = item.icon;
             return (
               <Link

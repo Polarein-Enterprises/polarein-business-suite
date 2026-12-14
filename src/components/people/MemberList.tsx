@@ -253,8 +253,8 @@ export function MemberList({
                 "enter",
                 grid,
                 "select-row",
-                compact ? "min-h-8 cursor-default select-none text-base" : "min-h-11 cursor-default py-1.5 select-none border-b border-line text-base",
-                "group-focus-visible/list:data-active:outline group-focus-visible/list:data-active:outline-1 group-focus-visible/list:data-active:-outline-offset-1 rounded-[6px] group-focus-visible/list:data-active:outline-ink",
+                compact ? "min-h-7 cursor-default select-none text-base" : "min-h-11 cursor-default py-1.5 select-none border-b border-line text-base",
+                "group-focus-visible/list:data-active:outline group-focus-visible/list:data-active:outline-1 group-focus-visible/list:data-active:-outline-offset-1 rounded-md group-focus-visible/list:data-active:outline-ink",
                 on ? "text-ink" : "text-ink-2 hover:text-ink",
               )}
             >

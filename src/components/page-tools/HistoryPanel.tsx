@@ -19,7 +19,7 @@ export const formatWhen = (iso: string) => {
 };
 
 /** Light-on-dark preview inside a sandboxed frame: no scripts, and the page's own CSS can't leak in or out. */
-const frame = (html: string) =>
+export const frame = (html: string) =>
   `<!doctype html><meta charset="utf-8"><style>body{margin:0;padding:16px 20px;background:#000;color:#ededed;font:15px/1.6 system-ui,-apple-system,sans-serif}a{color:inherit}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #333;padding:4px 8px}pre,code{font-family:ui-monospace,Menlo,monospace;font-size:13px}blockquote{border-left:2px solid #555;margin:0;padding-left:12px;color:#bbb}</style>${html || "<p style='color:#888'>This version is empty.</p>"}`;
 
 export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: string; open: boolean; onOpenChange: (o: boolean) => void; locked: boolean }) {

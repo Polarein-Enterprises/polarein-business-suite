@@ -1,0 +1,31 @@
+/*
+ * GET /s/[token]/f/[id]: an uploaded file shown on a public link page (images, covers, attachments), only
+ * while the link is live and only for files placed on that page. Same inline rules as /api/files/[id].
+ */
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import { contentDisposition } from "@/lib/files";
+import { db, schema } from "@/server/db";
+import { openFile } from "@/server/files";
+import { liveLink } from "@/server/public-share";
+
+const notFound = () => new Response("Not found", { status: 404, headers: { "X-Robots-Tag": "noindex, nofollow" } });
+
+export async function GET(_request: Request, ctx: RouteContext<"/s/[token]/f/[id]">) {
+  const { token, id } = await ctx.params;
+  if (!z.uuid().safeParse(id).success) return notFound();
+  const link = await liveLink(null, token);
+  if (!link) return notFound();
+  const [file] = await db.select().from(schema.files).where(and(eq(schema.files.id, id), eq(schema.files.pageId, link.pageId)));
+  const stored = file ? await openFile(file.storageKey) : null;
+  if (!file || !stored) return notFound();
+  return new Response(stored.stream(), {
+    headers: {
+      "Content-Type": file.mime,
+      "Content-Disposition": contentDisposition(file.mime, file.name),
+      "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex, nofollow",
+      "Cache-Control": "private, no-store",
+    },
+  });
+}

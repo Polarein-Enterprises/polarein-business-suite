@@ -1,0 +1,80 @@
+/*
+ * 7.6.8 public link page: a page shared with "Anyone with the link", outside the app shell. Read-only HTML
+ * from the stored body (src/server/blocknote.ts), tables as a plain table, and with "Can comment" visitors
+ * comment by name (src/components/share/PublicPage.tsx). Hidden from search engines here and in
+ * next.config.ts (X-Robots-Tag). A revoked or expired link shows only "This link no longer works".
+ */
+import type { Metadata } from "next";
+import { galleryCover } from "@/lib/page-options";
+import { PublicBody } from "@/components/share/PublicPage";
+import { loadPublicPage } from "@/server/public-share";
+
+const ROBOTS = { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } };
+
+export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
+  const data = await loadPublicPage((await params).token);
+  return { title: data ? data.page.title || "Untitled" : "Link not working", robots: ROBOTS, referrer: "no-referrer" };
+}
+
+export default async function SharedPage({ params }: { params: Promise<{ token: string }> }) {
+  const data = await loadPublicPage((await params).token);
+  if (!data)
+    return (
+      <main className="grid min-h-dvh place-items-center p-6">
+        <div className="flex max-w-sm flex-col gap-2 text-center">
+          <h1 className="text-xl font-semibold">This link no longer works</h1>
+          <p className="text-base text-ink-2">Ask the person who shared it for a new one.</p>
+        </div>
+      </main>
+    );
+  const { page } = data;
+  const gallery = galleryCover(page.coverUrl);
+  return (
+    <div className="min-h-dvh">
+      <div className="flex h-10 items-center justify-between border-b border-line px-4 text-sm text-ink-3">
+        <span>Shared from PBS</span>
+        <span>{data.level === "comment" ? "You can view and comment" : "View only"}</span>
+      </div>
+      {page.coverUrl ? (
+        <div
+          className="h-[30vh] max-h-72 w-full bg-cover"
+          style={gallery ? { background: gallery.css } : { backgroundImage: `url(${page.coverUrl})`, backgroundPosition: `center ${page.coverPosition}%` }}
+        />
+      ) : null}
+      <main className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 pt-10 pb-24">
+        <header className={page.coverUrl && page.iconEmoji ? "-mt-20 flex flex-col gap-3" : "flex flex-col gap-3"}>
+          {page.iconEmoji ? <div className="text-[44px] leading-none">{page.iconEmoji}</div> : null}
+          <h1 className="text-[32px] leading-tight font-semibold tracking-[-0.01em]">{page.title || "Untitled"}</h1>
+        </header>
+        {data.table ? (
+          <div className="overflow-x-auto">
+            <table className="num w-full border-collapse text-base">
+              <thead>
+                <tr className="border-b border-line text-left text-sm text-ink-3">
+                  {data.table.columns.map((c, i) => (
+                    <th key={i} scope="col" className="h-8 px-2 font-normal">
+                      {c}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.table.rows.map((r, i) => (
+                  <tr key={i} className="h-9 border-b border-line">
+                    {r.map((v, j) => (
+                      <td key={j} className={j === 0 ? "px-2 font-medium" : "px-2 text-ink-2"}>
+                        {v}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="num pt-2 text-sm text-ink-3">{data.table.rows.length === 1 ? "1 row" : `${data.table.rows.length} rows`}</p>
+          </div>
+        ) : null}
+        <PublicBody token={data.token} level={data.level} blocks={data.blocks} threads={data.threads} />
+      </main>
+    </div>
+  );
+}

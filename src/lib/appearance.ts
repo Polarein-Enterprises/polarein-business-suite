@@ -25,7 +25,7 @@ export const LH_MAX = 2.4;
 export const DEFAULTS = {
   "global.fontFamily": "switzer",
   "global.fontSize": 14,
-  "editor.lineHeight": 1.6,
+  "editor.lineHeight": 1.625,
   // Page defaults (Settings ▸ Pages); each page can override them from its "⋯" menu (src/lib/page-options.ts).
   "pages.fontStyle": PAGE_OPTION_DEFAULTS.font,
   "pages.smallText": PAGE_OPTION_DEFAULTS.smallText,

@@ -1,6 +1,7 @@
 import { Shell } from "@/components/shell/Shell";
 import { getSidebar } from "@/server/pages";
-import { getCurrentUser } from "@/server/session";
+import { getCurrentUser, getViewAs } from "@/server/session";
+import { ViewingAsPill } from "@/components/settings/ViewAs";
 import { db, schema } from "@/server/db";
 import { eq } from "drizzle-orm";
 import { readSettings, toCssText, toCssVars } from "@/lib/appearance";
@@ -15,6 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* Appearance settings as :root variables, server-rendered before the shell so the first paint already uses them. Values are sanitised in appearance.ts. */}
       <style id="pbs-appearance" dangerouslySetInnerHTML={{ __html: toCssText(toCssVars(readSettings(user.settings))) }} />
       <SettingsShortcut />
+      {(await getViewAs()) ? <ViewingAsPill name={user.name} /> : null}
       <Shell sidebar={sidebar} workspaceName={ws?.name ?? ""} userName={user.name}>
         <RouteEnter>{children}</RouteEnter>
       </Shell>

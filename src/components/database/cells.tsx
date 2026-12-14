@@ -34,7 +34,7 @@ export const TYPE_ICON: Record<PropType, (p: IconProps) => ReactNode> = {
   url: IconLink,
 };
 
-const inputClass = "h-9 w-full min-w-0 bg-transparent px-2 text-ink-2 outline-none placeholder:text-ink-3 focus:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-line-strong";
+const inputClass = "h-9 w-full min-w-0 bg-transparent px-2 text-ink-2 outline-none placeholder:text-ink-3 focus:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3";
 
 /** An option: hairline chip with a colour ring, never a fill. */
 export function OptionChip({ option }: { option: PropOption }) {
@@ -126,7 +126,7 @@ export function Cell({
         />
       );
     case "date":
-      return <input type="date" aria-label={label} value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value || null)} className={cx(inputClass, "num [color-scheme:dark]")} />;
+      return <input type="date" aria-label={label} value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value || null)} className={cx(inputClass, "num [color-scheme:dark]", !value && "[&:not(:hover,:focus)]:text-transparent [&:not(:hover,:focus)::-webkit-calendar-picker-indicator]:opacity-0")} />;
     case "checkbox":
       return (
         <span className="flex h-9 items-center px-2">
@@ -145,7 +145,7 @@ export function Cell({
 function Picker({ label, display, children, open, setOpen }: { label: string; display: ReactNode; children: ReactNode; open: boolean; setOpen: (o: boolean) => void }) {
   return (
     <RP.Root open={open} onOpenChange={setOpen}>
-      <RP.Trigger aria-label={label} className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-line-strong">
+      <RP.Trigger aria-label={label} className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3">
         {display}
       </RP.Trigger>
       <RP.Portal>
@@ -157,7 +157,7 @@ function Picker({ label, display, children, open, setOpen }: { label: string; di
   );
 }
 
-const pickItem = "flex min-h-8 w-full items-center gap-2 rounded-xs px-2 text-left text-base text-ink-2 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-line-strong";
+const pickItem = "flex min-h-8 w-full items-center gap-2 rounded-xs px-2 text-left text-base text-ink-2 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-ink-3";
 
 function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop; value: unknown; onChange: (v: unknown) => void; onOptions: (o: PropOption[]) => Promise<unknown>; label: string }) {
   const [open, setOpen] = useState(false);

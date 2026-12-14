@@ -18,7 +18,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const { id } = await params;
   try {
     const user = await getCurrentUser();
-    const page = await requirePage(user, id);
+    const page = await requirePage(user, id, "view");
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to export it.");
     const tree = await pageSubtree(page.id);
     const md = await Promise.all(tree.map(async (p) => ({ key: p.id, parent: p.id === page.id ? null : p.parentId, title: p.title, markdown: await stateToMarkdown(p.state) })));

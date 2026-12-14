@@ -307,7 +307,7 @@ export const motionClasses: Record<MotionClass, MotionClassSpec> = {
     scalePx: 20,
   },
   popover: {
-    use: "Popover, tooltip, menu: 6 px rise + scale 0.96 → 1 from the trigger side",
+    use: "Popover, tooltip, menu: scale 0.96 → 1 from the trigger side",
     params: { mass: 1, stiffness: 500, damping: 40 }, // ζ ≈ 0.89
     travel: 8,
     unit: "px",
@@ -500,11 +500,13 @@ export function motionTokens(reduced: boolean): MotionTokens {
     fade: fadeFor,
     transition,
     presets: {
-      enter: { initial: { opacity: 0, y: 12 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: 0 } },
+      enter: { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: 0 } },
+      // PBS: scale only, from the trigger (each surface sets its Radix transform origin), so a popover below,
+      // above or beside its trigger grows out of it instead of always rising from below.
       popover: {
-        initial: { opacity: 0, y: 6, scale: 0.96 },
-        animate: { opacity: 1, y: 0, scale: 1 },
-        exit: { opacity: 0, y: 0, scale: 0.98 },
+        initial: { opacity: 0, scale: 0.96 },
+        animate: { opacity: 1, scale: 1 },
+        exit: { opacity: 0, scale: 0.98 },
       },
       toast: { initial: { opacity: 0, y: 64 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: 0 } },
       press: { whileTap: { scale: 0.97 } },

@@ -42,8 +42,16 @@ import {
   type PropType,
   type Row,
 } from "@/lib/db-props";
+import dynamic from "next/dynamic";
+import type { ComponentType } from "react";
+import { CommentsButton } from "@/components/editor/CommentsButton";
+import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
+import { atLeast, type Level } from "@/lib/access";
 import { itemClass, menuClass } from "./AddMenu";
 import { Cell, TitleInput, TYPE_ICON, type Person } from "./cells";
+
+// The table page's own comments (page-level threads in its doc): the editor in comments-only mode.
+const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level; commentsOnly?: boolean }>;
 
 type Crumb = { id: string; title: string; iconEmoji: string | null };
 type State = { props: Prop[]; rows: Row[] };
@@ -61,6 +69,10 @@ export function DatabaseView({
   props,
   rows,
   people,
+  level = "edit",
+  publicLink = null,
+  userName = "",
+  commentCounts = {},
 }: {
   page: { id: string; title: string; iconEmoji: string | null };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -69,8 +81,15 @@ export function DatabaseView({
   props: Prop[];
   rows: Row[];
   people: Person[];
+  /** My access (7.6): below edit the table is read-only; rows still open and take comments. */
+  level?: Level;
+  publicLink?: "view" | "comment" | null;
+  userName?: string;
+  /** Open comment threads per row (rows are pages; their comments live in the row's doc). */
+  commentCounts?: Record<string, number>;
 }) {
   const router = useRouter();
+  const ro = !atLeast(level, "edit");
   const pathname = usePathname();
   const params = useSearchParams();
   const server = useMemo<State>(() => ({ props, rows }), [props, rows]);
@@ -151,7 +170,22 @@ export function DatabaseView({
 
   return (
     <article className="flex flex-col gap-6">
-      <Header page={page} home={home} crumbs={crumbs} isFavorite={isFavorite} />
+      <Header
+        page={page}
+        home={home}
+        crumbs={crumbs}
+        isFavorite={isFavorite}
+        readOnly={ro}
+        actions={
+          <>
+            {ro ? <span className="mr-1 text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span> : null}
+            <ShareButton pageId={page.id} />
+            <CommentsButton />
+          </>
+        }
+      />
+      <PublicBanner level={publicLink} />
+      <Editor pageId={page.id} userName={userName} level={level} commentsOnly />
 
       <div className="flex flex-col">
         <div className="flex h-10 items-center gap-1 border-b border-line">
@@ -161,9 +195,11 @@ export function DatabaseView({
           <span className="ml-auto flex items-center gap-1">
             <FilterButton props={state.props} people={people} onAdd={(f) => setParams((q) => q.append("filter", formatFilter(f)))} />
             <SortButton props={state.props} sort={sort} onSort={(s) => setParams((q) => (s ? q.set("sort", formatSort(s)) : q.delete("sort")))} />
-            <Button size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={newRow} disabled={adding} className="ml-1">
-              New
-            </Button>
+            {ro ? null : (
+              <Button size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={newRow} disabled={adding} className="ml-1">
+                New
+              </Button>
+            )}
           </span>
         </div>
 
@@ -204,7 +240,7 @@ export function DatabaseView({
               ))}
               <col style={{ width: 48 }} />
             </colgroup>
-            <thead className="sticky top-0 z-10 bg-canvas">
+            <thead className="sticky top-0 z-10 bg-canvas" inert={ro || undefined}>
               <tr className="border-b border-line">
                 <SortableContext items={state.props.map((p) => `col:${p.id}`)} strategy={horizontalListSortingStrategy}>
                 {state.props.map((p) => (
@@ -249,11 +285,12 @@ export function DatabaseView({
                       {p.type === "title" ? (
                         <span className="flex items-center">
                           <TitleInput
+                            readOnly={ro}
                             data-row-title={r.id}
                             aria-label={`${titleProp?.name ?? "Name"} of row`}
                             value={r.title}
                             onCommit={(title) => act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }))}
-                            className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-line-strong"
+                            className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3"
                           />
                           <Link
                             href={`/p/${r.id}`}
@@ -261,23 +298,38 @@ export function DatabaseView({
                           >
                             <IconArrowUpRight size={12} /> Open
                           </Link>
+                          <Link
+                            href={`/p/${r.id}?comments=1`}
+                            aria-label={commentCounts[r.id] ? `${commentCounts[r.id]} comment${commentCounts[r.id] === 1 ? "" : "s"} on ${r.title || "Untitled"}` : `Comment on ${r.title || "Untitled"}`}
+                            className={cx(
+                              "num mr-1 flex h-6 shrink-0 items-center gap-1 px-1 text-xs text-ink-3 hover:text-ink focus-visible:opacity-100",
+                              commentCounts[r.id] ? null : "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
+                            )}
+                          >
+                            <svg width={13} height={13} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                              <path d="M3.6 4.4h12.8v9H9.2l-3.6 2.8v-2.8h-2z" />
+                            </svg>
+                            {commentCounts[r.id] || null}
+                          </Link>
                         </span>
                       ) : (
-                        <Cell
-                          prop={p}
-                          value={r.props[p.id] ?? null}
-                          people={people}
-                          label={`${p.name} of ${r.title || "Untitled"}`}
-                          onChange={(v) => act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v))}
-                          onOptions={setOptions(p.id)}
-                        />
+                        <div inert={ro || undefined} className="contents">
+                          <Cell
+                            prop={p}
+                            value={r.props[p.id] ?? null}
+                            people={people}
+                            label={`${p.name} of ${r.title || "Untitled"}`}
+                            onChange={(v) => act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v))}
+                            onOptions={setOptions(p.id)}
+                          />
+                        </div>
                       )}
                     </td>
                   ))}
                   <td />
                 </tr>
               ))}
-              <tr>
+              <tr hidden={ro}>
                 <td colSpan={state.props.length + 1} className="p-0">
                   <button type="button" onClick={newRow} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-base text-ink-3 hover:text-ink disabled:opacity-45">
                     <IconPlus size={14} /> New
@@ -314,13 +366,27 @@ function ViewChip({ children, onRemove, label }: { children: ReactNode; onRemove
 
 const popClass = "pop-in z-50 flex w-72 flex-col gap-3 rounded-md border border-line bg-canvas p-3 text-base";
 const selectClass = cx(fieldClass, "border-line-input h-8 px-2 text-base [color-scheme:dark]");
-const itemBase = "flex h-8 w-full items-center gap-2 rounded-xs px-2 text-left text-base focus-visible:outline-1 focus-visible:outline-line-strong disabled:opacity-45";
+const itemBase = "flex h-8 w-full items-center gap-2 rounded-xs px-2 text-left text-base focus-visible:outline-1 focus-visible:outline-ink-3 disabled:opacity-45";
 const typeItem = `${itemBase} text-ink-2 hover:text-ink focus-visible:text-ink`;
 const dangerItem = `${itemBase} text-danger hover:text-danger-hover`;
 
 /* ---------- header: breadcrumbs, favourite, menu, icon and title (the minimal bits of PageView's header) ---------- */
 
-function Header({ page, home, crumbs, isFavorite }: { page: { id: string; title: string; iconEmoji: string | null }; home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string }; crumbs: Crumb[]; isFavorite: boolean }) {
+function Header({
+  page,
+  home,
+  crumbs,
+  isFavorite,
+  readOnly = false,
+  actions,
+}: {
+  page: { id: string; title: string; iconEmoji: string | null };
+  home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
+  crumbs: Crumb[];
+  isFavorite: boolean;
+  readOnly?: boolean;
+  actions?: ReactNode;
+}) {
   const router = useRouter();
   const [title, setTitle] = useState(page.title);
   const [icon, setIcon] = useState(page.iconEmoji);
@@ -358,6 +424,7 @@ function Header({ page, home, crumbs, isFavorite }: { page: { id: string; title:
           </span>
         </nav>
         <span className="ml-auto flex items-center">
+          {actions}
           <IconButton
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
             icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />}
@@ -393,10 +460,10 @@ function Header({ page, home, crumbs, isFavorite }: { page: { id: string; title:
         </span>
       </div>
       <header className="flex flex-col gap-3 pt-4">
-        <RP.Root open={iconOpen} onOpenChange={setIconOpen}>
+        <RP.Root open={iconOpen} onOpenChange={(o) => setIconOpen(o && !readOnly)}>
           <RP.Trigger asChild>
             {icon ? (
-              <button type="button" aria-label="Change icon" className="w-fit text-[44px] leading-none">
+              <button type="button" aria-label="Change icon" className="w-fit text-page-icon">
                 {icon}
               </button>
             ) : (
@@ -434,7 +501,8 @@ function Header({ page, home, crumbs, isFavorite }: { page: { id: string; title:
           placeholder="Untitled"
           autoFocus={!page.title}
           aria-label="Table title"
-          className="w-full bg-transparent text-[32px] leading-tight font-semibold tracking-[-0.01em] text-ink outline-none placeholder:text-ink-3"
+          readOnly={readOnly}
+          className="w-full bg-transparent text-page-title font-semibold text-ink outline-none placeholder:text-ink-3"
         />
       </header>
       {saving ? <SaveTemplate databaseId={page.id} defaultName={title} onClose={() => setSaving(false)} /> : null}
@@ -567,7 +635,7 @@ function ColumnMenu({
         else commit();
       }}
     >
-      <RP.Trigger className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-line-strong">
+      <RP.Trigger className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3">
         <Icon size={14} className="shrink-0" />
         <span className="truncate">{prop.name}</span>
         {sort?.propId === prop.id ? <span aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
@@ -646,7 +714,7 @@ function AddColumn({ onAdd, count }: { onAdd: (name: string, type: PropType) => 
   const [name, setName] = useState("");
   return (
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setName(""))}>
-      <RP.Trigger aria-label="Add a column" className="grid h-8 w-full place-items-center text-ink-3 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-line-strong">
+      <RP.Trigger aria-label="Add a column" className="grid h-8 w-full place-items-center text-ink-3 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-ink-3">
         <IconPlus size={14} />
       </RP.Trigger>
       <RP.Portal>

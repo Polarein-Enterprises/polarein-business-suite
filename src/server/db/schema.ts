@@ -18,6 +18,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
@@ -79,7 +80,10 @@ export const teamspaces = pgTable("teamspaces", {
   reckonProject: text("reckon_project"),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   /** Per-teamspace switch for the progress bar and %. */
-  showProgress: boolean("show_progress").notNull().default(true),
+  showProgress: boolean("show_progress").notNull().default(false),
+  /** Header cover, same values as pages.cover_url (src/lib/page-options.ts). */
+  coverUrl: text("cover_url"),
+  coverPosition: integer("cover_position").notNull().default(50),
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -150,6 +154,8 @@ export const pages = pgTable(
     coverUrl: text("cover_url"),
     /** Vertical focus of the cover image, 0 (top) to 100 (bottom). */
     coverPosition: integer("cover_position").notNull().default(50),
+    /** 7.6 "stop inheriting": parent shares and the teamspace role stop applying here (src/lib/access.ts). */
+    accessRestricted: boolean("access_restricted").notNull().default(false),
   },
   (t) => [
     check("pages_home", sql`${t.teamspaceId} is not null or ${t.ownerId} is not null`),
@@ -246,6 +252,8 @@ export const pageTemplates = pgTable("page_templates", {
   id: id(),
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
   name: text("name").notNull(),
+  /** One line shown on /templates. */
+  description: text("description"),
   content: jsonb("content").$type<TemplatePage[]>().notNull(),
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
@@ -335,4 +343,67 @@ export const proofComments = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("proof_comments_pin").on(t.pinId, t.createdAt)],
+);
+
+/* 7.6 Sharing (AC-3, AC-4, AC-12, AC-17) -------------------------------- */
+
+/** Page levels, lowest first (src/lib/access.ts). */
+export const pageLevel = pgEnum("page_level", ["view", "comment", "edit", "full"]);
+
+/** A page shared with one person or with every member of a teamspace. Subpages inherit it (src/lib/access.ts). */
+export const pageShares = pgTable(
+  "page_shares",
+  {
+    id: id(),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    teamspaceId: uuid("teamspace_id").references(() => teamspaces.id, { onDelete: "cascade" }),
+    level: pageLevel("level").notNull(),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("page_shares_one_principal", sql`(${t.userId} is null) <> (${t.teamspaceId} is null)`),
+    uniqueIndex("page_shares_user").on(t.pageId, t.userId),
+    uniqueIndex("page_shares_teamspace").on(t.pageId, t.teamspaceId),
+    index("page_shares_user_id").on(t.userId),
+  ],
+);
+
+/**
+ * "Anyone with the link" (/s/<token>): view or comment, no sign-in. A page has at most one live link
+ * (revoked_at null and not expired); revoking stamps revoked_at and takes effect on the next request.
+ */
+export const shareLinks = pgTable(
+  "share_links",
+  {
+    id: id(),
+    /** 144 random bits, base64url. */
+    token: text("token").notNull().unique(),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    level: pageLevel("level").notNull(),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [index("share_links_page").on(t.pageId), check("share_links_level", sql`${t.level} in ('view', 'comment')`)],
+);
+
+/**
+ * AC-17 audit log, minimal: sharing, public links and link visitors' comments for now.
+ * action e.g. "share.add", "share.remove", "link.create", "link.revoke", "visitor.comment"; detail is free-form.
+ */
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    pageId: uuid("page_id").references(() => pages.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [index("audit_log_page").on(t.pageId, t.createdAt), index("audit_log_workspace").on(t.workspaceId, t.createdAt)],
 );

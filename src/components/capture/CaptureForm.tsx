@@ -108,7 +108,7 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
 
   const bigButton = "h-16 flex-1 flex-col gap-1 text-sm";
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-col gap-4">
+    <div className="flex w-full max-w-xl flex-col gap-4">
       <h1 className="text-title font-semibold">Quick capture</h1>
 
       <label className="flex flex-col gap-1.5">

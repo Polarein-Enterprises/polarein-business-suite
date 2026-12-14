@@ -7,7 +7,7 @@ export const metadata = { title: "Inbox" };
 export default async function InboxPage() {
   const items = await listNotifications();
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-6">
+    <div className="flex max-w-2xl flex-col gap-6">
       <h1 className="text-title font-semibold">Inbox</h1>
       <InboxList items={items.map((i) => ({ ...i, createdAt: i.createdAt.toISOString(), readAt: i.readAt?.toISOString() ?? null }))} />
     </div>

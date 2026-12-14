@@ -79,7 +79,7 @@ export function SettingsEditor({ initial }: { initial: Settings }) {
   };
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6">
+    <div className="flex max-w-5xl flex-col gap-6">
       <div className="flex items-baseline justify-between gap-3">
         <h1 className="text-title font-semibold">Settings</h1>
         <span className="flex items-center gap-1.5 text-sm text-ink-3 max-[767px]:hidden">
@@ -409,7 +409,7 @@ function NumberControl({ id, def, value, set, describedBy }: ControlProps) {
 
 /** A sample of each region, styled from the same variables the app uses. */
 function Preview() {
-  const editorSize = "var(--fs-editor, calc(var(--fs-global, 14px) * 15 / 14))";
+  const editorSize = "var(--fs-editor, calc(var(--fs-global, 14px) * 16 / 14))";
   return (
     <section id="preview" aria-labelledby="settings-preview" className="flex flex-col gap-2">
       <h2 id="settings-preview" className="text-md font-semibold">
@@ -427,14 +427,16 @@ function Preview() {
           <p
             style={{
               fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))",
-              fontSize: `calc(var(--fs-headings, ${editorSize}) * 1.6)`,
+              fontSize: `calc(var(--fs-headings, ${editorSize}) * 1.875)`,
+              lineHeight: 1.2667,
+              letterSpacing: "-0.02em",
             }}
-            className="leading-tight font-semibold tracking-[-0.012em] text-ink"
+            className="font-semibold text-ink"
           >
             Heading one
           </p>
           <p
-            style={{ fontFamily: "var(--font-editor, var(--font-global))", fontSize: editorSize, lineHeight: "var(--lh-editor, 1.6)" }}
+            style={{ fontFamily: "var(--font-editor, var(--font-global))", fontSize: editorSize, lineHeight: "var(--lh-editor, 1.625)" }}
             className="text-ink"
           >
             Body text in the page editor. The quick brown fox jumps over the lazy dog, and the figures 0123456789 line up.
@@ -457,7 +459,7 @@ function Preview() {
           </tbody>
         </table>
         <pre
-          style={{ fontFamily: `var(--font-code, ${MONO})`, fontSize: "var(--fs-code, calc(var(--fs-global, 14px) * 13 / 14))" }}
+          style={{ fontFamily: `var(--font-code, ${MONO})`, fontSize: "var(--fs-code, calc(var(--fs-global, 14px) * 14 / 14))" }}
           className="overflow-x-auto rounded-md border border-line p-3 text-ink"
         >
           {"const total = rows.reduce((sum, r) => sum + r.amount, 0);"}

@@ -19,7 +19,7 @@ const MAX_REDIRECTS = 3;
 export type Unfurl = { url: string; title: string; description: string; icon: string };
 
 /** DNS lookup that refuses private answers; Node calls it for every connection to a hostname. */
-const safeLookup: LookupFunction = (hostname, options, callback) => {
+export const safeLookup: LookupFunction = (hostname, options, callback) => {
   dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
     if (err) return callback(err, "", 0);
     const list = addresses as unknown as LookupAddress[];

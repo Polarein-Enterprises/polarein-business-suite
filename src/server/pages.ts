@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { pageStats } from "@/lib/teamspace";
+import { atLeast, effectiveAccess, roleLevel, type ChainNode, type Level } from "@/lib/access";
 import { canEdit, type TeamspaceRole } from "@/lib/teamspace-roles";
 import { db, schema } from "./db";
 import type { CurrentUser } from "./session";
@@ -37,18 +38,100 @@ export async function myRole(user: CurrentUser, teamspaceId: string): Promise<Te
 
 const READ_ONLY = "You can view this teamspace but not edit it. Ask an owner to make you a member.";
 
+/** A page with the levels it gets from each place, for the access rules in src/lib/access.ts. */
+export type ChainRow = { id: string; parent_id: string | null; kind: string; access_restricted: boolean };
+
+/** The page then its ancestors, closest first. */
+export async function chainOf(pageId: string): Promise<ChainRow[]> {
+  const rows = await db.execute<ChainRow & { depth: number }>(sql`
+    with recursive up as (
+      select id, parent_id, kind, access_restricted, 0 as depth from pages where id = ${pageId}
+      union all
+      select p.id, p.parent_id, p.kind, p.access_restricted, up.depth + 1 from pages p join up on p.id = up.parent_id where up.depth < 100
+    ) select id, parent_id, kind, access_restricted, depth from up order by depth`);
+  return [...rows];
+}
+
+/** Builds access chain nodes; a node is a row when the next one up is a table. */
+export function toNodes(chain: ChainRow[], shares: { pageId: string; userId: string | null; teamspaceId: string | null; level: Level }[]): ChainNode[] {
+  return chain.map((c, i) => ({
+    id: c.id,
+    restricted: c.access_restricted,
+    isRow: chain[i + 1]?.kind === "database",
+    shares: shares.filter((s) => s.pageId === c.id).map((s) => ({ principal: s.userId ? `user:${s.userId}` : `ts:${s.teamspaceId}`, level: s.level })),
+  }));
+}
+
+/** Shares on these pages that apply to the person: to them, or to a teamspace they're in. */
+function sharesFor(user: CurrentUser, tsIds: string[], pageIds?: string[]) {
+  const s = schema.pageShares;
+  const mine = tsIds.length ? or(eq(s.userId, user.id), inArray(s.teamspaceId, tsIds))! : eq(s.userId, user.id);
+  return db
+    .select({ pageId: s.pageId, userId: s.userId, teamspaceId: s.teamspaceId, level: s.level })
+    .from(s)
+    .where(pageIds ? and(inArray(s.pageId, pageIds), mine) : mine);
+}
+
+/** The person's level on a page in their workspace (live or in Trash) and where it comes from; null level = no access. */
+export async function pageAccess(user: CurrentUser, pageId: string) {
+  const [page] = await db.select().from(pages).where(and(eq(pages.id, pageId), eq(pages.workspaceId, user.workspaceId)));
+  if (!page) return null;
+  const [chain, tsIds] = await Promise.all([chainOf(pageId), myTeamspaceIds(user)]);
+  const role = page.teamspaceId && tsIds.includes(page.teamspaceId) ? await myRole(user, page.teamspaceId) : null;
+  const shares = await sharesFor(user, tsIds, chain.map((c) => c.id));
+  const own = !page.teamspaceId && page.ownerId === user.id;
+  const a = effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : roleLevel(role), keepsBase: own || role === "owner", baseSource: own ? "owner" : "teamspace" });
+  return { page, role, ...a };
+}
+
 /**
- * Loads a page the person may open, live or in Trash. `need` defaults to "edit", so a new caller fails closed:
- * viewers get FORBIDDEN unless the caller only reads and passes "view".
- * ponytail: access is "member of the teamspace, or owner of My pages", with Viewer read-only. Page shares,
- * guests and clients (7.6) replace this check later; every service already calls it.
+ * Levels for many pages at once (the sidebar): `rows` must hold every ancestor of every page asked about.
+ * ponytail: walks each page's chain in memory over the whole workspace; fine for thousands of pages.
  */
-export async function requirePage(user: CurrentUser, pageId: string, need: "view" | "edit" = "edit") {
+export async function pageLevels(user: CurrentUser, rows: { id: string; parentId: string | null; teamspaceId: string | null; ownerId?: string | null; kind: string; accessRestricted: boolean }[]) {
   const tsIds = await myTeamspaceIds(user);
-  const [page] = await db.select().from(pages).where(and(eq(pages.id, pageId), eq(pages.workspaceId, user.workspaceId), visibleTo(user, tsIds)));
-  if (!page) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
-  if (need === "edit" && page.teamspaceId && !canEdit(await myRole(user, page.teamspaceId))) throw new AppError("FORBIDDEN", READ_ONLY);
-  return page;
+  const [shares, roles] = await Promise.all([
+    sharesFor(user, tsIds),
+    tsIds.length ? db.select({ id: teamspaceMembers.teamspaceId, role: teamspaceMembers.role }).from(teamspaceMembers).where(and(eq(teamspaceMembers.userId, user.id), inArray(teamspaceMembers.teamspaceId, tsIds))) : [],
+  ]);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const roleIn = new Map(roles.map((r) => [r.id, r.role]));
+  const out = new Map<string, Level | null>();
+  for (const r of rows) {
+    const chain: ChainRow[] = [];
+    for (let c: typeof r | undefined = r; c && chain.length < 100; c = c.parentId ? byId.get(c.parentId) : undefined)
+      chain.push({ id: c.id, parent_id: c.parentId, kind: c.kind, access_restricted: c.accessRestricted });
+    const role = r.teamspaceId ? (roleIn.get(r.teamspaceId) ?? null) : null;
+    const own = !r.teamspaceId && r.ownerId === user.id;
+    out.set(r.id, effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : roleLevel(role), keepsBase: own || role === "owner" }).level);
+  }
+  return out;
+}
+
+/** The level of the page's live public link (not revoked, not expired), or null. */
+export async function liveLinkLevel(pageId: string) {
+  const l = schema.shareLinks;
+  const [link] = await db.select({ level: l.level }).from(l).where(and(eq(l.pageId, pageId), isNull(l.revokedAt), or(isNull(l.expiresAt), sql`${l.expiresAt} > now()`))).limit(1);
+  return (link?.level as "view" | "comment" | undefined) ?? null;
+}
+
+const NEED: Record<Level, string> = {
+  view: "This page doesn't exist or you can't open it.",
+  comment: "You can view this page but not comment on it. Ask someone with Full access for Can comment.",
+  edit: "You can't edit this page. Ask someone with Full access to give you Can edit.",
+  full: "Only people with Full access can do this.",
+};
+
+/**
+ * Loads a page the person may open, live or in Trash, and checks their level (src/lib/access.ts).
+ * `need` defaults to "edit", so a new caller fails closed: read-only callers pass "view", comment writes
+ * "comment", and sharing "full".
+ */
+export async function requirePage(user: CurrentUser, pageId: string, need: Level = "edit") {
+  const a = await pageAccess(user, pageId);
+  if (!a?.level) throw new AppError("NOT_FOUND", NEED.view);
+  if (!atLeast(a.level, need)) throw new AppError("FORBIDDEN", NEED[need]);
+  return a.page;
 }
 
 export async function requireTeamspace(user: CurrentUser, teamspaceId: string, need: "view" | "edit" = "edit") {
@@ -69,11 +152,12 @@ export async function getSidebar(user: CurrentUser) {
           .innerJoin(teamspaceMembers, and(eq(teamspaceMembers.teamspaceId, teamspaces.id), eq(teamspaceMembers.userId, user.id)))
           .where(inArray(teamspaces.id, tsIds))
       : [],
-    // ponytail: loads every live page I can see in one query; switch to per-level loading (getChildPages) past a few thousand pages.
+    // ponytail: loads every live page in the workspace and keeps the ones I can open (7.6 shares); switch to
+    // per-level loading (getChildPages) past a few thousand pages.
     db
-      .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, title: pages.title, iconEmoji: pages.iconEmoji, position: pages.position, kind: pages.kind })
+      .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId, title: pages.title, iconEmoji: pages.iconEmoji, position: pages.position, kind: pages.kind, accessRestricted: pages.accessRestricted })
       .from(pages)
-      .where(and(isNull(pages.deletedAt), visibleTo(user, tsIds), notARow)),
+      .where(and(isNull(pages.deletedAt), eq(pages.workspaceId, user.workspaceId), notARow)),
     db
       .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, position: favorites.position })
       .from(favorites)
@@ -86,7 +170,15 @@ export async function getSidebar(user: CurrentUser) {
       .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true)))
       .orderBy(asc(users.name)),
   ]);
-  return { teamspaces: tsRows, pages: pageRows, favorites: favRows, people };
+  // 7.6: keep pages I can open. A page whose parent I can't open shows at the top of its home; one whose home
+  // isn't in my sidebar (shared from a teamspace I'm not in, or someone's My pages) goes under Shared.
+  const levels = await pageLevels(user, pageRows);
+  const open = pageRows.filter((p) => levels.get(p.id));
+  const openIds = new Set(open.map((p) => p.id));
+  const inSidebar = (p: (typeof open)[number]) => (p.teamspaceId ? tsIds.includes(p.teamspaceId) : p.ownerId === user.id);
+  const list = open.filter(inSidebar).map(({ ownerId: _o, accessRestricted: _r, ...p }) => ({ ...p, parentId: p.parentId && openIds.has(p.parentId) ? p.parentId : null }));
+  const shared = open.filter((p) => !inSidebar(p) && !(p.parentId && openIds.has(p.parentId))).map((p) => ({ id: p.id, title: p.title, iconEmoji: p.iconEmoji, position: p.position }));
+  return { teamspaces: tsRows, pages: list, shared, favorites: favRows, people };
 }
 export type Sidebar = Awaited<ReturnType<typeof getSidebar>>;
 
@@ -134,7 +226,9 @@ export type TeamspaceOverview = Awaited<ReturnType<typeof getTeamspaceOverview>>
 
 /** Page plus its breadcrumb: home (teamspace or My pages), then every ancestor. */
 export async function getPage(user: CurrentUser, pageId: string) {
-  const page = await requirePage(user, pageId, "view");
+  const access = await pageAccess(user, pageId);
+  if (!access?.level) throw new AppError("NOT_FOUND", NEED.view);
+  const { page } = access;
   const ancestors = await db.execute<{ id: string; title: string; icon_emoji: string | null; depth: number }>(sql`
     with recursive up as (
       select id, parent_id, title, icon_emoji, 0 as depth from pages where id = ${page.parentId}
@@ -151,7 +245,11 @@ export async function getPage(user: CurrentUser, pageId: string) {
     crumbs: [...ancestors].map((a) => ({ id: a.id, title: a.title, iconEmoji: a.icon_emoji })),
     isFavorite: Boolean(fav),
     /** My teamspace role; null for My pages. */
-    role: page.teamspaceId ? await myRole(user, page.teamspaceId) : null,
+    role: access.role,
+    /** My level on this page (src/lib/access.ts). */
+    level: access.level,
+    /** The page's live "anyone with the link" level, for the 7.6.12 banner. */
+    publicLink: await liveLinkLevel(page.id),
   };
 }
 

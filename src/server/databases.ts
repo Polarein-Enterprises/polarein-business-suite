@@ -1,6 +1,7 @@
 import "server-only";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Prop, Row } from "@/lib/db-props";
+import { threadsOf } from "@/lib/threads";
 import { db, schema } from "./db";
 import type { CurrentUser } from "./session";
 
@@ -38,6 +39,16 @@ export async function getDatabase(user: CurrentUser, page: { id: string }) {
     workspacePeople(user),
   ]);
   return { props, rows: rows.map((r): Row & { iconEmoji: string | null } => ({ ...r, props: r.props ?? {} })), people };
+}
+
+/**
+ * Open comment threads per row, read from each row's stored doc (rows are pages with their own comments).
+ * ponytail: decodes every row's Yjs state on each table view; keep a count column updated by collab past a few hundred rows.
+ */
+export async function rowCommentCounts(rowIds: string[]): Promise<Record<string, number>> {
+  if (!rowIds.length) return {};
+  const docs = await db.select({ id: schema.pageDocs.pageId, state: schema.pageDocs.state }).from(schema.pageDocs).where(inArray(schema.pageDocs.pageId, rowIds));
+  return Object.fromEntries(docs.map((d) => [d.id, threadsOf(d.state).filter((t) => !t.resolved).length]).filter(([, n]) => n));
 }
 
 /** When the page is a row of a database: the database's columns and the people to pick from. */

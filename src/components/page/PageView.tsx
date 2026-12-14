@@ -17,10 +17,12 @@ import { cx } from "@/components/ui/cx";
 import { PageCover, randomGalleryCover, type CoverValue } from "@/components/page-tools/Cover";
 import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButton";
 import { PageMenu, type SetOption } from "@/components/page-tools/PageMenu";
+import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
+import { atLeast, type Level } from "@/lib/access";
 
-// ponytail: Editor.tsx doesn't take readOnly yet (owned by the editor work). The prop is passed for when it
-// does; until then the locked body is made inert below.
-const Editor = dynamic(() => import("./Editor"), { ssr: false, loading: () => <div className="h-40" /> }) as ComponentType<{ pageId: string; userName: string; readOnly?: boolean }>;
+// A locked page's body is also made inert below; below Can edit (7.6) the editor is read-only instead, so
+// people at Can comment can still select text and comment.
+const Editor = dynamic(() => import("./Editor"), { ssr: false, loading: () => <div className="h-40" /> }) as ComponentType<{ pageId: string; userName: string; readOnly?: boolean; level?: Level }>;
 
 type Crumb = { id: string; title: string; iconEmoji: string | null };
 const EMOJIS = "📄 📝 📌 📎 📁 🗂️ 📊 📈 📅 ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🖼️ 🧭 🏭 📦 🚚 🗓️ 📣 👋".split(" ");
@@ -60,7 +62,7 @@ function IconPicker({ value, onChange, disabled }: { value: string | null; onCha
     <RP.Root open={open} onOpenChange={(o) => setOpen(o && !disabled)}>
       <RP.Trigger asChild>
         {value ? (
-          <button type="button" aria-label="Change icon" disabled={disabled} className="w-fit text-[44px] leading-none">
+          <button type="button" aria-label="Change icon" disabled={disabled} className="w-fit text-page-icon">
             {value}
           </button>
         ) : (
@@ -118,8 +120,8 @@ function Backlinks({ links }: { links: { id: string; title: string; iconEmoji: s
 function pageStyle(font: PageOptions["font"], small: boolean | undefined): CSSProperties {
   const style: Record<string, string> = {};
   if (font === "serif" || font === "mono") style["--font-editor"] = style["--font-headings"] = FAMILIES[font].stack;
-  // ponytail: small text is 13/14 of the global size, so it ignores an Editor font size set in Settings.
-  if (small) style["--fs-editor"] = "calc(var(--fs-global, 14px) * 13 / 14)";
+  // ponytail: small text is the global size (14 px under the 16 px body), so it ignores an Editor font size set in Settings.
+  if (small) style["--fs-editor"] = "var(--fs-global, 14px)";
   return style as CSSProperties;
 }
 
@@ -135,6 +137,8 @@ export function PageView({
   backlinks = [],
   lastEdited = null,
   properties,
+  level = "edit",
+  publicLink = null,
 }: {
   page: { id: string; title: string; iconEmoji: string | null; inTrash: boolean };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -149,6 +153,10 @@ export function PageView({
   lastEdited?: { name: string | null; at: string } | null;
   /** A table row's property bar, shown under the title unless the page hides it. */
   properties?: ReactNode;
+  /** My access (7.6): below edit the page is read-only; comment keeps commenting. */
+  level?: Level;
+  /** The live public link's level, for the "anyone with the link" banner (7.6.12). */
+  publicLink?: "view" | "comment" | null;
 }) {
   const router = useRouter();
   const [title, setTitle] = useState(page.title);
@@ -196,14 +204,14 @@ export function PageView({
     start(async () => void (await setFavorite(page.id, !fav)));
   };
   const addComment = () => {
-    if (!opts.showComments) setOption("showComments", true);
+    if (!opts.showComments && atLeast(level, "edit")) setOption("showComments", true);
     window.dispatchEvent(new Event(COMMENTS_EVENT)); // the editor's comments panel listens for this
   };
 
   if (page.inTrash)
     return (
       <div className="mx-auto flex max-w-[720px] flex-col gap-4">
-        <h1 className="text-2xl font-semibold">{page.title || "Untitled"}</h1>
+        <h1 className="text-page-title font-semibold">{page.title || "Untitled"}</h1>
         <p className="text-base text-ink-2">This page is in Trash.</p>
         <Button variant="primary" className="w-fit" onClick={() => start(async () => void (await restorePage(page.id), router.refresh()))}>
           Restore
@@ -212,22 +220,30 @@ export function PageView({
     );
 
   const width = opts.fullWidth ? "max-w-none" : "max-w-[720px]";
-  const locked = opts.locked;
+  const canEdit = atLeast(level, "edit");
+  const locked = opts.locked || !canEdit;
   return (
     <div className="flex flex-col" style={pageStyle(opts.font, opts.smallText)} data-page-font={opts.font}>
       <div className={cx("mx-auto flex w-full items-center gap-2", width)}>
         <Crumbs home={home} crumbs={crumbs} title={title} />
         <span className="ml-auto flex items-center gap-1">
-          {locked ? (
+          {opts.locked && canEdit ? (
             <Button variant="ghost" size="sm" icon={<IconLock size={14} />} onClick={() => setOption("locked", false)} title="Unlock the page to edit it">
               Locked
             </Button>
           ) : null}
+          {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
+          <ShareButton pageId={page.id} />
           <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
           {opts.showComments ? <CommentsButton /> : null}
           <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} />
         </span>
       </div>
+      {publicLink ? (
+        <div className={cx("mx-auto mt-3 w-full", width)}>
+          <PublicBanner level={publicLink} />
+        </div>
+      ) : null}
       {cover.url ? (
         <div className="mt-4">
           <PageCover pageId={page.id} cover={cover} locked={locked} onChange={changeCover} />
@@ -235,7 +251,15 @@ export function PageView({
       ) : null}
       <article className={cx("mx-auto flex w-full flex-col gap-6", width)}>
         <header className={cx("group/header relative flex flex-col gap-3", cover.url ? (icon ? "-mt-16" : "pt-6") : "pt-10")}>
-          {locked ? null : (
+          {locked ? (
+            atLeast(level, "comment") && !opts.locked ? (
+              <div className="-ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
+                <Button variant="ghost" size="sm" onClick={addComment}>
+                  Add comment
+                </Button>
+              </div>
+            ) : null
+          ) : (
             <div className="-ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
               {icon ? null : (
                 <span className="ml-2.5">
@@ -270,20 +294,20 @@ export function PageView({
             autoFocus={!page.title && !locked}
             aria-label="Page title"
             style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
-            className="w-full resize-none overflow-hidden bg-transparent text-[32px] leading-tight font-semibold tracking-[-0.01em] text-ink outline-none placeholder:text-ink-3"
+            className="w-full resize-none overflow-hidden bg-transparent text-page-title font-semibold text-ink outline-none placeholder:text-ink-3"
           />
           {opts.showBacklinks ? <Backlinks links={backlinks} /> : null}
         </header>
         {properties && opts.showProperties ? properties : null}
         <div
           data-page-body
-          inert={locked || undefined}
+          inert={opts.locked || undefined}
           className={cx(
-            locked && "[&_.bn-side-menu]:hidden [&_.bn-formatting-toolbar]:hidden",
+            opts.locked && "[&_.bn-side-menu]:hidden [&_.bn-formatting-toolbar]:hidden",
             !opts.showInlineComments && "[&_.bn-thread-mark]:!bg-transparent [&_.bn-thread-mark]:!border-transparent",
           )}
         >
-          <Editor pageId={page.id} userName={userName} readOnly={locked} />
+          <Editor pageId={page.id} userName={userName} readOnly={locked} level={level} />
         </div>
       </article>
       <UndoStatus status={status} toast />

@@ -11,7 +11,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
   const data = await load((await params).id);
   if (!data) notFound();
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6">
+    <div className="flex max-w-3xl flex-col gap-6">
       <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-ink-2">
         <Link href="/people" className="hover:text-ink">
           People

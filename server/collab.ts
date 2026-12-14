@@ -1,8 +1,10 @@
 /*
  * Co-editing server (Hocuspocus). Each page body is one Yjs document named by its page id and
  * stored in page_docs (v2 spec: Yjs is the source of truth from day one, DR-3).
- * ponytail: listens on 127.0.0.1 with no auth, because sign-in (7.6) isn't built. Before this is
- * reachable by anyone else: verify a session token in onAuthenticate and run requirePage on it.
+ * Auth (7.6): every connection carries a short-lived token the Next app signs after its access check
+ * (src/lib/collab-token.ts, secret COLLAB_SECRET). View and comment connections are read-only: comment-level
+ * people write threads through a server action (src/server/share-actions.ts commentOp), which joins as a
+ * service client. Access is checked when a connection opens; a share removed later applies on reconnect.
  *
  * Page history (WS-10): each store may also snapshot the state into page_versions, at most once per
  * 5 minutes per page (the last edits of a burst land when the 5 minutes are up) plus once when everyone
@@ -15,11 +17,14 @@
 import { Server, type Connection, type Document } from "@hocuspocus/server";
 import postgres from "postgres";
 import * as Y from "yjs";
+import { verifyCollabToken } from "../src/lib/collab-token";
 import { notifyMentions } from "./notify-mentions";
 
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 5 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SNAPSHOT_EVERY = Number(process.env.PBS_SNAPSHOT_EVERY_MS ?? 5 * 60_000);
+const SECRET = process.env.COLLAB_SECRET ?? "";
+if (SECRET.length < 32 || SECRET.startsWith("change-me")) throw new Error("Set COLLAB_SECRET in .env (openssl rand -hex 32); collab refuses every connection without it.");
 
 type Track = { lastSnapshot: number; dirty: boolean; editors: Set<string>; state?: Buffer; timer?: ReturnType<typeof setTimeout> };
 const tracks = new Map<string, Track>();
@@ -65,11 +70,15 @@ const server = new Server({
   debounce: 2000,
   maxDebounce: 10000,
   quiet: true,
-  async onAuthenticate({ documentName }) {
+  async onAuthenticate({ documentName, token, connectionConfig }) {
     if (!UUID.test(documentName)) throw new Error("Unknown page");
+    const claims = verifyCollabToken(token, SECRET);
+    if (!claims || claims.p !== documentName) throw new Error("Not allowed");
+    if (claims.l === "view" || claims.l === "comment") connectionConfig.readOnly = true;
     const [page] = await sql`select deleted_at from pages where id = ${documentName}`;
     if (!page) throw new Error("Unknown page");
     if (page.deleted_at) throw new Error("Page is in Trash");
+    return { userId: claims.u, level: claims.l, service: claims.svc ?? null };
   },
   async onLoadDocument({ documentName, document }) {
     const [row] = await sql`select state from page_docs where page_id = ${documentName}`;

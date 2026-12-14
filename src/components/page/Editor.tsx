@@ -23,19 +23,22 @@ import {
   SuggestionMenuController,
   useCreateBlockNote,
 } from "@blocknote/react";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import { commentSchema, DirectoryContext, pageSchema, type PageEditor } from "@/components/editor/blocks";
-import { COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
-import { CommentsPanel, composerWithAttach, resolveUsersFrom, threadWithAttach } from "@/components/editor/comments";
+import { COMMENT_BLOCK_EVENT, COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
+import { BlockThreadMarks, CommentsPanel, composerWithAttach, ReadOnlyAuth, resolveUsersFrom, ServerThreadStore, threadWithAttach, type BlockTarget } from "@/components/editor/comments";
 import { mentionItems, PbsDragHandleMenu, ProofButton, pbsShortcuts, slashItems, turnIntoItems } from "@/components/editor/menus";
 import { PastePrompt, type Pasted } from "@/components/editor/PastePrompt";
+import { atLeast, type Level } from "@/lib/access";
 import { collabEditorOptions } from "@/lib/collab-editor";
 import { bareUrl } from "@/lib/embeds";
 import { uploadFile } from "@/lib/upload-client";
 import { getEditorDirectory, type EditorDirectory } from "@/server/editor-actions";
+import { collabToken } from "@/server/share-actions";
 
-type Status = "connecting" | "saved" | "saving" | "offline";
+type Status = "connecting" | "saved" | "saving" | "offline" | "denied";
 
 /**
  * One provider per mounted editor, created in the effect so React's dev double-mount can't reuse a destroyed one.
@@ -47,7 +50,15 @@ function useProvider(pageId: string) {
   const [status, setStatus] = useState<Status>("connecting");
   useEffect(() => {
     const doc = new Y.Doc();
-    const provider = new HocuspocusProvider({ url: process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234", name: pageId, document: doc });
+    // The token (7.6) carries my level; collab makes view and comment connections read-only. Asked for on every
+    // (re)connect, so it can stay short-lived.
+    const provider = new HocuspocusProvider({
+      url: process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234",
+      name: pageId,
+      document: doc,
+      token: () => collabToken(pageId).catch(() => ""),
+      onAuthenticationFailed: () => setStatus("denied"),
+    });
     const update = () => {
       const connected = provider.configuration.websocketProvider.status === "connected";
       setStatus(!connected ? (provider.isSynced ? "offline" : "connecting") : provider.hasUnsyncedChanges ? "saving" : "saved");
@@ -82,28 +93,89 @@ function useDirectory() {
   return dir;
 }
 
-const LABEL: Record<Status, string> = { connecting: "Connecting…", saved: "Saved", saving: "Saving…", offline: "Offline. Changes are kept and sync when you're back." };
+const LABEL: Record<Status, string> = {
+  connecting: "Connecting…",
+  saved: "Saved",
+  saving: "Saving…",
+  offline: "Offline. Changes are kept and sync when you're back.",
+  denied: "You can't open this page's content. Reload, or ask for access.",
+};
 
-export default function Editor({ pageId, userName, readOnly = false }: { pageId: string; userName: string; readOnly?: boolean }) {
+/**
+ * `level` is my access (src/lib/access.ts): below edit the editor is read-only, and at comment my comments go
+ * through the server (ServerThreadStore). `commentsOnly` hosts just the comments panel (a table's comments).
+ */
+export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly = false }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean }) {
   const { conn, status } = useProvider(pageId);
   const dir = useDirectory();
   const [commentsOpen, setCommentsOpen] = useState(false);
+  // ?comments opens the panel (a table row's comment link).
+  const wantsComments = useSearchParams().has("comments");
+  useEffect(() => {
+    if (wantsComments) setCommentsOpen(true);
+  }, [wantsComments]);
+  const [target, setTarget] = useState<BlockTarget | null>(null);
   useEffect(() => {
     const toggle = () => setCommentsOpen((o) => !o);
+    const onBlock = (e: Event) => {
+      setTarget((e as CustomEvent<BlockTarget>).detail);
+      setCommentsOpen(true);
+    };
     window.addEventListener(COMMENTS_EVENT, toggle);
-    return () => window.removeEventListener(COMMENTS_EVENT, toggle);
+    window.addEventListener(COMMENT_BLOCK_EVENT, onBlock);
+    return () => {
+      window.removeEventListener(COMMENTS_EVENT, toggle);
+      window.removeEventListener(COMMENT_BLOCK_EVENT, onBlock);
+    };
   }, []);
+  // People at Can comment have no side menu (the editor is read-only): a "Comment" button follows the hovered block.
+  const wrap = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<{ blockId: string; label: string; top: number } | null>(null);
+  const trackHover = (e: React.MouseEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>(".bn-block-outer[data-id]");
+    if (!el || !wrap.current) return;
+    const text = el.querySelector(".bn-inline-content")?.textContent?.trim();
+    const type = el.querySelector("[data-content-type]")?.getAttribute("data-content-type") ?? "block";
+    setHover({ blockId: el.dataset.id!, label: text ? `“${text.slice(0, 60)}”` : `this ${type}`, top: el.getBoundingClientRect().top - wrap.current.getBoundingClientRect().top });
+  };
+  const hoverComment = level === "comment" && !commentsOnly;
   return (
     <DirectoryContext.Provider value={dir}>
-      <div className="pbs-editor flex flex-col gap-2">
+      <div ref={wrap} className="pbs-editor relative flex flex-col gap-2" onMouseOver={hoverComment ? trackHover : undefined}>
         {conn && dir ? (
-          <CollabEditor key={conn.doc.guid} {...conn} dir={dir} userName={userName} pageId={pageId} readOnly={readOnly} commentsOpen={commentsOpen} onCloseComments={() => setCommentsOpen(false)} />
+          <CollabEditor
+            key={conn.doc.guid}
+            {...conn}
+            dir={dir}
+            userName={userName}
+            pageId={pageId}
+            readOnly={readOnly || !atLeast(level, "edit")}
+            level={level}
+            commentsOnly={commentsOnly}
+            commentsOpen={commentsOpen}
+            onCloseComments={() => setCommentsOpen(false)}
+            target={target}
+            onClearTarget={() => setTarget(null)}
+          />
         ) : (
           <div className="h-10" />
         )}
-        <p className="flex items-center gap-3 text-xs text-ink-3">
+        {hoverComment && hover ? (
+          <button
+            type="button"
+            style={{ top: hover.top }}
+            className="absolute -right-2 translate-x-full rounded-xs px-1.5 text-sm text-ink-3 hover:text-ink"
+            onClick={() => {
+              setTarget({ blockId: hover.blockId, label: hover.label });
+              setCommentsOpen(true);
+            }}
+          >
+            Comment
+          </button>
+        ) : null}
+        <p className={commentsOnly ? "hidden" : "flex items-center gap-3 text-xs text-ink-3"}>
           <span role="status" aria-live="polite">
-            {LABEL[status]}
+            {status === "saved" && !atLeast(level, "edit") ? (level === "comment" ? "You can comment" : "View only") : LABEL[status]}
           </span>
           <button type="button" className="hover:text-ink" aria-expanded={commentsOpen} onClick={() => setCommentsOpen((o) => !o)}>
             {commentsOpen ? "Hide comments" : "Comments"}
@@ -121,10 +193,18 @@ function CollabEditor({
   userName,
   pageId,
   readOnly,
+  level,
+  commentsOnly,
   commentsOpen,
   onCloseComments,
+  target,
+  onClearTarget,
 }: {
   readOnly: boolean;
+  level: Level;
+  commentsOnly: boolean;
+  target: BlockTarget | null;
+  onClearTarget: () => void;
   doc: Y.Doc;
   provider: HocuspocusProvider;
   dir: EditorDirectory;
@@ -136,7 +216,12 @@ function CollabEditor({
   const dirRef = useRef(dir);
   dirRef.current = dir;
   const [pasted, setPasted] = useState<Pasted | null>(null);
-  const threadStore = useMemo(() => new YjsThreadStore(dir.me.id, doc.getMap("threads"), new DefaultThreadStoreAuth(dir.me.id, "editor")), [doc, dir.me.id]);
+  const threadStore = useMemo(() => {
+    const threads = doc.getMap<any>("threads");
+    if (atLeast(level, "edit")) return new YjsThreadStore(dir.me.id, threads, new DefaultThreadStoreAuth(dir.me.id, "editor"));
+    if (level === "comment") return new ServerThreadStore(pageId, threads, new DefaultThreadStoreAuth(dir.me.id, "comment"));
+    return new YjsThreadStore(dir.me.id, threads, new ReadOnlyAuth());
+  }, [doc, dir.me.id, level, pageId]);
   const editor = useCreateBlockNote(
     collabEditorOptions(doc, provider.awareness ?? undefined, userName, {
       schema: pageSchema,
@@ -160,7 +245,18 @@ function CollabEditor({
   const FloatingThread = useMemo(() => threadWithAttach(pageId), [pageId]);
 
   return (
-    <BlockNoteView editor={editor} editable={!readOnly} theme="dark" slashMenu={false} sideMenu={false} formattingToolbar={false} comments={false} onChange={() => pasted && setPasted(null)}>
+    <BlockNoteView
+      editor={editor}
+      editable={!readOnly}
+      theme="dark"
+      slashMenu={false}
+      sideMenu={false}
+      formattingToolbar={false}
+      comments={false}
+      className={commentsOnly ? "[&>.bn-editor]:hidden" : undefined}
+      onChange={() => pasted && setPasted(null)}
+    >
+      <BlockThreadMarks />
       <SuggestionMenuController triggerCharacter="/" getItems={async (query) => filterSuggestionItems(slashItems(editor), query)} />
       <SuggestionMenuController triggerCharacter="@" getItems={async (query) => mentionItems(editor, dirRef.current, query)} />
       <SideMenuController sideMenu={(props) => <SideMenu {...props} dragHandleMenu={PbsDragHandleMenu} />} />
@@ -171,7 +267,7 @@ function CollabEditor({
       <FloatingComposerController floatingComposer={Composer} />
       <FloatingThreadController floatingThread={FloatingThread} />
       {pasted ? <PastePrompt editor={editor} pasted={pasted} onDone={() => setPasted(null)} /> : null}
-      {commentsOpen ? <CommentsPanel pageId={pageId} onClose={onCloseComments} /> : null}
+      {commentsOpen ? <CommentsPanel pageId={pageId} onClose={onCloseComments} target={target} onClearTarget={onClearTarget} /> : null}
     </BlockNoteView>
   );
 }

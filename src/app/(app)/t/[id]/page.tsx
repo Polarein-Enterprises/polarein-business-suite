@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ProgressBar, ReckonModules, ReckonSummary } from "@/components/teamspace/ReckonProgress";
 import { EditDetails, Resources, Section, TeamMembers, TeamspacePages } from "@/components/teamspace/TeamspaceView";
 import { TeamspaceIconEditor } from "@/components/teamspace/TeamspaceIconEditor";
+import { TeamspaceCover } from "@/components/page-tools/Cover";
 import { IconPage } from "@/components/ui/icons";
 import { STATUS_LABEL, VISIBILITY_LABEL, formatDateRange } from "@/lib/teamspace";
 import { AppError, getTeamspaceOverview } from "@/server/pages";
@@ -31,7 +32,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
   ];
 
   return (
-    <div className="mx-auto flex max-w-[1080px] flex-col gap-6">
+    <div className="flex max-w-[1080px] flex-col gap-6">
       <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-ink-2">
         <Link href="/" className="hover:text-ink">
           Workspace
@@ -41,6 +42,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
           {ts.name}
         </span>
       </nav>
+      <TeamspaceCover teamspaceId={ts.id} url={ts.coverUrl} position={ts.coverPosition}>
       <header className="flex items-start gap-4">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <TeamspaceIconEditor teamspaceId={ts.id} emoji={ts.iconEmoji} url={ts.iconUrl} />
@@ -53,6 +55,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
         </div>
         <EditDetails ts={ts} />
       </header>
+      </TeamspaceCover>
 
       <div className="grid gap-8 min-[1180px]:grid-cols-[minmax(0,1fr)_300px] min-[1180px]:gap-12">
         <div className="flex min-w-0 flex-col gap-8">
@@ -68,17 +71,17 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
             </dl>
           </Section>
 
-          <Section title="Work progress">
+          <Section title={reckon || ts.showProgress ? "Work progress" : "Activity"}>
             {/* Linked to Reckon: live task progress. Otherwise the hand-entered %. */}
             {reckon ? (
               <ReckonSummary sync={reckon} statusLabel={STATUS_LABEL[ts.status]} showProgress={ts.showProgress} />
-            ) : (
+            ) : !ts.showProgress ? null : (
               <div className="flex flex-col gap-2">
                 <div className="flex items-baseline justify-between gap-3 text-base">
-                  <span className={ts.progress === null ? "text-ink-3" : "num font-semibold text-ink"}>{!ts.showProgress ? "Progress" : ts.progress === null ? "Progress not set" : `${ts.progress}% done`}</span>
+                  <span className={ts.progress === null ? "text-ink-3" : "num font-semibold text-ink"}>{ts.progress === null ? "Progress not set" : `${ts.progress}% done`}</span>
                   <span className="text-ink-2">{STATUS_LABEL[ts.status]}</span>
                 </div>
-                {ts.showProgress ? <ProgressBar percent={ts.progress} label="Work progress" /> : null}
+                <ProgressBar percent={ts.progress} label="Work progress" />
               </div>
             )}
             <dl className="grid grid-cols-3 gap-4 pt-2">

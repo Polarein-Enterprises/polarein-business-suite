@@ -1,6 +1,7 @@
 "use client";
 
 import { DropdownMenu as DM } from "radix-ui";
+import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject, type SyntheticEvent } from "react";
@@ -13,7 +14,8 @@ import { IconChevronRight, IconCopy, IconMore, IconPage, IconPlus, IconStar, Ico
 import { AddMenu } from "@/components/database/AddMenu";
 import { cx } from "@/components/ui/cx";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
-import { DragCard, handles, noNativeDrag, useDnd, type DragData } from "@/components/dnd/DndProvider";
+import { DragCard, handles, isDragging, noNativeDrag, useDnd, type DragData } from "@/components/dnd/DndProvider";
+import { useMotionTokens } from "@/lib/motion";
 import { placement, treeHit, treeShifts, type Box, type Placement, type TreeItemKind, type TreeRow } from "@/lib/dnd";
 import { buildTrees, movePageRows, type PageMove, type TreeNode } from "@/lib/tree";
 import type { Sidebar } from "@/server/pages";
@@ -51,7 +53,8 @@ export function TreeProvider({ sidebar, children }: { sidebar: Sidebar; children
 
 /* ---------- which rows are open: one set per tree, so the sidebar and a teamspace page open independently ---------- */
 
-type Expansion = { expanded: Set<string>; toggle: (id: string, open?: boolean) => void; scope: string };
+/** `ready`: the remembered rows have been restored, so later opening and closing animates (the first paint doesn't). */
+type Expansion = { expanded: Set<string>; toggle: (id: string, open?: boolean) => void; scope: string; ready: boolean };
 const ExpansionCtx = createContext<Expansion | null>(null);
 const useExpansion = () => useContext(ExpansionCtx)!;
 
@@ -63,12 +66,15 @@ export function ExpansionProvider({ storageKey, followActive = false, children }
   const pathname = usePathname();
   const { parents } = useTree();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [ready, setReady] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     try {
       setExpanded(new Set(JSON.parse(localStorage.getItem(storageKey) ?? "[]")));
     } catch {}
+    const raf = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(raf);
   }, [storageKey]);
 
   const activeId = followActive && pathname.startsWith("/p/") ? pathname.slice(3) : null;
@@ -83,6 +89,7 @@ export function ExpansionProvider({ storageKey, followActive = false, children }
 
   const value: Expansion = {
     expanded,
+    ready,
     scope: storageKey,
     toggle: (id, open) =>
       setExpanded((prev) => {
@@ -364,6 +371,13 @@ function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansio
 /* ---------- a home: a teamspace or My pages ---------- */
 
 const LIST_SPRING = { duration: 400, easing: "var(--ease-spring-list)" };
+/**
+ * A row's hover actions. With a mouse they float over the end of the row (on the canvas colour) instead of
+ * holding 56 px of it, so titles use the full width and only lose their end while the row is hovered.
+ * On touch screens they stay in the row and always show.
+ */
+const ACTIONS =
+  "flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100 pointer-fine:absolute pointer-fine:inset-y-0 pointer-fine:right-0 pointer-fine:items-center pointer-fine:bg-canvas pointer-fine:pl-1";
 /** Keeps a press on a row's buttons from picking the row up. */
 const stop = { onMouseDown: (e: SyntheticEvent) => e.stopPropagation(), onTouchStart: (e: SyntheticEvent) => e.stopPropagation() };
 
@@ -407,7 +421,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           data-title={label}
           {...noNativeDrag}
           {...h.pointer}
-          className={cx("drop-target group relative flex h-8 items-center gap-2 rounded-xs px-2.5 text-sm text-ink-3", drag && "touch-manipulation select-none")}
+          className={cx("drop-target group relative flex h-7 items-center gap-2 rounded-xs px-2.5 text-sm text-ink-3", drag && "touch-manipulation select-none")}
         >
           {icon ? <span className="w-4 text-center text-sm">{icon}</span> : null}
           {href ? (
@@ -423,11 +437,11 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           ) : (
             <span className="flex-1 truncate">{label}</span>
           )}
-          <span {...stop} className="flex">
+          <span {...stop} data-row-actions className={ACTIONS}>
             <AddMenu
               teamspaceId={teamspaceId}
               showProgress={showProgress}
-              trigger={<IconButton label={`Add to ${label}`} noTooltip icon={<IconPlus size={14} />} size="sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100" />}
+              trigger={<IconButton label={`Add to ${label}`} noTooltip icon={<IconPlus size={14} />} size="sm" />}
             />
           </span>
         </div>
@@ -435,7 +449,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
       {list.length ? (
         list.map((n) => <Row key={n.id} node={n} depth={0} />)
       ) : (
-        <p data-tree-item="empty" data-home={teamspaceId ?? ""} className="px-2.5 py-1 pl-8 text-sm text-ink-3">
+        <p data-tree-item="empty" data-home={teamspaceId ?? ""} className="flex h-7 items-center pl-8 text-sm text-ink-3">
           No pages
         </p>
       )}
@@ -449,7 +463,36 @@ const PageGlyph = ({ node }: { node: TreeNode }) => (
   <span className="w-4 shrink-0 text-center text-sm">{node.iconEmoji ?? (node.kind === "database" ? <IconTable size={15} className="inline text-ink-3" /> : <IconPage size={15} className="inline text-ink-3" />)}</span>
 );
 
-function Row({ node, depth, index = 0 }: { node: TreeNode; depth: number; index?: number }) {
+/**
+ * A row's open children. Height and opacity ease open and shut on the list spring (ζ 1, no overshoot), clipped
+ * only while they move so focus rings and dragged rows aren't cut off. Instant on the first paint, mid-drag
+ * (the drag measures rows at once) and with reduced motion (a fade).
+ */
+function Kids({ children }: { children: ReactNode }) {
+  const t = useMotionTokens();
+  const { ready } = useExpansion();
+  const ref = useRef<HTMLDivElement>(null);
+  // Mounted at full size (no animation frame needed) before the remembered rows are restored or mid-drag.
+  const still = !ready || isDragging();
+  return (
+    <motion.div
+      ref={ref}
+      data-tree-kids
+      data-moving={still ? undefined : ""}
+      initial={still ? false : { height: 0, opacity: 0 }}
+      animate={{ height: "auto", opacity: 1 }}
+      exit={{ height: 0, opacity: 0 }}
+      transition={isDragging() ? { duration: 0 } : t.transition.list}
+      onAnimationStart={() => ref.current?.setAttribute("data-moving", "")}
+      onAnimationComplete={() => ref.current?.removeAttribute("data-moving")}
+      className="data-moving:overflow-hidden"
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+function Row({ node, depth }: { node: TreeNode; depth: number }) {
   const router = useRouter();
   const pathname = usePathname();
   const { expanded, toggle, scope } = useExpansion();
@@ -489,10 +532,9 @@ function Row({ node, depth, index = 0 }: { node: TreeNode; depth: number; index?
         data-kids={node.children.length ? "" : undefined}
         {...noNativeDrag}
         {...h.pointer}
-        style={{ paddingLeft: pad, "--i": index } as React.CSSProperties}
+        style={{ paddingLeft: pad }}
         className={cx(
-          depth > 0 && "enter",
-          "drop-target group relative flex h-8 touch-manipulation items-center gap-1 rounded-xs pr-1 text-base select-none",
+          "drop-target group relative flex h-7 touch-manipulation items-center gap-1 rounded-xs pr-1 text-base select-none",
           active ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
         )}
       >
@@ -502,7 +544,7 @@ function Row({ node, depth, index = 0 }: { node: TreeNode; depth: number; index?
           onClick={() => toggle(node.id)}
           className={cx("grid size-6 shrink-0 place-items-center text-ink-3 hover:text-ink", !node.children.length && "invisible")}
         >
-          <IconChevronRight size={14} className={cx("transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")} />
+          <IconChevronRight size={14} className={cx("transition-transform motion-reduce:transition-none", open && "rotate-90")} />
         </button>
         <Link
           ref={setActivatorNodeRef}
@@ -516,7 +558,7 @@ function Row({ node, depth, index = 0 }: { node: TreeNode; depth: number; index?
           <PageGlyph node={node} />
           <span className="truncate">{title}</span>
         </Link>
-        <span {...stop} className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100">
+        <span {...stop} data-row-actions className={ACTIONS}>
           <RowMenu node={node} />
           {node.kind !== "database" ? (
             <AddMenu parentId={node.id} onCreated={() => toggle(node.id, true)} trigger={<IconButton label="Add inside" noTooltip icon={<IconPlus size={14} />} size="sm" />} />
@@ -538,7 +580,15 @@ function Row({ node, depth, index = 0 }: { node: TreeNode; depth: number; index?
           )}
         </span>
       </div>
-      {open ? node.children.map((c, i) => <Row key={c.id} node={c} depth={depth + 1} index={i} />) : null}
+      <AnimatePresence initial={false}>
+        {open && node.children.length ? (
+          <Kids key="kids">
+            {node.children.map((c) => (
+              <Row key={c.id} node={c} depth={depth + 1} />
+            ))}
+          </Kids>
+        ) : null}
+      </AnimatePresence>
     </>
   );
 }

@@ -1,0 +1,74 @@
+/*
+ * 7.6 page access (AC-3, AC-4, AC-5). Pure rules shared by the server (src/server/access.ts) and the share popover.
+ * A person's level on a page is the highest of:
+ * - their teamspace role (owner → full, member → edit, viewer → view, guest → nothing), or full on their own My pages;
+ * - for every principal they are (themselves, each teamspace they belong to): the closest share on the page or an
+ *   ancestor. Closest wins, so a subpage can override a parent's share in either direction.
+ * A page that stops inheriting cuts everything above it, the teamspace role included (teamspace owners and the
+ * My pages owner keep full, so a page can't be locked out). A row (a page in a table) follows its table: it can't
+ * stop inheriting, and its own shares only ever add (max with the table's), never take away.
+ */
+import type { TeamspaceRole } from "./teamspace-roles";
+
+export const LEVELS = ["view", "comment", "edit", "full"] as const;
+export type Level = (typeof LEVELS)[number];
+export const LEVEL_LABEL: Record<Level, string> = { full: "Full access", edit: "Can edit", comment: "Can comment", view: "Can view" };
+export const LINK_LEVELS = ["view", "comment"] as const satisfies readonly Level[];
+export type LinkLevel = (typeof LINK_LEVELS)[number];
+
+export const rank = (l: Level | null | undefined) => (l ? LEVELS.indexOf(l) + 1 : 0);
+export const atLeast = (have: Level | null | undefined, need: Level) => rank(have) >= rank(need);
+export const maxLevel = (a: Level | null | undefined, b: Level | null | undefined): Level | null => (rank(a) >= rank(b) ? (a ?? null) : (b ?? null));
+
+export function roleLevel(role: TeamspaceRole | null | undefined): Level | null {
+  return role === "owner" ? "full" : role === "member" ? "edit" : role === "viewer" ? "view" : null;
+}
+
+/** One page of the chain, page first then its ancestors. `principal` is "user:<id>" or "ts:<id>". */
+export type ChainNode = { id: string; restricted: boolean; isRow: boolean; shares: { principal: string; level: Level }[] };
+export type Grant = { level: Level; pageId: string };
+
+/**
+ * Each principal's level on chain[0] and the page it comes from, plus whether a page in the chain stops
+ * inheriting (then the teamspace role no longer applies).
+ */
+export function principalLevels(chain: ChainNode[]): { grants: Map<string, Grant>; cut: boolean } {
+  const grants = new Map<string, Grant>();
+  const settled = new Set<string>();
+  let cut = false;
+  for (const node of chain) {
+    for (const s of node.shares) {
+      if (settled.has(s.principal)) continue;
+      const prev = grants.get(s.principal);
+      if (!prev || rank(s.level) > rank(prev.level)) grants.set(s.principal, { level: s.level, pageId: node.id });
+      // A row's share adds to whatever the table gives; any other page's share is the closest one and settles it.
+      if (!node.isRow) settled.add(s.principal);
+    }
+    if (node.restricted && !node.isRow) {
+      cut = true;
+      break;
+    }
+  }
+  return { grants, cut };
+}
+
+export type AccessSource = "teamspace" | "owner" | "direct" | "inherited";
+
+/**
+ * The person's level on chain[0]. `chain` holds only shares that apply to them; `base` is their teamspace role's
+ * level (or full for the My pages owner) and `keepsBase` says whether it survives a page that stops inheriting.
+ */
+export function effectiveAccess(input: { chain: ChainNode[]; base: Level | null; keepsBase: boolean; baseSource?: "teamspace" | "owner" }): {
+  level: Level | null;
+  source: AccessSource | null;
+  fromPageId?: string;
+} {
+  const { grants, cut } = principalLevels(input.chain);
+  let best: { level: Level | null; source: AccessSource | null; fromPageId?: string } = { level: null, source: null };
+  const base = cut && !input.keepsBase ? null : input.base;
+  if (base) best = { level: base, source: input.baseSource ?? "teamspace" };
+  for (const g of grants.values()) {
+    if (rank(g.level) > rank(best.level)) best = { level: g.level, source: g.pageId === input.chain[0]?.id ? "direct" : "inherited", fromPageId: g.pageId };
+  }
+  return best;
+}

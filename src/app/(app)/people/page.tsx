@@ -22,7 +22,7 @@ export default async function PeoplePage() {
       .orderBy(sql`${schema.teamspaceMembers.sidebarPosition} collate "C"`),
   ]);
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6">
+    <div className="flex max-w-3xl flex-col gap-6">
       <div className="flex items-baseline gap-3">
         <h1 className="text-title font-semibold">People</h1>
         <span className="num text-sm text-ink-3">{people.length}</span>

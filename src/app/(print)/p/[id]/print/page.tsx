@@ -45,7 +45,7 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const user = await getCurrentUser();
-  const page = await requirePage(user, id).catch((e) => (e instanceof AppError ? null : Promise.reject(e)));
+  const page = await requirePage(user, id, "view").catch((e) => (e instanceof AppError ? null : Promise.reject(e)));
   if (!page || page.deletedAt) notFound();
   const [self] = await pageSubtree(page.id, false);
   const html = await stateToHTML(self?.state);
@@ -58,7 +58,7 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
         <PrintButton />
       </div>
       {page.coverUrl ? <div className="pbs-print-cover" style={gallery ? { background: gallery.css } : { backgroundImage: `url(${page.coverUrl})`, backgroundPosition: `center ${page.coverPosition}%` }} /> : null}
-      {page.iconEmoji ? <div className="text-[44px] leading-none">{page.iconEmoji}</div> : null}
+      {page.iconEmoji ? <div className="text-page-icon">{page.iconEmoji}</div> : null}
       <h1 className="pbs-print-title">{page.title || "Untitled"}</h1>
       {/* BlockNote's HTML export of the page's own blocks: text is escaped by the exporter. */}
       <div className="pbs-print-body" dangerouslySetInnerHTML={{ __html: html }} />
@@ -68,6 +68,6 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const page = await requirePage(await getCurrentUser(), id).catch(() => null);
+  const page = await requirePage(await getCurrentUser(), id, "view").catch(() => null);
   return { title: page ? page.title || "Untitled" : "Not found" };
 }

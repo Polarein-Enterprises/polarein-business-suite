@@ -162,48 +162,61 @@
   --font-sans: var(--font-reckon-sans), ui-sans-serif, system-ui, sans-serif;
 
   /*
-   * Type scale (DESIGN.md §6, UI1 dense scale, 13 Dec 2026). rem = 16px; body text is 14px on
-   * desktop, 15px on phone. A work tool: page titles are 20px, one large figure per page at most.
-   * Tracking is part of each size: Switzer is spaced tight, so small sizes open up a little and
-   * headline sizes close up.
+   * Type scale (DESIGN.md "Type scale", 14 Dec 2026). One scale, each size paired with a line height on the
+   * 4 px grid (30/38 is the one exception), tracking tightening as the size grows. Values are px at the
+   * default 14 px font size and are written as multiples of the Settings font variables
+   * (src/lib/appearance.ts), so they follow them: UI sizes scale with --fs-r, the base size of the region
+   * the text sits in (sidebar, tables, menus and dialogs set their own; everywhere else it is --fs-global);
+   * view and page titles scale with --fs-headings.
    */
   --text-*: initial;
-  --text-xs: 0.75rem;
-  --text-xs--line-height: 1rem;
-  --text-xs--letter-spacing: 0.012em;
-  --text-sm: 0.8125rem;
-  --text-sm--line-height: 1.125rem;
-  --text-sm--letter-spacing: 0.006em;
-  --text-base: 0.875rem;
-  --text-base--line-height: 1.25rem;
-  --text-base--letter-spacing: 0.002em;
-  --text-md: 0.9375rem;
-  --text-md--line-height: 1.375rem;
-  --text-md--letter-spacing: -0.002em;
-  --text-lg: 1.0625rem;
-  --text-lg--line-height: 1.5rem;
+  --text-xs: calc(var(--fs-r, var(--fs-global, 14px)) * 12 / 14);
+  --text-xs--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 16 / 14);
+  --text-xs--letter-spacing: 0.01em;
+  --text-sm: calc(var(--fs-r, var(--fs-global, 14px)) * 13 / 14);
+  --text-sm--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
+  --text-sm--letter-spacing: 0.004em;
+  --text-base: var(--fs-r, var(--fs-global, 14px));
+  --text-base--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
+  --text-base--letter-spacing: 0em;
+  --text-md: calc(var(--fs-r, var(--fs-global, 14px)) * 15 / 14);
+  --text-md--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
+  --text-md--letter-spacing: -0.003em;
+  --text-lg: calc(var(--fs-r, var(--fs-global, 14px)) * 16 / 14);
+  --text-lg--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
   --text-lg--letter-spacing: -0.006em;
-  --text-xl: 1.25rem;
-  --text-xl--line-height: 1.625rem;
+  --text-xl: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
+  --text-xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 28 / 14);
   --text-xl--letter-spacing: -0.012em;
-  --text-2xl: 1.5rem;
-  --text-2xl--line-height: 1.875rem;
-  --text-2xl--letter-spacing: -0.018em;
-  --text-3xl: 1.875rem;
-  --text-3xl--line-height: 2.25rem;
-  --text-3xl--letter-spacing: -0.022em;
-  /* Page titles (h1): 20px, weight 600. */
-  --text-title: 1.25rem;
-  --text-title--line-height: 1.625rem;
-  --text-title--letter-spacing: -0.014em;
+  --text-2xl: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
+  --text-2xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 32 / 14);
+  --text-2xl--letter-spacing: -0.016em;
+  --text-3xl: calc(var(--fs-r, var(--fs-global, 14px)) * 30 / 14);
+  --text-3xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 38 / 14);
+  --text-3xl--letter-spacing: -0.02em;
+  /* View titles (h1 of Workspace, Inbox, People, Settings, a teamspace): 24/32, weight 600, the headings family's size. */
+  --text-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 24 / 14);
+  --text-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 32 / 14);
+  --text-title--letter-spacing: -0.016em;
+  /* Page titles above the editor and on a table page: 40/48, weight 600. */
+  --text-page-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 40 / 14);
+  --text-page-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 48 / 14);
+  --text-page-title--letter-spacing: -0.022em;
+  /* A page's emoji icon over its title: 48 px, set solid. */
+  --text-page-icon: calc(var(--fs-headings, var(--fs-global, 14px)) * 48 / 14);
+  --text-page-icon--line-height: 1;
   /* The sign-in statement only. */
   --text-hero: 3.5rem;
   --text-hero--line-height: 3.625rem;
   --text-hero--letter-spacing: -0.038em;
-  /* THE number of a page (My score, the dashboard's portfolio figure): 32px. */
-  --text-stat: 2rem;
-  --text-stat--line-height: 2.25rem;
-  --text-stat--letter-spacing: -0.03em;
+  /* THE number of a page (My score, the dashboard's portfolio figure): 32/40. */
+  --text-stat: calc(var(--fs-r, var(--fs-global, 14px)) * 32 / 14);
+  --text-stat--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 40 / 14);
+  --text-stat--letter-spacing: -0.024em;
+
+  /* Hover and colour changes ease in 140 ms (Tailwind's transition-* utilities default to these). */
+  --default-transition-duration: 140ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 
   /* Radius with hierarchy (DESIGN.md §9) */
   --radius-*: initial;
@@ -281,10 +294,11 @@
     font-synthesis-weight: none;
   }
 
+  /* Phones read at 15/24 (text-md). */
   @media (max-width: 639px) {
     body {
-      font-size: 0.9375rem;
-      line-height: 1.375rem;
+      font-size: calc(var(--fs-global, 14px) * 15 / 14);
+      line-height: calc(var(--fs-global, 14px) * 24 / 14);
     }
   }
 
@@ -346,6 +360,16 @@
 
   button:disabled {
     cursor: not-allowed;
+  }
+
+  /*
+   * Hover, focus and highlight answer in 140 ms on a quick ease-out (zero specificity: any transition-* or
+   * `press` utility replaces it). Colour and opacity only, so nothing re-lays out.
+   */
+  :where(a, button, summary, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="option"], [role="tab"]) {
+    transition-property: color, border-color, text-decoration-color, opacity, outline-color;
+    transition-duration: 140ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
   }
 }
 
@@ -456,10 +480,10 @@
 }
 
 /*
- * Entrance (MOTION_SPEC §3 `enter`): a 12 px rise on the stagger spring and a 200 ms fade, delayed
- * 30 ms per `--i` and capped at 180 ms. Pure CSS, so server HTML animates on first paint without
- * waiting for JavaScript, and an element animates once, when it is inserted. Reduced motion: a
- * 150 ms fade, no rise, no delay.
+ * Entrance (MOTION_SPEC §3 `enter`): an 8 px rise (--enter-rise; the page area uses 4 px) on the stagger
+ * spring and a 200 ms fade, delayed 30 ms per `--i` and capped at 180 ms, so a long list never waits.
+ * Pure CSS, so server HTML animates on first paint without waiting for JavaScript, and an element
+ * animates once, when it is inserted. Reduced motion: a 150 ms fade, no rise, no delay.
  */
 @utility enter {
   animation:
@@ -663,12 +687,38 @@
   --bn-colors-border: var(--line);
   --bn-colors-side-menu: var(--ink-3);
 }
+/*
+ * Body text: 16/26 at the 14 px default (--fs-editor and --lh-editor from Settings override it). --editor-fs is
+ * the body size, so block spacing below follows it.
+ */
+.pbs-editor {
+  --editor-fs: var(--fs-editor, calc(var(--fs-global, 14px) * 16 / 14));
+}
 .pbs-editor .bn-editor {
   padding-inline: 0;
-  /* 15 px at the 14 px default; Settings can override (src/lib/appearance.ts). The family beats BlockNote's own Inter. */
+  /* The family beats BlockNote's own Inter. */
   font-family: var(--bn-font-family);
-  font-size: var(--fs-editor, calc(var(--fs-global, 14px) * 15 / 14));
-  line-height: var(--lh-editor, 1.6);
+  font-size: var(--editor-fs);
+  line-height: var(--lh-editor, 1.625);
+}
+/* BlockNote sets line-height 1.5 on every block, which would ignore the Settings line height. */
+.pbs-editor .bn-block-outer {
+  line-height: inherit;
+}
+/* Content arrives after the collaboration sync: it fades in rather than popping. */
+.pbs-editor .bn-container {
+  animation: reckon-fade-in 200ms ease-out backwards;
+}
+
+/*
+ * Block rhythm (DESIGN.md "Editor"): paragraphs 8 px apart at 16 px, list items 4 px, headings get far more room
+ * above (32 / 24 / 16 px) than below (4 px), so a heading sits with the text it introduces.
+ */
+.pbs-editor .bn-block-content {
+  padding-block: calc(var(--editor-fs) * 0.25);
+}
+.pbs-editor .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"], [data-content-type="checkListItem"], [data-content-type="toggleListItem"]) {
+  padding-block: calc(var(--editor-fs) * 0.125);
 }
 .pbs-editor .mantine-Menu-dropdown,
 .pbs-editor .bn-suggestion-menu,
@@ -690,20 +740,28 @@
 .pbs-editor .bn-block-content[data-content-type="heading"] {
   --level: 1em;
   --prev-level: 1em;
-  padding-top: 16px;
-  line-height: 1.35;
+  padding-top: calc(var(--editor-fs) * 1);
+  padding-bottom: calc(var(--editor-fs) * 0.25);
+  line-height: 1.4;
 }
-.pbs-editor [data-content-type="heading"]:is([data-level="1"], :not([data-level])) { --level: calc(var(--fs-headings, 1em) * 1.6); padding-top: 28px; } /* 24 px */
-.pbs-editor [data-content-type="heading"][data-level="2"] { --level: calc(var(--fs-headings, 1em) * 1.3334); padding-top: 24px; } /* 20 px */
-.pbs-editor [data-content-type="heading"][data-level="3"] { --level: calc(var(--fs-headings, 1em) * 1.1334); padding-top: 20px; } /* 17 px */
-.pbs-editor [data-prev-level="1"] { --prev-level: calc(var(--fs-headings, 1em) * 1.6); }
-.pbs-editor [data-prev-level="2"] { --prev-level: calc(var(--fs-headings, 1em) * 1.3334); }
-.pbs-editor [data-prev-level="3"] { --prev-level: calc(var(--fs-headings, 1em) * 1.1334); }
+/* H1 30/38, H2 24/32, H3 20/28 at the 16 px body (Settings ▸ Headings sets their base size). */
+.pbs-editor [data-content-type="heading"]:is([data-level="1"], :not([data-level])) { --level: calc(var(--fs-headings, 1em) * 1.875); padding-top: calc(var(--editor-fs) * 2); line-height: 1.2667; }
+.pbs-editor [data-content-type="heading"][data-level="2"] { --level: calc(var(--fs-headings, 1em) * 1.5); padding-top: calc(var(--editor-fs) * 1.5); line-height: 1.3333; }
+.pbs-editor [data-content-type="heading"][data-level="3"] { --level: calc(var(--fs-headings, 1em) * 1.25); padding-top: calc(var(--editor-fs) * 1); line-height: 1.4; }
+.pbs-editor [data-prev-level="1"] { --prev-level: calc(var(--fs-headings, 1em) * 1.875); }
+.pbs-editor [data-prev-level="2"] { --prev-level: calc(var(--fs-headings, 1em) * 1.5); }
+.pbs-editor [data-prev-level="3"] { --prev-level: calc(var(--fs-headings, 1em) * 1.25); }
+/* A heading that opens the page sits right under the title. */
+.pbs-editor .bn-editor > .bn-block-group > .bn-block-outer:first-child > .bn-block > .bn-block-content[data-content-type="heading"] {
+  padding-top: calc(var(--editor-fs) * 0.25);
+}
 .pbs-editor [data-content-type="heading"] > :is(h1, h2, h3, h4, h5, h6) {
   font-family: var(--font-headings, var(--font-editor, var(--font-global)));
   font-weight: 600;
   letter-spacing: -0.012em;
 }
+.pbs-editor [data-content-type="heading"]:is([data-level="1"], :not([data-level])) > h1 { letter-spacing: -0.02em; }
+.pbs-editor [data-content-type="heading"][data-level="2"] > h2 { letter-spacing: -0.016em; }
 
 /* Quotes (Notion callouts import as quotes): a 1 px rule at the left, ink-2. */
 .pbs-editor [data-content-type="quote"] blockquote {
@@ -739,7 +797,7 @@
 }
 .pbs-editor .bn-inline-content code {
   font-family: var(--font-code, ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace);
-  font-size: var(--fs-code, 0.9em);
+  font-size: var(--fs-code, 0.875em);
   padding: 0.1em 0.3em;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -754,7 +812,7 @@
   --bn-suggestion-surface: var(--canvas);
   padding: 16px;
   font-family: var(--font-code, ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace);
-  font-size: var(--fs-code, 0.8667em);
+  font-size: var(--fs-code, 0.875em);
 }
 .pbs-editor [data-content-type="divider"] hr {
   border-top-color: var(--line);
@@ -796,14 +854,15 @@
   word-break: normal;
   overflow-wrap: break-word;
   font-family: var(--font-tables, var(--font-editor, var(--font-global)));
-  font-size: var(--fs-tables, 0.9333em);
+  /* 14/20 at the 16 px body. */
+  font-size: var(--fs-tables, 0.875em);
   line-height: 1.4286;
   font-variant-numeric: tabular-nums lining-nums;
 }
 .pbs-editor .bn-editor [data-content-type="table"] :is(th, td) {
   border: 0;
   border-bottom: 1px solid var(--line);
-  padding: 9px 12px;
+  padding: 8px 12px;
   vertical-align: top;
   color: var(--ink-2);
   transition: color 150ms ease-out;
@@ -823,8 +882,9 @@
 .pbs-editor .bn-editor [data-content-type="table"] th,
 .pbs-editor .bn-editor [data-content-type="table"] th:first-child {
   padding-block: 6px;
+  /* 13/20 */
   font-size: 0.9286em;
-  line-height: 1.3846;
+  line-height: 1.5385;
   font-weight: 400;
   color: var(--ink-3);
 }
@@ -898,7 +958,7 @@
   border-radius: 6px;
 }
 .pbs-editor .pbs-board-area:focus-visible {
-  outline: 1px solid var(--line-strong);
+  outline: 1px solid var(--ink-3);
   outline-offset: 0;
 }
 .pbs-editor .pbs-board-item {
@@ -1044,7 +1104,7 @@
   place-items: center;
   flex-shrink: 0;
   width: 24px;
-  height: calc(1em * var(--lh-editor, 1.6));
+  height: calc(1em * var(--lh-editor, 1.625));
   color: var(--ink-2);
   font-size: 18px;
   border-radius: 4px;
@@ -1328,9 +1388,9 @@ html {
   --spacing: 4px;
 }
 /*
- * Regions with their own size and family. --fs-r is the region's base size; inside a region the
- * Tailwind text sizes are re-expressed from it, which gives the same px as before when the region
- * isn't overridden (--fs-r = --fs-global and rem = --fs-global * 16 / 14).
+ * Regions with their own size and family. --fs-r is the region's base size; every text-* size in the
+ * @theme scale is a multiple of it, so a region's text follows its own Settings size. Outside a region
+ * --fs-r is unset and the scale falls back to --fs-global.
  */
 aside[aria-label="Primary"] {
   --fs-r: var(--fs-sidebar, var(--fs-global, 14px));
@@ -1347,36 +1407,16 @@ main table {
 :where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]) {
   font-size: var(--fs-r);
 }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-xs,
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-xs { font-size: calc(var(--fs-r) * 12 / 14); }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-xs:not([class*="leading-"]),
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-xs:not([class*="leading-"]) { line-height: calc(var(--fs-r) * 16 / 14); }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-sm,
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-sm { font-size: calc(var(--fs-r) * 13 / 14); }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-sm:not([class*="leading-"]),
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-sm:not([class*="leading-"]) { line-height: calc(var(--fs-r) * 18 / 14); }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-base,
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-base { font-size: calc(var(--fs-r) * 14 / 14); }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-base:not([class*="leading-"]),
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-base:not([class*="leading-"]) { line-height: calc(var(--fs-r) * 20 / 14); }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-md,
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-md { font-size: calc(var(--fs-r) * 15 / 14); }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-md:not([class*="leading-"]),
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-md:not([class*="leading-"]) { line-height: calc(var(--fs-r) * 22 / 14); }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-lg,
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-lg { font-size: calc(var(--fs-r) * 17 / 14); }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-lg:not([class*="leading-"]),
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-lg:not([class*="leading-"]) { line-height: calc(var(--fs-r) * 24 / 14); }
 /* Headings outside the editor: page titles follow the headings family and size. */
-main :is(h1.text-title, textarea[aria-label="Page title"]) {
+main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Table title"]) {
   font-family: var(--font-headings, var(--font-global));
 }
-main h1.text-title {
-  font-size: calc(var(--fs-headings, var(--fs-global, 14px)) * 20 / 14);
-  line-height: 1.3;
-}
-main textarea[aria-label="Page title"] {
-  font-size: calc(var(--fs-headings, var(--fs-global, 14px)) * 32 / 14);
+/* Phones: page titles step down to 32/40 so a long title doesn't fill the screen. */
+@media (max-width: 639px) {
+  main :is(textarea[aria-label="Page title"], input[aria-label="Table title"]) {
+    font-size: calc(var(--fs-headings, var(--fs-global, 14px)) * 32 / 14);
+    line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 40 / 14);
+  }
 }
 
 /* ================================================================== */
@@ -1393,7 +1433,7 @@ main textarea[aria-label="Page title"] {
  * only toasts fade out (150 ms).
  */
 :root {
-  /* popover: k 500, c 40 (ζ 0.89). Popover, tooltip, menu, dialog: 6 px rise + scale 0.96 → 1. Measured in Reckon: 200 ms. */
+  /* popover: k 500, c 40 (ζ 0.89). Popover, tooltip, menu, dialog: scale 0.96 → 1 from the trigger. Measured in Reckon: 200 ms. */
   --ease-spring-popover: linear(0, 0.0219, 0.0767, 0.1513, 0.2362, 0.3244, 0.4113, 0.4937, 0.5697, 0.6383, 0.6991, 0.7522, 0.798, 0.837, 0.8698, 0.8972, 0.9197, 0.9381, 0.953, 0.9649, 1);
   --duration-spring-popover: 200ms;
   /* toast: k 380, c 33 (ζ 0.85). Toast rises 64 px from the bottom edge. */
@@ -1412,16 +1452,17 @@ main textarea[aria-label="Page title"] {
   --duration-fade: 150ms;
 }
 
-/* The page area sets a 6 px rise (RouteEnter); non-inheriting, so rows inside keep their own 12 px. */
+/* The page area sets a 4 px rise (RouteEnter); non-inheriting, so rows inside keep their own 8 px. */
 @property --enter-rise {
   syntax: "<length>";
   inherits: false;
-  initial-value: 12px;
+  initial-value: 8px;
 }
 
+/* Scale only: with the trigger as transform origin it grows out of the trigger on every side. */
 @keyframes reckon-pop {
   from {
-    transform: translate3d(0, 6px, 0) scale(0.96);
+    transform: scale(0.96);
   }
 }
 @keyframes reckon-toast-rise {
@@ -1436,8 +1477,8 @@ main textarea[aria-label="Page title"] {
 }
 
 /*
- * Popover, menu and picker entrance (Reckon presets.popover): 6 px rise and scale 0.96 → 1 on the popover
- * spring from the Radix transform origin, opacity over 150 ms ease-out. Reduced motion: the fade alone.
+ * Popover, menu and picker entrance (Reckon presets.popover): scale 0.96 → 1 on the popover spring from the
+ * Radix transform origin (the trigger's side), opacity over 150 ms ease-out. Reduced motion: the fade alone.
  */
 @utility pop-in {
   transform-origin: var(--radix-popper-transform-origin, center);
@@ -1595,4 +1636,18 @@ main textarea[aria-label="Page title"] {
 /* The dragged block stays in place of the gap, dimmed. */
 [data-tree-item][data-lifted] {
   opacity: 0.4;
+}
+/* While a row is dragged its neighbours' hover actions stay hidden, so they never cover the drop highlight. */
+[data-tree-dragging] [data-row-actions] {
+  visibility: hidden;
+}
+
+/*
+ * Menu and list highlight (Radix menus, listboxes): the same 1 px --line-strong box as BlockNote's menus, so the
+ * item under the pointer or keyboard is visible as a shape, not only as brighter text. Unlayered, so it beats the
+ * base `:focus:not(:focus-visible)` reset Radix's programmatic focus would otherwise hit.
+ */
+:is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[data-highlighted] {
+  outline: 1px solid var(--line-strong);
+  outline-offset: -1px;
 }

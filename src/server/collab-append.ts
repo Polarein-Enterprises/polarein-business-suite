@@ -8,6 +8,7 @@
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
+import { serviceToken } from "../lib/collab-token";
 
 export type AppendBlock = { type: "paragraph"; text: string } | { type: "image" | "audio" | "video" | "file"; url: string; name: string };
 
@@ -48,7 +49,7 @@ export function appendToDoc(doc: Y.Doc, blocks: AppendBlock[]) {
  */
 export async function appendBlocks(pageId: string, blocks: AppendBlock[]) {
   const doc = new Y.Doc();
-  const provider = new HocuspocusProvider({ url: process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234", name: pageId, document: doc });
+  const provider = new HocuspocusProvider({ url: process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234", name: pageId, document: doc, token: serviceToken(pageId, "capture") });
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("The page couldn't be reached for saving. Try again.")), 10_000);

@@ -7,6 +7,7 @@ import "server-only";
  */
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import * as Y from "yjs";
+import { serviceToken } from "@/lib/collab-token";
 import { AppError } from "./pages";
 
 const URL = process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234";
@@ -15,7 +16,8 @@ export const FRAGMENT = "document-store";
 /** fn gets the synced live doc; whatever it returns comes back once the server has the change. */
 export async function changeLiveDoc<T>(pageId: string, userName: string, fn: (doc: Y.Doc) => T, timeoutMs = 15_000): Promise<T> {
   const doc = new Y.Doc();
-  const provider = new HocuspocusProvider({ url: URL, name: pageId, document: doc });
+  // A service token: callers check the person's access (requirePage) before changing the doc.
+  const provider = new HocuspocusProvider({ url: URL, name: pageId, document: doc, token: serviceToken(pageId, "live-doc") });
   // Named in awareness, so collab.ts records this person as the editor of the change.
   provider.setAwarenessField("user", { name: userName, color: "#b4b4b4" });
   const until = (ok: () => boolean, event: "synced" | "unsyncedChanges") =>

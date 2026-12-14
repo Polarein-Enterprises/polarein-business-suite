@@ -417,3 +417,12 @@ export const IconGear = make(
     <circle cx="10" cy="10" r="2.4" />
   </>,
 );
+
+/* Templates: a page laid out in blocks (header band, sidebar, body). */
+export const IconTemplate = make(
+  "IconTemplate",
+  <>
+    <rect x="3.5" y="3.5" width="13" height="13" rx="2" />
+    <path d="M3.5 7.8h13M8.2 7.8v8.7" />
+  </>,
+);

@@ -52,5 +52,6 @@ function call<T>(op: string, arg: unknown): Promise<T> {
 const bytes = (v: Uint8Array | null) => (v ? new Uint8Array(v) : null);
 export const stateToMarkdown = (state: Uint8Array | null | undefined) => call<string>("stateToMarkdown", state ?? null);
 export const stateToHTML = (state: Uint8Array | null | undefined) => call<string>("stateToHTML", state ?? null);
+export const stateToBlocksHTML = (state: Uint8Array | null | undefined) => call<{ id: string; type: string; html: string }[]>("stateToBlocksHTML", state ?? null);
 export const markdownToState = async (md: string) => bytes(await call<Uint8Array | null>("markdownToState", md));
 export const blocksToState = async (blocks: PartialBlock[]) => bytes(await call<Uint8Array | null>("blocksToState", blocks));

@@ -7,11 +7,15 @@
  * - Block comments: select text (or "Comment" in a block's drag-handle menu) and the floating composer opens.
  * - Page comments: the side panel's composer; a thread with metadata { page: true } and no mark in the text.
  * Attachments: images and files uploaded with uploadFile, added to the comment as image / file blocks.
- * ponytail: YjsThreadStore trusts every client that can write the doc (BlockNote's own caveat). Move to a
- * server-checked thread store once sign-in (7.6) gives the collab server real identities.
+ * - Comments on blocks without text (image, table, board, embed, columns): a thread with metadata { blockId },
+ *   started from the block's drag-handle "Comment" (COMMENT_BLOCK_EVENT) and listed in the panel.
+ * - People at Can comment (7.6) have a read-only collab connection: ServerThreadStore reads the threads from
+ *   the doc and writes through the commentOp server action, and their block comments anchor by block id.
+ * ponytail: for editors, YjsThreadStore trusts every client that can write the doc (BlockNote's own caveat).
  */
 import type { BlockNoteEditor } from "@blocknote/core";
-import { CommentEditorSubmitExtension, CommentsExtension, type ThreadData, type ThreadStore } from "@blocknote/core/comments";
+import { CommentEditorSubmitExtension, CommentsExtension, ThreadStoreAuth, type CommentBody, type ThreadData, type ThreadStore } from "@blocknote/core/comments";
+import { YjsThreadStoreBase } from "@blocknote/core/yjs";
 import { BlockNoteView } from "@blocknote/mantine";
 import {
   FloatingComposer,
@@ -24,8 +28,11 @@ import {
   useThreads,
 } from "@blocknote/react";
 import { useContext, useRef, useState, type ComponentProps } from "react";
+import type * as Y from "yjs";
 import { uploadFile } from "@/lib/upload-client";
+import { visitorName } from "@/lib/threads";
 import type { EditorDirectory } from "@/server/editor-actions";
+import { commentOp, type CommentOp } from "@/server/share-actions";
 import { commentSchema, DirectoryContext } from "./blocks";
 import { mentionItems } from "./menus";
 
@@ -38,9 +45,91 @@ export function avatarFor(name: string) {
 
 export const resolveUsersFrom = (get: () => EditorDirectory) => async (ids: string[]) =>
   ids.map((id) => {
-    const name = get().people.find((p) => p.id === id)?.name ?? "Someone";
+    const visitor = visitorName(id);
+    const name = visitor ? `${visitor} (visitor)` : (get().people.find((p) => p.id === id)?.name ?? "Someone");
     return { id, username: name, avatarUrl: avatarFor(name) };
   });
+
+/** View-only people: they read threads and can't write any. */
+export class ReadOnlyAuth extends ThreadStoreAuth {
+  canCreateThread = () => false;
+  canAddComment = () => false;
+  canUpdateComment = () => false;
+  canDeleteComment = () => false;
+  canDeleteThread = () => false;
+  canResolveThread = () => false;
+  canUnresolveThread = () => false;
+  canAddReaction = () => false;
+  canDeleteReaction = () => false;
+}
+
+/**
+ * Threads for people at Can comment: read live from the page's doc, written by the server as them
+ * (commentOp in src/server/share-actions.ts), since their collab connection is read-only.
+ * A comment on selected text anchors to its block (addThreadToDocument) instead of adding a text mark.
+ */
+export class ServerThreadStore extends YjsThreadStoreBase {
+  constructor(private readonly pageId: string, threads: Y.Map<any>, auth: ThreadStoreAuth) {
+    super(threads, auth);
+  }
+  private async call(op: CommentOp): Promise<any> {
+    const r = await commentOp(this.pageId, op);
+    if (!r.ok) throw new Error(r.error);
+    return r.data;
+  }
+  async addThreadToDocument({ threadId, editor }: { threadId: string; selection: { head: number; anchor: number }; editor: BlockNoteEditor<any, any, any> }) {
+    const block = editor.getSelection()?.blocks[0] ?? editor.getTextCursorPosition().block;
+    const text = (editor.getSelectedText() || "").trim().slice(0, 150);
+    await this.call({ op: "anchor", threadId, blockId: block.id, quote: text ? `“${text}”` : `this ${block.type}` });
+  }
+  createThread(o: { initialComment: { body: CommentBody; metadata?: any }; metadata?: any }) {
+    return this.call({ op: "createThread", body: o.initialComment.body as unknown[], metadata: o.metadata });
+  }
+  addComment(o: { comment: { body: CommentBody }; threadId: string }) {
+    return this.call({ op: "addComment", threadId: o.threadId, body: o.comment.body as unknown[] });
+  }
+  async updateComment(o: { comment: { body: CommentBody }; threadId: string; commentId: string }) {
+    await this.call({ op: "updateComment", threadId: o.threadId, commentId: o.commentId, body: o.comment.body as unknown[] });
+  }
+  async deleteComment(o: { threadId: string; commentId: string; softDelete?: boolean }) {
+    await this.call({ op: "deleteComment", ...o });
+  }
+  async deleteThread(o: { threadId: string }) {
+    await this.call({ op: "deleteThread", ...o });
+  }
+  async resolveThread(o: { threadId: string }) {
+    await this.call({ op: "resolveThread", ...o });
+  }
+  async unresolveThread(o: { threadId: string }) {
+    await this.call({ op: "unresolveThread", ...o });
+  }
+  async addReaction(o: { threadId: string; commentId: string; emoji: string }) {
+    await this.call({ op: "addReaction", ...o });
+  }
+  async deleteReaction(o: { threadId: string; commentId: string; emoji: string }) {
+    await this.call({ op: "deleteReaction", ...o });
+  }
+}
+
+/** A block a new panel comment is about; label reads after "On", e.g. “Some text” or this image (stored as metadata.quote). */
+export type BlockTarget = { blockId: string; label: string };
+const scrollToBlock = (id: string) => document.querySelector(`.bn-block-outer[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+/** Under blocks that carry block comments: "1 comment" at the right edge, as a style rule per block. */
+export function BlockThreadMarks() {
+  const threads = useThreads();
+  const counts = new Map<string, number>();
+  for (const t of threads.values()) {
+    const id = t.metadata?.blockId;
+    if (typeof id === "string" && /^[\w-]{1,64}$/.test(id) && !t.resolved && !t.deletedAt) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  if (!counts.size) return null;
+  const css = [...counts]
+    .map(([id, n]) => `.pbs-editor .bn-block-outer[data-id="${id}"] > .bn-block::after { content: "${n} comment${n === 1 ? "" : "s"}"; }`)
+    .join("\n");
+  const sel = [...counts.keys()].map((id) => `.pbs-editor .bn-block-outer[data-id="${id}"] > .bn-block`).join(",");
+  return <style>{`${sel} { position: relative; } ${[...counts.keys()].map((id) => `.pbs-editor .bn-block-outer[data-id="${id}"] > .bn-block::after`).join(",")} { position: absolute; top: 2px; left: 100%; margin-left: 12px; white-space: nowrap; font-size: 12px; color: var(--ink-3); pointer-events: none; }\n${css}`}</style>;
+}
 
 /** Uploads a picked file and appends it to a comment editor as an image or file block. */
 export function AttachButton({ editor, pageId }: { editor: BlockNoteEditor<any, any, any>; pageId: string }) {
@@ -92,16 +181,25 @@ function useCommentEditor(pageId: string, placeholder: string, onSubmit: (editor
 const isEmptyBody = (ed: BlockNoteEditor<any, any, any>) =>
   ed.document.every((b) => b.type === "paragraph" && (!Array.isArray(b.content) || b.content.length === 0) && !b.children.length);
 
-/** New page-level comment: composer at the top of the panel. */
-function PageComposer({ threadStore, pageId }: { threadStore: ThreadStore; pageId: string }) {
+/** New page-level comment, or one on a target block: composer at the top of the panel. */
+function PageComposer({ threadStore, pageId, target, onClearTarget }: { threadStore: ThreadStore; pageId: string; target: BlockTarget | null; onClearTarget: () => void }) {
   const dir = useContext(DirectoryContext)!;
-  const editor = useCommentEditor(pageId, "Comment on this page… (@ to mention)", async (ed) => {
+  const editor = useCommentEditor(pageId, target ? "Comment on this block… (@ to mention)" : "Comment on this page… (@ to mention)", async (ed) => {
     if (isEmptyBody(ed)) return;
-    await threadStore.createThread({ initialComment: { body: ed.document }, metadata: { page: true } });
+    await threadStore.createThread({ initialComment: { body: ed.document }, metadata: target ? { blockId: target.blockId, quote: target.label.slice(0, 200) } : { page: true } });
     ed.removeBlocks(ed.document);
+    onClearTarget();
   });
   return (
     <div className="pbs-comment-new">
+      {target ? (
+        <p className="flex items-center gap-2 text-sm text-ink-2">
+          <span className="min-w-0 flex-1 truncate">On {target.label}</span>
+          <button type="button" aria-label="Comment on the page instead" className="text-ink-3 hover:text-ink" onClick={onClearTarget}>
+            ×
+          </button>
+        </p>
+      ) : null}
       <BlockNoteView editor={editor} theme="dark" sideMenu={false} slashMenu={false} formattingToolbar={false} tableHandles={false} className="pbs-comment-editor">
         <SuggestionMenuController triggerCharacter="@" getItems={async (q) => mentionItems(editor, dir, q)} />
       </BlockNoteView>
@@ -123,7 +221,14 @@ function PanelThread({ thread, threadStore, pageId, referenceText, selected, onS
     ed.removeBlocks(ed.document);
   });
   return (
-    <div className="pbs-panel-thread" onFocus={onSelect} onClick={onSelect}>
+    <div
+      className="pbs-panel-thread"
+      onFocus={onSelect}
+      onClick={() => {
+        onSelect();
+        if (typeof thread.metadata?.blockId === "string") scrollToBlock(thread.metadata.blockId);
+      }}
+    >
       <Thread thread={thread} selected={selected} referenceText={referenceText} newCommentEditor={reply} tabIndex={0} />
       {selected ? <AttachButton editor={reply} pageId={pageId} /> : null}
     </div>
@@ -131,7 +236,7 @@ function PanelThread({ thread, threadStore, pageId, referenceText, selected, onS
 }
 
 /** Side panel: page comments plus every block thread, open or resolved. Rendered inside BlockNoteView. */
-export function CommentsPanel({ pageId, onClose }: { pageId: string; onClose: () => void }) {
+export function CommentsPanel({ pageId, onClose, target = null, onClearTarget = () => {} }: { pageId: string; onClose: () => void; target?: BlockTarget | null; onClearTarget?: () => void }) {
   const editor = useBlockNoteEditor<any, any, any>();
   const comments = editor.getExtension(CommentsExtension)!;
   const threads = useThreads();
@@ -156,12 +261,21 @@ export function CommentsPanel({ pageId, onClose }: { pageId: string; onClose: ()
           ×
         </button>
       </header>
-      {tab === "open" ? <PageComposer threadStore={comments.threadStore} pageId={pageId} /> : null}
+      {tab === "open" && comments.threadStore.auth.canCreateThread() ? <PageComposer key={target?.blockId ?? "page"} threadStore={comments.threadStore} pageId={pageId} target={target} onClearTarget={onClearTarget} /> : null}
       <div className="pbs-comments-list">
         {list.length ? null : <p className="pbs-comments-empty">{tab === "open" ? "No open comments." : "No resolved comments."}</p>}
         {list.map((t) => {
           const pos = positions.get(t.id);
-          const ref = t.metadata?.page ? "On this page" : pos ? `On “${getReferenceText(editor, pos)}”` : "On text that was removed";
+          const block = typeof t.metadata?.blockId === "string" ? editor.getBlock(t.metadata.blockId) : undefined;
+          const ref = t.metadata?.page
+            ? "On this page"
+            : pos
+              ? `On “${getReferenceText(editor, pos)}”`
+              : t.metadata?.blockId
+                ? block
+                  ? `On ${t.metadata.quote || `a ${block.type} block`}`
+                  : "On a block that was removed"
+                : "On text that was removed";
           return <PanelThread key={t.id} thread={t} threadStore={comments.threadStore} pageId={pageId} referenceText={ref} selected={selected === t.id} onSelect={() => setSelected(t.id)} />;
         })}
       </div>

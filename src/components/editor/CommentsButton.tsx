@@ -6,6 +6,8 @@
  * this file stays free of BlockNote so the header can import it without pulling the editor into SSR.
  */
 export const COMMENTS_EVENT = "pbs:toggle-comments";
+/** Comment on one block from its drag-handle menu: detail { blockId, label }. The editor opens the panel on it. */
+export const COMMENT_BLOCK_EVENT = "pbs:comment-block";
 /** Undo in the page editor, e.g. from the page "⋯" menu; the editor runs its own (Yjs) undo. */
 export const UNDO_EVENT = "pbs:undo";
 

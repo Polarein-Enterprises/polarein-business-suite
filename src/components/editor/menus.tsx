@@ -25,6 +25,7 @@ import {
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { proofHref } from "@/lib/proof";
+import { COMMENT_BLOCK_EVENT } from "./CommentsButton";
 import type { EditorDirectory } from "@/server/editor-actions";
 import { dateLabel, todayISO, type PageEditor } from "./blocks";
 
@@ -216,12 +217,26 @@ function TurnIntoItem() {
   );
 }
 
-/** Comment on this block: selects its text and opens the comment composer (WS-8). */
+const BLOCK_NAME: Record<string, string> = { image: "image", video: "video", audio: "audio", file: "file", table: "table", board: "board", embed: "embed", columnList: "columns", column: "column", divider: "divider" };
+
+/**
+ * Comment on this block (WS-8): blocks with text select it and open the floating composer; blocks without
+ * (image, table, board, embed, columns, empty paragraphs) open the panel with a comment on the block itself.
+ */
 function CommentItem() {
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>();
   const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
-  if (!block || !Array.isArray(block.content) || block.content.length === 0) return null;
+  if (!block) return null;
+  if (!Array.isArray(block.content) || block.content.length === 0) {
+    const name = (block.props as { name?: string; url?: string } | undefined)?.name;
+    const label = `this ${BLOCK_NAME[block.type] ?? "block"}${name ? ` “${name}”` : ""}`;
+    return (
+      <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => window.dispatchEvent(new CustomEvent(COMMENT_BLOCK_EVENT, { detail: { blockId: block.id, label } }))}>
+        Comment
+      </Components.Generic.Menu.Item>
+    );
+  }
   return (
     <Components.Generic.Menu.Item
       className="bn-menu-item"

@@ -33,6 +33,9 @@ const ops = {
   // Empty blocks come out holding U+FFFC (an object placeholder) from the server DOM; drop it.
   stateToMarkdown: async (state) => (await editor.blocksToMarkdownLossy(toBlocks(state))).replaceAll("\uFFFC", ""),
   stateToHTML: async (state) => (await editor.blocksToHTMLLossy(toBlocks(state))).replaceAll("\uFFFC", ""),
+  // Each top-level block's HTML with its id, for the public link page's block comments (/s/[token]).
+  stateToBlocksHTML: async (state) =>
+    Promise.all(toBlocks(state).map(async (b) => ({ id: b.id, type: b.type, html: (await editor.blocksToHTMLLossy([b])).replaceAll("\uFFFC", "") }))),
   markdownToState: async (md) => toState(await editor.tryParseMarkdownToBlocks(md)),
   blocksToState: (blocks) => toState(blocks),
 };

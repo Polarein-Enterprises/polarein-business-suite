@@ -90,3 +90,10 @@ export function checkFetchUrl(raw: string): { ok: true; url: URL } | { ok: false
   if (isIP(host) && isPrivateAddress(host)) return { ok: false, reason: "Private address." };
   return { ok: true, url };
 }
+
+/** A cover image link: https only (no mixed content, no downgrade), then the same checks as any fetch. */
+export function checkCoverLink(raw: string): { ok: true; url: URL } | { ok: false; reason: string } {
+  const checked = checkFetchUrl(raw.trim());
+  if (checked.ok && checked.url.protocol !== "https:") return { ok: false, reason: "Use an https link." };
+  return checked;
+}

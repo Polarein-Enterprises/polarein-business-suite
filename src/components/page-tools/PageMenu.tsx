@@ -146,7 +146,7 @@ export function PageMenu({
                     opts.font === key ? "border-ink text-ink" : "border-transparent text-ink-2",
                   )}
                 >
-                  <span style={{ fontFamily: stack }} className="text-[20px] leading-tight">
+                  <span style={{ fontFamily: stack }} className="text-xl">
                     Ag
                   </span>
                   <span className="text-xs">{label}</span>

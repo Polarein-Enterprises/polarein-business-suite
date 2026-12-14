@@ -72,9 +72,9 @@ function Section({ title, count, action, children }: { title: string; count?: nu
   return (
     <section aria-labelledby={id} className="flex min-w-0 flex-col">
       <div className="flex h-9 items-center justify-between gap-3">
-        <h2 id={id} className="flex items-baseline gap-2 text-sm text-ink-3">
+        <h2 id={id} className="flex items-baseline gap-2 text-md font-semibold text-ink">
           {title}
-          {count ? <span className="num text-ink-3">{count}</span> : null}
+          {count ? <span className="num text-sm font-normal text-ink-3">{count}</span> : null}
         </h2>
         {action}
       </div>
@@ -136,7 +136,7 @@ function Teamspaces({ rows }: { rows: WorkspaceHome["teamspaces"] }) {
                         <span className="flex min-w-0 flex-col">
                           <Title>{t.name}</Title>
                           {t.description ? <span className="hidden truncate text-sm text-ink-3 @min-[700px]:block">{t.description}</span> : null}
-                          <span className="num truncate text-sm text-ink-3 @min-[700px]:hidden">{meta.filter(Boolean).join(" · ")}</span>
+                          <span className="num text-sm text-ink-3 @min-[700px]:hidden">{meta.filter(Boolean).join(" · ")}</span>
                           {t.progress === null || !t.showProgress ? null : <ProgressBar percent={t.progress} label={`${t.name} progress`} thin className="mt-1 w-24 @min-[700px]:hidden" />}
                         </span>
                       </span>

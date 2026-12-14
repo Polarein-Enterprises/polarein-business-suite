@@ -40,7 +40,7 @@ function Header({ title, description }: { title: ReactNode; description?: ReactN
   );
 }
 
-/** The page behind fades toward the canvas colour (white or black veil); never a tinted scrim. */
+/** The page behind fades toward the canvas colour and softens under a 4 px blur; never a tinted scrim. */
 function Overlay() {
   const t = useMotionTokens();
   return (
@@ -49,7 +49,7 @@ function Overlay() {
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={t.fade.popover}
-        className="fixed inset-0 z-40 bg-canvas/85"
+        className="fixed inset-0 z-40 bg-canvas/75 backdrop-blur-xs"
       />
     </RD.Overlay>
   );
