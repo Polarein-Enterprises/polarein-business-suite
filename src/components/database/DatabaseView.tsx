@@ -9,9 +9,10 @@
  * The table itself (columns, column menu, cells) is views/TableView.tsx; other view types plug into VIEW_COMPONENTS.
  */
 import { DropdownMenu as DM, Popover as RP } from "radix-ui";
+import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition, type ComponentType, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useOptimistic, useRef, useState, useTransition, type ComponentType, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { setFavorite, trashPage, updatePageMeta } from "@/server/actions";
 import { updatePageOptions } from "@/server/page-tools";
@@ -27,6 +28,7 @@ import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { Field, Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import { useMotionTokens } from "@/lib/motion";
 import type { Prop } from "@/lib/props/types";
 import { parentItemProp } from "@/lib/views/apply";
 import type { ViewSpec, ViewType } from "@/lib/views/spec";
@@ -439,6 +441,8 @@ function ViewTabs({
   const [list, setList] = useState(views);
   useEffect(() => setList(views), [views]);
   const [personal, setPersonal] = useState(!canEdit);
+  const group = useId();
+  const { move } = useMotionTokens();
   return (
     <div role="tablist" aria-label="Views" className="flex min-w-0 flex-wrap items-center gap-1 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
       {list.map((v, i) => {
@@ -458,8 +462,8 @@ function ViewTabs({
             onClick={() => onPick(v.id)}
             {...(v.id && (canEdit || v.personal) ? { ...d.row, draggable: true, onDragStart: d.grip.onDragStart } : {})}
             className={cx(
-              "group/tab -mb-px flex h-10 shrink-0 items-center border-b-2 text-sm outline-none max-sm:h-11 focus-visible:[&>span]:outline-1 focus-visible:[&>span]:outline-(--accent-mark)",
-              on ? "border-accent font-medium text-ink" : "border-transparent text-ink-3 hover:text-ink-2",
+              "group/tab relative -mb-px flex h-10 shrink-0 items-center border-b-2 border-transparent text-sm outline-none max-sm:h-11 focus-visible:[&>span:first-child]:outline-1 focus-visible:[&>span:first-child]:outline-(--accent-mark)",
+              on ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
             )}
           >
             <span className="flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover">
@@ -467,6 +471,8 @@ function ViewTabs({
               <span className="max-w-40 truncate">{v.name}</span>
               {v.personal ? <IconLock size={12} className="text-ink-4" aria-label="Personal view" /> : null}
             </span>
+            {/* The active underline glides to the picked tab (layout spring; instant under reduced motion). */}
+            {on ? <motion.span layoutId={`view-tab-${group}`} transition={move.layout} aria-hidden className="absolute inset-x-0 -bottom-0.5 h-0.5 bg-accent" /> : null}
           </button>
         );
       })}

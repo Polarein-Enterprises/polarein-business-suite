@@ -30,6 +30,8 @@ import {
   type SettingKey,
   type Settings,
 } from "@/lib/appearance";
+import { motion } from "motion/react";
+import { useMotionTokens } from "@/lib/motion";
 import { workspaceSettingsSchema } from "@/lib/workspace-settings";
 import { saveSettings, saveWorkspaceSettings } from "@/server/settings-actions";
 import { Button } from "@/components/ui/Button";
@@ -49,7 +51,7 @@ function applyPreview(s: Settings) {
 }
 
 const navRow =
-  "flex h-8 min-w-0 items-center truncate rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink aria-[current=true]:bg-active aria-[current=true]:font-medium aria-[current=true]:text-ink";
+  "relative isolate flex h-8 min-w-0 items-center rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink aria-[current=true]:font-medium aria-[current=true]:text-ink";
 const navLabel = "flex h-8 items-center rounded-sm px-2 text-xs font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink";
 
 const familyLabel = (v: string) => (isFamilyId(v) ? FAMILIES[v].label : v);
@@ -107,6 +109,14 @@ export function SettingsEditor({ initial, workspace: initialWorkspace }: { initi
   // The nav row last clicked (bg-active); the first group until then.
   const [active, setActive] = useState("theme");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const { move } = useMotionTokens();
+  /** A category link; the active one's fill glides between links (layout spring; instant under reduced motion). */
+  const navItem = (anchor: string, label: string) => (
+    <a key={anchor} href={`#${anchor}`} aria-current={active === anchor ? "true" : undefined} onClick={() => setActive(anchor)} className={navRow}>
+      {active === anchor ? <motion.span layoutId="settings-nav-pill" transition={move.layout} aria-hidden className="absolute inset-0 -z-10 rounded-sm bg-active" /> : null}
+      <span className="truncate">{label}</span>
+    </a>
+  );
 
   // What a value falls back to when unset: built-in for the workspace, built-in + workspace for a person.
   const inherited = resolveSettings(DEFAULTS, workspace, null);
@@ -166,22 +176,14 @@ export function SettingsEditor({ initial, workspace: initialWorkspace }: { initi
           <a href="#appearance" className={navLabel}>
             {scope === "me" ? "For me" : "Workspace defaults"}
           </a>
-          {[...groups.map((g) => [g.anchor, g.heading]), ["preview", "Preview"]].map(([anchor, label]) => (
-            <a key={anchor} href={`#${anchor}`} aria-current={active === anchor ? "true" : undefined} onClick={() => setActive(anchor)} className={navRow}>
-              {label}
-            </a>
-          ))}
+          {[...groups.map((g) => [g.anchor, g.heading]), ["preview", "Preview"]].map(([anchor, label]) => navItem(anchor, label))}
           <a href="#workspace" className={cx(navLabel, "mt-4")}>
             Workspace
           </a>
           {[
             ["email", "Email"],
             ["sent-mail", "Sent mail"],
-          ].map(([anchor, label]) => (
-            <a key={anchor} href={`#${anchor}`} aria-current={active === anchor ? "true" : undefined} onClick={() => setActive(anchor)} className={navRow}>
-              {label}
-            </a>
-          ))}
+          ].map(([anchor, label]) => navItem(anchor, label))}
         </nav>
 
         <div id="appearance" className="flex max-w-2xl min-w-0 flex-col gap-6">

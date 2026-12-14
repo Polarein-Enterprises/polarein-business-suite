@@ -5,9 +5,11 @@
  * visible (and at once when it comes back). Off in Settings ▸ Notifications ▸ Pop-up alerts.
  */
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setNotificationsRead } from "@/server/editor-actions";
 import { Button } from "@/components/ui/Button";
+
+const TOAST_MS = 20_000;
 
 type Item = { id: string; kind: "show" | "sent_to_you" | "reminder"; pageId: string; pageTitle: string; actorName: string | null; detail: { message?: string; blockId?: string; label?: string } | null };
 
@@ -45,7 +47,7 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
   // Each pop-up stays 20 s unless it's acted on.
   useEffect(() => {
     if (!items.length) return;
-    const t = setTimeout(() => setItems((cur) => cur.slice(0, -1)), 20_000);
+    const t = setTimeout(() => setItems((cur) => cur.slice(0, -1)), TOAST_MS);
     return () => clearTimeout(t);
   }, [items]);
 
@@ -53,11 +55,13 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
   const dismiss = (id: string) => setItems((cur) => cur.filter((i) => i.id !== id));
   return (
     <div className="fixed right-6 bottom-6 z-50 flex w-[360px] max-w-[calc(100vw-32px)] flex-col gap-2" role="region" aria-label="Alerts">
-      {items.map((i) => {
+      {items.map((i, n) => {
         const who = i.actorName ?? "Someone";
         const title = i.pageTitle || "Untitled";
         return (
-          <div key={i.id} role="status" aria-live="polite" className="toast-in flex flex-col gap-2 rounded-md bg-overlay p-3 text-sm shadow-lg">
+          <div key={i.id} role="status" aria-live="polite" data-state="open" className="toast-in relative flex flex-col gap-2 overflow-hidden rounded-md bg-overlay p-3 text-sm shadow-lg">
+            {/* Time left before the oldest pop-up goes; the timer restarts whenever the list changes, and so does the bar. */}
+            {n === items.length - 1 ? <span key={items.map((x) => x.id).join()} aria-hidden className="toast-timer text-accent" style={{ "--toast-ms": `${TOAST_MS}ms` } as CSSProperties} /> : null}
             <p className="text-ink">
               {i.kind === "reminder" ? (
                 <>
