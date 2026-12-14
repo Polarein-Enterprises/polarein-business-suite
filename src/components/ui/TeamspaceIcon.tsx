@@ -1,5 +1,5 @@
 /*
- * A teamspace's icon at a given size: uploaded image (rounded-square mask, cover crop), a default line icon
+ * A teamspace's icon at a given size: uploaded image (whole image, never cropped; wide logos keep their shape), a default line icon
  * ("icon:<name>") or an emoji. Value scheme: src/lib/teamspace-icon.ts. Works in server and client components.
  */
 import type { ReactNode } from "react";
@@ -65,12 +65,18 @@ export const DEFAULT_ICON_GLYPHS: Record<DefaultIcon, (p: IconProps) => ReactNod
   lock: IconLock,
 };
 
-export function TeamspaceIcon({ emoji, url, size = 16, fallback = null, className }: { emoji: string | null | undefined; url?: string | null; size?: number; fallback?: ReactNode; className?: string }) {
+export function TeamspaceIcon({ emoji, url, size = 16, fallback = null, className, wide = false }: { emoji: string | null | undefined; url?: string | null; size?: number; fallback?: ReactNode; className?: string; wide?: boolean }) {
   const v = parseTeamspaceIcon(emoji, url);
   if (!v) return <>{fallback}</>;
   const box = cx("inline-flex shrink-0 items-center justify-center leading-none", className);
   if (v.kind === "image")
-    return <img src={v.url} alt="" width={size} height={size} className={cx("shrink-0 object-cover", className)} style={{ width: size, height: size, borderRadius: Math.max(3, size * 0.22) }} />;
+    // Whole image, never cropped, on a light tile (most logos are drawn for white and vanish on the black canvas).
+    // Square in compact slots (sidebar, lists, menus); `wide` lets a wordmark keep its shape, up to 4x, in headers.
+    return (
+      <span className={cx("inline-flex shrink-0 items-center justify-center overflow-hidden bg-white", className)} style={{ height: size, width: wide ? "auto" : size, padding: Math.max(1, Math.round(size * 0.1)), borderRadius: Math.max(3, Math.round(size * 0.2)) }}>
+        <img src={v.url} alt="" className={wide ? "h-full w-auto object-contain" : "size-full object-contain"} style={wide ? { maxWidth: size * 4 } : undefined} />
+      </span>
+    );
   if (v.kind === "icon") {
     const Glyph = DEFAULT_ICON_GLYPHS[v.name];
     return (

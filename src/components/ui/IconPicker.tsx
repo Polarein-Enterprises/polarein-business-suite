@@ -140,7 +140,7 @@ function UploadTab({ current, onDone }: { current: string | null; onDone: (url: 
         className={cx("flex cursor-pointer items-center gap-3 rounded-md border border-dashed p-3 text-sm", over ? "border-ink text-ink" : "border-line-strong text-ink-2 hover:text-ink")}
       >
         {shown ? (
-          <img src={shown} alt="Icon preview" className="size-14 shrink-0 rounded-[12px] object-cover" />
+          <img src={shown} alt="Icon preview" className="size-14 shrink-0 object-contain" />
         ) : (
           <span className="grid size-14 shrink-0 place-items-center rounded-[12px] border border-line text-ink-3">
             <IconUpload size={18} />
