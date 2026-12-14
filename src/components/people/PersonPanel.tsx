@@ -93,11 +93,11 @@ export function PersonPanel({
 export function PersonSkeleton({ panel = false }: { panel?: boolean }) {
   const list = (h: string) => (
     <section className="flex flex-col gap-1">
-      <div className="border-b border-line pb-1.5 text-sm">
+      <div className="pb-1 text-xs">
         <SkeletonText lines={1} className="w-28" />
       </div>
       {["52%", "38%", "46%"].map((w) => (
-        <div key={w} className={`flex items-center gap-2.5 ${h}`}>
+        <div key={w} className={`-mx-2 flex items-center gap-2.5 px-2 ${h}`}>
           <Skeleton className="size-4 shrink-0" />
           <Skeleton className="h-2.5" w={w} />
         </div>
@@ -125,7 +125,7 @@ export function PersonSkeleton({ panel = false }: { panel?: boolean }) {
 }
 
 function Heading({ children }: { children: React.ReactNode }) {
-  return <h3 className="border-b border-line pb-1.5 text-sm text-ink-3">{children}</h3>;
+  return <h3 className="pb-1 text-xs font-medium text-ink-3">{children}</h3>;
 }
 
 export function PersonDetails({ data, teamspace, onChanged, panel = false }: { data: PersonProfile; teamspace?: PanelTeamspace; onChanged?: () => void; panel?: boolean }) {
@@ -134,7 +134,7 @@ export function PersonDetails({ data, teamspace, onChanged, panel = false }: { d
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center gap-3">
-        <span aria-hidden className="grid size-12 shrink-0 place-items-center rounded-full border border-line-strong text-md font-semibold text-ink">
+        <span aria-hidden className="grid size-12 shrink-0 place-items-center rounded-full bg-active text-md font-semibold text-ink-2">
           {initials(person.name)}
         </span>
         <div className="flex min-w-0 flex-col">
@@ -147,7 +147,7 @@ export function PersonDetails({ data, teamspace, onChanged, panel = false }: { d
       <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-2 text-base">
         <dt className="text-ink-3">Email</dt>
         <dd className="truncate">
-          <a href={`mailto:${person.email}`} className="text-ink underline decoration-ink-3 underline-offset-4 hover:decoration-ink">
+          <a href={`mailto:${person.email}`} className="text-accent underline-offset-4 hover:underline">
             {person.email}
           </a>
         </dd>
@@ -161,7 +161,7 @@ export function PersonDetails({ data, teamspace, onChanged, panel = false }: { d
         <Heading>Teamspaces</Heading>
         {teamspaces.length ? (
           teamspaces.map((t) => (
-            <Link key={t.id} href={`/t/${t.id}`} className="flex min-h-9 items-center gap-2.5 text-base text-ink-2 hover:text-ink">
+            <Link key={t.id} href={`/t/${t.id}`} className="-mx-2 flex min-h-9 items-center gap-2.5 rounded-sm px-2 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink">
               <span className="flex w-4 shrink-0 justify-center">
                 <TeamspaceIcon emoji={t.iconEmoji} url={t.iconUrl} />
               </span>
@@ -181,7 +181,7 @@ export function PersonDetails({ data, teamspace, onChanged, panel = false }: { d
         <Heading>Recently edited</Heading>
         {recent.length ? (
           recent.map((p) => (
-            <Link key={p.id} href={`/p/${p.id}`} className="flex h-8 items-center gap-2 text-base text-ink-2 hover:text-ink">
+            <Link key={p.id} href={`/p/${p.id}`} className="-mx-2 flex h-8 items-center gap-2 rounded-sm px-2 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink">
               <span className="w-4 shrink-0 text-center text-sm">{p.iconEmoji ?? <IconPage size={15} className="inline text-ink-3" />}</span>
               <span className="min-w-0 flex-1 truncate">{p.title || "Untitled"}</span>
               {p.lastEditedAt ? <span className="num shrink-0 text-sm text-ink-3">{day(p.lastEditedAt)}</span> : null}
@@ -193,7 +193,7 @@ export function PersonDetails({ data, teamspace, onChanged, panel = false }: { d
       </section>
 
       {panel ? (
-        <Link href={`/people/${person.id}`} className="w-fit text-base text-ink underline decoration-ink-3 underline-offset-4 hover:decoration-ink">
+        <Link href={`/people/${person.id}`} className="w-fit text-sm font-medium text-accent underline-offset-4 hover:underline">
           View profile
         </Link>
       ) : null}

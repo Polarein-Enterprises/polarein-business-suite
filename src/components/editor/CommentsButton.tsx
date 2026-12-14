@@ -17,7 +17,7 @@ export function CommentsButton({ className }: { className?: string }) {
       type="button"
       aria-label="Comments"
       title="Comments"
-      className={className ?? "inline-grid size-8 place-items-center rounded-sm text-ink-2 hover:text-ink"}
+      className={className ?? "inline-grid size-8 place-items-center rounded-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink"}
       onClick={() => window.dispatchEvent(new Event(COMMENTS_EVENT))}
     >
       <svg width={16} height={16} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>

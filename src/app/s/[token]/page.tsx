@@ -21,9 +21,9 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
   const data = await loadPublicPage((await params).token);
   if (!data)
     return (
-      <main className="grid min-h-dvh place-items-center p-6">
+      <main className="grid min-h-dvh place-items-center bg-canvas p-6 text-ink">
         <div className="flex max-w-sm flex-col gap-2 text-center">
-          <h1 className="text-xl font-semibold">This link no longer works</h1>
+          <h1 className="text-lg font-semibold">This link no longer works</h1>
           <p className="text-base text-ink-2">Ask the person who shared it for a new one.</p>
         </div>
       </main>
@@ -35,12 +35,12 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
   const identity = (
     <>
       {page.iconEmoji ? <div className="text-page-icon">{page.iconEmoji}</div> : null}
-      <h1 className="text-page-title font-semibold">{page.title || "Untitled"}</h1>
+      <h1 className="text-page-title font-bold text-ink">{page.title || "Untitled"}</h1>
     </>
   );
   return (
-    <div className="min-h-dvh">
-      <div className="flex h-10 items-center justify-between border-b border-line px-4 text-sm text-ink-3">
+    <div className="min-h-dvh bg-canvas text-ink">
+      <div className="flex h-10 items-center justify-between gap-4 border-b border-line px-4 text-sm text-ink-3">
         <span>Shared from PBS</span>
         <span>{data.level === "comment" ? "You can view and comment" : "View only"}</span>
       </div>
@@ -56,15 +56,15 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
           ) : null}
         </div>
       ) : null}
-      <main className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 pt-10 pb-24">
+      <main className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-4 pt-10 pb-24 sm:px-6">
         {hero ? null : <header className={page.coverUrl && page.iconEmoji ? "-mt-20 flex flex-col gap-3" : "flex flex-col gap-3"}>{identity}</header>}
         {data.table ? (
           <div className="overflow-x-auto">
             <table className="num w-full border-collapse text-base">
               <thead>
-                <tr className="border-b border-(--row-line) text-left text-sm text-ink-3">
+                <tr className="border-b border-line text-left text-xs text-ink-3">
                   {data.table.columns.map((c, i) => (
-                    <th key={i} scope="col" className="h-8 px-2 font-normal">
+                    <th key={i} scope="col" className="h-8 px-2 font-medium whitespace-nowrap">
                       {c}
                     </th>
                   ))}
@@ -72,7 +72,7 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
               </thead>
               <tbody>
                 {data.table.rows.map((r, i) => (
-                  <tr key={i} className="h-(--row-table) border-b border-(--row-line)">
+                  <tr key={i} className="h-(--row-table) border-b border-(--row-line) hover:bg-hover">
                     {r.map((v, j) => (
                       <td key={j} className={j === 0 ? "px-2 font-medium" : "px-2 text-ink-2"}>
                         {v}

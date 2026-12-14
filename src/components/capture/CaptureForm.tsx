@@ -106,7 +106,7 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
     setStatus({ kind: "idle" });
   }
 
-  const bigButton = "h-16 flex-1 flex-col gap-1 text-sm";
+  const bigButton = "h-16 flex-1 flex-col gap-1 rounded-md text-sm";
   return (
     <div className="flex w-full max-w-xl flex-col gap-4">
       <h1 className="text-title font-semibold">Quick capture</h1>
@@ -169,13 +169,13 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
         Save note
       </Button>
 
-      <p role="status" aria-live="polite" className={cx("min-h-5 text-sm", status.kind === "error" ? "text-off-track-ink" : "text-ink-3")}>
+      <p role="status" aria-live="polite" className={cx("min-h-5 text-sm", status.kind === "error" ? "text-danger-ink" : status.kind === "done" ? "text-success-ink" : "text-ink-3")}>
         {status.kind === "busy" && status.msg}
         {status.kind === "error" && status.msg}
         {status.kind === "done" && (
           <>
             Saved to{" "}
-            <Link href={`/p/${status.pageId}`} className="text-ink underline decoration-ink-3 underline-offset-4">
+            <Link href={`/p/${status.pageId}`} className="font-medium text-accent underline-offset-4 hover:underline">
               {status.title}
             </Link>
           </>

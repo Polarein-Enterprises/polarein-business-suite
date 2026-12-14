@@ -80,7 +80,7 @@ function NotionImportDialog({ pageId, notify, onClose }: { pageId: string; notif
       footer={
         <>
           {error ? (
-            <p role="alert" className="mr-auto self-center text-sm text-off-track-ink">
+            <p role="alert" className="mr-auto self-center text-sm text-danger-ink">
               {error}
             </p>
           ) : null}
@@ -98,7 +98,7 @@ function NotionImportDialog({ pageId, notify, onClose }: { pageId: string; notif
         accept=".zip,application/zip"
         aria-label="Notion export to import"
         onChange={(e) => choose(e.target.files?.[0] ?? null)}
-        className="text-sm text-ink-2 file:mr-3 file:rounded-sm file:border file:border-line-strong file:bg-transparent file:px-2.5 file:py-1 file:text-ink-2"
+        className="text-sm text-ink-2 file:mr-3 file:h-8 file:rounded-sm file:border file:border-line-strong file:bg-surface-raised file:px-3 file:text-sm file:font-medium file:text-ink file:shadow-xs hover:file:bg-hover"
       />
       {pending && !preview ? <p className="text-sm text-ink-3">Reading the export…</p> : null}
       {preview ? (
@@ -111,12 +111,12 @@ function NotionImportDialog({ pageId, notify, onClose }: { pageId: string; notif
               {preview.tables.map((t) => (
                 <li key={t.key} className="border-b border-line last:border-b-0">
                   <label className="flex items-start gap-3 py-2">
-                    <input type="checkbox" checked={include.has(t.key)} onChange={(e) => toggle(t.key, e.target.checked)} className="mt-0.5 size-4 accent-[var(--color-ink)]" />
+                    <input type="checkbox" checked={include.has(t.key)} onChange={(e) => toggle(t.key, e.target.checked)} className="mt-0.5 size-4 accent-(--color-accent)" />
                     <span className="flex flex-col">
                       <span className="text-base text-ink">
                         {t.title} <span className="num text-sm text-ink-3">{t.rows.toLocaleString()} rows</span>
                       </span>
-                      {t.personal ? <span className="text-sm text-at-risk-ink">Left out unless ticked: {t.reason}.</span> : null}
+                      {t.personal ? <span className="text-sm text-warning-ink">Left out unless ticked: {t.reason}.</span> : null}
                     </span>
                   </label>
                 </li>
@@ -125,7 +125,7 @@ function NotionImportDialog({ pageId, notify, onClose }: { pageId: string; notif
           ) : null}
         </div>
       ) : null}
-      <p className="text-sm text-ink-2">Import into</p>
+      <p className="text-xs font-medium text-ink-3">Import into</p>
       <Destinations selected={dest.key} onSelect={(d) => setDest(d.parentId === pageId ? { ...d, label: "this page" } : d)} />
     </Dialog>
   );

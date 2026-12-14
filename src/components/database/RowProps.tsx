@@ -41,16 +41,16 @@ export function RowProps({
     );
   return (
     <section aria-label="Properties" className="mx-auto mb-6 flex max-w-[720px] flex-col">
-      <Link href={`/p/${database.id}`} className="mb-2 flex w-fit items-center gap-1.5 text-sm text-ink-3 hover:text-ink">
+      <Link href={`/p/${database.id}`} className="-ml-1.5 mb-2 flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
         <IconTable size={14} /> {database.title || "Untitled"}
       </Link>
-      <dl className="flex flex-col border-y border-line">
+      <dl className="flex flex-col gap-px border-b border-line pb-4">
         {shown.map((p) => {
           const Icon = TYPE_ICON[p.type];
           return (
-            <div key={p.id} className="grid grid-cols-[160px_minmax(0,1fr)] items-center border-b border-line last:border-b-0">
+            <div key={p.id} className="-mx-1.5 grid grid-cols-[minmax(96px,35%)_minmax(0,1fr)] items-center rounded-sm px-1.5 transition-colors hover:bg-hover sm:grid-cols-[160px_minmax(0,1fr)]">
               <dt className="flex h-9 items-center gap-2 text-sm text-ink-3" title={p.description ?? undefined}>
-                <Icon size={14} className="shrink-0" />
+                <Icon size={14} className="shrink-0 text-ink-4" />
                 <span className="truncate">{p.name}</span>
               </dt>
               <dd>

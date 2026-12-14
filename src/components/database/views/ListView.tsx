@@ -25,7 +25,7 @@ export function ListView(v: ViewProps) {
   const grouped = !(groups.length === 1 && groups[0].key === ALL);
 
   const rowEl = (r: TableRow, i: number) => (
-    <li key={r.id} style={{ "--i": i } as React.CSSProperties} className="enter relative flex min-h-(--row-list) items-center gap-4 border-b border-(--line-faint) px-2 hover:text-ink">
+    <li key={r.id} style={{ "--i": i } as React.CSSProperties} className="enter relative flex min-h-(--row-list) items-center gap-4 border-b border-(--row-line) px-2 transition-colors hover:bg-hover">
       <RowLink row={r} link={link(r)} className="shrink-0 truncate text-base font-medium sm:max-w-[50%]" />
       <span className="ml-auto flex min-w-0 justify-end">
         <CardFields row={r} props={fields} people={people} inline />
@@ -35,7 +35,7 @@ export function ListView(v: ViewProps) {
   const more = (g: Group, path: string) =>
     g.count > g.rows.length ? (
       <li>
-        <button type="button" onClick={() => loadMore(path, g.rows.length)} className="num flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 hover:text-ink">
+        <button type="button" onClick={() => loadMore(path, g.rows.length)} className="num flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
           <IconChevronDown size={14} /> Load more <span>({g.count - g.rows.length} more)</span>
         </button>
       </li>
@@ -49,11 +49,11 @@ export function ListView(v: ViewProps) {
     const option = state.props.find((p) => p.id === by.propId)?.options.find((o) => o.id === g.key);
     const open = !by.collapsed.includes(g.key);
     return (
-      <li className="border-b border-line">
-        <button type="button" aria-expanded={open} onClick={() => toggle(which, g.key)} className={cx("flex h-10 items-center gap-2 px-2 text-left text-base text-ink-2 hover:text-ink", depth && "pl-8")}>
-          {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
-          {option ? <OptionChip option={option} /> : <span className="text-sm font-semibold text-ink">{g.label}</span>}
-          <span className="num text-sm text-ink-3">{g.count}</span>
+      <li className="border-b border-(--row-line) pt-2">
+        <button type="button" aria-expanded={open} onClick={() => toggle(which, g.key)} className={cx("my-1 flex h-8 items-center gap-2 rounded-sm px-2 text-left text-sm font-semibold text-ink transition-colors hover:bg-hover", depth && "ml-6")}>
+          <span className="text-ink-3">{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</span>
+          {option ? <OptionChip option={option} /> : <span className="truncate">{g.label}</span>}
+          <span className="num font-normal text-ink-3">{g.count}</span>
         </button>
       </li>
     );
@@ -99,7 +99,7 @@ export function ListView(v: ViewProps) {
             )}
         {ro ? null : (
           <li>
-            <button type="button" onClick={() => newRow()} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-base text-ink-3 hover:text-ink disabled:opacity-45">
+            <button type="button" onClick={() => newRow()} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-45">
               <IconPlus size={14} /> New
             </button>
           </li>

@@ -74,7 +74,7 @@ export function RowLink({ row, link, className, children }: { row: TableRow; lin
       {...link}
       draggable={false}
       className={cx(
-        "min-w-0 outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-1 focus-visible:after:-outline-offset-1 focus-visible:after:outline-ink-3",
+        "min-w-0 outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-(--accent-mark)",
         className,
       )}
     >
@@ -122,7 +122,7 @@ export function CardPreview({ row, card, props }: { row: TableRow; card: Card; p
   if (!url) return null;
   const gallery = galleryCover(url);
   return (
-    <div aria-hidden className={cx("w-full shrink-0 overflow-hidden border-b border-line", PREVIEW_H[card.size])} style={gallery ? { background: gallery.css } : undefined}>
+    <div aria-hidden className={cx("w-full shrink-0 overflow-hidden border-b border-line-faint bg-surface", PREVIEW_H[card.size])} style={gallery ? { background: gallery.css } : undefined}>
       {gallery ? null : (
         <img
           src={url}

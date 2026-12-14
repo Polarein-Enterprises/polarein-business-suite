@@ -11,7 +11,7 @@ const ORDER: ReckonStatus[] = ["done", "in_review", "in_progress", "todo", "back
 /** Headline %, bar, counts by Reckon status, and the "Synced from Reckon" line. */
 export function ReckonSummary({ sync, statusLabel, showProgress = true }: { sync: ReckonSync; statusLabel: string; showProgress?: boolean }) {
   const link = (
-    <a href={sync.url} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2 hover:text-ink">
+    <a href={sync.url} target="_blank" rel="noreferrer" className="text-accent underline decoration-(--link-line) underline-offset-2 hover:decoration-current">
       Open in Reckon
     </a>
   );

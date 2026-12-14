@@ -46,8 +46,12 @@ export const FrameCtx = createContext<{ grip: ReactNode; controls: ReactNode } |
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const ago = (d: Date | null) => (d ? timeAgo(d) : "Never");
-const control = cx(fieldClass, "border-line-input h-8 px-2 text-base [color-scheme:dark]");
-const check = "size-4 accent-[var(--ink)]";
+const control = cx(fieldClass, "border-line-input h-8 px-2 text-base");
+const check = "size-4";
+/** A list row's hover fill, bled 8 px past the column so the glyphs stay on the column's edge. */
+const ROW_HOVER = "-mx-2 rounded-sm px-2 transition-colors hover:bg-hover";
+/** A quiet text link in a section header ("Open Inbox"). */
+const HEADER_LINK = "-mr-2 inline-flex h-7 items-center rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink";
 
 /** True after hydration: what depends on the clock or the time zone renders then, so server and client agree. */
 function useMounted() {
@@ -189,7 +193,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
           {rows.map((t, i) => (
             <li key={t.id} className="enter" style={{ "--i": i } as CSSProperties}>
               <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} pages={t.isMember} name={t.name} className="h-full rounded-md">
-                <Link href={`/t/${t.id}`} className="group flex h-full flex-col gap-2 rounded-md border border-line p-4 hover:border-line-strong">
+                <Link href={`/t/${t.id}`} className="group flex h-full flex-col gap-2 rounded-md border border-line bg-surface-raised p-4 shadow-xs transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-sm">
                   <span className="flex min-w-0 items-center gap-3">
                     <TsGlyph t={t} />
                     <Title>{t.name}</Title>
@@ -209,7 +213,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
           {rows.map((t, i) => (
             <li key={t.id} className="enter border-b border-line" style={{ "--i": i } as CSSProperties}>
               <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} pages={t.isMember} name={t.name}>
-                <Link href={`/t/${t.id}`} className="group flex min-h-9 items-center gap-3 py-1">
+                <Link href={`/t/${t.id}`} className={cx("group flex min-h-9 items-center gap-3 py-1", ROW_HOVER)}>
                   <TsGlyph t={t} />
                   <Title>{t.name}</Title>
                   <span className="num ml-auto truncate pl-3 text-sm text-ink-3" suppressHydrationWarning>
@@ -238,7 +242,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
             {rows.map((t, i) => (
               <li key={t.id} className="enter border-b border-line" style={{ "--i": i, "--ts-cols": ["minmax(0,1fr)", ...cols.map((c) => TS_COL[c])].join(" ") } as CSSProperties}>
                 <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} pages={t.isMember} name={t.name}>
-                  <Link href={`/t/${t.id}`} className="group flex min-h-[calc(var(--row-list)+12px)] flex-col justify-center gap-0.5 py-2 @min-[700px]:grid @min-[700px]:grid-cols-(--ts-cols) @min-[700px]:items-center @min-[700px]:gap-x-4">
+                  <Link href={`/t/${t.id}`} className={cx(ROW_HOVER, "group flex min-h-[calc(var(--row-list)+12px)] flex-col justify-center gap-0.5 py-2 @min-[700px]:grid @min-[700px]:grid-cols-(--ts-cols) @min-[700px]:items-center @min-[700px]:gap-x-4")}>
                     <span className="flex min-w-0 items-center gap-3">
                       <TsGlyph t={t} />
                       <span className="flex min-w-0 flex-col">
@@ -292,7 +296,7 @@ function TeamspacesForm({ w, set }: Omit<Props<"teamspaces">, "data">) {
         <Segmented label="View" value={s.view} onChange={(view) => set({ view })} options={TS_VIEWS.map(([v, l]) => [v, l])} />
       </Row>
       <fieldset className="flex flex-col">
-        <legend className="pb-1 text-sm text-ink-3">Show</legend>
+        <legend className="pb-1 text-xs font-medium text-ink-3">Show</legend>
         {TS_META.map(([v, l]) => (
           <Check key={v} label={l} checked={s.meta.includes(v)} onChange={(on) => set({ meta: TS_META.map(([m]) => m).filter((m) => (m === v ? on : s.meta.includes(m))) })} />
         ))}
@@ -301,7 +305,7 @@ function TeamspacesForm({ w, set }: Omit<Props<"teamspaces">, "data">) {
         <Select label="Sort" value={s.sort} onChange={(v) => set({ sort: v as typeof s.sort })} options={TS_SORTS.map(([v, l]) => [v, l])} />
       </Row>
       <fieldset className="flex flex-col">
-        <legend className="pb-1 text-sm text-ink-3">Status (none ticked: all)</legend>
+        <legend className="pb-1 text-xs font-medium text-ink-3">Status (none ticked: all)</legend>
         {TS_STATUSES.map((v) => (
           <Check key={v} label={STATUS_LABEL[v]} checked={s.status.includes(v)} onChange={(on) => set({ status: toggle(s.status, v, on) })} />
         ))}
@@ -330,7 +334,7 @@ function RecentRows({ rows }: { rows: RecentRow[] }) {
         const glyph = <Glyph emoji={p.iconEmoji} fallback={p.kind === "database" ? <IconTable size={16} className="text-ink-3" /> : <IconPage size={16} className="text-ink-3" />} />;
         return (
           <li key={p.id} className="enter border-b border-line" style={{ "--i": i } as CSSProperties}>
-            <PageLink id={p.id} title={p.title} glyph={glyph} className="group flex min-h-(--row-list) flex-col justify-center gap-0.5 py-2 @min-[700px]:grid @min-[700px]:grid-cols-[minmax(0,1fr)_minmax(0,240px)_112px] @min-[700px]:items-center @min-[700px]:gap-x-4">
+            <PageLink id={p.id} title={p.title} glyph={glyph} className="group -mx-2 flex min-h-(--row-list) flex-col rounded-sm px-2 transition-colors hover:bg-hover justify-center gap-0.5 py-2 @min-[700px]:grid @min-[700px]:grid-cols-[minmax(0,1fr)_minmax(0,240px)_112px] @min-[700px]:items-center @min-[700px]:gap-x-4">
               <span className="flex min-w-0 items-center gap-3">
                 {glyph}
                 <span className="flex min-w-0 flex-col">
@@ -375,7 +379,7 @@ export function Recent({ w, data }: Omit<Props<"recent">, "set">) {
         <div className="flex flex-col gap-4">
           {groups.map(([day, list]) => (
             <div key={day} className="flex flex-col">
-              <h3 className="pb-1 text-sm font-semibold text-ink-2">{day}</h3>
+              <h3 className="pb-1 text-xs font-medium text-ink-3">{day}</h3>
               <RecentRows rows={list} />
             </div>
           ))}
@@ -392,7 +396,7 @@ function RecentForm({ w, data, set }: Props<"recent">) {
   return (
     <>
       <Row label={`Show ${s.count} pages`}>
-        <input type="range" min={5} max={25} value={s.count} onChange={(e) => set({ count: Number(e.target.value) })} className="accent-[var(--ink)]" />
+        <input type="range" min={5} max={25} value={s.count} onChange={(e) => set({ count: Number(e.target.value) })} />
       </Row>
       <Row label="Kind">
         <Segmented label="Kind" value={s.kind} onChange={(kind) => set({ kind })} options={RECENT_KINDS.map(([v, l]) => [v, l])} />
@@ -451,7 +455,7 @@ function PageList({ rows, empty }: { rows: { id: string; title: string; iconEmoj
         const glyph = <Glyph emoji={p.iconEmoji} fallback={<IconPage size={16} className="text-ink-3" />} />;
         return (
           <li key={p.id} className="enter border-b border-line" style={{ "--i": i } as CSSProperties}>
-            <PageLink id={p.id} title={p.title} glyph={glyph} className="group grid min-h-(--row-list) grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 py-2">
+            <PageLink id={p.id} title={p.title} glyph={glyph} className={cx("group grid min-h-(--row-list) grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 py-2", ROW_HOVER)}>
               <span className="flex min-w-0 items-center gap-3">
                 {glyph}
                 <Title>{p.title || "Untitled"}</Title>
@@ -498,7 +502,7 @@ export function Inbox({ data }: { data: HomeData }) {
       title="Inbox"
       count={unread}
       action={
-        <Link href="/inbox" className="text-sm text-ink-3 hover:text-ink">
+        <Link href="/inbox" className={HEADER_LINK}>
           Open Inbox
         </Link>
       }
@@ -511,8 +515,8 @@ export function Inbox({ data }: { data: HomeData }) {
           <ul className="border-t border-line">
             {latest.map((n) => (
               <li key={n.id} className="border-b border-line">
-                <Link href={`/p/${n.pageId}`} className="group flex min-h-(--row-list) items-center gap-3 py-2">
-                  <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", n.readAt ? "bg-transparent" : "bg-ink")} />
+                <Link href={`/p/${n.pageId}`} className={cx("group flex min-h-(--row-list) items-center gap-3 py-2", ROW_HOVER)}>
+                  <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", n.readAt ? "bg-transparent" : "bg-accent")} />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm text-ink-2">
                       {n.actorName ?? "Someone"} {SAID[n.kind] ?? "on"} <span className="font-medium text-ink">{n.pageTitle || "Untitled"}</span>
@@ -542,7 +546,7 @@ export function Templates({ data }: { data: HomeData }) {
     <Section
       title="Templates"
       action={
-        <Link href="/templates" className="text-sm text-ink-3 hover:text-ink">
+        <Link href="/templates" className={HEADER_LINK}>
           All templates
         </Link>
       }
@@ -561,7 +565,7 @@ export function Templates({ data }: { data: HomeData }) {
                   router.push(`/p/${r.data}`);
                 })
               }
-              className="group flex min-h-(--row-list) w-full items-center gap-3 py-2 text-left disabled:opacity-60"
+              className={cx("group flex min-h-(--row-list) w-[calc(100%+16px)] items-center gap-3 py-2 text-left disabled:opacity-60", ROW_HOVER)}
             >
               <Glyph emoji={t.icon} fallback={<IconTemplate size={16} className="text-ink-3" />} />
               <Title>{t.name}</Title>
@@ -571,7 +575,7 @@ export function Templates({ data }: { data: HomeData }) {
         ))}
       </ul>
       {error ? (
-        <p role="alert" className="pt-2 text-sm text-off-track-ink">
+        <p role="alert" className="pt-2 text-sm text-danger-ink">
           {error}
         </p>
       ) : (

@@ -7,6 +7,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { setNotificationsRead } from "@/server/editor-actions";
+import { Button } from "@/components/ui/Button";
 
 type Item = { id: string; kind: "show" | "sent_to_you" | "reminder"; pageId: string; pageTitle: string; actorName: string | null; detail: { message?: string; blockId?: string; label?: string } | null };
 
@@ -56,7 +57,7 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
         const who = i.actorName ?? "Someone";
         const title = i.pageTitle || "Untitled";
         return (
-          <div key={i.id} role="status" aria-live="polite" className="toast-in flex flex-col gap-2 rounded-md border border-line-strong bg-canvas p-3 text-sm">
+          <div key={i.id} role="status" aria-live="polite" className="toast-in flex flex-col gap-2 rounded-md bg-overlay p-3 text-sm shadow-lg">
             <p className="text-ink">
               {i.kind === "reminder" ? (
                 <>
@@ -73,13 +74,13 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
               )}
             </p>
             {i.detail?.message ? <p className="line-clamp-3 text-ink-2">{i.detail.message}</p> : null}
-            <div className="flex justify-end gap-3">
-              <button type="button" className="text-ink-3 hover:text-ink" onClick={() => dismiss(i.id)}>
+            <div className="flex justify-end gap-1.5">
+              <Button variant="ghost" size="sm" onClick={() => dismiss(i.id)}>
                 Dismiss
-              </button>
-              <button
-                type="button"
-                className="font-semibold text-ink underline decoration-1 underline-offset-4"
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
                 onClick={() => {
                   dismiss(i.id);
                   void setNotificationsRead([i.id], true);
@@ -87,7 +88,7 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
                 }}
               >
                 Open
-              </button>
+              </Button>
             </div>
           </div>
         );

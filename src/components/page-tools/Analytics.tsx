@@ -55,14 +55,14 @@ export function PageAnalytics({ pageId }: { pageId: string }) {
             role="radio"
             aria-checked={days === d}
             onClick={() => setDays(d)}
-            className={cx("h-7 rounded-xs border px-2.5 text-sm", days === d ? "border-ink text-ink" : "border-transparent text-ink-2 hover:border-line-strong")}
+            className={cx("h-7 rounded-sm px-2.5 text-sm font-medium transition-colors", days === d ? "bg-active text-ink" : "text-ink-3 hover:bg-hover hover:text-ink")}
           >
             {d} days
           </button>
         ))}
       </div>
       {error ? (
-        <p role="alert" className="text-sm text-off-track-ink">
+        <p role="alert" className="text-sm text-danger-ink">
           {error}
         </p>
       ) : !data ? (
@@ -81,7 +81,7 @@ export function PageAnalytics({ pageId }: { pageId: string }) {
             ].map(([label, n]) => (
               <div key={label} className="flex flex-col gap-0.5">
                 <dt className="text-xs text-ink-3">{label}</dt>
-                <dd className="num text-xl text-ink">{n.toLocaleString()}</dd>
+                <dd className="num text-xl font-semibold text-ink">{n.toLocaleString()}</dd>
               </div>
             ))}
           </dl>
@@ -89,7 +89,7 @@ export function PageAnalytics({ pageId }: { pageId: string }) {
             <div className="flex h-20 items-end gap-px" role="img" aria-label={`Views per day over the last ${data.days} days`}>
               {data.daily.map((d) => (
                 <div key={d.day} title={`${dayLabel(d.day)}: ${d.views} view${d.views === 1 ? "" : "s"}`} className="flex h-full min-w-0 flex-1 items-end">
-                  <div className={cx("w-full", d.views ? "bg-ink-2" : "bg-line")} style={{ height: d.views ? `${(d.views / peak) * 100}%` : 1 }} />
+                  <div className={cx("w-full rounded-t-xs", d.views ? "bg-accent" : "bg-line")} style={{ height: d.views ? `${(d.views / peak) * 100}%` : 1 }} />
                 </div>
               ))}
             </div>
@@ -99,11 +99,11 @@ export function PageAnalytics({ pageId }: { pageId: string }) {
             </div>
           </div>
           <section className="flex flex-col gap-1">
-            <h3 className="text-sm text-ink-2">Edited by</h3>
+            <h3 className="text-xs font-medium text-ink-3">Edited by</h3>
             <p className="text-sm text-ink">{data.editors.length ? data.editors.join(", ") : `No edits in the last ${data.days} days.`}</p>
           </section>
           <section className="flex flex-col gap-1">
-            <h3 className="text-sm text-ink-2">Viewed by</h3>
+            <h3 className="text-xs font-medium text-ink-3">Viewed by</h3>
             {!data.who ? (
               <p className="text-sm text-ink-3">Only people with Full access see who viewed this page.</p>
             ) : data.who.length ? (

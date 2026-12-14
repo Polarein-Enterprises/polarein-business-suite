@@ -22,7 +22,7 @@ import { PersonPanel } from "./PersonPanel";
 export type MemberListPerson = { id: string; name: string; jobTitle: string | null; email: string; employeeId?: string | null; active?: boolean };
 export type MemberListTeamspace = { id: string; name: string; iconEmoji: string | null; iconUrl?: string | null };
 
-const itemClass = "flex h-8 cursor-default items-center gap-2.5 rounded-xs px-2.5 text-base text-ink-2 outline-none data-[highlighted]:text-ink";
+const itemClass = "flex h-(--row-menu) cursor-default items-center gap-2.5 rounded-sm px-2.5 text-sm text-ink outline-none data-[highlighted]:bg-hover";
 
 export function MemberList({
   people,
@@ -183,7 +183,7 @@ export function MemberList({
                 </Button>
               </DM.Trigger>
               <DM.Portal>
-                <DM.Content align="start" sideOffset={4} className="pop-in z-50 max-h-80 min-w-52 overflow-y-auto rounded-md border border-line bg-canvas p-1">
+                <DM.Content align="start" sideOffset={4} className="pop-in z-50 max-h-80 min-w-52 overflow-y-auto rounded-md bg-overlay p-1">
                   {teamspaces.map((t) => (
                     <DM.Item key={t.id} className={itemClass} onSelect={() => add(t.id, t.name, sendable(sel).map((p) => p.id))}>
                       <span className="flex w-4 justify-center"><TeamspaceIcon emoji={t.iconEmoji} url={t.iconUrl} /></span>
@@ -210,7 +210,7 @@ export function MemberList({
       </div>
 
       {compact ? null : (
-      <div aria-hidden className={cx(grid, "border-b border-line py-2 text-sm text-ink-3")}>
+      <div aria-hidden className={cx(grid, "border-b border-line py-2 text-xs font-medium text-ink-3")}>
         <span>Name</span>
         <span className="hidden @min-[400px]:block">Role</span>
         <span className="hidden @min-[640px]:block">Email</span>
@@ -253,9 +253,9 @@ export function MemberList({
                 "enter",
                 grid,
                 "select-row",
-                compact ? "min-h-7 cursor-default select-none text-base" : "min-h-11 cursor-default py-1.5 select-none border-b border-line text-base",
-                "group-focus-visible/list:data-active:outline group-focus-visible/list:data-active:outline-1 group-focus-visible/list:data-active:-outline-offset-1 rounded-md group-focus-visible/list:data-active:outline-ink",
-                on ? "text-ink" : "text-ink-2 hover:text-ink",
+                compact ? "min-h-7 cursor-default select-none text-base" : "min-h-11 cursor-default py-1.5 select-none text-base",
+                "rounded-sm transition-colors group-focus-visible/list:data-active:outline group-focus-visible/list:data-active:outline-2 group-focus-visible/list:data-active:-outline-offset-2 group-focus-visible/list:data-active:outline-(--accent-mark)",
+                on ? "text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
               )}
             >
               <span className={cx("truncate", compact && "flex-1", (on || p.active !== false) && "text-ink")}>

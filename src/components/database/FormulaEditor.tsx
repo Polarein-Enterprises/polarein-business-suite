@@ -71,7 +71,7 @@ function Result({ value, format }: { value: FValue; format?: NumberFormat }): Re
   if (typeof value === "object" && !Array.isArray(value) && value.type === "rich")
     return value.runs.map((r, i) => {
       const s = new Set(r.style);
-      const cls = cx(s.has("b") && "font-semibold", s.has("i") && "italic", s.has("u") && "underline", s.has("s") && "line-through", s.has("c") && "rounded-xs border border-line px-1");
+      const cls = cx(s.has("b") && "font-semibold", s.has("i") && "italic", s.has("u") && "underline", s.has("s") && "line-through", s.has("c") && "rounded-xs bg-hover px-1");
       return r.link ? (
         <a key={i} href={r.link} target="_blank" rel="noreferrer noopener" className={cx(cls, "underline decoration-ink-3 underline-offset-4")}>
           {r.text}
@@ -134,7 +134,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], value, onCh
     const s = Math.max(e.start, at), end = Math.max(Math.min(e.end, text.length), s);
     if (s > at) mirror.push(text.slice(at, s));
     mirror.push(
-      <span key={s} className="underline decoration-off-track decoration-wavy underline-offset-4">
+      <span key={s} className="underline decoration-danger decoration-wavy underline-offset-4">
         {text.slice(s, end) || " "}
       </span>,
     );
@@ -187,10 +187,10 @@ export function FormulaEditor({ prop, props, rows = [], people = [], value, onCh
                 setClosedAt(text);
               }
             }}
-            className={cx(fieldClass, box, "absolute inset-0 resize-none overflow-hidden border-line-input text-transparent caret-ink selection:bg-ink/25")}
+            className={cx(fieldClass, box, "absolute inset-0 resize-none overflow-hidden border-line-input text-transparent caret-ink selection:bg-accent-soft")}
           />
           {sugg ? (
-            <ul id={`${id}-list`} role="listbox" aria-label="Suggestions" className="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-sm border border-line-strong bg-canvas py-1">
+            <ul id={`${id}-list`} role="listbox" aria-label="Suggestions" className="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-md bg-overlay p-1 shadow-md">
               {sugg.items.map((it, i) => (
                 <li
                   key={`${it.kind}-${it.label}`}
@@ -201,7 +201,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], value, onCh
                     accept(it);
                   }}
                   onMouseEnter={() => setActive(i)}
-                  className={cx("flex h-8 cursor-default items-center gap-3 border px-2", i === active ? "border-line-strong" : "border-transparent")}
+                  className={cx("flex h-8 cursor-default items-center gap-3 rounded-sm px-2", i === active && "bg-hover")}
                 >
                   <span className="shrink-0 text-base text-ink">{it.label}</span>
                   <span className="min-w-0 truncate text-sm text-ink-3">{it.help}</span>
@@ -214,7 +214,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], value, onCh
           <ul id={`${id}-errors`} role="alert" className="flex flex-col gap-1">
             {compiled.errors.map((e, i) => (
               <li key={i}>
-                <button type="button" onClick={() => select(e.start, e.end)} className="text-left text-sm text-off-track-ink hover:underline">
+                <button type="button" onClick={() => select(e.start, e.end)} className="text-left text-sm text-danger-ink hover:underline">
                   {e.message}
                 </button>
               </li>
@@ -228,7 +228,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], value, onCh
           Preview on row
         </label>
         {rows.length ? (
-          <select id={`${id}-row`} value={row?.id} onChange={(e) => setRowId(e.target.value)} className={cx(fieldClass, "h-8 border-line-input px-2 text-base [color-scheme:dark]")}>
+          <select id={`${id}-row`} value={row?.id} onChange={(e) => setRowId(e.target.value)} className={cx(fieldClass, "h-8 border-line-input px-2 text-base")}>
             {rows.slice(0, 200).map((r) => (
               <option key={r.id} value={r.id}>
                 {r.title || "Untitled"}
@@ -242,7 +242,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], value, onCh
       {row && compiled.ast ? (
         <div className="grid grid-cols-[120px_minmax(0,1fr)] items-baseline gap-3">
           <span className="text-sm text-ink-2">Result</span>
-          <output aria-live="polite" className={cx("num min-w-0 break-words text-base", isError(preview) ? "text-off-track-ink" : "text-ink")}>
+          <output aria-live="polite" className={cx("num min-w-0 break-words text-base", isError(preview) ? "text-danger-ink" : "text-ink")}>
             {isError(preview) ? preview.error : <Result value={preview as FValue} format={format} />}
           </output>
         </div>

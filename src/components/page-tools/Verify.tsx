@@ -41,7 +41,7 @@ export function VerifyBadge({ pageId }: { pageId: string }) {
   const old = expired(v);
   const detail = `${old ? "Verification expired" : "Verified"} by ${v.byName ?? "someone"}${v.until ? `${old ? " on" : " until"} ${day(v.until)}` : ""}`;
   return (
-    <span title={detail} className={cx("flex h-7 items-center gap-1 px-1.5 text-sm", old ? "text-at-risk" : "text-ink-2")}>
+    <span title={detail} className={cx("flex h-6 items-center gap-1 rounded-xs px-1.5 text-sm font-medium", old ? "bg-warning-soft text-warning-ink" : "bg-success-soft text-success-ink")}>
       {old ? <IconWarning size={14} /> : <IconCheck size={14} />}
       {old ? "Expired" : "Verified"}
       <span className="sr-only">: {detail}</span>
@@ -66,13 +66,13 @@ export function VerifyMenu({ pageId, notify }: { pageId: string; notify: (text: 
   ];
   return (
     <DM.Sub>
-      <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
+      <DM.SubTrigger className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
         <IconCheck size={15} /> <span className="flex-1">{v ? (expired(v) ? "Verification expired" : "Verified") : "Verify page"}</span> <IconChevronRight size={14} className="text-ink-3" />
       </DM.SubTrigger>
       <DM.Portal>
         <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-60`}>
           {v ? (
-            <DM.Label className="px-2.5 pt-1 pb-1.5 text-xs text-ink-3">
+            <DM.Label className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-ink-3">
               By {v.byName ?? "someone"}
               {v.until ? `, ${expired(v) ? "expired" : "until"} ${day(v.until)}` : ", no expiry"}
             </DM.Label>

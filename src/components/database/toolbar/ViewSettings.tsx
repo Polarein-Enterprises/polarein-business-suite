@@ -6,10 +6,11 @@ import { useState } from "react";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { IconClose, IconCopy, IconGear, IconLock, IconPlus, IconTrash, IconUsers } from "@/components/ui/icons";
-import { COLOR_VAR, OPTION_COLORS } from "@/lib/props/registry";
+import { COLOR_VAR, OPTION_COLORS, TAG_BG } from "@/lib/props/registry";
+import { cx } from "@/components/ui/cx";
 import type { OptionColor, Prop } from "@/lib/props/types";
 import { LOAD_LIMITS, OP_LABEL, opsFor, type FilterOp, type ViewSpec } from "@/lib/views/spec";
-import { checkClass, dangerItem, popClass, selectClass, typeItem } from "./styles";
+import { checkClass, dangerItem, inputClass, popClass, selectClass, typeItem } from "./styles";
 
 export function ViewSettings({
   name,
@@ -155,8 +156,8 @@ function ColorRulesSection({ props, rules, onChange }: { props: Prop[]; rules: V
   return (
     <div className="flex flex-col gap-1.5 border-t border-line pt-2">
       <div className="flex items-center justify-between">
-        <span className="text-xs text-ink-3">Colour rules</span>
-        <button type="button" onClick={add} aria-label="Add colour rule" className="grid size-6 place-items-center rounded-xs text-ink-3 hover:text-ink">
+        <span className="text-xs font-medium text-ink-3">Colour rules</span>
+        <button type="button" onClick={add} aria-label="Add colour rule" className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
           <IconPlus size={13} />
         </button>
       </div>
@@ -176,7 +177,7 @@ function ColorRulesSection({ props, rules, onChange }: { props: Prop[]; rules: V
         };
         return (
           <div key={i} className="flex flex-wrap items-center gap-1 text-xs">
-            <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: COLOR_VAR[r.color] }} />
+            <span aria-hidden className="size-4 shrink-0 rounded-xs" style={{ background: TAG_BG[r.color] ?? TAG_BG.gray, boxShadow: `inset 0 0 0 1.5px ${COLOR_VAR[r.color]}` }} />
             <select value={prop.id} onChange={(e) => put({ propId: e.target.value, op: opsFor(props.find((x) => x.id === e.target.value)!)[0] })} className={selectClass}>
               {props.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -196,7 +197,7 @@ function ColorRulesSection({ props, rules, onChange }: { props: Prop[]; rules: V
                 value={String(cond.value ?? "")}
                 onChange={(e) => put({ value: e.target.value })}
                 placeholder="Value"
-                className="h-7 w-20 rounded-xs border border-line-input bg-transparent px-1.5 text-xs text-ink outline-none"
+                className={cx(inputClass, "w-20")}
               />
             ) : null}
             <select value={r.color} onChange={(e) => put({}, e.target.value as OptionColor)} aria-label="Rule colour" className={selectClass}>
@@ -206,7 +207,7 @@ function ColorRulesSection({ props, rules, onChange }: { props: Prop[]; rules: V
                 </option>
               ))}
             </select>
-            <button type="button" onClick={() => onChange(rules.filter((_, j) => j !== i))} aria-label="Remove colour rule" className="grid size-6 place-items-center text-ink-3 hover:text-ink">
+            <button type="button" onClick={() => onChange(rules.filter((_, j) => j !== i))} aria-label="Remove colour rule" className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
               <IconClose size={12} />
             </button>
           </div>

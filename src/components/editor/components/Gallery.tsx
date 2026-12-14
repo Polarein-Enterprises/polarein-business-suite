@@ -108,7 +108,7 @@ function SaveDialog({ blocks, onClose }: { blocks: AnyBlock[]; onClose: (saved: 
         <Input value={name} onChange={(e) => (setName(e.target.value), setError(undefined))} maxLength={100} placeholder="Name, e.g. Project health" aria-label="Name" autoFocus />
         <Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} placeholder="What it's for, in one line (optional)" aria-label="Description" />
         {error ? (
-          <p role="alert" className="text-sm text-off-track-ink">
+          <p role="alert" className="text-sm text-danger-ink">
             {error}
           </p>
         ) : null}
@@ -119,8 +119,8 @@ function SaveDialog({ blocks, onClose }: { blocks: AnyBlock[]; onClose: (saved: 
 
 /* Gallery ---------------------------------------------------------------------------------------------------- */
 
-const tab = "h-7 border-b-2 border-transparent text-sm text-ink-2 hover:text-ink aria-pressed:border-ink aria-pressed:font-semibold aria-pressed:text-ink";
-const card = "flex items-start gap-3 rounded-sm border border-line p-2.5 text-left transition-colors";
+const tab = "h-7 rounded-sm px-2 text-sm font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink aria-pressed:bg-active aria-pressed:text-ink";
+const card = "flex items-start gap-3 rounded-md border border-line p-2.5 text-left transition-[background-color,border-color]";
 
 export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
   const [open, setOpen] = useState(false);
@@ -186,7 +186,7 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
         side="top"
         className="max-h-(--radix-popover-content-available-height) w-[560px] overflow-y-auto p-3"
         trigger={
-          <button type="button" className="hover:text-ink" aria-haspopup="dialog">
+          <button type="button" className="rounded-sm px-1.5 py-0.5 transition-colors hover:bg-hover hover:text-ink" aria-haspopup="dialog">
             + Component
           </button>
         }
@@ -196,7 +196,7 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
             <IconSearch size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
             <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search components" aria-label="Search components" className="pl-8 min-[768px]:pl-8" autoFocus />
           </div>
-          <div role="group" aria-label="Category" className="flex flex-wrap gap-x-3">
+          <div role="group" aria-label="Category" className="flex flex-wrap gap-0.5">
             {["All", ...CATEGORIES.slice(0, 5), "Mine", ...CATEGORIES.slice(5)].map((c) => (
               <button key={c} type="button" aria-pressed={cat === c} onClick={() => setCat(c)} className={tab}>
                 {c === "Mine" ? "My components" : c === "Coming" ? "Coming later" : c}
@@ -206,11 +206,11 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
           <div className="grid max-h-[min(420px,55dvh)] grid-cols-2 gap-2 overflow-y-auto">
             {showMine
               ? mine.map((s) => (
-                  <div key={s.id} className={cx(card, "relative hover:border-ink-3")}>
+                  <div key={s.id} className={cx(card, "relative hover:border-line-strong hover:bg-hover")}>
                     <button type="button" className="absolute inset-0" aria-label={`Insert ${s.name}`} onClick={() => insertSaved(s)} />
                     {SKETCH.saved}
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-base text-ink">{s.name}</span>
+                      <span className="truncate text-base font-medium text-ink">{s.name}</span>
                       <span className="line-clamp-2 text-sm text-ink-3">{s.description || describeBlocks(s.blocks as unknown as AnyBlock[])}</span>
                     </span>
                     {s.mine ? (
@@ -233,10 +233,10 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
               : null}
             {cat !== "Mine"
               ? items.map((i) => (
-                  <button key={i.key} type="button" disabled={!i.kind} onClick={() => i.kind && insertKind(i.kind)} className={cx(card, i.kind ? "hover:border-ink-3" : "cursor-default opacity-55")}>
+                  <button key={i.key} type="button" disabled={!i.kind} onClick={() => i.kind && insertKind(i.kind)} className={cx(card, i.kind ? "hover:border-line-strong hover:bg-hover" : "cursor-default opacity-55")}>
                     {SKETCH[i.key]}
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-base text-ink">{i.name}</span>
+                      <span className="truncate text-base font-medium text-ink">{i.name}</span>
                       <span className="line-clamp-2 text-sm text-ink-3">{i.needs ?? i.description}</span>
                     </span>
                   </button>

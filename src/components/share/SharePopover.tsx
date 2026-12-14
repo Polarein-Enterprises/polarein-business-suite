@@ -46,9 +46,9 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
       <div className="flex gap-2">
         <div className={cx(fieldClass, "border-line-input flex min-h-8 flex-1 flex-wrap items-center gap-1 px-1.5 py-1")}>
           {picked.map((p) => (
-            <span key={p.id} className="flex items-center gap-1 rounded-xs border border-line-strong px-1.5 text-sm">
+            <span key={p.id} className="flex h-5 items-center gap-1 rounded-xs bg-active px-1.5 text-sm font-medium text-ink">
               {p.name}
-              <button type="button" aria-label={`Remove ${p.name}`} className="text-ink-3 hover:text-ink" onClick={() => setPicked(picked.filter((x) => x.id !== p.id))}>
+              <button type="button" aria-label={`Remove ${p.name}`} className="rounded-xs text-ink-3 hover:text-ink" onClick={() => setPicked(picked.filter((x) => x.id !== p.id))}>
                 ×
               </button>
             </span>
@@ -85,21 +85,21 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
         </Button>
       </div>
       {options.length ? (
-        <ul role="listbox" aria-label="Matches" className="flex max-h-48 flex-col overflow-y-auto rounded-sm border border-line">
+        <ul role="listbox" aria-label="Matches" className="flex max-h-48 flex-col overflow-y-auto rounded-md border border-line p-1">
           {options.map((o) => (
             <li key={o.id}>
               <button
                 type="button"
                 role="option"
                 aria-selected={false}
-                className="flex w-full flex-col px-2.5 py-1.5 text-left hover:text-ink"
+                className="flex w-full min-w-0 flex-col rounded-sm px-2.5 py-1.5 text-left transition-colors hover:bg-hover"
                 onClick={() => {
                   setPicked([...picked, { kind: o.kind, id: o.id, name: o.name }]);
                   setQ("");
                 }}
               >
-                <span className="text-sm text-ink">{o.name}</span>
-                <span className="text-xs text-ink-3">{o.sub}</span>
+                <span className="truncate text-sm text-ink">{o.name}</span>
+                <span className="truncate text-xs text-ink-3">{o.sub}</span>
               </button>
             </li>
           ))}
@@ -117,7 +117,7 @@ function GeneralAccess({ state, run }: { state: ShareState; run: (f: () => Promi
   const save = (level: "view" | "comment", expiresOn: string | null) => run(() => setGeneralAccess(state.pageId, { level, expiresOn }));
   return (
     <section className="flex flex-col gap-2 border-t border-line pt-3">
-      <h3 className="text-sm text-ink-3">General access</h3>
+      <h3 className="text-xs font-medium text-ink-3">General access</h3>
       <div className="flex items-center gap-2">
         <select
           aria-label="General access"
@@ -162,11 +162,11 @@ function GeneralAccess({ state, run }: { state: ShareState; run: (f: () => Promi
                   min={today}
                   value={link.expiresAt?.slice(0, 10) ?? ""}
                   onChange={(e) => save(link.level, e.target.value || null)}
-                  className={cx(fieldClass, "border-line-input h-7 w-auto px-1.5 text-sm [color-scheme:dark]")}
+                  className={cx(fieldClass, "border-line-input h-7 w-auto px-1.5 text-sm dark:[color-scheme:dark]")}
                 />
               </label>
               {link.expiresAt ? (
-                <button type="button" className="text-ink-3 hover:text-ink" onClick={() => save(link.level, null)}>
+                <button type="button" className="rounded-xs px-1 text-ink-3 transition-colors hover:bg-hover hover:text-ink" onClick={() => save(link.level, null)}>
                   Never
                 </button>
               ) : (
@@ -211,10 +211,10 @@ function SharePanel({ pageId }: { pageId: string }) {
       {state.canManage ? <Invite state={state} run={run} /> : <p className="text-sm text-ink-3">Only people with Full access can share this page. You have {LEVEL_LABEL[state.myLevel].toLowerCase()}.</p>}
       {state.isRow ? <p className="text-xs text-ink-3">A row follows its table&apos;s access. You can add people here, not take anyone away.</p> : null}
       <section className="flex flex-col gap-1">
-        <h3 className="text-sm text-ink-3">People with access</h3>
-        <ul className="flex max-h-64 flex-col overflow-y-auto">
+        <h3 className="text-xs font-medium text-ink-3">People with access</h3>
+        <ul className="-mx-2 flex max-h-64 flex-col overflow-y-auto">
           {state.entries.map((e) => (
-            <li key={e.key} className="flex items-center gap-2 py-1.5">
+            <li key={e.key} className="flex items-center gap-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-hover">
               <div className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-sm text-ink">{e.name}</span>
                 <span className="truncate text-xs text-ink-3">{[fromLabel(e), e.sub].filter(Boolean).join(" · ")}</span>
@@ -249,7 +249,7 @@ function SharePanel({ pageId }: { pageId: string }) {
         {state.cut ? <p className="text-xs text-ink-3">This page stops inheriting: teamspace members and parent pages&apos; people don&apos;t get it unless listed here. Teamspace owners keep Full access.</p> : null}
         {canRestrict ? (
           <label className="flex items-start gap-2 pt-1 text-sm text-ink-2">
-            <input type="checkbox" className="mt-0.5" checked={state.restricted} onChange={(e) => run(() => setRestricted(state.pageId, e.target.checked))} />
+            <input type="checkbox" className="mt-0.5 accent-accent" checked={state.restricted} onChange={(e) => run(() => setRestricted(state.pageId, e.target.checked))} />
             <span>
               Stop inheriting access
               <span className="block text-xs text-ink-3">Only people listed on this page, and teamspace owners, can open it and its subpages.</span>
@@ -271,7 +271,7 @@ function SharePanel({ pageId }: { pageId: string }) {
           {copied ? "Copied" : "Copy link"}
         </Button>
         {error ? (
-          <span role="alert" className="text-sm text-danger">
+          <span role="alert" className="text-sm text-danger-ink">
             {error}
           </span>
         ) : null}
@@ -295,7 +295,7 @@ export function ShareButton({ pageId }: { pageId: string }) {
         </Button>
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="end" sideOffset={6} collisionPadding={12} className="pop-in z-50 w-[440px] max-w-[calc(100vw-24px)] rounded-md border border-line bg-canvas p-4">
+        <RP.Content align="end" sideOffset={6} collisionPadding={12} className="pop-in z-50 w-[440px] max-w-[calc(100vw-24px)] rounded-md bg-overlay p-4">
           {open ? <SharePanel pageId={pageId} /> : null}
         </RP.Content>
       </RP.Portal>
@@ -307,9 +307,9 @@ export function ShareButton({ pageId }: { pageId: string }) {
 export function PublicBanner({ level }: { level: "view" | "comment" | null }) {
   if (!level) return null;
   return (
-    <div role="note" className="flex items-center gap-3 rounded-sm border border-line-strong px-3 py-2 text-sm text-ink-2">
-      <span className="flex-1">Anyone with the link can {level === "comment" ? "view and comment on" : "view"} this page, including people outside the firm.</span>
-      <button type="button" className="text-ink hover:underline" onClick={() => window.dispatchEvent(new Event(OPEN_SHARE_EVENT))}>
+    <div role="note" className="flex items-center gap-3 rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">
+      <span className="min-w-0 flex-1">Anyone with the link can {level === "comment" ? "view and comment on" : "view"} this page, including people outside the firm.</span>
+      <button type="button" className="shrink-0 rounded-xs font-medium hover:underline" onClick={() => window.dispatchEvent(new Event(OPEN_SHARE_EVENT))}>
         Manage
       </button>
     </div>

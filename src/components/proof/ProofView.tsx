@@ -103,7 +103,7 @@ export function ProofView({ proof }: { proof: Proof }) {
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-1 flex-col">
           {asset.pageId ? (
-            <Link href={`/p/${asset.pageId}`} className="text-sm text-ink-3 hover:text-ink">
+            <Link href={`/p/${asset.pageId}`} className="w-fit rounded-xs text-sm text-ink-3 transition-colors hover:text-ink">
               ← Back to page
             </Link>
           ) : null}
@@ -144,7 +144,7 @@ export function ProofView({ proof }: { proof: Proof }) {
       </header>
 
       {error ? (
-        <p role="alert" className="text-sm text-off-track-ink">
+        <p role="alert" className="text-sm text-danger-ink">
           {error}
         </p>
       ) : null}
@@ -166,7 +166,7 @@ export function ProofView({ proof }: { proof: Proof }) {
               {pageControls}
               {zoomControls}
             </div>
-            <div className="max-h-[75vh] overflow-auto border border-line">
+            <div className="max-h-[75vh] overflow-auto rounded-md border border-line bg-surface">
               <Stage
                 version={version}
                 zoom={zoom}
@@ -264,7 +264,7 @@ function Stage({
       ) : (
         <embed key={page} src={`${version.url}#page=${page}&view=Fit&toolbar=0`} type="application/pdf" className="block aspect-[1/1.4142] w-full" />
       )}
-      {capture ? <div className={cx("absolute inset-0 cursor-crosshair", placing && "outline outline-1 -outline-offset-1 outline-ink-3")} onClick={place} aria-hidden /> : null}
+      {capture ? <div className={cx("absolute inset-0 cursor-crosshair", placing && "outline-2 -outline-offset-2 outline-(--accent-mark) outline")} onClick={place} aria-hidden /> : null}
       {shown.map((p) => (
         <button
           key={p.id}
@@ -274,8 +274,8 @@ function Stage({
           onClick={() => onPin?.(p.id)}
           style={{ left: `${p.x / 100}%`, top: `${p.y / 100}%` }}
           className={cx(
-            "num absolute flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-canvas text-xs font-semibold text-ink",
-            p.id === activePin ? "border-2 border-ink" : "border border-ink-2",
+            "num absolute flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border text-xs font-semibold shadow-sm",
+            p.id === activePin ? "border-transparent bg-accent text-accent-ink" : "border-line-strong bg-overlay text-ink hover:bg-surface-raised",
             p.resolved && "opacity-50",
           )}
         >
@@ -286,7 +286,7 @@ function Stage({
         <span
           aria-hidden
           style={{ left: `${draft.x / 100}%`, top: `${draft.y / 100}%` }}
-          className="absolute flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-dashed border-ink bg-canvas text-sm text-ink"
+          className="absolute flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-dashed border-accent bg-overlay text-sm text-accent shadow-sm"
         >
           +
         </span>
@@ -329,7 +329,7 @@ function Threads({
           Comments <span className="num text-sm font-normal text-ink-3">{open} open</span>
         </h2>
         <label className="flex items-center gap-1.5 text-sm text-ink-2">
-          <input type="checkbox" checked={showResolved} onChange={(e) => onShowResolved(e.target.checked)} />
+          <input type="checkbox" className="accent-accent" checked={showResolved} onChange={(e) => onShowResolved(e.target.checked)} />
           Show resolved
         </label>
       </div>
@@ -350,11 +350,11 @@ function Threads({
           const active = p.id === activePin;
           return (
             <li key={p.id} className={cx("flex flex-col gap-2 border-b border-line py-3", p.resolved && "opacity-60")}>
-              <button type="button" onClick={() => onSelect(p.id)} aria-expanded={active} className="flex items-baseline gap-2 text-left">
-                <span className={cx("num flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold", active ? "border-2 border-ink" : "border border-ink-2")}>{p.number}</span>
+              <button type="button" onClick={() => onSelect(p.id)} aria-expanded={active} className="-mx-1.5 flex items-baseline gap-2 rounded-sm px-1.5 py-1 text-left transition-colors hover:bg-hover">
+                <span className={cx("num flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold", active ? "border-transparent bg-accent text-accent-ink" : "border-line-strong text-ink-2")}>{p.number}</span>
                 <span className="min-w-0 flex-1 text-base text-ink">{p.comments[0]?.body}</span>
               </button>
-              <p className="pl-8 text-xs text-ink-3">
+              <p className="num pl-8 text-sm text-ink-3">
                 {p.comments[0]?.author} · {p.comments[0] ? day(p.comments[0].createdAt) : ""}
                 {where(p)}
                 {p.resolved ? " · Resolved" : ""}
@@ -364,7 +364,7 @@ function Threads({
                   {p.comments.slice(1).map((c) => (
                     <div key={c.id} className="flex flex-col">
                       <p className="whitespace-pre-wrap text-base text-ink">{c.body}</p>
-                      <p className="text-xs text-ink-3">
+                      <p className="num text-sm text-ink-3">
                         {c.author} · {day(c.createdAt)}
                       </p>
                     </div>
@@ -454,7 +454,7 @@ function Compare({ versions, ids, onChange, zoom, page, toolbar }: { versions: V
                   </option>
                 ))}
               </select>
-              <div ref={panes[i]} onScroll={() => sync(i)} className="h-[70vh] overflow-auto border border-line">
+              <div ref={panes[i]} onScroll={() => sync(i)} className="h-[70vh] overflow-auto rounded-md border border-line bg-surface">
                 <Stage version={v} zoom={zoom} page={page} pins={v.pins} />
               </div>
             </div>

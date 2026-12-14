@@ -7,7 +7,7 @@ import { cx } from "@/components/ui/cx";
 import { IconProjects } from "@/components/ui/icons";
 import type { Prop } from "@/lib/props/types";
 import { kindOf, type Bucket, type GroupBy } from "@/lib/views/spec";
-import { checkClass, inputClass, popClass, selectClass } from "./styles";
+import { activeTrigger, checkClass, inputClass, popClass, selectClass } from "./styles";
 
 const DATE_BUCKETS = [["relative", "Relative"], ["day", "Day"], ["week", "Week"], ["month", "Month"], ["quarter", "Quarter"], ["year", "Year"]] as const;
 /** Properties a view can group by: everything with a value except text-heavy ones. */
@@ -19,7 +19,7 @@ export function GroupEditor({ props, group, subGroup, onChange, disabled }: { pr
   return (
     <RP.Root>
       <RP.Trigger asChild>
-        <Button size="sm" variant="ghost" icon={<IconProjects size={14} />} disabled={disabled} className={cx(group && "text-ink")}>
+        <Button size="sm" variant="ghost" icon={<IconProjects size={14} />} disabled={disabled} className={cx(group && activeTrigger)}>
           {name ? `Group: ${name}` : "Group"}
         </Button>
       </RP.Trigger>
@@ -39,7 +39,7 @@ function GroupFields({ label, props, all, g, onChange }: { label: string; props:
   const size = g?.bucket && typeof g.bucket === "object" ? g.bucket.size : "";
   return (
     <fieldset className="flex flex-col gap-2 border-b border-line pb-3 last:border-0 last:pb-0">
-      <legend className="pb-1 text-xs text-ink-3">{label}</legend>
+      <legend className="pb-1 text-xs font-medium text-ink-3">{label}</legend>
       <select
         aria-label={label}
         value={g?.propId ?? ""}

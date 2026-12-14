@@ -16,7 +16,7 @@ export function PageLink({ id, title, glyph, className, ...props }: Omit<Compone
       label,
       page: { id, title },
       overlay: () => (
-        <DragCard className="gap-3 px-0">
+        <DragCard className="gap-3">
           {glyph}
           <span className="truncate text-md font-medium">{label}</span>
         </DragCard>

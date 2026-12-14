@@ -15,8 +15,8 @@ export function SidebarPeople({ people, teamspaces }: { people: MemberListPerson
   useEffect(() => setOpen(localStorage.getItem(KEY) !== "closed"), []);
   return (
     <div className="flex flex-col">
-      <div className="flex h-7 items-center rounded-sm text-base text-ink-2">
-        <Link href="/people" aria-current={active ? "page" : undefined} className={`flex h-full flex-1 items-center gap-3 px-2.5 hover:text-ink ${active ? "font-semibold text-ink" : ""}`}>
+      <div className={`flex h-7 items-center rounded-sm text-base text-ink-2 transition-colors hover:bg-hover ${active ? "bg-active" : ""}`}>
+        <Link href="/people" aria-current={active ? "page" : undefined} className={`flex h-full flex-1 items-center gap-3 rounded-sm px-2.5 hover:text-ink ${active ? "font-medium text-ink" : ""}`}>
           <IconUsers size={18} />
           People
         </Link>
@@ -28,7 +28,7 @@ export function SidebarPeople({ people, teamspaces }: { people: MemberListPerson
             localStorage.setItem(KEY, open ? "closed" : "open");
             setOpen(!open);
           }}
-          className="grid size-7 place-items-center text-ink-3 hover:text-ink"
+          className="grid size-7 place-items-center rounded-sm text-ink-4 hover:bg-hover hover:text-ink"
         >
           {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
         </button>

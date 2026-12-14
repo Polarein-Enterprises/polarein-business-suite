@@ -28,10 +28,10 @@ export function ShortcutSheet() {
       <div className="gap-8 min-[640px]:columns-2">
         {GROUPS.map((g) => (
           <section key={g} className="mb-5 break-inside-avoid">
-            <h3 className="mb-1 text-sm text-ink-3">{g}</h3>
-            <ul className="flex flex-col">
+            <h3 className="mb-1 text-xs font-medium text-ink-3">{g}</h3>
+            <ul className="flex flex-col divide-y divide-line-faint">
               {SHORTCUTS.filter((s) => s.group === g).map((s) => (
-                <li key={s.id} className="flex h-8 items-center justify-between gap-3 text-base text-ink-2">
+                <li key={s.id} className="flex h-9 items-center justify-between gap-3 text-base text-ink">
                   {s.label}
                   <span className="flex gap-1">
                     <Kbd>{formatKeys(s.keys, mac)}</Kbd>

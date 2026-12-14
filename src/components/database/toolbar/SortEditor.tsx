@@ -7,7 +7,7 @@ import { cx } from "@/components/ui/cx";
 import { IconClose, IconGrip, IconPlus, IconSort } from "@/components/ui/icons";
 import type { Prop } from "@/lib/props/types";
 import type { ViewSort } from "@/lib/views/spec";
-import { dragList, moveItem, selectClass, typeItem, widePopClass } from "./styles";
+import { activeTrigger, dragList, moveItem, selectClass, typeItem, widePopClass } from "./styles";
 
 export function SortEditor({ props, sorts, onChange, disabled }: { props: Prop[]; sorts: ViewSort[]; onChange: (s: ViewSort[]) => void; disabled?: boolean }) {
   const unused = props.filter((p) => !sorts.some((s) => s.propId === p.id));
@@ -15,8 +15,8 @@ export function SortEditor({ props, sorts, onChange, disabled }: { props: Prop[]
   return (
     <RP.Root>
       <RP.Trigger asChild>
-        <Button size="sm" variant="ghost" icon={<IconSort size={14} />} disabled={disabled} className={cx(sorts.length && "text-ink")}>
-          Sort{sorts.length ? <span className="num text-ink-3">{sorts.length}</span> : null}
+        <Button size="sm" variant="ghost" icon={<IconSort size={14} />} disabled={disabled} className={cx(sorts.length && activeTrigger)}>
+          Sort{sorts.length ? <span className="num opacity-75">{sorts.length}</span> : null}
         </Button>
       </RP.Trigger>
       <RP.Portal>
@@ -27,7 +27,7 @@ export function SortEditor({ props, sorts, onChange, disabled }: { props: Prop[]
               const d = dragList(i, sorts.length, (from, to) => onChange(moveItem(sorts, from, to)));
               return (
                 <li key={s.propId} data-drag-row className="flex items-center gap-2" {...d.row}>
-                  <button type="button" aria-label="Drag to reorder" className="inline-flex size-8 shrink-0 cursor-grab items-center justify-center text-ink-3 hover:text-ink" {...d.grip}>
+                  <button type="button" aria-label="Drag to reorder" className="inline-flex size-8 shrink-0 cursor-grab items-center justify-center rounded-sm text-ink-4 hover:bg-hover hover:text-ink" {...d.grip}>
                     <IconGrip size={14} />
                   </button>
                   <select aria-label="Sort by" value={s.propId} onChange={(e) => set(i, { ...s, propId: e.target.value })} className={cx(selectClass, "flex-1")}>
@@ -43,7 +43,7 @@ export function SortEditor({ props, sorts, onChange, disabled }: { props: Prop[]
                     <option value="asc">Ascending</option>
                     <option value="desc">Descending</option>
                   </select>
-                  <button type="button" aria-label="Remove sort" onClick={() => onChange(sorts.filter((_, j) => j !== i))} className="inline-flex size-8 items-center justify-center rounded-xs text-ink-3 hover:text-ink">
+                  <button type="button" aria-label="Remove sort" onClick={() => onChange(sorts.filter((_, j) => j !== i))} className="inline-flex size-8 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
                     <IconClose size={14} />
                   </button>
                 </li>

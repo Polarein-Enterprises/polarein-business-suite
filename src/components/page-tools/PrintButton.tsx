@@ -9,7 +9,7 @@ export function PrintButton() {
     return () => clearTimeout(t);
   }, []);
   return (
-    <button type="button" onClick={() => window.print()} className="pbs-print-hide rounded-sm border border-line-strong px-3 py-1 text-sm text-ink-2 hover:text-ink">
+    <button type="button" onClick={() => window.print()} className="pbs-print-hide h-8 rounded-sm border border-line-strong bg-surface-raised px-3 text-sm font-medium text-ink shadow-xs transition-colors hover:bg-hover">
       Print or save as PDF
     </button>
   );

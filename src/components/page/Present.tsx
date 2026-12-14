@@ -85,21 +85,21 @@ export function Present({ page, blocks }: { page: { id: string; title: string; i
         </article>
       </div>
       <div className="pbs-present-bar">
-        <Link href={`/p/${page.id}`} className="hover:text-ink">
+        <Link href={`/p/${page.id}`} className="rounded-sm px-2 py-1 transition-colors hover:bg-hover hover:text-ink">
           Exit
         </Link>
         <span className="max-[640px]:hidden">← → move between sections · F full screen · Esc exit</span>
-        <span className="ml-auto flex items-center gap-3">
-          <button type="button" aria-label="Previous section" disabled={i === 0} onClick={() => setI(i - 1)} className="px-2 hover:text-ink disabled:opacity-40">
+        <span className="ml-auto flex items-center gap-1">
+          <button type="button" aria-label="Previous section" disabled={i === 0} onClick={() => setI(i - 1)} className="rounded-sm px-2 py-1 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent">
             ←
           </button>
-          <span className="num" aria-live="polite">
+          <span className="num px-1" aria-live="polite">
             {i + 1} / {sections.length}
           </span>
-          <button type="button" aria-label="Next section" disabled={i === last} onClick={() => setI(i + 1)} className="px-2 hover:text-ink disabled:opacity-40">
+          <button type="button" aria-label="Next section" disabled={i === last} onClick={() => setI(i + 1)} className="rounded-sm px-2 py-1 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent">
             →
           </button>
-          <button type="button" onClick={() => void document.documentElement.requestFullscreen().catch(() => {})} className="hover:text-ink">
+          <button type="button" onClick={() => void document.documentElement.requestFullscreen().catch(() => {})} className="rounded-sm px-2 py-1 transition-colors hover:bg-hover hover:text-ink">
             Full screen
           </button>
         </span>

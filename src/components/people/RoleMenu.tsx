@@ -13,7 +13,7 @@ import { setTeamspaceMember } from "@/server/member-actions";
 
 /** Presses inside the menu or on its badge never reach the row underneath (drag sensors, selection). */
 const stop = { onPointerDown: (e: React.SyntheticEvent) => e.stopPropagation(), onMouseDown: (e: React.SyntheticEvent) => e.stopPropagation(), onTouchStart: (e: React.SyntheticEvent) => e.stopPropagation(), onClick: (e: React.SyntheticEvent) => e.stopPropagation() };
-const badge = "inline-flex h-6 shrink-0 items-center gap-1 rounded-xs border border-line px-1.5 text-xs text-ink-2";
+const badge = "inline-flex h-6 shrink-0 items-center gap-1 rounded-xs bg-hover px-1.5 text-xs font-medium text-ink-2";
 
 export function RoleMenu({
   teamspaceId,
@@ -54,13 +54,13 @@ export function RoleMenu({
       }}
     >
       <DM.Trigger asChild {...stop}>
-        <button type="button" aria-label={`Role: ${ROLE_LABEL[role]}. Change role`} className={cx(badge, "hover:border-line-strong hover:text-ink", className)}>
+        <button type="button" aria-label={`Role: ${ROLE_LABEL[role]}. Change role`} className={cx(badge, "transition-colors hover:bg-active hover:text-ink aria-expanded:bg-active", className)}>
           {ROLE_LABEL[role]}
           <IconChevronDown size={12} />
         </button>
       </DM.Trigger>
       <DM.Portal>
-        <DM.Content align="end" sideOffset={4} className="pop-in z-50 w-64 rounded-md border border-line bg-canvas p-1" {...stop}>
+        <DM.Content align="end" sideOffset={4} className="pop-in z-50 w-64 rounded-md bg-overlay p-1" {...stop}>
           {TEAMSPACE_ROLES.map((r) => (
             <DM.Item
               key={r}
@@ -69,17 +69,17 @@ export function RoleMenu({
                 e.preventDefault();
                 pick(r);
               }}
-              className="flex cursor-default gap-2 rounded-xs px-2.5 py-1.5 text-ink-2 outline-none data-[disabled]:opacity-60 data-[highlighted]:text-ink"
+              className="flex cursor-default gap-2 rounded-sm px-2.5 py-1.5 text-ink-2 outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-hover data-[highlighted]:text-ink"
             >
-              <span className="flex w-4 shrink-0 justify-center pt-0.5">{r === role ? <IconCheck size={14} /> : null}</span>
+              <span className="flex w-4 shrink-0 justify-center pt-0.5 text-accent">{r === role ? <IconCheck size={14} /> : null}</span>
               <span className="flex flex-col">
-                <span className={cx("text-base", r === role && "font-semibold text-ink")}>{ROLE_LABEL[r]}</span>
+                <span className={cx("text-sm", r === role && "font-medium text-ink")}>{ROLE_LABEL[r]}</span>
                 <span className="text-sm text-ink-3">{ROLE_HINT[r]}</span>
               </span>
             </DM.Item>
           ))}
           {error ? (
-            <p role="alert" className="border-t border-line px-2.5 pt-2 pb-1.5 text-sm text-off-track-ink">
+            <p role="alert" className="border-t border-line px-2.5 pt-2 pb-1.5 text-sm text-danger-ink">
               {error}
             </p>
           ) : null}

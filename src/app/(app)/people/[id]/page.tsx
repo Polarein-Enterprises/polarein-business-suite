@@ -12,11 +12,11 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
   if (!data) notFound();
   return (
     <div className="flex max-w-3xl flex-col gap-6">
-      <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-ink-2">
-        <Link href="/people" className="hover:text-ink">
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-sm text-ink-3">
+        <Link href="/people" className="rounded-xs px-1 transition-colors hover:bg-hover hover:text-ink">
           People
         </Link>
-        <span className="text-ink-3">/</span>
+        <span className="text-ink-4">/</span>
         <span aria-current="page" className="truncate text-ink">
           {data.person.name}
         </span>

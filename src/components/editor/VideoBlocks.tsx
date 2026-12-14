@@ -130,7 +130,7 @@ function Poster({ src, title, duration, onPlay }: { src: string; title: string; 
 }
 
 const row = "flex items-center justify-between gap-3 text-sm text-ink-2";
-const field = "h-7 rounded-xs border border-line-input bg-transparent px-2 text-sm text-ink focus:outline-2 focus:outline-ink";
+const field = "h-7 rounded-sm border border-line-input bg-field px-2 text-sm text-ink transition-[border-color,box-shadow] focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-accent-soft";
 
 function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
@@ -144,7 +144,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
             role="radio"
             aria-checked={value === v}
             onClick={() => onChange(v)}
-            className={`h-7 min-w-8 rounded-xs border px-2 text-sm ${value === v ? "border-ink text-ink" : "border-line text-ink-2 hover:text-ink"}`}
+            className={`h-7 min-w-8 rounded-sm px-2 text-sm font-medium transition-colors ${value === v ? "bg-active text-ink" : "text-ink-3 hover:bg-hover hover:text-ink"}`}
           >
             {l}
           </button>
@@ -158,7 +158,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
   return (
     <label className={`${row} cursor-pointer`}>
       <span>{label}</span>
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-[var(--ink)]" />
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-(--color-accent)" />
     </label>
   );
 }
@@ -210,7 +210,7 @@ function PlayOptions({ opts, set, onThumb, onFrame }: { opts: PlayOpts; set: Set
         <span>Default speed</span>
         <select value={opts.speed} onChange={(e) => set({ speed: Number(e.target.value) })} className={`${field} num w-20`}>
           {SPEEDS.map((s) => (
-            <option key={s} value={s} className="bg-canvas">
+            <option key={s} value={s} className="bg-overlay">
               {s}×
             </option>
           ))}
@@ -224,11 +224,11 @@ function PlayOptions({ opts, set, onThumb, onFrame }: { opts: PlayOpts; set: Set
       </label>
       <div className="flex flex-col gap-1 border-t border-line pt-3">
         {onFrame ? (
-          <button type="button" disabled={busy} onClick={() => run(onFrame)} className="h-8 rounded-xs px-2 text-left text-sm text-ink-2 hover:text-ink disabled:opacity-50">
+          <button type="button" disabled={busy} onClick={() => run(onFrame)} className="h-8 rounded-sm px-2 text-left text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50">
             Set poster from current frame
           </button>
         ) : null}
-        <label className={`flex h-8 cursor-pointer items-center rounded-xs px-2 text-sm text-ink-2 hover:text-ink ${busy ? "pointer-events-none opacity-50" : ""}`}>
+        <label className={`flex h-8 cursor-pointer items-center rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink ${busy ? "pointer-events-none opacity-50" : ""}`}>
           Replace thumbnail…
           <input
             type="file"
@@ -243,7 +243,7 @@ function PlayOptions({ opts, set, onThumb, onFrame }: { opts: PlayOpts; set: Set
         </label>
       </div>
       {error ? (
-        <p role="alert" className="text-sm text-danger">
+        <p role="alert" className="text-sm text-danger-ink">
           {error}
         </p>
       ) : null}
@@ -496,13 +496,17 @@ const baseVideo = createVideoBlockConfig({});
 
 /** Replaces BlockNote's video block (same type and props, so existing blocks keep working) with poster and play options. */
 export const videoBlock = createReactBlockSpec(
-  { ...baseVideo, propSchema: { ...baseVideo.propSchema, ...playProps, posterUrl: { default: "" }, duration: { default: 0 } } },
+  { ...baseVideo, propSchema: { ...baseVideo.propSchema, ...playProps, posterUrl: { default: "" }, duration: { default: 0 }, title: { default: "" }, thumb: { default: "" } } },
   {
     meta: { fileBlockAccept: ["video/*"] },
     parse: videoParse({}),
     runsBefore: ["file"],
     render: (props) =>
-      props.block.props.url ? (
+      // A YouTube/Vimeo/Loom link pasted into the video block ("Embed link") gets the lite player with its thumbnail;
+      // UploadedVideo can't grab a frame from a third-party page, so it showed a black box.
+      props.block.props.url && videoRef(String(props.block.props.url)) ? (
+        <VideoEmbed block={props.block} editor={props.editor as Editor} />
+      ) : props.block.props.url ? (
         <UploadedVideo block={props.block} editor={props.editor as Editor} />
       ) : (
         // Empty or uploading: BlockNote's own "Add video" button and upload spinner.

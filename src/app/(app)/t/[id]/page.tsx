@@ -40,12 +40,12 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
 
   return (
     <div className="flex max-w-[1080px] flex-col gap-6">
-      <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-ink-2">
-        <Link href="/" className="hover:text-ink">
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-0.5 text-sm text-ink-3">
+        <Link href="/" className="inline-flex h-5 shrink-0 items-center rounded-xs px-1.5 -ml-1.5 transition-colors hover:bg-hover hover:text-ink">
           Workspace
         </Link>
-        <span className="text-ink-3">/</span>
-        <span aria-current="page" className="truncate text-ink">
+        <span aria-hidden className="text-ink-4">/</span>
+        <span aria-current="page" className="truncate px-1.5 text-ink">
           {ts.name}
         </span>
       </nav>
@@ -109,9 +109,9 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
             </dl>
             {recent.length ? (
               <div className="flex flex-col pt-2">
-                <h3 className="pb-1 text-sm text-ink-3">Recently edited</h3>
+                <h3 className="pb-1 text-xs font-medium text-ink-3">Recently edited</h3>
                 {recent.map((p) => (
-                  <Link key={p.id} href={`/p/${p.id}`} className="flex h-8 items-center gap-2 text-base text-ink-2 hover:text-ink">
+                  <Link key={p.id} href={`/p/${p.id}`} className="-mx-2 flex h-8 items-center gap-2 rounded-sm px-2 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink">
                     <span className="w-4 shrink-0 text-center text-sm">{p.iconEmoji ?? <IconPage size={15} className="inline text-ink-3" />}</span>
                     <span className="min-w-0 flex-1 truncate">{p.title || "Untitled"}</span>
                     <span className="num shrink-0 text-sm text-ink-3">{when(p.lastEditedAt!)}</span>

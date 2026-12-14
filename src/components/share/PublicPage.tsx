@@ -23,7 +23,7 @@ const CSS = `
   .pbs-public-body ul, .pbs-public-body ol { padding-left: 24px; margin: 2px 0; }
   .pbs-public-body ul { list-style: disc; } .pbs-public-body ol { list-style: decimal; }
   .pbs-public-body blockquote { border-left: 2px solid var(--line-strong); padding-left: 12px; color: var(--ink-2); margin: 6px 0; }
-  .pbs-public-body pre { border: 1px solid var(--line); border-radius: 4px; padding: 12px; overflow-x: auto; font-size: 13px; white-space: pre-wrap; }
+  .pbs-public-body pre { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 13px; white-space: pre-wrap; }
   .pbs-public-body code { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; }
   .pbs-public-body table { border-collapse: collapse; margin: 6px 0; } .pbs-public-body td, .pbs-public-body th { border: 1px solid var(--line-strong); padding: 4px 8px; text-align: left; }
   .pbs-public-body img { max-width: 100%; border-radius: 4px; } .pbs-public-body a[href] { text-decoration: underline; }
@@ -39,7 +39,7 @@ const CSS = `
 
 function ThreadView({ thread }: { thread: Thread }) {
   return (
-    <div className="flex flex-col gap-2 border-l border-line-strong pl-3">
+    <div className="flex flex-col gap-2 border-l-2 border-line pl-3">
       {thread.quote ? <p className="truncate text-sm text-ink-3">On {thread.quote}</p> : null}
       {thread.comments.map((c) => (
         <div key={c.id} className="flex flex-col">
@@ -99,7 +99,7 @@ function Composer({ token, target, onDone }: { token: string; target: { blockId:
           {pending ? "Sending…" : "Comment"}
         </Button>
         {error ? (
-          <span role="alert" className="text-sm text-danger">
+          <span role="alert" className="text-sm text-danger-ink">
             {error}
           </span>
         ) : null}
@@ -130,19 +130,19 @@ export function PublicBody({ token, level, blocks, threads: initial }: { token: 
           const own = canComment ? threads.filter((t) => t.blockId === b.id) : [];
           return (
             // id: links sent for one block (/s/<token>#<block id>) scroll to it, and :target outlines it.
-            <div key={b.id} id={b.id} data-block-id={b.id} className="group/block relative scroll-mt-24 rounded-xs target:outline-2 target:outline-offset-4 target:outline-ink">
+            <div key={b.id} id={b.id} data-block-id={b.id} className="group/block relative scroll-mt-24 rounded-xs target:outline-2 target:outline-offset-4 target:outline-(--accent-mark)">
               <div dangerouslySetInnerHTML={{ __html: b.html }} />
               {canComment ? (
                 <button
                   type="button"
                   onClick={() => setTarget(target === b.id ? null : b.id)}
-                  className="absolute top-0 -right-2 translate-x-full rounded-xs px-1.5 text-sm text-ink-3 opacity-0 group-hover/block:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100 max-[900px]:static max-[900px]:translate-x-0"
+                  className="absolute top-0 -right-2 translate-x-full rounded-sm px-1.5 text-sm text-ink-3 opacity-0 transition-colors group-hover/block:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100 max-[900px]:static max-[900px]:translate-x-0"
                 >
                   Comment
                 </button>
               ) : null}
               {own.length || target === b.id ? (
-                <div className="my-2 flex flex-col gap-3 rounded-sm border border-line p-3">
+                <div className="my-2 flex flex-col gap-3 rounded-md border border-line bg-surface p-3">
                   {own.map((t) => (
                     <ThreadView key={t.id} thread={t} />
                   ))}
@@ -155,7 +155,7 @@ export function PublicBody({ token, level, blocks, threads: initial }: { token: 
       </div>
       {canComment ? (
         <section aria-label="Comments" className="flex flex-col gap-4 border-t border-line pt-6">
-          <h2 className="text-base font-semibold">Comments</h2>
+          <h2 className="text-md font-semibold">Comments</h2>
           {pageThreads.map((t) => (
             <ThreadView key={t.id} thread={t.quote || t.onPage ? t : { ...t, quote: "text in this page" }} />
           ))}

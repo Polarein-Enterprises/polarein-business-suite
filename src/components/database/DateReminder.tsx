@@ -7,8 +7,10 @@
 import { useEffect, useState } from "react";
 import { DATE_OFFSETS } from "@/lib/reminders";
 import { getDateReminder, setDateReminder } from "@/server/reminder-actions";
+import { fieldClass } from "@/components/ui/Input";
+import { cx } from "@/components/ui/cx";
 
-const field = "h-8 w-full min-w-0 rounded-xs border border-line bg-transparent px-2 text-base text-ink outline-none focus-visible:border-line-strong";
+const field = cx(fieldClass, "h-8 min-w-0 border-line-input px-2 text-base");
 
 export function DateReminder({ rowId, propId, timed, hasDate }: { rowId: string; propId: string; timed: boolean; hasDate: boolean }) {
   const [offset, setOffset] = useState<number | null | undefined>(undefined);
@@ -24,7 +26,7 @@ export function DateReminder({ rowId, propId, timed, hasDate }: { rowId: string;
     if (!r.ok) setOffset(prev);
   };
   return (
-    <label className="flex flex-col gap-1 px-1 pt-2 text-xs text-ink-3">
+    <label className="flex flex-col gap-1 px-1 pt-2 text-xs font-medium text-ink-3">
       Remind
       <select value={offset ?? ""} disabled={offset === undefined || (!hasDate && offset === null)} onChange={(e) => void change(e.target.value === "" ? null : Number(e.target.value))} className={field} aria-label="Remind me">
         <option value="">None</option>
@@ -34,7 +36,7 @@ export function DateReminder({ rowId, propId, timed, hasDate }: { rowId: string;
           </option>
         ))}
       </select>
-      {error ? <span role="alert" className="text-off-track">{error}</span> : null}
+      {error ? <span role="alert" className="font-normal text-danger-ink">{error}</span> : null}
     </label>
   );
 }

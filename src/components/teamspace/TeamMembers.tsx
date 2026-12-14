@@ -31,7 +31,7 @@ type MemberRef = { userId: string; name: string };
 function DropZone({ accepts, label, onDrop, className, children }: { accepts: DragKind[]; label: string; onDrop: (d: DragData) => void; className?: string; children: (over: boolean) => ReactNode }) {
   const { setNodeRef, isOver } = useDropTarget({ accepts, label, onDrop });
   return (
-    <div ref={setNodeRef} data-over={isOver || undefined} className={cx("drop-target rounded-xs", className)}>
+    <div ref={setNodeRef} data-over={isOver || undefined} className={cx("drop-target rounded-md", className)}>
       {children(isOver)}
     </div>
   );
@@ -85,8 +85,8 @@ function MemberRow({ m, i, scope, shift, ref, children }: { m: Member; i: number
       scope,
       member: { userId: m.userId, name: m.name },
       overlay: () => (
-        <DragCard className="px-0">
-          <span className="truncate font-semibold">{m.name}</span>
+        <DragCard>
+          <span className="truncate font-medium">{m.name}</span>
         </DragCard>
       ),
     } satisfies DragData,
@@ -161,7 +161,7 @@ export function TeamMembers({
     return i < 0 ? null : i;
   };
   const errorLine = error ? (
-    <p role="alert" className="text-sm text-off-track-ink">
+    <p role="alert" className="text-sm text-danger-ink">
       {error}
     </p>
   ) : null;
@@ -188,7 +188,7 @@ export function TeamMembers({
           <div className="grid gap-4 min-[640px]:grid-cols-2">
             <DropZone accepts={["member"]} label="Not in teamspace" onDrop={dropMember} className="flex min-w-0 flex-col gap-1 p-2">
               {() => (<>
-              <h3 className="flex h-7 items-baseline gap-2 text-sm text-ink-3">
+              <h3 className="flex h-7 items-center gap-2 text-xs font-medium text-ink-3">
                 Not in teamspace <span className="num">{candidates.length}</span>
               </h3>
               {candidates.length ? (
@@ -200,7 +200,7 @@ export function TeamMembers({
             </DropZone>
             <DropZone accepts={["people"]} label="In teamspace" onDrop={(d) => add(d.ids?.() ?? [])} className="flex min-w-0 flex-col gap-1 p-2">
               {(over) => (<>
-              <h3 className="flex h-7 items-baseline gap-2 text-sm text-ink-3">
+              <h3 className="flex h-7 items-center gap-2 text-xs font-medium text-ink-3">
                 In teamspace <span className="num">{members.length}</span>
               </h3>
               <MemberRows members={members} meId={meId} pending={pending} onRemove={remove} scope={`${uid}:panel`} gapAt={over ? gapFor(drag) : null} />
@@ -216,7 +216,7 @@ export function TeamMembers({
         <MemberRows members={members} meId={meId} pending={pending} onRemove={remove} scope={`${uid}:main`} />
       </TeamspaceDropTarget>
       {dragging && !open ? (
-        <DropZone accepts={["member"]} label="Remove from teamspace" onDrop={dropMember} className="pop-in flex h-11 items-center justify-center border border-line text-sm text-ink-2">
+        <DropZone accepts={["member"]} label="Remove from teamspace" onDrop={dropMember} className="pop-in flex h-11 items-center justify-center border border-dashed border-line-strong text-sm text-ink-2">
           {() => "Drop here to remove"}
         </DropZone>
       ) : null}

@@ -21,9 +21,9 @@ export const formatWhen = (iso: string) => {
   return today ? `Today, ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : d.toLocaleString(undefined, { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "numeric", minute: "2-digit" });
 };
 
-/** Light-on-dark preview inside a sandboxed frame: no scripts, and the page's own CSS can't leak in or out. */
+/** Preview inside a sandboxed frame (light or dark with the app's colour scheme): no scripts, and the page's own CSS can't leak in or out. */
 export const frame = (html: string) =>
-  `<!doctype html><meta charset="utf-8"><style>body{margin:0;padding:16px 20px;background:#000;color:#ededed;font:15px/1.6 system-ui,-apple-system,sans-serif}a{color:inherit}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #333;padding:4px 8px}pre,code{font-family:ui-monospace,Menlo,monospace;font-size:13px}blockquote{border-left:2px solid #555;margin:0;padding-left:12px;color:#bbb}</style>${html || "<p style='color:#888'>This version is empty.</p>"}`;
+  `<!doctype html><meta charset="utf-8"><style>:root{color-scheme:light dark}body{margin:0;padding:16px 20px;background:light-dark(#fff,#191a1e);color:light-dark(#1c1d22,#ededed);font:15px/1.6 system-ui,-apple-system,sans-serif}a{color:inherit}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid light-dark(#e3e4e8,#333);padding:4px 8px}pre,code{font-family:ui-monospace,Menlo,monospace;font-size:13px}blockquote{border-left:3px solid currentColor;margin:0;padding-left:12px;color:light-dark(#555,#bbb)}</style>${html || "<p style='color:#888'>This version is empty.</p>"}`;
 
 /** A preview's top-level blocks, one HTML string each (lists come as one block: the export groups their items). */
 const blocksOf = (html: string) => [...new DOMParser().parseFromString(html, "text/html").body.children].map((e) => e.outerHTML);
@@ -88,7 +88,7 @@ export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: s
       footer={
         <>
           {error ? (
-            <p role="alert" className="mr-auto self-center text-sm text-off-track-ink">
+            <p role="alert" className="mr-auto self-center text-sm text-danger-ink">
               {error}
             </p>
           ) : null}
@@ -105,17 +105,17 @@ export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: s
         <p className="text-base text-ink-3">No versions yet. Edit the page and one is saved within 5 minutes, or as soon as everyone leaves it.</p>
       ) : (
         <div className="grid h-full min-h-[360px] gap-4 sm:grid-cols-[200px_minmax(0,1fr)]">
-          <ul aria-label="Versions" className="flex max-h-[60dvh] flex-col overflow-y-auto sm:max-h-none">
+          <ul aria-label="Versions" className="flex max-h-[60dvh] flex-col gap-px overflow-y-auto sm:max-h-none">
             {(versions ?? []).map((v) => (
               <li key={v.id}>
                 <button
                   type="button"
                   aria-current={selected === v.id}
                   onClick={() => setSelected(v.id)}
-                  className={cx("flex w-full flex-col items-start border-l py-2 pl-3 text-left", selected === v.id ? "border-ink text-ink" : "border-transparent text-ink-2 hover:text-ink")}
+                  className={cx("flex w-full min-w-0 flex-col items-start rounded-sm px-3 py-2 text-left transition-colors", selected === v.id ? "bg-accent-soft text-ink" : "text-ink-2 hover:bg-hover hover:text-ink")}
                 >
                   <span className="num text-base">{formatWhen(v.at)}</span>
-                  <span className="truncate text-sm text-ink-3">{v.editors.length ? v.editors.join(", ") : "Unknown editor"}</span>
+                  <span className="w-full truncate text-sm text-ink-3">{v.editors.length ? v.editors.join(", ") : "Unknown editor"}</span>
                 </button>
               </li>
             ))}

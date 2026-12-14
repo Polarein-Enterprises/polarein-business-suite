@@ -10,18 +10,22 @@ export default function Loading() {
         <Skeleton className="h-8 w-64" />
       </div>
       {[3, 2].map((n, s) => (
-        <div key={s} className="flex flex-col gap-1">
-          <SkeletonText lines={1} widths={["5rem"]} className="text-sm" />
-          <div className="flex flex-col">
+        <div key={s} className="flex flex-col gap-3">
+          <SkeletonText lines={1} widths={["8rem"]} className="text-md" />
+          <div className="grid gap-3 min-[640px]:grid-cols-2">
             {Array.from({ length: n }, (_, i) => (
-              <div key={i} className="flex items-start gap-3 border-b border-line py-3">
-                <Skeleton className="mt-1 size-4 shrink-0" />
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <SkeletonText lines={1} widths={[`${36 + ((i * 13) % 20)}%`]} className="text-base" />
-                  <SkeletonText lines={1} widths={["62%"]} className="text-sm" />
-                  <SkeletonText lines={1} widths={["24%"]} className="text-xs" />
+              <div key={i} className="flex flex-col gap-3 rounded-md border border-line bg-surface-raised p-4 shadow-xs">
+                <div className="flex items-start gap-3">
+                  <Skeleton className="mt-1 size-4 shrink-0" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <SkeletonText lines={1} widths={[`${46 + ((i * 13) % 20)}%`]} className="text-base" />
+                    <SkeletonText lines={1} widths={["82%"]} className="text-sm" />
+                  </div>
                 </div>
-                <Skeleton className="h-7 w-36 shrink-0" />
+                <div className="flex items-center gap-1">
+                  <SkeletonText lines={1} widths={["40%"]} className="min-w-0 flex-1 text-sm" />
+                  <Skeleton className="h-7 w-28 shrink-0" />
+                </div>
               </div>
             ))}
           </div>

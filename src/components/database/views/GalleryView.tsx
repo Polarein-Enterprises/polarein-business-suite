@@ -27,9 +27,9 @@ export function GalleryView(v: ViewProps) {
   const groupProp = spec.group ? state.props.find((p) => p.id === spec.group!.propId) : undefined;
 
   const cardEl = (r: TableRow, i: number) => (
-    <li key={r.id} style={{ "--i": i } as React.CSSProperties} className="enter relative flex flex-col overflow-hidden rounded-sm border border-(--line-faint) hover:border-line-strong">
+    <li key={r.id} style={{ "--i": i } as React.CSSProperties} className="enter relative flex min-w-0 flex-col overflow-hidden rounded-md border border-line bg-surface-raised shadow-xs transition-[box-shadow,border-color] hover:border-line-strong hover:shadow-sm">
       <CardPreview row={r} card={card} props={state.props} />
-      <div className="flex flex-col gap-1.5 px-2.5 py-2">
+      <div className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5">
         <RowLink row={r} link={link(r)} className="truncate text-base font-medium" />
         <CardFields row={r} props={fields} people={people} />
       </div>
@@ -47,7 +47,7 @@ export function GalleryView(v: ViewProps) {
               type="button"
               onClick={() => newRow()}
               disabled={adding}
-              className="flex size-full min-h-20 items-center justify-center gap-2 rounded-sm border border-dashed border-line text-base text-ink-3 hover:text-ink disabled:opacity-45"
+              className="flex size-full min-h-20 items-center justify-center gap-2 rounded-md border border-dashed border-line text-sm text-ink-3 transition-colors hover:border-line-strong hover:bg-hover hover:text-ink disabled:opacity-45"
             >
               <IconPlus size={14} /> New
             </button>
@@ -55,7 +55,7 @@ export function GalleryView(v: ViewProps) {
         ) : null}
       </ul>
       {!g.sub && g.count > g.rows.length ? (
-        <button type="button" onClick={() => loadMore(g.key, g.rows.length)} className="num flex h-9 w-fit items-center gap-2 text-sm text-ink-3 hover:text-ink">
+        <button type="button" onClick={() => loadMore(g.key, g.rows.length)} className="num flex h-8 w-fit items-center gap-2 rounded-sm px-2 text-sm text-ink-3 hover:bg-hover hover:text-ink">
           <IconChevronDown size={14} /> Load more <span>({g.count - g.rows.length} more)</span>
         </button>
       ) : null}

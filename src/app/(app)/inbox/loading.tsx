@@ -9,9 +9,9 @@ export default function Loading() {
         <div className="flex h-7 items-center">
           <SkeletonText lines={1} widths={["4.5rem"]} className="text-sm" />
         </div>
-        <div className="flex flex-col border-t border-line">
+        <div className="-mx-2 flex flex-col">
           {[64, 52, 70, 48, 58, 44].map((w) => (
-            <div key={w} className="flex items-center gap-3 border-b border-line py-3">
+            <div key={w} className="flex items-center gap-3 px-2 py-3">
               <Skeleton className="size-1.5 shrink-0 rounded-full" />
               <Skeleton className="h-3" w={`${w}%`} />
               <Skeleton className="ml-auto h-2.5 w-14 shrink-0" />

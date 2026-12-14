@@ -17,7 +17,7 @@ export function PropertiesMenu({ props, value, onChange, disabled }: { props: Pr
   return (
     <RP.Root>
       <RP.Trigger asChild>
-        <Button size="sm" variant="ghost" icon={<IconSliders size={14} />} disabled={disabled} className={cx(hidden && "text-ink")}>
+        <Button size="sm" variant="ghost" icon={<IconSliders size={14} />} disabled={disabled} className={cx(hidden && "bg-hover! text-ink!")}>
           Properties{hidden ? <span className="num text-ink-3">{hidden} hidden</span> : null}
         </Button>
       </RP.Trigger>
@@ -29,18 +29,18 @@ export function PropertiesMenu({ props, value, onChange, disabled }: { props: Pr
               const d = dragList(i, list.length, (from, to) => onChange(moveItem(list, from, to)));
               const title = p.type === "title";
               return (
-                <li key={v.id} data-drag-row className="flex h-8 items-center gap-2" {...d.row}>
-                  <button type="button" aria-label={`Drag ${p.name} to reorder`} className="inline-flex size-8 shrink-0 cursor-grab items-center justify-center text-ink-3 hover:text-ink" {...d.grip}>
+                <li key={v.id} data-drag-row className="flex h-8 items-center gap-1 rounded-sm transition-colors hover:bg-hover" {...d.row}>
+                  <button type="button" aria-label={`Drag ${p.name} to reorder`} className="inline-flex size-8 shrink-0 cursor-grab items-center justify-center text-ink-4 hover:text-ink" {...d.grip}>
                     <IconGrip size={14} />
                   </button>
-                  <span className={cx("flex-1 truncate text-base", v.visible || title ? "text-ink-2" : "text-ink-3")}>{p.name}</span>
+                  <span className={cx("min-w-0 flex-1 truncate text-base", v.visible || title ? "text-ink" : "text-ink-3")}>{p.name}</span>
                   <button
                     type="button"
                     disabled={title}
                     aria-pressed={v.visible || title}
                     aria-label={title ? `${p.name} always shows` : v.visible ? `Hide ${p.name}` : `Show ${p.name}`}
                     onClick={() => set(v.id, !v.visible)}
-                    className="inline-flex size-8 items-center justify-center rounded-xs text-ink-3 hover:text-ink disabled:opacity-45"
+                    className={cx("inline-flex size-8 items-center justify-center rounded-sm hover:bg-hover hover:text-ink disabled:opacity-45", v.visible || title ? "text-ink-2" : "text-ink-4")}
                   >
                     {v.visible || title ? <IconEye size={14} /> : <IconEyeOff size={14} />}
                   </button>

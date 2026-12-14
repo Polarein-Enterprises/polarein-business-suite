@@ -158,7 +158,7 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
         ctx ? (
           <>
             {error ? (
-              <p role="alert" className="mr-auto basis-full text-sm text-off-track-ink">
+              <p role="alert" className="mr-auto basis-full text-sm text-danger-ink">
                 {error}
               </p>
             ) : null}
@@ -209,10 +209,10 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
                 const p = t.startsWith("user:") ? people.find((x) => `user:${x.id}` === t) : people.find((x) => x.email.toLowerCase() === t.toLowerCase());
                 const bad = invalid.includes(t);
                 return (
-                  <span key={t} className={cx("flex items-center gap-1 rounded-xs border px-1.5 text-sm", bad ? "border-off-track text-off-track-ink" : "border-line-strong")}>
+                  <span key={t} className={cx("flex h-5 items-center gap-1 rounded-xs px-1.5 text-sm font-medium", bad ? "bg-danger-soft text-danger-ink" : "bg-active text-ink")}>
                     {p ? p.name : t}
-                    {!p && !bad ? <span className="text-xs text-ink-3">outside</span> : null}
-                    <button type="button" aria-label={`Remove ${p ? p.name : t}`} className="text-ink-3 hover:text-ink" onClick={() => setTokens(tokens.filter((x) => x !== t))}>
+                    {!p && !bad ? <span className="text-xs font-normal text-ink-3">outside</span> : null}
+                    <button type="button" aria-label={`Remove ${p ? p.name : t}`} className="rounded-xs text-ink-3 hover:text-ink" onClick={() => setTokens(tokens.filter((x) => x !== t))}>
                       ×
                     </button>
                   </span>
@@ -254,26 +254,26 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
               />
             </div>
             {options.length ? (
-              <ul id="send-to-options" role="listbox" aria-label="People" className="flex max-h-48 flex-col overflow-y-auto rounded-sm border border-line">
+              <ul id="send-to-options" role="listbox" aria-label="People" className="flex max-h-48 flex-col overflow-y-auto rounded-md border border-line p-1">
                 {options.map((o, i) => (
                   <li key={o.id} role="option" aria-selected={i === active}>
                     <button
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => add([`user:${o.id}`])}
-                      className={cx("flex w-full flex-col px-2.5 py-1.5 text-left", i === active ? "outline outline-1 -outline-offset-1 outline-line-strong" : "")}
+                      className={cx("flex w-full min-w-0 flex-col rounded-sm px-2.5 py-1.5 text-left transition-colors hover:bg-hover", i === active && "bg-hover")}
                     >
-                      <span className="text-sm text-ink">{o.name}</span>
-                      <span className="text-xs text-ink-3">{o.email}</span>
+                      <span className="truncate text-sm text-ink">{o.name}</span>
+                      <span className="truncate text-xs text-ink-3">{o.email}</span>
                     </button>
                   </li>
                 ))}
               </ul>
             ) : null}
             {invalid.length ? (
-              <p className="text-sm text-off-track-ink">{show ? "Pick people in PBS from the list." : `Not an email address or a person here: ${invalid.join(", ")}`}</p>
+              <p className="text-sm text-danger-ink">{show ? "Pick people in PBS from the list." : `Not an email address or a person here: ${invalid.join(", ")}`}</p>
             ) : recipients.length > MAX_RECIPIENTS ? (
-              <p className="text-sm text-off-track-ink">Send to {MAX_RECIPIENTS} people or fewer at a time.</p>
+              <p className="text-sm text-danger-ink">Send to {MAX_RECIPIENTS} people or fewer at a time.</p>
             ) : null}
           </div>
 
@@ -315,7 +315,7 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
           {show ? null : (
             <div className="flex flex-col gap-1.5">
               <label className="flex items-center gap-2 text-sm font-medium text-ink">
-                <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} className="size-4 accent-[var(--color-ink)]" />
+                <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} className="size-4 accent-accent" />
                 Include a link and a snapshot of the {KIND_LABEL[ctx.kind]}
               </label>
               {include ? <SnapshotPreview snapshot={ctx.snapshot} /> : <p className="text-sm text-ink-3">The email still carries the link.</p>}
@@ -346,7 +346,7 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
 function SnapshotPreview({ snapshot }: { snapshot: SendContext["snapshot"] }) {
   if (!snapshot || (snapshot.kind === "lines" ? !snapshot.lines.length : !snapshot.rows.length)) return <p className="text-sm text-ink-3">Nothing to show yet; the email carries the link.</p>;
   return (
-    <div className="max-h-36 overflow-y-auto border-l-2 border-line-strong pl-3 text-sm text-ink-2">
+    <div className="max-h-36 overflow-y-auto rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink-2">
       {snapshot.kind === "lines" ? (
         snapshot.lines.map((l, i) => (
           <p key={i} className="truncate">

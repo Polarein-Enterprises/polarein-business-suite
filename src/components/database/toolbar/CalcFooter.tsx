@@ -29,15 +29,15 @@ export function formatCalc(fn: CalcFn, v: CalcValue, prop: Prop): string {
 export function CalcCell({ prop, fn, value, onChange, readOnly, className }: { prop: Prop; fn: CalcFn | undefined; value: CalcValue | undefined; onChange: (fn: CalcFn | null) => void; readOnly?: boolean; className?: string }) {
   const label = fn ? (
     <>
-      <span className="text-ink-3">{CALC_SHORT[fn] ?? CALC_LABEL[fn]}</span> <span className="text-ink">{formatCalc(fn, value ?? null, prop)}</span>
+      <span className="text-xs text-ink-3">{CALC_SHORT[fn] ?? CALC_LABEL[fn]}</span> <span className="num font-medium text-ink">{formatCalc(fn, value ?? null, prop)}</span>
     </>
   ) : (
-    <span className="opacity-0 group-hover/calc:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">Calculate</span>
+    <span className="text-xs opacity-0 group-hover/calc:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">Calculate</span>
   );
   if (readOnly) return <div className={cx("num flex h-8 items-center justify-end truncate px-2 text-sm", className)}>{fn ? label : null}</div>;
   return (
     <DM.Root modal={false}>
-      <DM.Trigger className={cx("num flex h-8 w-full items-center justify-end gap-1 truncate px-2 text-sm text-ink-3 outline-none hover:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3", className)} aria-label={`Calculation for ${prop.name}`}>
+      <DM.Trigger className={cx("num flex h-8 w-full items-center justify-end gap-1 truncate px-2 text-sm text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover", className)} aria-label={`Calculation for ${prop.name}`}>
         {label}
       </DM.Trigger>
       <DM.Portal>
@@ -46,7 +46,7 @@ export function CalcCell({ prop, fn, value, onChange, readOnly, className }: { p
             None
           </DM.Item>
           {calcsFor(prop).map((c) => (
-            <DM.Item key={c} className={cx(itemClass, c === fn && "font-semibold text-ink")} onSelect={() => onChange(c)}>
+            <DM.Item key={c} className={cx(itemClass, c === fn && "bg-active text-ink")} onSelect={() => onChange(c)}>
               {CALC_LABEL[c]}
             </DM.Item>
           ))}

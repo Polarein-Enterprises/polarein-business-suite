@@ -17,21 +17,21 @@ export default async function PublicFormPage({ params }: { params: Promise<{ tok
   const form = await loadPublicForm(token);
   if (!form) {
     return (
-      <main className="grid min-h-dvh place-items-center p-6">
+      <main className="grid min-h-dvh place-items-center bg-canvas p-6 text-ink">
         <div className="flex max-w-sm flex-col gap-2 text-center">
-          <h1 className="text-xl font-semibold">This form is unavailable</h1>
+          <h1 className="text-lg font-semibold">This form is unavailable</h1>
           <p className="text-base text-ink-2">It may have been closed or the link is invalid.</p>
         </div>
       </main>
     );
   }
   return (
-    <div className="min-h-dvh">
-      <div className="flex h-10 items-center justify-between border-b border-(--row-line) px-4 text-sm text-ink-3">
-        <span>Form · PBS</span>
-        <span>Anyone with link</span>
+    <div className="min-h-dvh bg-canvas text-ink">
+      <div className="flex h-11 items-center justify-between gap-4 border-b border-line px-4 text-sm text-ink-3">
+        <span className="min-w-0 truncate">{form.tableTitle || "Form"}</span>
+        <span className="shrink-0">Anyone with the link</span>
       </div>
-      <main className="mx-auto w-full max-w-[640px] px-6 pt-10 pb-24">
+      <main className="mx-auto w-full max-w-[640px] px-4 pt-10 pb-24 sm:px-6 sm:pt-16">
         <PublicFormClient {...form} />
       </main>
     </div>

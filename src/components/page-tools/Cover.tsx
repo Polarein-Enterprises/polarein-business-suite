@@ -36,11 +36,11 @@ export const randomGalleryCover = (current?: string | null) => {
   return `gallery:${pool[Math.floor(Math.random() * pool.length)].id}`;
 };
 
-const tabClass = "h-8 border-b-2 border-transparent px-1 text-sm text-ink-2 hover:text-ink data-[state=active]:border-ink data-[state=active]:font-semibold data-[state=active]:text-ink";
+const tabClass = "-mb-px h-8 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink data-[state=active]:border-accent data-[state=active]:text-ink";
 const isHeic = (f: File) => /^image\/hei[cf]$/.test(f.type) || /\.hei[cf]$/i.test(f.name);
 const Alert = ({ text }: { text: string }) =>
   text ? (
-    <p role="alert" className="text-sm text-off-track-ink">
+    <p role="alert" className="text-sm text-danger-ink">
       {text}
     </p>
   ) : null;
@@ -89,7 +89,7 @@ export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { page
             const tile = (e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(`[data-cover-tile][tabindex="0"]`);
             if (tile) (e.preventDefault(), tile.focus(), tile.scrollIntoView({ block: "center" }));
           }}
-          className="pop-in z-50 w-[480px] max-w-[calc(100vw-24px)] rounded-md border border-line bg-canvas p-3"
+          className="pop-in z-50 w-[480px] max-w-[calc(100vw-24px)] rounded-md bg-overlay p-3 shadow-md"
         >
           <Tabs.Root defaultValue="gallery">
             <div className="flex items-center justify-between gap-2 border-b border-line">
@@ -98,12 +98,12 @@ export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { page
                 <Tabs.Trigger value="upload" className={tabClass}>Upload</Tabs.Trigger>
                 <Tabs.Trigger value="link" className={tabClass}>Link</Tabs.Trigger>
               </Tabs.List>
-              <div className="flex gap-3">
-                <button type="button" onClick={() => pick(randomGalleryCover(value))} className="h-8 text-sm text-ink-3 hover:text-ink">
+              <div className="flex gap-1">
+                <button type="button" onClick={() => pick(randomGalleryCover(value))} className="my-0.5 h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
                   Random
                 </button>
                 {onRemove ? (
-                  <button type="button" onClick={() => (onRemove(), setOpen(false))} className="h-8 text-sm text-ink-3 hover:text-ink">
+                  <button type="button" onClick={() => (onRemove(), setOpen(false))} className="my-0.5 h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
                     Remove
                   </button>
                 ) : null}
@@ -112,7 +112,7 @@ export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { page
             <Tabs.Content value="gallery" onKeyDown={moveInGrid} className="flex max-h-[min(440px,60dvh)] flex-col gap-4 overflow-y-auto pt-3 pb-1 outline-none">
               {COVER_GROUPS.map(({ group, label }) => (
                 <section key={group} aria-label={label} className="flex flex-col gap-2">
-                  <h3 className="text-xs text-ink-3">{label}</h3>
+                  <h3 className="text-xs font-medium text-ink-3">{label}</h3>
                   <div className="grid grid-cols-3 gap-2">
                     {COVER_GALLERY.filter((c) => c.group === group).map((c) => (
                       <button
@@ -125,8 +125,8 @@ export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { page
                         title={c.label}
                         onClick={() => pick(`gallery:${c.id}`)}
                         className={cx(
-                          "group/tile relative aspect-[3/1] overflow-hidden rounded-xs border outline-offset-2 focus-visible:outline-2 focus-visible:outline-ink",
-                          c.id === selected ? "border-ink" : "border-line hover:border-ink-3",
+                          "group/tile relative aspect-[3/1] overflow-hidden rounded-sm border outline-offset-2 transition-[border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-(--accent-mark)",
+                          c.id === selected ? "border-accent ring-2 ring-accent-soft" : "border-line hover:border-line-strong hover:shadow-sm",
                         )}
                       >
                         <span aria-hidden style={{ background: c.css }} className="absolute inset-0 transition-transform duration-300 ease-out group-hover/tile:scale-[1.08] motion-reduce:transition-none motion-reduce:group-hover/tile:scale-100" />
@@ -184,7 +184,7 @@ function UploadTab({ pageId, onDone }: { pageId?: string; onDone: (url: string) 
         onDragOver={(e) => (e.preventDefault(), setOver(true))}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
-        className={cx("flex h-32 cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed p-3 text-center text-sm", over ? "border-ink text-ink" : "border-line-strong text-ink-2 hover:text-ink", busy && "pointer-events-none opacity-45")}
+        className={cx("flex h-32 cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed p-3 text-center text-sm transition-colors", over ? "border-accent bg-accent-soft text-ink" : "border-line-strong bg-field text-ink-2 hover:bg-hover hover:text-ink", busy && "pointer-events-none opacity-45")}
       >
         <IconUpload size={18} />
         <span>{busy ? "Uploading…" : "Drop an image here, or choose a file"}</span>
@@ -279,7 +279,7 @@ export function PageCover({
       {locked ? null : (
         <div
           className={cx(
-            "absolute right-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap justify-end gap-1.5 rounded-sm border border-line bg-canvas/90 p-1 transition-opacity",
+            "absolute right-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap justify-end gap-1 rounded-md bg-overlay/95 p-1 shadow-md backdrop-blur-sm transition-opacity",
             // With a title on the cover the bar moves to the top, out of the way of where titles usually sit.
             heroControls ? "top-3" : "bottom-3",
             repositioning ? "" : "opacity-0 group-hover/cover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100",
@@ -456,7 +456,7 @@ export function CoverHero({
           title={pos ? "Drag to move; drop below the cover to put it back" : "Drag onto the cover"}
           onClick={() => (pos ? undefined : onChange({ x: 0, y: 100, align: "left" }))}
           onKeyDown={nudge}
-          className="absolute top-1 right-0 z-10 grid size-6 cursor-grab touch-none place-items-center rounded-xs text-ink-3 opacity-0 transition-opacity group-hover/hero:opacity-100 hover:text-ink focus-visible:opacity-100 active:cursor-grabbing pointer-coarse:opacity-100 min-[768px]:right-auto min-[768px]:-left-7"
+          className="absolute top-1 right-0 z-10 grid size-6 cursor-grab touch-none place-items-center rounded-sm text-ink-4 opacity-0 transition-[opacity,color,background-color] group-hover/hero:opacity-100 hover:bg-hover hover:text-ink-2 focus-visible:opacity-100 active:cursor-grabbing pointer-coarse:opacity-100 min-[768px]:right-auto min-[768px]:-left-7"
         >
           <IconGrip size={16} />
         </button>
@@ -484,7 +484,7 @@ export function CoverHero({
 
 /** The hero's buttons in the cover's hover bar: align, shadow, and back below the cover. */
 export function HeroControls({ pos, onChange }: { pos: HeroPos; onChange: (pos: HeroPos | null) => void }) {
-  const on = "font-semibold text-ink";
+  const on = "bg-active text-ink";
   return (
     <div role="group" aria-label="Title on the cover" className="flex flex-wrap items-center gap-0.5 border-l border-line pl-1.5">
       {/* Phones keep the bar to one row: there the grip places the title, and alignment follows from where it lands. */}

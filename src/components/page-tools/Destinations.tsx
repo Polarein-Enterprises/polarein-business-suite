@@ -56,7 +56,7 @@ export function Destinations({ exclude, selected, onSelect }: { exclude?: string
               type="button"
               onClick={() => onSelect(r)}
               style={{ paddingLeft: query ? 8 : 8 + r.depth * 16 }}
-              className={cx("flex min-h-8 w-full items-center gap-2 rounded-xs pr-2 text-left text-base hover:text-ink", selected === r.key ? "font-semibold text-ink" : "text-ink-2", r.depth === 0 && !query && "font-medium")}
+              className={cx("flex min-h-8 w-full min-w-0 items-center gap-2 rounded-sm pr-2 text-left text-base transition-colors", selected === r.key ? "bg-accent-soft text-ink" : "text-ink-2 hover:bg-hover hover:text-ink", r.depth === 0 && !query && "font-medium")}
             >
               {r.icon}
               <span className="truncate">{query ? r.path : r.label}</span>

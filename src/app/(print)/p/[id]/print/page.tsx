@@ -14,8 +14,8 @@ import { readPageOptions } from "@/lib/page-options";
 
 const CSS = `
   .pbs-print { max-width: 720px; margin: 0 auto; padding: 32px 24px 64px; color: var(--ink); font-size: 15px; line-height: 1.6; }
-  .pbs-print h1.pbs-print-title { font-size: 32px; line-height: 1.2; font-weight: 600; margin: 8px 0 24px; }
-  .pbs-print .pbs-print-cover { height: 180px; border-radius: 4px; background-size: cover; background-position: center; margin-bottom: 24px; }
+  .pbs-print h1.pbs-print-title { font-size: 40px; line-height: 1.2; font-weight: 700; letter-spacing: -0.026em; margin: 8px 0 24px; }
+  .pbs-print .pbs-print-cover { height: 180px; border-radius: 8px; background-size: cover; background-position: center; margin-bottom: 24px; }
   .pbs-print-body h1 { font-size: 24px; font-weight: 600; margin: 28px 0 8px; }
   .pbs-print-body h2 { font-size: 20px; font-weight: 600; margin: 24px 0 6px; }
   .pbs-print-body h3 { font-size: 17px; font-weight: 600; margin: 20px 0 4px; }
@@ -23,7 +23,7 @@ const CSS = `
   .pbs-print-body ul, .pbs-print-body ol { padding-left: 24px; margin: 4px 0; }
   .pbs-print-body ul { list-style: disc; } .pbs-print-body ol { list-style: decimal; }
   .pbs-print-body blockquote { border-left: 2px solid var(--line-strong); padding-left: 12px; color: var(--ink-2); margin: 8px 0; }
-  .pbs-print-body pre { border: 1px solid var(--line); border-radius: 4px; padding: 12px; overflow-x: auto; font-size: 13px; white-space: pre-wrap; }
+  .pbs-print-body pre { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 13px; white-space: pre-wrap; }
   .pbs-print-body code { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; }
   .pbs-print-body table { border-collapse: collapse; margin: 8px 0; } .pbs-print-body td, .pbs-print-body th { border: 1px solid var(--line-strong); padding: 4px 8px; text-align: left; }
   .pbs-print-body img { max-width: 100%; } .pbs-print-body a { text-decoration: underline; }
