@@ -7,11 +7,39 @@
  */
 import "@blocknote/mantine/style.css";
 import { HocuspocusProvider } from "@hocuspocus/provider";
+import { BlockNoteSchema, defaultBlockSpecs, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from "@blocknote/core";
 import { BlockNoteView } from "@blocknote/mantine";
-import { useCreateBlockNote } from "@blocknote/react";
+import { getDefaultReactSlashMenuItems, SuggestionMenuController, useCreateBlockNote, type DefaultReactSuggestionItem } from "@blocknote/react";
 import { useEffect, useState } from "react";
 import * as Y from "yjs";
 import { collabEditorOptions } from "@/lib/collab-editor";
+import { uploadFile } from "@/lib/upload-client";
+import { boardBlock } from "./Board";
+
+const schema = BlockNoteSchema.create({ blockSpecs: { ...defaultBlockSpecs, board: boardBlock() } });
+type PageEditor = typeof schema.BlockNoteEditor;
+
+const BoardIcon = (
+  <svg width={18} height={18} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="1" />
+    <path d="M5.6 6.6h4v3.2h-4zM11.6 11.4h3M5.6 13.2h3.6" />
+  </svg>
+);
+
+/** BlockNote's slash items with "Board" added at the end of the Media group. */
+function slashItems(editor: PageEditor): DefaultReactSuggestionItem[] {
+  const items = getDefaultReactSlashMenuItems(editor);
+  const board: DefaultReactSuggestionItem = {
+    title: "Board",
+    subtext: "Free-position images, files and text",
+    aliases: ["board", "canvas", "freeform", "whiteboard"],
+    group: "Media",
+    icon: BoardIcon,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "board" }),
+  };
+  items.splice(items.findLastIndex((i) => i.group === "Media") + 1 || items.length, 0, board);
+  return items;
+}
 
 type Status = "connecting" | "saved" | "saving" | "offline";
 
@@ -50,7 +78,7 @@ export default function Editor({ pageId, userName }: { pageId: string; userName:
   const { conn, status } = useProvider(pageId);
   return (
     <div className="pbs-editor flex flex-col gap-2">
-      {conn ? <CollabEditor key={conn.doc.guid} {...conn} userName={userName} /> : <div className="h-10" />}
+      {conn ? <CollabEditor key={conn.doc.guid} {...conn} userName={userName} pageId={pageId} /> : <div className="h-10" />}
       <p role="status" aria-live="polite" className="text-xs text-ink-3">
         {LABEL[status]}
       </p>
@@ -58,7 +86,11 @@ export default function Editor({ pageId, userName }: { pageId: string; userName:
   );
 }
 
-function CollabEditor({ doc, provider, userName }: { doc: Y.Doc; provider: HocuspocusProvider; userName: string }) {
-  const editor = useCreateBlockNote(collabEditorOptions(doc, provider.awareness ?? undefined, userName));
-  return <BlockNoteView editor={editor} theme="dark" />;
+function CollabEditor({ doc, provider, userName, pageId }: { doc: Y.Doc; provider: HocuspocusProvider; userName: string; pageId: string }) {
+  const editor = useCreateBlockNote(collabEditorOptions(doc, provider.awareness ?? undefined, userName, { schema, uploadFile: (file: File) => uploadFile(file, pageId) }));
+  return (
+    <BlockNoteView editor={editor} theme="dark" slashMenu={false}>
+      <SuggestionMenuController triggerCharacter="/" getItems={async (query) => filterSuggestionItems(slashItems(editor), query)} />
+    </BlockNoteView>
+  );
 }

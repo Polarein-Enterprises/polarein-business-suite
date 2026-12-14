@@ -849,3 +849,175 @@
   color: var(--ink);
   border-color: var(--line-strong);
 }
+
+/*
+ * Board block (Board.tsx): free-position images, files and text in a 1 px --line box the width of the
+ * column. Selection is a 1 px ink outline, guides are 1 px ink lines across the board; nothing is filled.
+ */
+.pbs-editor .pbs-board {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block: 4px 10px;
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pbs-editor .pbs-board-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.pbs-editor .pbs-board-bar > button {
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--ink-3);
+}
+.pbs-editor .pbs-board-bar > button:hover {
+  color: var(--ink);
+  border-color: var(--line);
+}
+.pbs-editor .pbs-board-status {
+  margin-left: 8px;
+  color: var(--ink-3);
+}
+.pbs-editor .pbs-board-area {
+  position: relative;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.pbs-editor .pbs-board-area:focus-visible {
+  outline: 1px solid var(--line-strong);
+  outline-offset: 0;
+}
+.pbs-editor .pbs-board-item {
+  position: absolute;
+}
+.pbs-editor .pbs-board-item > button,
+.pbs-editor .pbs-board-item > textarea {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  text-align: left;
+  color: var(--ink);
+}
+.pbs-editor .pbs-board-item > button:active {
+  cursor: grabbing;
+}
+.pbs-editor .pbs-board-item[data-selected] > button {
+  outline: 1px solid var(--ink);
+  outline-offset: 0;
+}
+.pbs-editor .pbs-board-item > button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.pbs-editor .pbs-board-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.pbs-editor .pbs-board-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding-inline: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.pbs-editor .pbs-board-file > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pbs-editor .pbs-board-text,
+.pbs-editor .pbs-board-item > textarea {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pbs-editor .pbs-board-text[data-empty] {
+  color: var(--ink-3);
+}
+.pbs-editor .pbs-board-item > textarea {
+  resize: none;
+  cursor: text;
+  background: transparent;
+  outline: 1px solid var(--ink);
+  border: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.pbs-editor .pbs-board-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -4px;
+  border: 1px solid var(--ink);
+  background: var(--canvas);
+  touch-action: none;
+}
+.pbs-editor .pbs-board-handle[data-corner="nw"] { left: 0; top: 0; cursor: nwse-resize; }
+.pbs-editor .pbs-board-handle[data-corner="ne"] { right: 0; top: 0; cursor: nesw-resize; }
+.pbs-editor .pbs-board-handle[data-corner="sw"] { left: 0; bottom: 0; cursor: nesw-resize; }
+.pbs-editor .pbs-board-handle[data-corner="se"] { right: 0; bottom: 0; cursor: nwse-resize; }
+/* Bigger handles where the pointer is a finger. */
+@media (pointer: coarse) {
+  .pbs-editor .pbs-board-handle { width: 17px; height: 17px; margin: -8px; }
+}
+.pbs-editor .pbs-board-guide {
+  position: absolute;
+  background: var(--ink);
+  pointer-events: none;
+}
+/* The bottom edge: drag to change the board's height. */
+.pbs-editor .pbs-board-resize {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 10px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.pbs-editor .pbs-board-resize:hover::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 1px;
+  background: var(--line-strong);
+}
+
+/* File, image, video and audio blocks (uploads): BlockNote's grey "Add image" / file chips become hairlines. */
+.pbs-editor .bn-add-file-button,
+.pbs-editor [data-file-block] .bn-file-name-with-icon {
+  color: var(--ink-2);
+  background-color: transparent !important;
+  border: 1px solid var(--line);
+}
+.pbs-editor .bn-add-file-button:hover,
+.pbs-editor [data-file-block] .bn-file-name-with-icon:hover,
+.pbs-editor .ProseMirror-selectednode .bn-file-name-with-icon {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
