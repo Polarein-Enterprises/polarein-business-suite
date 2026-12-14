@@ -55,8 +55,8 @@ export function ReckonModules({ milestones, showProgress = true }: { milestones:
   if (!milestones.length) return <p className="text-base text-ink-3">No milestones in Reckon.</p>;
   return (
     <ul className="flex flex-col">
-      {milestones.map((m) => (
-        <li key={m.id} className="grid grid-cols-[minmax(0,1fr)_64px] items-center gap-x-4 gap-y-1 border-t border-line py-2.5 first:border-t-0 min-[640px]:grid-cols-[minmax(0,1fr)_56px_96px_40px_88px]">
+      {milestones.map((m, i) => (
+        <li key={m.id} style={{ "--i": i } as React.CSSProperties} className="enter grid grid-cols-[minmax(0,1fr)_64px] items-center gap-x-4 gap-y-1 border-t border-line py-2.5 first:border-t-0 min-[640px]:grid-cols-[minmax(0,1fr)_56px_96px_40px_88px]">
           <span className="truncate text-base text-ink">{m.name}</span>
           <span className="num text-right text-sm text-ink-2">
             {m.done}/{m.total}

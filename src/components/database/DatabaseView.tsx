@@ -246,8 +246,8 @@ export function DatabaseView({
               </tr>
             </thead>
             <tbody>
-              {visible.map((r) => (
-                <tr key={r.id} className="group h-9 border-b border-line hover:text-ink">
+              {visible.map((r, i) => (
+                <tr key={r.id} style={{ "--i": i } as React.CSSProperties} className="enter group h-9 border-b border-line hover:text-ink">
                   {state.props.map((p) => (
                     <td key={p.id} className="h-9 overflow-hidden p-0 align-middle">
                       {p.type === "title" ? (

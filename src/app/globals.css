@@ -1049,7 +1049,7 @@
 }
 @media (min-width: 768px) {
   .app-frame {
-    transition: grid-template-columns 180ms ease;
+    transition: grid-template-columns var(--duration-spring-layout) var(--ease-spring-layout);
   }
   .app-frame > #app-sidebar ~ * {
     grid-column: 2;
@@ -1075,13 +1075,13 @@
     background: var(--canvas);
     transform: translateX(-100%);
     visibility: hidden;
-    transition: transform 180ms ease, visibility 0s linear 180ms;
+    transition: transform var(--duration-spring-layout) var(--ease-spring-layout), visibility 0s linear var(--duration-spring-layout);
   }
   html[data-sidebar="collapsed"][data-sidebar-peek] #app-sidebar,
   html[data-sidebar="collapsed"] #app-sidebar:focus-within {
     transform: none;
     visibility: visible;
-    transition: transform 180ms ease;
+    transition: transform var(--duration-spring-layout) var(--ease-spring-layout);
   }
   html[data-sidebar="collapsed"] .app-sidebar-open {
     display: grid;
@@ -1243,6 +1243,13 @@ main textarea[aria-label="Page title"] {
   --duration-spring-dial: 550ms;
   /* Opacity never rides a spring: a 150 ms ease-out tween (Reckon fades.base), 120 ms for micro, 200 ms for page entry. */
   --duration-fade: 150ms;
+}
+
+/* The page area sets a 6 px rise (RouteEnter); non-inheriting, so rows inside keep their own 12 px. */
+@property --enter-rise {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 12px;
 }
 
 @keyframes reckon-pop {

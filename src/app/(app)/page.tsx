@@ -123,10 +123,10 @@ function Teamspaces({ rows }: { rows: WorkspaceHome["teamspaces"] }) {
             <span className="text-right">Last edited</span>
           </div>
           <ul className="border-t border-line">
-            {rows.map((t) => {
+            {rows.map((t, i) => {
               const meta = [STATUS_LABEL[t.status], t.progress === null || !t.showProgress ? null : `${t.progress}%`, plural(t.memberCount, "member"), plural(t.pageCount, "page"), ago(t.lastEditedAt)];
               return (
-                <li key={t.id} className="border-b border-line">
+                <li key={t.id} className="enter border-b border-line" style={{ "--i": i } as React.CSSProperties}>
                   <TeamspaceDropTarget teamspaceId={t.id} name={t.name}>
                     <Link href={`/t/${t.id}`} className={`${ROW} min-h-14 ${TS_GRID}`}>
                       <span className="flex min-w-0 items-center gap-3">
@@ -173,8 +173,8 @@ function Recent({ rows }: { rows: WorkspaceHome["recent"] }) {
     <Section title="Recently edited">
       {rows.length ? (
         <ul className="border-t border-line">
-          {rows.map((p) => (
-            <li key={p.id} className="border-b border-line">
+          {rows.map((p, i) => (
+            <li key={p.id} className="enter border-b border-line" style={{ "--i": i } as React.CSSProperties}>
               <PageLink id={p.id} title={p.title} className={`${ROW} min-h-11 ${RECENT_GRID}`}>
                 <span className="flex min-w-0 items-center gap-3">
                   <Glyph emoji={p.iconEmoji} fallback={<IconPage size={16} className="text-ink-3" />} />
@@ -202,8 +202,8 @@ function PageList({ rows, empty }: { rows: WorkspaceHome["myPages"]; empty: stri
   if (!rows.length) return <Empty>{empty}</Empty>;
   return (
     <ul className="border-t border-line">
-      {rows.map((p) => (
-        <li key={p.id} className="border-b border-line">
+      {rows.map((p, i) => (
+        <li key={p.id} className="enter border-b border-line" style={{ "--i": i } as React.CSSProperties}>
           <PageLink id={p.id} title={p.title} className="group grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 py-2">
             <span className="flex min-w-0 items-center gap-3">
               <Glyph emoji={p.iconEmoji} fallback={<IconPage size={16} className="text-ink-3" />} />

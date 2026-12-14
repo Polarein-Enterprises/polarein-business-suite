@@ -151,11 +151,12 @@ export function MemberList({
         onFocus={() => !active && ids[0] && setActive(ids[0])}
         className={cx("group/list flex flex-col outline-none", !compact && "-mt-2")}
       >
-        {people.map((p) => {
+        {people.map((p, i) => {
           const on = selectedSet.has(p.id);
           return (
             <div
               key={p.id}
+              style={{ "--i": i } as React.CSSProperties}
               id={optId(p.id)}
               role="option"
               aria-selected={on}
@@ -179,6 +180,7 @@ export function MemberList({
                 }
               }}
               className={cx(
+                "enter",
                 grid,
                 compact ? "min-h-8 cursor-default select-none rounded-xs text-base" : "min-h-11 cursor-default py-1.5 select-none rounded-xs border-b border-line text-base",
                 "group-focus-visible/list:data-active:outline group-focus-visible/list:data-active:outline-1 group-focus-visible/list:data-active:-outline-offset-1 group-focus-visible/list:data-active:outline-ink",

@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useState, useTransition, type DragEvent, type ReactNode } from "react";
 import { createPage, duplicatePage, movePage, moveTeamspace, setFavorite, trashPage } from "@/server/actions";
 import { IconButton } from "@/components/ui/Button";
-import { IconChevronDown, IconChevronRight, IconCopy, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
+import { IconChevronRight, IconCopy, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
 import { AddMenu } from "@/components/database/AddMenu";
 import { cx } from "@/components/ui/cx";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
@@ -168,7 +168,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, order, show
 
 type Drop = "before" | "inside" | "after" | null;
 
-function Row({ node, depth }: { node: TreeNode; depth: number }) {
+function Row({ node, depth, index = 0 }: { node: TreeNode; depth: number; index?: number }) {
   const router = useRouter();
   const pathname = usePathname();
   const { dragId, setDragId, siblingsOf } = useTree();
@@ -219,8 +219,9 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         }}
         onDragLeave={() => setDrop(null)}
         onDrop={onDrop}
-        style={{ paddingLeft: 4 + depth * 14 }}
+        style={{ paddingLeft: 4 + depth * 14, "--i": index } as React.CSSProperties}
         className={cx(
+          depth > 0 && "enter",
           "group relative flex h-8 items-center gap-1 rounded-xs pr-1 text-base",
           active ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
           dragId === node.id && "opacity-45",
@@ -235,7 +236,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
           onClick={() => toggle(node.id)}
           className={cx("grid size-6 shrink-0 place-items-center text-ink-3 hover:text-ink", !node.children.length && "invisible")}
         >
-          {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+          <IconChevronRight size={14} className={cx("transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")} />
         </button>
         <Link href={`/p/${node.id}`} className="flex min-w-0 flex-1 items-center gap-2" aria-current={active ? "page" : undefined}>
           <span className="w-4 shrink-0 text-center text-sm">{node.iconEmoji ?? (node.kind === "database" ? <IconTable size={15} className="inline text-ink-3" /> : <IconPage size={15} className="inline text-ink-3" />)}</span>
@@ -263,7 +264,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
           )}
         </span>
       </div>
-      {open ? node.children.map((c) => <Row key={c.id} node={c} depth={depth + 1} />) : null}
+      {open ? node.children.map((c, i) => <Row key={c.id} node={c} depth={depth + 1} index={i} />) : null}
     </>
   );
 }

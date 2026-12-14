@@ -53,9 +53,10 @@ function DropZone({ mime, onDrop, className, children }: { mime: string; onDrop:
 function MemberRows({ members, meId, pending, onRemove, onDragging }: { members: Member[]; meId: string; pending: boolean; onRemove: (m: MemberRef) => void; onDragging?: (on: boolean) => void }) {
   return (
     <ul className="flex flex-col">
-      {members.map((m) => (
+      {members.map((m, i) => (
         <li
           key={m.userId}
+          style={{ "--i": i } as React.CSSProperties}
           draggable
           onDragStart={(e) => {
             e.dataTransfer.effectAllowed = "move";
@@ -64,7 +65,7 @@ function MemberRows({ members, meId, pending, onRemove, onDragging }: { members:
             setTimeout(() => onDragging?.(true));
           }}
           onDragEnd={() => onDragging?.(false)}
-          className="flex cursor-default items-center gap-3 border-b border-line py-2.5"
+          className="enter flex cursor-default items-center gap-3 border-b border-line py-2.5"
         >
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-base text-ink">
