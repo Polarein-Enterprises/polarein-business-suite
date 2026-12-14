@@ -1,16 +1,19 @@
 import { colorOf, fmt, type ChartGroup } from "./shared";
 
-export function Donut({ groups, total, format = fmt }: { groups: ChartGroup[]; total: number; format?: (n: number | null) => string }) {
-  const R = 52, C = 2 * Math.PI * R;
+export function Donut({ groups, total, format = fmt, pie = false }: { groups: ChartGroup[]; total: number; format?: (n: number | null) => string; pie?: boolean }) {
+  const R = pie ? 26 : 52;
+  const W = pie ? 52 : 16;
+  const C = 2 * Math.PI * R;
   let at = 0;
   return (
     <div className="flex flex-wrap items-center gap-6">
       <svg viewBox="0 0 140 140" className="size-36 shrink-0 -rotate-90" role="img" aria-label={groups.map((g) => `${g.label}: ${format(g.value)}`).join(", ")}>
-        <circle cx={70} cy={70} r={R} fill="none" stroke="var(--line)" strokeWidth={16} />
+        <circle cx={70} cy={70} r={R} fill="none" stroke="var(--line)" strokeWidth={W} />
         {total
           ? groups.map((g, i) => {
               const len = (g.value / total) * C;
-              const el = <circle key={g.key} cx={70} cy={70} r={R} fill="none" stroke={colorOf(g, i)} strokeWidth={16} strokeDasharray={`${Math.max(0, len - 1.5)} ${C}`} strokeDashoffset={-at} />;
+              const gap = pie ? 0.8 : 1.5;
+              const el = <circle key={g.key} cx={70} cy={70} r={R} fill="none" stroke={colorOf(g, i)} strokeWidth={W} strokeDasharray={`${Math.max(0, len - gap)} ${C}`} strokeDashoffset={-at} />;
               at += len;
               return el;
             })

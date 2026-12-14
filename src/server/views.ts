@@ -9,7 +9,7 @@ import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { atLeast } from "@/lib/access";
 import type { Prop, Row } from "@/lib/props/types";
 import { applyView, groupPath, sliceGroups, type ViewCtx, type ViewGroup, type ViewResult } from "@/lib/views/apply";
-import { chartApplySpec } from "@/lib/views/charts";
+import { chartApplySpec, resolveChartConfig } from "@/lib/views/charts";
 import { defaultSpec, readViewSpec, type ViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
 import { getProps, workspacePeople } from "./databases";
@@ -117,7 +117,7 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
       have?.people ?? workspacePeople(user),
     ]);
     const rowTitles = await attachLinks(user, props, stored);
-    const ctx: ViewCtx = { me: user.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
+    const ctx: ViewCtx = { me: user.id, databaseId, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
     const rows = withVolatile(stored, props, { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now: ctx.now });
     return {
       total,
@@ -129,17 +129,27 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
 
   const [stored, people] = await Promise.all([loadRows(databaseId, { covers: needsCovers }), have?.people ?? workspacePeople(user)]);
   const rowTitles = await attachLinks(user, props, stored);
-  const ctx: ViewCtx = { me: user.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
+  const ctx: ViewCtx = { me: user.id, databaseId, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
   // Volatile formulas (now/today) aren't stored; the table engine (1D) evaluates them here, on read.
   const rows = withVolatile(stored, props, { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now: ctx.now });
-  const effective = spec.type === "chart" ? chartApplySpec(spec, props) : spec;
+  const effective =
+    spec.type === "chart"
+      ? chartApplySpec(spec, props)
+      : spec.type === "number"
+        ? chartApplySpec({ ...spec, chart: { ...resolveChartConfig(spec, props), kind: "number", x: undefined, split: undefined } }, props)
+        : spec;
   const full = applyView(rows, props, effective, ctx, search);
   if (opts.groupKey !== undefined) {
     const offset = Math.max(0, opts.offset ?? 0);
     const cut = (g: ViewResult["groups"][number], path: string) => ({ ...g, rows: path === opts.groupKey ? g.rows.slice(offset, offset + effective.loadLimit) : [] });
     return { ...full, all: rows.length, groups: full.groups.map((g) => (g.sub ? { ...g, rows: [], sub: g.sub.map((s) => cut(s, groupPath(g.key, s.key))) } : cut(g, g.key))) } as ViewData;
   }
-  const slicedSpec = spec.type === "calendar" || spec.type === "timeline" ? { ...effective, loadLimit: Math.max(effective.loadLimit, 500) as ViewSpec["loadLimit"] } : spec.type === "chart" ? { ...effective, loadLimit: 0 as never } : effective;
+  const slicedSpec =
+    spec.type === "calendar" || spec.type === "timeline"
+      ? { ...effective, loadLimit: Math.max(effective.loadLimit, 500) as ViewSpec["loadLimit"] }
+      : spec.type === "chart" || spec.type === "number"
+        ? { ...effective, loadLimit: 0 as never }
+        : effective;
   return { ...sliceGroups(full, slicedSpec, opts.shown), all: rows.length } as ViewData;
 }
 

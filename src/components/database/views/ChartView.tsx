@@ -82,7 +82,7 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
           ) : chart.kind === "line" ? (
             <Line groups={groups} format={format} labels={chart.labels} grid={chart.grid} />
           ) : (
-            <Donut groups={groups} total={total} format={format} />
+            <Donut groups={groups} total={total} format={format} pie={chart.kind === "pie"} />
           )}
         </div>
       )}
@@ -121,7 +121,8 @@ function ChartSettings({
               <option value="bar">Vertical bar</option>
               <option value="hbar">Horizontal bar</option>
               <option value="line">Line</option>
-              <option value="donut">Donut / pie</option>
+              <option value="pie">Pie</option>
+              <option value="donut">Donut</option>
               <option value="number">Number</option>
             </select>
             {chart.kind !== "number" ? (

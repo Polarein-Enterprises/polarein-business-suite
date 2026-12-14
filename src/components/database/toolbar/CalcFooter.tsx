@@ -3,7 +3,7 @@
 /* Per-column calculation cell for a table footer (whole view or one group): pick a function, see its value. */
 import { DropdownMenu as DM } from "radix-ui";
 import { cx } from "@/components/ui/cx";
-import { formatNumber } from "@/lib/number-format";
+import { formatDuration, formatNumber } from "@/lib/number-format";
 import type { CalcFn, Prop } from "@/lib/props/types";
 import type { CalcValue } from "@/lib/views/apply";
 import { CALC_LABEL, CALC_SHORT, calcsFor } from "@/lib/views/spec";
@@ -19,7 +19,10 @@ export function formatCalc(fn: CalcFn, v: CalcValue, prop: Prop): string {
   if (typeof v === "string") return /^\d{4}-\d{2}-\d{2}$/.test(v) ? `${Number(v.slice(8))} ${MONTHS[Number(v.slice(5, 7)) - 1]} ${v.slice(0, 4)}` : v;
   if (PERCENT.includes(fn)) return `${Math.round(v * 10) / 10}%`;
   if (fn === "date_range") return `${v} ${v === 1 ? "day" : "days"}`;
-  if (NUMERIC.includes(fn)) return formatNumber(v, prop.config?.number ?? prop.config?.formula?.format);
+  if (NUMERIC.includes(fn)) {
+    if (prop.type === "duration") return formatDuration(Math.round(v));
+    return formatNumber(v, prop.config?.number ?? prop.config?.formula?.format);
+  }
   return v.toLocaleString("en-IN");
 }
 

@@ -49,6 +49,7 @@ import { CalendarView } from "./views/CalendarView";
 import { ChartView } from "./views/ChartView";
 import { GalleryView } from "./views/GalleryView";
 import { ListView } from "./views/ListView";
+import { NumberView } from "./views/NumberView";
 import { TimelineView } from "./views/TimelineView";
 
 // The table page's own comments (page-level threads in its doc): the editor in comments-only mode.
@@ -93,8 +94,9 @@ const VIEW_COMPONENTS: Partial<Record<ViewType, ComponentType<ViewProps>>> = {
   calendar: CalendarView,
   timeline: TimelineView,
   chart: ChartView,
+  number: NumberView,
 };
-const TYPE_NAME: Record<ViewType, string> = { table: "Table", board: "Board", list: "List", gallery: "Gallery", calendar: "Calendar", timeline: "Timeline", chart: "Chart" };
+const TYPE_NAME: Record<ViewType, string> = { table: "Table", board: "Board", list: "List", gallery: "Gallery", calendar: "Calendar", timeline: "Timeline", chart: "Chart", number: "Number" };
 const EMOJIS = "📄 📝 📌 📁 🗂️ 📊 📈 📅 🗓️ ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🧭 📦 🚚 📣".split(" ");
 
 export function DatabaseView({

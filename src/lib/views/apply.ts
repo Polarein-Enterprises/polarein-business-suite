@@ -9,6 +9,10 @@ import { isGroup, kindOf, NO_VALUE, type Bucket, type Condition, type FilterGrou
 export type ViewCtx = {
   /** Viewer id, for "me". */
   me: string;
+  /** Optional client/company mapping (AC-10/AC-23), for "my company" filters. */
+  myCompany?: string | null;
+  /** Current database id, for resolving self-relations on sub-items. */
+  databaseId?: string;
   timeZone: string;
   weekStart: "monday" | "sunday";
   now: Date;
@@ -147,6 +151,10 @@ function compileCondition(c: Condition, byId: Map<string, P>, ctx: ViewCtx): Com
   if (c.op === "unchecked") return (r) => get(r) !== true;
   let val = c.value;
   if ((val as { token?: string } | null)?.token === "me") val = ctx.me;
+  if ((val as { token?: string } | null)?.token === "my_company") {
+    if (!ctx.myCompany) return () => false; // AC-10 fail closed when caller has no company mapped
+    val = ctx.myCompany;
+  }
   if (!NO_VALUE.includes(c.op) && (val === undefined || val === null || val === "")) return null; // incomplete: doesn't filter
 
   if (kind === "text") {
@@ -432,9 +440,26 @@ function searchRows<T extends R>(rows: T[], props: P[], q: string, ctx: ViewCtx)
  * calculations. Slice with `sliceGroups` before sending to a client.
  */
 export function applyView(rows: R[], props: P[], spec: ViewSpec, ctx: ViewCtx, search = spec.search): ViewResult {
+  let baseRows = rows;
+  if (spec.subItems === "top") {
+    const parentProp = props.find(
+      (p) =>
+        p.type === "relation" &&
+        ((ctx.databaseId && p.config?.relation?.databaseId === ctx.databaseId) || p.config?.relation?.limit === 1) &&
+        /parent/i.test(p.name),
+    );
+    if (parentProp) {
+      const allIds = new Set(rows.map((r) => r.id));
+      baseRows = rows.filter((r) => {
+        const rv = r.props[parentProp.id];
+        const pid = Array.isArray(rv) && rv[0] ? (typeof rv[0] === "string" ? rv[0] : (rv[0] as { id?: string }).id) : null;
+        return !pid || pid === r.id || !allIds.has(pid);
+      });
+    }
+  }
   const byId = new Map(props.map((p) => [p.id, p]));
   const pred = compileFilter(spec.filter, props, ctx);
-  const filtered = sortRows(searchRows(rows.filter(pred), props, search, ctx), props, spec.sorts, ctx);
+  const filtered = sortRows(searchRows(baseRows.filter(pred), props, search, ctx), props, spec.sorts, ctx);
   const calcs = calcsOf(filtered, spec, byId, ctx);
   const groups = (spec.group && groupRows(filtered, spec.group, byId, spec, ctx, spec.subGroup)) || [
     { key: ALL, label: "", count: filtered.length, calcs, rows: filtered as Row[] },

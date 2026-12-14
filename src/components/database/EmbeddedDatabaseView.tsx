@@ -22,6 +22,7 @@ import { SortEditor } from "./toolbar/SortEditor";
 import { TableView } from "./views/TableView";
 import { BoardView } from "./views/BoardView";
 import { ListView } from "./views/ListView";
+import { NumberView } from "./views/NumberView";
 import { GalleryView } from "./views/GalleryView";
 import { CalendarView } from "./views/CalendarView";
 import { TimelineView } from "./views/TimelineView";
@@ -36,6 +37,7 @@ const VIEW_COMPONENTS: Partial<Record<ViewType, ComponentType<ViewProps>>> = {
   calendar: CalendarView,
   timeline: TimelineView,
   chart: ChartView,
+  number: NumberView,
 };
 
 const TYPE_LABEL: Record<ViewType, string> = {
@@ -46,6 +48,7 @@ const TYPE_LABEL: Record<ViewType, string> = {
   calendar: "Calendar",
   timeline: "Timeline",
   chart: "Chart",
+  number: "Number",
 };
 
 export function EmbeddedDatabaseView({

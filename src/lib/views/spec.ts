@@ -22,7 +22,7 @@ export type Condition = { propId: string; op: FilterOp; value?: unknown };
 export type FilterGroup = { op: "and" | "or"; children: (Condition | FilterGroup)[] };
 export type Bucket = "day" | "week" | "month" | "quarter" | "year" | "relative" | { size: number };
 export type GroupBy = { propId: string; bucket?: Bucket; hideEmpty: boolean; order: "asc" | "desc" | "manual"; manual?: string[]; collapsed: string[]; collapseOlder?: boolean; opened?: string[] };
-export type ViewType = "table" | "board" | "list" | "gallery" | "calendar" | "timeline" | "chart";
+export type ViewType = "table" | "board" | "list" | "gallery" | "calendar" | "timeline" | "chart" | "number";
 export type ViewSort = { propId: string; dir: "asc" | "desc" };
 export type ViewProp = { id: string; visible: boolean; width?: number; wrap?: boolean };
 export type ViewSpec = {
@@ -44,7 +44,7 @@ export type ViewSpec = {
   calendar?: { datePropId: string; weekends: boolean; start: "monday" | "sunday" };
   timeline?: { startPropId: string; endPropId?: string; zoom: "day" | "week" | "month" | "quarter" | "year"; showTable: boolean; depPropId?: string };
   chart?: {
-    kind: "bar" | "hbar" | "line" | "donut" | "number";
+    kind: "bar" | "hbar" | "line" | "pie" | "donut" | "number";
     x?: { propId: string; bucket?: GroupBy["bucket"] };
     y: { fn: CalcFn; propId?: string };
     split?: string;
@@ -56,12 +56,13 @@ export type ViewSpec = {
   };
   colorRules: { filter: FilterGroup; color: OptionColor; target: "row" | string }[];
   subItems?: "nested" | "flat" | "top";
+  defaultTemplateId?: string | null;
 };
 
 export const MAX_DEPTH = 3;
 export const MAX_CONDITIONS = 50;
 export const LOAD_LIMITS = [10, 25, 50, 100, 500] as const;
-export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline", "chart"] as const;
+export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline", "chart", "number"] as const;
 export const RELATIVE_DATES = ["today", "tomorrow", "yesterday", "this_week", "last_week", "next_week", "this_month", "last_month", "next_month", "this_year", "past_days", "next_days"] as const;
 
 export const isGroup = (c: Condition | FilterGroup): c is FilterGroup => "children" in c;
@@ -206,7 +207,7 @@ const FIELDS = {
     .optional(),
   chart: z
     .object({
-      kind: z.enum(["bar", "hbar", "line", "donut", "number"]),
+      kind: z.enum(["bar", "hbar", "line", "pie", "donut", "number"]),
       x: z.object({ propId, bucket: bucket.optional() }).optional(),
       y: z.object({ fn: z.enum(CALC_FNS), propId: propId.optional() }),
       split: propId.optional(),
@@ -219,6 +220,7 @@ const FIELDS = {
     .optional(),
   colorRules: z.array(z.object({ filter: filterGroup, color: z.enum(COLORS), target: z.string().min(1).max(64) })).max(50),
   subItems: z.enum(["nested", "flat", "top"]).optional(),
+  defaultTemplateId: z.string().uuid().nullable().optional(),
 };
 
 /** Shape check for a whole spec (no property ids checked; see validateViewSpec). */

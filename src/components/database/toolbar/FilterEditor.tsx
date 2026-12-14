@@ -219,6 +219,30 @@ function ValueInput({ prop, op, value, people, onChange }: { prop: Prop; op: Fil
     }
     return <DateValue value={value} onChange={onChange} relativeOnly={op === "relative"} />;
   }
+  if (prop.type === "relation") {
+    const isCo = (value as { token?: string } | null)?.token === "my_company";
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => onChange(isCo ? undefined : { token: "my_company" })}
+          className={cx("h-8 rounded-xs border px-2 text-xs", isCo ? "border-ink text-ink" : "border-line text-ink-3 hover:text-ink")}
+          title="Filter rows matching the signed-in client company (AC-10)"
+        >
+          My company
+        </button>
+        {!isCo ? (
+          <input
+            aria-label="Row id"
+            value={value === undefined || value === null ? "" : String(value)}
+            onChange={(e) => onChange(e.target.value || undefined)}
+            placeholder="Row id…"
+            className={cx(inputClass, "w-28")}
+          />
+        ) : null}
+      </div>
+    );
+  }
   return (
     <input
       aria-label="Value"
