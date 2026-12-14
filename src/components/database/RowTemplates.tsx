@@ -27,8 +27,12 @@ const CHANGED = "pbs:row-templates-changed";
 export const openRowTemplates = () => window.dispatchEvent(new Event(OPEN));
 const changed = () => window.dispatchEvent(new Event(CHANGED));
 
-/** The template the plain "New" button uses in this view: the view's own default, else the table's. */
-const defaultFor = (list: RowTemplate[], viewId: string | null) => list.find((t) => t.isDefault && viewId && t.viewId === viewId) ?? list.find((t) => t.isDefault && !t.viewId);
+/**
+ * The template the plain "New" button uses in this view: the view's spec default (defaultTemplateId), else a
+ * template marked default for the view, else the table's. Same order as addRowFrom.
+ */
+const defaultFor = (list: RowTemplate[], viewId: string | null, viewDefaultId?: string | null) =>
+  list.find((t) => viewDefaultId && t.id === viewDefaultId) ?? list.find((t) => t.isDefault && viewId && t.viewId === viewId) ?? list.find((t) => t.isDefault && !t.viewId);
 
 function useTemplates(databaseId: string) {
   const [list, setList] = useState<RowTemplate[] | null>(null);
@@ -46,12 +50,12 @@ function useTemplates(databaseId: string) {
 }
 
 /** Items for the "New ▾" menu: each template, "Empty row" when a default is set, and "Templates…". */
-export function RowTemplateItems({ databaseId, viewId, onNew, canManage = true }: { databaseId: string; viewId: string | null; onNew: (templateId: string | null) => void; canManage?: boolean }) {
+export function RowTemplateItems({ databaseId, viewId, viewDefaultId, onNew, canManage = true }: { databaseId: string; viewId: string | null; viewDefaultId?: string | null; onNew: (templateId: string | null) => void; canManage?: boolean }) {
   const [list] = useTemplates(databaseId);
-  const def = list ? defaultFor(list, viewId) : undefined;
+  const def = list ? defaultFor(list, viewId, viewDefaultId) : undefined;
   return (
     <>
-      {list?.length ? <DM.Label className="px-2 pt-1 pb-0.5 text-xs text-ink-3">Templates</DM.Label> : null}
+      {list?.length ? <DM.Label className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-ink-3">Templates</DM.Label> : null}
       {list?.map((t) => (
         <DM.Item key={t.id} className={itemClass} onSelect={() => onNew(t.id)}>
           <IconDocument size={15} /> <span className="flex-1 truncate">{t.name}</span>
@@ -76,7 +80,24 @@ export function RowTemplateItems({ databaseId, viewId, onNew, canManage = true }
 type Draft = { id?: string; name: string; defaults: Record<string, unknown> };
 
 /** The template manager. Mount once per table page; it opens on openRowTemplates(). */
-export function RowTemplatesDialog({ databaseId, viewId, viewName, props, people }: { databaseId: string; viewId: string | null; viewName: string; props: Prop[]; people: Person[] }) {
+export function RowTemplatesDialog({
+  databaseId,
+  viewId,
+  viewName,
+  props,
+  people,
+  viewDefaultId,
+  onViewDefault,
+}: {
+  databaseId: string;
+  viewId: string | null;
+  viewName: string;
+  props: Prop[];
+  people: Person[];
+  /** The view's spec.defaultTemplateId (7.2.9), and how to change it (saves the view); absent when the view can't be saved. */
+  viewDefaultId?: string | null;
+  onViewDefault?: (templateId: string | null) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useTemplates(databaseId);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -91,7 +112,7 @@ export function RowTemplatesDialog({ databaseId, viewId, viewName, props, people
   }, []);
 
   const fields = props.filter((p) => p.type !== "title" && REGISTRY[p.type]?.editable);
-  const def = list ? defaultFor(list, viewId) : undefined;
+  const def = list ? defaultFor(list, viewId, viewDefaultId) : undefined;
   const edit = (t: RowTemplate | null) => {
     setError(null);
     setDraft(t ? { id: t.id, name: t.name, defaults: t.defaults } : { name: "", defaults: {} });
@@ -111,8 +132,16 @@ export function RowTemplatesDialog({ databaseId, viewId, viewName, props, people
       const r = await saveRowTemplate(databaseId, draft);
       if (!r.ok) return setError(r.error);
       const wasDefault = draft.id && draft.id === def?.id;
-      if (isDefault && !wasDefault) await setDefaultRowTemplate(databaseId, r.data, viewId);
-      if (!isDefault && wasDefault) await setDefaultRowTemplate(databaseId, null, def?.viewId ?? null);
+      if (viewId && onViewDefault) {
+        if (isDefault && !wasDefault) onViewDefault(r.data);
+        if (!isDefault && wasDefault) {
+          if (viewDefaultId === draft.id) onViewDefault(null);
+          else await setDefaultRowTemplate(databaseId, null, def?.viewId ?? null);
+        }
+      } else {
+        if (isDefault && !wasDefault) await setDefaultRowTemplate(databaseId, r.data, viewId);
+        if (!isDefault && wasDefault) await setDefaultRowTemplate(databaseId, null, def?.viewId ?? null);
+      }
       setDraft(null);
       changed();
     });
@@ -135,7 +164,7 @@ export function RowTemplatesDialog({ databaseId, viewId, viewName, props, people
         draft ? (
           <>
             {draft.id ? (
-              <Button variant="ghost" icon={<IconTrash size={14} />} onClick={() => remove(draft.id!)} disabled={pending} className="mr-auto text-danger">
+              <Button variant="ghost" icon={<IconTrash size={14} />} onClick={() => remove(draft.id!)} disabled={pending} className="mr-auto text-danger-ink! hover:bg-danger-soft!">
                 Delete
               </Button>
             ) : null}
@@ -159,7 +188,7 @@ export function RowTemplatesDialog({ databaseId, viewId, viewName, props, people
               const tokenName = p.type === "person" ? "me" : p.type === "date" ? "today" : null;
               const prop = { ...p, options: opts[p.id] ?? p.options };
               return (
-                <div key={p.id} className="grid min-h-9 grid-cols-[9rem_1fr_auto] items-center gap-2 border-b border-line">
+                <div key={p.id} className="grid min-h-9 grid-cols-[9rem_1fr_auto] items-center gap-2 border-b border-(--row-line)">
                   <span className="truncate text-sm text-ink-3">{p.name}</span>
                   <div className={cx("min-w-0", token && "pointer-events-none opacity-45")}>
                     <Cell
@@ -190,18 +219,29 @@ export function RowTemplatesDialog({ databaseId, viewId, viewName, props, people
             <input type="checkbox" className={checkClass} checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />
             Default for {viewId ? `the “${viewName}” view` : "this table"} <span className="text-sm text-ink-3">(the New button uses it)</span>
           </label>
-          {error ? <p role="alert" className="text-sm text-off-track-ink">{error}</p> : null}
+          {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
           <button type="submit" hidden />
         </form>
       ) : (
         <div className="flex flex-col">
           {list?.length === 0 ? <p className="pb-2 text-sm text-ink-3">No templates yet.</p> : null}
           {list?.map((t) => (
-            <button key={t.id} type="button" className={typeItem} onClick={() => edit(t)}>
-              <IconDocument size={14} /> <span className="flex-1 truncate">{t.name}</span>
-              {t.id === def?.id ? <span className="text-xs text-ink-3">Default</span> : null}
-              <span className="num text-xs text-ink-3">{Object.keys(t.defaults).length} values</span>
-            </button>
+            <div key={t.id} className="group flex items-center">
+              <button type="button" className={cx(typeItem, "min-w-0 flex-1")} onClick={() => edit(t)}>
+                <IconDocument size={14} /> <span className="flex-1 truncate">{t.name}</span>
+                {t.id === def?.id ? <span className="text-xs text-ink-3">Default</span> : null}
+                <span className="num text-xs text-ink-3">{Object.keys(t.defaults).length} values</span>
+              </button>
+              {viewId && onViewDefault && t.id !== def?.id ? (
+                <button
+                  type="button"
+                  onClick={() => onViewDefault(t.id)}
+                  className="h-7 shrink-0 rounded-sm px-2 text-xs text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
+                >
+                  Set as default for this view
+                </button>
+              ) : null}
+            </div>
           ))}
           <button type="button" className={cx(typeItem, "mt-1")} onClick={() => edit(null)}>
             <IconPlus size={14} /> New template
