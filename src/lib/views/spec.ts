@@ -22,7 +22,7 @@ export type Condition = { propId: string; op: FilterOp; value?: unknown };
 export type FilterGroup = { op: "and" | "or"; children: (Condition | FilterGroup)[] };
 export type Bucket = "day" | "week" | "month" | "quarter" | "year" | "relative" | { size: number };
 export type GroupBy = { propId: string; bucket?: Bucket; hideEmpty: boolean; order: "asc" | "desc" | "manual"; manual?: string[]; collapsed: string[]; collapseOlder?: boolean; opened?: string[] };
-export type ViewType = "table" | "board" | "list" | "gallery" | "calendar" | "timeline" | "chart" | "number";
+export type ViewType = "table" | "board" | "list" | "gallery" | "calendar" | "timeline" | "chart" | "number" | "workload";
 export type ViewSort = { propId: string; dir: "asc" | "desc" };
 export type ViewProp = { id: string; visible: boolean; width?: number; wrap?: boolean };
 export type ViewSpec = {
@@ -57,12 +57,25 @@ export type ViewSpec = {
   colorRules: { filter: FilterGroup; color: OptionColor; target: "row" | string }[];
   subItems?: "nested" | "flat" | "top";
   defaultTemplateId?: string | null;
+  /** 7.2.19 workload: missing or stale property ids fall back to defaults in src/lib/views/workload.ts. capacity is per person per day;
+   * weekCapacity overrides a person's week (default 5 × the day); weekends false hides Sat/Sun and keeps work off them. */
+  workload?: {
+    personPropId?: string;
+    datePropId?: string;
+    effortPropId?: string;
+    openPropId?: string | null;
+    unit: "day" | "week";
+    weeks: number;
+    capacity: Record<string, number>;
+    weekends?: boolean;
+    weekCapacity?: Record<string, number>;
+  };
 };
 
 export const MAX_DEPTH = 3;
 export const MAX_CONDITIONS = 50;
 export const LOAD_LIMITS = [10, 25, 50, 100, 500] as const;
-export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline", "chart", "number"] as const;
+export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline", "chart", "number", "workload"] as const;
 export const RELATIVE_DATES = ["today", "tomorrow", "yesterday", "this_week", "last_week", "next_week", "this_month", "last_month", "next_month", "this_year", "past_days", "next_days"] as const;
 
 export const isGroup = (c: Condition | FilterGroup): c is FilterGroup => "children" in c;
@@ -167,7 +180,7 @@ export const CALC_SHORT: Partial<Record<CalcFn, string>> = {
 
 const CALC_FNS = Object.keys(CALC_LABEL) as [CalcFn, ...CalcFn[]];
 const FILTER_OPS = Object.keys(OP_LABEL) as [FilterOp, ...FilterOp[]];
-const COLORS = ["gray", "blue", "pink", "olive", "teal", "green", "amber", "red", "purple"] as const;
+const COLORS = ["gray", "blue", "pink", "olive", "teal", "green", "amber", "red", "purple", "orange"] as const;
 const propId = z.string().min(1).max(64);
 const bucket = z.union([z.enum(["day", "week", "month", "quarter", "year", "relative"]), z.object({ size: z.number().positive().max(1e12) })]);
 
@@ -221,6 +234,19 @@ const FIELDS = {
   colorRules: z.array(z.object({ filter: filterGroup, color: z.enum(COLORS), target: z.string().min(1).max(64) })).max(50),
   subItems: z.enum(["nested", "flat", "top"]).optional(),
   defaultTemplateId: z.string().uuid().nullable().optional(),
+  workload: z
+    .object({
+      personPropId: propId.optional(),
+      datePropId: propId.optional(),
+      effortPropId: propId.optional(),
+      openPropId: propId.nullable().optional(),
+      unit: z.enum(["day", "week"]).catch("day"),
+      weeks: z.number().int().min(1).max(12).catch(2),
+      capacity: z.record(z.string().max(64), z.number().min(0).max(1000)).catch({}),
+      weekends: z.boolean().optional().catch(undefined),
+      weekCapacity: z.record(z.string().max(64), z.number().min(0).max(7000)).optional().catch(undefined),
+    })
+    .optional(),
 };
 
 /** Shape check for a whole spec (no property ids checked; see validateViewSpec). */
