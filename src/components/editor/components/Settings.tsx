@@ -16,9 +16,9 @@ import { ME, TODAY, type Config, type Kind } from "@/lib/components";
 import type { Person } from "@/components/database/cells";
 import { fetchTable, useLoad, type TableData } from "./data";
 
-const control = cx(fieldClass, "border-line-input h-8 px-2 text-base [color-scheme:dark]");
-const small = "text-sm text-ink-3";
-const linkBtn = "inline-flex items-center gap-1 text-sm text-ink-2 hover:text-ink";
+const control = cx(fieldClass, "border-line-input h-8 px-2 text-base");
+const small = "text-xs font-medium text-ink-3";
+const linkBtn = "-ml-1.5 inline-flex h-7 items-center gap-1 self-start rounded-sm px-1.5 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink";
 
 const TABLE_KINDS: Kind[] = ["table", "chart", "kpi", "agenda", "button", "form"];
 
@@ -45,9 +45,9 @@ export function Select({ value, onChange, options, label }: { value: string; onC
 
 export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: [T, string][]; label: string }) {
   return (
-    <div role="group" aria-label={label} className="flex gap-3">
+    <div role="group" aria-label={label} className="flex gap-0.5">
       {options.map(([v, l]) => (
-        <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)} className="h-7 border-b-2 border-transparent text-sm text-ink-2 hover:text-ink aria-pressed:border-ink aria-pressed:font-semibold aria-pressed:text-ink">
+        <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)} className="h-7 rounded-sm px-2 text-sm font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink aria-pressed:bg-active aria-pressed:text-ink">
           {l}
         </button>
       ))}
@@ -76,13 +76,14 @@ function ValueInput({ prop, value, onChange, people, mode }: { prop: Prop; value
         {value !== TODAY ? <input type="date" aria-label={label} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} className={control} /> : null}
       </span>
     );
-  if (prop.type === "checkbox") return <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-[var(--ink)]" />;
+  if (prop.type === "checkbox") return <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-(--color-accent)" />;
   if (prop.type === "number")
     return <input type="number" aria-label={label} value={value === null || value === undefined ? "" : String(value)} onChange={(e) => onChange(mode === "preset" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value)} className={control} />;
   return <input aria-label={label} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} maxLength={500} className={control} />;
 }
 
-function Filters({ value, onChange, d }: { value: Filter[]; onChange: (f: Filter[]) => void; d: TableData }) {
+/** Also the row filter of a button's "Edit rows" step (src/components/database/ButtonConfig.tsx). */
+export function Filters({ value, onChange, d }: { value: Filter[]; onChange: (f: Filter[]) => void; d: Pick<TableData, "props" | "people"> }) {
   const first = d.props[0];
   return (
     <div className="flex flex-col gap-2">
@@ -91,7 +92,7 @@ function Filters({ value, onChange, d }: { value: Filter[]; onChange: (f: Filter
         const prop = d.props.find((p) => p.id === f.propId);
         const set = (patch: Partial<Filter>) => onChange(value.map((x, j) => (j === i ? { ...x, ...patch } : x)));
         return (
-          <div key={i} className="flex flex-col gap-1.5 border-l border-line-strong pl-2">
+          <div key={i} className="flex flex-col gap-1.5 border-l-2 border-line pl-2">
             <div className="flex gap-2">
               <Select label="Column" value={f.propId} onChange={(propId) => set({ propId, op: opsFor(d.props.find((p) => p.id === propId)?.type ?? "text")[0], value: "" })} options={d.props.map((p): [string, string] => [p.id, p.name])} />
               {prop ? <Select label="Condition" value={f.op} onChange={(op) => set({ op: op as Filter["op"] })} options={opsFor(prop.type).map((o): [string, string] => [o, OP_LABEL[o]])} /> : null}
@@ -165,7 +166,7 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
           />
         </Row>
       ) : null}
-      {usesTable && c.tableId && table.error ? <p className="text-sm text-off-track-ink">{table.error}</p> : null}
+      {usesTable && c.tableId && table.error ? <p className="text-sm text-danger-ink">{table.error}</p> : null}
 
       {kind === "table" && d ? (
         <>
@@ -178,7 +179,7 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
                 const on = shown.includes(p.id);
                 return (
                   <label key={p.id} className="flex h-7 items-center gap-2 text-base text-ink-2">
-                    <input type="checkbox" checked={on} onChange={() => set({ fields: on ? shown.filter((x) => x !== p.id) : [...shown, p.id] })} className="size-4 accent-[var(--ink)]" />
+                    <input type="checkbox" checked={on} onChange={() => set({ fields: on ? shown.filter((x) => x !== p.id) : [...shown, p.id] })} className="size-4 accent-(--color-accent)" />
                     {p.name}
                   </label>
                 );
@@ -199,7 +200,7 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
 
       {kind === "chart" && d ? (
         <>
-          <Segmented label="Chart type" value={c.chart} onChange={(chart) => set({ chart })} options={[["bar", "Bar"], ["line", "Line"], ["donut", "Donut"]]} />
+          <Segmented label="Chart type" value={c.chart} onChange={(chart) => set({ chart })} options={[["bar", "Bar"], ["line", "Line"], ["pie", "Pie"], ["donut", "Donut"]]} />
           <Row label="Group by">
             <Select value={c.groupBy ?? ""} onChange={(v) => set({ groupBy: v || null })} options={opts(props, "Choose a column…")} />
           </Row>
@@ -232,7 +233,7 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
 
       {kind === "progress" && c.source === "manual" ? (
         <Row label={`Value: ${c.value}%`}>
-          <input type="range" min={0} max={100} value={c.value} onChange={(e) => set({ value: Number(e.target.value) })} className="accent-[var(--ink)]" />
+          <input type="range" min={0} max={100} value={c.value} onChange={(e) => set({ value: Number(e.target.value) })} className="accent-(--color-accent)" />
         </Row>
       ) : null}
       {kind === "progress" && c.source === "table" && d ? (
@@ -289,13 +290,13 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
                       const next = asked ? cur.filter((x) => x !== p.id) : [...cur, p.id];
                       set({ fields: next.length ? next : [], required: c.required.filter((x) => x !== p.id || !asked) });
                     }}
-                    className="size-4 accent-[var(--ink)]"
+                    className="size-4 accent-(--color-accent)"
                   />
                   {p.name}
                 </label>
                 {asked ? (
                   <label className="flex items-center gap-1.5 text-sm text-ink-3">
-                    <input type="checkbox" checked={req} onChange={() => set({ required: req ? c.required.filter((x) => x !== p.id) : [...c.required, p.id] })} className="size-3.5 accent-[var(--ink)]" />
+                    <input type="checkbox" checked={req} onChange={() => set({ required: req ? c.required.filter((x) => x !== p.id) : [...c.required, p.id] })} className="size-3.5 accent-(--color-accent)" />
                     Required
                   </label>
                 ) : null}
@@ -310,7 +311,7 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
       ) : null}
       {kind === "button" ? (
         <label className="flex items-center gap-2 text-base text-ink-2">
-          <input type="checkbox" checked={c.open} onChange={(e) => set({ open: e.target.checked })} className="size-4 accent-[var(--ink)]" />
+          <input type="checkbox" checked={c.open} onChange={(e) => set({ open: e.target.checked })} className="size-4 accent-(--color-accent)" />
           Open the new row after adding it
         </label>
       ) : null}

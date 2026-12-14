@@ -18,11 +18,12 @@ const rows = [
 
 test("parseConfig falls back to defaults for junk and keeps what fits", () => {
   assert.equal(parseConfig("not json").measure, "count");
-  assert.equal(parseConfig('{"tableId":"nope","limit":9999,"chart":"pie"}').tableId, null);
-  const c = parseConfig('{"tableId":"0b0e5a8e-1b1c-4d6e-9f00-000000000001","limit":9999,"chart":"pie","filters":[{"propId":"st","op":"equals","value":"done"},{"propId":"st","op":"drop"}]}');
+  assert.equal(parseConfig('{"tableId":"nope","limit":9999,"chart":"radar"}').tableId, null);
+  const c = parseConfig('{"tableId":"0b0e5a8e-1b1c-4d6e-9f00-000000000001","limit":9999,"chart":"radar","filters":[{"propId":"st","op":"equals","value":"done"},{"propId":"st","op":"drop"}]}');
   assert.equal(c.tableId, "0b0e5a8e-1b1c-4d6e-9f00-000000000001");
   assert.equal(c.limit, 200);
   assert.equal(c.chart, "bar");
+  assert.equal(parseConfig(`{"chart":"pie"}`).chart, "pie");
   assert.deepEqual(c.filters, [{ propId: "st", op: "equals", value: "done" }]);
   assert.equal(stringifyConfig({ ...parseConfig("{}"), title: "Hi" }), '{"title":"Hi"}');
 });

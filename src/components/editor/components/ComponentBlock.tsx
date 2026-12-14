@@ -26,9 +26,10 @@ import { Line } from "@/components/charts/Line";
 import { BigNumber } from "@/components/charts/Number";
 import { fmt } from "@/components/charts/shared";
 import { agenda, CATALOGUE, doneProgress, filterRows, groupRows, KINDS, localToday, measure, parseConfig, stringifyConfig, tocOf, type Config, type Kind } from "@/lib/components";
-import { fetchTable, tableChanged, useLoad, type TableData } from "./data";
+import { fetchTable, tableChanged, useLoad, useTableStream, type TableData } from "./data";
 import { Settings } from "./Settings";
 import { EmbeddedDatabaseView } from "@/components/database/EmbeddedDatabaseView";
+import { migrateTableComponent } from "@/server/linked-view-actions";
 
 /** The page the editor shows, for components that read it (subpages). Provided by Editor.tsx. */
 export const HostPageContext = createContext<string | null>(null);
@@ -128,6 +129,7 @@ function CellText({ prop, value, people }: { prop: Prop; value: unknown; people:
 
 /** Shared loading, error and "pick a table" states for table-based components. */
 function useTableFor(c: Config) {
+  useTableStream(c.tableId);
   return useLoad(c.tableId, () => fetchTable(c.tableId!));
 }
 function TableGate({ c, state, children }: { c: Config; state: ReturnType<typeof useTableFor>; children: (d: TableData) => ReactNode }) {
@@ -139,8 +141,12 @@ function TableGate({ c, state, children }: { c: Config; state: ReturnType<typeof
 
 /* Views --------------------------------------------------------------------------------------------------- */
 
+/** The table component's block, for an editor: its view is claimed per block (M3), like /linked view's. */
+const OwnViewContext = createContext<{ hostPageId: string; blockId: string; onClaimed: (viewId: string) => void } | null>(null);
+
 function TableView({ c }: { c: Config }) {
-  if (c.viewId) return <EmbeddedDatabaseView viewId={c.viewId} compact />;
+  const own = useContext(OwnViewContext);
+  if (c.viewId) return <EmbeddedDatabaseView key={c.viewId} viewId={c.viewId} compact claim={own ?? undefined} />;
   return <LegacyTableView c={c} />;
 }
 
@@ -228,7 +234,7 @@ function ChartView({ c }: { c: Config }) {
         if (!groups.length) return <Muted>{d.rows.length ? "No rows match the filters." : "This table has no rows yet."}</Muted>;
         return (
           <div className="flex flex-col gap-2">
-            {c.chart === "line" ? <Line groups={groups} /> : c.chart === "donut" ? <Donut groups={groups} total={total} /> : <Bars groups={groups} total={total} />}
+            {c.chart === "line" ? <Line groups={groups} /> : c.chart === "donut" || c.chart === "pie" ? <Donut groups={groups} total={total} pie={c.chart === "pie"} /> : <Bars groups={groups} total={total} />}
             <p className="text-xs text-ink-3">
               {c.measure === "count" ? "Rows" : `${MEASURE_LABEL[c.measure]} of ${vp?.name ?? "a removed column"}`} by {d.props.find((p) => p.id === c.groupBy)?.name ?? "a removed column"} · {rows.length} rows from{" "}
               <Link href={`/p/${d.table.id}`} className="hover:text-ink">
@@ -277,6 +283,7 @@ function ProgressLine({ percent, label, sub }: { percent: number | null; label: 
 }
 
 function ProgressView({ c }: { c: Config }) {
+  useTableStream(c.source === "table" ? c.tableId : null);
   const table = useLoad(c.source === "table" ? c.tableId : null, () => fetchTable(c.tableId!));
   const reckonKey = c.source === "reckon" && (c.teamspaceId || c.reckonProject) ? `${c.teamspaceId}|${c.reckonProject}` : null;
   const reckon = useLoad(reckonKey, () => loadReckon({ teamspaceId: c.teamspaceId, project: c.reckonProject }));
@@ -330,7 +337,7 @@ function MyTasksView({ c }: { c: Config }) {
           </Link>
           {t.status ? <span className="shrink-0 text-sm text-ink-3">{t.status}</span> : null}
           <span className="hidden shrink-0 text-sm text-ink-3 min-[640px]:inline">{t.tableTitle}</span>
-          <span className={cx("num w-24 shrink-0 text-right text-sm", t.overdue ? "text-off-track-ink" : "text-ink-2")}>{t.due ? dayLabel(t.due, today) : ""}</span>
+          <span className={cx("num w-24 shrink-0 text-right text-sm", t.overdue ? "text-danger-ink" : "text-ink-2")}>{t.due ? dayLabel(t.due, today) : ""}</span>
         </li>
       ))}
       {state.data.length > list.length ? <Muted>{`${state.data.length - list.length} more`}</Muted> : null}
@@ -382,7 +389,7 @@ function PeopleView({ c }: { c: Config }) {
     <ul className="grid grid-cols-1 gap-x-6 min-[640px]:grid-cols-2">
       {state.data.people.map((p) => (
         <li key={p.id} className="flex items-center gap-3 border-b border-line py-2">
-          <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-line-strong text-sm text-ink-2">
+          <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-active text-sm font-medium text-ink-2">
             {p.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
@@ -408,7 +415,7 @@ function ChildrenView() {
     <ul className="flex flex-col">
       {state.data.map((p) => (
         <li key={p.id}>
-          <Link href={`/p/${p.id}`} className="flex h-8 items-center gap-2 text-base text-ink-2 hover:text-ink">
+          <Link href={`/p/${p.id}`} className="-mx-1.5 flex h-8 min-w-0 items-center gap-2 rounded-sm px-1.5 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink">
             <span className="flex w-5 justify-center">{p.iconEmoji ?? (p.kind === "database" ? <IconTable size={16} className="text-ink-3" /> : <IconPage size={16} className="text-ink-3" />)}</span>
             <span className="truncate underline decoration-line-strong underline-offset-4">{p.title}</span>
           </Link>
@@ -435,7 +442,7 @@ function TocView({ editor }: { editor: DocEditor }) {
           <li key={h.id} style={{ paddingLeft: (h.level - top) * 16 }}>
             <button
               type="button"
-              className="h-7 max-w-full truncate text-left text-base text-ink-2 underline decoration-line-strong underline-offset-4 hover:text-ink"
+              className="-mx-1.5 h-7 max-w-full truncate rounded-sm px-1.5 text-left text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink"
               onClick={() => document.querySelector(`.bn-block-outer[data-id="${h.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
             >
               {h.text || "Untitled heading"}
@@ -488,7 +495,7 @@ function ButtonView({ c }: { c: Config }) {
               </Link>
             </span>
           ) : null}
-          {error ? <span role="alert" className="text-sm text-off-track-ink">{error}</span> : null}
+          {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
         </div>
       )}
     </TableGate>
@@ -540,22 +547,22 @@ function FormView({ c }: { c: Config }) {
               const req = c.required.includes(p.id);
               return (
                 <label key={p.id} className="flex flex-col gap-1">
-                  <span className="text-sm text-ink-2">
+                  <span className="text-sm font-medium text-ink-2">
                     {p.name}
-                    {req ? <span className="text-ink-3"> (required)</span> : null}
+                    {req ? <span className="font-normal text-ink-3"> (required)</span> : null}
                   </span>
-                  <span className={cx("rounded-sm border", missing.includes(p.id) ? "border-off-track" : "border-line-input")}>
+                  <span className={cx("rounded-sm border bg-field shadow-xs transition-[border-color,box-shadow] focus-within:border-accent focus-within:outline-3 focus-within:outline-offset-0 focus-within:outline-accent-soft", missing.includes(p.id) ? "border-danger" : "border-line-input")}>
                     {p.type === "title" ? (
                       <input value={(draft[p.id] as string) ?? ""} onChange={(e) => setDraft({ ...draft, [p.id]: e.target.value })} aria-required={req} className="h-9 w-full bg-transparent px-2 text-ink outline-none" />
                     ) : (
                       <Cell prop={p} value={draft[p.id] ?? null} people={d.people} label={p.name} onChange={(v) => setDraft((x) => ({ ...x, [p.id]: v }))} onOptions={async (options) => (await updateProp(p.id, { options }), tableChanged(d.table.id))} />
                     )}
                   </span>
-                  {missing.includes(p.id) ? <span className="text-sm text-off-track-ink">Fill this in.</span> : null}
+                  {missing.includes(p.id) ? <span className="text-sm text-danger-ink">Fill this in.</span> : null}
                 </label>
               );
             })}
-            {error ? <p role="alert" className="text-sm text-off-track-ink">{error}</p> : null}
+            {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
             <div>
               <Button type="submit" variant="primary" disabled={pending}>
                 {c.label || "Submit"}
@@ -576,14 +583,35 @@ function ComponentView({ block, editor }: { block: { id: string; props: { kind: 
   const kind = (KINDS as readonly string[]).includes(block.props.kind) ? (block.props.kind as Kind) : null;
   const c = useMemo(() => parseConfig(block.props.config), [block.props.config]);
   const item = CATALOGUE.find((i) => i.kind === kind);
-  const save = (next: Config) => editor.updateBlock(block.id, { props: { config: stringifyConfig(next) } });
+  // A different table means a different view: the old viewId is dropped and a new one is made below.
+  const save = (next: Config) => editor.updateBlock(block.id, { props: { config: stringifyConfig(next.tableId !== c.tableId ? { ...next, viewId: null } : next) } });
+  const hostPageId = useContext(HostPageContext);
+  const editable = editor.isEditable && Boolean(hostPageId);
+  // M5: an old table component (its own filters, sort and columns) becomes a linked view on an editor's first load.
+  // The old keys stay in the config, so a reader on an older version still sees the old table.
+  const migrate = kind === "table" && editable && !c.viewId && Boolean(c.tableId);
+  useEffect(() => {
+    if (!migrate || !hostPageId) return;
+    let live = true;
+    void migrateTableComponent({ hostPageId, hostBlockId: block.id, config: block.props.config }).then((r) => {
+      if (live && r.ok) editor.updateBlock(block.id, { props: { config: stringifyConfig({ ...c, viewId: r.data.viewId }) } });
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [migrate, hostPageId, block.id]);
+  const own = useMemo(
+    () => (editable && hostPageId ? { hostPageId, blockId: block.id, onClaimed: (viewId: string) => editor.updateBlock(block.id, { props: { config: stringifyConfig({ ...parseConfig(block.props.config), viewId }) } }) } : null),
+    [editable, hostPageId, block.id, block.props.config, editor],
+  );
   return (
     <div className="group/component my-1 flex w-full flex-col gap-2 rounded-md border border-line px-4 py-3" contentEditable={false} data-component={kind ?? "unknown"}>
       <div className="flex min-h-7 items-center justify-between gap-3">
         <span className="truncate text-sm font-semibold text-ink-2">{c.title || item?.name || "Component"}</span>
         {editor.isEditable && kind ? <Settings kind={kind} config={c} onChange={save} /> : null}
       </div>
-      {kind ? <ComponentBody kind={kind} c={c} editor={editor} /> : <Muted>This component isn't available in this version of PBS.</Muted>}
+      <OwnViewContext.Provider value={own}>{kind ? <ComponentBody kind={kind} c={c} editor={editor} /> : <Muted>This component isn't available in this version of PBS.</Muted>}</OwnViewContext.Provider>
     </div>
   );
 }

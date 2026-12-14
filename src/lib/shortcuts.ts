@@ -4,6 +4,8 @@
  * Editor entries are BlockNote's own keys, listed so the sheet is complete; nothing here handles them.
  */
 export const SHORTCUTS_EVENT = "pbs:shortcuts";
+/** Opens the command palette without a keyboard (the phone top bar's search button). Here, not in CommandPalette, so the Shell can fire it without loading the palette. */
+export const PALETTE_EVENT = "pbs:palette";
 
 export const GROUPS = ["General", "Page", "Editor"] as const;
 export type Shortcut = { id: string; keys: string; alt?: string; label: string; group: (typeof GROUPS)[number] };
@@ -19,7 +21,7 @@ export const SHORTCUTS = [
   { id: "shortcuts", keys: "?", label: "Keyboard shortcuts", group: "General" },
   { id: "parent", keys: "Mod+Shift+U", label: "Go to the parent page", group: "Page" },
   { id: "copyLink", keys: "Mod+L", label: "Copy link to the page", group: "Page" },
-  { id: "comments", keys: "Mod+Shift+M", label: "Show or hide comments", group: "Page" },
+  { id: "comments", keys: "Mod+Shift+M", label: "Comment on the selected text; with nothing selected, show or hide comments", group: "Page" },
   { id: "present", keys: "Mod+Alt+P", label: "Present", group: "Page" },
   { id: "slash", keys: "/", label: "Insert a block", group: "Editor" },
   { id: "bold", keys: "Mod+B", label: "Bold", group: "Editor" },

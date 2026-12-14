@@ -9,7 +9,6 @@ import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { duplicatePage, movePage, trashPage } from "@/server/actions";
-import { clearOfflineDoc } from "@/lib/offline-cleanup";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
 import { FAMILIES } from "@/lib/appearance";
 import { COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
@@ -88,7 +87,6 @@ export function usePageActions(pageId: string, homeHref: string, notify: Notify)
       start(async () => {
         const r = await trashPage(pageId);
         if (!r.ok) return notify(r.error);
-        void clearOfflineDoc(pageId);
         router.push(homeHref);
       }),
   };
@@ -131,8 +129,8 @@ export function PageMenu({
   const toggle = (label: string, key: PageOptionKey, on: boolean, disabled = false) => (
     <DM.CheckboxItem className={itemClass} checked={on} disabled={disabled} onSelect={(e) => e.preventDefault()} onCheckedChange={(v) => setOption(key, v === true)}>
       <span className="flex-1">{label}</span>
-      <span aria-hidden className={cx("relative h-4 w-7 rounded-full border transition-colors", on ? "border-ink bg-ink" : "border-line-strong")}>
-        <span className={cx("absolute top-1/2 size-2.5 -translate-y-1/2 rounded-full transition-[left]", on ? "left-[13px] bg-canvas" : "left-[2px] bg-ink-3")} />
+      <span aria-hidden className={cx("relative h-4 w-7 rounded-full transition-colors", on ? "bg-accent" : "bg-line-strong")}>
+        <span className={cx("absolute top-1/2 size-3 -translate-y-1/2 rounded-full bg-white shadow-xs transition-[left]", on ? "left-3.5" : "left-0.5")} />
       </span>
     </DM.CheckboxItem>
   );
@@ -147,7 +145,7 @@ export function PageMenu({
         </DM.Trigger>
         <DM.Portal>
           <DM.Content align="end" sideOffset={4} collisionPadding={12} className={`${menuClass} w-[268px] max-h-[min(720px,calc(100dvh-24px))] overflow-y-auto`}>
-            <DM.Label className="px-2.5 pt-1 pb-1.5 text-xs text-ink-3">Style</DM.Label>
+            <DM.Label className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-ink-3">Style</DM.Label>
             <div role="radiogroup" aria-label="Font style" className="grid grid-cols-3 gap-1 px-1 pb-1">
               {STYLES.map(([key, label, stack]) => (
                 <DM.Item
@@ -157,8 +155,8 @@ export function PageMenu({
                   disabled={opts.locked}
                   onSelect={(e) => (e.preventDefault(), setOption("font", key))}
                   className={cx(
-                    "flex cursor-default flex-col items-center gap-0.5 rounded-xs border py-1.5 outline-none data-[disabled]:opacity-45 data-[highlighted]:border-ink-3",
-                    opts.font === key ? "border-ink text-ink" : "border-transparent text-ink-2",
+                    "flex cursor-default flex-col items-center gap-0.5 rounded-sm py-1.5 outline-none transition-colors data-[disabled]:opacity-45 data-[highlighted]:bg-hover",
+                    opts.font === key ? "bg-accent-soft text-ink data-[highlighted]:bg-accent-soft" : "text-ink-3",
                   )}
                 >
                   <span style={{ fontFamily: stack }} className="text-xl">
@@ -187,8 +185,8 @@ export function PageMenu({
                   disabled={opts.locked}
                   onSelect={(e) => (e.preventDefault(), setOption("width", key))}
                   className={cx(
-                    "flex h-7 cursor-default items-center justify-center rounded-xs border text-sm outline-none data-[disabled]:opacity-45 data-[highlighted]:border-ink-3",
-                    opts.width === key ? "border-ink text-ink" : "border-transparent text-ink-2",
+                    "flex h-7 cursor-default items-center justify-center rounded-sm text-sm font-medium outline-none transition-colors data-[disabled]:opacity-45 data-[highlighted]:bg-hover",
+                    opts.width === key ? "bg-accent-soft text-ink data-[highlighted]:bg-accent-soft" : "text-ink-3",
                   )}
                 >
                   {label}
@@ -205,7 +203,7 @@ export function PageMenu({
             {item(<IconClock size={15} />, "Page history", () => setDialog("history"))}
             {item(<IconActivity size={15} />, "Page analytics", openPageAnalytics) /* 5B */}
             <DM.Sub>
-              <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
+              <DM.SubTrigger className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
                 <IconEye size={15} /> <span className="flex-1">Comments</span> <IconChevronRight size={14} className="text-ink-3" />
               </DM.SubTrigger>
               <DM.Portal>
@@ -220,7 +218,7 @@ export function PageMenu({
             {item(<IconUpload size={15} />, "Import", () => setDialog("import"), { disabled: opts.locked })}
             {item(<IconUpload size={15} />, "Import from Notion", openNotionImport, { disabled: opts.locked }) /* 5B */}
             <DM.Sub>
-              <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
+              <DM.SubTrigger className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
                 <IconDocument size={15} /> <span className="flex-1">Export</span> <IconChevronRight size={14} className="text-ink-3" />
               </DM.SubTrigger>
               <DM.Portal>
@@ -312,7 +310,7 @@ function CustomizeDialog({ opts, setOption, onClose }: { opts: ResolvedPageOptio
       <div className="flex flex-col">
         {rows.map(([key, label, hint]) => (
           <label key={key} className="flex items-start gap-3 border-b border-line py-3 last:border-b-0">
-            <input type="checkbox" checked={opts[key]} onChange={(e) => setOption(key, e.target.checked)} className="mt-0.5 size-4 accent-[var(--color-ink)]" />
+            <input type="checkbox" checked={opts[key]} onChange={(e) => setOption(key, e.target.checked)} className="mt-0.5 size-4 accent-(--color-accent)" />
             <span className="flex flex-col">
               <span className="text-base text-ink">{label}</span>
               <span className="text-sm text-ink-3">{hint}</span>
@@ -353,7 +351,7 @@ function ImportDialog({ pageId, onClose, notify }: { pageId: string; onClose: ()
       footer={
         <>
           {error ? (
-            <p role="alert" className="mr-auto self-center text-sm text-off-track-ink">
+            <p role="alert" className="mr-auto self-center text-sm text-danger-ink">
               {error}
             </p>
           ) : null}
@@ -366,8 +364,8 @@ function ImportDialog({ pageId, onClose, notify }: { pageId: string; onClose: ()
         </>
       }
     >
-      <input type="file" accept=".md,.markdown,.zip,text/markdown,application/zip" aria-label="File to import" onChange={(e) => (setFile(e.target.files?.[0] ?? null), setError(""))} className="text-sm text-ink-2 file:mr-3 file:rounded-sm file:border file:border-line-strong file:bg-transparent file:px-2.5 file:py-1 file:text-ink-2" />
-      <p className="text-sm text-ink-2">Import into</p>
+      <input type="file" accept=".md,.markdown,.zip,text/markdown,application/zip" aria-label="File to import" onChange={(e) => (setFile(e.target.files?.[0] ?? null), setError(""))} className="text-sm text-ink-2 file:mr-3 file:h-8 file:rounded-sm file:border file:border-line-strong file:bg-surface-raised file:px-3 file:text-sm file:font-medium file:text-ink file:shadow-xs hover:file:bg-hover" />
+      <p className="text-xs font-medium text-ink-3">Import into</p>
       <Destinations selected={dest.key} onSelect={(d) => setDest(d.parentId === pageId ? { ...d, label: "this page" } : d)} />
     </Dialog>
   );
@@ -416,7 +414,7 @@ function TemplateDialog({ page, onClose, notify }: { page: { id: string; title: 
         </datalist>
         {existing ? <p className="text-sm text-ink-2">You already have a template with this name. Saving replaces its content; pages made from it stay as they are.</p> : null}
         <label className="flex items-center gap-2 text-base text-ink-2">
-          <input type="checkbox" checked={subpages} onChange={(e) => setSubpages(e.target.checked)} className="size-4 accent-[var(--color-ink)]" />
+          <input type="checkbox" checked={subpages} onChange={(e) => setSubpages(e.target.checked)} className="size-4 accent-(--color-accent)" />
           Include subpages
         </label>
       </form>

@@ -6,7 +6,7 @@
  */
 import { createExtension, insertOrUpdateBlockForSlashMenu, type BlockNoteEditor } from "@blocknote/core";
 import { CommentsExtension } from "@blocknote/core/comments";
-import { SideMenuExtension, SuggestionMenu } from "@blocknote/core/extensions";
+import { SideMenuExtension } from "@blocknote/core/extensions";
 import { stripBlockIds } from "@/lib/synced-blocks";
 import {
   BlockColorsItem,
@@ -26,6 +26,8 @@ import {
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { proofHref } from "@/lib/proof";
+import { formatKeys, isMac } from "@/lib/shortcuts";
+import { Kbd } from "@/components/ui/Kbd";
 import { openSend } from "@/components/share/SendDialog";
 import { CATALOGUE } from "@/lib/components";
 import { COMMENT_BLOCK_EVENT } from "./CommentsButton";
@@ -97,52 +99,81 @@ const CalloutIcon = ({ size }: { size?: number | string }) => <Svg size={size}>{
 
 /* Markdown shortcuts for blocks BlockNote has no rule for ------------------------------------------- */
 
+const LAST_COLOR = "pbs:last-highlight";
+type Colors = { textColor?: string; backgroundColor?: string };
+const rememberColor = (c: Colors) => {
+  if (!c.textColor && !c.backgroundColor) return;
+  try {
+    localStorage.setItem(LAST_COLOR, JSON.stringify({ ...(c.textColor ? { textColor: c.textColor } : {}), ...(c.backgroundColor ? { backgroundColor: c.backgroundColor } : {}) }));
+  } catch {}
+};
+
+/** Elements of this editor only: not those of a synced block's editor nested inside it. */
+const own = <T extends Element>(root: Element, selector: string) => [...root.querySelectorAll<T>(selector)].filter((el) => el.closest(".ProseMirror") === root);
+
+/** Duplicates the selected blocks (or the cursor's) right after them: Mod-D and the block menu's "Duplicate". */
+function duplicateBlocks(editor: BlockNoteEditor<any, any, any>, blocks?: { id: string }[]) {
+  const sel = blocks ?? editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block];
+  if (!sel.length) return false;
+  editor.insertBlocks(stripBlockIds(sel as never[]) as never[], sel[sel.length - 1] as never, "after");
+  return true;
+}
+
+/**
+ * Mod-/ opens the block menu (the drag handle's menu) for the cursor's block, as if its handle were clicked: the side
+ * menu is moved to the block, then its drag handle opens the menu. Nothing is typed, so no stray "/".
+ */
+function openBlockMenu(editor: BlockNoteEditor<any, any, any>) {
+  const root = editor.domElement;
+  if (!root) return false;
+  const block = editor.getTextCursorPosition().block;
+  const el = own<HTMLElement>(root, `.bn-block-outer[data-id="${CSS.escape(block.id)}"]`)[0];
+  const side = editor.getExtension(SideMenuExtension);
+  if (!el || !side) return false;
+  side.store.setState({ show: true, referencePos: el.getBoundingClientRect(), block });
+  const container = root.closest(".bn-container");
+  requestAnimationFrame(() => {
+    const handle = [...document.querySelectorAll<HTMLElement>('.bn-side-menu [draggable="true"]')].find((h) => h.closest(".bn-container") === container);
+    handle?.click();
+  });
+  return true;
+}
+
 export const pbsShortcuts = createExtension(({ editor }) => ({
   key: "pbsShortcuts",
+  // Mod-Shift-H re-applies the last colour, including one picked in the toolbar: every colour applied goes through addStyles.
+  mount() {
+    const add = editor.addStyles.bind(editor);
+    editor.addStyles = ((styles: Colors) => (rememberColor(styles), add(styles as never))) as typeof editor.addStyles;
+  },
   inputRules: [
     { find: /^>>\s$/, replace: () => ({ type: "toggleListItem", props: {} }) }, // "> " is BlockNote's quote
     { find: /^!>\s$/, replace: () => ({ type: "callout", props: {} }) },
   ],
   keyboardShortcuts: {
-    "Mod-d": () => {
-      if (!editor.isEditable) return false;
-      const sel = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block];
-      if (!sel.length) return false;
-      const clones = stripBlockIds(sel as never[]);
-      editor.insertBlocks(clones as never[], sel[sel.length - 1], "after");
-      return true;
-    },
-    "Mod-/": () => {
-      if (!editor.isEditable) return false;
-      editor.getExtension(SuggestionMenu)?.openSuggestionMenu("/", { deleteTriggerCharacter: true });
-      return true;
-    },
+    "Mod-d": () => editor.isEditable && duplicateBlocks(editor),
+    "Mod-/": () => editor.isEditable && openBlockMenu(editor),
     "Mod-Shift-h": () => {
       if (!editor.isEditable) return false;
-      const active = editor.getActiveStyles() as { textColor?: string; backgroundColor?: string };
-      const STORAGE_KEY = "pbs:last-highlight";
+      const active = editor.getActiveStyles() as Colors;
       if (active.textColor || active.backgroundColor) {
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...(active.textColor ? { textColor: active.textColor } : {}), ...(active.backgroundColor ? { backgroundColor: active.backgroundColor } : {}) }));
-        } catch {}
+        rememberColor(active);
         if (active.textColor) editor.removeStyles({ textColor: active.textColor });
         if (active.backgroundColor) editor.removeStyles({ backgroundColor: active.backgroundColor });
         return true;
       }
+      let saved: Colors | null = null;
       try {
-        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") as { textColor?: string; backgroundColor?: string } | null;
-        if (saved && (saved.textColor || saved.backgroundColor)) {
-          editor.addStyles(saved as never);
-          return true;
-        }
+        saved = JSON.parse(localStorage.getItem(LAST_COLOR) || "null") as Colors | null;
       } catch {}
-      editor.addStyles({ backgroundColor: "yellow" });
+      editor.addStyles((saved?.textColor || saved?.backgroundColor ? saved : { backgroundColor: "yellow" }) as never);
       return true;
     },
+    // Only this editor's toggle arrows: not "Add block" in an empty toggle, nor a nested synced block's toggles.
     "Mod-Alt-t": () => {
       const root = editor.domElement;
       if (!root) return false;
-      const buttons = [...root.querySelectorAll<HTMLButtonElement>(".bn-toggle-wrapper > button")];
+      const buttons = own<HTMLButtonElement>(root, "button.bn-toggle-button");
       if (!buttons.length) return false;
       const anyClosed = buttons.some((b) => b.getAttribute("aria-expanded") === "false");
       for (const b of buttons) {
@@ -460,12 +491,60 @@ function SendBlockItems() {
   );
 }
 
+/** A menu item's label with its shortcut right-aligned (DESIGN.md "Module 7.1 & 7.2 consistency"). */
+const WithKbd = ({ label, keys }: { label: string; keys: string }) => (
+  <span className="flex w-full items-center justify-between gap-6">
+    {label}
+    <Kbd>{formatKeys(keys, isMac())}</Kbd>
+  </span>
+);
+
+function DuplicateItem() {
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor<any, any, any>();
+  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
+  if (!block || !editor.isEditable) return null;
+  return (
+    <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => duplicateBlocks(editor, [block])}>
+      <WithKbd label="Duplicate" keys="Mod+D" />
+    </Components.Generic.Menu.Item>
+  );
+}
+
+/**
+ * Touch screens can't drag a block (BlockNote drags with native HTML5 drag and drop), so the handle's menu moves
+ * it a block at a time. Shown only where there is no hover (globals.css `.pbs-touch-only`).
+ */
+function MoveItems() {
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor<any, any, any>();
+  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
+  if (!block || !editor.isEditable) return null;
+  const move = (dir: "up" | "down") => {
+    editor.setTextCursorPosition(block);
+    if (dir === "up") editor.moveBlocksUp();
+    else editor.moveBlocksDown();
+  };
+  return (
+    <>
+      <Components.Generic.Menu.Item className="bn-menu-item pbs-touch-only" onClick={() => move("up")}>
+        Move up
+      </Components.Generic.Menu.Item>
+      <Components.Generic.Menu.Item className="bn-menu-item pbs-touch-only" onClick={() => move("down")}>
+        Move down
+      </Components.Generic.Menu.Item>
+    </>
+  );
+}
+
 export function PbsDragHandleMenu() {
   const Components = useComponentsContext()!;
   return (
     <Components.Generic.Menu.Dropdown className="bn-menu-dropdown bn-drag-handle-menu">
       <TurnIntoItem />
       <CommentItem />
+      <DuplicateItem />
+      <MoveItems />
       <SendBlockItems />
       <SaveComponentItem />
       <BlockColorsItem>Colors</BlockColorsItem>

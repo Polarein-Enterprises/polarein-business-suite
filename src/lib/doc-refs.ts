@@ -1,0 +1,38 @@
+/*
+ * M3: block props that point at other records (a linked view's viewId, an inline table's databaseId, a synced block's
+ * syncedId, a component's config.viewId/tableId). A duplicated page body gets them remapped onto the copies.
+ */
+import * as Y from "yjs";
+
+const REF_ATTRS = ["viewId", "databaseId", "syncedId"] as const;
+
+/** Rewrites every ref attribute found in `map` (old id -> new id) in a page body's Yjs state. Unchanged state comes back as is. */
+export function remapDocRefs(state: Uint8Array, map: Map<string, string>): Uint8Array {
+  if (!map.size) return state;
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, state);
+    let changed = false;
+    doc.transact(() => {
+      for (const node of doc.getXmlFragment("document-store").createTreeWalker(() => true)) {
+        if (!(node instanceof Y.XmlElement)) continue;
+        for (const attr of REF_ATTRS) {
+          const v = node.getAttribute(attr);
+          if (typeof v === "string" && map.has(v)) (node.setAttribute(attr, map.get(v)!), (changed = true));
+        }
+        const config = node.getAttribute("config");
+        if (typeof config === "string" && config.startsWith("{")) {
+          try {
+            const c = JSON.parse(config) as Record<string, unknown>;
+            let hit = false;
+            for (const k of ["viewId", "tableId"]) if (typeof c[k] === "string" && map.has(c[k] as string)) ((c[k] = map.get(c[k] as string)), (hit = true));
+            if (hit) (node.setAttribute("config", JSON.stringify(c)), (changed = true));
+          } catch {}
+        }
+      }
+    });
+    return changed ? Y.encodeStateAsUpdate(doc) : state;
+  } finally {
+    doc.destroy();
+  }
+}

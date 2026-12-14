@@ -6,10 +6,10 @@
  * across every instance. "Synced" pages inherit access from the host page where they were created
  * (parentId = hostPageId) and are excluded from sidebars, search, page counts and subpage lists.
  */
-import { and, desc, eq, ilike, isNull } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "./db";
-import { AppError, myTeamspaceIds, pageAccess, pageLevels, requirePage } from "./pages";
+import { AppError, pageAccess, pageLevels, requirePage } from "./pages";
 import { touch } from "./page-data";
 import { getCurrentUser } from "./session";
 
@@ -40,7 +40,7 @@ export async function createSyncedBlock(hostPageId: string, label?: string) {
       .values({
         workspaceId: host.workspaceId,
         teamspaceId: host.teamspaceId,
-        ownerId: host.teamspaceId ? null : user.id,
+        ownerId: host.teamspaceId ? null : host.ownerId, // M1: a personal page's synced block belongs to the page's owner, not the clicker
         parentId: host.id,
         kind: "synced",
         title,
@@ -65,50 +65,36 @@ export async function getSyncedInfo(syncedPageId: string) {
   });
 }
 
-/** Lists live synced blocks in the workspace that I can open, for linking an existing synced block. */
+/**
+ * Live synced blocks I can open, for "Link existing", newest first. L6: only `kind = 'synced'` pages and their
+ * ancestors are loaded (pageLevels needs the chain for inherited access), never every page in the workspace.
+ */
 export async function listSyncedBlocks(query = "") {
   return run(async () => {
     const user = await getCurrentUser();
     const q = z.string().max(100).parse(query).trim();
-    const tsIds = await myTeamspaceIds(user);
-    void tsIds;
-    const rows = await db
-      .select({
-        id: pages.id,
-        parentId: pages.parentId,
-        teamspaceId: pages.teamspaceId,
-        ownerId: pages.ownerId,
-        kind: pages.kind,
-        accessRestricted: pages.accessRestricted,
-        title: pages.title,
-        lastEditedAt: pages.lastEditedAt,
-      })
-      .from(pages)
-      .where(
-        and(
-          eq(pages.workspaceId, user.workspaceId),
-          eq(pages.kind, "synced"),
-          isNull(pages.deletedAt),
-          q ? ilike(pages.title, `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`) : undefined,
-        ),
-      )
-      .orderBy(desc(pages.lastEditedAt))
-      .limit(40);
-    // Load ancestors needed for pageLevels
-    const allLive = await db
-      .select({
-        id: pages.id,
-        parentId: pages.parentId,
-        teamspaceId: pages.teamspaceId,
-        ownerId: pages.ownerId,
-        kind: pages.kind,
-        accessRestricted: pages.accessRestricted,
-      })
-      .from(pages)
-      .where(and(eq(pages.workspaceId, user.workspaceId), isNull(pages.deletedAt)));
-    const levels = await pageLevels(user, allLive);
+    const pattern = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    type Row = { id: string; parent_id: string | null; teamspace_id: string | null; owner_id: string | null; kind: string; access_restricted: boolean; title: string; last_edited_at: string | Date | null; hit: boolean };
+    const rows = [
+      ...(await db.execute<Row>(sql`
+        with recursive hits as (
+          select id from pages
+          where workspace_id = ${user.workspaceId} and kind = 'synced' and deleted_at is null and title ilike ${pattern}
+          order by last_edited_at desc nulls last limit 40
+        ), up as (
+          select id, parent_id, teamspace_id, owner_id, kind, access_restricted, title, last_edited_at, true as hit from pages where id in (select id from hits)
+          union
+          select p.id, p.parent_id, p.teamspace_id, p.owner_id, p.kind, p.access_restricted, p.title, p.last_edited_at, false from pages p join up on p.id = up.parent_id
+        ) select * from up`)),
+    ];
+    const levels = await pageLevels(
+      user,
+      rows.map((r) => ({ id: r.id, parentId: r.parent_id, teamspaceId: r.teamspace_id, ownerId: r.owner_id, kind: r.kind, accessRestricted: r.access_restricted })),
+    );
+    const seen = new Set<string>();
     return rows
-      .filter((r) => levels.get(r.id))
+      .filter((r) => r.hit && levels.get(r.id) && !seen.has(r.id) && seen.add(r.id))
+      .sort((a, b) => new Date(b.last_edited_at ?? 0).getTime() - new Date(a.last_edited_at ?? 0).getTime())
       .slice(0, 20)
       .map((r) => ({ id: r.id, title: r.title || "Synced block" }));
   });

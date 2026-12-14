@@ -8,9 +8,9 @@ import { and, eq, isNull } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { buttonActionsListSchema, monthCandidates } from "@/lib/buttons";
+import { buttonActionsListSchema, editRowsTargets, monthCandidates } from "@/lib/buttons";
 import { resolveToken } from "@/lib/components";
-import { cleanValue, type Prop } from "@/lib/db-props";
+import { cleanValue, type Prop, type Row } from "@/lib/db-props";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
 import { AppError, lastSiblingPosition, requirePage } from "./pages";
@@ -138,23 +138,41 @@ export async function runButtonActions(input: {
         });
         addedRowIds.push(rowId);
       } else if (action.type === "edit_rows") {
-        const targetDbId = action.databaseId ?? v.databaseId;
-        let rowIds = action.onlyCurrentRow && v.rowId ? [v.rowId] : action.rowIds ?? [];
-        if (!rowIds.length && targetDbId) {
-          const table = await requirePage(user, targetDbId, "edit");
-          if (table.kind !== "database" || table.deletedAt) throw new AppError("NOT_FOUND", "Target table no longer exists.");
-          const rows = await db
-            .select({ id: pages.id })
-            .from(pages)
-            .where(and(eq(pages.parentId, table.id), isNull(pages.deletedAt)))
-            .limit(100);
-          rowIds = rows.map((r) => r.id);
-        }
-        if (!rowIds.length) continue;
+        // H5: the clicked row, explicit ids, or an explicit filter capped at EDIT_ROWS_CAP; never "every row".
+        const target = await editRowsTargets(action, {
+          rowId: v.rowId,
+          databaseId: v.databaseId,
+          meId: user.id,
+          today: v.today,
+          loadRows: async (databaseId) => {
+            const table = await requirePage(user, databaseId, "edit");
+            if (table.kind !== "database" || table.deletedAt) throw new AppError("NOT_FOUND", "Target table no longer exists.");
+            const live = await db.select().from(pages).where(and(eq(pages.parentId, table.id), isNull(pages.deletedAt)));
+            const rows = live.map((r) => ({
+              id: r.id,
+              title: r.title,
+              props: r.props ?? {},
+              computed: (r.computed ?? {}) as Record<string, unknown>,
+              meta: { createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, editedAt: r.lastEditedAt?.toISOString() ?? null, editedBy: r.lastEditedBy ?? null, number: r.rowNumber ?? null },
+            }));
+            return { props: (await getProps(table.id)) as Prop[], rows: rows as Row[] };
+          },
+        });
+        if (!target.ok) throw new AppError("VALIDATION", target.error);
 
-        for (const rowId of rowIds) {
+        const checked = new Map<string, Awaited<ReturnType<typeof requirePage>>>();
+        for (const rowId of target.rowIds) {
           const row = await requirePage(user, rowId, "edit");
-          if (!row.parentId || row.deletedAt) continue;
+          if (row.deletedAt) continue;
+          // M7: setCell's checks: the row's parent is a table (the one asked for, if any). The database lock is schema-only
+          // (requireUnlockedSchema: rows still change when locked), so setCell, and these cell writes, don't refuse on it.
+          if (!row.parentId || (target.databaseId && row.parentId !== target.databaseId)) throw new AppError("VALIDATION", "That row isn't in this table.");
+          let table = checked.get(row.parentId);
+          if (!table) {
+            table = await requirePage(user, row.parentId, "view");
+            if (table.kind !== "database") throw new AppError("VALIDATION", "That row isn't in a table.");
+            checked.set(row.parentId, table);
+          }
           const props = await getProps(row.parentId);
           const nextProps = { ...(row.props ?? {}) };
           for (const [propId, raw] of Object.entries(action.values)) {

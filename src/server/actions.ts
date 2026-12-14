@@ -9,13 +9,14 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { isSelfOrDescendant } from "@/lib/tree";
 import { remapViewSpec } from "@/lib/db-templates";
+import { remapDocRefs } from "@/lib/doc-refs";
 import { remapIds } from "@/lib/props/registry";
 import { removeMemberError } from "@/lib/teamspace-roles";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
 import { parseReckonProject } from "./reckon";
-import { rowWritten } from "./table-engine";
+import { rowsChanged, rowWritten, tableNotify } from "./table-engine";
 import { getCurrentUser } from "./session";
 
 const { pages, pageDocs, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
@@ -318,6 +319,7 @@ export async function movePage(input: { pageId: string; parentId: string | null;
         with recursive sub as (select id from pages where id = ${page.id} union all select p.id from pages p join sub on p.parent_id = sub.id)
         update pages set teamspace_id = ${home.teamspaceId}, owner_id = ${home.ownerId} where id in (select id from sub)`);
       if (movedIntoDb) await rowWritten(tx, page.id);
+      if (page.parentId && page.parentId !== v.parentId) await tableNotify(tx, page.parentId); // 7.2.15: a row left its table
     });
   });
 }
@@ -328,11 +330,15 @@ export async function trashPage(pageId: string) {
     const user = await getCurrentUser();
     const page = await requirePage(user, uuid.parse(pageId));
     if (page.deletedAt) return;
-    await db.execute(sql`
-      with recursive sub as (
-        select id from pages where id = ${page.id}
-        union all select p.id from pages p join sub on p.parent_id = sub.id where p.deleted_at is null
-      ) update pages set deleted_at = now(), deleted_by = ${user.id}, trash_root_id = ${page.id} where id in (select id from sub)`);
+    await db.transaction(async (tx) => {
+      const trashed = await tx.execute<{ id: string }>(sql`
+        with recursive sub as (
+          select id from pages where id = ${page.id}
+          union all select p.id from pages p join sub on p.parent_id = sub.id where p.deleted_at is null
+        ) update pages set deleted_at = now(), deleted_by = ${user.id}, trash_root_id = ${page.id} where id in (select id from sub) returning id`);
+      // H3: rollups elsewhere that read a trashed row drop it now.
+      await rowsChanged(tx, [...trashed].map((r) => r.id));
+    });
   });
 }
 
@@ -354,16 +360,8 @@ export async function restorePage(pageId: string) {
       }
       const restoring = await tx.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(eq(pages.trashRootId, page.id));
       await tx.update(pages).set({ deletedAt: null, deletedBy: null, trashRootId: null }).where(eq(pages.trashRootId, page.id));
-      const parentIds = [...new Set(restoring.map((r) => (r.id === page.id && detached ? null : r.parentId)).filter((x): x is string => Boolean(x)))];
-      if (parentIds.length) {
-        const dbs = await tx.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, parentIds), eq(pages.kind, "database")));
-        const dbSet = new Set(dbs.map((d) => d.id));
-        for (const r of restoring) {
-          if (r.parentId && dbSet.has(r.parentId) && !(r.id === page.id && detached)) {
-            await rowWritten(tx, r.id);
-          }
-        }
-      }
+      // H3: restored rows (and the rollups that read them) are recomputed; a detached root is no longer a row.
+      await rowsChanged(tx, restoring.map((r) => r.id));
     });
   });
 }
@@ -373,7 +371,15 @@ export async function deletePageForever(pageId: string) {
     const user = await getCurrentUser();
     const page = await requirePage(user, uuid.parse(pageId));
     if (!page.deletedAt) throw new AppError("CONFLICT", "Move the page to Trash first.");
-    await db.delete(pages).where(eq(pages.id, page.id)); // subpages and page_docs cascade
+    // Returns every id deleted (subpages and synced blocks included), so the browser drops their offline copies (M6).
+    return db.transaction(async (tx) => {
+      // H3: recompute what reads these rows before their links cascade away with them.
+      const gone = await tx.execute<{ id: string }>(sql`
+        with recursive sub as (select id from pages where id = ${page.id} union all select p.id from pages p join sub on p.parent_id = sub.id) select id from sub`);
+      await rowsChanged(tx, [...gone].map((r) => r.id));
+      await tx.delete(pages).where(eq(pages.id, page.id)); // subpages and page_docs cascade
+      return [...gone].map((r) => r.id);
+    });
   });
 }
 
@@ -397,6 +403,14 @@ export async function duplicatePage(pageId: string) {
       const cols = dbIds.length ? await tx.select().from(schema.databaseProps).where(inArray(schema.databaseProps.databasePageId, dbIds)) : [];
       const newCol = new Map(cols.map((c) => [c.id, crypto.randomUUID()]));
       const remap = (props: Record<string, unknown> | null) => (props ? Object.fromEntries(Object.entries(props).map(([k, v]) => [newCol.get(k) ?? k, v])) : props);
+      // Dashboards in the copy get their own linked views (database_views hosted on them); widgets point at the copies.
+      // M3: so do linked views and inline tables in page bodies (synced blocks' pages included); the copied docs point at them.
+      const hosted = await tx.select().from(schema.databaseViews).where(inArray(schema.databaseViews.hostPageId, ids));
+      const newView = new Map(hosted.map((v) => [v.id, crypto.randomUUID()]));
+      const remapWidgets = (props: Record<string, unknown> | null) =>
+        props && Array.isArray(props.widgets)
+          ? { ...props, widgets: props.widgets.map((w: { viewId?: string | null }) => (w?.viewId && newView.has(w.viewId) ? { ...w, viewId: newView.get(w.viewId) } : w)) }
+          : props;
       // 1D: columns (formula ASTs and deps remapped through the registry) and shared views are inserted after the pages they belong to.
       const copyTables = async () => {
         // A restricted page stays restricted in the copy (a salary table must not open up), and its copier keeps full access.
@@ -427,7 +441,7 @@ export async function duplicatePage(pageId: string) {
             title: isRoot ? `${s.title || "Untitled"} (copy)` : s.title,
             iconEmoji: s.iconEmoji,
             kind: s.kind,
-            props: remap(s.props),
+            props: s.kind === "dashboard" ? remapWidgets(s.props) : remap(s.props),
             computed: remap(s.computed),
             rowNumber: s.rowNumber,
             accessRestricted: s.accessRestricted,
@@ -441,8 +455,17 @@ export async function duplicatePage(pageId: string) {
           };
         }),
       );
-      if (docs.length) await tx.insert(pageDocs).values(docs.map((d) => ({ pageId: newId.get(d.pageId)!, state: d.state })));
+      const refs = new Map([...newId, ...newView]);
+      if (docs.length) await tx.insert(pageDocs).values(docs.map((d) => ({ pageId: newId.get(d.pageId)!, state: remapDocRefs(d.state, refs) })));
       await copyTables();
+      if (hosted.length)
+        await tx.insert(schema.databaseViews).values(
+          hosted.map((v) => {
+            const inCopy = newId.has(v.databasePageId);
+            return { ...v, id: newView.get(v.id)!, hostPageId: newId.get(v.hostPageId!)!, databasePageId: newId.get(v.databasePageId) ?? v.databasePageId, spec: inCopy ? remapViewSpec(v.spec, newCol) : v.spec, createdBy: user.id, createdAt: undefined, updatedAt: undefined };
+          }),
+        );
+      if (root.parentId) await tableNotify(tx, root.parentId); // 7.2.15: a duplicated row shows on every open screen
       return newId.get(root.id)!;
     });
   });

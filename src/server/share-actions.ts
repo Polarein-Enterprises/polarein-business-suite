@@ -13,6 +13,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { atLeast, LEVELS, LINK_LEVELS, principalLevels, type Level } from "@/lib/access";
 import { signCollabToken } from "@/lib/collab-token";
+import type { TokenReply } from "@/lib/offline-cleanup";
 import { db, schema } from "./db";
 import { changeLiveDoc } from "./live-doc";
 import { AppError, chainOf, pageAccess, requirePage, toNodes } from "./pages";
@@ -215,11 +216,13 @@ export async function setGeneralAccess(pageId: string, input: { level: "view" | 
 /* Collab -------------------------------------------------------------------------------------------------- */
 
 /** A short-lived token for the collab server, carrying my level on the page (server/collab.ts checks it). */
-export async function collabToken(pageId: string) {
+/** A real denial is an answer, not a throw (H1): the editor deletes its offline copy only on `reason: "denied"`. */
+export async function collabToken(pageId: string): Promise<TokenReply> {
   const user = await getCurrentUser();
-  const a = await pageAccess(user, uuid.parse(pageId));
-  if (!a?.level || a.page.deletedAt) throw new Error("You can't open this page.");
-  return signCollabToken({ u: user.id, n: user.name, p: a.page.id, l: a.level }, process.env.COLLAB_SECRET ?? "");
+  const id = uuid.safeParse(pageId);
+  const a = id.success ? await pageAccess(user, id.data) : null;
+  if (!a?.level || a.page.deletedAt) return { ok: false, reason: "denied" };
+  return { ok: true, token: signCollabToken({ u: user.id, n: user.name, p: a.page.id, l: a.level }, process.env.COLLAB_SECRET ?? "") };
 }
 
 /* Comments by people at Can comment ----------------------------------------------------------------------- */

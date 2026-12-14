@@ -25,7 +25,7 @@ import {
 } from "@blocknote/react";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 import { commentSchema, DirectoryContext, pageSchema, type PageEditor } from "@/components/editor/blocks";
@@ -37,14 +37,16 @@ import { HostPageContext } from "@/components/editor/components/ComponentBlock";
 import { ComponentGallery, type GalleryEditor } from "@/components/editor/components/Gallery";
 import { atLeast, type Level } from "@/lib/access";
 import { collabEditorOptions, openPageDoc } from "@/lib/collab-editor";
-import { clearOfflineDoc, shouldClearOfflineOnAuthError } from "@/lib/offline-cleanup";
+import { deleteOfflineStore, fetchCollabToken, migrateLegacyOfflineDoc, offlineDocName, shouldClearOfflineCopy } from "@/lib/offline-cleanup";
+import { OfflineUserContext } from "@/components/page/OfflineUser";
 import { bareUrl } from "@/lib/embeds";
+import { parseSyncedRef } from "@/lib/synced-blocks";
 import { uploadFile } from "@/lib/upload-client";
 import { getEditorDirectory, type EditorDirectory } from "@/server/editor-actions";
 import { collabToken } from "@/server/share-actions";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 
-type Status = "connecting" | "saved" | "saving" | "offline" | "offlineTab" | "denied";
+type Status = "connecting" | "saved" | "saving" | "offline" | "offlineTab" | "denied" | "retrying";
 
 /**
  * One provider per mounted editor, created in the effect so React's dev double-mount can't reuse a destroyed one.
@@ -54,40 +56,61 @@ type Status = "connecting" | "saved" | "saving" | "offline" | "offlineTab" | "de
  * (openPageDoc says why that order is safe), so edits made offline survive a reload and sync on reconnect.
  */
 function useProvider(pageId: string) {
+  const userId = useContext(OfflineUserContext) ?? "anon";
   const [conn, setConn] = useState<{ doc: Y.Doc; provider: HocuspocusProvider } | null>(null);
   const [status, setStatus] = useState<Status>("connecting");
   useEffect(() => {
     const doc = new Y.Doc();
-    const local = new IndexeddbPersistence(`pbs-page:${pageId}`, doc); // doc.destroy() closes it
+    // H2: one copy per person, so View as never opens (or deletes) someone else's. doc.destroy() closes it.
+    const local = new IndexeddbPersistence(offlineDocName(userId, pageId), doc);
+    const loaded = local.whenSynced.then(() =>
+      migrateLegacyOfflineDoc(pageId, {
+        list: async () => (typeof indexedDB.databases === "function" ? (await indexedDB.databases()).map((d) => d.name ?? "") : []),
+        load: async (name) => {
+          const legacy = new IndexeddbPersistence(name, doc);
+          await legacy.whenSynced;
+          return { close: () => void legacy.destroy() };
+        },
+        remove: deleteOfflineStore,
+      }),
+    );
     const close = openPageDoc(
-      local,
+      { whenSynced: loaded },
       (saved) => {
         // The token (7.6) carries my level; collab makes view and comment connections read-only. Asked for on every
-        // (re)connect, so it can stay short-lived.
-        let networkError = false;
-        const provider = new HocuspocusProvider({
-          url: process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234",
+        // (re)connect, so it can stay short-lived. H1: only an explicit denial is a denial; any other failure (a 500,
+        // a timeout, a server action gone after a deploy) keeps the offline copy and retries with backoff.
+        let failure: "denied" | "error" | "rejected" | null = null;
+        let retries = 0;
+        const provider: HocuspocusProvider = new HocuspocusProvider({
+          url: collabUrl(),
           name: pageId,
           document: doc,
           token: async () => {
-            networkError = false;
-            try {
-              return await collabToken(pageId);
-            } catch (e) {
-              networkError = e instanceof TypeError || (typeof navigator !== "undefined" && !navigator.onLine);
-              return "";
-            }
+            const got = await fetchCollabToken(() => collabToken(pageId));
+            failure = got.kind === "token" ? null : got.kind;
+            if (got.kind === "token") return got.token;
+            throw got.kind === "denied" ? new Error("denied") : got.error; // the provider reports it as authenticationFailed
+          },
+          onAuthenticated: () => {
+            failure = null;
+            retries = 0;
           },
           onAuthenticationFailed: () => {
-            setStatus("denied");
-            const online = typeof navigator === "undefined" ? true : navigator.onLine;
-            if (shouldClearOfflineOnAuthError({ online, tokenRejected: !networkError })) {
-              void clearOfflineDoc(pageId);
+            if (failure === "error") {
+              setStatus("retrying");
+              setTimeout(() => void provider.authenticate(), Math.min(30_000, 1000 * 2 ** retries++));
+              return;
             }
+            setStatus("denied");
+            const denied = failure === "denied";
+            failure ??= "rejected"; // collab refused a token we got: not an explicit denial, so the copy stays
+            if (denied && shouldClearOfflineCopy({ denied: true, unsynced: provider.hasUnsyncedChanges })) void local.clearData();
           },
         });
         let synced = false; // provider.isSynced drops on every disconnect; once synced, losing the socket is "offline"
         const update = () => {
+          if (failure) return; // keep "denied" or "retrying" until a token works
           const connected = provider.configuration.websocketProvider.status === "connected";
           setStatus(!connected ? (synced ? (saved ? "offline" : "offlineTab") : "connecting") : provider.hasUnsyncedChanges ? "saving" : "saved");
         };
@@ -103,7 +126,7 @@ function useProvider(pageId: string) {
       close();
       doc.destroy();
     };
-  }, [pageId]);
+  }, [pageId, userId]);
   return { conn, status };
 }
 
@@ -130,6 +153,7 @@ const LABEL: Record<Status, string> = {
   offline: "Offline. Edits are kept in this browser and sync when you're back.",
   offlineTab: "Offline. Keep this tab open: edits sync when you're back.",
   denied: "You can't open this page's content. Reload, or ask for access.",
+  retrying: "Can't reach the server. Edits are kept in this browser; retrying…",
 };
 
 /**
@@ -206,7 +230,7 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
           <button
             type="button"
             style={{ top: hover.top }}
-            className="absolute -right-2 translate-x-full rounded-xs px-1.5 text-sm text-ink-3 hover:text-ink"
+            className="absolute -right-2 translate-x-full rounded-sm px-1.5 py-0.5 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink"
             onClick={() => {
               setTarget({ blockId: hover.blockId, label: hover.label });
               setCommentsOpen(true);
@@ -215,11 +239,11 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
             Comment
           </button>
         ) : null}
-        <p className={commentsOnly || embedded ? "hidden" : "flex items-center gap-3 text-xs text-ink-3"}>
+        <p className={commentsOnly || embedded ? "hidden" : "flex items-center gap-2 text-xs text-ink-3"}>
           <span role="status" aria-live="polite">
             {status === "saved" && !atLeast(level, "edit") ? (level === "comment" ? "You can comment" : "View only") : LABEL[status]}
           </span>
-          <button type="button" className="hover:text-ink" aria-expanded={commentsOpen} onClick={() => setCommentsOpen((o) => !o)}>
+          <button type="button" className="rounded-xs px-1.5 py-0.5 transition-colors hover:bg-hover hover:text-ink" aria-expanded={commentsOpen} onClick={() => setCommentsOpen((o) => !o)}>
             {commentsOpen ? "Hide comments" : "Comments"}
           </button>
           {galleryEditor && !readOnly && atLeast(level, "edit") ? <ComponentGallery editor={galleryEditor} /> : null}
@@ -277,7 +301,17 @@ function CollabEditor({
       extensions: [CommentsExtension({ threadStore, resolveUsers: resolveUsersFrom(() => dirRef.current), schema: commentSchema }), pbsShortcuts()],
       // Paste a bare link: it lands as a link as usual, then we offer to turn it into an embed or bookmark.
       pasteHandler: ({ event, editor, defaultPasteHandler }) => {
-        const url = bareUrl(event.clipboardData?.getData("text/plain") ?? "");
+        const text = event.clipboardData?.getData("text/plain") ?? "";
+        // "Copy & sync" (blocks/synced.tsx) put "#pbs-synced:<id>" on the clipboard: paste it as a synced block.
+        const syncedId = /^\s*#pbs-synced:/.test(text) ? parseSyncedRef(text) : null;
+        if (syncedId) {
+          const at = editor.getTextCursorPosition().block;
+          const block = { type: "synced", props: { syncedId } } as never;
+          if (at.type === "paragraph" && Array.isArray(at.content) && !at.content.length) editor.replaceBlocks([at], [block]);
+          else editor.insertBlocks([block], at, "after");
+          return true;
+        }
+        const url = bareUrl(text);
         const handled = defaultPasteHandler();
         if (url) setTimeout(() => setPasted({ url, blockId: editor.getTextCursorPosition().block.id }));
         return handled;
@@ -323,4 +357,12 @@ function CollabEditor({
       <AnimatePresence>{commentsOpen ? <CommentsPanel key="comments" pageId={pageId} onClose={onCloseComments} target={target} onClearTarget={onClearTarget} /> : null}</AnimatePresence>
     </BlockNoteView>
   );
+}
+
+// Opened from another device (http://<lan-ip>:3100), a loopback collab URL would point at that device, so swap in the page's host.
+function collabUrl() {
+  const u = new URL(process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234");
+  const host = window.location.hostname;
+  if (/^(127\.0\.0\.1|localhost)$/.test(u.hostname) && !/^(127\.0\.0\.1|localhost)$/.test(host)) u.hostname = host;
+  return u.toString();
 }

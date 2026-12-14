@@ -13,10 +13,11 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast, type Level } from "@/lib/access";
 import type { Prop } from "@/lib/props/types";
-import { defaultSpec, readViewSpec, validateViewSpec, VIEW_TYPES, type ViewSpec } from "@/lib/views/spec";
+import { defaultSpec, kindOf, LOAD_LIMITS, readViewSpec, validateViewSpec, VIEW_TYPES, type Condition, type ViewSpec } from "@/lib/views/spec";
+import { ME, parseConfig, TODAY, type Config } from "@/lib/components";
 import { db, schema } from "./db";
 import { getProps, workspacePeople } from "./databases";
-import { AppError, pageAccess, pageLevels, requirePage } from "./pages";
+import { AppError, pageAccess, pageLevels, requirePage, requireUnlockedSchema } from "./pages";
 import { touch } from "./page-data";
 import { getCurrentUser } from "./session";
 import { runView, type QueryOpts, type TableRow } from "./views";
@@ -167,6 +168,7 @@ export async function updateLinkedView(viewId: string, patch: { name?: string; s
     if (!hostAccess?.level || (!atLeast(hostAccess.level, "edit") && !atLeast(tableAccess.level, "edit"))) {
       throw new AppError("FORBIDDEN", "You can't change this linked view.");
     }
+    requireUnlockedSchema(tableAccess.page);
     const props = v.spec !== undefined ? await getProps(view.databasePageId) : [];
     const nextSpec = v.spec !== undefined ? validateViewSpec(v.spec, props) : undefined;
     await db
@@ -181,11 +183,21 @@ export async function updateLinkedView(viewId: string, patch: { name?: string; s
   });
 }
 
+/** L5: what a client may ask of a view run. `shown` is Load more per group (bounded like ?more= on the table page). */
+const queryOpts = z
+  .object({
+    shown: z.record(z.string().max(200), z.number().int().min(0).max(10_000)).refine((o) => Object.keys(o).length <= 100, "Too many groups.").optional(),
+    search: z.string().max(200).optional(),
+    groupKey: z.string().max(200).optional(),
+    offset: z.number().int().min(0).max(100_000).optional(),
+    window: z.object({ start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).optional(),
+  });
+
 /** Loads a linked or inline view for rendering inside a page. Returns `{ status: "denied" }` when source table is restricted. */
 export async function loadLinkedView(input: { viewId?: string; opts?: QueryOpts; specOverride?: Partial<ViewSpec> }) {
   return run(async () => {
     const user = await getCurrentUser();
-    const v = z.object({ viewId: uuid, opts: z.custom<QueryOpts>().optional(), specOverride: z.custom<Partial<ViewSpec>>().optional() }).parse(input);
+    const v = z.object({ viewId: uuid, opts: queryOpts.optional(), specOverride: z.record(z.string().max(40), z.unknown()).optional() }).parse(input);
     const [view] = await db.select().from(databaseViews).where(eq(databaseViews.id, v.viewId));
     if (!view) return { status: "missing" as const };
     const tableAccess = await pageAccess(user, view.databasePageId);
@@ -242,6 +254,77 @@ export async function listTablesForLinkedView() {
       .map((r) => ({ id: r.id, title: r.title || "Untitled", iconEmoji: r.iconEmoji }))
       .sort((a, b) => a.title.localeCompare(b.title));
   }, false);
+}
+
+/**
+ * M3: a block owns its view: (hostPageId, hostBlockId) is stored on the view row. A block that shows someone else's
+ * view (Cmd+D, copy and paste, a template) gets its own copy here, so changing one never changes the other; the
+ * caller stores the returned id in the block. The original stays with its block (or is swept later, src/server/orphans.ts).
+ */
+export async function claimEmbeddedView(input: { viewId: string; hostPageId: string; hostBlockId: string }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ viewId: uuid, hostPageId: uuid, hostBlockId: z.string().min(1).max(80) }).parse(input);
+    const [view] = await db.select().from(databaseViews).where(eq(databaseViews.id, v.viewId));
+    if (!view || (view.hostPageId === v.hostPageId && view.hostBlockId === v.hostBlockId)) return { viewId: v.viewId };
+    await requirePage(user, v.hostPageId, "edit");
+    if (!(await pageAccess(user, view.databasePageId))?.level) throw new AppError("FORBIDDEN", "No access");
+    const [copy] = await db
+      .insert(databaseViews)
+      .values({ databasePageId: view.databasePageId, hostPageId: v.hostPageId, hostBlockId: v.hostBlockId, name: view.name, spec: view.spec, position: view.position, createdBy: user.id })
+      .returning({ id: databaseViews.id });
+    return { viewId: copy.id };
+  }, false);
+}
+
+/**
+ * M5: an old "table" page component (filters, sort and columns in its own config) becomes a linked view on first load
+ * by an editor; the block keeps its old config next to the new viewId, so older readers still show it.
+ */
+export async function migrateTableComponent(input: { hostPageId: string; hostBlockId: string; config: string }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ hostPageId: uuid, hostBlockId: z.string().min(1).max(80), config: z.string().max(20_000) }).parse(input);
+    const c = parseConfig(v.config);
+    if (!c.tableId) throw new AppError("VALIDATION", "Choose a table first.");
+    await requirePage(user, v.hostPageId, "edit");
+    const table = await requirePage(user, c.tableId, "view");
+    if (table.kind !== "database" || table.deletedAt) throw new AppError("NOT_FOUND", "Target table no longer exists.");
+    const props = (await getProps(table.id)) as Prop[];
+    const spec = validateViewSpec(legacyTableSpec(c, props), props);
+    const [row] = await db
+      .insert(databaseViews)
+      .values({ databasePageId: table.id, hostPageId: v.hostPageId, hostBlockId: v.hostBlockId, name: c.title || table.title || "Table", spec, position: "a0", createdBy: user.id })
+      .returning({ id: databaseViews.id });
+    return { viewId: row.id };
+  });
+}
+
+/** The old component's filters (equals/contains/empty/…), sort, columns and row limit as a view spec. */
+function legacyTableSpec(c: Config, props: Prop[]): ViewSpec {
+  const spec = defaultSpec("table");
+  const token = (v: string) => (v === ME ? { token: "me" } : v === TODAY ? { relative: "today" } : v);
+  const children = c.filters.flatMap((f): Condition[] => {
+    const p = props.find((x) => x.id === f.propId);
+    if (!p) return [];
+    if (f.op === "empty" || f.op === "not_empty" || f.op === "checked" || f.op === "unchecked") return [{ propId: p.id, op: f.op }];
+    const kind = kindOf(p);
+    if (kind === "checkbox") return [{ propId: p.id, op: f.value === "true" ? "checked" : "unchecked" }];
+    if (kind === "number") return [{ propId: p.id, op: "eq", value: Number(f.value) }];
+    if (kind === "list") return [{ propId: p.id, op: "contains", value: token(f.value) }];
+    if (kind === "text") return [{ propId: p.id, op: f.op === "contains" ? "contains" : "is", value: f.value }];
+    return [{ propId: p.id, op: "is", value: token(f.value) }];
+  });
+  const title = props.find((p) => p.type === "title");
+  const shown = c.fields.length ? c.fields : props.filter((p) => p.type !== "title").slice(0, 4).map((p) => p.id);
+  const order = [...(title ? [title.id] : []), ...shown.filter((id) => props.some((p) => p.id === id)), ...props.map((p) => p.id).filter((id) => id !== title?.id && !shown.includes(id))];
+  return {
+    ...spec,
+    filter: { op: "and", children },
+    sorts: c.sort ? [c.sort] : [],
+    props: order.map((id) => ({ id, visible: id === title?.id || shown.includes(id) })),
+    loadLimit: LOAD_LIMITS.find((n) => n >= c.limit) ?? 500,
+  };
 }
 
 export type LinkedViewPayload = Extract<Awaited<ReturnType<typeof loadLinkedView>> extends infer R ? (R extends { ok: true; data: infer D } ? D : never) : never, { status: "ready" }>;

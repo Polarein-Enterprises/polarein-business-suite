@@ -17,7 +17,7 @@ export type CatalogueItem = { kind: Kind | null; key: string; name: string; desc
 /** Everything the gallery lists. `kind: null` means it can't be built yet; `needs` says why. */
 export const CATALOGUE: CatalogueItem[] = [
   { kind: "table", key: "table", name: "Linked table", description: "A filtered view of a table, rows editable in place", category: "Data", keywords: "linked view database rows list" },
-  { kind: "chart", key: "chart", name: "Chart", description: "Bar, line or donut from a table, counted or summed", category: "Data", keywords: "graph bar line donut pie dashboard" },
+  { kind: "chart", key: "chart", name: "Chart", description: "Bar, line, pie or donut from a table, counted or summed", category: "Data", keywords: "graph bar line donut pie dashboard" },
   { kind: "kpi", key: "kpi", name: "Number", description: "One figure: a count, sum or average with a filter", category: "Data", keywords: "kpi metric stat total count sum average dashboard" },
   { kind: "progress", key: "progress", name: "Progress", description: "A bar from a value, a table's done vs total, or Reckon", category: "Data", keywords: "percent done reckon project completion" },
   { kind: "mytasks", key: "mytasks", name: "My tasks", description: "Open rows assigned to you, across every table", category: "Tasks", keywords: "assigned me todo due" },
@@ -39,7 +39,7 @@ export const CATALOGUE: CatalogueItem[] = [
 /* Config ---------------------------------------------------------------------------------------------- */
 
 export type Measure = "count" | "sum" | "avg" | "min" | "max";
-export type ChartType = "bar" | "line" | "donut";
+export type ChartType = "bar" | "line" | "donut" | "pie";
 export type Config = {
   title: string;
   tableId: string | null;
@@ -132,7 +132,7 @@ export function parseConfig(json: string | null | undefined): Config {
     sort: s && typeof s === "object" && id(s.propId) && (s.dir === "asc" || s.dir === "desc") ? { propId: s.propId, dir: s.dir } : null,
     fields: ids(raw.fields),
     limit: int(raw.limit, 1, 200, DEFAULTS.limit),
-    chart: oneOf(raw.chart, ["bar", "line", "donut"], "bar"),
+    chart: oneOf(raw.chart, ["bar", "line", "donut", "pie"], "bar"),
     groupBy: id(raw.groupBy),
     measure: oneOf(raw.measure, ["count", "sum", "avg", "min", "max"], "count"),
     valueProp: id(raw.valueProp),

@@ -21,7 +21,10 @@ export async function searchPages(q: unknown): Promise<SearchHit[]> {
   const merged = new Map<string, SearchRow>();
   const levelInputs = new Map<string, { id: string; parentId: string | null; teamspaceId: string | null; ownerId: string | null; kind: string; accessRestricted: boolean }>();
 
-  // Page through candidate matches so heavy access restrictions don't starve results below 20 hits.
+  // Page through candidate matches so heavy access restrictions don't starve results below 20 hits. The sort ends on
+  // the unique id, so offset pages never skip or repeat a page that shares an edit time.
+  // ponytail: stops after 1000 candidate titles; a person who can open fewer than 20 of the first 1000 matches sees
+  // fewer hits. Keyset paging on (last_edited_at, id) or an access-aware SQL filter if that ever happens.
   for (let offset = 0; offset < 1000; offset += 200) {
     const rows = await db.execute<Row>(sql`
       with recursive hits as (
@@ -30,7 +33,7 @@ export async function searchPages(q: unknown): Promise<SearchHit[]> {
           and p.kind <> 'synced'
           and not (p.kind = 'database' and coalesce(p.props->>'inline', '') = 'true')
           and not exists (select 1 from pages d where d.id = p.parent_id and d.kind = 'database')
-        order by p.last_edited_at desc nulls last
+        order by p.last_edited_at desc nulls last, p.id
         limit 200 offset ${offset}
       ), up as (
         select id, parent_id, teamspace_id, owner_id, title, icon_emoji, kind, access_restricted, last_edited_at, true as hit

@@ -9,7 +9,71 @@ import { Popover as RP } from "radix-ui";
 import { useState } from "react";
 import { ButtonActionListEditor, RunActionButton } from "@/components/database/ButtonConfig";
 import { IconSliders } from "@/components/ui/icons";
-import { parseButtonBlockConfig, stringifyButtonBlockConfig } from "@/lib/buttons";
+import { Button } from "@/components/ui/Button";
+import { fieldClass } from "@/components/ui/Input";
+import { buttonStepErrors, parseButtonBlockConfig, stringifyButtonBlockConfig, type ButtonBlockConfig } from "@/lib/buttons";
+
+/**
+ * H4: the settings edit a local draft. Closing (or Done) validates it: a valid draft is saved, an invalid one keeps the
+ * popover open with the errors under each step, and the block's saved actions are never replaced by an empty list.
+ */
+function ButtonBlockView({ config, editable, onSave, onInsertBlocks }: { config: string; editable: boolean; onSave: (config: string) => void; onInsertBlocks: (blocks: { type: string; text: string }[]) => void }) {
+  const cfg = parseButtonBlockConfig(config);
+  const [draft, setDraft] = useState<ButtonBlockConfig | null>(null);
+  const [showErrors, setShowErrors] = useState(false);
+  const errors = draft ? buttonStepErrors(draft.actions) : {};
+  const close = (save: boolean) => {
+    if (save && draft) {
+      if (Object.keys(errors).length) return setShowErrors(true);
+      const next = stringifyButtonBlockConfig(draft);
+      if (next !== stringifyButtonBlockConfig(cfg)) onSave(next);
+    }
+    setDraft(null);
+    setShowErrors(false);
+  };
+  return (
+    <div contentEditable={false} className="my-1.5 flex items-center gap-2">
+      <RunActionButton label={cfg.label} actions={cfg.actions} onInsertBlocks={onInsertBlocks} />
+      {editable ? (
+        <RP.Root open={Boolean(draft)} onOpenChange={(o) => (o ? setDraft(cfg) : close(true))}>
+          <RP.Trigger asChild>
+            <button type="button" aria-label="Configure button" className="inline-flex h-7 items-center gap-1 rounded-sm px-1.5 text-xs font-medium text-ink-4 transition-colors hover:bg-hover hover:text-ink-2">
+              <IconSliders size={13} />
+              {!cfg.actions.length ? <span>Configure</span> : null}
+            </button>
+          </RP.Trigger>
+          <RP.Portal>
+            <RP.Content align="start" sideOffset={6} collisionPadding={12} className="pop-in z-50 max-h-[75dvh] w-96 max-w-[calc(100vw-24px)] overflow-y-auto rounded-md bg-overlay p-3 text-sm text-ink shadow-md">
+              {draft ? (
+                <>
+                  <label className="mb-2 flex flex-col gap-1">
+                    <span className="text-xs font-medium text-ink-3">Button label</span>
+                    <input value={draft.label} maxLength={100} onChange={(e) => setDraft({ ...draft, label: e.target.value })} className={`${fieldClass} h-8 border-line-input px-2 text-sm`} />
+                  </label>
+                  <p className="mb-1.5 text-xs font-medium text-ink-3">Actions</p>
+                  <ButtonActionListEditor actions={draft.actions} allowInsertBlocks errors={showErrors ? errors : {}} onChange={(actions) => setDraft({ ...draft, actions })} />
+                  {showErrors && Object.keys(errors).length ? (
+                    <p role="alert" className="mt-2 text-xs text-danger-ink">
+                      Fix the steps marked above to save, or discard your changes.
+                    </p>
+                  ) : null}
+                  <div className="mt-3 flex justify-end gap-2">
+                    <Button size="sm" variant="ghost" onClick={() => close(false)}>
+                      Discard changes
+                    </Button>
+                    <Button size="sm" variant="primary" onClick={() => close(true)}>
+                      Done
+                    </Button>
+                  </div>
+                </>
+              ) : null}
+            </RP.Content>
+          </RP.Portal>
+        </RP.Root>
+      ) : null}
+    </div>
+  );
+}
 
 export const buttonBlock = createReactBlockSpec(
   {
@@ -20,60 +84,14 @@ export const buttonBlock = createReactBlockSpec(
     content: "none",
   },
   {
-    render: ({ block, editor }) => {
-      const cfg = parseButtonBlockConfig(block.props.config);
-      const [open, setOpen] = useState(false);
-
-      const updateCfg = (patch: Partial<typeof cfg>) => {
-        editor.updateBlock(block, { props: { config: stringifyButtonBlockConfig({ ...cfg, ...patch }) } });
-      };
-
-      return (
-        <div contentEditable={false} className="my-1.5 flex items-center gap-2">
-          <RunActionButton
-            label={cfg.label}
-            actions={cfg.actions}
-            onInsertBlocks={(blocks) => {
-              const mapped = blocks.map((b) => ({ type: b.type, content: b.text })) as never[];
-              editor.insertBlocks(mapped, block, "after");
-            }}
-          />
-          {editor.isEditable ? (
-            <RP.Root open={open} onOpenChange={setOpen}>
-              <RP.Trigger asChild>
-                <button
-                  type="button"
-                  aria-label="Configure button"
-                  className="inline-flex h-7 items-center gap-1 rounded-xs px-1.5 text-xs text-ink-3 hover:bg-hover hover:text-ink"
-                >
-                  <IconSliders size={13} />
-                  {!cfg.actions.length ? <span>Configure</span> : null}
-                </button>
-              </RP.Trigger>
-              <RP.Portal>
-                <RP.Content align="start" sideOffset={6} className="z-50 max-h-[75dvh] w-96 overflow-y-auto rounded-md border border-line bg-elevated p-3 shadow-lg">
-                  <div className="mb-2 flex flex-col gap-1">
-                    <label className="text-xs text-ink-3">Button label</label>
-                    <input
-                      value={cfg.label}
-                      maxLength={100}
-                      onChange={(e) => updateCfg({ label: e.target.value })}
-                      className="h-8 rounded-xs border border-line bg-canvas px-2 text-sm text-ink outline-none"
-                    />
-                  </div>
-                  <p className="mb-1.5 text-xs text-ink-3">Actions</p>
-                  <ButtonActionListEditor
-                    actions={cfg.actions}
-                    allowInsertBlocks
-                    onChange={(actions) => updateCfg({ actions })}
-                  />
-                </RP.Content>
-              </RP.Portal>
-            </RP.Root>
-          ) : null}
-        </div>
-      );
-    },
+    render: ({ block, editor }) => (
+      <ButtonBlockView
+        config={block.props.config}
+        editable={editor.isEditable}
+        onSave={(config) => editor.updateBlock(block, { props: { config } })}
+        onInsertBlocks={(blocks) => editor.insertBlocks(blocks.map((b) => ({ type: b.type, content: b.text })) as never[], block, "after")}
+      />
+    ),
     toExternalHTML: ({ block }) => {
       const cfg = parseButtonBlockConfig(block.props.config);
       return <button type="button">{cfg.label}</button>;
