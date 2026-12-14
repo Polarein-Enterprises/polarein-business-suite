@@ -8,9 +8,10 @@
  */
 import "katex/dist/katex.min.css";
 import { createExtension } from "@blocknote/core";
-import { createReactBlockSpec, createReactInlineContentSpec, SourceBlockWithPreview, SourceInlineContentWithPreview } from "@blocknote/react";
+import { SourceBlockWithPreviewExtension } from "@blocknote/core/extensions";
+import { createReactBlockSpec, createReactInlineContentSpec, SourceBlockWithPreview, SourceInlineContentWithPreview, useExtension } from "@blocknote/react";
 import katex from "katex";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 /** KaTeX HTML for a source, or its error. trust stays off, so the HTML is safe to inject. */
 function tex(source: string, displayMode: boolean): { html?: string; error?: string } {
@@ -61,6 +62,13 @@ const text = (c: unknown) => (typeof c === "string" ? c : Array.isArray(c) ? c.m
 function EquationBlockView(props: { block: any; editor: any; contentRef: (node: HTMLElement | null) => void }) {
   const source = text(props.block.content);
   const { preview, error } = usePreview(source, true);
+  // A new, empty equation where the cursor is ("/equation", "$$ ") opens its source, so typing shows.
+  const { store } = useExtension(SourceBlockWithPreviewExtension, { editor: props.editor });
+  useEffect(() => {
+    const { editor, block } = props;
+    if (editor.isEditable && !text(block.content) && editor.getTextCursorPosition().block.id === block.id) store.setState((s) => ({ ...s, popupOpen: block.id }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <SourceBlockWithPreview
       {...props}

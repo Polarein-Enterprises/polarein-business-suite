@@ -12,6 +12,7 @@ import { addRowsFromPeople, bulkAddOptions, type BulkAddInput } from "@/server/d
 import { Button } from "@/components/ui/Button";
 import { IconChevronDown, IconPlus, IconUsers } from "@/components/ui/icons";
 import { itemClass, menuClass } from "./AddMenu";
+import { RowTemplateItems } from "./RowTemplates";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
@@ -240,13 +241,27 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
   );
 }
 
-/** The table toolbar's "New ▾": New adds an empty row; the chevron offers "Add people…". */
-export function NewRowButton({ databaseId, onNew, disabled, onAdded }: { databaseId: string; onNew: () => void; disabled?: boolean; onAdded?: () => void }) {
+/** The table toolbar's "New ▾": New adds a row (using the default template if set); the chevron offers templates, Empty row and "Add people…". */
+export function NewRowButton({
+  databaseId,
+  viewId = null,
+  onNew,
+  disabled,
+  canManageTemplates = true,
+  onAdded,
+}: {
+  databaseId: string;
+  viewId?: string | null;
+  onNew: (templateId?: string | null) => void;
+  disabled?: boolean;
+  canManageTemplates?: boolean;
+  onAdded?: () => void;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   return (
     <span className="ml-1 flex items-center">
-      <Button size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={onNew} disabled={disabled} className="rounded-r-none">
+      <Button size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={() => onNew(undefined)} disabled={disabled} className="rounded-r-none">
         New
       </Button>
       <DM.Root modal={false}>
@@ -257,6 +272,7 @@ export function NewRowButton({ databaseId, onNew, disabled, onAdded }: { databas
         </DM.Trigger>
         <DM.Portal>
           <DM.Content align="end" sideOffset={4} className={menuClass}>
+            <RowTemplateItems databaseId={databaseId} viewId={viewId} onNew={onNew} canManage={canManageTemplates} />
             <DM.Item className={itemClass} onSelect={() => setOpen(true)}>
               <IconUsers size={15} /> Add people…
             </DM.Item>

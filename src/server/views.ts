@@ -9,10 +9,12 @@ import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { atLeast } from "@/lib/access";
 import type { Prop, Row } from "@/lib/props/types";
 import { applyView, groupPath, sliceGroups, type ViewCtx, type ViewGroup, type ViewResult } from "@/lib/views/apply";
+import { chartApplySpec } from "@/lib/views/charts";
 import { defaultSpec, readViewSpec, type ViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
 import { getProps, workspacePeople } from "./databases";
 import { AppError, pageAccess } from "./pages";
+import { attachLinks } from "./relations";
 import type { CurrentUser } from "./session";
 import { withVolatile } from "./table-engine";
 
@@ -88,17 +90,20 @@ export type QueryOpts = {
 /** Runs a spec over a table's rows. `props`/`people` may be passed when the caller already has them. */
 export async function runView(user: CurrentUser, databaseId: string, spec: ViewSpec, opts: QueryOpts = {}, have?: { props?: Prop[]; people?: { id: string; name: string }[] }): Promise<ViewData> {
   const [props, stored, people] = await Promise.all([have?.props ?? (getProps(databaseId) as Promise<Prop[]>), loadRows(databaseId), have?.people ?? workspacePeople(user)]);
-  const ctx: ViewCtx = { me: user.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])) };
+  const rowTitles = await attachLinks(user, props, stored);
+  const ctx: ViewCtx = { me: user.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
   // Volatile formulas (now/today) aren't stored; the table engine (1D) evaluates them here, on read.
   const rows = withVolatile(stored, props, { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now: ctx.now });
   const search = [spec.search, opts.search ?? ""].filter((s) => s.trim()).join(" ");
-  const full = applyView(rows, props, spec, ctx, search);
+  const effective = spec.type === "chart" ? chartApplySpec(spec, props) : spec;
+  const full = applyView(rows, props, effective, ctx, search);
   if (opts.groupKey !== undefined) {
     const offset = Math.max(0, opts.offset ?? 0);
-    const cut = (g: ViewResult["groups"][number], path: string) => ({ ...g, rows: path === opts.groupKey ? g.rows.slice(offset, offset + spec.loadLimit) : [] });
+    const cut = (g: ViewResult["groups"][number], path: string) => ({ ...g, rows: path === opts.groupKey ? g.rows.slice(offset, offset + effective.loadLimit) : [] });
     return { ...full, all: rows.length, groups: full.groups.map((g) => (g.sub ? { ...g, rows: [], sub: g.sub.map((s) => cut(s, groupPath(g.key, s.key))) } : cut(g, g.key))) } as ViewData;
   }
-  return { ...sliceGroups(full, spec, opts.shown), all: rows.length } as ViewData;
+  const slicedSpec = spec.type === "calendar" || spec.type === "timeline" ? { ...effective, loadLimit: Math.max(effective.loadLimit, 500) as ViewSpec["loadLimit"] } : spec.type === "chart" ? { ...effective, loadLimit: 0 as never } : effective;
+  return { ...sliceGroups(full, slicedSpec, opts.shown), all: rows.length } as ViewData;
 }
 
 /** A saved view I can open: its table must be viewable, and a personal view must be mine. */

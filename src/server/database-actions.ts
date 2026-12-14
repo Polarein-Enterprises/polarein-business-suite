@@ -14,12 +14,14 @@ import { cleanValue, convertColumn, OPTION_COLORS, PROP_TYPES, type Prop } from 
 import { BUILTIN_TEMPLATES, instantiate, type DefConfig, type Definition } from "@/lib/db-templates";
 import { defaultOptions, descriptionSchema, parseConfig } from "@/lib/props/registry";
 import type { PropConfig } from "@/lib/props/types";
+import { PAYROLL_MONTHS_META } from "@/lib/templates/salary";
 import { defaultSpec, readViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
 import { getProps, listTemplates, workspacePeople } from "./databases";
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace } from "./pages";
+import { linkPayrollMonthRows } from "./relations";
 import { getCurrentUser, type CurrentUser } from "./session";
-import { compileAll, compileFormula, existingPeopleRows, loadProps, nextRowNumbers, planPeopleRows, recompute } from "./table-engine";
+import { compileAll, compileFormula, crossCycleMessage, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute } from "./table-engine";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -57,6 +59,10 @@ async function requireDatabase(user: CurrentUser, id: string) {
   return page;
 }
 
+function requireUnlockedSchema(database: { pageOptions?: { dbLocked?: boolean } | null }) {
+  if (database.pageOptions?.dbLocked) throw new AppError("FORBIDDEN", "This database is locked. Unlock it to edit columns.");
+}
+
 async function requireProp(user: CurrentUser, propId: string) {
   const [prop] = await db.select().from(databaseProps).where(eq(databaseProps.id, uuid.parse(propId)));
   if (!prop) throw new AppError("NOT_FOUND", "That column no longer exists.");
@@ -75,6 +81,55 @@ function compiledConfig(type: Prop["type"], config: PropConfig | undefined, prop
     if (c.formula.error) throw new AppError("VALIDATION", c.formula.error);
   }
   return parseConfig(type, c);
+}
+
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function assertNoCrossCycle(tx: DbTx, databaseId: string, candidate: Parameters<typeof findCrossCycle>[1]["prop"]) {
+  if (candidate.type !== "formula" && candidate.type !== "rollup") return;
+  const tables = await reachableProps(tx, databaseId, [candidate]);
+  const path = findCrossCycle(tables, { tableId: databaseId, prop: candidate });
+  if (!path) return;
+  const ids = [...new Set(path.map((k) => k.split("/")[0]))];
+  const rows = ids.length ? await tx.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, ids)) : [];
+  const names = new Map(rows.map((r) => [r.id, r.title]));
+  throw new AppError("VALIDATION", crossCycleMessage(tables, path, names, databaseId, candidate));
+}
+
+async function syncRelationPartner(
+  tx: DbTx,
+  user: CurrentUser,
+  database: { id: string; title: string },
+  propId: string,
+  prevCfg: PropConfig["relation"],
+  nextCfg: PropConfig["relation"],
+): Promise<PropConfig["relation"]> {
+  if (!nextCfg) return undefined;
+  await requirePage(user, nextCfg.databaseId, "view");
+  // Sentinel "auto" from PropEditor creates a paired column on the target table.
+  if (nextCfg.pairedPropId === "auto") {
+    await requirePage(user, nextCfg.databaseId, "edit");
+    const partnerId = crypto.randomUUID();
+    const [last] = await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, nextCfg.databaseId)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1);
+    await tx.insert(databaseProps).values({
+      id: partnerId,
+      databasePageId: nextCfg.databaseId,
+      name: database.title || "Related",
+      type: "relation",
+      options: [],
+      config: { relation: { databaseId: database.id, pairedPropId: propId, limit: null } },
+      position: generateKeyBetween(last?.p ?? null, null),
+    });
+    return { ...nextCfg, pairedPropId: partnerId };
+  }
+  if (prevCfg?.pairedPropId && prevCfg.pairedPropId !== nextCfg.pairedPropId) {
+    const [partner] = await tx.select().from(databaseProps).where(eq(databaseProps.id, prevCfg.pairedPropId));
+    if (partner?.type === "relation") {
+      const pc = (partner.config ?? {}) as PropConfig;
+      if (pc.relation) await tx.update(databaseProps).set({ config: { ...pc, relation: { ...pc.relation, pairedPropId: null } } }).where(eq(databaseProps.id, partner.id));
+    }
+  }
+  return nextCfg;
 }
 
 /** Saved templates for the "Table ▸" menu. A read, so it doesn't refresh anything. */
@@ -145,6 +200,62 @@ export async function createDatabase(input: { teamspaceId?: string | null; paren
         await tx.insert(pages).values(t.rows.map((r, i) => ({ workspaceId: user.workspaceId, ...home, parentId: page.id, title: r.title, props: r.props, position: rowKeys[i], rowNumber: i + 1, createdBy: user.id, ...touch(user) })));
         await recompute(tx, { id: page.id, workspaceId: user.workspaceId }, null);
       }
+      if (v.template === "salary") {
+        // 3C: paired "Payroll months" table rolling up each month's salary rows.
+        const pmPos = generateKeyBetween(position, null);
+        const [pm] = await tx
+          .insert(pages)
+          .values({
+            workspaceId: user.workspaceId,
+            ...home,
+            parentId: v.parentId ?? null,
+            kind: "database",
+            title: PAYROLL_MONTHS_META.title,
+            iconEmoji: PAYROLL_MONTHS_META.icon,
+            position: pmPos,
+            createdBy: user.id,
+            accessRestricted: true,
+            props: { note: PAYROLL_MONTHS_META.note },
+            ...touch(user),
+          })
+          .returning({ id: pages.id });
+        await tx.insert(pageShares).values({ pageId: pm.id, userId: user.id, level: "full", createdBy: user.id });
+
+        const salRelId = crypto.randomUUID();
+        const pmLinesId = crypto.randomUUID();
+        const lastSalPos = keys[keys.length - 1] ?? null;
+        await tx.insert(databaseProps).values({
+          id: salRelId,
+          databasePageId: page.id,
+          name: "Payroll month",
+          type: "relation",
+          options: [],
+          config: { relation: { databaseId: pm.id, pairedPropId: pmLinesId, limit: 1 } },
+          position: generateKeyBetween(lastSalPos, null),
+        });
+
+        const byName = (n: string) => props.find((p) => p.name === n)?.id ?? "";
+        const grossId = crypto.randomUUID();
+        const netId = crypto.randomUUID();
+        const pfId = crypto.randomUUID();
+        const empPfId = crypto.randomUUID();
+        const tdsId = crypto.randomUUID();
+        const totalCostId = crypto.randomUUID();
+        const pmRawProps = compileAll([
+          { id: crypto.randomUUID(), name: "Month", type: "title" as const, options: [], config: {}, description: null },
+          { id: pmLinesId, name: "Lines", type: "relation" as const, options: [], config: { relation: { databaseId: page.id, pairedPropId: salRelId, limit: null } }, description: null },
+          { id: crypto.randomUUID(), name: "Status", type: "status" as const, options: PAYROLL_MONTHS_META.statusOptions, config: {}, description: null },
+          { id: crypto.randomUUID(), name: "Headcount", type: "rollup" as const, options: [], config: { rollup: { relationPropId: pmLinesId, targetPropId: byName("Name"), fn: "count_all" as const } }, description: null },
+          { id: grossId, name: "Total gross", type: "rollup" as const, options: [], config: { rollup: { relationPropId: pmLinesId, targetPropId: byName("Gross"), fn: "sum" as const, format: PAYROLL_MONTHS_META.inr } }, description: null },
+          { id: netId, name: "Total net", type: "rollup" as const, options: [], config: { rollup: { relationPropId: pmLinesId, targetPropId: byName("Net pay"), fn: "sum" as const, format: PAYROLL_MONTHS_META.inr } }, description: null },
+          { id: pfId, name: "Total PF", type: "rollup" as const, options: [], config: { rollup: { relationPropId: pmLinesId, targetPropId: byName("PF"), fn: "sum" as const, format: PAYROLL_MONTHS_META.inr } }, description: null },
+          { id: empPfId, name: "Total employer PF", type: "rollup" as const, options: [], config: { rollup: { relationPropId: pmLinesId, targetPropId: byName("Employer PF"), fn: "sum" as const, format: PAYROLL_MONTHS_META.inr } }, description: null },
+          { id: tdsId, name: "Total TDS", type: "rollup" as const, options: [], config: { rollup: { relationPropId: pmLinesId, targetPropId: byName("TDS"), fn: "sum" as const, format: PAYROLL_MONTHS_META.inr } }, description: null },
+          { id: totalCostId, name: "Total cost", type: "formula" as const, options: [], config: { formula: { text: 'prop("Total gross") + prop("Total employer PF")', format: PAYROLL_MONTHS_META.inr } }, description: null },
+        ]);
+        const pmKeys = generateNKeysBetween(null, null, pmRawProps.length);
+        await tx.insert(databaseProps).values(pmRawProps.map((p, i) => ({ id: p.id, databasePageId: pm.id, name: p.name, type: p.type, options: p.options, config: parseConfig(p.type, p.config), description: p.description, position: pmKeys[i] })));
+      }
       return page.id;
     });
   });
@@ -176,6 +287,7 @@ export async function setCell(rowId: string, propId: string, value: unknown) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
+    requireUnlockedSchema(database);
     const row = await requirePage(user, uuid.parse(rowId));
     if (row.parentId !== database.id) throw new AppError("VALIDATION", "That row isn't in this table.");
     let clean: unknown;
@@ -203,13 +315,20 @@ export async function addProp(databaseId: string, input: { name: string; type: P
     const user = await getCurrentUser();
     const v = z.object({ name: propName, type: propType.exclude(["title"]), config: z.record(z.string(), z.unknown()).optional(), description: descriptionSchema.optional() }).parse(input);
     const database = await requireDatabase(user, databaseId);
+    requireUnlockedSchema(database);
     return db.transaction(async (tx) => {
       const existing = await loadProps(tx, database.id);
       const id = crypto.randomUUID();
-      const config = compiledConfig(v.type, v.config as PropConfig | undefined, [...existing, { id, name: v.name, type: v.type, config: {} }], id);
+      let config = compiledConfig(v.type, v.config as PropConfig | undefined, [...existing, { id, name: v.name, type: v.type, config: {} }], id);
+      if (v.type === "relation" && config.relation) {
+        const partner = await syncRelationPartner(tx, user, database, id, undefined, config.relation);
+        config = { ...config, relation: partner };
+      }
+      const candidate = { id, name: v.name, type: v.type, options: defaultOptions(v.type), config, description: v.description ?? null } as Parameters<typeof findCrossCycle>[1]["prop"];
+      await assertNoCrossCycle(tx, database.id, candidate);
       const last = existing.length ? (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p : null;
       await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: v.name, type: v.type, options: defaultOptions(v.type), config, description: v.description ?? null, position: generateKeyBetween(last ?? null, null) });
-      if (v.type === "formula") await recompute(tx, database, null, [id]);
+      if (v.type === "formula" || v.type === "rollup") await recompute(tx, database, null, [id]);
       return id;
     });
   });
@@ -224,6 +343,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
     const user = await getCurrentUser();
     const v = z.object({ name: propName.optional(), options: options.optional(), config: z.record(z.string(), z.unknown()).optional(), description: descriptionSchema.optional() }).parse(patch);
     const { prop, database } = await requireProp(user, propId);
+    if (v.name !== undefined || v.config !== undefined || v.description !== undefined) requireUnlockedSchema(database);
     await db.transaction(async (tx) => {
       const all = await loadProps(tx, database.id);
       const set: Partial<typeof databaseProps.$inferInsert> = {};
@@ -232,7 +352,14 @@ export async function updateProp(propId: string, patch: { name?: string; options
       if (v.description !== undefined) set.description = v.description;
       if (v.config !== undefined) {
         const others = all.map((p) => (p.id === prop.id ? { ...p, name: v.name ?? p.name } : p));
-        set.config = compiledConfig(prop.type, v.config as PropConfig, others, prop.id);
+        let nextCfg = compiledConfig(prop.type, v.config as PropConfig, others, prop.id);
+        if (prop.type === "relation") {
+          const partner = await syncRelationPartner(tx, user, database, prop.id, (prop.config as PropConfig)?.relation, nextCfg.relation);
+          nextCfg = partner ? { ...nextCfg, relation: partner } : nextCfg;
+        }
+        const candidate = { ...prop, name: v.name ?? prop.name, config: nextCfg } as Parameters<typeof findCrossCycle>[1]["prop"];
+        await assertNoCrossCycle(tx, database.id, candidate);
+        set.config = nextCfg;
       }
       if (Object.keys(set).length) await tx.update(databaseProps).set(set).where(eq(databaseProps.id, prop.id));
       if (set.config) await recompute(tx, database, null, [prop.id]);
@@ -264,6 +391,7 @@ export async function changePropType(propId: string, type: Prop["type"]) {
     const user = await getCurrentUser();
     const to = propType.exclude(["title"]).parse(type);
     const { prop, database } = await requireProp(user, propId);
+    requireUnlockedSchema(database);
     if (prop.type === "title") throw new AppError("VALIDATION", "The title column can't change type.");
     if (prop.type === to) return;
     await db.transaction(async (tx) => {
@@ -291,8 +419,17 @@ export async function deleteProp(propId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
+    requireUnlockedSchema(database);
     if (prop.type === "title") throw new AppError("VALIDATION", "The title column can't be deleted.");
     await db.transaction(async (tx) => {
+      const pairedId = prop.type === "relation" ? (prop.config as PropConfig)?.relation?.pairedPropId : null;
+      if (pairedId) {
+        const [partner] = await tx.select().from(databaseProps).where(eq(databaseProps.id, pairedId));
+        if (partner?.type === "relation") {
+          const pc = (partner.config ?? {}) as PropConfig;
+          if (pc.relation) await tx.update(databaseProps).set({ config: { ...pc, relation: { ...pc.relation, pairedPropId: null } } }).where(eq(databaseProps.id, partner.id));
+        }
+      }
       await tx.delete(databaseProps).where(eq(databaseProps.id, prop.id));
       await tx.execute(sql`update pages set props = props - ${prop.id}::text where parent_id = ${database.id} and props ? ${prop.id}::text`);
       await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
@@ -311,6 +448,7 @@ export async function moveProp(propId: string, beforeId: string | null, afterId:
     const user = await getCurrentUser();
     const v = z.object({ beforeId: uuid.nullable(), afterId: uuid.nullable() }).parse({ beforeId, afterId });
     const { prop, database } = await requireProp(user, propId);
+    requireUnlockedSchema(database);
     const ids = [v.beforeId, v.afterId].filter((x): x is string => Boolean(x));
     const near = ids.length ? await db.select({ id: databaseProps.id, p: databaseProps.position }).from(databaseProps).where(and(inArray(databaseProps.id, ids), eq(databaseProps.databasePageId, database.id))) : [];
     const pos = (id: string | null) => (id ? (near.find((n) => n.id === id)?.p ?? null) : null);
@@ -392,6 +530,8 @@ export async function addRowsFromPeople(databaseId: string, input: BulkAddInput)
         .insert(pages)
         .values(plan.rows.map((r, i) => ({ workspaceId: user.workspaceId, teamspaceId: database.teamspaceId, ownerId: database.ownerId, parentId: database.id, title: r.title, props: r.props, position: keys[i], rowNumber: numbers[i], createdBy: user.id, ...touch(user) })))
         .returning({ id: pages.id });
+      const monthItems = inserted.flatMap((r, i) => (plan.rows[i].month ? [{ rowId: r.id, month: plan.rows[i].month! }] : []));
+      if (monthItems.length) await linkPayrollMonthRows(tx, user, database, monthItems);
       await recompute(tx, database, inserted.map((r) => r.id));
       return summary;
     });

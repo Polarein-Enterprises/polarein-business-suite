@@ -1,8 +1,9 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { Prop, Row } from "@/lib/db-props";
+import type { Prop, Row } from "@/lib/props/types";
 import { threadsOf } from "@/lib/threads";
 import { db, schema } from "./db";
+import { attachLinks } from "./relations";
 import type { CurrentUser } from "./session";
 
 const { pages, databaseProps, dbTemplates, users } = schema;
@@ -51,12 +52,14 @@ export async function getDatabase(user: CurrentUser, page: { id: string; props?:
   ]);
   // `note`: a template's callout shown above the table (the salary template's privacy line), kept in the table page's props.
   const note = typeof page.props?.note === "string" ? page.props.note : null;
-  return { props, rows: rows.map(({ createdAt, createdBy, editedAt, editedBy, number, ...r }): Row & { iconEmoji: string | null } => ({
-      ...r,
-      props: r.props ?? {},
-      computed: r.computed ?? {},
-      meta: { createdAt: createdAt.toISOString(), createdBy, editedAt: editedAt?.toISOString() ?? null, editedBy, number },
-    })), people, note };
+  const out = rows.map(({ createdAt, createdBy, editedAt, editedBy, number, ...r }): Row & { iconEmoji: string | null } => ({
+    ...r,
+    props: r.props ?? {},
+    computed: r.computed ?? {},
+    meta: { createdAt: createdAt.toISOString(), createdBy, editedAt: editedAt?.toISOString() ?? null, editedBy, number },
+  }));
+  await attachLinks(user, props, out);
+  return { props, rows: out, people, note };
 }
 
 /**
@@ -83,8 +86,10 @@ export async function getRowContext(user: CurrentUser, page: { id: string; paren
       .from(pages)
       .where(eq(pages.id, page.id)),
   ]);
+  const values: Record<string, unknown> = { ...(page.props ?? {}) };
+  await attachLinks(user, props, [{ id: page.id, props: values }]);
   const meta = row && { createdAt: row.createdAt.toISOString(), createdBy: row.createdBy, editedAt: row.editedAt?.toISOString() ?? null, editedBy: row.editedBy, number: row.number };
-  return { database: { id: parent.id, title: parent.title }, props, values: page.props ?? {}, computed: row?.computed ?? {}, meta, people };
+  return { database: { id: parent.id, title: parent.title }, props, values, computed: row?.computed ?? {}, meta, people };
 }
 
 /** Saved table templates in my workspace, newest first. */

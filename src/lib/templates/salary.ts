@@ -161,6 +161,19 @@ export const SALARY_VIEWS: DefView[] = [
   },
 ];
 
+/** Payroll months (package 3C, §2.1): paired table rolling up each month's salary rows. */
+export const PAYROLL_MONTHS_META = {
+  title: "Payroll months",
+  icon: "🗓️",
+  note: "Restricted: only you and teamspace owners can open this. Totals roll up from Salary.",
+  statusOptions: options([
+    ["Draft", "gray", "todo"],
+    ["Approved", "blue", "in_progress"],
+    ["Paid", "green", "complete"],
+  ]),
+  inr: INR,
+};
+
 export const SALARY_NOTE = "Restricted: only you and teamspace owners can open this. Amounts are estimates; verify PF, ESI, PT and TDS with your CA.";
 
 export const SALARY_TEMPLATE: BuiltinTemplate = {

@@ -14,6 +14,8 @@ export type ViewCtx = {
   now: Date;
   /** id → name, for person labels, sorting and search. */
   people?: Map<string, string>;
+  /** rowId → title, for relation labels, sorting and search. */
+  rowTitles?: Map<string, string>;
 };
 export type CalcValue = number | string | null;
 export type ViewGroup = { key: string; label: string; count: number; calcs: Record<string, CalcValue>; rows: Row[]; sub?: ViewGroup[] };
@@ -124,7 +126,7 @@ function textOf(p: P, kind: Kind, v: unknown, ctx: ViewCtx): string {
   if (isEmpty(v)) return "";
   const opt = (id: string) => p.options.find((o) => o.id === id)?.name ?? "";
   if (kind === "select" || kind === "status") return opt(v as string);
-  if (kind === "list") return (v as string[]).map((id) => (p.type === "multi_select" ? opt(id) : (ctx.people?.get(id) ?? id))).join(", ");
+  if (kind === "list") return (v as string[]).map((id) => (p.type === "multi_select" ? opt(id) : p.type === "relation" ? (ctx.rowTitles?.get(id) ?? id) : (ctx.people?.get(id) ?? id))).join(", ");
   if (kind === "checkbox") return "Yes";
   return String(v);
 }
@@ -372,7 +374,7 @@ function labelOf(key: string, p: P, kind: Kind, g: GroupBy, ctx: ViewCtx): strin
   if (kind === "checkbox") return key === "true" ? "Checked" : "Unchecked";
   if (key === EMPTY) return `No ${p.name}`;
   if (kind === "select" || kind === "status" || p.type === "multi_select") return p.options.find((o) => o.id === key)?.name ?? "Deleted option";
-  if (kind === "list") return ctx.people?.get(key) ?? key;
+  if (kind === "list") return p.type === "relation" ? (ctx.rowTitles?.get(key) ?? key) : (ctx.people?.get(key) ?? key);
   if (kind === "date") return dateLabel(key, g.bucket ?? "relative");
   if (kind === "number" && g.bucket && typeof g.bucket === "object") return `${numFmt.format(Number(key))} to ${numFmt.format(Number(key) + g.bucket.size)}`;
   if (kind === "number") return numFmt.format(Number(key));

@@ -6,23 +6,33 @@
  *   rows, in the same transaction, and hand back {id, computed} for each touched row.
  * - Backfill (a formula is created or edited): every row, written in chunks of 1,000.
  * - Volatile formulas (now(), today()) are not stored: views evaluate them on read.
- * Pure parts (order, computeRow, planPeopleRows) take no database, so the node:test loads this file; no
- * "server-only" import for the same reason. Callers check access first.
+ * - Relations and rollups (3C, §3.6): rollups are stored in pages.computed like formulas. A write cascades to
+ *   rows in other tables (or the same one, for self-relations) whose rollups or relation formulas read a
+ *   changed column, found through row_links; at most 10 hops.
+ * Pure parts (order, computeRow, rollupValue, findCrossCycle, planPeopleRows) take no database, so the node:test
+ * loads this file; no "server-only" import for the same reason. Callers check access first.
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { compile, evaluate, formulaConfig } from "@/lib/formula";
 import type { DefConfig } from "@/lib/db-templates";
-import { REGISTRY } from "@/lib/props/registry";
+import { REGISTRY, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropConfig, Row } from "@/lib/props/types";
+import { calculate, compileFilter, type ViewCtx } from "@/lib/views/apply";
+import type { FilterGroup } from "@/lib/views/spec";
 import type { db as Db } from "./db";
 import { schema } from "./db";
 
-const { pages, databaseProps, users } = schema;
+const { pages, databaseProps, users, rowLinks } = schema;
 type Tx = Parameters<Parameters<typeof Db.transaction>[0]>[0] | typeof Db;
 export type Computed = Record<string, unknown>;
-export type EngineCtx = { people: Map<string, { name: string; email: string }>; now: Date };
+/** Rows a relation links to from a row, and the columns of the table it points at (3C). */
+export type RelCtx = { rows(relPropId: string, rowId: string): Row[]; props(relPropId: string): Prop[] };
+export type EngineCtx = { people: Map<string, { name: string; email: string }>; now: Date; rel?: RelCtx };
 
 const isFormula = (p: Prop) => p.type === "formula" && Boolean(p.config?.formula?.ast) && !p.config.formula!.error;
+const isRollup = (p: Prop) => p.type === "rollup" && Boolean(p.config?.rollup?.relationPropId && p.config.rollup.targetPropId);
+/** Columns of the same table a computed column reads: a formula's deps, a rollup's relation. */
+const reads = (p: Prop): string[] => (isFormula(p) ? (p.config.formula!.deps ?? []) : isRollup(p) ? [p.config.rollup!.relationPropId] : []);
 
 /**
  * Formula columns in evaluation order (each after every formula it reads), plus the ids caught in a cycle
@@ -47,13 +57,13 @@ export function formulaOrder(props: Prop[]): { order: Prop[]; cyclic: Set<string
   return { order, cyclic: new Set([...state].filter(([, s]) => s === "cyclic").map(([id]) => id)) };
 }
 
-/** The changed columns plus every formula that reads them, directly or through other formulas. */
+/** The changed columns plus every formula or rollup that reads them, directly or through others. */
 export function downstream(props: Prop[], changed: string[]): Set<string> {
   const out = new Set(changed);
   let grew = true;
   while (grew) {
     grew = false;
-    for (const p of props) if (isFormula(p) && !out.has(p.id) && p.config.formula!.deps.some((d) => out.has(d))) out.add(p.id), (grew = true);
+    for (const p of props) if (!out.has(p.id) && reads(p).some((d) => out.has(d))) out.add(p.id), (grew = true);
   }
   return out;
 }
@@ -80,6 +90,9 @@ export function computeRow(row: Row, props: Prop[], ctx: EngineCtx, only?: Set<s
   for (const id of order.cyclic) computed[id] = { error: "This formula reads itself through another formula." };
   const live: Row = { ...row, computed };
   const vol = volatileIds(props);
+  // Rollups first (they read other rows only), then formulas, which may read them. Without links loaded, keep them.
+  const rel = ctx.rel;
+  if (rel && mode === "store") for (const p of props) if (isRollup(p) && (!only || only.has(p.id))) computed[p.id] = storable(rollupValue(p, rel.rows(p.config.rollup!.relationPropId, row.id), rel.props(p.config.rollup!.relationPropId), ctx));
   for (const p of order.order) {
     if (only && !only.has(p.id)) continue;
     if (vol.has(p.id) !== (mode === "volatile")) {
@@ -88,7 +101,7 @@ export function computeRow(row: Row, props: Prop[], ctx: EngineCtx, only?: Set<s
     }
     let v: unknown;
     try {
-      v = evaluate(p.config.formula!.ast, { row: live, props, people: ctx.people, now: ctx.now });
+      v = evaluate(p.config.formula!.ast, { row: live, props, people: ctx.people, now: ctx.now, ...(rel ? { related: (id: string) => rel.rows(id, row.id), relatedProps: (id: string) => rel.props(id) } : {}) });
     } catch (e) {
       v = { error: (e as Error).message };
     }
@@ -107,10 +120,16 @@ export function withVolatile<R extends Row>(rows: R[], props: Prop[], ctx: Engin
   return rows.map((r) => ({ ...r, computed: computeRow(r, props, ctx, undefined, order, "volatile") }));
 }
 
-/** A formula's stored config, compiled from its text against the table's columns (cycles through selfId are errors). */
+/**
+ * A formula's stored config, compiled from its text against the table's columns (cycles through selfId are errors).
+ * Relation columns that carry `related` (their table's columns, see loadProps) allow current.prop("X") through them.
+ */
 export function compileFormula(text: string, props: (Pick<Prop, "id" | "name" | "type"> & { config?: PropConfig })[], selfId: string): NonNullable<PropConfig["formula"]> {
-  return formulaConfig(compile(text, props as Prop[], { selfId }));
+  return formulaConfig(compile(text, props as Prop[], { selfId, related: relatedOf(props) }));
 }
+/** Relation id → the related table's columns, from relation columns that carry them. */
+export const relatedOf = (props: object[]): Record<string, Prop[]> =>
+  Object.fromEntries((props as (Prop & { related?: Prop[] })[]).filter((p) => p.type === "relation" && p.related).map((p) => [p.id, p.related!]));
 
 /**
  * Compiles every formula column of a new table (template or saved definition) from its text. A formula's
@@ -133,14 +152,18 @@ export function compileAll<T extends { id: string; name: string; type: Prop["typ
 
 /* ---------- database ---------- */
 
-/** A table's columns with config, for the engine. */
+const propCols = { id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, options: databaseProps.options, config: databaseProps.config, description: databaseProps.description };
+/** A table's columns with config, for the engine. Relation columns also carry `related`: their table's columns (3C). */
 export async function loadProps(tx: Tx, databaseId: string): Promise<Prop[]> {
-  const rows = await tx
-    .select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, options: databaseProps.options, config: databaseProps.config, description: databaseProps.description })
-    .from(databaseProps)
-    .where(eq(databaseProps.databasePageId, databaseId))
-    .orderBy(sql`${databaseProps.position} collate "C"`);
-  return rows as Prop[];
+  const rows = (await tx.select(propCols).from(databaseProps).where(eq(databaseProps.databasePageId, databaseId)).orderBy(sql`${databaseProps.position} collate "C"`)) as Prop[];
+  return withRelated(tx, rows);
+}
+/** Gives each relation column `related`, the columns of the table it points at (one query for all of them). */
+export async function withRelated<P extends Pick<Prop, "type" | "config">>(tx: Tx, props: P[]): Promise<(P & { related?: Prop[] })[]> {
+  const targets = [...new Set(props.flatMap((p) => (p.type === "relation" && p.config?.relation?.databaseId ? [p.config.relation.databaseId] : [])))];
+  if (!targets.length) return props;
+  const all = await tx.select({ ...propCols, databasePageId: databaseProps.databasePageId }).from(databaseProps).where(inArray(databaseProps.databasePageId, targets)).orderBy(sql`${databaseProps.position} collate "C"`);
+  return props.map((p) => (p.type === "relation" && p.config?.relation?.databaseId ? { ...p, related: all.filter((x) => x.databasePageId === p.config.relation!.databaseId).map(({ databasePageId: _, ...x }) => x as Prop) } : p));
 }
 
 export async function engineCtx(tx: Tx, workspaceId: string): Promise<EngineCtx> {
@@ -150,43 +173,225 @@ export async function engineCtx(tx: Tx, workspaceId: string): Promise<EngineCtx>
 
 const CHUNK = 1000;
 
+const rowCols = { id: pages.id, title: pages.title, props: pages.props, computed: pages.computed, createdAt: pages.createdAt, createdBy: pages.createdBy, editedAt: pages.lastEditedAt, editedBy: pages.lastEditedBy, number: pages.rowNumber };
+type RowRec = { id: string; title: string; props: Record<string, unknown> | null; computed: Record<string, unknown> | null; createdAt: Date; createdBy: string; editedAt: Date | null; editedBy: string | null; number: number | null };
+const toRow = (r: RowRec): Row => ({
+  id: r.id,
+  title: r.title,
+  props: r.props ?? {},
+  computed: r.computed ?? {},
+  meta: { createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, editedAt: r.editedAt?.toISOString() ?? null, editedBy: r.editedBy, number: r.number },
+});
+
 /**
- * Recomputes stored formula results. `rowIds` null: every live row (backfill). `changed`: the columns that
- * changed (only what is downstream of them is evaluated); null: every formula. Writes only rows whose
- * computed value differs. Returns {id, computed} for every row it evaluated.
+ * Recomputes stored formula and rollup results. `rowIds` null: every live row (backfill). `changed`: the columns
+ * that changed (only what is downstream of them is evaluated); null: everything. Writes only rows whose computed
+ * value differs, then cascades to rows elsewhere whose rollups or relation formulas read what changed (3C).
+ * Returns {id, computed} for every row it evaluated, here and in the tables the change reached.
  */
-export async function recompute(tx: Tx, database: { id: string; workspaceId: string }, rowIds: string[] | null, changed: string[] | null = null): Promise<{ id: string; computed: Computed }[]> {
+export async function recompute(tx: Tx, database: { id: string; workspaceId: string }, rowIds: string[] | null, changed: string[] | null = null, hops = 0): Promise<{ id: string; computed: Computed }[]> {
   if (rowIds && !rowIds.length) return [];
   const props = await loadProps(tx, database.id);
-  if (!props.some((p) => p.type === "formula")) return [];
-  const only = changed ? downstream(props, changed) : undefined;
-  if (only && ![...only].some((id) => props.find((p) => p.id === id)?.type === "formula")) return [];
-  const [ctx, rows] = await Promise.all([
-    engineCtx(tx, database.workspaceId),
-    tx
-      .select({ id: pages.id, title: pages.title, props: pages.props, computed: pages.computed, createdAt: pages.createdAt, createdBy: pages.createdBy, editedAt: pages.lastEditedAt, editedBy: pages.lastEditedBy, number: pages.rowNumber })
-      .from(pages)
-      .where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt), rowIds ? inArray(pages.id, rowIds) : undefined)),
-  ]);
-  const order = formulaOrder(props);
-  const out: { id: string; computed: Computed; changed: boolean }[] = rows.map((r) => {
-    const row: Row = {
-      id: r.id,
-      title: r.title,
-      props: r.props ?? {},
-      computed: r.computed ?? {},
-      meta: { createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, editedAt: r.editedAt?.toISOString() ?? null, editedBy: r.editedBy, number: r.number },
-    };
-    const computed = computeRow(row, props, ctx, only, order);
-    return { id: r.id, computed, changed: JSON.stringify(computed) !== JSON.stringify(r.computed ?? {}) };
-  });
-  const dirty = out.filter((r) => r.changed);
-  for (let i = 0; i < dirty.length; i += CHUNK) {
-    const part = dirty.slice(i, i + CHUNK);
-    const values = sql.join(part.map((r) => sql`(${r.id}::uuid, ${JSON.stringify(r.computed)}::jsonb)`), sql`, `);
-    await tx.execute(sql`update pages set computed = v.c from (values ${values}) as v(id, c) where pages.id = v.id`);
+  const dirty = changed ? downstream(props, changed) : null;
+  const todo = props.filter((p) => (isFormula(p) || isRollup(p)) && (!dirty || dirty.has(p.id)));
+  let out: { id: string; computed: Computed }[] = [];
+  if (todo.length) {
+    const [ctx, recs] = await Promise.all([
+      engineCtx(tx, database.workspaceId),
+      tx.select(rowCols).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt), rowIds ? inArray(pages.id, rowIds) : undefined)),
+    ]);
+    // Links only for the relations this run reads: rollups' relations and relations that formulas read.
+    const relIds = new Set(todo.flatMap((p) => reads(p)).filter((id) => props.find((x) => x.id === id)?.type === "relation"));
+    if (relIds.size) ctx.rel = await loadRelCtx(tx, props, [...relIds], recs.map((r) => r.id));
+    const only = dirty ?? undefined;
+    const order = formulaOrder(props);
+    const rows = recs.map((r) => {
+      const computed = computeRow(toRow(r), props, ctx, only, order);
+      return { id: r.id, computed, changed: JSON.stringify(computed) !== JSON.stringify(r.computed ?? {}) };
+    });
+    const write = rows.filter((r) => r.changed);
+    for (let i = 0; i < write.length; i += CHUNK) {
+      const part = write.slice(i, i + CHUNK);
+      const values = sql.join(part.map((r) => sql`(${r.id}::uuid, ${JSON.stringify(r.computed)}::jsonb)`), sql`, `);
+      await tx.execute(sql`update pages set computed = v.c from (values ${values}) as v(id, c) where pages.id = v.id`);
+    }
+    out = rows.map(({ id, computed }) => ({ id, computed }));
   }
-  return out.map(({ id, computed }) => ({ id, computed }));
+  if (hops >= MAX_HOPS) return out;
+  for (const dep of await dependents(tx, database.id, dirty)) {
+    const from = await tx
+      .selectDistinct({ id: rowLinks.fromRowId })
+      .from(rowLinks)
+      .where(and(eq(rowLinks.propId, dep.relId), rowIds ? inArray(rowLinks.toRowId, rowIds) : undefined));
+    if (from.length) out = out.concat(await recompute(tx, { id: dep.tableId, workspaceId: database.workspaceId }, from.map((r) => r.id), dep.propIds, hops + 1));
+  }
+  return out;
+}
+
+/** ponytail: a change reaches at most 10 tables deep; cycles are refused on save (findCrossCycle), this is the backstop. */
+const MAX_HOPS = 10;
+
+/** Ids of the cells' related-table columns a formula reads through a relation: [relationId, columnId] pairs. */
+export function crossReads(ast: unknown): [string, string][] {
+  const out: [string, string][] = [];
+  const walk = (n: unknown) => {
+    if (!n || typeof n !== "object") return;
+    if (Array.isArray(n)) return n.forEach(walk);
+    const o = n as { k?: string; rel?: string; id?: string };
+    if (o.k === "prop" && o.rel && o.id) out.push([o.rel, o.id]);
+    for (const v of Object.values(n)) if (v && typeof v === "object") walk(v);
+  };
+  walk(ast);
+  return out;
+}
+
+/**
+ * Columns in other tables (or this one, through a self-relation) that read this table's `dirty` columns (null:
+ * any) through a relation pointing here: rollups and relation formulas, grouped by the relation they read through.
+ * ponytail: scans database_props for relations pointing here on each write; add an index on
+ * (config->'relation'->>'databaseId') if workspaces grow past a few thousand columns.
+ */
+async function dependents(tx: Tx, tableId: string, dirty: Set<string> | null): Promise<{ relId: string; tableId: string; propIds: string[] }[]> {
+  const rels = await tx
+    .select({ id: databaseProps.id, tableId: databaseProps.databasePageId })
+    .from(databaseProps)
+    .where(and(eq(databaseProps.type, "relation"), sql`${databaseProps.config}->'relation'->>'databaseId' = ${tableId}`));
+  if (!rels.length) return [];
+  const readers = (await tx.select(propCols).from(databaseProps).where(and(inArray(databaseProps.databasePageId, [...new Set(rels.map((r) => r.tableId))]), inArray(databaseProps.type, ["rollup", "formula"])))) as Prop[];
+  return rels
+    .map((rel) => ({
+      relId: rel.id,
+      tableId: rel.tableId,
+      propIds: readers
+        .filter((p) =>
+          isRollup(p)
+            ? p.config.rollup!.relationPropId === rel.id && (!dirty || dirty.has(p.config.rollup!.targetPropId))
+            : isFormula(p) && crossReads(p.config.formula!.ast).some(([r, c]) => r === rel.id && (!dirty || dirty.has(c))),
+        )
+        .map((p) => p.id),
+    }))
+    .filter((d) => d.propIds.length);
+}
+
+/** Links of `relIds` from `rowIds`, the live rows they point at and those tables' columns, as the engine reads them. */
+async function loadRelCtx(tx: Tx, props: (Prop & { related?: Prop[] })[], relIds: string[], rowIds: string[]): Promise<RelCtx> {
+  const links = rowIds.length
+    ? await tx
+        .select({ prop: rowLinks.propId, from: rowLinks.fromRowId, to: rowLinks.toRowId })
+        .from(rowLinks)
+        .where(and(inArray(rowLinks.propId, relIds), inArray(rowLinks.fromRowId, rowIds)))
+        .orderBy(sql`${rowLinks.position} collate "C"`)
+    : [];
+  const toIds = [...new Set(links.map((l) => l.to))];
+  const targets = new Map<string, Row>();
+  for (let i = 0; i < toIds.length; i += CHUNK)
+    for (const r of await tx.select(rowCols).from(pages).where(and(inArray(pages.id, toIds.slice(i, i + CHUNK)), isNull(pages.deletedAt)))) targets.set(r.id, toRow(r));
+  const byKey = new Map<string, Row[]>();
+  for (const l of links) {
+    const t = targets.get(l.to);
+    if (!t) continue;
+    const k = `${l.prop}:${l.from}`;
+    byKey.set(k, [...(byKey.get(k) ?? []), t]);
+  }
+  const relProps = new Map(props.filter((p) => p.type === "relation").map((p) => [p.id, p.related ?? []]));
+  return { rows: (rel, row) => byKey.get(`${rel}:${row}`) ?? [], props: (rel) => relProps.get(rel) ?? [] };
+}
+
+/* ---------- 3C: rollups and cycles across tables (pure) ---------- */
+
+const peopleNames = new WeakMap<object, Map<string, string>>();
+const filters = new WeakMap<object, (r: Row) => boolean>();
+/**
+ * A rollup's value for one row from the rows its relation links to: the column's calculation (every CalcFn), on
+ * the linked rows that pass its filter. show_original/show_unique give a list; earliest/latest a date.
+ * ponytail: a filter on relative dates ("this month") is stored like any value and refreshes on the next write
+ * that reaches the row, not at midnight; evaluate such rollups on read if that shows.
+ */
+export function rollupValue(p: Prop, linked: Row[], targetProps: Prop[], ctx: EngineCtx): unknown {
+  const r = p.config.rollup!;
+  const target = targetProps.find((x) => x.id === r.targetPropId);
+  if (!target) return { error: "The rolled-up property no longer exists." };
+  let names = peopleNames.get(ctx.people);
+  if (!names) peopleNames.set(ctx.people, (names = new Map([...ctx.people].map(([id, u]) => [id, u.name]))));
+  const vctx: ViewCtx = { me: "", timeZone: "Asia/Kolkata", weekStart: "monday", now: ctx.now, people: names };
+  let rows = linked;
+  if (r.filter && (r.filter as FilterGroup).children?.length) {
+    let f = filters.get(r);
+    if (!f) filters.set(r, (f = compileFilter(r.filter as FilterGroup, targetProps, vctx) as (row: Row) => boolean));
+    rows = rows.filter(f);
+  }
+  if (r.fn === "show_original" || r.fn === "show_unique") {
+    const vals = rows.map((row) => valueOf(row, target)).map((v) => (typeof v === "number" ? v : textOf(target, v, { people: ctx.people, now: ctx.now }))).filter((v) => v !== "");
+    return (r.fn === "show_unique" ? [...new Set(vals)] : vals).slice(0, 500);
+  }
+  const v = calculate(r.fn, rows, target, vctx);
+  return (r.fn === "earliest" || r.fn === "latest") && typeof v === "string" ? { type: "date", start: v, time: false } : v;
+}
+
+export type TableProps = Map<string, Prop[]>;
+/**
+ * A path from `start` back to itself through formulas, rollups and relation formulas, across tables: nodes are
+ * "tableId/propId". `tables` holds the columns of every table reachable from the start (see reachableProps).
+ */
+export function findCrossCycle(tables: TableProps, start: { tableId: string; prop: Prop }): string[] | null {
+  const key = (t: string, p: string) => `${t}/${p}`;
+  const startKey = key(start.tableId, start.prop.id);
+  const find = (t: string, id: string) => (id === start.prop.id && t === start.tableId ? start.prop : tables.get(t)?.find((p) => p.id === id));
+  const targetOf = (t: string, relId: string) => find(t, relId)?.config?.relation?.databaseId;
+  const edges = (t: string, p: Prop): [string, string][] => {
+    if (p.type === "formula" && p.config?.formula?.ast) {
+      const same = (p.config.formula.deps ?? []).map((d): [string, string] => [t, d]);
+      const cross = crossReads(p.config.formula.ast).flatMap(([rel, c]): [string, string][] => (targetOf(t, rel) ? [[targetOf(t, rel)!, c]] : []));
+      return [...same, ...cross];
+    }
+    if (p.type === "rollup" && p.config?.rollup) {
+      const target = targetOf(t, p.config.rollup.relationPropId);
+      return target ? [[target, p.config.rollup.targetPropId]] : [];
+    }
+    return [];
+  };
+  const seen = new Set<string>();
+  const walk = (t: string, p: Prop, path: string[], depth: number): string[] | null => {
+    for (const [nt, nid] of edges(t, p)) {
+      const k = key(nt, nid);
+      if (k === startKey) return [...path, k];
+      if (seen.has(k) || depth >= MAX_HOPS * 10) continue;
+      seen.add(k);
+      const next = find(nt, nid);
+      const found = next && walk(nt, next, [...path, k], depth + 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(start.tableId, start.prop, [startKey], 0);
+}
+
+/** The columns of every table reachable from `tableId` through relations (at most 10 tables), for findCrossCycle. */
+export async function reachableProps(tx: Tx, tableId: string, extra: Prop[] = []): Promise<TableProps> {
+  const tables: TableProps = new Map();
+  let frontier = [tableId];
+  while (frontier.length && tables.size < MAX_HOPS) {
+    const next: string[] = [];
+    for (const t of frontier) {
+      if (tables.has(t)) continue;
+      const props = await loadProps(tx, t);
+      tables.set(t, props);
+      for (const p of t === tableId ? [...props, ...extra] : props) if (p.type === "relation" && p.config?.relation?.databaseId) next.push(p.config.relation.databaseId);
+    }
+    frontier = next.filter((t) => !tables.has(t));
+  }
+  return tables;
+}
+
+/** "Hours left › Total hours (Projects) › Hours left": a cycle path in the people's words. */
+export function crossCycleMessage(tables: TableProps, path: string[], names: Map<string, string>, homeId: string, self: Prop): string {
+  const label = (k: string) => {
+    const [t, id] = k.split("/");
+    const name = id === self.id && t === homeId ? self.name : (tables.get(t)?.find((p) => p.id === id)?.name ?? "a deleted property");
+    return t === homeId ? name : `${name} (${names.get(t) || "another table"})`;
+  };
+  const shown = path.map(label);
+  return `${shown[0]} reads itself through ${shown.slice(1, -1).join(", ")}: ${shown.join(" › ")}.`;
 }
 
 /**

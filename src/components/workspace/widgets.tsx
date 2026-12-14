@@ -188,7 +188,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3 border-t border-line pt-3">
           {rows.map((t, i) => (
             <li key={t.id} className="enter" style={{ "--i": i } as CSSProperties}>
-              <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} name={t.name} className="h-full rounded-md">
+              <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} pages={t.isMember} name={t.name} className="h-full rounded-md">
                 <Link href={`/t/${t.id}`} className="group flex h-full flex-col gap-2 rounded-md border border-line p-4 hover:border-line-strong">
                   <span className="flex min-w-0 items-center gap-3">
                     <TsGlyph t={t} />
@@ -208,7 +208,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
         <ul className="border-t border-line">
           {rows.map((t, i) => (
             <li key={t.id} className="enter border-b border-line" style={{ "--i": i } as CSSProperties}>
-              <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} name={t.name}>
+              <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} pages={t.isMember} name={t.name}>
                 <Link href={`/t/${t.id}`} className="group flex min-h-9 items-center gap-3 py-1">
                   <TsGlyph t={t} />
                   <Title>{t.name}</Title>
@@ -237,7 +237,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
           <ul className="border-t border-line">
             {rows.map((t, i) => (
               <li key={t.id} className="enter border-b border-line" style={{ "--i": i, "--ts-cols": ["minmax(0,1fr)", ...cols.map((c) => TS_COL[c])].join(" ") } as CSSProperties}>
-                <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} name={t.name}>
+                <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} pages={t.isMember} name={t.name}>
                   <Link href={`/t/${t.id}`} className="group flex min-h-[calc(var(--row-list)+12px)] flex-col justify-center gap-0.5 py-2 @min-[700px]:grid @min-[700px]:grid-cols-(--ts-cols) @min-[700px]:items-center @min-[700px]:gap-x-4">
                     <span className="flex min-w-0 items-center gap-3">
                       <TsGlyph t={t} />

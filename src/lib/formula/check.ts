@@ -42,7 +42,7 @@ export function propType(prop: Prop): T {
       return list({ k: "page", rel: prop.id });
     case "rollup": {
       const fn = prop.config?.rollup?.fn;
-      if (fn === "earliest" || fn === "latest" || fn === "date_range") return D;
+      if (fn === "earliest" || fn === "latest") return D;
       if (fn === "show_original" || fn === "show_unique") return list(ANY);
       return fn ? N : ANY;
     }

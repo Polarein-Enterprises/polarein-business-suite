@@ -99,7 +99,7 @@ export function ListView(v: ViewProps) {
             )}
         {ro ? null : (
           <li>
-            <button type="button" onClick={newRow} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-base text-ink-3 hover:text-ink disabled:opacity-45">
+            <button type="button" onClick={() => newRow()} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-base text-ink-3 hover:text-ink disabled:opacity-45">
               <IconPlus size={14} /> New
             </button>
           </li>

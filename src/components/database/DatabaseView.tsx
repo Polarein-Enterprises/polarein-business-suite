@@ -14,7 +14,10 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition, type ComponentType, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { setFavorite, trashPage, updatePageMeta } from "@/server/actions";
-import { addRow, saveDbTemplate } from "@/server/database-actions";
+import { updatePageOptions } from "@/server/page-tools";
+import { saveDbTemplate } from "@/server/database-actions";
+import { enableDependencies, enableSubItems } from "@/server/relation-actions";
+import { addRowFrom } from "@/server/template-actions";
 import { createView, deleteView, duplicateView, moveView, setViewPersonal, updateView } from "@/server/view-actions";
 import type { TableRow, ViewData, ViewTab } from "@/server/views";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -31,6 +34,7 @@ import { SendButton } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
 import { itemClass, menuClass } from "./AddMenu";
 import { NewRowButton } from "./BulkAddDialog";
+import { RowTemplatesDialog } from "./RowTemplates";
 import type { Person } from "./cells";
 import { FilterEditor } from "./toolbar/FilterEditor";
 import { GroupEditor } from "./toolbar/GroupEditor";
@@ -40,8 +44,11 @@ import { ViewSettings } from "./toolbar/ViewSettings";
 import { checkClass, dragList, moveItem, popClass, typeItem } from "./toolbar/styles";
 import { TableView } from "./views/TableView";
 import { BoardView } from "./views/BoardView";
+import { CalendarView } from "./views/CalendarView";
+import { ChartView } from "./views/ChartView";
 import { GalleryView } from "./views/GalleryView";
 import { ListView } from "./views/ListView";
+import { TimelineView } from "./views/TimelineView";
 
 // The table page's own comments (page-level threads in its doc): the editor in comments-only mode.
 const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level; commentsOnly?: boolean }>;
@@ -65,21 +72,26 @@ export type ViewProps = {
   people: Person[];
   /** Below Can edit: rows and columns are read-only. */
   readOnly: boolean;
-  /** The view can't be saved by this viewer (a shared view below Can edit). */
+  /** Database lock (pageOptions.dbLocked): columns and shared views can't change; rows still can. */
+  dbLocked?: boolean;
+  /** The view can't be saved by this viewer (a shared view below Can edit, or database locked). */
   specReadOnly: boolean;
   commentCounts: Record<string, number>;
-  newRow: () => void;
+  newRow: (templateId?: string | null) => void;
   adding: boolean;
   /** "Load more" for a group path (groupPath in src/lib/views/apply.ts) that shows `have` rows. */
   loadMore: (path: string, have: number) => void;
 };
 
-/** View types with a component. The rest show as a table, with a note, until Phase 3 adds them. */
+/** View types with a component. Every ViewType in §3.4 is implemented here. */
 const VIEW_COMPONENTS: Partial<Record<ViewType, ComponentType<ViewProps>>> = {
   table: TableView,
   board: BoardView,
   list: ListView,
   gallery: GalleryView,
+  calendar: CalendarView,
+  timeline: TimelineView,
+  chart: ChartView,
 };
 const TYPE_NAME: Record<ViewType, string> = { table: "Table", board: "Board", list: "List", gallery: "Gallery", calendar: "Calendar", timeline: "Timeline", chart: "Chart" };
 const EMOJIS = "📄 📝 📌 📁 🗂️ 📊 📈 📅 🗓️ ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🧭 📦 🚚 📣".split(" ");
@@ -99,6 +111,7 @@ export function DatabaseView({
   level = "edit",
   publicLink = null,
   userName = "",
+  dbLocked = false,
   commentCounts = {},
 }: {
   page: { id: string; title: string; iconEmoji: string | null };
@@ -120,6 +133,7 @@ export function DatabaseView({
   level?: Level;
   publicLink?: "view" | "comment" | null;
   userName?: string;
+  dbLocked?: boolean;
   /** Open comment threads per row (rows are pages; their comments live in the row's doc). */
   commentCounts?: Record<string, number>;
 }) {
@@ -127,8 +141,9 @@ export function DatabaseView({
   const pathname = usePathname();
   const params = useSearchParams();
   const ro = !atLeast(level, "edit");
+  const [locked, setLocked] = useState(dbLocked);
   const active = views.find((v) => v.id === activeId) ?? views[0];
-  const specReadOnly = ro && !active.personal;
+  const specReadOnly = (ro || locked) && !active.personal;
   const [state, update] = useOptimistic<ViewState, (s: ViewState) => ViewState>({ props, data }, (s, f) => f(s));
   const [spec, patchSpec] = useOptimistic<ViewSpec, Partial<ViewSpec>>(active.spec, (s, p) => ({ ...s, ...p }));
   const [, start] = useTransition();
@@ -181,12 +196,15 @@ export function DatabaseView({
     }
   }, [focusRow, state.data]);
 
-  const newRow = () =>
+  const newRow = (templateId?: string | null) =>
     startAdd(async () => {
-      const r = await addRow(page.id);
+      const r = await addRowFrom(page.id, { viewId: active.id, templateId });
       if (r.ok) setFocusRow(r.data);
       else alert(r.error);
     });
+
+  const hasSubItems = state.props.some((p) => p.type === "relation" && p.config?.relation?.databaseId === page.id && p.config?.relation?.limit === 1 && /parent/i.test(p.name));
+  const hasDeps = state.props.some((p) => p.type === "relation" && p.config?.relation?.databaseId === page.id && /block/i.test(p.name));
 
   const View = VIEW_COMPONENTS[spec.type] ?? TableView;
 
@@ -198,8 +216,25 @@ export function DatabaseView({
         crumbs={crumbs}
         isFavorite={isFavorite}
         readOnly={ro}
+        locked={locked}
+        hasSubItems={hasSubItems}
+        hasDeps={hasDeps}
+        onToggleLock={() => {
+          const next = !locked;
+          setLocked(next);
+          start(async () => {
+            const r = await updatePageOptions(page.id, { dbLocked: next });
+            if (!r.ok) {
+              setLocked(!next);
+              alert(r.error);
+            }
+          });
+        }}
+        onEnableSubItems={() => start(async () => void (await enableSubItems(page.id).then((r) => !r.ok && alert(r.error))))}
+        onEnableDeps={() => start(async () => void (await enableDependencies(page.id).then((r) => !r.ok && alert(r.error))))}
         actions={
           <>
+            {locked ? <span className="mr-1 flex items-center gap-1 text-sm text-ink-3"><IconLock size={13} /> Locked</span> : null}
             {ro ? <span className="mr-1 text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span> : null}
             <ShareButton pageId={page.id} />
             <SendButton pageId={page.id} />
@@ -251,6 +286,8 @@ export function DatabaseView({
               personal={active.personal}
               saved={active.id !== null}
               canShare={!ro}
+              props={state.props}
+              hasSubItems={hasSubItems}
               disabled={specReadOnly}
               onRename={(name) => start(async () => void (await updateView(page.id, active.id, { name }).then((r) => !r.ok && alert(r.error))))}
               onSpec={setSpec}
@@ -272,7 +309,7 @@ export function DatabaseView({
                 })
               }
             />
-            {ro ? null : <NewRowButton databaseId={page.id} onNew={newRow} disabled={adding} />}
+            {ro ? null : <NewRowButton databaseId={page.id} viewId={active.id} onNew={newRow} disabled={adding} canManageTemplates={!locked} />}
           </span>
         </div>
         {VIEW_COMPONENTS[spec.type] ? null : <p className="border-b border-line py-2 text-sm text-ink-3">{TYPE_NAME[spec.type]} views aren&apos;t built yet, so this view shows as a table.</p>}
@@ -287,6 +324,7 @@ export function DatabaseView({
           mapProp={mapProp}
           people={people}
           readOnly={ro}
+          dbLocked={locked}
           specReadOnly={specReadOnly}
           commentCounts={commentCounts}
           newRow={newRow}
@@ -297,6 +335,7 @@ export function DatabaseView({
           {state.data.total === state.data.all ? `${state.data.all} ${state.data.all === 1 ? "row" : "rows"}` : `${state.data.total} of ${state.data.all} rows`}
         </p>
       </div>
+      {ro ? null : <RowTemplatesDialog databaseId={page.id} viewId={active.id} viewName={active.name} props={state.props} people={people} />}
     </article>
   );
 }
@@ -417,6 +456,12 @@ function Header({
   crumbs,
   isFavorite,
   readOnly = false,
+  locked = false,
+  hasSubItems = false,
+  hasDeps = false,
+  onToggleLock,
+  onEnableSubItems,
+  onEnableDeps,
   actions,
 }: {
   page: { id: string; title: string; iconEmoji: string | null };
@@ -424,6 +469,12 @@ function Header({
   crumbs: Crumb[];
   isFavorite: boolean;
   readOnly?: boolean;
+  locked?: boolean;
+  hasSubItems?: boolean;
+  hasDeps?: boolean;
+  onToggleLock?: () => void;
+  onEnableSubItems?: () => void;
+  onEnableDeps?: () => void;
   actions?: ReactNode;
 }) {
   const router = useRouter();
@@ -494,6 +545,23 @@ function Header({
                 <DM.Item className={itemClass} onSelect={() => setSaving(true)}>
                   <IconTable size={15} /> Save as template…
                 </DM.Item>
+                {!readOnly ? (
+                  <>
+                    <DM.Item className={itemClass} onSelect={onToggleLock}>
+                      <IconLock size={15} /> {locked ? "Unlock database" : "Lock database"}
+                    </DM.Item>
+                    {!locked && !hasSubItems ? (
+                      <DM.Item className={itemClass} onSelect={onEnableSubItems}>
+                        <IconPlus size={15} /> Enable sub-items
+                      </DM.Item>
+                    ) : null}
+                    {!locked && !hasDeps ? (
+                      <DM.Item className={itemClass} onSelect={onEnableDeps}>
+                        <IconPlus size={15} /> Enable dependencies
+                      </DM.Item>
+                    ) : null}
+                  </>
+                ) : null}
                 <DM.Separator className="my-1 h-px bg-line" />
                 <DM.Item
                   className={itemClass}

@@ -55,6 +55,7 @@ export type ViewSpec = {
     grid: boolean;
   };
   colorRules: { filter: FilterGroup; color: OptionColor; target: "row" | string }[];
+  subItems?: "nested" | "flat" | "top";
 };
 
 export const MAX_DEPTH = 3;
@@ -78,7 +79,7 @@ export const defaultSpec = (type: ViewType = "table"): ViewSpec => ({
   lines: "rows",
   rowHeight: "default",
   loadLimit: 50,
-  openIn: "full",
+  openIn: "side",
   search: "",
   colorRules: [],
 });
@@ -100,7 +101,12 @@ export function kindOf(p: Pick<Prop, "type" | "config">): Kind {
     case "date": case "created_time": case "edited_time": return "date";
     case "checkbox": return "checkbox";
     case "formula": return FTYPE_KIND[p.config?.formula?.type ?? "empty"] ?? "none";
-    case "rollup": return "number"; // ponytail: rollups read as numbers until 3C gives them a result type
+    case "rollup": {
+      const fn = p.config?.rollup?.fn;
+      if (fn === "earliest" || fn === "latest") return "date";
+      if (fn === "show_original" || fn === "show_unique") return "list";
+      return "number";
+    }
     default: return "none";
   }
 }
@@ -210,6 +216,7 @@ const FIELDS = {
     })
     .optional(),
   colorRules: z.array(z.object({ filter: filterGroup, color: z.enum(COLORS), target: z.string().min(1).max(64) })).max(50),
+  subItems: z.enum(["nested", "flat", "top"]).optional(),
 };
 
 /** Shape check for a whole spec (no property ids checked; see validateViewSpec). */

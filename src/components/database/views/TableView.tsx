@@ -1,27 +1,33 @@
 "use client";
 
 /*
- * 7.2 table view (TB-3, TB-4, TB-8): the rows of one saved view as a table. Columns follow the view's order and
- * visibility; groups and sub-groups show as header rows with their counts and calculations; each group shows the
- * view's load limit with "Load more"; the first N columns can be frozen. Cell and column edits go through the
- * shell's optimistic `act`. Column drag reorders the view's columns (@dnd-kit/sortable).
+ * 7.2 table view (TB-3, TB-4, TB-8, TB-17, workspace-plan §4.7, 3C, 3D):
+ * - Columns follow view order, visibility, width (drag to resize) and wrap; first N columns can freeze.
+ * - Grid keyboard: arrows move, Enter edits, Esc leaves, Tab advances, Shift+click/arrows selects range,
+ *   Cmd+C/V copies/pastes TSV (src/lib/grid-clipboard.ts), Cmd+D fills down, Delete clears, Space peeks, Cmd+Enter opens full.
+ * - Grid lines (rows/grid/none), conditional colour rules, database lock (`dbLocked`), and nested sub-items.
  */
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRouter } from "next/navigation";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useDndMonitor } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
 import { updatePageMeta } from "@/server/actions";
 import { addProp, changePropType, deleteProp, setCell, updateProp } from "@/server/database-actions";
+import { setRelationLinks } from "@/server/relation-actions";
+import { addRowFrom, setCells } from "@/server/template-actions";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconEyeOff, IconPencil, IconPlus, IconSort, IconText, IconTrash } from "@/components/ui/icons";
 import { convertColumn, PROP_TYPES, TYPE_LABEL } from "@/lib/db-props";
+import { parseTSV, planPaste, toTSV } from "@/lib/grid-clipboard";
+import { COLOR_VAR, REGISTRY, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropOption, PropType } from "@/lib/props/types";
-import { ALL, groupPath, type ViewGroup } from "@/lib/views/apply";
+import { ALL, compileFilter, groupPath, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
 import { visibleProps, type GroupBy, type ViewSpec } from "@/lib/views/spec";
 import { openSend } from "@/components/share/SendDialog";
 import type { TableRow } from "@/server/views";
@@ -29,21 +35,59 @@ import { Cell, OptionChip, TitleInput, TYPE_ICON } from "../cells";
 import { CalcCell } from "../toolbar/CalcFooter";
 import { PropEditor, PropTableContext } from "../PropEditor";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
-import type { ViewProps } from "../DatabaseView";
+import type { ViewProps, ViewState } from "../DatabaseView";
+import { useRowOpen } from "./cards";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
 const WIDTH: Partial<Record<PropType, number>> = { title: 280, number: 120, checkbox: 96, date: 150 };
-// "default" follows the workspace density token (--row-table); a view's compact/tall wins over it (§4.4).
 const ROW_H = { compact: "h-8", default: "h-(--row-table)", tall: "h-12" } as const;
 const iconOf = (t: PropType) => TYPE_ICON[t as keyof typeof TYPE_ICON] ?? IconText;
+type Coord = { r: number; c: number };
 
-export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, specReadOnly, commentCounts, newRow, adding, loadMore }: ViewProps) {
+/** Nests rows under their parent row when a table has a Parent item self-relation and subItems != "flat". */
+function orderSubItems(rows: TableRow[], parentPropId: string | undefined, mode: ViewSpec["subItems"], collapsed: Set<string>): { row: TableRow; depth: number; hasChildren: boolean }[] {
+  if (!parentPropId || mode === "flat") return rows.map((row) => ({ row, depth: 0, hasChildren: false }));
+  const rowIds = new Set(rows.map((r) => r.id));
+  const parentOf = new Map<string, string>();
+  const childrenOf = new Map<string, TableRow[]>();
+  for (const r of rows) {
+    const raw = r.props[parentPropId];
+    const pid = Array.isArray(raw) && raw[0] ? (typeof raw[0] === "string" ? raw[0] : (raw[0] as { id?: string }).id) : null;
+    if (pid && pid !== r.id && rowIds.has(pid)) {
+      parentOf.set(r.id, pid);
+      childrenOf.set(pid, [...(childrenOf.get(pid) ?? []), r]);
+    }
+  }
+  const roots = rows.filter((r) => !parentOf.has(r.id));
+  if (mode === "top") return roots.map((row) => ({ row, depth: 0, hasChildren: (childrenOf.get(row.id)?.length ?? 0) > 0 }));
+  const out: { row: TableRow; depth: number; hasChildren: boolean }[] = [];
+  const seen = new Set<string>();
+  const walk = (r: TableRow, depth: number) => {
+    if (seen.has(r.id)) return;
+    seen.add(r.id);
+    const kids = childrenOf.get(r.id) ?? [];
+    out.push({ row: r, depth, hasChildren: kids.length > 0 });
+    if (!collapsed.has(r.id)) for (const k of kids) walk(k, Math.min(depth + 1, 6));
+  };
+  for (const r of roots) walk(r, 0);
+  return out;
+}
+
+export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, newRow, adding, loadMore }: ViewProps) {
+  const router = useRouter();
   const cols = visibleProps(spec, state.props);
-  const widthOf = (p: Prop) => spec.props.find((v) => v.id === p.id)?.width ?? WIDTH[p.type] ?? 180;
+  const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro });
+  const schemaLocked = ro || dbLocked;
+  const [resizing, setResizing] = useState<{ id: string; width: number } | null>(null);
+  const widthOf = (p: Prop) => (resizing?.id === p.id ? resizing.width : spec.props.find((v) => v.id === p.id)?.width ?? WIDTH[p.type] ?? 180);
+  const wrapOf = (p: Prop) => Boolean(spec.wrapAll || spec.props.find((v) => v.id === p.id)?.wrap);
   const titleProp = state.props.find((p) => p.type === "title");
   const rowH = ROW_H[spec.rowHeight];
   const { data } = state;
   const grouped = !(data.groups.length === 1 && data.groups[0].key === ALL);
+  const parentProp = state.props.find((p) => p.type === "relation" && p.config?.relation?.databaseId === databaseId && p.config?.relation?.limit === 1 && /parent/i.test(p.name));
+  const [collapsedSubs, setCollapsedSubs] = useState<Set<string>>(() => new Set());
+  const toggleSub = (id: string) => setCollapsedSubs((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set(s).add(id)));
 
   // Frozen columns stick to the left edge; their offsets add up the widths before them.
   const frozenLeft = new Map<string, number>();
@@ -56,11 +100,25 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
     setSpec({ calcs });
   };
 
-  /*
-   * Column drag (@dnd-kit/sortable): headers slide aside on the list spring, and the body cells follow through a
-   * CSS variable per column that the header writes, so no row re-renders while the pointer moves.
-   */
+  // Conditional colour rules.
+  const compiledRules = useMemo(() => {
+    if (!spec.colorRules.length) return [];
+    const ctx: ViewCtx = { me: "", timeZone: "Asia/Kolkata", weekStart: "monday", now: new Date(), people: new Map(people.map((p) => [p.id, p.name])) };
+    return spec.colorRules.map((rule) => ({ ...rule, match: compileFilter(rule.filter, state.props, ctx) }));
+  }, [spec.colorRules, state.props, people]);
+
+  const rowColor = (r: TableRow) => {
+    for (const rule of compiledRules) if (rule.target === "row" && rule.match(r)) return COLOR_VAR[rule.color];
+    return undefined;
+  };
+  const cellColor = (r: TableRow, propId: string) => {
+    for (const rule of compiledRules) if (rule.target === propId && rule.match(r)) return COLOR_VAR[rule.color];
+    return undefined;
+  };
+
+  /* Column drag (@dnd-kit/sortable) */
   const table = useRef<HTMLTableElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const [colDrag, setColDrag] = useState<string | null>(null);
   const mine = (d: unknown): d is DragData => (d as DragData | undefined)?.kind === "column" && (d as DragData).scope === databaseId;
   useDndMonitor({
@@ -85,68 +143,320 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
     return { ...frozen, transform: `translateX(var(--dx-${p.id}, 0px))`, opacity: p.id === colDrag ? 0.4 : undefined, transition: "transform var(--duration-spring-list) var(--ease-spring-list)" };
   };
   const frozenEdge = (p: Prop) => spec.frozen > 0 && cols[spec.frozen - 1]?.id === p.id && "border-r border-line";
+  const gridBorder = spec.lines === "grid" ? "border-r border-(--row-line)" : undefined;
+  const rowBorder = spec.lines === "none" ? "" : "border-b border-(--row-line)";
   const tableWidth = cols.reduce((n, p) => n + widthOf(p), 0) + 48;
 
-  const rowEl = (r: TableRow, i: number) => (
-    <tr key={r.id} style={{ "--i": i } as React.CSSProperties} className={cx("enter group border-b border-(--row-line) hover:text-ink", rowH)}>
-      {cols.map((p) => (
-        <td key={p.id} style={cellStyle(p)} className={cx("overflow-hidden p-0 align-middle", rowH, frozenEdge(p))}>
-          {p.type === "title" ? (
-            <span className="flex items-center">
-              <TitleInput
-                readOnly={ro}
-                data-row-title={r.id}
-                aria-label={`${titleProp?.name ?? "Name"} of row`}
-                value={r.title}
-                onCommit={(title) => act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }))}
-                className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3"
-              />
-              <Link
-                href={`/p/${r.id}`}
-                className="mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs border border-line-strong px-1.5 text-xs text-ink-2 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
-              >
-                <IconArrowUpRight size={12} /> Open
-              </Link>
-              <button
-                type="button"
-                onClick={() => openSend({ pageId: r.id })}
-                aria-label={`Send ${r.title || "Untitled"}`}
-                className="mr-1 flex h-6 shrink-0 items-center rounded-xs border border-line-strong px-1.5 text-xs text-ink-2 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
-              >
-                Send
-              </button>
-              <Link
-                href={`/p/${r.id}?comments=1`}
-                aria-label={commentCounts[r.id] ? `${commentCounts[r.id]} comment${commentCounts[r.id] === 1 ? "" : "s"} on ${r.title || "Untitled"}` : `Comment on ${r.title || "Untitled"}`}
+  /* Ordered flat list of displayed rows (respecting groups & sub-items) so grid coordinates stay exact. */
+  const flatRows = useMemo(() => {
+    const list: TableRow[] = [];
+    const pushRows = (rs: TableRow[]) => {
+      for (const item of orderSubItems(rs, parentProp?.id, spec.subItems, collapsedSubs)) list.push(item.row);
+    };
+    if (!grouped) pushRows(data.groups[0].rows);
+    else {
+      for (const g of data.groups) {
+        if (spec.group!.collapsed.includes(g.key)) continue;
+        if (g.sub) {
+          for (const s of g.sub) if (!spec.subGroup!.collapsed.includes(s.key)) pushRows(s.rows);
+        } else pushRows(g.rows);
+      }
+    }
+    return list;
+  }, [data.groups, grouped, spec.group, spec.subGroup, parentProp?.id, spec.subItems, collapsedSubs]);
+  const rowIdx = useMemo(() => new Map(flatRows.map((r, i) => [r.id, i])), [flatRows]);
+
+  /* Grid selection & keyboard (§4.7) */
+  const [anchor, setAnchor] = useState<Coord | null>(null);
+  const [focus, setFocus] = useState<Coord | null>(null);
+  const sel = useMemo(() => {
+    if (!anchor || !focus) return null;
+    return { r0: Math.min(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), r1: Math.max(anchor.r, focus.r), c1: Math.max(anchor.c, focus.c) };
+  }, [anchor, focus]);
+  const inSel = (r: number, c: number) => Boolean(sel && r >= sel.r0 && r <= sel.r1 && c >= sel.c0 && c <= sel.c1);
+  const isFocusCell = (r: number, c: number) => Boolean(focus && focus.r === r && focus.c === c);
+
+  const selectAt = (r: number, c: number, extend = false) => {
+    const nr = Math.max(0, Math.min(flatRows.length - 1, r));
+    const nc = Math.max(0, Math.min(cols.length - 1, c));
+    if (extend && anchor) setFocus({ r: nr, c: nc });
+    else {
+      setAnchor({ r: nr, c: nc });
+      setFocus({ r: nr, c: nc });
+    }
+  };
+
+  const applyBatch = (cells: { rowId: string; propId: string; value: unknown }[], titles: { rowId: string; title: string }[]) => {
+    if (!cells.length && !titles.length) return;
+    const cellMap = new Map<string, Record<string, unknown>>();
+    for (const c of cells) cellMap.set(c.rowId, { ...(cellMap.get(c.rowId) ?? {}), [c.propId]: c.value });
+    const titleMap = new Map(titles.map((t) => [t.rowId, t.title]));
+    void act(
+      (s) => {
+        const fix = (r: TableRow) => {
+          const cp = cellMap.get(r.id);
+          const nt = titleMap.get(r.id);
+          return cp || nt !== undefined ? { ...r, ...(nt !== undefined ? { title: nt } : {}), ...(cp ? { props: { ...r.props, ...cp } } : {}) } : r;
+        };
+        return { ...s, data: { ...s.data, groups: s.data.groups.map((g) => ({ ...g, rows: g.rows.map(fix), sub: g.sub?.map((x) => ({ ...x, rows: x.rows.map(fix) })) })) } };
+      },
+      async () => {
+        const r = await setCells(databaseId, { cells, titles });
+        if (!r.ok) return r;
+        if (r.data.rejected.length) alert(`${r.data.rejected.length} cell${r.data.rejected.length === 1 ? "" : "s"} couldn't be pasted: ${r.data.rejected[0].error}`);
+        return r;
+      },
+    );
+  };
+
+  const peopleMap = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
+  const copySelection = () => {
+    if (!sel) return;
+    const rows: string[][] = [];
+    for (let r = sel.r0; r <= sel.r1; r++) {
+      const row = flatRows[r];
+      if (!row) continue;
+      const line: string[] = [];
+      for (let c = sel.c0; c <= sel.c1; c++) {
+        const p = cols[c];
+        line.push(p ? textOf(p, valueOf(row, p), { people: peopleMap }) : "");
+      }
+      rows.push(line);
+    }
+    void navigator.clipboard?.writeText(toTSV(rows));
+  };
+
+  const fillDownSelection = () => {
+    if (ro || !sel) return;
+    const srcR = sel.r1 > sel.r0 ? sel.r0 : sel.r0 > 0 ? sel.r0 - 1 : -1;
+    if (srcR < 0) return;
+    const src = flatRows[srcR];
+    if (!src) return;
+    const cells: { rowId: string; propId: string; value: unknown }[] = [];
+    const titles: { rowId: string; title: string }[] = [];
+    const startR = sel.r1 > sel.r0 ? sel.r0 + 1 : sel.r0;
+    for (let r = startR; r <= sel.r1; r++) {
+      const dst = flatRows[r];
+      if (!dst) continue;
+      for (let c = sel.c0; c <= sel.c1; c++) {
+        const p = cols[c];
+        if (!p) continue;
+        if (p.type === "title") titles.push({ rowId: dst.id, title: src.title });
+        else if (REGISTRY[p.type].editable) cells.push({ rowId: dst.id, propId: p.id, value: src.props[p.id] ?? null });
+      }
+    }
+    applyBatch(cells, titles);
+  };
+
+  const clearSelection = () => {
+    if (ro || !sel) return;
+    const cells: { rowId: string; propId: string; value: unknown }[] = [];
+    const titles: { rowId: string; title: string }[] = [];
+    for (let r = sel.r0; r <= sel.r1; r++) {
+      const dst = flatRows[r];
+      if (!dst) continue;
+      for (let c = sel.c0; c <= sel.c1; c++) {
+        const p = cols[c];
+        if (!p) continue;
+        if (p.type === "title") titles.push({ rowId: dst.id, title: "" });
+        else if (REGISTRY[p.type].editable) cells.push({ rowId: dst.id, propId: p.id, value: null });
+      }
+    }
+    applyBatch(cells, titles);
+  };
+
+  const onGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    const editing = target.matches("input, textarea, select") && target.getAttribute("type") !== "checkbox";
+    if (editing) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        target.blur();
+        wrapRef.current?.focus();
+      } else if (e.key === "Tab" && focus) {
+        e.preventDefault();
+        const nextC = e.shiftKey ? focus.c - 1 : focus.c + 1;
+        if (nextC >= 0 && nextC < cols.length) selectAt(focus.r, nextC);
+        else if (!e.shiftKey && focus.r + 1 < flatRows.length) selectAt(focus.r + 1, 0);
+        else if (e.shiftKey && focus.r - 1 >= 0) selectAt(focus.r - 1, cols.length - 1);
+        wrapRef.current?.focus();
+      }
+      return;
+    }
+    if (!focus) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (e.key === "ArrowUp") { e.preventDefault(); selectAt(focus.r - 1, focus.c, e.shiftKey); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); selectAt(focus.r + 1, focus.c, e.shiftKey); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); selectAt(focus.r, focus.c - 1, e.shiftKey); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); selectAt(focus.r, focus.c + 1, e.shiftKey); }
+    else if (e.key === "Tab") {
+      e.preventDefault();
+      if (!e.shiftKey && focus.c + 1 < cols.length) selectAt(focus.r, focus.c + 1);
+      else if (!e.shiftKey && focus.r + 1 < flatRows.length) selectAt(focus.r + 1, 0);
+      else if (e.shiftKey && focus.c > 0) selectAt(focus.r, focus.c - 1);
+      else if (e.shiftKey && focus.r > 0) selectAt(focus.r - 1, cols.length - 1);
+    } else if (e.key === "Enter" && mod) {
+      e.preventDefault();
+      const row = flatRows[focus.r];
+      if (row) router.push(`/p/${row.id}`);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const cell = wrapRef.current?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"]`);
+      const ctrl = cell?.querySelector<HTMLElement>("input, button, a, select");
+      ctrl?.focus();
+      if (ctrl?.tagName === "BUTTON") ctrl.click();
+    } else if (e.key === " ") {
+      e.preventDefault();
+      const row = flatRows[focus.r];
+      if (row) openRow(row);
+    } else if (e.key === "Escape") {
+      setAnchor(null);
+      setFocus(null);
+    } else if (mod && e.key.toLowerCase() === "c" && !window.getSelection()?.toString()) {
+      e.preventDefault();
+      copySelection();
+    } else if (mod && e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      fillDownSelection();
+    } else if ((e.key === "Delete" || e.key === "Backspace") && !target.matches("button")) {
+      e.preventDefault();
+      clearSelection();
+    }
+  };
+
+  const onGridPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (ro || !sel) return;
+    const text = e.clipboardData.getData("text/plain");
+    if (!text) return;
+    const block = parseTSV(text);
+    const target = e.target as HTMLElement;
+    const inText = target.matches("input:not([type=checkbox]), textarea");
+    const multi = block.length > 1 || (block[0]?.length ?? 0) > 1 || sel.r1 > sel.r0 || sel.c1 > sel.c0;
+    if (inText && !multi) return;
+    e.preventDefault();
+    const { cells, titles, rejected } = planPaste(block, { row: sel.r0, col: sel.c0 }, flatRows.map((r) => r.id), cols, { people }, { rows: sel.r1 - sel.r0 + 1, cols: sel.c1 - sel.c0 + 1 });
+    if (rejected.length && !cells.length && !titles.length) return alert(rejected[0].error);
+    applyBatch(cells, titles);
+  };
+
+  const addSubItem = (parentRowId: string) => {
+    if (ro || !parentProp) return;
+    void act(
+      (s) => s,
+      async () => {
+        const r = await addRowFrom(databaseId);
+        if (!r.ok) return r;
+        return setRelationLinks(r.data, parentProp.id, [parentRowId]);
+      },
+    );
+  };
+
+  const renderRows = (rs: TableRow[]) =>
+    orderSubItems(rs, parentProp?.id, spec.subItems, collapsedSubs).map(({ row: r, depth, hasChildren }, i) => {
+      const rIdx = rowIdx.get(r.id) ?? i;
+      const rc = rowColor(r);
+      return (
+        <tr
+          key={r.id}
+          style={{ "--i": i, ...(rc ? { borderLeft: `2px solid ${rc}` } : {}) } as React.CSSProperties}
+          className={cx("enter group hover:text-ink", rowBorder, spec.wrapAll ? "min-h-(--row-table)" : rowH)}
+        >
+          {cols.map((p, cIdx) => {
+            const cc = cellColor(r, p.id);
+            const selected = inSel(rIdx, cIdx);
+            const focused = isFocusCell(rIdx, cIdx);
+            const wrap = wrapOf(p);
+            return (
+              <td
+                key={p.id}
+                data-grid-cell={`${rIdx}:${cIdx}`}
+                onMouseDown={(e) => selectAt(rIdx, cIdx, e.shiftKey)}
+                style={{ ...cellStyle(p), ...(cc ? { color: cc } : {}) }}
                 className={cx(
-                  "num mr-1 flex h-6 shrink-0 items-center gap-1 px-1 text-xs text-ink-3 hover:text-ink focus-visible:opacity-100",
-                  commentCounts[r.id] ? null : "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
+                  "overflow-hidden p-0 align-middle",
+                  wrap ? "min-h-(--row-table) whitespace-normal break-words [&_*]:whitespace-normal" : rowH,
+                  frozenEdge(p),
+                  gridBorder,
+                  selected && "bg-ink/[0.06]",
+                  focused && "outline-1 -outline-offset-1 outline-(--accent-mark)",
                 )}
               >
-                <svg width={13} height={13} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  <path d="M3.6 4.4h12.8v9H9.2l-3.6 2.8v-2.8h-2z" />
-                </svg>
-                {commentCounts[r.id] || null}
-              </Link>
-            </span>
-          ) : (
-            <div inert={ro || undefined} className="contents">
-              <Cell
-                prop={p as CellProp}
-                value={r.props[p.id] ?? null}
-                row={r}
-                people={people}
-                label={`${p.name} of ${r.title || "Untitled"}`}
-                onChange={(v) => act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v))}
-                onOptions={setOptions(p.id)}
-              />
-            </div>
-          )}
-        </td>
-      ))}
-      <td />
-    </tr>
-  );
+                {p.type === "title" ? (
+                  <span className="flex items-center" style={depth ? { paddingLeft: depth * 18 } : undefined}>
+                    {hasChildren ? (
+                      <button type="button" aria-label={collapsedSubs.has(r.id) ? "Expand sub-items" : "Collapse sub-items"} onClick={() => toggleSub(r.id)} className="ml-1 grid size-5 shrink-0 place-items-center text-ink-3 hover:text-ink">
+                        {collapsedSubs.has(r.id) ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}
+                      </button>
+                    ) : depth ? (
+                      <span className="ml-1 w-5 shrink-0" />
+                    ) : null}
+                    <TitleInput
+                      readOnly={ro}
+                      data-row-title={r.id}
+                      aria-label={`${titleProp?.name ?? "Name"} of row`}
+                      value={r.title}
+                      onCommit={(title) => act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }))}
+                      className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3"
+                    />
+                    {parentProp && !ro ? (
+                      <button
+                        type="button"
+                        onClick={() => addSubItem(r.id)}
+                        title="Add sub-item"
+                        aria-label={`Add sub-item to ${r.title || "Untitled"}`}
+                        className="mr-1 flex h-6 shrink-0 items-center rounded-xs border border-line px-1 text-xs text-ink-3 opacity-0 group-hover:opacity-100 hover:border-line-strong hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
+                      >
+                        <IconPlus size={11} />
+                      </button>
+                    ) : null}
+                    <Link
+                      {...link(r)}
+                      className="mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs border border-line-strong px-1.5 text-xs text-ink-2 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
+                    >
+                      <IconArrowUpRight size={12} /> Open
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => openSend({ pageId: r.id })}
+                      aria-label={`Send ${r.title || "Untitled"}`}
+                      className="mr-1 flex h-6 shrink-0 items-center rounded-xs border border-line-strong px-1.5 text-xs text-ink-2 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
+                    >
+                      Send
+                    </button>
+                    <Link
+                      href={`/p/${r.id}?comments=1`}
+                      aria-label={commentCounts[r.id] ? `${commentCounts[r.id]} comment${commentCounts[r.id] === 1 ? "" : "s"} on ${r.title || "Untitled"}` : `Comment on ${r.title || "Untitled"}`}
+                      className={cx(
+                        "num mr-1 flex h-6 shrink-0 items-center gap-1 px-1 text-xs text-ink-3 hover:text-ink focus-visible:opacity-100",
+                        commentCounts[r.id] ? null : "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
+                      )}
+                    >
+                      <svg width={13} height={13} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <path d="M3.6 4.4h12.8v9H9.2l-3.6 2.8v-2.8h-2z" />
+                      </svg>
+                      {commentCounts[r.id] || null}
+                    </Link>
+                  </span>
+                ) : (
+                  <div inert={ro || undefined} className="contents">
+                    <Cell
+                      prop={p as CellProp}
+                      value={r.props[p.id] ?? null}
+                      row={r}
+                      people={people}
+                      label={`${p.name} of ${r.title || "Untitled"}`}
+                      onChange={(v) => act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v))}
+                      onOptions={setOptions(p.id)}
+                    />
+                  </div>
+                )}
+              </td>
+            );
+          })}
+          <td />
+        </tr>
+      );
+    });
 
   const more = (g: ViewGroup, path: string) =>
     g.count > g.rows.length ? (
@@ -163,7 +473,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
     cols.some((p) => spec.calcs[p.id]) || !specReadOnly ? (
       <tr key={key} className="group/calc border-b border-(--row-line)">
         {cols.map((p) => (
-          <td key={p.id} style={cellStyle(p)} className={cx("p-0", frozenEdge(p))}>
+          <td key={p.id} style={cellStyle(p)} className={cx("p-0", frozenEdge(p), gridBorder)}>
             <CalcCell prop={p} fn={spec.calcs[p.id]} value={calcs[p.id] as never} onChange={calcFor(p.id)} readOnly={specReadOnly} />
           </td>
         ))}
@@ -199,9 +509,26 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
     );
   };
 
+  const setColWidth = (propId: string, width: number) => {
+    const w = Math.max(60, Math.min(900, Math.round(width)));
+    const next = spec.props.some((p) => p.id === propId) ? spec.props.map((p) => (p.id === propId ? { ...p, width: w } : p)) : [...spec.props, { id: propId, visible: true, width: w }];
+    setSpec({ props: next });
+  };
+
+  const toggleColWrap = (propId: string) => {
+    const next = spec.props.some((p) => p.id === propId) ? spec.props.map((p) => (p.id === propId ? { ...p, wrap: !p.wrap } : p)) : [...spec.props, { id: propId, visible: true, wrap: true }];
+    setSpec({ props: next });
+  };
+
   return (
     <div className="flex flex-col">
-      <div className="pbs-scroll-fade max-h-[calc(100dvh-320px)] min-h-48 overflow-auto">
+      <div
+        ref={wrapRef}
+        tabIndex={0}
+        onKeyDown={onGridKeyDown}
+        onPaste={onGridPaste}
+        className="pbs-scroll-fade max-h-[calc(100dvh-320px)] min-h-48 overflow-auto outline-none"
+      >
         <table ref={table} className="num table-fixed border-collapse text-base" style={{ width: tableWidth }}>
           <colgroup>
             {cols.map((p) => (
@@ -212,47 +539,65 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
           <thead className="sticky top-0 z-10 bg-canvas" inert={ro || undefined}>
             <tr className="border-b border-line">
               <PropTableContext.Provider value={{ props: state.props, rows: state.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]), people }}>
-              <SortableContext items={cols.map((p) => `col:${p.id}`)} strategy={horizontalListSortingStrategy}>
-                {cols.map((p) => (
-                  <SortableTh key={p.id} prop={p} scope={databaseId} table={table} style={cellStyle(p)} className={frozenEdge(p) || undefined}>
-                    <ColumnMenu
+                <SortableContext items={cols.map((p) => `col:${p.id}`)} strategy={horizontalListSortingStrategy}>
+                  {cols.map((p) => (
+                    <SortableTh
+                      key={p.id}
                       prop={p}
-                      sort={spec.sorts.find((s) => s.propId === p.id) ?? null}
-                      onRename={(name) => act(mapProp(p.id, (x) => ({ ...x, name })), () => updateProp(p.id, { name }))}
-                      onType={(type) =>
-                        act(
-                          (s) => {
-                            const rows = s.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]);
-                            const out = convertColumn(p as never, type as never, rows.map((r) => r.props[p.id] ?? null));
-                            const next = new Map(rows.map((r, i) => [r.id, out.values[i]]));
-                            const fix = (r: TableRow) => (next.has(r.id) ? { ...r, props: { ...r.props, [p.id]: next.get(r.id) } } : r);
-                            return {
-                              props: s.props.map((x) => (x.id === p.id ? { ...x, type, options: out.options } : x)),
-                              data: { ...s.data, groups: s.data.groups.map((g) => ({ ...g, rows: g.rows.map(fix), sub: g.sub?.map((x) => ({ ...x, rows: x.rows.map(fix) })) })) },
-                            };
-                          },
-                          () => changePropType(p.id, type as never),
-                        )
-                      }
-                      onDelete={() => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id))}
-                      onSort={(dir) => setSpec({ sorts: [{ propId: p.id, dir }, ...spec.sorts.filter((s) => s.propId !== p.id)].slice(0, 10) })}
-                      onHide={specReadOnly ? undefined : () => setSpec({ props: spec.props.map((v) => (v.id === p.id ? { ...v, visible: false } : v)) })}
-                    />
-                  </SortableTh>
-                ))}
-              </SortableContext>
+                      scope={databaseId}
+                      table={table}
+                      width={widthOf(p)}
+                      disabled={schemaLocked}
+                      onResize={(w) => setResizing({ id: p.id, width: w })}
+                      onResizeEnd={(w) => (setResizing(null), !specReadOnly && setColWidth(p.id, w))}
+                      style={cellStyle(p)}
+                      className={cx(frozenEdge(p), gridBorder)}
+                    >
+                      <ColumnMenu
+                        prop={p}
+                        sort={spec.sorts.find((s) => s.propId === p.id) ?? null}
+                        wrap={wrapOf(p)}
+                        schemaLocked={schemaLocked}
+                        onRename={(name) => act(mapProp(p.id, (x) => ({ ...x, name })), () => updateProp(p.id, { name }))}
+                        onType={(type) =>
+                          act(
+                            (s) => {
+                              const rows = s.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]);
+                              const out = convertColumn(p as never, type as never, rows.map((r) => r.props[p.id] ?? null));
+                              const next = new Map(rows.map((r, i) => [r.id, out.values[i]]));
+                              const fix = (r: TableRow) => (next.has(r.id) ? { ...r, props: { ...r.props, [p.id]: next.get(r.id) } } : r);
+                              return {
+                                props: s.props.map((x) => (x.id === p.id ? { ...x, type, options: out.options } : x)),
+                                data: { ...s.data, groups: s.data.groups.map((g) => ({ ...g, rows: g.rows.map(fix), sub: g.sub?.map((x) => ({ ...x, rows: x.rows.map(fix) })) })) },
+                              };
+                            },
+                            () => changePropType(p.id, type as never),
+                          )
+                        }
+                        onDelete={() => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id))}
+                        onSort={(dir) => setSpec({ sorts: [{ propId: p.id, dir }, ...spec.sorts.filter((s) => s.propId !== p.id)].slice(0, 10) })}
+                        onWrap={specReadOnly ? undefined : () => toggleColWrap(p.id)}
+                        onHide={specReadOnly ? undefined : () => setSpec({ props: spec.props.map((v) => (v.id === p.id ? { ...v, visible: false } : v)) })}
+                      />
+                    </SortableTh>
+                  ))}
+                </SortableContext>
               </PropTableContext.Provider>
-              <th scope="col" className="h-8 p-0">
-                <AddColumn
-                  onAdd={(name, type) =>
-                    act(
-                      (s) => ({ ...s, props: [...s.props, { id: `new-${Date.now()}`, name, type, options: [], config: {}, description: null }] }),
-                      () => addProp(databaseId, { name, type: type as never }),
-                    )
-                  }
-                  count={state.props.length}
-                />
-              </th>
+              {!schemaLocked ? (
+                <th scope="col" className="h-8 p-0">
+                  <AddColumn
+                    onAdd={(name, type) =>
+                      act(
+                        (s) => ({ ...s, props: [...s.props, { id: `new-${Date.now()}`, name, type, options: [], config: {}, description: null }] }),
+                        () => addProp(databaseId, { name, type: type as never }),
+                      )
+                    }
+                    count={state.props.length}
+                  />
+                </th>
+              ) : (
+                <th scope="col" className="h-8 p-0" />
+              )}
             </tr>
           </thead>
           <tbody>
@@ -266,7 +611,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                           {groupHeader(s, spec.subGroup!, "subGroup", 1)}
                           {spec.subGroup!.collapsed.includes(s.key) ? null : (
                             <>
-                              {s.rows.map(rowEl)}
+                              {renderRows(s.rows)}
                               {more(s, groupPath(g.key, s.key))}
                             </>
                           )}
@@ -274,7 +619,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                       ))
                     ) : (
                       <>
-                        {g.rows.map(rowEl)}
+                        {renderRows(g.rows)}
                         {more(g, g.key)}
                       </>
                     )}
@@ -283,13 +628,13 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                 ))
               : (
                   <>
-                    {data.groups[0].rows.map(rowEl)}
+                    {renderRows(data.groups[0].rows)}
                     {more(data.groups[0], ALL)}
                   </>
                 )}
             <tr hidden={ro}>
               <td colSpan={cols.length + 1} className="p-0">
-                <button type="button" onClick={newRow} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-base text-ink-3 hover:text-ink disabled:opacity-45">
+                <button type="button" onClick={() => newRow()} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-base text-ink-3 hover:text-ink disabled:opacity-45">
                   <IconPlus size={14} /> New
                 </button>
               </td>
@@ -298,20 +643,40 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
           <tfoot className="sticky bottom-0 bg-canvas">{calcRow(data.calcs, "calc:all")}</tfoot>
         </table>
       </div>
+      {peek}
     </div>
   );
 }
 
-/* ---------- column header: drag to reorder, menu to rename, change type, sort, hide, delete ---------- */
+/* ---------- column header: drag to reorder, resize handle, menu ---------- */
 
-/**
- * A column header that drags to reorder: grab it anywhere (4 px of travel, so a click still opens the menu), or
- * focus it and press Space. It writes its slide to `--dx-<id>` on the table, which the column's cells follow.
- */
-function SortableTh({ prop, scope, table, style, className, children }: { prop: Prop; scope: string; table: RefObject<HTMLTableElement | null>; style?: React.CSSProperties; className?: string; children: ReactNode }) {
+function SortableTh({
+  prop,
+  scope,
+  table,
+  width,
+  disabled,
+  onResize,
+  onResizeEnd,
+  style,
+  className,
+  children,
+}: {
+  prop: Prop;
+  scope: string;
+  table: RefObject<HTMLTableElement | null>;
+  width: number;
+  disabled: boolean;
+  onResize: (w: number) => void;
+  onResizeEnd: (w: number) => void;
+  style?: React.CSSProperties;
+  className?: string;
+  children: ReactNode;
+}) {
   const Icon = iconOf(prop.type);
   const s = useSortable({
     id: `col:${prop.id}`,
+    disabled,
     transition: { duration: 400, easing: "var(--ease-spring-list)" },
     attributes: { role: "columnheader", roleDescription: "sortable column" },
     data: {
@@ -332,6 +697,25 @@ function SortableTh({ prop, scope, table, style, className, children }: { prop: 
   useLayoutEffect(() => {
     table.current?.style.setProperty(`--dx-${prop.id}`, `${x}px`);
   }, [table, prop.id, x]);
+
+  const startResize = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const x0 = e.clientX;
+    let cur = width;
+    const move = (ev: PointerEvent) => {
+      cur = Math.max(60, Math.min(900, Math.round(width + ev.clientX - x0)));
+      onResize(cur);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      onResizeEnd(cur);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+  };
+
   return (
     <th
       ref={s.setNodeRef}
@@ -340,9 +724,18 @@ function SortableTh({ prop, scope, table, style, className, children }: { prop: 
       {...s.listeners}
       {...noNativeDrag}
       style={{ ...(style?.position ? { position: style.position, left: style.left, zIndex: 2, background: style.background } : {}), transform: CSS.Translate.toString(s.transform), transition: s.transition }}
-      className={cx("relative h-8 touch-manipulation p-0 text-left font-normal outline-offset-[-2px]", s.isDragging && "opacity-40", className)}
+      className={cx("group/th relative h-8 touch-manipulation p-0 text-left font-normal outline-offset-[-2px]", s.isDragging && "opacity-40", className)}
     >
       {children}
+      {!disabled ? (
+        <span
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={`Resize ${prop.name}`}
+          onPointerDown={startResize}
+          className="absolute top-1 right-0 bottom-1 w-1.5 cursor-col-resize rounded-full opacity-0 group-hover/th:bg-line-strong group-hover/th:opacity-100"
+        />
+      ) : null}
     </th>
   );
 }
@@ -350,18 +743,24 @@ function SortableTh({ prop, scope, table, style, className, children }: { prop: 
 function ColumnMenu({
   prop,
   sort,
+  wrap,
+  schemaLocked,
   onRename,
   onType,
   onDelete,
   onSort,
+  onWrap,
   onHide,
 }: {
   prop: Prop;
   sort: { propId: string; dir: "asc" | "desc" } | null;
+  wrap: boolean;
+  schemaLocked: boolean;
   onRename: (name: string) => void;
   onType: (t: PropType) => void;
   onDelete: () => void;
   onSort: (dir: "asc" | "desc") => void;
+  onWrap?: () => void;
   onHide?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -381,57 +780,61 @@ function ColumnMenu({
         setOpen(o);
         setConfirm(false);
         if (o) setName(prop.name);
-        else commit();
+        else if (!schemaLocked) commit();
       }}
     >
-      <RP.Trigger className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3">
+      <RP.Trigger title={prop.description ?? undefined} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3">
         <Icon size={14} className="shrink-0" />
         <span className="truncate">{prop.name}</span>
         {sort ? <span aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
       </RP.Trigger>
       <RP.Portal>
         <RP.Content align="start" sideOffset={2} collisionPadding={12} className={popClass}>
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                commit();
-                setOpen(false);
-              }
-            }}
-            maxLength={100}
-            aria-label="Column name"
-            autoFocus
-          />
-          <div className="flex flex-col">
-            <p className="px-2 pb-1 text-xs text-ink-3">Type</p>
-            {prop.type === "title" ? (
-              <p className="px-2 text-sm text-ink-3">The title column is each row&apos;s page name.</p>
-            ) : (
-              <div className="grid grid-cols-2">
-                {PROP_TYPES.filter((t) => t !== "title").map((t) => {
-                  const TI = iconOf(t);
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      aria-pressed={t === prop.type}
-                      className={cx(typeItem, t === prop.type && "font-semibold text-ink")}
-                      onClick={() => {
-                        if (t !== prop.type) onType(t);
-                        setOpen(false);
-                      }}
-                    >
-                      <TI size={14} /> {TYPE_LABEL[t as keyof typeof TYPE_LABEL] ?? t}
-                    </button>
-                  );
-                })}
+          {!schemaLocked ? (
+            <>
+              <Input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    commit();
+                    setOpen(false);
+                  }
+                }}
+                maxLength={100}
+                aria-label="Column name"
+                autoFocus
+              />
+              <div className="flex flex-col">
+                <p className="px-2 pb-1 text-xs text-ink-3">Type</p>
+                {prop.type === "title" ? (
+                  <p className="px-2 text-sm text-ink-3">The title column is each row&apos;s page name.</p>
+                ) : (
+                  <div className="grid grid-cols-2">
+                    {PROP_TYPES.filter((t) => t !== "title").map((t) => {
+                      const TI = iconOf(t);
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          aria-pressed={t === prop.type}
+                          className={cx(typeItem, t === prop.type && "font-semibold text-ink")}
+                          onClick={() => {
+                            if (t !== prop.type) onType(t);
+                            setOpen(false);
+                          }}
+                        >
+                          <TI size={14} /> {TYPE_LABEL[t as keyof typeof TYPE_LABEL] ?? t}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-          <div className="flex flex-col border-t border-line pt-2">
-            {prop.type !== "title" ? (
+            </>
+          ) : null}
+          <div className={cx("flex flex-col", !schemaLocked && "border-t border-line pt-2")}>
+            {!schemaLocked && prop.type !== "title" ? (
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
                 <IconPencil size={14} /> Edit property
               </button>
@@ -442,12 +845,17 @@ function ColumnMenu({
             <button type="button" className={typeItem} onClick={() => (onSort("desc"), setOpen(false))}>
               <IconSort size={14} /> Sort descending
             </button>
+            {onWrap ? (
+              <button type="button" className={typeItem} onClick={() => (onWrap(), setOpen(false))}>
+                <IconText size={14} /> {wrap ? "Unwrap text" : "Wrap text"}
+              </button>
+            ) : null}
             {onHide && prop.type !== "title" ? (
               <button type="button" className={typeItem} onClick={() => (onHide(), setOpen(false))}>
                 <IconEyeOff size={14} /> Hide in view
               </button>
             ) : null}
-            {prop.type !== "title" ? (
+            {!schemaLocked && prop.type !== "title" ? (
               confirm ? (
                 <span className="flex items-center gap-2 px-2 pt-1">
                   <span className="flex-1 text-sm text-ink-2">Delete it and its values?</span>

@@ -54,6 +54,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         level={level}
         publicLink={publicLink}
         userName={user.name}
+        dbLocked={Boolean(page.pageOptions?.dbLocked)}
         commentCounts={await rowCommentCounts(rowIds)}
       />
     );

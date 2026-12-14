@@ -45,7 +45,7 @@ export function GalleryView(v: ViewProps) {
           <li>
             <button
               type="button"
-              onClick={newRow}
+              onClick={() => newRow()}
               disabled={adding}
               className="flex size-full min-h-20 items-center justify-center gap-2 rounded-sm border border-dashed border-line text-base text-ink-3 hover:text-ink disabled:opacity-45"
             >

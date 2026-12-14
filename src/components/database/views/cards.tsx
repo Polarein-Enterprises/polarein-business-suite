@@ -63,7 +63,8 @@ export function useRowOpen(v: Pick<ViewProps, "spec" | "state" | "act" | "mapRow
         onClose={() => setOpen(null)}
       />
     ) : null;
-  return { link, peek };
+  const openRow = (row: TableRow) => setOpen({ row, mode: v.spec.openIn === "center" ? "center" : "side" });
+  return { link, peek, openRow };
 }
 
 /** A title link stretched over its card (`relative` on the card). Children of the card that must stay clickable sit above it (`relative z-10`). */

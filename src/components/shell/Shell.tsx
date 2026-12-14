@@ -68,7 +68,7 @@ const isActive = (pathname: string, href: string) =>
     ? pathname === "/" || pathname.startsWith("/p/") || pathname.startsWith("/t/")
     : pathname === href || pathname.startsWith(`${href}/`);
 
-function SidebarLink({ item }: { item: NavItem }) {
+function SidebarLink({ item, className }: { item: NavItem; className?: string }) {
   const active = isActive(usePathname(), item.href);
   const Icon = item.icon;
   return (
@@ -79,6 +79,7 @@ function SidebarLink({ item }: { item: NavItem }) {
         className={cx(
           "flex h-9 items-center justify-center gap-3 px-2.5 text-base min-[1180px]:h-7 min-[1180px]:justify-start",
           active ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
+          className,
         )}
       >
         <Icon size={18} className={active ? "text-accent" : undefined} />
@@ -394,10 +395,16 @@ function SidebarPanel({
         <span className="min-[1180px]:hidden">
           <SidebarLink item={PEOPLE} />
         </span>
-        <SidebarLink item={TEMPLATES} />
-        <TrashDrop>
-          <SidebarLink item={TRASH} />
-        </TrashDrop>
+        <div className="flex flex-col gap-0.5 min-[1180px]:flex-row min-[1180px]:items-center min-[1180px]:justify-between min-[1180px]:gap-1">
+          <div className="min-w-0 min-[1180px]:flex-1">
+            <TrashDrop>
+              <SidebarLink item={TRASH} className="min-[1180px]:gap-2 min-[1180px]:pr-2" />
+            </TrashDrop>
+          </div>
+          <div className="min-w-0 shrink-0">
+            <SidebarLink item={TEMPLATES} className="min-[1180px]:gap-2 min-[1180px]:px-2" />
+          </div>
+        </div>
         <SidebarLink item={SETTINGS} />
         <p className="hidden truncate px-2.5 pt-2 text-sm text-ink-3 min-[1180px]:block">
           {userName}
