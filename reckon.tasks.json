@@ -1105,22 +1105,9 @@
     "checklist": []
   },
   {
-    "title": "GW-1 Members sign in with Google, limited to the domains the workspace allows",
-    "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.1",
-    "module": "Google Workspace",
-    "description": "Members sign in with Google, limited to the domains the workspace allows (PRD v2.0 GW-1, Essential, PRD page 36–37)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
-    "parent": null,
-    "checklist": []
-  },
-  {
     "title": "GW-2 Each person connects their own Google account and sees only the Drive files…",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.2",
+    "key": "PBS-7.5.1",
     "module": "Google Workspace",
     "description": "Each person connects their own Google account and sees only the Drive files Google lets them open (PRD v2.0 GW-2, Essential, PRD page 36–37)",
     "priority": "high",
@@ -1133,7 +1120,7 @@
   {
     "title": "GW-3 Every upload asks \"Save to app\" or \"Save to Drive\"",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.3",
+    "key": "PBS-7.5.2",
     "module": "Google Workspace",
     "description": "Every upload asks \"Save to app\" or \"Save to Drive\" (PRD v2.0 GW-3, Essential, PRD page 36–37)",
     "priority": "high",
@@ -1146,7 +1133,7 @@
   {
     "title": "GW-4 A Drive picker that browses My Drive and Shared Drives folder by folder, to…",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.4",
+    "key": "PBS-7.5.3",
     "module": "Google Workspace",
     "description": "A Drive picker that browses My Drive and Shared Drives folder by folder, to pick the exact folder (PRD v2.0 GW-4, Essential, PRD page 36–37)",
     "priority": "high",
@@ -1159,7 +1146,7 @@
   {
     "title": "GW-5 Creating a teamspace creates its folder in the firm's shared drive chosen in…",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.5",
+    "key": "PBS-7.5.4",
     "module": "Google Workspace",
     "description": "Creating a teamspace creates its folder in the firm's shared drive chosen in settings, and the picker offers a one-click jump to it; teamspace members can be added to the folder, and the app asks before removing anyone from it (PRD v2.0 GW-5, Essential, PRD page 36–37)",
     "priority": "high",
@@ -1172,7 +1159,7 @@
   {
     "title": "GW-6 Drive files can be linked on pages and in a table's file fields, and open in…",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.6",
+    "key": "PBS-7.5.5",
     "module": "Google Workspace",
     "description": "Drive files can be linked on pages and in a table's file fields, and open in Google with one click (PRD v2.0 GW-6, Essential, PRD page 36–37)",
     "priority": "high",
@@ -1185,7 +1172,7 @@
   {
     "title": "GW-7 Someone who can't open a linked Drive file sees only its name and a way to…",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.7",
+    "key": "PBS-7.5.6",
     "module": "Google Workspace",
     "description": "Someone who can't open a linked Drive file sees only its name and a way to request access (PRD v2.0 GW-7, Essential, PRD page 36–37)",
     "priority": "high",
@@ -1198,7 +1185,7 @@
   {
     "title": "GW-8 Link a Drive folder to a page and list its contents live there, opening…",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.8",
+    "key": "PBS-7.5.7",
     "module": "Google Workspace",
     "description": "Link a Drive folder to a page and list its contents live there, opening subfolders in place (PRD v2.0 GW-8, Essential, PRD page 36–37)",
     "priority": "high",
@@ -1211,7 +1198,7 @@
   {
     "title": "GW-9 Live previews of Google Docs, Sheets and Slides on a page",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.9",
+    "key": "PBS-7.5.8",
     "module": "Google Workspace",
     "description": "Live previews of Google Docs, Sheets and Slides on a page (PRD v2.0 GW-9, Essential, PRD page 36–37)",
     "priority": "high",
@@ -1224,7 +1211,7 @@
   {
     "title": "GW-10 The Drive picker shows a folder's contents within 2 seconds",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.10",
+    "key": "PBS-7.5.9",
     "module": "Google Workspace",
     "description": "The Drive picker shows a folder's contents within 2 seconds (PRD v2.0 GW-10, Essential, PRD page 36–37)",
     "priority": "high",
@@ -1237,7 +1224,7 @@
   {
     "title": "GW-11 Create a new Google Doc, Sheet or Slides into a chosen folder, placed on the…",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.11",
+    "key": "PBS-7.5.10",
     "module": "Google Workspace",
     "description": "Create a new Google Doc, Sheet or Slides into a chosen folder, placed on the page (PRD v2.0 GW-11, Wanted, PRD page 36–37)",
     "priority": "medium",
@@ -1250,7 +1237,7 @@
   {
     "title": "GW-12 Drive images, PDFs and videos display on pages like uploaded files",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.12",
+    "key": "PBS-7.5.11",
     "module": "Google Workspace",
     "description": "Drive images, PDFs and videos display on pages like uploaded files (PRD v2.0 GW-12, Wanted, PRD page 36–37)",
     "priority": "medium",
@@ -1263,7 +1250,7 @@
   {
     "title": "GW-13 \"Move to Drive\" and \"Copy to app\" on any file, keeping its comments",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.13",
+    "key": "PBS-7.5.12",
     "module": "Google Workspace",
     "description": "\"Move to Drive\" and \"Copy to app\" on any file, keeping its comments (PRD v2.0 GW-13, Wanted, PRD page 36–37)",
     "priority": "medium",
@@ -1276,7 +1263,7 @@
   {
     "title": "GW-14 If someone grants only part of Google access, the rest still works and the…",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.14",
+    "key": "PBS-7.5.13",
     "module": "Google Workspace",
     "description": "If someone grants only part of Google access, the rest still works and the app says what is off (PRD v2.0 GW-14, Wanted, PRD page 36–37)",
     "priority": "medium",
@@ -1289,7 +1276,7 @@
   {
     "title": "GW-15 Gmail threads linked to pages (Section 8)",
     "milestone": "7.5 Google Workspace",
-    "key": "PBS-7.5.15",
+    "key": "PBS-7.5.14",
     "module": "Google Workspace",
     "description": "Gmail threads linked to pages (Section 8) (PRD v2.0 GW-15, Later, PRD page 36–37)",
     "priority": "low",
@@ -1300,22 +1287,9 @@
     "checklist": []
   },
   {
-    "title": "AC-1 Roles per workspace",
-    "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.1",
-    "module": "Access and clients",
-    "description": "Roles per workspace: Admin, Member, Guest and Client, plus custom roles (AC-20); one person can belong to several workspaces with a different role in each, and switches between them from the sidebar (PRD v2.0 AC-1, Essential, PRD page 38–39–40)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
-    "parent": null,
-    "checklist": []
-  },
-  {
     "title": "AC-2 Teamspaces are open (anyone joins), closed (visible, join by invite) or…",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.2",
+    "key": "PBS-7.6.1",
     "module": "Access and clients",
     "description": "Teamspaces are open (anyone joins), closed (visible, join by invite) or private (invisible to non-members) (PRD v2.0 AC-2, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1328,7 +1302,7 @@
   {
     "title": "AC-3 Page levels",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.3",
+    "key": "PBS-7.6.2",
     "module": "Access and clients",
     "description": "Page levels: full access, can edit, can comment and can view; subpages inherit and any page can override (PRD v2.0 AC-3, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1341,7 +1315,7 @@
   {
     "title": "AC-4 Share a page with people, groups or a teamspace's members",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.4",
+    "key": "PBS-7.6.3",
     "module": "Access and clients",
     "description": "Share a page with people, groups or a teamspace's members (PRD v2.0 AC-4, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1354,7 +1328,7 @@
   {
     "title": "AC-5 A row follows its table's access",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.5",
+    "key": "PBS-7.6.4",
     "module": "Access and clients",
     "description": "A row follows its table's access; extra people can be added to a row, never fewer (Section 9, rabbit hole 2) (PRD v2.0 AC-5, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1367,7 +1341,7 @@
   {
     "title": "AC-6 Clients see only what's explicitly shared",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.6",
+    "key": "PBS-7.6.5",
     "module": "Access and clients",
     "description": "Clients see only what's explicitly shared; new pages under a shared page stay internal until shared (Section 9, rabbit hole 1) (PRD v2.0 AC-6, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1380,7 +1354,7 @@
   {
     "title": "AC-7 On what's shared with them, clients can view, comment, approve or send back…",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.7",
+    "key": "PBS-7.6.6",
     "module": "Access and clients",
     "description": "On what's shared with them, clients can view, comment, approve or send back work, and fill in forms; the firm chooses per page or view which of these each client can do (PRD v2.0 AC-7, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1391,35 +1365,9 @@
     "checklist": []
   },
   {
-    "title": "AC-8 An Admin or teamspace owner invites a client to chosen pages or teamspaces",
-    "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.8",
-    "module": "Access and clients",
-    "description": "An Admin or teamspace owner invites a client to chosen pages or teamspaces; the invite is tied to one email address, and the client signs in with Google, Microsoft or a one-time code sent to that email (PRD v2.0 AC-8, Essential, PRD page 38–39–40)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
-    "parent": null,
-    "checklist": []
-  },
-  {
-    "title": "AC-10 A table view shared with clients shows only its filtered rows and chosen…",
-    "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.9",
-    "module": "Access and clients",
-    "description": "A table view shared with clients shows only its filtered rows and chosen fields, from the same live table; one view can serve every client by showing each only the rows for their own company (PRD v2.0 AC-10, Essential, PRD page 38–39–40)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
-    "parent": null,
-    "checklist": []
-  },
-  {
     "title": "AC-11 On pages clients can see, comments stay internal unless marked for the client",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.10",
+    "key": "PBS-7.6.7",
     "module": "Access and clients",
     "description": "On pages clients can see, comments stay internal unless marked for the client; clients see their own threads (PRD v2.0 AC-11, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1432,7 +1380,7 @@
   {
     "title": "AC-12 Public read-only links, which can be revoked at once and are hidden from…",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.11",
+    "key": "PBS-7.6.8",
     "module": "Access and clients",
     "description": "Public read-only links, which can be revoked at once and are hidden from search engines (PRD v2.0 AC-12, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1445,7 +1393,7 @@
   {
     "title": "AC-13 \"View as client\" shows a page or view exactly as a chosen client will see…",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.12",
+    "key": "PBS-7.6.9",
     "module": "Access and clients",
     "description": "\"View as client\" shows a page or view exactly as a chosen client will see it, before and after sharing (PRD v2.0 AC-13, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1458,7 +1406,7 @@
   {
     "title": "AC-14 A client's home lists every page shared with them, across every firm that…",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.13",
+    "key": "PBS-7.6.10",
     "module": "Access and clients",
     "description": "A client's home lists every page shared with them, across every firm that invited them; there is no special client feature to build (PRD v2.0 AC-14, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1471,7 +1419,7 @@
   {
     "title": "AC-15 Removing a person cuts their access at once",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.14",
+    "key": "PBS-7.6.11",
     "module": "Access and clients",
     "description": "Removing a person cuts their access at once; their work stays, marked as a former member (PRD v2.0 AC-15, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1484,7 +1432,7 @@
   {
     "title": "AC-16 Pages visible outside the firm carry a banner saying who can see them",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.15",
+    "key": "PBS-7.6.12",
     "module": "Access and clients",
     "description": "Pages visible outside the firm carry a banner saying who can see them (PRD v2.0 AC-16, Wanted, PRD page 38–39–40)",
     "priority": "medium",
@@ -1497,7 +1445,7 @@
   {
     "title": "AC-17 An audit log of sign-ins, sharing, public links, removals, role changes, API…",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.16",
+    "key": "PBS-7.6.13",
     "module": "Access and clients",
     "description": "An audit log of sign-ins, sharing, public links, removals, role changes, API tokens and every client action (approvals, form entries, comments); Admins see all of it, and each page or row shows its own (PRD v2.0 AC-17, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1510,7 +1458,7 @@
   {
     "title": "AC-18 Members can see when a client last opened a shared page",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.17",
+    "key": "PBS-7.6.14",
     "module": "Access and clients",
     "description": "Members can see when a client last opened a shared page (PRD v2.0 AC-18, Later, PRD page 38–39–40)",
     "priority": "low",
@@ -1521,35 +1469,9 @@
     "checklist": []
   },
   {
-    "title": "AC-19 A role matrix in Settings shows every action against every role, built-in…",
-    "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.18",
-    "module": "Access and clients",
-    "description": "A role matrix in Settings shows every action against every role, built-in and custom (PRD v2.0 AC-19, Essential, PRD page 38–39–40)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
-    "parent": null,
-    "checklist": []
-  },
-  {
-    "title": "AC-20 Custom workspace roles",
-    "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.19",
-    "module": "Access and clients",
-    "description": "Custom workspace roles: an Admin builds a role from a list of capabilities, such as create teamspaces, invite people, manage connectors and API tokens, export, see the audit log and manage alert rules (PRD v2.0 AC-20, Essential, PRD page 38–39–40)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
-    "parent": null,
-    "checklist": []
-  },
-  {
     "title": "AC-21 Guests",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.20",
+    "key": "PBS-7.6.15",
     "module": "Access and clients",
     "description": "Guests: people outside the firm's domain, such as freelancers, added to chosen teamspaces with member rights there and nothing else; they sign in like clients (AC-8) (PRD v2.0 AC-21, Essential, PRD page 38–39–40)",
     "priority": "high",
@@ -1562,7 +1484,7 @@
   {
     "title": "AC-22 A \"Why can this person see this?\" panel for Admins, on any page or row",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.21",
+    "key": "PBS-7.6.16",
     "module": "Access and clients",
     "description": "A \"Why can this person see this?\" panel for Admins, on any page or row (PRD v2.0 AC-22, Wanted, PRD page 38–39–40)",
     "priority": "medium",
@@ -1573,41 +1495,15 @@
     "checklist": []
   },
   {
-    "title": "AC-23 Each client person belongs to a client company, linked to the firm's own…",
-    "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.22",
-    "module": "Access and clients",
-    "description": "Each client person belongs to a client company, linked to the firm's own Clients table, so views and alerts can use \"my company\" (PRD v2.0 AC-23, Essential, PRD page 38–39–40)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
-    "parent": null,
-    "checklist": []
-  },
-  {
     "title": "AC-24 A client company can sign in through its own company login (for example Okta…",
     "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.23",
+    "key": "PBS-7.6.17",
     "module": "Access and clients",
     "description": "A client company can sign in through its own company login (for example Okta or Microsoft Entra) (PRD v2.0 AC-24, Later, PRD page 38–39–40)",
     "priority": "low",
     "start": "2026-12-15",
     "due": "2027-01-02",
     "status": "backlog",
-    "parent": null,
-    "checklist": []
-  },
-  {
-    "title": "AC-25 Hidden fields",
-    "milestone": "7.6 Access and clients",
-    "key": "PBS-7.6.24",
-    "module": "Access and clients",
-    "description": "Hidden fields: chosen fields of a table can be hidden or masked from chosen roles, guests or clients, everywhere the table shows (views, forms, search, exports, API) (PRD v2.0 AC-25, Essential, PRD page 38–39–40)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
     "parent": null,
     "checklist": []
   },
@@ -1820,22 +1716,9 @@
     "checklist": []
   },
   {
-    "title": "GP-1 Hosted version",
-    "milestone": "7.8 General platform",
-    "key": "PBS-7.8.1",
-    "module": "General platform",
-    "description": "Hosted version: Polarein runs one service for many firms; each firm gets its own workspace, sealed from every other (Section 9, rabbit hole 9), with its own web address and settings (PRD v2.0 GP-1, Essential, PRD page 43–44–45)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
-    "parent": null,
-    "checklist": []
-  },
-  {
     "title": "GP-2 Dedicated installation",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.2",
+    "key": "PBS-7.8.1",
     "module": "General platform",
     "description": "Dedicated installation: the same product installed on a firm's own server or cloud, holding that firm's workspace only, with one-command install and update and the public address on HTTPS (PRD v2.0 GP-2, Essential, PRD page 43–44–45)",
     "priority": "high",
@@ -1846,35 +1729,9 @@
     "checklist": []
   },
   {
-    "title": "GP-3 Setup",
-    "milestone": "7.8 General platform",
-    "key": "PBS-7.8.3",
-    "module": "General platform",
-    "description": "Setup: a new workspace starts with firm name, domain, time zone and language, then the first Admin signs in; on a dedicated install, a setup check tests Google, email, push and the public address and walks through each fix, with a \"Send test email\" button (PRD v2.0 GP-3, Essential, PRD page 43–44–45)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
-    "parent": null,
-    "checklist": []
-  },
-  {
-    "title": "GP-4 A firm can export its whole workspace (pages, tables, files, meetings,…",
-    "milestone": "7.8 General platform",
-    "key": "PBS-7.8.4",
-    "module": "General platform",
-    "description": "A firm can export its whole workspace (pages, tables, files, meetings, history) and, on the hosted version, have it deleted completely (PRD v2.0 GP-4, Essential, PRD page 43–44–45)",
-    "priority": "high",
-    "start": "2026-12-15",
-    "due": "2027-01-02",
-    "status": "todo",
-    "parent": null,
-    "checklist": []
-  },
-  {
     "title": "GP-5 A workspace can move between the hosted version and a dedicated installation…",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.5",
+    "key": "PBS-7.8.2",
     "module": "General platform",
     "description": "A workspace can move between the hosted version and a dedicated installation without losing data (PRD v2.0 GP-5, Wanted, PRD page 43–44–45)",
     "priority": "medium",
@@ -1887,7 +1744,7 @@
   {
     "title": "GP-6 Invitations",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.6",
+    "key": "PBS-7.8.3",
     "module": "General platform",
     "description": "Invitations: an Admin invites a person by email with a role and starting teamspaces; only invited people can sign in (PRD v2.0 GP-6, Essential, PRD page 43–44–45)",
     "priority": "high",
@@ -1900,7 +1757,7 @@
   {
     "title": "GP-7 Invite several people at once, resend, cancel, and let unused invitations expire",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.7",
+    "key": "PBS-7.8.4",
     "module": "General platform",
     "description": "Invite several people at once, resend, cancel, and let unused invitations expire (PRD v2.0 GP-7, Essential, PRD page 43–44–45)",
     "priority": "high",
@@ -1913,7 +1770,7 @@
   {
     "title": "GP-8 First sign-in",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.8",
+    "key": "PBS-7.8.5",
     "module": "General platform",
     "description": "First sign-in: the invited person signs in and lands in the app with their teamspaces ready, then a short, skippable welcome (name, photo, language, time zone, quick tour) (PRD v2.0 GP-8, Essential, PRD page 43–44–45)",
     "priority": "high",
@@ -1926,7 +1783,7 @@
   {
     "title": "GP-9 Admins create, edit, archive and unarchive teamspaces, see every teamspace…",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.9",
+    "key": "PBS-7.8.6",
     "module": "General platform",
     "description": "Admins create, edit, archive and unarchive teamspaces, see every teamspace including private ones (name and member count only), add people in bulk and fix teamspaces with no owner (PRD v2.0 GP-9, Essential, PRD page 43–44–45)",
     "priority": "high",
@@ -1939,7 +1796,7 @@
   {
     "title": "GP-10 One settings area with a personal part and a workspace part",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.10",
+    "key": "PBS-7.8.7",
     "module": "General platform",
     "description": "One settings area with a personal part and a workspace part; every other area adds its own panel, and each panel says who can see it (PRD v2.0 GP-10, Essential, PRD page 43–44–45)",
     "priority": "high",
@@ -1952,7 +1809,7 @@
   {
     "title": "GP-11 Personal settings",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.11",
+    "key": "PBS-7.8.8",
     "module": "General platform",
     "description": "Personal settings: name, uploaded profile photo (Google or Microsoft photo, then initials, as fallbacks), language, time zone, date format, theme, notification choices, connected accounts, voice profile and active sessions (PRD v2.0 GP-11, Essential, PRD page 43–44–45)",
     "priority": "high",
@@ -1965,7 +1822,7 @@
   {
     "title": "GP-12 Workspace settings, in one place, in these groups",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.12",
+    "key": "PBS-7.8.9",
     "module": "General platform",
     "description": "Workspace settings, in one place, in these groups: Workspace (name, logo, web address, allowed domains, time zone, default language and dates, Trash period, upload limit); People and roles (members, guests, clients, client companies, invitations, the role matrix and custom roles); Teamspaces (who can create them, the shared drive for their folders, defaults); Security (client sign-in methods, session length, the emergency admin login on dedicated installs, the audit log); Connectors (Google, Slack, Tally, GitHub, phone system, WhatsApp, webhooks, API tokens, MCP); Notifications (defaults, alert rules, quiet hours); Meetings (templates, consent text, audio retention, voice profiles on or off); Data (import, export, backups status); Branding (logo, colours, client page header) (PRD v2.0 GP-12, Essential, PRD page 43–44–45)",
     "priority": "high",
@@ -1978,7 +1835,7 @@
   {
     "title": "GP-13 Each person sets their own time zone and date and time format, and every…",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.13",
+    "key": "PBS-7.8.10",
     "module": "General platform",
     "description": "Each person sets their own time zone and date and time format, and every date in the app follows them (PRD v2.0 GP-13, Essential, PRD page 43–44–45)",
     "priority": "high",
@@ -1991,7 +1848,7 @@
   {
     "title": "GP-14 The interface is written in English, with every piece of text kept in…",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.14",
+    "key": "PBS-7.8.11",
     "module": "General platform",
     "description": "The interface is written in English, with every piece of text kept in language files so another language can be added without changing code; each person chooses their language (PRD v2.0 GP-14, Essential, PRD page 43–44–45)",
     "priority": "high",
@@ -2004,7 +1861,7 @@
   {
     "title": "GP-15 Hindi interface text",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.15",
+    "key": "PBS-7.8.12",
     "module": "General platform",
     "description": "Hindi interface text (PRD v2.0 GP-15, Later, PRD page 43–44–45)",
     "priority": "low",
@@ -2017,7 +1874,7 @@
   {
     "title": "GP-16 Firm-specific wording, so a firm can rename terms such as \"teamspace\" in its…",
     "milestone": "7.8 General platform",
-    "key": "PBS-7.8.16",
+    "key": "PBS-7.8.13",
     "module": "General platform",
     "description": "Firm-specific wording, so a firm can rename terms such as \"teamspace\" in its own workspace (PRD v2.0 GP-16, Later, PRD page 43–44–45)",
     "priority": "low",
