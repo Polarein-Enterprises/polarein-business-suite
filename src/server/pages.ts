@@ -1,6 +1,7 @@
 import { generateKeyBetween } from "fractional-indexing";
 import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { cache } from "react";
 import { pageStats } from "@/lib/teamspace";
 import { atLeast, effectiveAccess, roleLevel, type ChainNode, type Level } from "@/lib/access";
 import { canEdit, type TeamspaceRole } from "@/lib/teamspace-roles";
@@ -15,15 +16,25 @@ export class AppError extends Error {
   }
 }
 
-/** Teamspace ids the person belongs to (live teamspaces only). */
-export async function myTeamspaceIds(user: CurrentUser): Promise<string[]> {
+/** Database lock (pageOptions.dbLocked): columns, options and shared views can't change; rows still can. */
+export function requireUnlockedSchema(database: { pageOptions?: { dbLocked?: boolean } | null }) {
+  if (database.pageOptions?.dbLocked) throw new AppError("FORBIDDEN", "This database is locked. Unlock it to edit columns.");
+}
+
+/**
+ * Teamspace ids the person belongs to (live teamspaces only). React cache(): one query per render however many
+ * helpers ask (a page render asked 5 times). Outside a render (server actions) cache() doesn't memoise, so an
+ * action that changes membership still reads fresh rows.
+ */
+const teamspaceIdsOf = cache(async (userId: string): Promise<string[]> => {
   const rows = await db
     .select({ id: teamspaces.id })
     .from(teamspaceMembers)
     .innerJoin(teamspaces, eq(teamspaces.id, teamspaceMembers.teamspaceId))
-    .where(and(eq(teamspaceMembers.userId, user.id), isNull(teamspaces.archivedAt)));
+    .where(and(eq(teamspaceMembers.userId, userId), isNull(teamspaces.archivedAt)));
   return rows.map((r) => r.id);
-}
+});
+export const myTeamspaceIds = (user: CurrentUser): Promise<string[]> => teamspaceIdsOf(user.id);
 
 /** SQL condition: the page is in one of my teamspaces or in my own My pages. */
 function visibleTo(user: CurrentUser, tsIds: string[]) {
@@ -73,8 +84,8 @@ function sharesFor(user: CurrentUser, tsIds: string[], pageIds?: string[]) {
     .where(pageIds ? and(inArray(s.pageId, pageIds), mine) : mine);
 }
 
-/** The person's level on a page in their workspace (live or in Trash) and where it comes from; null level = no access. */
-export async function pageAccess(user: CurrentUser, pageId: string) {
+/** The person's level on a page in their workspace (live or in Trash) and where it comes from; null level = no access. Once per render per page (cache). */
+export const pageAccess = cache(async function pageAccess(user: CurrentUser, pageId: string) {
   const [page] = await db.select().from(pages).where(and(eq(pages.id, pageId), eq(pages.workspaceId, user.workspaceId)));
   if (!page) return null;
   const [chain, tsIds] = await Promise.all([chainOf(pageId), myTeamspaceIds(user)]);
@@ -83,7 +94,7 @@ export async function pageAccess(user: CurrentUser, pageId: string) {
   const own = !page.teamspaceId && page.ownerId === user.id;
   const a = effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : roleLevel(role), keepsBase: own || role === "owner", baseSource: own ? "owner" : "teamspace" });
   return { page, role, ...a };
-}
+});
 
 /**
  * Levels for many pages at once (the sidebar): `rows` must hold every ancestor of every page asked about.
@@ -180,7 +191,7 @@ export async function getSidebar(user: CurrentUser) {
   const openIds = new Set(open.map((p) => p.id));
   const inSidebar = (p: (typeof open)[number]) => (p.teamspaceId ? tsIds.includes(p.teamspaceId) : p.ownerId === user.id);
   const list = open.filter(inSidebar).map(({ ownerId: _o, accessRestricted: _r, ...p }) => ({ ...p, parentId: p.parentId && openIds.has(p.parentId) ? p.parentId : null }));
-  const shared = open.filter((p) => !inSidebar(p) && !(p.parentId && openIds.has(p.parentId))).map((p) => ({ id: p.id, title: p.title, iconEmoji: p.iconEmoji, position: p.position }));
+  const shared = open.filter((p) => !inSidebar(p) && !(p.parentId && openIds.has(p.parentId))).map((p) => ({ id: p.id, title: p.title, iconEmoji: p.iconEmoji, position: p.position, kind: p.kind }));
   return { teamspaces: tsRows, pages: list, shared, favorites: favRows, people };
 }
 export type Sidebar = Awaited<ReturnType<typeof getSidebar>>;
@@ -227,8 +238,8 @@ export async function getTeamspaceOverview(user: CurrentUser, teamspaceId: strin
 }
 export type TeamspaceOverview = Awaited<ReturnType<typeof getTeamspaceOverview>>;
 
-/** Page plus its breadcrumb: home (teamspace or My pages), then every ancestor. */
-export async function getPage(user: CurrentUser, pageId: string) {
+/** Page plus its breadcrumb: home (teamspace or My pages), then every ancestor. Cached per render: the page and its generateMetadata both ask. */
+export const getPage = cache(async function getPage(user: CurrentUser, pageId: string) {
   const access = await pageAccess(user, pageId);
   if (!access?.level) throw new AppError("NOT_FOUND", NEED.view);
   const { page } = access;
@@ -254,7 +265,7 @@ export async function getPage(user: CurrentUser, pageId: string) {
     /** The page's live "anyone with the link" level, for the 7.6.12 banner. */
     publicLink: await liveLinkLevel(page.id),
   };
-}
+});
 
 /**
  * A person's card (/people/[id] and PersonPanel): who they are, the teamspaces we share with their role
@@ -295,13 +306,14 @@ export async function listTrash(user: CurrentUser) {
     .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, deletedAt: pages.deletedAt, teamspace: teamspaces.name })
     .from(pages)
     .leftJoin(teamspaces, eq(teamspaces.id, pages.teamspaceId))
-    .where(and(isNotNull(pages.deletedAt), sql`${pages.trashRootId} = ${pages.id}`, visibleTo(user, tsIds)))
+    // L9: a synced block's hidden page is never a Trash entry of its own (it goes and comes back with its host page).
+    .where(and(isNotNull(pages.deletedAt), sql`${pages.trashRootId} = ${pages.id}`, sql`${pages.kind} <> 'synced'`, visibleTo(user, tsIds)))
     .orderBy(desc(pages.deletedAt));
 }
 
-/** Last sibling key in a home and parent, compared byte-wise like the client does. */
-export async function lastSiblingPosition(home: { teamspaceId: string | null; ownerId: string | null }, parentId: string | null) {
-  const rows = await db
+/** Last sibling key in a home and parent, compared byte-wise like the client does. Pass `q` = a transaction to read inside it. */
+export async function lastSiblingPosition(home: { teamspaceId: string | null; ownerId: string | null }, parentId: string | null, q: Pick<typeof db, "select"> = db) {
+  const rows = await q
     .select({ position: pages.position })
     .from(pages)
     .where(

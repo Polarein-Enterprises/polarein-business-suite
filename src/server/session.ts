@@ -35,3 +35,9 @@ export const getViewAs = cache(async (): Promise<CurrentUser | null> => {
  * goes through here.
  */
 export const getCurrentUser = cache(async (): Promise<CurrentUser> => (await getViewAs()) ?? (await getDevUser()));
+
+/** The workspace's name and settings, once per request (the root layout, the app layout and Home all read it). */
+export const getWorkspace = cache(async (workspaceId: string) => {
+  const [ws] = await db.select({ name: schema.workspaces.name, settings: schema.workspaces.settings }).from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId));
+  return ws;
+});
