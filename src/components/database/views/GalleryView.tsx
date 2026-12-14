@@ -27,7 +27,7 @@ export function GalleryView(v: ViewProps) {
   const groupProp = spec.group ? state.props.find((p) => p.id === spec.group!.propId) : undefined;
 
   const cardEl = (r: TableRow, i: number) => (
-    <li key={r.id} style={{ "--i": i } as React.CSSProperties} className="enter relative flex min-w-0 flex-col overflow-hidden rounded-md border border-line bg-surface-raised shadow-xs transition-[box-shadow,border-color] hover:border-line-strong hover:shadow-sm">
+    <li key={r.id} style={{ "--i": i } as React.CSSProperties} className="enter relative flex min-w-0 flex-col overflow-hidden rounded-md border border-line bg-surface-raised lift">
       <CardPreview row={r} card={card} props={state.props} />
       <div className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5">
         <RowLink row={r} link={link(r)} className="truncate text-base font-medium" />

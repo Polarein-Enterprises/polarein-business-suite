@@ -34,13 +34,12 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   const fieldProps = propsFor(chart.y.fn);
   const needProp = chart.y.fn !== "count_all";
 
-  const display = useMemo(() => {
-    if (numVal === null) return "–";
-    if (chart.y.fn === "count_all" || chart.y.fn === "count_values" || chart.y.fn === "count_unique" || chart.y.fn === "checked") return fmt(numVal);
-    if (yProp?.type === "duration") return formatDuration(Math.round(numVal));
+  const format = useMemo(() => {
+    if (chart.y.fn === "count_all" || chart.y.fn === "count_values" || chart.y.fn === "count_unique" || chart.y.fn === "checked") return fmt;
+    if (yProp?.type === "duration") return (n: number) => formatDuration(Math.round(n));
     const nf = yProp ? numberFormatOf(yProp) : undefined;
-    return nf ? formatNumber(numVal, nf) : fmt(numVal);
-  }, [chart.y.fn, numVal, yProp]);
+    return nf ? (n: number) => formatNumber(n, nf) : fmt;
+  }, [chart.y.fn, yProp]);
 
   const caption = chart.y.fn === "count_all" ? `Rows (${state.data.total})` : `${CALC_LABEL[chart.y.fn]} of ${yProp?.name ?? "…"}`;
   const setChart = (patch: Partial<ChartConfig>) => setSpec({ chart: { ...chart, ...patch, kind: "number", x: undefined } });
@@ -92,7 +91,9 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
         </RP.Root>
       </ViewBar>
       <div className="py-6">
-        <BigNumber value={display}>{caption}</BigNumber>
+        <BigNumber key={`${chart.y.fn}:${chart.y.propId ?? ""}`} value={numVal ?? "–"} format={format}>
+          {caption}
+        </BigNumber>
       </div>
     </div>
   );

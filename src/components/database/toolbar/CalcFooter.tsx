@@ -3,6 +3,7 @@
 /* Per-column calculation cell for a table footer (whole view or one group): pick a function, see its value. */
 import { DropdownMenu as DM } from "radix-ui";
 import { cx } from "@/components/ui/cx";
+import { NumberTicker } from "@/components/ui/NumberTicker";
 import { formatDuration, formatNumber } from "@/lib/number-format";
 import type { CalcFn, Prop } from "@/lib/props/types";
 import type { CalcValue } from "@/lib/views/apply";
@@ -29,7 +30,11 @@ export function formatCalc(fn: CalcFn, v: CalcValue, prop: Prop): string {
 export function CalcCell({ prop, fn, value, onChange, readOnly, className }: { prop: Prop; fn: CalcFn | undefined; value: CalcValue | undefined; onChange: (fn: CalcFn | null) => void; readOnly?: boolean; className?: string }) {
   const label = fn ? (
     <>
-      <span className="text-xs text-ink-3">{CALC_SHORT[fn] ?? CALC_LABEL[fn]}</span> <span className="num font-medium text-ink">{formatCalc(fn, value ?? null, prop)}</span>
+      <span className="text-xs text-ink-3">{CALC_SHORT[fn] ?? CALC_LABEL[fn]}</span> {typeof value === "number" ? (
+        <NumberTicker key={fn} value={value} format={(n) => formatCalc(fn, n, prop)} className="font-medium text-ink" />
+      ) : (
+        <span className="num font-medium text-ink">{formatCalc(fn, value ?? null, prop)}</span>
+      )}
     </>
   ) : (
     <span className="text-xs opacity-0 group-hover/calc:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">Calculate</span>

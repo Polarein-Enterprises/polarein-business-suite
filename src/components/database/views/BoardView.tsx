@@ -240,7 +240,7 @@ function BoardCard({
       {...noNativeDrag}
       {...select}
       className={cx(
-        "enter group relative flex touch-manipulation flex-col overflow-hidden rounded-md border border-line bg-surface-raised shadow-xs transition-[box-shadow,border-color] hover:border-line-strong hover:shadow-sm",
+        "enter group relative flex touch-manipulation flex-col overflow-hidden rounded-md border border-line bg-surface-raised lift",
         dimmed && "opacity-40",
         selected && "border-(--accent-mark) bg-accent-soft outline-1 outline-(--accent-mark) hover:border-(--accent-mark)",
       )}

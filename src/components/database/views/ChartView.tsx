@@ -67,7 +67,9 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
 
       {chart.kind === "number" ? (
         <div className="py-4">
-          <BigNumber value={format(total)}>{caption}</BigNumber>
+          <BigNumber key={`${chart.y.fn}:${chart.y.propId ?? ""}`} value={total} format={format}>
+            {caption}
+          </BigNumber>
         </div>
       ) : !groups.length ? (
         <p className="py-4 text-sm text-ink-3">No data matches the current filters.</p>

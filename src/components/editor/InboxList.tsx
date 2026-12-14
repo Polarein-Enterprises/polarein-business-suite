@@ -35,8 +35,8 @@ export function InboxList({ items }: { items: Item[] }) {
         ) : null}
       </div>
       <ul className="-mx-2 flex flex-col">
-        {list.map((i) => (
-          <li key={i.id} className="group flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm px-2 py-3 transition-colors hover:bg-hover">
+        {list.map((i, n) => (
+          <li key={i.id} style={{ "--i": n } as React.CSSProperties} className="enter group flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm px-2 py-3 transition-colors hover:bg-hover">
             <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${i.readAt ? "" : "bg-accent"}`} />
             <Link href={`/p/${i.pageId}${i.detail?.blockId ? `#${i.detail.blockId}` : ""}`} onClick={() => !i.readAt && mark([i.id], true)} className={`flex min-w-0 flex-1 flex-col text-base max-[639px]:basis-[calc(100%-18px)] ${i.readAt ? "text-ink-2" : "font-medium text-ink"}`}>
               <span>

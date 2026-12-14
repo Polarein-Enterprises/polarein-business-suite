@@ -257,7 +257,7 @@ function KpiView({ c }: { c: Config }) {
         const vp = d.props.find((p) => p.id === c.valueProp);
         const value = measure(rows, c.measure, vp);
         return (
-          <BigNumber value={c.measure !== "count" && !vp ? "–" : fmt(value)}>
+          <BigNumber key={`${c.measure}:${c.valueProp ?? ""}`} value={c.measure !== "count" && !vp ? "–" : (value ?? "–")} format={fmt}>
             {c.label || (c.measure === "count" ? `Rows${c.filters.length ? " matching" : ""}` : `${MEASURE_LABEL[c.measure]} of ${vp?.name ?? "… (choose a number column)"}`)} ·{" "}
             <Link href={`/p/${d.table.id}`} className="hover:text-ink">
               {d.table.title}

@@ -260,8 +260,11 @@ export function DashboardPageView({
             <section
               key={w.id}
               className={cx(
-                "group/component flex min-w-0 flex-col gap-3 rounded-md border border-line bg-surface-raised p-4 shadow-xs max-sm:p-3",
+                "group/component flex min-w-0 flex-col gap-3 rounded-md border border-line bg-surface-raised p-4 max-sm:p-3",
                 w.span === 2 ? "md:col-span-2" : "md:col-span-1",
+                // Linked views keep still (a translate would trap their fixed toasts); charts and numbers lift 1 px, numbers sheen once.
+                w.kind === "view" ? "shadow-xs" : "lift [--lift:-1px]",
+                w.kind === "kpi" && "sheen",
               )}
             >
               <div className="-my-1 flex min-h-7 items-center justify-between gap-2">

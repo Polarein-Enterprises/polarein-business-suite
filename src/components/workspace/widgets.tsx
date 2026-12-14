@@ -193,7 +193,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
           {rows.map((t, i) => (
             <li key={t.id} className="enter" style={{ "--i": i } as CSSProperties}>
               <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} pages={t.isMember} name={t.name} className="h-full rounded-md">
-                <Link href={`/t/${t.id}`} className="group flex h-full flex-col gap-2 rounded-md border border-line bg-surface-raised p-4 shadow-xs transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-sm">
+                <Link href={`/t/${t.id}`} className="group flex h-full flex-col gap-2 rounded-md border border-line bg-surface-raised p-4 lift">
                   <span className="flex min-w-0 items-center gap-3">
                     <TsGlyph t={t} />
                     <Title>{t.name}</Title>

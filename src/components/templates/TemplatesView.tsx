@@ -116,7 +116,7 @@ function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpe
   const Fallback = r.kind === "page" ? IconPage : r.kind === "table" ? IconTable : IconTemplate;
   const meta = [r.creator ?? (r.builtin ? null : "Someone"), r.createdAt ? day(r.createdAt) : null, r.subpages ? `${r.subpages} subpage${r.subpages === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ");
   return (
-    <li style={{ "--i": index } as React.CSSProperties} className="enter flex min-w-0 flex-col gap-3 rounded-md border border-line bg-surface-raised p-4 shadow-xs transition-[box-shadow,border-color] hover:border-line-strong hover:shadow-sm">
+    <li style={{ "--i": index } as React.CSSProperties} className="enter flex min-w-0 flex-col gap-3 rounded-md border border-line bg-surface-raised p-4 lift">
       <div className="flex min-w-0 items-start gap-3">
         <span className="flex h-6 w-5 shrink-0 items-center justify-center text-base">{r.icon ?? <Fallback size={16} className="text-ink-3" />}</span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
