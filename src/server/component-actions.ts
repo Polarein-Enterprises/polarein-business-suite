@@ -16,6 +16,7 @@ import { AppError, chainOf, lastSiblingPosition, myTeamspaceIds, pageAccess, pag
 import { touch } from "./page-data";
 import { getReckonSync, parseReckonProject } from "./reckon";
 import { getTableProgress } from "./teamspace-progress";
+import { notInlineTable } from "./page-filters";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { rowWritten } from "./table-engine";
 
@@ -128,7 +129,7 @@ export async function loadChildPages(pageId: string) {
       db
         .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId, kind: pages.kind, accessRestricted: pages.accessRestricted, title: pages.title, iconEmoji: pages.iconEmoji, lastEditedAt: pages.lastEditedAt })
         .from(pages)
-        .where(and(eq(pages.parentId, page.id), isNull(pages.deletedAt)))
+        .where(and(eq(pages.parentId, page.id), isNull(pages.deletedAt), sql`${pages.kind} <> 'synced'`, notInlineTable))
         .orderBy(sql`${pages.position} collate "C"`),
       chainOf(page.id),
     ]);

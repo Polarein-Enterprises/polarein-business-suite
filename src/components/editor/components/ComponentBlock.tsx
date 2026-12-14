@@ -18,10 +18,17 @@ import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Skeleton, SkeletonGroup, SkeletonText } from "@/components/ui/Skeleton";
 import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconPage, IconTable } from "@/components/ui/icons";
-import { COLOR_VAR, textOf, type Prop, type PropOption, type Row } from "@/lib/db-props";
-import { agenda, CATALOGUE, doneProgress, filterRows, groupRows, KINDS, localToday, measure, parseConfig, stringifyConfig, tocOf, type Config, type Group, type Kind } from "@/lib/components";
+import { textOf } from "@/lib/db-props";
+import type { Prop, PropOption, Row } from "@/lib/props/types";
+import { Bars } from "@/components/charts/Bars";
+import { Donut } from "@/components/charts/Donut";
+import { Line } from "@/components/charts/Line";
+import { BigNumber } from "@/components/charts/Number";
+import { fmt } from "@/components/charts/shared";
+import { agenda, CATALOGUE, doneProgress, filterRows, groupRows, KINDS, localToday, measure, parseConfig, stringifyConfig, tocOf, type Config, type Kind } from "@/lib/components";
 import { fetchTable, tableChanged, useLoad, type TableData } from "./data";
 import { Settings } from "./Settings";
+import { EmbeddedDatabaseView } from "@/components/database/EmbeddedDatabaseView";
 
 /** The page the editor shows, for components that read it (subpages). Provided by Editor.tsx. */
 export const HostPageContext = createContext<string | null>(null);
@@ -95,11 +102,7 @@ function Loading() {
   };
   return <SkeletonGroup>{(kind && shape[kind]) ?? <SkeletonText lines={2} className="py-2 text-sm" />}</SkeletonGroup>;
 }
-const fmt = (n: number | null) => (n === null ? "–" : new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(n));
 const MEASURE_LABEL = { count: "Count", sum: "Sum", avg: "Average", min: "Min", max: "Max" } as const;
-const SERIES = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--series-4)", "var(--ink-2)", "var(--ink-3)"];
-// "No value" (key "") stays grey; other groups without an option colour take the series palette.
-const colorOf = (g: Group, i: number) => (g.color ? COLOR_VAR[g.color as keyof typeof COLOR_VAR] : g.key === "" ? "var(--ink-3)" : SERIES[i % SERIES.length]);
 
 function dayLabel(iso: string, today: string) {
   const d = new Date(`${iso}T00:00:00`);
@@ -137,6 +140,11 @@ function TableGate({ c, state, children }: { c: Config; state: ReturnType<typeof
 /* Views --------------------------------------------------------------------------------------------------- */
 
 function TableView({ c }: { c: Config }) {
+  if (c.viewId) return <EmbeddedDatabaseView viewId={c.viewId} compact />;
+  return <LegacyTableView c={c} />;
+}
+
+function LegacyTableView({ c }: { c: Config }) {
   const state = useTableFor(c);
   // Edits show at once; the next load (which carries them) clears the overlay.
   const [local, setLocal] = useState<Record<string, Record<string, unknown>>>({});
@@ -149,7 +157,7 @@ function TableView({ c }: { c: Config }) {
         const rows = filterRows(d.rows.map((r) => (local[r.id] ? { ...r, props: { ...r.props, ...local[r.id] } } : r)), d.props, c, d.me, today);
         const cols = (c.fields.length ? c.fields.map((id) => d.props.find((p) => p.id === id)) : d.props.filter((p) => p.type !== "title").slice(0, 4)).filter((p): p is Prop => Boolean(p) && p!.type !== "title");
         const shown = rows.slice(0, c.limit);
-        const change = (row: Row, prop: Prop, v: unknown) => {
+        const change = (row: { id: string }, prop: Prop, v: unknown) => {
           setLocal((l) => ({ ...l, [row.id]: { ...l[row.id], [prop.id]: v } }));
           start(async () => {
             const r = await setCell(row.id, prop.id, v);
@@ -207,80 +215,6 @@ function TableView({ c }: { c: Config }) {
   );
 }
 
-function Bars({ groups, total }: { groups: Group[]; total: number }) {
-  const max = Math.max(...groups.map((g) => g.value), 0) || 1;
-  return (
-    <ul className="flex flex-col gap-1.5">
-      {groups.map((g, i) => (
-        <li key={g.key} className="grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-3 text-sm">
-          <span className="truncate text-ink-2">{g.label}</span>
-          <span className="h-3 overflow-hidden rounded-xs">
-            <span className="block h-full rounded-xs" style={{ width: `${Math.max(0.5, (100 * g.value) / max)}%`, background: colorOf(g, i), opacity: 0.85 }} />
-          </span>
-          <span className="num text-right text-ink" title={total ? `${Math.round((100 * g.value) / total)}%` : undefined}>
-            {fmt(g.value)}
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Line({ groups }: { groups: Group[] }) {
-  const W = 640, H = 160, P = 24;
-  const max = Math.max(...groups.map((g) => g.value), 0) || 1;
-  const x = (i: number) => (groups.length === 1 ? W / 2 : P + (i * (W - 2 * P)) / (groups.length - 1));
-  const y = (v: number) => H - P - (v / max) * (H - 2 * P);
-  const pts = groups.map((g, i) => `${x(i)},${y(g.value)}`).join(" ");
-  return (
-    <svg viewBox={`0 0 ${W} ${H + 20}`} className="h-auto w-full" role="img" aria-label={groups.map((g) => `${g.label}: ${fmt(g.value)}`).join(", ")}>
-      <line x1={P} x2={W - P} y1={H - P} y2={H - P} stroke="var(--line)" />
-      <polyline points={pts} fill="none" stroke="var(--ink)" strokeWidth={1.6} strokeLinejoin="round" />
-      {groups.map((g, i) => (
-        <g key={g.key}>
-          <circle cx={x(i)} cy={y(g.value)} r={3} fill="var(--canvas)" stroke="var(--ink)" strokeWidth={1.6} />
-          <text x={x(i)} y={y(g.value) - 8} textAnchor="middle" fontSize={11} fill="var(--ink-2)">
-            {fmt(g.value)}
-          </text>
-          <text x={x(i)} y={H} textAnchor="middle" fontSize={11} fill="var(--ink-3)">
-            {g.label.length > 12 ? `${g.label.slice(0, 11)}…` : g.label}
-          </text>
-        </g>
-      ))}
-    </svg>
-  );
-}
-
-function Donut({ groups, total }: { groups: Group[]; total: number }) {
-  const R = 52, C = 2 * Math.PI * R;
-  let at = 0;
-  return (
-    <div className="flex flex-wrap items-center gap-6">
-      <svg viewBox="0 0 140 140" className="size-36 shrink-0 -rotate-90" role="img" aria-label={groups.map((g) => `${g.label}: ${fmt(g.value)}`).join(", ")}>
-        <circle cx={70} cy={70} r={R} fill="none" stroke="var(--line)" strokeWidth={16} />
-        {total
-          ? groups.map((g, i) => {
-              const len = (g.value / total) * C;
-              const el = <circle key={g.key} cx={70} cy={70} r={R} fill="none" stroke={colorOf(g, i)} strokeWidth={16} strokeDasharray={`${Math.max(0, len - 1.5)} ${C}`} strokeDashoffset={-at} />;
-              at += len;
-              return el;
-            })
-          : null}
-      </svg>
-      <ul className="flex min-w-40 flex-1 flex-col gap-1 text-sm">
-        {groups.map((g, i) => (
-          <li key={g.key} className="flex items-center gap-2">
-            <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: colorOf(g, i) }} />
-            <span className="flex-1 truncate text-ink-2">{g.label}</span>
-            <span className="num text-ink">{fmt(g.value)}</span>
-            <span className="num w-10 text-right text-ink-3">{total ? `${Math.round((100 * g.value) / total)}%` : ""}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 function ChartView({ c }: { c: Config }) {
   const state = useTableFor(c);
   return (
@@ -317,15 +251,12 @@ function KpiView({ c }: { c: Config }) {
         const vp = d.props.find((p) => p.id === c.valueProp);
         const value = measure(rows, c.measure, vp);
         return (
-          <div className="flex flex-col gap-0.5">
-            <span className="num text-3xl font-semibold text-ink">{c.measure !== "count" && !vp ? "–" : fmt(value)}</span>
-            <span className="text-sm text-ink-3">
-              {c.label || (c.measure === "count" ? `Rows${c.filters.length ? " matching" : ""}` : `${MEASURE_LABEL[c.measure]} of ${vp?.name ?? "… (choose a number column)"}`)} ·{" "}
-              <Link href={`/p/${d.table.id}`} className="hover:text-ink">
-                {d.table.title}
-              </Link>
-            </span>
-          </div>
+          <BigNumber value={c.measure !== "count" && !vp ? "–" : fmt(value)}>
+            {c.label || (c.measure === "count" ? `Rows${c.filters.length ? " matching" : ""}` : `${MEASURE_LABEL[c.measure]} of ${vp?.name ?? "… (choose a number column)"}`)} ·{" "}
+            <Link href={`/p/${d.table.id}`} className="hover:text-ink">
+              {d.table.title}
+            </Link>
+          </BigNumber>
         );
       }}
     </TableGate>

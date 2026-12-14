@@ -120,17 +120,18 @@ const LABEL: Record<Status, string> = {
  * `level` is my access (src/lib/access.ts): below edit the editor is read-only, and at comment my comments go
  * through the server (ServerThreadStore). `commentsOnly` hosts just the comments panel (a table's comments).
  */
-export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly = false }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean }) {
+export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly = false, embedded = false, onEditor }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean; embedded?: boolean; onEditor?: (editor: GalleryEditor | null) => void }) {
   const { conn, status } = useProvider(pageId);
   const dir = useDirectory();
   const [commentsOpen, setCommentsOpen] = useState(false);
   // ?comments opens the panel (a table row's comment link).
   const wantsComments = useSearchParams().has("comments");
   useEffect(() => {
-    if (wantsComments) setCommentsOpen(true);
-  }, [wantsComments]);
+    if (wantsComments && !embedded) setCommentsOpen(true);
+  }, [wantsComments, embedded]);
   const [target, setTarget] = useState<BlockTarget | null>(null);
   useEffect(() => {
+    if (embedded) return;
     const toggle = () => setCommentsOpen((o) => !o);
     const onBlock = (e: Event) => {
       setTarget((e as CustomEvent<BlockTarget>).detail);
@@ -142,7 +143,7 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
       window.removeEventListener(COMMENTS_EVENT, toggle);
       window.removeEventListener(COMMENT_BLOCK_EVENT, onBlock);
     };
-  }, []);
+  }, [embedded]);
   // People at Can comment have no side menu (the editor is read-only): a "Comment" button follows the hovered block.
   const wrap = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<{ blockId: string; label: string; top: number } | null>(null);
@@ -174,7 +175,11 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
             onCloseComments={() => setCommentsOpen(false)}
             target={target}
             onClearTarget={() => setTarget(null)}
-            onEditor={setGalleryEditor}
+            onEditor={(ed) => {
+              setGalleryEditor(ed);
+              onEditor?.(ed);
+            }}
+            embedded={embedded}
           />
         ) : (
           <SkeletonGroup>
@@ -194,7 +199,7 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
             Comment
           </button>
         ) : null}
-        <p className={commentsOnly ? "hidden" : "flex items-center gap-3 text-xs text-ink-3"}>
+        <p className={commentsOnly || embedded ? "hidden" : "flex items-center gap-3 text-xs text-ink-3"}>
           <span role="status" aria-live="polite">
             {status === "saved" && !atLeast(level, "edit") ? (level === "comment" ? "You can comment" : "View only") : LABEL[status]}
           </span>
@@ -223,11 +228,13 @@ function CollabEditor({
   target,
   onClearTarget,
   onEditor,
+  embedded = false,
 }: {
   onEditor: (editor: GalleryEditor | null) => void;
   readOnly: boolean;
   level: Level;
   commentsOnly: boolean;
+  embedded?: boolean;
   target: BlockTarget | null;
   onClearTarget: () => void;
   doc: Y.Doc;
@@ -262,10 +269,11 @@ function CollabEditor({
     }),
   ) as unknown as PageEditor;
   useEffect(() => {
+    if (embedded) return;
     const undo = () => editor.undo();
     window.addEventListener(UNDO_EVENT, undo);
     return () => window.removeEventListener(UNDO_EVENT, undo);
-  }, [editor]);
+  }, [editor, embedded]);
   useEffect(() => {
     onEditor(editor as unknown as GalleryEditor);
     return () => onEditor(null);

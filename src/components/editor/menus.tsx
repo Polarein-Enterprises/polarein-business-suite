@@ -184,10 +184,39 @@ export function slashItems(editor: PageEditor): DefaultReactSuggestionItem[] {
     icon: icons4A.breadcrumb,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "breadcrumb" }),
   });
+  // 4B: synced blocks, action buttons, inline tables and linked views.
+  add("Advanced", {
+    title: "Synced block",
+    subtext: "Edit the same block live across multiple pages",
+    aliases: ["synced", "sync", "reuse", "mirror"],
+    icon: icons4B.synced,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "synced" }),
+  });
+  add("Advanced", {
+    title: "Button",
+    subtext: "Automate in-page actions: add rows, edit rows, insert blocks or open a link",
+    aliases: ["button", "action", "automate", "workflow"],
+    icon: icons4B.button,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "button" }),
+  });
+  add("Database", {
+    title: "Table (inline)",
+    subtext: "Create a new database table right inside this page",
+    aliases: ["table", "database", "inline", "inline table"],
+    icon: icons4B.table,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "inlineTable" }),
+  });
+  add("Database", {
+    title: "Linked view of database",
+    subtext: "Embed an existing table with its own filters, sorts and layout",
+    aliases: ["linked", "linked view", "database", "embed table", "view"],
+    icon: icons4B.table,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "linkedView" }),
+  });
   return items;
 }
 
-/** 4A slash-menu icons, on the same 20 × 20 grid. */
+/** 4A & 4B slash-menu icons, on the same 20 × 20 grid. */
 const icons4A = {
   equation: (
     <Svg>
@@ -197,6 +226,27 @@ const icons4A = {
   breadcrumb: (
     <Svg>
       <path d="M3 10h3.4M8.6 7.4 11 10l-2.4 2.6M13.4 10H17" />
+    </Svg>
+  ),
+};
+
+const icons4B = {
+  synced: (
+    <Svg>
+      <path d="M15.5 8.5A5.5 5.5 0 0 0 5.3 7M4.5 11.5A5.5 5.5 0 0 0 14.7 13" />
+      <path d="M5 4v3h3M15 16v-3h-3" />
+    </Svg>
+  ),
+  button: (
+    <Svg>
+      <rect x="3" y="6" width="14" height="8" rx="2" />
+      <path d="M7.5 10h5" />
+    </Svg>
+  ),
+  table: (
+    <Svg>
+      <rect x="3.2" y="4" width="13.6" height="12" rx="1.6" />
+      <path d="M3.2 8h13.6M8.2 8v8" />
     </Svg>
   ),
 };

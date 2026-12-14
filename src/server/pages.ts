@@ -142,6 +142,8 @@ export async function requireTeamspace(user: CurrentUser, teamspaceId: string, n
 
 /** SQL condition: the page isn't a database row (rows show inside their table, not in page trees). */
 const notARow = sql`not exists (select 1 from pages db where db.id = ${pages.parentId} and db.kind = 'database')`;
+/** SQL condition: omit synced-block hidden pages and inline tables embedded inside another page. */
+const notHiddenKind = sql`${pages.kind} <> 'synced' and not (${pages.kind} = 'database' and coalesce(${pages.props}->>'inline', '') = 'true')`;
 
 export async function getSidebar(user: CurrentUser) {
   const tsIds = await myTeamspaceIds(user);
@@ -158,7 +160,7 @@ export async function getSidebar(user: CurrentUser) {
     db
       .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId, title: pages.title, iconEmoji: pages.iconEmoji, position: pages.position, kind: pages.kind, accessRestricted: pages.accessRestricted })
       .from(pages)
-      .where(and(isNull(pages.deletedAt), eq(pages.workspaceId, user.workspaceId), notARow)),
+      .where(and(isNull(pages.deletedAt), eq(pages.workspaceId, user.workspaceId), notARow, notHiddenKind)),
     db
       .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, position: favorites.position })
       .from(favorites)
@@ -197,7 +199,7 @@ export async function getTeamspaceOverview(user: CurrentUser, teamspaceId: strin
     db
       .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, title: pages.title, iconEmoji: pages.iconEmoji, position: pages.position, lastEditedAt: pages.lastEditedAt, kind: pages.kind })
       .from(pages)
-      .where(and(eq(pages.teamspaceId, teamspaceId), isNull(pages.deletedAt), notARow)),
+      .where(and(eq(pages.teamspaceId, teamspaceId), isNull(pages.deletedAt), notARow, notHiddenKind)),
     db
       .select({ id: teamspaceResources.id, title: teamspaceResources.title, url: teamspaceResources.url })
       .from(teamspaceResources)
@@ -278,7 +280,7 @@ export async function getPersonProfile(user: CurrentUser, personId: string) {
     db
       .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, lastEditedAt: pages.lastEditedAt })
       .from(pages)
-      .where(and(eq(pages.lastEditedBy, personId), isNull(pages.deletedAt), visibleTo(user, tsIds), notARow))
+      .where(and(eq(pages.lastEditedBy, personId), isNull(pages.deletedAt), visibleTo(user, tsIds), notARow, notHiddenKind))
       .orderBy(desc(pages.lastEditedAt))
       .limit(8),
   ]);

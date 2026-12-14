@@ -4,15 +4,19 @@
  * Cell UI registry (workspace-plan §3.2): per type, how a value shows, how it's edited, and the type's options in
  * the property editor. A new type is one entry here and one in src/lib/props/registry.ts.
  */
-import { useId, type ReactNode } from "react";
-import type { NumberFormat, PropConfig, PropType } from "@/lib/props/types";
-import { ALL_TYPES, DATE_DEFAULT, OPTION_COLORS, type AnyProp } from "@/lib/props/registry";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import type { CalcFn, NumberFormat, PropConfig, PropType } from "@/lib/props/types";
+import { ALL_TYPES, CALC_FNS, DATE_DEFAULT, OPTION_COLORS, type AnyProp } from "@/lib/props/registry";
+import { CALC_LABEL, type FilterGroup } from "@/lib/views/spec";
 import { CURRENCIES, currencyName, formatNumber } from "@/lib/number-format";
+import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation-actions";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { Cell, CellDisplay } from "./cells";
+import { ButtonActionListEditor } from "./ButtonConfig";
+import { buttonActionsListSchema, type ButtonAction } from "@/lib/buttons";
 
-export type ConfigEditorProps = { prop: AnyProp; config: PropConfig; set: (c: PropConfig) => void };
+export type ConfigEditorProps = { prop: AnyProp; config: PropConfig; set: (c: PropConfig) => void; props?: AnyProp[] };
 type CellUI = { Display: typeof CellDisplay; Editor: typeof Cell; ConfigEditor: ((p: ConfigEditorProps) => ReactNode) | null };
 
 export const control = cx(fieldClass, "border-line-input h-8 px-2 text-base [color-scheme:dark]");
@@ -178,6 +182,127 @@ function DateEditor({ config, set, range = true }: ConfigEditorProps & { range?:
   );
 }
 
+function RelationEditor({ config, set }: ConfigEditorProps) {
+  const [dbs, setDbs] = useState<{ id: string; title: string; iconEmoji: string | null }[]>([]);
+  useEffect(() => {
+    let live = true;
+    void listLinkableDatabases().then((list) => live && setDbs(list));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const rel = config.relation;
+  const twoWay = Boolean(rel?.pairedPropId);
+  return (
+    <>
+      <Row label="Related to">
+        {(id) => (
+          <select
+            id={id}
+            value={rel?.databaseId ?? ""}
+            onChange={(e) => {
+              const databaseId = e.target.value;
+              set({ ...config, relation: databaseId ? { databaseId, pairedPropId: rel?.pairedPropId ?? null, limit: rel?.limit ?? null } : undefined });
+            }}
+            className={control}
+          >
+            <option value="">Choose a table…</option>
+            {dbs.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.iconEmoji ? `${d.iconEmoji} ` : ""}
+                {d.title || "Untitled"}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
+      {rel?.databaseId ? (
+        <div className="flex flex-col gap-2 pl-[132px]">
+          <Check label="Limit to 1 row" checked={rel.limit === 1} onChange={(on) => set({ ...config, relation: { ...rel, limit: on ? 1 : null } })} />
+          <Check
+            label="Show on target table (two-way)"
+            checked={twoWay}
+            onChange={(on) => set({ ...config, relation: { ...rel, pairedPropId: on ? (rel.pairedPropId || "auto") : null } })}
+          />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+const NUMERIC_CALC = new Set<CalcFn>(["count_all", "count_values", "count_unique", "count_empty", "count_not_empty", "percent_empty", "percent_not_empty", "sum", "average", "median", "min", "max", "range", "date_range", "checked", "unchecked", "percent_checked", "percent_unchecked"]);
+
+function RollupEditor({ config, set, props = [] }: ConfigEditorProps) {
+  const relProps = props.filter((p) => p.type === "relation" && p.config?.relation?.databaseId);
+  const r = config.rollup;
+  const selectedRel = relProps.find((p) => p.id === r?.relationPropId) ?? relProps[0];
+  const targetDbId = selectedRel?.config?.relation?.databaseId;
+  const [targetProps, setTargetProps] = useState<AnyProp[]>([]);
+
+  useEffect(() => {
+    if (!targetDbId) {
+      setTargetProps([]);
+      return;
+    }
+    let live = true;
+    void getTargetDatabaseProps(targetDbId).then((list) => live && setTargetProps(list));
+    return () => {
+      live = false;
+    };
+  }, [targetDbId]);
+
+  if (!relProps.length) return <p className="text-sm text-ink-3">Add a Relation column to this table first.</p>;
+
+  const curRelId = r?.relationPropId || selectedRel.id;
+  const curTargetId = r?.targetPropId || targetProps[0]?.id || "";
+  const curFn: CalcFn = r?.fn ?? "count_all";
+  const put = (patch: Partial<NonNullable<PropConfig["rollup"]>>) =>
+    set({ ...config, rollup: { relationPropId: curRelId, targetPropId: curTargetId, fn: curFn, ...(r?.filter ? { filter: r.filter } : {}), ...(r?.format ? { format: r.format } : {}), ...patch } });
+  const dateTargets = targetProps.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time");
+  const hasMonthFilter = Boolean((r?.filter as FilterGroup | undefined)?.children?.length);
+
+  return (
+    <>
+      <Row label="Relation">
+        {(id) => (
+          <Select id={id} value={curRelId} onChange={(relationPropId) => put({ relationPropId, targetPropId: "" })} options={relProps.map((p): [string, string] => [p.id, p.name])} />
+        )}
+      </Row>
+      <Row label="Property">
+        {(id) => (
+          <Select
+            id={id}
+            value={curTargetId}
+            onChange={(targetPropId) => put({ targetPropId })}
+            options={targetProps.length ? targetProps.map((p): [string, string] => [p.id, p.name]) : [["", "Loading…"]]}
+          />
+        )}
+      </Row>
+      <Row label="Calculate">
+        {(id) => (
+          <Select id={id} value={curFn} onChange={(fn) => put({ fn: fn as CalcFn })} options={CALC_FNS.map((fn): [CalcFn, string] => [fn, CALC_LABEL[fn]])} />
+        )}
+      </Row>
+      {dateTargets.length ? (
+        <div className="pl-[132px]">
+          <Check
+            label={`Only "${dateTargets[0].name}" in this month`}
+            checked={hasMonthFilter}
+            onChange={(on) =>
+              put({
+                filter: on
+                  ? ({ op: "and", children: [{ propId: dateTargets[0].id, op: "relative", value: { relative: "this_month" } }] } satisfies FilterGroup)
+                  : undefined,
+              })
+            }
+          />
+        </div>
+      ) : null}
+      {NUMERIC_CALC.has(curFn) ? <NumberFormatEditor value={r?.format} onChange={(format) => put({ format })} /> : null}
+    </>
+  );
+}
+
 const CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => ReactNode>> = {
   number: ({ config, set }) => <NumberFormatEditor value={config.number} onChange={(number) => set({ ...config, number })} />,
   date: (p) => <DateEditor {...p} />,
@@ -185,6 +310,36 @@ const CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => ReactNode>> = {
   edited_time: (p) => <DateEditor {...p} range={false} />,
   person: ({ config, set }) => <Check label="Limit to one person" checked={config.person?.limit === 1} onChange={(on) => set({ ...config, person: { limit: on ? 1 : null } })} />,
   files: ({ config, set }) => <Check label="Limit to one file" checked={config.files?.max === 1} onChange={(on) => set({ ...config, files: { max: on ? 1 : 100 } })} />,
+  relation: (p) => <RelationEditor {...p} />,
+  rollup: (p) => <RollupEditor {...p} />,
+  button: ({ config, set }) => {
+    const b = config.button ?? { label: "Run", actions: [] };
+    const parsed = buttonActionsListSchema.safeParse(b.actions ?? []);
+    const actions: ButtonAction[] = parsed.success ? parsed.data : [];
+    return (
+      <>
+        <Row label="Label">
+          {(id) => (
+            <input
+              id={id}
+              value={b.label}
+              maxLength={100}
+              placeholder="Run"
+              onChange={(e) => set({ ...config, button: { ...b, label: e.target.value } })}
+              className={control}
+            />
+          )}
+        </Row>
+        <div className="pl-[132px]">
+          <ButtonActionListEditor
+            actions={actions}
+            rowContext
+            onChange={(next) => set({ ...config, button: { ...b, actions: next } })}
+          />
+        </div>
+      </>
+    );
+  },
   unique_id: ({ config, set }) => (
     <Row label="Prefix">
       {(id) => (

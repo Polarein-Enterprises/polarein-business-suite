@@ -67,6 +67,8 @@ export type Config = {
   label: string;
   thanks: string;
   open: boolean;
+  /** 4B: linked view id in `database_views` (when migrated from legacy table component). */
+  viewId: string | null;
 };
 
 export const DEFAULTS: Config = {
@@ -92,6 +94,7 @@ export const DEFAULTS: Config = {
   label: "",
   thanks: "Thanks, it's in.",
   open: false,
+  viewId: null,
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -145,6 +148,7 @@ export function parseConfig(json: string | null | undefined): Config {
     label: str(raw.label, 80, ""),
     thanks: str(raw.thanks, 300, DEFAULTS.thanks),
     open: raw.open === true,
+    viewId: id(raw.viewId, UUID),
   };
 }
 

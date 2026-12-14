@@ -63,7 +63,7 @@ export const ALL_TYPES = [
 /** Types a person can pick today: relation and rollup come with Phase 3, button with Phase 4. */
 export const PROP_TYPES: readonly [PropType, ...PropType[]] = [
   "title", "text", "number", "select", "multi_select", "status", "date", "person", "files", "checkbox", "url", "email", "phone",
-  "duration", "formula", "created_time", "created_by", "edited_time", "edited_by", "unique_id",
+  "duration", "formula", "relation", "rollup", "button", "created_time", "created_by", "edited_time", "edited_by", "unique_id",
 ];
 
 export const hasOptions = (t: PropType) => t === "select" || t === "multi_select" || t === "status";
@@ -448,21 +448,38 @@ export const REGISTRY: Record<PropType, PropDef> = {
   relation: def({
     label: "Relation",
     group: "advanced",
-    editable: false, // Phase 3 (3C) replaces this entry
+    editable: false,
     configSchema: z.object({ relation: z.object({ databaseId: z.uuid(), pairedPropId: z.string().max(64).nullable(), limit: z.literal(1).nullable() }).optional() }) as z.ZodType<PropConfig>,
     valueSchema: z.unknown(),
+    read: (row, prop) => (Array.isArray(row.props?.[prop.id]) ? row.props[prop.id] : []),
+    text: (_, v) =>
+      Array.isArray(v)
+        ? v
+            .map((x) => {
+              if (typeof x === "string") return x;
+              const r = x as { title?: string; restricted?: boolean } | null;
+              return r?.restricted ? "Restricted row" : r?.title || "Untitled";
+            })
+            .filter(Boolean)
+            .join(", ")
+        : "",
     ops: LIST_OPS,
+    toFormula: (_, v) => (Array.isArray(v) ? v : null) as FValue,
+    defaultWidth: 200,
   }),
   rollup: def({
     label: "Rollup",
     group: "advanced",
-    editable: false, // Phase 3 (3C) replaces this entry
+    editable: false,
     configSchema: z.object({
       rollup: z.object({ relationPropId: z.string().max(64), targetPropId: z.string().max(64), fn: z.enum(CALC_FNS), filter: z.unknown().optional(), format: numberFormatSchema.optional() }).optional(),
     }) as z.ZodType<PropConfig>,
     valueSchema: z.unknown(),
     read: (row, prop) => row.computed?.[prop.id] ?? null,
     text: (p, v, ctx) => computedText(p, v, ctx),
+    compare: (_, a, b) => (typeof a === "number" && typeof b === "number" ? a - b : textCompare(a, b)),
+    toFormula: (_, v) => (v ?? null) as FValue,
+    defaultWidth: 160,
   }),
   button: def({
     label: "Button",
@@ -573,11 +590,17 @@ export const cleanValue = (prop: AnyProp, v: unknown) => REGISTRY[prop.type].cle
 export const parseConfig = (type: PropType, raw: unknown): PropConfig => REGISTRY[type].configSchema.parse(raw ?? {});
 /** The result type a formula or rollup's values are filtered and totalled as. */
 function asType(p: AnyProp): PropType {
+  if (p.type === "rollup") {
+    const fn = p.config?.rollup?.fn;
+    if (fn === "earliest" || fn === "latest") return "date";
+    if (fn === "show_original" || fn === "show_unique") return "multi_select";
+    return "number";
+  }
   const t = p.config?.formula?.type;
   return t === "number" ? "number" : t === "boolean" ? "checkbox" : t === "date" ? "date" : t === "person" ? "person" : t === "list" ? "multi_select" : p.type === "formula" ? "text" : p.type;
 }
-export const opsOf = (p: AnyProp) => REGISTRY[p.type === "formula" ? asType(p) : p.type].ops;
-export const calcsOf = (p: AnyProp) => REGISTRY[p.type === "formula" ? asType(p) : p.type].calcs;
+export const opsOf = (p: AnyProp) => REGISTRY[p.type === "formula" || p.type === "rollup" ? asType(p) : p.type].ops;
+export const calcsOf = (p: AnyProp) => REGISTRY[p.type === "formula" || p.type === "rollup" ? asType(p) : p.type].calcs;
 
 /**
  * Gives a config's property ids their new values (duplicate, templates). Formula ASTs, rollups, relations and

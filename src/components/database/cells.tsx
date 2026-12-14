@@ -4,7 +4,7 @@
 import { Popover as RP } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PropOption, PropType } from "@/lib/props/types";
-import { COLOR_VAR, dateConfig, nextColor, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
+import { COLOR_VAR, dateConfig, nextColor, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
 import { fillOf, formatDuration, formatNumber, parseDuration, parseNumber } from "@/lib/number-format";
 import { uploadFile } from "@/lib/upload-client";
 import {
@@ -35,6 +35,9 @@ import {
 import { cx } from "@/components/ui/cx";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { DateReminder } from "./DateReminder"; // 4C
+import { RelationCell, RelationDisplay } from "./RelationCell"; // 3C
+import { RunActionButton } from "./ButtonConfig"; // 4B
+import { buttonActionsListSchema } from "@/lib/buttons";
 
 export type Person = { id: string; name: string };
 type Prop = AnyProp;
@@ -136,7 +139,7 @@ function LinkCell({ value, href, label, onChange, open, ...rest }: { value: unkn
 /** Number display: the formatted value, as a bar or ring when the column asks for one. */
 export function NumberDisplay({ prop, value }: { prop: Prop; value: unknown }) {
   if (typeof value !== "number") return null;
-  const fmt = prop.config?.number;
+  const fmt = numberFormatOf(prop);
   const text = formatNumber(value, fmt);
   if (!fmt?.display || fmt.display === "number") return <span className="num truncate">{text}</span>;
   const fill = fillOf(value, fmt);
@@ -235,6 +238,17 @@ export function Cell({
       return <PersonPicker people={people} single={prop.config?.person?.limit === 1} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} label={label} />;
     case "files":
       return <FilesCell prop={prop} value={value} label={label} onChange={onChange} rowId={row?.id} />;
+    case "relation":
+      return <RelationCell prop={prop} value={value} rowId={row?.id} label={label} />;
+    case "button": {
+      const cfg = prop.config?.button;
+      const parsed = buttonActionsListSchema.safeParse(cfg?.actions ?? []);
+      return (
+        <span className="flex h-9 items-center px-2">
+          <RunActionButton label={cfg?.label || prop.name || "Run"} actions={parsed.success ? parsed.data : []} rowId={row?.id} />
+        </span>
+      );
+    }
     default:
       return <CellDisplay prop={prop} value={row ? valueOf(row, prop) : value} people={people} />;
   }
@@ -245,7 +259,8 @@ export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknow
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
   if (err) return <span className="flex h-9 items-center px-2 text-sm text-off-track" title={err}>Error</span>;
-  if (prop.type === "number") return <span className="flex h-9 items-center justify-end px-2"><NumberDisplay prop={prop} value={value} /></span>;
+  if (prop.type === "relation") return <span className="flex h-9 min-w-0 items-center px-2"><RelationDisplay value={value} /></span>;
+  if (prop.type === "number" || ((prop.type === "formula" || prop.type === "rollup") && typeof value === "number")) return <span className="flex h-9 items-center justify-end px-2"><NumberDisplay prop={prop} value={value} /></span>;
   if (prop.type === "formula" && typeof value === "boolean")
     return (
       <span className="flex h-9 items-center px-2">
