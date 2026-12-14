@@ -2934,3 +2934,34 @@ body {
     border-right: var(--hairline, 1px) solid var(--line);
   }
 }
+
+/* Sidebar hierarchy (owner, 15 Dec: "font size, colour and style of everything is the same").
+   Section label < page row < teamspace row, separated by size, weight and colour, Notion-style. */
+@layer components {
+  #app-sidebar .sb-section {
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    color: var(--ink-3);
+    margin-top: 10px;
+  }
+  #app-sidebar [data-tree-item="header"].sb-row {
+    color: var(--ink);
+    font-weight: 600;
+    font-size: var(--text-base);
+  }
+  #app-sidebar [data-tree-item="row"].sb-row {
+    color: var(--ink-2);
+    font-weight: 400;
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
+  }
+  #app-sidebar [data-tree-item="row"][data-depth]:not([data-depth="0"]).sb-row {
+    color: color-mix(in oklab, var(--ink-2) 82%, var(--ink-3));
+  }
+  #app-sidebar [data-tree-item="row"].sb-row:hover,
+  #app-sidebar [data-tree-item="row"].sb-row:is([aria-current="page"], [data-active]) {
+    color: var(--ink);
+  }
+}
