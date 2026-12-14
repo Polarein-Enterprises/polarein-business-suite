@@ -6,6 +6,8 @@ export type PageNode = {
   title: string;
   iconEmoji: string | null;
   position: string;
+  /** 7.2: "database" draws the table icon. */
+  kind?: "page" | "database";
 };
 export type TreeNode = PageNode & { children: TreeNode[] };
 

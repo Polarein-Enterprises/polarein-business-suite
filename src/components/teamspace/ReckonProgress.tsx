@@ -1,21 +1,15 @@
 /* Teamspace overview parts fed by Reckon (src/server/reckon.ts). Server components: no state, just the numbers. */
 import { RECKON_STATUS_LABEL, type ReckonStatus } from "@/lib/reckon-progress";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import { formatDay, timeAgo } from "@/lib/teamspace";
 import type { ReckonSync } from "@/server/reckon";
 
-/** 1 px outline with an ink fill; `thin` for module rows. */
-export function ProgressBar({ percent, label, thin }: { percent: number | null; label: string; thin?: boolean }) {
-  return (
-    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} className={`${thin ? "h-1.5" : "h-2"} rounded-xs border border-ink-3`}>
-      <div className="h-full bg-ink" style={{ width: `${percent ?? 0}%` }} />
-    </div>
-  );
-}
+export { ProgressBar };
 
 const ORDER: ReckonStatus[] = ["done", "in_review", "in_progress", "todo", "backlog", "cancelled"];
 
 /** Headline %, bar, counts by Reckon status, and the "Synced from Reckon" line. */
-export function ReckonSummary({ sync, statusLabel }: { sync: ReckonSync; statusLabel: string }) {
+export function ReckonSummary({ sync, statusLabel, showProgress = true }: { sync: ReckonSync; statusLabel: string; showProgress?: boolean }) {
   const link = (
     <a href={sync.url} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2 hover:text-ink">
       Open in Reckon
@@ -28,7 +22,7 @@ export function ReckonSummary({ sync, statusLabel }: { sync: ReckonSync; statusL
           <span className="text-ink-3">{sync.reason === "not_found" ? "Reckon project not found" : "Reckon unavailable"}</span>
           <span className="text-ink-2">{statusLabel}</span>
         </div>
-        <ProgressBar percent={null} label="Work progress" />
+        {showProgress ? <ProgressBar percent={null} label="Work progress" /> : null}
         <p className="text-sm text-ink-3">Progress comes from Reckon and will show when it can be read. {link}</p>
       </div>
     );
@@ -39,12 +33,12 @@ export function ReckonSummary({ sync, statusLabel }: { sync: ReckonSync; statusL
     <div className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-3 text-base">
         <span className={p.percent === null ? "text-ink-3" : "num font-semibold text-ink"}>
-          {p.percent === null ? "No tasks in Reckon yet" : `${p.percent}% done`}
-          {p.percent === null ? null : <span className="num font-normal text-ink-3"> · {p.done} of {p.total} tasks</span>}
+          {p.percent === null ? "No tasks in Reckon yet" : showProgress ? `${p.percent}% done` : `${p.done} of ${p.total} tasks done`}
+          {p.percent === null || !showProgress ? null : <span className="num font-normal text-ink-3"> · {p.done} of {p.total} tasks</span>}
         </span>
         <span className="text-ink-2">{statusLabel}</span>
       </div>
-      <ProgressBar percent={p.percent} label="Work progress" />
+      {showProgress ? <ProgressBar percent={p.percent} label="Work progress" /> : null}
       <p className="num text-sm text-ink-2">
         {counts.join(" · ")}
         {p.byStatus.cancelled ? <span className="text-ink-3"> (cancelled not counted)</span> : null}
@@ -57,7 +51,7 @@ export function ReckonSummary({ sync, statusLabel }: { sync: ReckonSync; statusL
 }
 
 /** One hairline row per Reckon milestone: name, done/total, thin bar, %, due date. */
-export function ReckonModules({ milestones }: { milestones: Extract<ReckonSync, { ok: true }>["progress"]["milestones"] }) {
+export function ReckonModules({ milestones, showProgress = true }: { milestones: Extract<ReckonSync, { ok: true }>["progress"]["milestones"]; showProgress?: boolean }) {
   if (!milestones.length) return <p className="text-base text-ink-3">No milestones in Reckon.</p>;
   return (
     <ul className="flex flex-col">
@@ -67,10 +61,8 @@ export function ReckonModules({ milestones }: { milestones: Extract<ReckonSync, 
           <span className="num text-right text-sm text-ink-2">
             {m.done}/{m.total}
           </span>
-          <span className="col-span-2 min-[640px]:col-span-1">
-            <ProgressBar percent={m.percent} label={`${m.name} progress`} thin />
-          </span>
-          <span className="num hidden text-right text-sm text-ink-2 min-[640px]:block">{m.percent === null ? "—" : `${m.percent}%`}</span>
+          <span className="col-span-2 min-[640px]:col-span-1">{showProgress ? <ProgressBar percent={m.percent} label={`${m.name} progress`} thin /> : null}</span>
+          <span className="num hidden text-right text-sm text-ink-2 min-[640px]:block">{showProgress ? (m.percent === null ? "—" : `${m.percent}%`) : null}</span>
           <span className="num hidden text-right text-sm text-ink-3 min-[640px]:block">{m.dueDate ? formatDay(m.dueDate) : "No due date"}</span>
         </li>
       ))}

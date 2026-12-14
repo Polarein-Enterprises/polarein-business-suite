@@ -1,0 +1,202 @@
+"use client";
+
+/*
+ * Collapsible, resizable desktop sidebar (>= 768 px; the phone bottom bar is untouched).
+ * State lives on <html> so CSS lays the frame out before paint (globals.css, "Sidebar collapse"):
+ *   data-sidebar="collapsed"   sidebar hidden, frame is one wide column
+ *   data-sidebar-peek          collapsed sidebar shown as an overlay (hover at the left edge or on the open button)
+ *   data-sidebar-resizing      transitions off while dragging
+ *   --sidebar-w                full-sidebar width, 200–400 px (>= 1180 px only; the rail stays 64 px)
+ * SIDEBAR_SCRIPT (src/lib/sidebar.ts, in the root layout <head>) sets the first and the last from localStorage before the first paint.
+ * Cmd/Ctrl+\ toggles, as in Notion.
+ */
+import { useEffect, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
+import { Tooltip } from "@/components/ui/Tooltip";
+import { SIDEBAR_DEFAULT as DEFAULT, SIDEBAR_KEY as KEY, SIDEBAR_MAX as MAX, SIDEBAR_MIN as MIN, SIDEBAR_WIDTH_KEY as WIDTH_KEY } from "@/lib/sidebar";
+
+export const SIDEBAR_ID = "app-sidebar";
+const OPEN_ID = "app-sidebar-open";
+/* ---------- tiny store over the <html> attributes ---------- */
+
+type State = { collapsed: boolean; peek: boolean };
+const SERVER: State = { collapsed: false, peek: false };
+let state: State | null = null;
+const listeners = new Set<() => void>();
+const html = () => document.documentElement;
+const snapshot = () => (state ??= { collapsed: html().dataset.sidebar === "collapsed", peek: false });
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
+function set(next: Partial<State>) {
+  state = { ...snapshot(), ...next };
+  if (state.collapsed) html().dataset.sidebar = "collapsed";
+  else delete html().dataset.sidebar;
+  html().toggleAttribute("data-sidebar-peek", state.collapsed && state.peek);
+  listeners.forEach((fn) => fn());
+}
+const useSidebarState = () => useSyncExternalStore(subscribe, snapshot, () => SERVER);
+
+/** Synchronous: focus() recalculates style, so the control just shown by the <html> attribute is focusable. */
+const focusById = (id: string) => document.getElementById(id)?.focus();
+
+function setCollapsed(collapsed: boolean) {
+  const sidebar = document.getElementById(SIDEBAR_ID);
+  const focusInside = Boolean(sidebar?.contains(document.activeElement));
+  set({ collapsed, peek: false });
+  try {
+    localStorage.setItem(KEY, collapsed ? "collapsed" : "open");
+  } catch {}
+  // Focus never stays on a control that just disappeared.
+  if (collapsed && focusInside) focusById(OPEN_ID);
+  if (!collapsed && document.activeElement?.id === OPEN_ID) focusById(`${SIDEBAR_ID}-toggle`);
+}
+const toggle = () => setCollapsed(!snapshot().collapsed);
+
+let closeTimer: ReturnType<typeof setTimeout> | undefined;
+const peekOpen = () => {
+  clearTimeout(closeTimer);
+  if (snapshot().collapsed && !snapshot().peek) set({ peek: true });
+};
+const peekClose = () => {
+  clearTimeout(closeTimer);
+  closeTimer = setTimeout(() => snapshot().peek && set({ peek: false }), 250);
+};
+
+const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const shortcut = () => (isMac() ? "⌘\\" : "Ctrl \\");
+
+function SidebarGlyph() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">
+      <rect x="2.8" y="3.6" width="14.4" height="12.8" rx="1.6" />
+      <path d="M7.8 3.6v12.8" />
+    </svg>
+  );
+}
+
+/** In the sidebar header. Collapses; while peeking it keeps the sidebar open instead. */
+export function SidebarToggle() {
+  const { collapsed } = useSidebarState();
+  const label = collapsed ? "Keep sidebar open" : "Close sidebar";
+  return (
+    <Tooltip content={label} shortcut={shortcut()} side="right">
+      <button
+        id={`${SIDEBAR_ID}-toggle`}
+        type="button"
+        aria-label={label}
+        aria-expanded={!collapsed}
+        aria-controls={SIDEBAR_ID}
+        onClick={toggle}
+        className="grid size-7 shrink-0 place-items-center rounded-sm text-ink-3 transition-colors hover:text-ink"
+      >
+        <SidebarGlyph />
+      </button>
+    </Tooltip>
+  );
+}
+
+/**
+ * Once per frame: the shortcut, the floating open button, the hover strip at the left edge,
+ * and hover tracking on the sidebar itself while it peeks.
+ */
+export function SidebarControls() {
+  const { collapsed } = useSidebarState();
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "\\" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        toggle();
+      } else if (e.key === "Escape" && snapshot().peek) set({ peek: false });
+    };
+    const sidebar = document.getElementById(SIDEBAR_ID);
+    window.addEventListener("keydown", onKey);
+    sidebar?.addEventListener("mouseenter", peekOpen);
+    sidebar?.addEventListener("mouseleave", peekClose);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      sidebar?.removeEventListener("mouseenter", peekOpen);
+      sidebar?.removeEventListener("mouseleave", peekClose);
+    };
+  }, []);
+  return (
+    <>
+      <div aria-hidden className="app-sidebar-edge" onMouseEnter={peekOpen} onMouseLeave={peekClose} />
+      <Tooltip content="Open sidebar" shortcut={shortcut()} side="right">
+        <button
+          id={OPEN_ID}
+          type="button"
+          aria-label="Open sidebar"
+          aria-expanded={!collapsed}
+          aria-controls={SIDEBAR_ID}
+          onClick={() => setCollapsed(false)}
+          onMouseEnter={peekOpen}
+          onMouseLeave={peekClose}
+          className="app-sidebar-open size-8 place-items-center rounded-sm border border-line bg-canvas text-ink-3 transition-colors hover:text-ink"
+        >
+          <SidebarGlyph />
+        </button>
+      </Tooltip>
+    </>
+  );
+}
+
+const clamp = (w: number) => Math.min(MAX, Math.max(MIN, Math.round(w)));
+function setWidth(w: number, save: boolean) {
+  html().style.setProperty("--sidebar-w", `${w}px`);
+  if (save)
+    try {
+      localStorage.setItem(WIDTH_KEY, String(w));
+    } catch {}
+}
+const currentWidth = () => document.getElementById(SIDEBAR_ID)?.getBoundingClientRect().width ?? DEFAULT;
+
+/** Drag handle on the sidebar's right hairline (full sidebar only). Arrow keys resize; double-click resets. */
+export function SidebarResizer() {
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const startX = e.clientX;
+    const startW = currentWidth();
+    el.setPointerCapture(e.pointerId);
+    html().toggleAttribute("data-sidebar-resizing", true);
+    const move = (ev: globalThis.PointerEvent) => setWidth(clamp(startW + ev.clientX - startX), false);
+    const up = (ev: globalThis.PointerEvent) => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      html().removeAttribute("data-sidebar-resizing");
+      setWidth(clamp(startW + ev.clientX - startX), true);
+      el.setAttribute("aria-valuenow", String(clamp(currentWidth())));
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const w = clamp(currentWidth() + step);
+    setWidth(w, true);
+    e.currentTarget.setAttribute("aria-valuenow", String(w));
+  };
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      aria-controls={SIDEBAR_ID}
+      aria-valuemin={MIN}
+      aria-valuemax={MAX}
+      aria-valuenow={DEFAULT}
+      tabIndex={0}
+      title="Drag to resize. Double-click to reset."
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+      onDoubleClick={() => setWidth(DEFAULT, true)}
+      className="app-sidebar-resizer"
+    />
+  );
+}

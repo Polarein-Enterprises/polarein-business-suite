@@ -375,3 +375,45 @@ export const IconPage = make(
     <path d="M11.5 3.5v3h3" />
   </>,
 );
+
+/* Tables (7.2) -------------------------------------------------------- */
+export const IconTable = make(
+  "IconTable",
+  <>
+    <rect x="3" y="4" width="14" height="12" rx="1.5" />
+    <path d="M3 8h14M3 12h14M8 8v8" />
+  </>,
+);
+export const IconText = make("IconText", <path d="M4 5h12M4 9h12M4 13h8" />);
+export const IconNumber = make("IconNumber", <path d="M8 3.5l-1.5 13M13.5 3.5l-1.5 13M4 7.5h12.5M3.5 12.5h12.5" />);
+export const IconSelect = make(
+  "IconSelect",
+  <>
+    <circle cx="10" cy="10" r="6.5" />
+    <path d="M7.4 9l2.6 2.6L12.6 9" />
+  </>,
+);
+export const IconMultiSelect = make("IconMultiSelect", <path d="M3.5 5.5h2M3.5 10h2M3.5 14.5h2M8.5 5.5h8M8.5 10h8M8.5 14.5h8" />);
+export const IconStatus = make(
+  "IconStatus",
+  <>
+    <circle cx="10" cy="10" r="6.5" strokeDasharray="2.6 2.2" />
+    <path d="M10 6.6A3.4 3.4 0 0 1 10 13.4z" />
+  </>,
+);
+export const IconCheckbox = make(
+  "IconCheckbox",
+  <>
+    <rect x="3.5" y="3.5" width="13" height="13" rx="2" />
+    <path d="M6.8 10.2l2.2 2.2 4.2-4.6" />
+  </>,
+);
+export const IconGrip = make("IconGrip", <path d="M7.5 5h.01M12.5 5h.01M7.5 10h.01M12.5 10h.01M7.5 15h.01M12.5 15h.01" strokeWidth={2.4} />);
+export const IconArrowUpRight = make("IconArrowUpRight", <path d="M6.5 13.5l7-7M7.5 6.5h6v6" />);
+export const IconGear = make(
+  "IconGear",
+  <>
+    <path d="M17.1 8.8L17.1 11.2L15.3 11.7L15.0 12.6L15.9 14.2L14.2 15.9L12.6 15.0L11.7 15.3L11.2 17.1L8.8 17.1L8.3 15.3L7.4 15.0L5.8 15.9L4.1 14.2L5.0 12.6L4.7 11.7L2.9 11.2L2.9 8.8L4.7 8.3L5.0 7.4L4.1 5.8L5.8 4.1L7.4 5.0L8.3 4.7L8.8 2.9L11.2 2.9L11.7 4.7L12.6 5.0L14.2 4.1L15.9 5.8L15.0 7.4L15.3 8.3z" />
+    <circle cx="10" cy="10" r="2.4" />
+  </>,
+);

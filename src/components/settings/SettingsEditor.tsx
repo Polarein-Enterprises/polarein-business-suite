@@ -1,0 +1,420 @@
+"use client";
+
+/*
+ * Settings, VS Code style: categories at the left, a search box, one row per setting with a
+ * "Modified" marker and Reset, and a JSON view like settings.json. Changes preview at once by
+ * setting the CSS variables on <html>, and save after a short pause.
+ */
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  ALL_VARS,
+  DEFAULTS,
+  FAMILIES,
+  LH_MAX,
+  LH_MIN,
+  SETTINGS,
+  SIZE_MAX,
+  SIZE_MIN,
+  isFamilyId,
+  normalize,
+  parseSettingsJson,
+  settingsSchema,
+  toCssVars,
+  type SettingDef,
+  type SettingKey,
+  type Settings,
+} from "@/lib/appearance";
+import { saveSettings } from "@/server/settings-actions";
+import { Button } from "@/components/ui/Button";
+import { Input, Textarea, fieldClass } from "@/components/ui/Input";
+import { Kbd } from "@/components/ui/Kbd";
+import { IconPage } from "@/components/ui/icons";
+import { cx } from "@/components/ui/cx";
+
+const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace';
+
+/** Live preview: set every variable on <html>; "initial" makes an unset section fall back to the global value. */
+function applyVars(s: Settings) {
+  const vars = toCssVars(s);
+  for (const k of ALL_VARS) document.documentElement.style.setProperty(k, vars[k] ?? "initial");
+}
+
+const familyLabel = (v: string) => (isFamilyId(v) ? FAMILIES[v].label : v);
+type SetFn = (key: SettingKey, value: string | number | undefined) => void;
+
+export function SettingsEditor({ initial }: { initial: Settings }) {
+  const [settings, setSettings] = useState(initial);
+  const [query, setQuery] = useState("");
+  const [json, setJson] = useState<string | null>(null);
+  const [jsonErrors, setJsonErrors] = useState<string[]>([]);
+  const [status, setStatus] = useState<string>("");
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const commit = (raw: Settings, delay = 400) => {
+    const next = normalize(raw);
+    setSettings(next);
+    applyVars(next);
+    setStatus("Saving…");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(async () => {
+      const r = await saveSettings(next);
+      setStatus(r.ok ? "Saved" : r.error);
+    }, delay);
+  };
+  const set: SetFn = (key, value) => commit({ ...settings, [key]: value });
+
+  const q = query.trim().toLowerCase();
+  const visible = SETTINGS.filter((d) => !q || `${d.title} ${d.key} ${d.description}`.toLowerCase().includes(q));
+  const global = visible.filter((d) => d.section === "global");
+  const sections = visible.filter((d) => d.section !== "global");
+  const modifiedCount = Object.keys(settings).length;
+
+  const saveJson = () => {
+    const r = parseSettingsJson(json ?? "");
+    if (!r.ok) return setJsonErrors(r.errors);
+    setJsonErrors([]);
+    setJson(JSON.stringify(r.settings, null, 2));
+    commit(r.settings, 0);
+  };
+
+  return (
+    <div className="mx-auto flex max-w-5xl flex-col gap-6">
+      <div className="flex items-baseline justify-between gap-3">
+        <h1 className="text-title font-semibold">Settings</h1>
+        <span className="flex items-center gap-1.5 text-sm text-ink-3 max-[767px]:hidden">
+          Open with <Kbd>⌘,</Kbd>
+        </span>
+      </div>
+      <div className="grid gap-8 min-[900px]:grid-cols-[148px_minmax(0,1fr)]">
+        <nav aria-label="Settings categories" className="flex flex-col gap-0.5 text-base min-[900px]:sticky min-[900px]:top-10 min-[900px]:self-start">
+          <a href="#appearance" aria-current="true" className="flex h-8 items-center font-semibold text-ink">
+            Appearance
+          </a>
+          {[
+            ["#global", "Global"],
+            ["#sections", "Sections"],
+            ["#preview", "Preview"],
+          ].map(([href, label]) => (
+            <a key={href} href={href} className="flex h-8 items-center pl-3 text-ink-2 hover:text-ink">
+              {label}
+            </a>
+          ))}
+        </nav>
+
+        <div id="appearance" className="flex min-w-0 flex-col gap-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search settings"
+              aria-label="Search settings"
+              disabled={json !== null}
+              className="min-w-48 flex-1"
+            />
+            <Button
+              variant={json !== null ? "primary" : "secondary"}
+              aria-pressed={json !== null}
+              onClick={() => {
+                setJsonErrors([]);
+                setJson(json === null ? JSON.stringify(settings, null, 2) : null);
+              }}
+            >
+              JSON
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={!modifiedCount}
+              onClick={() => {
+                setJson(json === null ? null : "{}");
+                setJsonErrors([]);
+                commit({}, 0);
+              }}
+            >
+              Reset all
+            </Button>
+          </div>
+          <p aria-live="polite" className="-mt-4 min-h-[18px] text-sm text-ink-3">
+            {status || (modifiedCount ? `${modifiedCount} modified` : "All defaults")}
+          </p>
+
+          {json !== null ? (
+            <section aria-label="Settings JSON" className="flex flex-col gap-2">
+              <p className="text-sm text-ink-2">
+                Like settings.json: only changed settings are listed. Families are switzer, system, inter, serif, mono, or a font-family list.
+              </p>
+              <Textarea
+                value={json}
+                onChange={(e) => setJson(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "s" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    saveJson();
+                  }
+                }}
+                aria-label="Settings JSON"
+                aria-invalid={jsonErrors.length ? true : undefined}
+                aria-describedby={jsonErrors.length ? "settings-json-errors" : undefined}
+                spellCheck={false}
+                rows={14}
+                style={{ fontFamily: `var(--font-code, ${MONO})` }}
+                className="text-sm"
+              />
+              {jsonErrors.length ? (
+                <ul id="settings-json-errors" role="alert" className="flex flex-col gap-1 text-sm text-off-track-ink">
+                  {jsonErrors.map((e) => (
+                    <li key={e}>{e}</li>
+                  ))}
+                </ul>
+              ) : null}
+              <div className="flex gap-2">
+                <Button variant="primary" onClick={saveJson} shortcut="⌘S">
+                  Save JSON
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setJsonErrors([]);
+                    setJson(JSON.stringify(settings, null, 2));
+                  }}
+                >
+                  Revert
+                </Button>
+              </div>
+            </section>
+          ) : (
+            <>
+              {global.length ? (
+                <section id="global" aria-labelledby="settings-global" className="flex flex-col">
+                  <h2 id="settings-global" className="pb-1 text-md font-semibold">
+                    Global
+                  </h2>
+                  {global.map((d) => (
+                    <Row key={d.key} def={d} settings={settings} set={set} />
+                  ))}
+                </section>
+              ) : null}
+              {sections.length ? (
+                <section id="sections" aria-labelledby="settings-sections" className="flex flex-col">
+                  <h2 id="settings-sections" className="text-md font-semibold">
+                    Sections
+                  </h2>
+                  <p className="pb-1 text-sm text-ink-3">Each section inherits the global setting until you change it.</p>
+                  {sections.map((d) => (
+                    <Row key={d.key} def={d} settings={settings} set={set} />
+                  ))}
+                </section>
+              ) : null}
+              {!global.length && !sections.length ? <p className="text-base text-ink-3">No settings match “{query}”.</p> : null}
+            </>
+          )}
+
+          <Preview />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Row({ def, settings, set }: { def: SettingDef; settings: Settings; set: SetFn }) {
+  const id = useId();
+  const value = settings[def.key];
+  const modified = value !== undefined;
+  const [prefix, name] = def.title.includes(": ") ? def.title.split(": ") : ["", def.title];
+  const control = { id, def, value, set, describedBy: `${id}-desc` };
+  return (
+    <div className={cx("flex flex-col gap-1 border-l py-3 pl-4", modified ? "border-ink" : "border-transparent")}>
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <label htmlFor={id} className="text-base text-ink">
+          {prefix ? <span className="text-ink-2">{prefix}: </span> : null}
+          <span className="font-semibold">{name}</span>
+        </label>
+        {modified ? (
+          <>
+            <span className="text-xs text-ink-3">Modified</span>
+            <button
+              type="button"
+              onClick={() => set(def.key, undefined)}
+              className="text-sm text-ink-2 underline decoration-line-input decoration-1 underline-offset-[3px] hover:text-ink"
+            >
+              Reset
+            </button>
+          </>
+        ) : null}
+      </div>
+      <p id={`${id}-desc`} className="text-sm text-ink-2">
+        {def.description}
+      </p>
+      <div className="mt-1">
+        {def.kind === "family" ? (
+          <FamilyControl {...control} global={(settings["global.fontFamily"] as string | undefined) ?? DEFAULTS["global.fontFamily"]} />
+        ) : (
+          <NumberControl {...control} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+type ControlProps = { id: string; def: SettingDef; value: string | number | undefined; set: SetFn; describedBy: string };
+
+function FamilyControl({ id, def, value, set, describedBy, global }: ControlProps & { global: string }) {
+  const isGlobal = def.section === "global";
+  const stored = typeof value === "string" ? value : undefined;
+  const [customMode, setCustomMode] = useState(stored !== undefined && !isFamilyId(stored));
+  const [text, setText] = useState(stored && !isFamilyId(stored) ? stored : "");
+  const [error, setError] = useState("");
+  const selected = customMode ? "custom" : (stored ?? (isGlobal ? DEFAULTS["global.fontFamily"] : ""));
+  const inherited = def.section === "code" ? "Default (Mono)" : `Inherited (${familyLabel(global)})`;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <select
+        id={id}
+        aria-describedby={describedBy}
+        value={selected}
+        onChange={(e) => {
+          const v = e.target.value;
+          setError("");
+          if (v === "custom") {
+            setCustomMode(true);
+            if (text) set(def.key, text);
+            return;
+          }
+          setCustomMode(false);
+          set(def.key, v || undefined);
+        }}
+        className={cx(fieldClass, "h-8 max-w-64 border-line-input px-2 text-base")}
+      >
+        {isGlobal ? null : <option value="">{inherited}</option>}
+        {Object.entries(FAMILIES).map(([k, f]) => (
+          <option key={k} value={k}>
+            {f.label}
+          </option>
+        ))}
+        <option value="custom">Custom…</option>
+      </select>
+      {customMode ? (
+        <>
+          <Input
+            value={text}
+            onChange={(e) => {
+              const v = e.target.value;
+              setText(v);
+              const ok = settingsSchema.shape[def.key].safeParse(v.trim()).success;
+              setError(ok || !v.trim() ? "" : "Use only letters, digits, spaces, hyphens, commas and quotes.");
+              if (ok) set(def.key, v.trim());
+            }}
+            placeholder={`"Fira Code", Menlo, monospace`}
+            aria-label={`${def.title}, custom font-family list`}
+            aria-invalid={error ? true : undefined}
+            spellCheck={false}
+            className="max-w-md"
+          />
+          {error ? <p className="text-sm text-off-track-ink">{error}</p> : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function NumberControl({ id, def, value, set, describedBy }: ControlProps) {
+  const lh = def.kind === "lineHeight";
+  const fallback = def.key === "global.fontSize" ? DEFAULTS["global.fontSize"] : lh ? DEFAULTS["editor.lineHeight"] : undefined;
+  const shown = typeof value === "number" ? value : fallback;
+  const [draft, setDraft] = useState(shown?.toString() ?? "");
+  // Follow outside changes (Reset, JSON), but not while the draft already says the same number.
+  useEffect(() => {
+    setDraft((d) => (d !== "" && Number(d) === shown ? d : (shown?.toString() ?? "")));
+  }, [shown]);
+  const [min, max, step] = lh ? [LH_MIN, LH_MAX, 0.1] : [SIZE_MIN, SIZE_MAX, 1];
+  const valid = (n: number) => Number.isFinite(n) && n >= min && n <= max && (lh || Number.isInteger(n));
+  return (
+    <div className="flex items-center gap-3">
+      <Input
+        id={id}
+        type="number"
+        inputMode={lh ? "decimal" : "numeric"}
+        min={min}
+        max={max}
+        step={step}
+        value={draft}
+        placeholder={fallback === undefined ? "Inherited" : undefined}
+        aria-describedby={describedBy}
+        aria-invalid={draft !== "" && !valid(Number(draft)) ? true : undefined}
+        onChange={(e) => {
+          const v = e.target.value;
+          setDraft(v);
+          if (v === "") {
+            if (fallback === undefined) set(def.key, undefined);
+          } else if (valid(Number(v))) set(def.key, lh ? Math.round(Number(v) * 100) / 100 : Number(v));
+        }}
+        onBlur={() => setDraft(shown?.toString() ?? "")}
+        className="num max-w-28"
+      />
+      <span className="text-sm text-ink-3">
+        {lh ? `${min} to ${max}` : `px, ${min} to ${max}`}
+        {fallback === undefined && value === undefined ? " · inherited" : ""}
+      </span>
+    </div>
+  );
+}
+
+/** A sample of each region, styled from the same variables the app uses. */
+function Preview() {
+  const editorSize = "var(--fs-editor, calc(var(--fs-global, 14px) * 15 / 14))";
+  return (
+    <section id="preview" aria-labelledby="settings-preview" className="flex flex-col gap-2">
+      <h2 id="settings-preview" className="text-md font-semibold">
+        Preview
+      </h2>
+      <div className="flex flex-col gap-4 rounded-md border border-line p-4">
+        <div
+          style={{ fontFamily: "var(--font-sidebar, var(--font-global))", fontSize: "var(--fs-sidebar, var(--fs-global, 14px))" }}
+          className="flex h-8 items-center gap-2 text-ink-2"
+        >
+          <IconPage size={15} className="text-ink-3" />
+          Sidebar row · Q1 planning
+        </div>
+        <div className="flex flex-col gap-2 border-t border-line pt-4">
+          <p
+            style={{
+              fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))",
+              fontSize: `calc(var(--fs-headings, ${editorSize}) * 1.6)`,
+            }}
+            className="leading-tight font-semibold tracking-[-0.012em] text-ink"
+          >
+            Heading one
+          </p>
+          <p
+            style={{ fontFamily: "var(--font-editor, var(--font-global))", fontSize: editorSize, lineHeight: "var(--lh-editor, 1.6)" }}
+            className="text-ink"
+          >
+            Body text in the page editor. The quick brown fox jumps over the lazy dog, and the figures 0123456789 line up.
+          </p>
+        </div>
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="text-ink-3">
+              <th className="border-b border-line py-1.5 font-normal">Name</th>
+              <th className="border-b border-line py-1.5 font-normal">Status</th>
+              <th className="border-b border-line py-1.5 text-right font-normal">Due</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td className="border-b border-line py-2 text-ink">Launch plan</td>
+              <td className="border-b border-line py-2 text-ink-2">In progress</td>
+              <td className="num border-b border-line py-2 text-right text-ink-2">14 Dec</td>
+            </tr>
+          </tbody>
+        </table>
+        <pre
+          style={{ fontFamily: `var(--font-code, ${MONO})`, fontSize: "var(--fs-code, calc(var(--fs-global, 14px) * 13 / 14))" }}
+          className="overflow-x-auto rounded-md border border-line p-3 text-ink"
+        >
+          {"const total = rows.reduce((sum, r) => sum + r.amount, 0);"}
+        </pre>
+      </div>
+    </section>
+  );
+}

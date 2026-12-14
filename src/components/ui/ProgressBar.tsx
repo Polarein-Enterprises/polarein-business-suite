@@ -1,0 +1,19 @@
+"use client";
+import { useEffect, useState } from "react";
+
+/** Solid rounded track, ink fill. Grows from 0 on mount and moves to new values on Reckon's dial spring (ζ 1, no overshoot, 550 ms); a faint sheen drifts while 1-99%. Reduced motion is handled globally in globals.css. */
+export function ProgressBar({ percent, label, thin, className = "w-full" }: { percent: number | null; label: string; thin?: boolean; className?: string }) {
+  const [shown, setShown] = useState(0);
+  const value = percent ?? 0;
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setShown(value));
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return (
+    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} className={`${thin ? "h-1" : "h-1.5"} overflow-hidden rounded-full bg-ink-3/20 ${className}`}>
+      <div className="relative h-full overflow-hidden rounded-full bg-ink transition-[width] duration-(--duration-spring-dial) ease-(--ease-spring-dial)" style={{ width: `${shown}%` }}>
+        {value > 0 && value < 100 ? <span aria-hidden className="pbs-sheen absolute inset-0" /> : null}
+      </div>
+    </div>
+  );
+}

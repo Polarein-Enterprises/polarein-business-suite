@@ -15,7 +15,7 @@ export default async function PeoplePage() {
       .where(eq(schema.users.workspaceId, me.workspaceId))
       .orderBy(asc(schema.users.name)),
     db
-      .select({ id: schema.teamspaces.id, name: schema.teamspaces.name, iconEmoji: schema.teamspaces.iconEmoji })
+      .select({ id: schema.teamspaces.id, name: schema.teamspaces.name, iconEmoji: schema.teamspaces.iconEmoji, iconUrl: schema.teamspaces.iconUrl })
       .from(schema.teamspaceMembers)
       .innerJoin(schema.teamspaces, eq(schema.teamspaces.id, schema.teamspaceMembers.teamspaceId))
       .where(and(eq(schema.teamspaceMembers.userId, me.id), isNull(schema.teamspaces.archivedAt)))

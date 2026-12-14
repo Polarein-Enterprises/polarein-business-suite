@@ -15,6 +15,8 @@ import { Field, Input } from "@/components/ui/Input";
 import { Logo, LogoMark } from "@/components/ui/Logo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cx } from "@/components/ui/cx";
+import { IconPicker, type IconValue } from "@/components/ui/IconPicker";
+import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import {
   IconCalendar,
   IconInbox,
@@ -24,6 +26,7 @@ import {
   IconPage,
   IconPlus,
   IconTrash,
+  IconGear,
   IconUsers,
   IconWorkspace,
 } from "@/components/ui/icons";
@@ -34,6 +37,9 @@ import {
   TreeProvider,
   useTrees,
 } from "./PageTree";
+import { TrashDrop } from "./TrashDrop";
+import { SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle } from "./SidebarCollapse";
+import { SidebarPeople } from "@/components/people/SidebarPeople";
 
 type NavItem = {
   href: string;
@@ -51,6 +57,7 @@ const INBOX: NavItem = { href: "/inbox", label: "Inbox", icon: IconInbox };
 const MY_DAY: NavItem = { href: "/my-day", label: "My day", icon: IconMyDay };
 const TRASH: NavItem = { href: "/trash", label: "Trash", icon: IconTrash };
 const PEOPLE: NavItem = { href: "/people", label: "People", icon: IconUsers };
+const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: IconGear };
 
 const isActive = (pathname: string, href: string) =>
   href === "/"
@@ -108,7 +115,7 @@ export function NewTeamspace({ trigger }: { trigger?: ReactNode }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const [icon, setIcon] = useState("");
+  const [icon, setIcon] = useState<IconValue>({ emoji: null, url: null });
   const [visibility, setVisibility] = useState<"open" | "closed" | "private">(
     "open",
   );
@@ -118,13 +125,14 @@ export function NewTeamspace({ trigger }: { trigger?: ReactNode }) {
     start(async () => {
       const r = await createTeamspace({
         name,
-        iconEmoji: icon.trim() || null,
+        iconEmoji: icon.emoji,
+        iconUrl: icon.url,
         visibility,
       });
       if (!r.ok) return setError(r.error);
       setOpen(false);
       setName("");
-      setIcon("");
+      setIcon({ emoji: null, url: null });
       router.refresh();
     });
   return (
@@ -182,13 +190,14 @@ export function NewTeamspace({ trigger }: { trigger?: ReactNode }) {
           }
         >
           {(p) => (
-            <Input
-              {...p}
+            <IconPicker
               value={icon}
-              onChange={(e) => setIcon(e.target.value)}
-              maxLength={16}
-              placeholder="🏢"
-              className="w-20"
+              onChange={setIcon}
+              trigger={
+                <button {...p} type="button" aria-label="Choose icon" className="grid size-10 place-items-center rounded-md border border-line-input text-ink-3 hover:border-ink-3">
+                  <TeamspaceIcon emoji={icon.emoji} url={icon.url} size={24} fallback={<IconPlus size={16} />} />
+                </button>
+              }
             />
           )}
         </Field>
@@ -259,13 +268,15 @@ export function WorkspaceTree({
             <span className="flex-1">Teamspaces</span>
             <NewTeamspace />
           </div>
-          {[...sidebar.teamspaces].sort(byPosition).map((t) => (
+          {[...sidebar.teamspaces].sort(byPosition).map((t, _, sorted) => (
             <HomeSection
               key={t.id}
+              order={inSidebar ? sorted.map((x) => x.id) : undefined}
               label={t.name}
-              icon={t.iconEmoji}
+              icon={t.iconEmoji || t.iconUrl ? <TeamspaceIcon emoji={t.iconEmoji} url={t.iconUrl} /> : null}
               href={`/t/${t.id}`}
               teamspaceId={t.id}
+              showProgress={t.showProgress}
               roots={trees.get(`ts:${t.id}`) ?? []}
             />
           ))}
@@ -291,14 +302,17 @@ function SidebarPanel({
 }) {
   return (
     <aside
+      id={SIDEBAR_ID}
       aria-label="Primary"
       className="sticky top-0 hidden h-dvh flex-col gap-4 border-r border-line px-3 py-4 min-[768px]:flex"
     >
+      <SidebarResizer />
       <div className="flex flex-col gap-3">
+        <div className="flex flex-col items-center gap-2 min-[1180px]:flex-row">
         <Link
           href="/"
           aria-label="PBS, workspace"
-          className="flex h-8 items-center justify-center px-1 min-[1180px]:justify-start"
+          className="flex h-8 items-center justify-center px-1 min-[1180px]:flex-1 min-[1180px]:justify-start"
         >
           <span className="min-[1180px]:hidden">
             <LogoMark />
@@ -307,6 +321,8 @@ function SidebarPanel({
             <Logo />
           </span>
         </Link>
+        <SidebarToggle />
+        </div>
         <p
           className="hidden truncate px-2.5 text-sm text-ink-2 min-[1180px]:block"
           title={workspaceName}
@@ -327,10 +343,16 @@ function SidebarPanel({
       </nav>
       <div className="-mx-1 hidden min-h-0 flex-1 overflow-y-auto px-1 min-[1180px]:block">
         <WorkspaceTree sidebar={sidebar} inSidebar />
+        <div className="mt-4">
+          <SidebarPeople people={sidebar.people} teamspaces={[...sidebar.teamspaces].sort(byPosition)} />
+        </div>
       </div>
       <div className="mt-auto flex flex-col gap-0.5 min-[1180px]:mt-0">
         <SidebarLink item={PEOPLE} />
-        <SidebarLink item={TRASH} />
+        <TrashDrop>
+          <SidebarLink item={TRASH} />
+        </TrashDrop>
+        <SidebarLink item={SETTINGS} />
         <p className="hidden truncate px-2.5 pt-2 text-sm text-ink-3 min-[1180px]:block">
           {userName}
         </p>
@@ -384,7 +406,7 @@ function BottomBar() {
       </button>
       <Sheet open={more} onOpenChange={setMore} title="More">
         <nav aria-label="More" className="flex flex-col gap-1">
-          {[APPS[2], INBOX, PEOPLE, TRASH].map((item) => {
+          {[APPS[2], INBOX, PEOPLE, TRASH, SETTINGS].map((item) => {
             const Icon = item.icon;
             return (
               <Link
@@ -423,7 +445,7 @@ export function Shell({
       >
         Skip to content
       </a>
-      <div className="min-h-dvh min-[768px]:grid min-[768px]:grid-cols-[64px_minmax(0,1fr)] min-[1180px]:grid-cols-[240px_minmax(0,1fr)]">
+      <div className="app-frame min-h-dvh min-[768px]:grid min-[768px]:grid-cols-[64px_minmax(0,1fr)] min-[1180px]:grid-cols-[240px_minmax(0,1fr)]">
         <SidebarPanel
           sidebar={sidebar}
           workspaceName={workspaceName}
@@ -444,6 +466,7 @@ export function Shell({
         </div>
       </div>
       <BottomBar />
+      <SidebarControls />
     </TreeProvider>
   );
 }

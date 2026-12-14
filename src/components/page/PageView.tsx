@@ -1,5 +1,6 @@
 "use client";
 
+import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -15,12 +16,12 @@ const Editor = dynamic(() => import("./Editor"), { ssr: false, loading: () => <d
 type Crumb = { id: string; title: string; iconEmoji: string | null };
 const EMOJIS = "📄 📝 📌 📎 📁 🗂️ 📊 📈 📅 ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🖼️ 🧭 🏭 📦 🚚 🗓️ 📣 👋".split(" ");
 
-function Crumbs({ home, crumbs, title }: { home: { name: string; iconEmoji: string | null; href: string }; crumbs: Crumb[]; title: string }) {
+function Crumbs({ home, crumbs, title }: { home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string }; crumbs: Crumb[]; title: string }) {
   const sep = <span className="text-ink-3">/</span>;
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-ink-2">
       <Link href={home.href} className="hover:text-ink">
-        {home.iconEmoji ? `${home.iconEmoji} ` : ""}
+        <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} className="mr-1 align-[-2px]" />
         {home.name}
       </Link>
       {crumbs.map((c) => (
@@ -87,7 +88,7 @@ export function PageView({
   userName,
 }: {
   page: { id: string; title: string; iconEmoji: string | null; inTrash: boolean };
-  home: { name: string; iconEmoji: string | null; href: string };
+  home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
   crumbs: Crumb[];
   isFavorite: boolean;
   userName: string;

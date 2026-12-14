@@ -1,17 +1,16 @@
 "use client";
 
 /* Interactive parts of the teamspace overview (/t/[id]): edit dialog, team, resources, page tree. */
-import { useRouter } from "next/navigation";
 import { useId, useMemo, useState, useTransition, type FormEvent, type ReactNode } from "react";
-import { addResource, addTeamspaceMember, removeResource, removeTeamspaceMember, updateTeamspace } from "@/server/actions";
+import { addResource, removeResource, updateTeamspace } from "@/server/actions";
 import type { TeamspaceOverview } from "@/server/pages";
 import { ExpansionProvider, HomeSection } from "@/components/shell/PageTree";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
 import { IconClose, IconLink, IconPlus } from "@/components/ui/icons";
+import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { cx } from "@/components/ui/cx";
-import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
 import { buildTrees } from "@/lib/tree";
 import { STATUS_LABEL, VISIBILITY_LABEL } from "@/lib/teamspace";
 
@@ -48,7 +47,6 @@ export function EditDetails({ ts }: { ts: Ts }) {
     start(async () => {
       const r = await updateTeamspace(ts.id, {
         name: s("name"),
-        iconEmoji: s("icon").trim() || null,
         description: s("description"),
         project: s("project"),
         client: s("client"),
@@ -60,6 +58,7 @@ export function EditDetails({ ts }: { ts: Ts }) {
         startDate: s("startDate") || null,
         targetDate: s("targetDate") || null,
         visibility: s("visibility") as Ts["visibility"],
+        showProgress: f.get("showProgress") === "on",
       });
       if (!r.ok) return setError(r.error);
       setOpen(false);
@@ -86,9 +85,9 @@ export function EditDetails({ ts }: { ts: Ts }) {
       }
     >
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
-        <div className="grid grid-cols-[minmax(0,1fr)_80px] gap-3">
+        {/* The icon is changed by clicking it in the header (TeamspaceIconEditor). */}
+        <div className="grid gap-3">
           <Field label="Name">{(p) => <Input {...p} name="name" defaultValue={ts.name} maxLength={60} required />}</Field>
-          <Field label="Icon">{(p) => <Input {...p} name="icon" defaultValue={ts.iconEmoji ?? ""} maxLength={16} />}</Field>
         </div>
         <Field label={<>Description {optional}</>}>{(p) => <Textarea {...p} name="description" defaultValue={ts.description ?? ""} maxLength={4000} />}</Field>
         <div className="grid gap-3 min-[480px]:grid-cols-2">
@@ -117,6 +116,10 @@ export function EditDetails({ ts }: { ts: Ts }) {
           <Field label={<>Start date {optional}</>}>{(p) => <Input {...p} name="startDate" type="date" defaultValue={ts.startDate ?? ""} />}</Field>
           <Field label={<>Target date {optional}</>}>{(p) => <Input {...p} name="targetDate" type="date" defaultValue={ts.targetDate ?? ""} />}</Field>
         </div>
+        <label className="flex h-7 items-center gap-2 text-base text-ink-2">
+          <input type="checkbox" name="showProgress" defaultChecked={ts.showProgress} className="accent-[var(--ink)]" />
+          Show progress bar
+        </label>
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 text-sm font-medium text-ink">Access</legend>
           {(["open", "closed", "private"] as const).map((v) => (
@@ -136,100 +139,8 @@ export function EditDetails({ ts }: { ts: Ts }) {
   );
 }
 
-export function TeamMembers({
-  teamspaceId,
-  teamspaceName,
-  meId,
-  members,
-  candidates,
-}: {
-  teamspaceId: string;
-  teamspaceName: string;
-  meId: string;
-  members: TeamspaceOverview["members"];
-  candidates: TeamspaceOverview["candidates"];
-}) {
-  const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string>();
-  const [pending, start] = useTransition();
-  const remove = (userId: string) =>
-    start(async () => {
-      const r = await removeTeamspaceMember(teamspaceId, userId);
-      setError(r.ok ? undefined : r.error);
-      if (r.ok && userId === meId) router.push("/");
-    });
-  // Drop people dragged from a MemberList here to add them.
-  return (
-    <TeamspaceDropTarget teamspaceId={teamspaceId} name={teamspaceName}>
-      <Section
-        title="Team"
-        action={
-          <Dialog
-            open={open}
-            onOpenChange={setOpen}
-            trigger={
-              <Button size="sm" variant="ghost" icon={<IconPlus size={14} />}>
-                Add people
-              </Button>
-            }
-            title="Add people"
-            description="People in the workspace who aren't in this teamspace yet."
-          >
-            {candidates.length ? (
-              <ul className="flex flex-col">
-                {candidates.map((p) => (
-                  <li key={p.id} className="flex items-center gap-3 border-b border-line py-2.5">
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-base text-ink">{p.name}</span>
-                      <span className="truncate text-sm text-ink-3">{p.jobTitle ?? p.email}</span>
-                    </span>
-                    <Button
-                      size="sm"
-                      aria-label={`Add ${p.name}`}
-                      disabled={pending}
-                      onClick={() =>
-                        start(async () => {
-                          const r = await addTeamspaceMember(teamspaceId, p.id);
-                          setError(r.ok ? undefined : r.error);
-                        })
-                      }
-                    >
-                      Add
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-base text-ink-3">Everyone in the workspace is already here.</p>
-            )}
-          </Dialog>
-        }
-      >
-        <ul className="flex flex-col">
-          {members.map((m) => (
-            <li key={m.userId} className="flex items-center gap-3 border-b border-line py-2.5">
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-base text-ink">
-                  {m.name}
-                  {m.userId === meId ? <span className="ml-2 text-sm text-ink-3">You</span> : null}
-                </span>
-                <span className="truncate text-sm text-ink-2">{[m.jobTitle, m.role === "owner" ? "Owner" : null].filter(Boolean).join(" · ") || "Member"}</span>
-                <span className="truncate text-xs text-ink-3">{m.email}</span>
-              </span>
-              <IconButton label={`Remove ${m.name}`} icon={<IconClose size={14} />} size="sm" disabled={pending} onClick={() => remove(m.userId)} />
-            </li>
-          ))}
-        </ul>
-        {error ? (
-          <p role="alert" className="text-sm text-off-track-ink">
-            {error}
-          </p>
-        ) : null}
-      </Section>
-    </TeamspaceDropTarget>
-  );
-}
+/* The Team section (drag people in and out, Add people panel) lives in its own file. */
+export { TeamMembers } from "./TeamMembers";
 
 export function Resources({ teamspaceId, resources }: { teamspaceId: string; resources: TeamspaceOverview["resources"] }) {
   const [open, setOpen] = useState(false);
@@ -310,11 +221,11 @@ export function Resources({ teamspaceId, resources }: { teamspaceId: string; res
 }
 
 /** The teamspace's page tree, the same rows as the sidebar but with its own open-row state. */
-export function TeamspacePages({ ts, rows }: { ts: Pick<Ts, "id" | "name" | "iconEmoji">; rows: TeamspaceOverview["pages"] }) {
+export function TeamspacePages({ ts, rows }: { ts: Pick<Ts, "id" | "name" | "iconEmoji" | "iconUrl" | "showProgress">; rows: TeamspaceOverview["pages"] }) {
   const roots = useMemo(() => buildTrees(rows).get(`ts:${ts.id}`) ?? [], [rows, ts.id]);
   return (
     <ExpansionProvider storageKey={`pbs.teamspace.${ts.id}.expanded`}>
-      <HomeSection label={ts.name} icon={ts.iconEmoji} teamspaceId={ts.id} roots={roots} />
+      <HomeSection label={ts.name} icon={ts.iconEmoji || ts.iconUrl ? <TeamspaceIcon emoji={ts.iconEmoji} url={ts.iconUrl} /> : null} teamspaceId={ts.id} roots={roots} showProgress={ts.showProgress} />
     </ExpansionProvider>
   );
 }

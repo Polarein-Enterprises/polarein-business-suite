@@ -25,9 +25,11 @@ export async function getWorkspaceHome(user: CurrentUser) {
             id: teamspaces.id,
             name: teamspaces.name,
             iconEmoji: teamspaces.iconEmoji,
+            iconUrl: teamspaces.iconUrl,
             description: teamspaces.description,
             status: teamspaces.status,
             progress: teamspaces.progress,
+            showProgress: teamspaces.showProgress,
             reckonProject: teamspaces.reckonProject,
             position: teamspaceMembers.sidebarPosition,
           })

@@ -8,6 +8,7 @@ import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { isSelfOrDescendant } from "@/lib/tree";
+import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
 import { parseReckonProject } from "./reckon";
@@ -30,18 +31,27 @@ async function run<T>(fn: () => Promise<T>): Promise<Result<T>> {
 
 const uuid = z.uuid();
 const emoji = z.string().max(16).nullable();
+/** Teamspace icons (src/lib/teamspace-icon.ts): an emoji or "icon:<name>", and an uploaded image as "/api/files/<uuid>" only. */
+const tsIcon = z.string().refine(isIconEmojiValue, "Pick an emoji or one of the icons.").nullable();
+const tsIconUrl = z.string().refine(isFileUrl, "Upload the image here; links to other sites can't be icons.").nullable();
+async function checkIconFile(workspaceId: string, url: string | null | undefined) {
+  if (!url) return;
+  const [f] = await db.select({ mime: schema.files.mime }).from(schema.files).where(and(eq(schema.files.id, fileIdOf(url)), eq(schema.files.workspaceId, workspaceId)));
+  if (!f || !ICON_IMAGE_TYPES.includes(f.mime)) throw new AppError("VALIDATION", "Use a PNG, JPEG, WebP or GIF image.");
+}
 
-export async function createTeamspace(input: { name: string; iconEmoji?: string | null; visibility?: "open" | "closed" | "private" }) {
+export async function createTeamspace(input: { name: string; iconEmoji?: string | null; iconUrl?: string | null; visibility?: "open" | "closed" | "private" }) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z
-      .object({ name: z.string().trim().min(1, "Give the teamspace a name.").max(60), iconEmoji: emoji.optional(), visibility: z.enum(["open", "closed", "private"]).default("open") })
+      .object({ name: z.string().trim().min(1, "Give the teamspace a name.").max(60), iconEmoji: tsIcon.optional(), iconUrl: tsIconUrl.optional(), visibility: z.enum(["open", "closed", "private"]).default("open") })
       .parse(input);
+    await checkIconFile(user.workspaceId, v.iconUrl);
     return db.transaction(async (tx) => {
       const taken = await tx.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), sql`lower(${teamspaces.name}) = lower(${v.name})`));
       if (taken.length) throw new AppError("CONFLICT", "A teamspace with this name already exists.");
       const [last] = await tx.select({ p: teamspaceMembers.sidebarPosition }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, user.id)).orderBy(sql`${teamspaceMembers.sidebarPosition} collate "C" desc`).limit(1);
-      const [ts] = await tx.insert(teamspaces).values({ workspaceId: user.workspaceId, name: v.name, iconEmoji: v.iconEmoji ?? null, visibility: v.visibility, createdBy: user.id }).returning();
+      const [ts] = await tx.insert(teamspaces).values({ workspaceId: user.workspaceId, name: v.name, iconEmoji: v.iconEmoji ?? null, iconUrl: v.iconUrl ?? null, visibility: v.visibility, createdBy: user.id }).returning();
       await tx.insert(teamspaceMembers).values({ teamspaceId: ts.id, userId: user.id, role: "owner", sidebarPosition: generateKeyBetween(last?.p ?? null, null) });
       return ts.id;
     });
@@ -61,6 +71,8 @@ export async function updateTeamspace(
   patch: {
     name?: string;
     iconEmoji?: string | null;
+    /** "/api/files/<uuid>" from uploadFile; null clears it. */
+    iconUrl?: string | null;
     description?: string | null;
     client?: string | null;
     project?: string | null;
@@ -70,6 +82,7 @@ export async function updateTeamspace(
     startDate?: string | null;
     targetDate?: string | null;
     visibility?: "open" | "closed" | "private";
+    showProgress?: boolean;
     /** Reckon project id or link; "" or null unlinks. */
     reckonProject?: string | null;
   },
@@ -80,7 +93,8 @@ export async function updateTeamspace(
     const v = z
       .object({
         name: z.string().trim().min(1, "Give the teamspace a name.").max(60).optional(),
-        iconEmoji: emoji.optional(),
+        iconEmoji: tsIcon.optional(),
+        iconUrl: tsIconUrl.optional(),
         description: optText(4000),
         client: optText(200),
         project: optText(200),
@@ -90,18 +104,30 @@ export async function updateTeamspace(
         startDate: day,
         targetDate: day,
         visibility: z.enum(["open", "closed", "private"]).optional(),
+        showProgress: z.boolean().optional(),
         reckonProject: optText(300)
           .refine((s) => !s || parseReckonProject(s), "Paste the Reckon project's id or link.")
           .transform((s) => (s ? parseReckonProject(s) : s)),
       })
       .parse(patch);
     await requireTeamspace(user, id);
+    await checkIconFile(user.workspaceId, v.iconUrl);
     if (v.startDate && v.targetDate && v.targetDate < v.startDate) throw new AppError("VALIDATION", "The target date can't be before the start date.");
     if (v.name) {
       const taken = await db.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), ne(teamspaces.id, id), sql`lower(${teamspaces.name}) = lower(${v.name})`));
       if (taken.length) throw new AppError("CONFLICT", "A teamspace with this name already exists.");
     }
     await db.update(teamspaces).set({ ...v, updatedAt: new Date() }).where(eq(teamspaces.id, id));
+  });
+}
+
+/** Turns the teamspace's progress bar and % on or off (the "+" menu toggle). run() revalidates the whole layout, so "/" and /t/<id> refresh. */
+export async function setTeamspaceShowProgress(teamspaceId: string, show: boolean) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ teamspaceId: uuid, show: z.boolean() }).parse({ teamspaceId, show });
+    await requireTeamspace(user, v.teamspaceId);
+    await db.update(teamspaces).set({ showProgress: v.show, updatedAt: new Date() }).where(eq(teamspaces.id, v.teamspaceId));
   });
 }
 
@@ -160,6 +186,28 @@ export async function removeTeamspaceMember(teamspaceId: string, userId: string)
       if (owners.length === 1 && owners[0].userId === v.userId) throw new AppError("CONFLICT", "A teamspace needs at least one owner.");
       await tx.delete(teamspaceMembers).where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.userId, v.userId)));
     });
+  });
+}
+
+/**
+ * Moves a teamspace in my own sidebar between two of my teamspaces (dragging its header). Only my
+ * teamspace_members.sidebar_position changes; both neighbours null means "at the end".
+ */
+export async function moveTeamspace(teamspaceId: string, beforeId: string | null, afterId: string | null) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ teamspaceId: uuid, beforeId: uuid.nullable(), afterId: uuid.nullable() }).parse({ teamspaceId, beforeId, afterId });
+    await requireTeamspace(user, v.teamspaceId);
+    const mine = await db.select({ id: teamspaceMembers.teamspaceId, p: teamspaceMembers.sidebarPosition }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, user.id));
+    const pos = (id: string | null) => (id ? (mine.find((m) => m.id === id)?.p ?? null) : null);
+    let before = pos(v.beforeId);
+    const after = pos(v.afterId);
+    if (!before && !after) before = mine.map((m) => m.p).sort().at(-1) ?? null;
+    if (before && after && before >= after) throw new AppError("CONFLICT", "The sidebar changed. Refresh and try again.");
+    await db
+      .update(teamspaceMembers)
+      .set({ sidebarPosition: generateKeyBetween(before, after) })
+      .where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.userId, user.id)));
   });
 }
 

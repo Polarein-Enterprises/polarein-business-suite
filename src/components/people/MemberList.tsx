@@ -4,18 +4,21 @@
  * A selectable, draggable list of people. Click selects one, Shift-click a range from the anchor,
  * Cmd/Ctrl-click (or a tap on touch) toggles one. Keys: arrows move, Shift+arrows extend, Space toggles,
  * Cmd/Ctrl-A selects all, Escape clears. Drag the selection onto a TeamspaceDropTarget, or use the
- * "Add to teamspace" menu (the keyboard and phone path).
+ * "Add to teamspace" menu (the keyboard and phone path). `compact` shows names only (sidebar, dialogs);
+ * `addTo` swaps the menu for one teamspace's "Add selected" button and a per-row "Add".
  */
 import { DropdownMenu as DM } from "radix-ui";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { IconChevronDown } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { emptySelection, select, type Selection } from "@/lib/people-selection";
-import { PEOPLE_MIME, useAddPeople } from "./TeamspaceDropTarget";
+import { PEOPLE_MIME } from "@/lib/dnd";
+import { useAddPeople } from "./TeamspaceDropTarget";
 
 export type MemberListPerson = { id: string; name: string; jobTitle: string | null; email: string; employeeId?: string | null; active?: boolean };
-export type MemberListTeamspace = { id: string; name: string; iconEmoji: string | null };
+export type MemberListTeamspace = { id: string; name: string; iconEmoji: string | null; iconUrl?: string | null };
 
 const itemClass = "flex h-8 cursor-default items-center gap-2.5 rounded-xs px-2.5 text-base text-ink-2 outline-none data-[highlighted]:text-ink";
 
@@ -24,6 +27,9 @@ export function MemberList({
   teamspaces,
   meId,
   label = "People",
+  compact = false,
+  hint = "Drag people onto a teamspace",
+  addTo,
 }: {
   people: MemberListPerson[];
   teamspaces: MemberListTeamspace[];
@@ -31,6 +37,12 @@ export function MemberList({
   meId?: string;
   /** Accessible name of the list. */
   label?: string;
+  /** Names only, short rows. */
+  compact?: boolean;
+  /** Shown when nothing is selected. */
+  hint?: string;
+  /** Add straight to this teamspace: "Add selected" and a per-row "Add" replace the menu. */
+  addTo?: MemberListTeamspace;
 }) {
   const [sel, setSel] = useState<Selection>(emptySelection);
   const [active, setActive] = useState<string | null>(null);
@@ -70,11 +82,12 @@ export function MemberList({
   };
 
   // Columns follow the list's own width (container queries), so it fits a narrow side column or a full page.
-  const grid = cx(
+  const grid = compact ? "flex items-center gap-2 px-2.5" : cx(
     "grid grid-cols-1 items-center px-2 @min-[400px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] @min-[400px]:gap-4",
     showId ? "@min-[640px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.5fr)_96px]" : "@min-[640px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.5fr)]",
   );
-  const n = sel.selected.length;
+  // Counts only people still listed: someone selected may have just been added and left the list.
+  const n = people.filter((p) => selectedSet.has(p.id)).length;
 
   return (
     <div className="@container flex flex-col gap-2">
@@ -82,6 +95,11 @@ export function MemberList({
         {n ? (
           <>
             <span className="num font-semibold text-ink">{n} selected</span>
+            {addTo ? (
+              <Button size="sm" onClick={() => add(addTo.id, addTo.name, sendable(sel).map((p) => p.id))}>
+                Add selected
+              </Button>
+            ) : (
             <DM.Root>
               <DM.Trigger asChild>
                 <Button size="sm" disabled={!teamspaces.length}>
@@ -89,34 +107,40 @@ export function MemberList({
                 </Button>
               </DM.Trigger>
               <DM.Portal>
-                <DM.Content align="start" sideOffset={4} className="z-50 max-h-80 min-w-52 overflow-y-auto rounded-md border border-line bg-canvas p-1">
+                <DM.Content align="start" sideOffset={4} className="pop-in z-50 max-h-80 min-w-52 overflow-y-auto rounded-md border border-line bg-canvas p-1">
                   {teamspaces.map((t) => (
                     <DM.Item key={t.id} className={itemClass} onSelect={() => add(t.id, t.name, sendable(sel).map((p) => p.id))}>
-                      <span className="w-4 text-center text-sm">{t.iconEmoji}</span>
+                      <span className="flex w-4 justify-center"><TeamspaceIcon emoji={t.iconEmoji} url={t.iconUrl} /></span>
                       <span className="truncate">{t.name}</span>
                     </DM.Item>
                   ))}
                 </DM.Content>
               </DM.Portal>
             </DM.Root>
+            )}
             <Button size="sm" variant="ghost" onClick={() => setSel(emptySelection)}>
               Clear
             </Button>
           </>
         ) : (
-          <span className="text-ink-3">Shift-click to select several, then drag them onto a teamspace.</span>
+          <span className="text-ink-3">
+            {hint}
+            {compact ? null : ". Shift-click to select several."}
+          </span>
         )}
         <span role="status" aria-live="polite" className="text-ink-2">
           {status}
         </span>
       </div>
 
+      {compact ? null : (
       <div aria-hidden className={cx(grid, "border-b border-line py-2 text-sm text-ink-3")}>
         <span>Name</span>
         <span className="hidden @min-[400px]:block">Role</span>
         <span className="hidden @min-[640px]:block">Email</span>
         {showId ? <span className="hidden @min-[640px]:block">Employee ID</span> : null}
       </div>
+      )}
       <div
         role="listbox"
         aria-label={label}
@@ -125,7 +149,7 @@ export function MemberList({
         tabIndex={0}
         onKeyDown={onKeyDown}
         onFocus={() => !active && ids[0] && setActive(ids[0])}
-        className="group/list -mt-2 flex flex-col outline-none"
+        className={cx("group/list flex flex-col outline-none", !compact && "-mt-2")}
       >
         {people.map((p) => {
           const on = selectedSet.has(p.id);
@@ -156,19 +180,37 @@ export function MemberList({
               }}
               className={cx(
                 grid,
-                "min-h-11 cursor-default py-1.5 select-none rounded-xs border-b border-line text-base",
+                compact ? "min-h-8 cursor-default select-none rounded-xs text-base" : "min-h-11 cursor-default py-1.5 select-none rounded-xs border-b border-line text-base",
                 "group-focus-visible/list:data-active:outline group-focus-visible/list:data-active:outline-1 group-focus-visible/list:data-active:-outline-offset-1 group-focus-visible/list:data-active:outline-ink",
                 on ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
               )}
             >
-              <span className={cx("truncate", (on || p.active !== false) && "text-ink")}>
+              <span className={cx("truncate", compact && "flex-1", (on || p.active !== false) && "text-ink")}>
                 {p.name}
                 {p.id === meId ? <span className="ml-2 text-sm font-normal text-ink-3">You</span> : null}
                 {p.active === false ? <span className="ml-2 text-sm font-normal text-ink-3">Inactive</span> : null}
               </span>
-              <span className={cx("truncate text-sm @min-[400px]:text-base", !on && "text-ink-3 @min-[400px]:text-ink-2")}>{p.jobTitle ?? "—"}</span>
-              <span className="hidden truncate @min-[640px]:block">{p.email}</span>
-              {showId ? <span className={cx("num hidden truncate @min-[640px]:block", !on && "text-ink-3")}>{p.employeeId ?? "—"}</span> : null}
+              {compact ? null : (
+                <>
+                  <span className={cx("truncate text-sm @min-[400px]:text-base", !on && "text-ink-3 @min-[400px]:text-ink-2")}>{p.jobTitle ?? "—"}</span>
+                  <span className="hidden truncate @min-[640px]:block">{p.email}</span>
+                  {showId ? <span className={cx("num hidden truncate @min-[640px]:block", !on && "text-ink-3")}>{p.employeeId ?? "—"}</span> : null}
+                </>
+              )}
+              {addTo ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`Add ${p.name}`}
+                  disabled={p.active === false}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    add(addTo.id, addTo.name, [p.id]);
+                  }}
+                >
+                  Add
+                </Button>
+              ) : null}
             </div>
           );
         })}

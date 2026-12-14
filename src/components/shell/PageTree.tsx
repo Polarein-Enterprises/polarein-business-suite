@@ -4,11 +4,13 @@ import { DropdownMenu as DM } from "radix-ui";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useState, useTransition, type DragEvent, type ReactNode } from "react";
-import { createPage, duplicatePage, movePage, setFavorite, trashPage } from "@/server/actions";
+import { createPage, duplicatePage, movePage, moveTeamspace, setFavorite, trashPage } from "@/server/actions";
 import { IconButton } from "@/components/ui/Button";
-import { IconChevronDown, IconChevronRight, IconCopy, IconMore, IconPage, IconPlus, IconStar, IconTrash } from "@/components/ui/icons";
+import { IconChevronDown, IconChevronRight, IconCopy, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
+import { AddMenu } from "@/components/database/AddMenu";
 import { cx } from "@/components/ui/cx";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
+import { PAGE_MIME, TEAMSPACE_MIME, carries, dropNeighbours, isId, readDrag } from "@/lib/dnd";
 import { buildTrees, type TreeNode } from "@/lib/tree";
 import type { Sidebar } from "@/server/pages";
 
@@ -101,40 +103,47 @@ export function ExpansionProvider({ storageKey, followActive = false, children }
 
 /* ---------- a home: a teamspace or My pages ---------- */
 
-/** `href` turns the label into a link (a teamspace's overview). */
-export function HomeSection({ label, icon, href, teamspaceId, roots }: { label: string; icon?: ReactNode; href?: string; teamspaceId: string | null; roots: TreeNode[] }) {
-  const router = useRouter();
+/**
+ * `href` turns the label into a link (a teamspace's overview). The header takes dropped pages and people
+ * (TeamspaceDropTarget); with `order` (teamspace ids in sidebar order) it can be dragged to reorder.
+ */
+export function HomeSection({ label, icon, href, teamspaceId, roots, order, showProgress }: { label: string; icon?: ReactNode; href?: string; teamspaceId: string | null; roots: TreeNode[]; order?: string[]; showProgress?: boolean }) {
   const pathname = usePathname();
   const active = Boolean(href) && pathname === href;
-  const { dragId, setDragId } = useTree();
-  const [over, setOver] = useState(false);
+  const [over, setOver] = useState<"before" | "after" | null>(null);
   const [, start] = useTransition();
-  const add = () =>
-    start(async () => {
-      const r = await createPage({ teamspaceId });
-      if (r.ok) router.push(`/p/${r.data}`);
-    });
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault();
-    setOver(false);
-    const id = dragId;
-    setDragId(null);
-    if (id) start(async () => void (await movePage({ pageId: id, parentId: null, teamspaceId })));
+  const reorder = Boolean(order && teamspaceId);
+  const half = (e: DragEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.clientY < r.top + r.height / 2 ? "before" : "after";
   };
   return (
     <div className="flex flex-col">
       <TeamspaceDropTarget teamspaceId={teamspaceId} name={label}>
         <div
-          onDragOver={(e) => {
-            if (dragId) {
-              e.preventDefault();
-              setOver(true);
-            }
+          draggable={reorder || undefined}
+          onDragStart={(e) => {
+            if (!reorder || carries(e.dataTransfer, PAGE_MIME)) return;
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData(TEAMSPACE_MIME, JSON.stringify(teamspaceId));
           }}
-          onDragLeave={() => setOver(false)}
-          onDrop={onDrop}
-          className={cx("group flex h-8 items-center gap-2 px-2.5 text-sm text-ink-3", over && "text-ink underline decoration-1 underline-offset-4")}
+          onDragOver={(e) => {
+            if (!reorder || !carries(e.dataTransfer, TEAMSPACE_MIME)) return;
+            e.preventDefault();
+            setOver(half(e));
+          }}
+          onDragLeave={() => setOver(null)}
+          onDrop={(e) => {
+            if (!reorder || !carries(e.dataTransfer, TEAMSPACE_MIME)) return;
+            e.preventDefault();
+            setOver(null);
+            const id = readDrag(e.dataTransfer, TEAMSPACE_MIME, isId);
+            const to = id && dropNeighbours(order!, id, teamspaceId!, half(e));
+            if (to) start(async () => void (await moveTeamspace(id, to.beforeId, to.afterId)));
+          }}
+          className="group relative flex h-8 items-center gap-2 px-2.5 text-sm text-ink-3"
         >
+          {over ? <span aria-hidden className={cx("absolute inset-x-1 h-px bg-ink", over === "before" ? "top-0" : "bottom-0")} /> : null}
           {icon ? <span className="w-4 text-center text-sm">{icon}</span> : null}
           {href ? (
             <Link href={href} aria-current={active ? "page" : undefined} className={cx("flex-1 truncate hover:text-ink", active && "font-semibold text-ink")}>
@@ -143,7 +152,11 @@ export function HomeSection({ label, icon, href, teamspaceId, roots }: { label: 
           ) : (
             <span className="flex-1 truncate">{label}</span>
           )}
-          <IconButton label={`New page in ${label}`} icon={<IconPlus size={14} />} size="sm" onClick={add} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />
+          <AddMenu
+            teamspaceId={teamspaceId}
+            showProgress={showProgress}
+            trigger={<IconButton label={`Add to ${label}`} noTooltip icon={<IconPlus size={14} />} size="sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100" />}
+          />
         </div>
       </TeamspaceDropTarget>
       {roots.length ? roots.map((n) => <Row key={n.id} node={n} depth={0} />) : <p className="px-2.5 py-1 pl-8 text-sm text-ink-3">No pages</p>}
@@ -195,6 +208,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         draggable
         onDragStart={(e) => {
           e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData(PAGE_MIME, JSON.stringify({ id: node.id, title: node.title }));
           setDragId(node.id);
         }}
         onDragEnd={() => setDragId(null)}
@@ -224,13 +238,16 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
           {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
         </button>
         <Link href={`/p/${node.id}`} className="flex min-w-0 flex-1 items-center gap-2" aria-current={active ? "page" : undefined}>
-          <span className="w-4 shrink-0 text-center text-sm">{node.iconEmoji ?? <IconPage size={15} className="inline text-ink-3" />}</span>
+          <span className="w-4 shrink-0 text-center text-sm">{node.iconEmoji ?? (node.kind === "database" ? <IconTable size={15} className="inline text-ink-3" /> : <IconPage size={15} className="inline text-ink-3" />)}</span>
           <span className="truncate">{node.title || "Untitled"}</span>
         </Link>
-        <span className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
+        <span className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100">
           <RowMenu node={node} />
+          {node.kind !== "database" ? (
+            <AddMenu parentId={node.id} onCreated={() => toggle(node.id, true)} trigger={<IconButton label="Add inside" noTooltip icon={<IconPlus size={14} />} size="sm" />} />
+          ) : (
           <IconButton
-            label="Add a page inside"
+            label="Add a row"
             icon={<IconPlus size={14} />}
             size="sm"
             onClick={() =>
@@ -243,6 +260,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
               })
             }
           />
+          )}
         </span>
       </div>
       {open ? node.children.map((c) => <Row key={c.id} node={c} depth={depth + 1} />) : null}
@@ -266,7 +284,7 @@ export function RowMenu({ node }: { node: Pick<TreeNode, "id" | "title"> }) {
         <IconButton label={`More actions for ${node.title || "Untitled"}`} icon={<IconMore size={14} />} size="sm" />
       </DM.Trigger>
       <DM.Portal>
-        <DM.Content align="start" sideOffset={4} className="z-50 min-w-48 rounded-md border border-line bg-canvas p-1">
+        <DM.Content align="start" sideOffset={4} className="pop-in z-50 min-w-48 rounded-md border border-line bg-canvas p-1">
           <DM.Item className={itemClass} onSelect={() => start(async () => void (await setFavorite(node.id, !fav)))}>
             <IconStar size={15} /> {fav ? "Remove from Favorites" : "Add to Favorites"}
           </DM.Item>

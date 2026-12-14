@@ -1,0 +1,227 @@
+"use client";
+
+/*
+ * The "+" menu wherever something can be added to a teamspace, My pages or a page: "Page", or "Table ▸"
+ * with the built-in templates and the workspace's saved ones. Opens on hover (150 ms intent), click, tap,
+ * or Enter/Space/Arrow down on the focused trigger; stays open while the pointer is over it.
+ */
+import { DropdownMenu as DM } from "radix-ui";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition, type PointerEvent, type ReactNode } from "react";
+import { createDatabase, deleteDbTemplate, listDbTemplates, renameDbTemplate } from "@/server/database-actions";
+import { createPage, setTeamspaceShowProgress } from "@/server/actions";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { Field, Input } from "@/components/ui/Input";
+import { IconCheck, IconChevronRight, IconPage, IconPencil, IconTable, IconTrash } from "@/components/ui/icons";
+import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
+
+type Saved = Awaited<ReturnType<typeof listDbTemplates>>[number];
+let savedCache: Saved[] | null = null;
+
+export const menuClass = "pop-in z-50 min-w-48 rounded-md border border-line bg-canvas p-1";
+export const itemClass = "flex min-h-8 cursor-default items-center gap-2.5 rounded-xs px-2.5 text-base text-ink-2 outline-none data-[highlighted]:text-ink data-[disabled]:opacity-45";
+
+/** `showProgress` (teamspace headers only) adds the "Progress bar" toggle for that teamspace. */
+export function AddMenu({
+  teamspaceId = null,
+  parentId = null,
+  showProgress,
+  trigger,
+  onCreated,
+}: {
+  teamspaceId?: string | null;
+  parentId?: string | null;
+  showProgress?: boolean;
+  trigger: ReactNode;
+  onCreated?: () => void;
+}) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState<Saved[] | null>(savedCache);
+  const [renaming, setRenaming] = useState<Saved | null>(null);
+  const [deleting, setDeleting] = useState<Saved | null>(null);
+  const [pending, start] = useTransition();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const refresh = () => listDbTemplates().then((t) => setSaved((savedCache = t)));
+  useEffect(() => {
+    if (open) void refresh();
+  }, [open]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const later = (v: boolean) => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setOpen(v), v ? 150 : 200);
+  };
+  const hover = {
+    onPointerEnter: (e: PointerEvent) => e.pointerType === "mouse" && later(true),
+    onPointerLeave: (e: PointerEvent) => e.pointerType === "mouse" && later(false),
+  };
+
+  const make = (template?: string) =>
+    start(async () => {
+      const r = template ? await createDatabase({ teamspaceId, parentId, template }) : await createPage({ teamspaceId, parentId });
+      if (!r.ok) return alert(r.error);
+      onCreated?.();
+      router.push(`/p/${r.data}`);
+    });
+
+  return (
+    <>
+      <DM.Root open={open} onOpenChange={setOpen} modal={false}>
+        <DM.Trigger
+          asChild
+          disabled={pending}
+          {...hover}
+          onPointerDown={(e) => {
+            // A mouse click always opens (a hover may have opened it already); touch keeps Radix's tap toggle.
+            if (e.pointerType !== "mouse") return;
+            e.preventDefault();
+            clearTimeout(timer.current);
+            setOpen(true);
+          }}
+        >
+          {trigger}
+        </DM.Trigger>
+        <DM.Portal>
+          <DM.Content align="start" sideOffset={4} className={menuClass} {...hover}>
+            <DM.Item className={itemClass} onSelect={() => make()}>
+              <IconPage size={15} /> Page
+            </DM.Item>
+            <DM.Sub>
+              <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
+                <IconTable size={15} /> <span className="flex-1">Table</span> <IconChevronRight size={14} className="text-ink-3" />
+              </DM.SubTrigger>
+              <DM.Portal>
+                <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} max-h-[min(560px,80dvh)] w-80 overflow-y-auto`} {...hover}>
+                  {BUILTIN_TEMPLATES.map((t) => (
+                    <DM.Item key={t.key} className={`${itemClass} items-start py-1.5`} textValue={t.name} onSelect={() => make(t.key)}>
+                      <span className="w-4 shrink-0 pt-px text-center text-sm">{t.definition.icon ?? <IconTable size={15} className="inline" />}</span>
+                      <span className="flex min-w-0 flex-col">
+                        <span>{t.name}</span>
+                        <span className="truncate text-sm text-ink-3">{t.description}</span>
+                      </span>
+                    </DM.Item>
+                  ))}
+                  {saved?.length ? (
+                    <>
+                      <DM.Separator className="my-1 h-px bg-line" />
+                      <DM.Label className="px-2.5 py-1 text-xs text-ink-3">Saved templates</DM.Label>
+                      {saved.map((t) => (
+                        <div key={t.id} className="group flex items-start">
+                          <DM.Item className={`${itemClass} min-w-0 flex-1 items-start py-1.5`} textValue={t.name} onSelect={() => make(t.id)}>
+                            <IconTable size={15} className="mt-0.5 shrink-0" />
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate">{t.name}</span>
+                              {t.description ? <span className="truncate text-sm text-ink-3">{t.description}</span> : null}
+                            </span>
+                          </DM.Item>
+                          <DM.Item
+                            aria-label={`Rename ${t.name}`}
+                            className={`${itemClass} size-8 justify-center px-0 opacity-0 group-hover:opacity-100 data-[highlighted]:opacity-100`}
+                            onSelect={() => setRenaming(t)}
+                          >
+                            <IconPencil size={14} />
+                          </DM.Item>
+                          {t.mine ? (
+                            <DM.Item
+                              aria-label={`Delete ${t.name}`}
+                              className={`${itemClass} size-8 justify-center px-0 opacity-0 group-hover:opacity-100 data-[highlighted]:opacity-100`}
+                              onSelect={() => setDeleting(t)}
+                            >
+                              <IconTrash size={14} />
+                            </DM.Item>
+                          ) : null}
+                        </div>
+                      ))}
+                    </>
+                  ) : null}
+                </DM.SubContent>
+              </DM.Portal>
+            </DM.Sub>
+            {teamspaceId && showProgress !== undefined ? (
+              <>
+                <DM.Separator className="my-1 h-px bg-line" />
+                <DM.CheckboxItem
+                  className={itemClass}
+                  checked={showProgress}
+                  onCheckedChange={(on) => start(async () => void (await setTeamspaceShowProgress(teamspaceId, on === true)))}
+                >
+                  <span className="grid w-[15px] place-items-center">
+                    <DM.ItemIndicator>
+                      <IconCheck size={14} />
+                    </DM.ItemIndicator>
+                  </span>
+                  Progress bar
+                </DM.CheckboxItem>
+              </>
+            ) : null}
+          </DM.Content>
+        </DM.Portal>
+      </DM.Root>
+      {renaming ? <RenameTemplate key={renaming.id} template={renaming} onDone={() => (setRenaming(null), void refresh())} /> : null}
+      <Dialog
+        open={Boolean(deleting)}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title="Delete template?"
+        description={`“${deleting?.name}” will be removed for everyone in the workspace. Tables made from it stay as they are.`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleting(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() =>
+                start(async () => {
+                  const r = await deleteDbTemplate(deleting!.id);
+                  if (!r.ok) alert(r.error);
+                  setDeleting(null);
+                  await refresh();
+                })
+              }
+            >
+              Delete
+            </Button>
+          </>
+        }
+      />
+    </>
+  );
+}
+
+function RenameTemplate({ template, onDone }: { template: Saved; onDone: () => void }) {
+  const [name, setName] = useState(template.name);
+  const [error, setError] = useState<string>();
+  const [pending, start] = useTransition();
+  const save = () =>
+    start(async () => {
+      const r = await renameDbTemplate(template.id, name);
+      if (!r.ok) return setError(r.error);
+      onDone();
+    });
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onDone()}
+      title="Rename template"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onDone}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={save} disabled={pending}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={(e) => (e.preventDefault(), save())}>
+        <Field label="Name" error={error}>
+          {(p) => <Input {...p} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus />}
+        </Field>
+      </form>
+    </Dialog>
+  );
+}

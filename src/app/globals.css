@@ -643,7 +643,7 @@
  * shadow, and selection and hover marked by ink, never a fill (Reckon DESIGN.md §0).
  */
 .pbs-editor .bn-container[data-color-scheme] {
-  --bn-font-family: var(--font-reckon-sans), ui-sans-serif, system-ui, sans-serif;
+  --bn-font-family: var(--font-editor, var(--font-global, var(--font-reckon-sans))), ui-sans-serif, system-ui, sans-serif;
   --bn-border-radius: 6px;
   --bn-shadow-medium: none;
   --bn-shadow-light: none;
@@ -665,8 +665,10 @@
 }
 .pbs-editor .bn-editor {
   padding-inline: 0;
-  font-size: 15px;
-  line-height: 1.6;
+  /* 15 px at the 14 px default; Settings can override (src/lib/appearance.ts). The family beats BlockNote's own Inter. */
+  font-family: var(--bn-font-family);
+  font-size: var(--fs-editor, calc(var(--fs-global, 14px) * 15 / 14));
+  line-height: var(--lh-editor, 1.6);
 }
 .pbs-editor .mantine-Menu-dropdown,
 .pbs-editor .bn-suggestion-menu,
@@ -691,13 +693,14 @@
   padding-top: 16px;
   line-height: 1.35;
 }
-.pbs-editor [data-content-type="heading"][data-level="1"] { --level: 1.6em; padding-top: 28px; } /* 24 px */
-.pbs-editor [data-content-type="heading"][data-level="2"] { --level: 1.3334em; padding-top: 24px; } /* 20 px */
-.pbs-editor [data-content-type="heading"][data-level="3"] { --level: 1.1334em; padding-top: 20px; } /* 17 px */
-.pbs-editor [data-prev-level="1"] { --prev-level: 1.6em; }
-.pbs-editor [data-prev-level="2"] { --prev-level: 1.3334em; }
-.pbs-editor [data-prev-level="3"] { --prev-level: 1.1334em; }
+.pbs-editor [data-content-type="heading"][data-level="1"] { --level: calc(var(--fs-headings, 1em) * 1.6); padding-top: 28px; } /* 24 px */
+.pbs-editor [data-content-type="heading"][data-level="2"] { --level: calc(var(--fs-headings, 1em) * 1.3334); padding-top: 24px; } /* 20 px */
+.pbs-editor [data-content-type="heading"][data-level="3"] { --level: calc(var(--fs-headings, 1em) * 1.1334); padding-top: 20px; } /* 17 px */
+.pbs-editor [data-prev-level="1"] { --prev-level: calc(var(--fs-headings, 1em) * 1.6); }
+.pbs-editor [data-prev-level="2"] { --prev-level: calc(var(--fs-headings, 1em) * 1.3334); }
+.pbs-editor [data-prev-level="3"] { --prev-level: calc(var(--fs-headings, 1em) * 1.1334); }
 .pbs-editor [data-content-type="heading"] > :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--font-headings, var(--font-editor, var(--font-global)));
   font-weight: 600;
   letter-spacing: -0.012em;
 }
@@ -735,7 +738,8 @@
   text-decoration-color: var(--ink);
 }
 .pbs-editor .bn-inline-content code {
-  font-size: 0.9em;
+  font-family: var(--font-code, ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--fs-code, 0.9em);
   padding: 0.1em 0.3em;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -749,7 +753,8 @@
 .pbs-editor .bn-block-content[data-content-type="codeBlock"] > pre {
   --bn-suggestion-surface: var(--canvas);
   padding: 16px;
-  font-size: 13px;
+  font-family: var(--font-code, ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--fs-code, 0.8667em);
 }
 .pbs-editor [data-content-type="divider"] hr {
   border-top-color: var(--line);
@@ -790,8 +795,9 @@
   table-layout: auto;
   word-break: normal;
   overflow-wrap: break-word;
-  font-size: 14px;
-  line-height: 20px;
+  font-family: var(--font-tables, var(--font-editor, var(--font-global)));
+  font-size: var(--fs-tables, 0.9333em);
+  line-height: 1.4286;
   font-variant-numeric: tabular-nums lining-nums;
 }
 .pbs-editor .bn-editor [data-content-type="table"] :is(th, td) {
@@ -817,8 +823,8 @@
 .pbs-editor .bn-editor [data-content-type="table"] th,
 .pbs-editor .bn-editor [data-content-type="table"] th:first-child {
   padding-block: 6px;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 0.9286em;
+  line-height: 1.3846;
   font-weight: 400;
   color: var(--ink-3);
 }
@@ -1020,4 +1026,275 @@
 .pbs-editor .ProseMirror-selectednode .bn-file-name-with-icon {
   color: var(--ink);
   border-color: var(--line-strong);
+}
+
+/* ProgressBar sheen: a soft light band drifting across the fill. */
+.pbs-sheen {
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.25), transparent);
+  animation: pbs-sheen 2.4s ease-in-out infinite;
+}
+@keyframes pbs-sheen {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+/*
+ * Sidebar collapse and resize (src/components/shell/SidebarCollapse.tsx). State sits on <html>, set before paint.
+ * Unlayered, so these win over the Tailwind grid classes on .app-frame.
+ */
+.app-sidebar-open,
+.app-sidebar-edge,
+.app-sidebar-resizer {
+  display: none;
+}
+@media (min-width: 768px) {
+  .app-frame {
+    transition: grid-template-columns 180ms ease;
+  }
+  .app-frame > #app-sidebar ~ * {
+    grid-column: 2;
+  }
+  #app-sidebar {
+    overflow-x: clip;
+  }
+  html[data-sidebar="collapsed"] .app-frame {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+  /* Collapsed: off screen; peeking: an overlay below the open button, with a hairline and no shadow. */
+  html[data-sidebar="collapsed"] #app-sidebar {
+    position: fixed;
+    z-index: 40;
+    top: 48px;
+    bottom: 8px;
+    left: 0;
+    width: 64px;
+    height: auto;
+    border: 1px solid var(--line);
+    border-left: 0;
+    border-radius: 0 8px 8px 0;
+    background: var(--canvas);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 180ms ease, visibility 0s linear 180ms;
+  }
+  html[data-sidebar="collapsed"][data-sidebar-peek] #app-sidebar,
+  html[data-sidebar="collapsed"] #app-sidebar:focus-within {
+    transform: none;
+    visibility: visible;
+    transition: transform 180ms ease;
+  }
+  html[data-sidebar="collapsed"] .app-sidebar-open {
+    display: grid;
+    position: fixed;
+    z-index: 41;
+    top: 8px;
+    left: 8px;
+  }
+  html[data-sidebar="collapsed"] .app-sidebar-edge {
+    display: block;
+    position: fixed;
+    z-index: 39;
+    inset: 0 auto 0 0;
+    width: 8px;
+  }
+}
+@media (min-width: 1180px) {
+  .app-frame {
+    grid-template-columns: var(--sidebar-w, 240px) minmax(0, 1fr);
+  }
+  html[data-sidebar="collapsed"] #app-sidebar {
+    width: var(--sidebar-w, 240px);
+  }
+  .app-sidebar-resizer {
+    display: block;
+    position: absolute;
+    z-index: 10;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .app-sidebar-resizer::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 1px;
+  }
+  .app-sidebar-resizer:hover::after,
+  .app-sidebar-resizer:focus-visible::after,
+  html[data-sidebar-resizing] .app-sidebar-resizer::after {
+    width: 2px;
+    background: var(--ink-3);
+  }
+  .app-sidebar-resizer:focus-visible {
+    outline: none;
+  }
+}
+html[data-sidebar-resizing] .app-frame {
+  transition: none;
+}
+html[data-sidebar-resizing] {
+  cursor: col-resize;
+  user-select: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-frame,
+  #app-sidebar {
+    transition: none !important;
+  }
+}
+
+/*
+ * Appearance settings (src/lib/appearance.ts, /settings). The (app) layout sets --font-global and
+ * --fs-global on :root, plus --font-<section> / --fs-<section> for each section the person
+ * overrides; every region falls back to the global value. --fs-global scales the root font size,
+ * so every rem-based text size scales with it (14 px = today's 16 px root).
+ */
+html {
+  font-family: var(--font-global, var(--font-sans));
+  font-size: calc(var(--fs-global, 14px) * 16 / 14);
+  /* Spacing stays in px (0.25rem at the default 16 px root) so a bigger font grows the text, not the layout. */
+  --spacing: 4px;
+}
+/*
+ * Regions with their own size and family. --fs-r is the region's base size; inside a region the
+ * Tailwind text sizes are re-expressed from it, which gives the same px as before when the region
+ * isn't overridden (--fs-r = --fs-global and rem = --fs-global * 16 / 14).
+ */
+aside[aria-label="Primary"] {
+  --fs-r: var(--fs-sidebar, var(--fs-global, 14px));
+  font-family: var(--font-sidebar, var(--font-global));
+}
+main table {
+  --fs-r: var(--fs-tables, var(--fs-global, 14px));
+  font-family: var(--font-tables, var(--font-global));
+}
+:is([role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) {
+  --fs-r: var(--fs-ui, var(--fs-global, 14px));
+  font-family: var(--font-ui, var(--font-global));
+}
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]) {
+  font-size: var(--fs-r);
+}
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-xs,
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-xs { font-size: calc(var(--fs-r) * 12 / 14); }
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-xs:not([class*="leading-"]),
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-xs:not([class*="leading-"]) { line-height: calc(var(--fs-r) * 16 / 14); }
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-sm,
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-sm { font-size: calc(var(--fs-r) * 13 / 14); }
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-sm:not([class*="leading-"]),
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-sm:not([class*="leading-"]) { line-height: calc(var(--fs-r) * 18 / 14); }
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-base,
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-base { font-size: calc(var(--fs-r) * 14 / 14); }
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-base:not([class*="leading-"]),
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-base:not([class*="leading-"]) { line-height: calc(var(--fs-r) * 20 / 14); }
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-md,
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-md { font-size: calc(var(--fs-r) * 15 / 14); }
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-md:not([class*="leading-"]),
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-md:not([class*="leading-"]) { line-height: calc(var(--fs-r) * 22 / 14); }
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-lg,
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-lg { font-size: calc(var(--fs-r) * 17 / 14); }
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press) .text-lg:not([class*="leading-"]),
+:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .bn-toolbar, .bn-suggestion-menu, .mantine-Menu-dropdown, .press).text-lg:not([class*="leading-"]) { line-height: calc(var(--fs-r) * 24 / 14); }
+/* Headings outside the editor: page titles follow the headings family and size. */
+main :is(h1.text-title, textarea[aria-label="Page title"]) {
+  font-family: var(--font-headings, var(--font-global));
+}
+main h1.text-title {
+  font-size: calc(var(--fs-headings, var(--fs-global, 14px)) * 20 / 14);
+  line-height: 1.3;
+}
+main textarea[aria-label="Page title"] {
+  font-size: calc(var(--fs-headings, var(--fs-global, 14px)) * 32 / 14);
+}
+
+/* ================================================================== */
+/* Motion (from Reckon)                                                 */
+/* ================================================================== */
+/*
+ * Reckon (apps/web/src/lib/motion.ts, MOTION_SPEC.md) plays every motion on a damped spring.
+ * PBS's src/lib/motion.ts is a byte-for-byte copy, used by Dialog, Popover and Tooltip through
+ * motion/react. These are the same springs as CSS `linear()` easings, sampled from the closed form
+ * every 10 ms from rest (how Motion hands a spring to WAAPI), for surfaces that animate in CSS.
+ * Already above: --ease-spring-micro / --duration-spring-micro (press), --ease-spring-stagger /
+ * --duration-spring-stagger (`enter`), the reckon-rise and reckon-fade-in keyframes and the global
+ * reduced-motion reset. Enter only: like Reckon, menus, popovers and dialogs unmount at once on close;
+ * only toasts fade out (150 ms).
+ */
+:root {
+  /* popover: k 500, c 40 (ζ 0.89). Popover, tooltip, menu, dialog: 6 px rise + scale 0.96 → 1. Measured in Reckon: 200 ms. */
+  --ease-spring-popover: linear(0, 0.0219, 0.0767, 0.1513, 0.2362, 0.3244, 0.4113, 0.4937, 0.5697, 0.6383, 0.6991, 0.7522, 0.798, 0.837, 0.8698, 0.8972, 0.9197, 0.9381, 0.953, 0.9649, 1);
+  --duration-spring-popover: 200ms;
+  /* toast: k 380, c 33 (ζ 0.85). Toast rises 64 px from the bottom edge. */
+  --ease-spring-toast: linear(0, 0.0408, 0.1367, 0.2581, 0.3852, 0.5063, 0.6148, 0.7076, 0.7843, 0.8457, 0.8934, 0.9296, 0.9562, 0.9752, 0.9882, 0.9968, 1.0021, 1.0051, 1.0065, 1.0068, 1.0065, 1.0058, 1.005, 1.0041, 1.0033, 1);
+  --duration-spring-toast: 400ms;
+  /* list: k 484, c 44 (ζ 1). Row enter/exit and reorder. */
+  --ease-spring-list: linear(0, 0.0492, 0.1572, 0.2848, 0.4109, 0.5252, 0.6235, 0.7052, 0.7716, 0.8246, 0.8662, 0.8986, 0.9235, 0.9426, 0.9571, 0.968, 0.9762, 0.9824, 0.987, 0.9904, 0.993, 0.9948, 0.9962, 0.9972, 0.998, 1);
+  --duration-spring-list: 400ms;
+  /* layout: k 576, c 53 (ζ 1.10, overdamped). Large moves and panels: sheets, the sidebar collapse. */
+  --ease-spring-layout: linear(0, 0.0959, 0.2712, 0.4431, 0.5863, 0.6974, 0.7808, 0.842, 0.8865, 0.9186, 0.9417, 0.9583, 0.9702, 0.9787, 0.9848, 0.9891, 0.9922, 0.9944, 0.996, 0.9972, 0.998, 0.9985, 0.999, 0.9993, 0.9995, 1);
+  --duration-spring-layout: 550ms;
+  /* dial: k 361, c 38 (ζ 1). Progress fill, 0 → value and old → new. */
+  --ease-spring-dial: linear(0, 0.0664, 0.2042, 0.3568, 0.498, 0.6178, 0.7143, 0.7895, 0.8467, 0.8893, 0.9208, 0.9436, 0.9601, 0.9719, 0.9803, 0.9862, 0.9904, 0.9934, 0.9954, 0.9968, 0.9978, 0.9985, 0.999, 0.9993, 0.9995, 1);
+  --duration-spring-dial: 550ms;
+  /* Opacity never rides a spring: a 150 ms ease-out tween (Reckon fades.base), 120 ms for micro, 200 ms for page entry. */
+  --duration-fade: 150ms;
+}
+
+@keyframes reckon-pop {
+  from {
+    transform: translate3d(0, 6px, 0) scale(0.96);
+  }
+}
+@keyframes reckon-toast-rise {
+  from {
+    transform: translate3d(0, 64px, 0);
+  }
+}
+@keyframes reckon-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/*
+ * Popover, menu and picker entrance (Reckon presets.popover): 6 px rise and scale 0.96 → 1 on the popover
+ * spring from the Radix transform origin, opacity over 150 ms ease-out. Reduced motion: the fade alone.
+ */
+@utility pop-in {
+  transform-origin: var(--radix-popper-transform-origin, center);
+  animation:
+    reckon-pop var(--duration-spring-popover) var(--ease-spring-popover) backwards,
+    reckon-fade-in var(--duration-fade) ease-out backwards;
+  @media (prefers-reduced-motion: reduce) {
+    animation: reckon-fade-in var(--duration-fade) ease-out backwards !important;
+  }
+}
+
+/*
+ * Toast (Reckon presets.toast): rises 64 px on the toast spring with a 150 ms fade; leaves by fading
+ * 150 ms. Drive it with data-state="open" | "closed". Reduced motion: fades only.
+ */
+@utility toast-in {
+  &[data-state="open"] {
+    animation:
+      reckon-toast-rise var(--duration-spring-toast) var(--ease-spring-toast) backwards,
+      reckon-fade-in var(--duration-fade) ease-out backwards;
+  }
+  &[data-state="closed"] {
+    animation: reckon-fade-out var(--duration-fade) ease-out forwards;
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &[data-state="open"] {
+      animation: reckon-fade-in var(--duration-fade) ease-out backwards !important;
+    }
+    &[data-state="closed"] {
+      animation: reckon-fade-out var(--duration-fade) ease-out forwards !important;
+    }
+  }
 }

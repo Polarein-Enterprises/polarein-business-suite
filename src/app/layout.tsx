@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { SIDEBAR_SCRIPT } from "@/lib/sidebar";
 import { TooltipProvider } from "@/components/ui/Tooltip";
 import { fontVariables } from "./fonts";
 import "./globals.css";
@@ -13,7 +14,11 @@ export const viewport: Viewport = { themeColor: "#000000", colorScheme: "dark", 
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={fontVariables} style={{ colorScheme: "dark" }}>
+    <html lang="en" className={fontVariables} style={{ colorScheme: "dark" }} suppressHydrationWarning>
+      <head>
+        {/* Sidebar collapsed state and width, before the first paint (src/components/shell/SidebarCollapse.tsx). */}
+        <script dangerouslySetInnerHTML={{ __html: SIDEBAR_SCRIPT }} />
+      </head>
       <body className="min-h-dvh bg-canvas text-ink antialiased">
         <TooltipProvider>{children}</TooltipProvider>
       </body>

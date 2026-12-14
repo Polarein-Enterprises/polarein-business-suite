@@ -44,28 +44,37 @@ export async function requireTeamspace(user: CurrentUser, teamspaceId: string) {
   if (!(await myTeamspaceIds(user)).includes(teamspaceId)) throw new AppError("FORBIDDEN", "You're not in this teamspace.");
 }
 
+/** SQL condition: the page isn't a database row (rows show inside their table, not in page trees). */
+const notARow = sql`not exists (select 1 from pages db where db.id = ${pages.parentId} and db.kind = 'database')`;
+
 export async function getSidebar(user: CurrentUser) {
   const tsIds = await myTeamspaceIds(user);
-  const [tsRows, pageRows, favRows] = await Promise.all([
+  const [tsRows, pageRows, favRows, people] = await Promise.all([
     tsIds.length
       ? db
-          .select({ id: teamspaces.id, name: teamspaces.name, iconEmoji: teamspaces.iconEmoji, position: teamspaceMembers.sidebarPosition })
+          .select({ id: teamspaces.id, name: teamspaces.name, iconEmoji: teamspaces.iconEmoji, iconUrl: teamspaces.iconUrl, position: teamspaceMembers.sidebarPosition, showProgress: teamspaces.showProgress })
           .from(teamspaces)
           .innerJoin(teamspaceMembers, and(eq(teamspaceMembers.teamspaceId, teamspaces.id), eq(teamspaceMembers.userId, user.id)))
           .where(inArray(teamspaces.id, tsIds))
       : [],
     // ponytail: loads every live page I can see in one query; switch to per-level loading (getChildPages) past a few thousand pages.
     db
-      .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, title: pages.title, iconEmoji: pages.iconEmoji, position: pages.position })
+      .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, title: pages.title, iconEmoji: pages.iconEmoji, position: pages.position, kind: pages.kind })
       .from(pages)
-      .where(and(isNull(pages.deletedAt), visibleTo(user, tsIds))),
+      .where(and(isNull(pages.deletedAt), visibleTo(user, tsIds), notARow)),
     db
       .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, position: favorites.position })
       .from(favorites)
       .innerJoin(pages, eq(pages.id, favorites.pageId))
       .where(and(eq(favorites.userId, user.id), isNull(pages.deletedAt), visibleTo(user, tsIds))),
+    // The sidebar People group: drag them onto a teamspace from any page.
+    db
+      .select({ id: users.id, name: users.name, jobTitle: users.jobTitle, email: users.email })
+      .from(users)
+      .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true)))
+      .orderBy(asc(users.name)),
   ]);
-  return { teamspaces: tsRows, pages: pageRows, favorites: favRows };
+  return { teamspaces: tsRows, pages: pageRows, favorites: favRows, people };
 }
 export type Sidebar = Awaited<ReturnType<typeof getSidebar>>;
 
@@ -81,9 +90,9 @@ export async function getTeamspaceOverview(user: CurrentUser, teamspaceId: strin
       .where(eq(teamspaceMembers.teamspaceId, teamspaceId))
       .orderBy(asc(users.name)),
     db
-      .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, title: pages.title, iconEmoji: pages.iconEmoji, position: pages.position, lastEditedAt: pages.lastEditedAt })
+      .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, title: pages.title, iconEmoji: pages.iconEmoji, position: pages.position, lastEditedAt: pages.lastEditedAt, kind: pages.kind })
       .from(pages)
-      .where(and(eq(pages.teamspaceId, teamspaceId), isNull(pages.deletedAt))),
+      .where(and(eq(pages.teamspaceId, teamspaceId), isNull(pages.deletedAt), notARow)),
     db
       .select({ id: teamspaceResources.id, title: teamspaceResources.title, url: teamspaceResources.url })
       .from(teamspaceResources)
@@ -121,8 +130,8 @@ export async function getPage(user: CurrentUser, pageId: string) {
       select p.id, p.parent_id, p.title, p.icon_emoji, up.depth + 1 from pages p join up on p.id = up.parent_id where up.depth < 100
     ) select id, title, icon_emoji, depth from up order by depth desc`);
   const [home] = page.teamspaceId
-    ? await db.select({ name: teamspaces.name, iconEmoji: teamspaces.iconEmoji }).from(teamspaces).where(eq(teamspaces.id, page.teamspaceId))
-    : [{ name: "My pages", iconEmoji: null }];
+    ? await db.select({ name: teamspaces.name, iconEmoji: teamspaces.iconEmoji, iconUrl: teamspaces.iconUrl }).from(teamspaces).where(eq(teamspaces.id, page.teamspaceId))
+    : [{ name: "My pages", iconEmoji: null, iconUrl: null }];
   const [fav] = await db.select({ p: favorites.pageId }).from(favorites).where(and(eq(favorites.userId, user.id), eq(favorites.pageId, pageId)));
   return {
     page,

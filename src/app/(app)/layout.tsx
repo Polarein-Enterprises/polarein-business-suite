@@ -3,13 +3,21 @@ import { getSidebar } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
 import { db, schema } from "@/server/db";
 import { eq } from "drizzle-orm";
+import { readSettings, toCssText, toCssVars } from "@/lib/appearance";
+import { SettingsShortcut } from "@/components/settings/SettingsShortcut";
+import { RouteEnter } from "@/components/ui/RouteEnter";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentUser();
   const [sidebar, [ws]] = await Promise.all([getSidebar(user), db.select({ name: schema.workspaces.name }).from(schema.workspaces).where(eq(schema.workspaces.id, user.workspaceId))]);
   return (
-    <Shell sidebar={sidebar} workspaceName={ws?.name ?? ""} userName={user.name}>
-      {children}
-    </Shell>
+    <>
+      {/* Appearance settings as :root variables, server-rendered before the shell so the first paint already uses them. Values are sanitised in appearance.ts. */}
+      <style id="pbs-appearance" dangerouslySetInnerHTML={{ __html: toCssText(toCssVars(readSettings(user.settings))) }} />
+      <SettingsShortcut />
+      <Shell sidebar={sidebar} workspaceName={ws?.name ?? ""} userName={user.name}>
+        <RouteEnter>{children}</RouteEnter>
+      </Shell>
+    </>
   );
 }

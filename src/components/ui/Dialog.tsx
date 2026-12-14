@@ -55,7 +55,7 @@ function Overlay() {
 }
 
 /** Centred dialog for confirmations and short forms: canvas, 1 px hairline, soft shadow in light only. */
-export function Dialog({ open, onOpenChange, trigger, title, description, children, footer }: BaseProps) {
+export function Dialog({ open, onOpenChange, trigger, title, description, children, footer, className }: BaseProps & { className?: string }) {
   const t = useMotionTokens();
   return (
     <RD.Root open={open} onOpenChange={onOpenChange}>
@@ -68,7 +68,7 @@ export function Dialog({ open, onOpenChange, trigger, title, description, childr
               initial={t.presets.popover.initial}
               animate={t.presets.popover.animate}
               transition={t.transition.popover}
-              className="pointer-events-auto flex max-h-[85dvh] w-full max-w-lg flex-col gap-4 overflow-auto rounded-lg border border-line bg-canvas p-5 shadow-3"
+              className={cx("pointer-events-auto flex max-h-[85dvh] w-full max-w-lg flex-col gap-4 overflow-auto rounded-lg border border-line bg-canvas p-5 shadow-3", className)}
             >
               <Header title={title} description={description} />
               {children}
