@@ -1,7 +1,7 @@
 "use client";
 
 /* Data for page components: one cached request per table, reloads on focus and after any component write. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { loadTable } from "@/server/component-actions";
 
 
@@ -23,6 +23,56 @@ export function fetchTable(id: string): Promise<Res<TableData>> {
 export function tableChanged(id: string) {
   tableCache.delete(id);
   window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: id }));
+}
+
+/* 7.2.15 (TB-15): one EventSource per table per tab (src/app/api/databases/[id]/stream), shared by every mounted view. */
+type Live = { subs: Set<() => void>; es?: EventSource; timer?: number; retry?: number; wait: number; dropped: boolean };
+const live = new Map<string, Live>();
+function connect(id: string, l: Live) {
+  const es = (l.es = new EventSource(`/api/databases/${id}/stream`));
+  // Writes land in bursts (a cell plus the rollups it reaches): one re-run per 300 ms.
+  const ping = () => {
+    clearTimeout(l.timer);
+    l.timer = window.setTimeout(() => (tableChanged(id), l.subs.forEach((f) => f())), 300);
+  };
+  es.onmessage = ping;
+  es.onopen = () => {
+    l.wait = 1000;
+    if (l.dropped) ping(); // pings may have been missed while away
+    l.dropped = false;
+  };
+  es.onerror = () => {
+    es.close(); // reconnect here, with backoff, rather than the browser's fixed retry
+    if (live.get(id) !== l) return;
+    l.dropped = true;
+    l.retry = window.setTimeout(() => connect(id, l), l.wait);
+    l.wait = Math.min(l.wait * 2, 30_000);
+  };
+}
+/**
+ * Keeps a mounted view live: when the table changes on any screen, fires tableChanged (components and embedded
+ * views reload) and `onPing` (a server-rendered view refreshes). ponytail: this tab's own writes also ping back
+ * once (one extra re-run); tag pings with a tab id if that shows up as load.
+ */
+export function useTableStream(id: string | null | undefined, onPing?: () => void) {
+  const cb = useRef(onPing);
+  useEffect(() => void (cb.current = onPing));
+  useEffect(() => {
+    if (!id) return;
+    let l = live.get(id);
+    if (!l) live.set(id, (l = { subs: new Set(), wait: 1000, dropped: false }));
+    const f = () => cb.current?.();
+    l.subs.add(f);
+    if (!l.es) connect(id, l);
+    return () => {
+      l.subs.delete(f);
+      if (l.subs.size) return;
+      live.delete(id);
+      l.es?.close();
+      clearTimeout(l.timer);
+      clearTimeout(l.retry);
+    };
+  }, [id]);
 }
 
 /** Loads `key`'s data, keeps the last result while reloading, and reloads on focus and after any component write. */

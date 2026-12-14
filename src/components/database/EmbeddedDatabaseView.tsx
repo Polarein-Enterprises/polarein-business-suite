@@ -6,15 +6,17 @@
  * popovers while keeping its own saved `database_views` spec independent from the source table's tabs.
  */
 import Link from "next/link";
-import { useCallback, useEffect, useState, useTransition, type ComponentType } from "react";
-import { loadLinkedView, updateLinkedView, type LinkedViewPayload } from "@/server/linked-view-actions";
+import { useCallback, useEffect, useRef, useState, useTransition, type ComponentType } from "react";
+import { claimEmbeddedView, loadLinkedView, updateLinkedView, type LinkedViewPayload } from "@/server/linked-view-actions";
+import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { addRowFrom } from "@/server/template-actions";
-import { CHANGED_EVENT, tableChanged } from "@/components/editor/components/data";
+import { CHANGED_EVENT, tableChanged, useTableStream } from "@/components/editor/components/data";
 import { IconArrowUpRight, IconPlus, IconTable } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { fieldClass } from "@/components/ui/Input";
 import { atLeast } from "@/lib/access";
 import { VIEW_TYPES, type ViewSpec, type ViewType } from "@/lib/views/spec";
-import type { ViewProps, ViewState } from "./DatabaseView";
+import { mergeComputed, type ViewProps, type ViewState } from "./DatabaseView";
 import { FilterEditor } from "./toolbar/FilterEditor";
 import { GroupEditor } from "./toolbar/GroupEditor";
 import { PropertiesMenu } from "./toolbar/PropertiesMenu";
@@ -23,11 +25,12 @@ import { TableView } from "./views/TableView";
 import { BoardView } from "./views/BoardView";
 import { ListView } from "./views/ListView";
 import { NumberView } from "./views/NumberView";
+import { WorkloadView } from "./views/WorkloadView";
 import { GalleryView } from "./views/GalleryView";
 import { CalendarView } from "./views/CalendarView";
 import { TimelineView } from "./views/TimelineView";
 import { ChartView } from "./views/ChartView";
-import type { TableRow } from "@/server/views";
+import type { DateWindow, TableRow } from "@/server/views";
 
 const VIEW_COMPONENTS: Partial<Record<ViewType, ComponentType<ViewProps>>> = {
   table: TableView,
@@ -38,6 +41,7 @@ const VIEW_COMPONENTS: Partial<Record<ViewType, ComponentType<ViewProps>>> = {
   timeline: TimelineView,
   chart: ChartView,
   number: NumberView,
+  workload: WorkloadView,
 };
 
 const TYPE_LABEL: Record<ViewType, string> = {
@@ -49,16 +53,21 @@ const TYPE_LABEL: Record<ViewType, string> = {
   timeline: "Timeline",
   chart: "Chart",
   number: "Number",
+  workload: "Workload",
 };
 
 export function EmbeddedDatabaseView({
   viewId,
   compact = false,
+  claim,
 }: {
   viewId: string;
   compact?: boolean;
+  /** M3: the block showing it, for an editor; a view owned by another block (a duplicate) is copied first and `onClaimed` gets the copy. */
+  claim?: { hostPageId: string; blockId: string; onClaimed: (viewId: string) => void };
 }) {
   const [payload, setPayload] = useState<LinkedViewPayload | null>(null);
+  useTableStream(payload?.database.id); // 7.2.15: pings fire tableChanged, which reloads this view (below)
   const [status, setStatus] = useState<"loading" | "ready" | "denied" | "missing" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
   const [viewState, setViewState] = useState<ViewState | null>(null);
@@ -66,6 +75,16 @@ export function EmbeddedDatabaseView({
   const [shown, setShown] = useState<Record<string, number>>({});
   const [search, setSearch] = useState("");
   const [adding, startAdd] = useTransition();
+  const toast = useUndo(4000);
+  const fail = (msg: string) => toast.show(msg);
+  /** Calendar (M4): the days on screen, sent with every load. */
+  const win = useRef<DateWindow | undefined>(undefined);
+  const tableIdRef = useRef<string | null>(null);
+  /** Reloads with this render's spec, rows shown and search, so a change elsewhere keeps a viewer's unsaved filters. */
+  const refresh = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    tableIdRef.current = payload?.database.id ?? null;
+  }, [payload]);
 
   const reload = useCallback(
     async (specOverride?: Partial<ViewSpec>, nextShown = shown, q = search) => {
@@ -73,7 +92,7 @@ export function EmbeddedDatabaseView({
         const res = await loadLinkedView({
           viewId,
           specOverride,
-          opts: { shown: nextShown, search: q },
+          opts: { shown: nextShown, search: q, window: win.current },
         });
         if (!res.ok) {
           setStatus("error");
@@ -101,14 +120,24 @@ export function EmbeddedDatabaseView({
   );
 
   useEffect(() => {
-    void reload();
+    let live = true;
+    void (async () => {
+      if (claim) {
+        const r = await claimEmbeddedView({ viewId, hostPageId: claim.hostPageId, hostBlockId: claim.blockId });
+        if (!live) return;
+        if (r.ok && r.data.viewId !== viewId) return claim.onClaimed(r.data.viewId); // the block re-renders with its own view
+      }
+      void reload();
+    })();
     const onChanged = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
-      if (!payload || !id || id === payload.database.id) void reload();
+      const tableId = tableIdRef.current; // the listener outlives this render's `payload`
+      if (!tableId || typeof id !== "string" || id === tableId) (refresh.current ?? reload)();
     };
     window.addEventListener(CHANGED_EVENT, onChanged);
     window.addEventListener("focus", onChanged);
     return () => {
+      live = false;
       window.removeEventListener(CHANGED_EVENT, onChanged);
       window.removeEventListener("focus", onChanged);
     };
@@ -119,19 +148,20 @@ export function EmbeddedDatabaseView({
   if (status === "denied") return <p className="py-2 text-sm text-ink-3">No access</p>;
   if (status === "missing") return <p className="py-2 text-sm text-ink-3">This linked view no longer exists.</p>;
   if (status === "error" || !payload || !viewState || !spec) {
-    return <p className="py-2 text-sm text-off-track-ink">{error ?? "Unable to show this view."}</p>;
+    return <p className="py-2 text-sm text-danger-ink">{error ?? "Unable to show this view."}</p>;
   }
 
   const ro = !atLeast(payload.tableLevel, "edit");
   const specReadOnly = !payload.canSaveView || payload.database.dbLocked;
   const Active = VIEW_COMPONENTS[spec.type] ?? TableView;
+  refresh.current = () => void reload(specReadOnly ? spec : undefined, shown, search);
 
   const applySpecPatch = (patch: Partial<ViewSpec>) => {
     const next = { ...spec, ...patch };
     setSpecState(next);
     if (!specReadOnly) {
       void updateLinkedView(viewId, { spec: next }).then((r) => {
-        if (!r.ok) alert(r.error);
+        if (!r.ok) fail(r.error);
         void reload(undefined, shown, search);
       });
     } else {
@@ -142,7 +172,8 @@ export function EmbeddedDatabaseView({
   const act: ViewProps["act"] = async (f, call) => {
     setViewState((prev) => (prev ? f(prev) : prev));
     const res = await call();
-    if (!res.ok) alert(res.error);
+    if (!res.ok) fail(res.error);
+    else setViewState((prev) => (prev ? mergeComputed(res)(prev) : prev));
     tableChanged(payload.database.id);
     await reload(specReadOnly ? spec : undefined, shown, search);
   };
@@ -170,7 +201,7 @@ export function EmbeddedDatabaseView({
     if (ro) return;
     startAdd(async () => {
       const res = await addRowFrom(payload.database.id, templateId ? { templateId } : undefined);
-      if (!res.ok) alert(res.error);
+      if (!res.ok) fail(res.error);
       tableChanged(payload.database.id);
       await reload(specReadOnly ? spec : undefined, shown, search);
     });
@@ -183,15 +214,16 @@ export function EmbeddedDatabaseView({
   };
 
   return (
-    <div className={cx("flex flex-col gap-2 rounded-md border border-(--border-hairline) bg-surface/20", compact ? "p-2.5" : "p-3")}>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+    <div className={cx("flex min-w-0 flex-col gap-2", compact ? "" : "py-1")}>
+      <UndoStatus status={toast.status} toast />
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 truncate text-sm font-semibold text-ink">
-            {payload.database.iconEmoji ? <span>{payload.database.iconEmoji}</span> : <IconTable size={14} className="text-ink-3" />}
+          <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-md font-semibold text-ink">
+            {payload.database.iconEmoji ? <span>{payload.database.iconEmoji}</span> : <IconTable size={15} className="text-ink-4" />}
             <span className="truncate">{payload.database.title || "Untitled"}</span>
           </span>
           {!payload.database.isInline ? (
-            <Link href={`/p/${payload.database.id}`} className="inline-flex items-center gap-0.5 text-xs text-ink-3 hover:text-ink">
+            <Link href={`/p/${payload.database.id}`} className="inline-flex h-6 items-center gap-0.5 rounded-sm px-1.5 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink">
               Open <IconArrowUpRight size={12} />
             </Link>
           ) : null}
@@ -201,7 +233,7 @@ export function EmbeddedDatabaseView({
             aria-label="View layout"
             value={spec.type}
             onChange={(e) => applySpecPatch({ type: e.target.value as ViewType })}
-            className="h-7 rounded-xs border border-line bg-canvas px-2 text-xs text-ink-2 outline-none"
+            className={cx(fieldClass.replace("w-full ", ""), "h-7 w-auto border-line-input px-2 text-sm")}
           >
             {VIEW_TYPES.map((t) => (
               <option key={t} value={t}>
@@ -222,16 +254,16 @@ export function EmbeddedDatabaseView({
               void reload(specReadOnly ? spec : undefined, shown, q);
             }}
             placeholder="Filter rows…"
-            className="h-7 w-28 rounded-xs border border-line bg-transparent px-2 text-xs text-ink outline-none placeholder:text-ink-3"
+            className={cx(fieldClass.replace("w-full ", ""), "h-7 w-32 border-line-input px-2 text-sm")}
           />
           {!ro ? (
             <button
               type="button"
               onClick={() => newRow()}
               disabled={adding}
-              className="inline-flex h-7 items-center gap-1 rounded-xs border border-line-strong bg-elevated px-2 text-xs text-ink hover:bg-hover disabled:opacity-45"
+              className="press inline-flex h-7 items-center gap-1.5 rounded-sm bg-accent px-2.5 text-sm font-medium text-accent-ink shadow-xs transition-colors hover:bg-accent-hover disabled:opacity-45"
             >
-              <IconPlus size={12} /> New
+              <IconPlus size={14} /> New
             </button>
           ) : null}
         </div>
@@ -253,6 +285,11 @@ export function EmbeddedDatabaseView({
         newRow={newRow}
         adding={adding}
         loadMore={loadMore}
+        search={search}
+        setWindow={(w) => {
+          win.current = w;
+          void reload(specReadOnly ? spec : undefined, shown, search);
+        }}
       />
     </div>
   );

@@ -14,13 +14,13 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition, type ComponentType, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { setFavorite, trashPage, updatePageMeta } from "@/server/actions";
-import { clearOfflineDoc } from "@/lib/offline-cleanup";
 import { updatePageOptions } from "@/server/page-tools";
 import { saveDbTemplate } from "@/server/database-actions";
 import { enableDependencies, enableSubItems } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
 import { createView, deleteView, duplicateView, moveView, previewView, setViewPersonal, updateView } from "@/server/view-actions";
-import type { TableRow, ViewData, ViewTab } from "@/server/views";
+import type { DateWindow, TableRow, ViewData, ViewTab } from "@/server/views";
+import { useTableStream } from "@/components/editor/components/data";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
@@ -28,6 +28,7 @@ import { Field, Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
 import type { Prop } from "@/lib/props/types";
+import { parentItemProp } from "@/lib/views/apply";
 import type { ViewSpec, ViewType } from "@/lib/views/spec";
 import { CommentsButton } from "@/components/editor/CommentsButton";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
@@ -53,6 +54,7 @@ import { GalleryView } from "./views/GalleryView";
 import { ListView } from "./views/ListView";
 import { NumberView } from "./views/NumberView";
 import { TimelineView } from "./views/TimelineView";
+import { WorkloadView } from "./views/WorkloadView";
 
 // The table page's own comments (page-level threads in its doc): the editor in comments-only mode.
 const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level; commentsOnly?: boolean }>;
@@ -85,7 +87,22 @@ export type ViewProps = {
   adding: boolean;
   /** "Load more" for a group path (groupPath in src/lib/views/apply.ts) that shows `have` rows. */
   loadMore: (path: string, have: number) => void;
+  /** Calendar and timeline (M4): asks the server for the rows of these days. */
+  setWindow?: (w: DateWindow) => void;
+  /** The toolbar search (views that load their own rows, like Workload, apply it themselves). */
+  search?: string;
 };
+
+/** M6: folds the {id, computed} rows a write returns (setCell, setRelationLinks) into the view's rows. */
+export const mergeComputed =
+  (r: Res) =>
+  (s: ViewState): ViewState => {
+    const rows = r.ok && "data" in r ? (r.data as { rows?: { id: string; computed: Record<string, unknown> }[] } | null)?.rows : undefined;
+    if (!Array.isArray(rows) || !rows.length) return s;
+    const by = new Map(rows.map((x) => [x.id, x.computed]));
+    const fix = (list: TableRow[]) => list.map((row) => (by.has(row.id) ? { ...row, computed: { ...row.computed, ...by.get(row.id) } } : row));
+    return { ...s, data: { ...s.data, groups: s.data.groups.map((g) => ({ ...g, rows: fix(g.rows), sub: g.sub?.map((x) => ({ ...x, rows: fix(x.rows) })) })) } };
+  };
 
 /** View types with a component. Every ViewType in §3.4 is implemented here. */
 const VIEW_COMPONENTS: Partial<Record<ViewType, ComponentType<ViewProps>>> = {
@@ -97,8 +114,9 @@ const VIEW_COMPONENTS: Partial<Record<ViewType, ComponentType<ViewProps>>> = {
   timeline: TimelineView,
   chart: ChartView,
   number: NumberView,
+  workload: WorkloadView,
 };
-const TYPE_NAME: Record<ViewType, string> = { table: "Table", board: "Board", list: "List", gallery: "Gallery", calendar: "Calendar", timeline: "Timeline", chart: "Chart", number: "Number" };
+const TYPE_NAME: Record<ViewType, string> = { table: "Table", board: "Board", list: "List", gallery: "Gallery", calendar: "Calendar", timeline: "Timeline", chart: "Chart", number: "Number", workload: "Workload" };
 const EMOJIS = "📄 📝 📌 📁 🗂️ 📊 📈 📅 🗓️ ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🧭 📦 🚚 📣".split(" ");
 
 export function DatabaseView({
@@ -143,6 +161,7 @@ export function DatabaseView({
   commentCounts?: Record<string, number>;
 }) {
   const router = useRouter();
+  useTableStream(page.id, router.refresh); // 7.2.15: a change on any screen re-runs this view
   const pathname = usePathname();
   const params = useSearchParams();
   const ro = !atLeast(level, "edit");
@@ -150,9 +169,30 @@ export function DatabaseView({
   const active = views.find((v) => v.id === activeId) ?? views[0];
   const specReadOnly = (ro || locked) && !active.personal;
   const tabKey = `${active.id ?? "default"}:${views.indexOf(active)}`;
-  const [temp, setTemp] = useState<{ tabKey: string; spec: ViewSpec; data: ViewData } | null>(null);
-  const effectiveSpecBase = temp?.tabKey === tabKey ? temp.spec : active.spec;
-  const effectiveData = temp?.tabKey === tabKey ? temp.data : data;
+  // M9: a viewer's temporary view keeps only its spec; its rows are re-run (below) whenever the server data, the search,
+  // Load more or the calendar window change, so they never go stale.
+  const [temp, setTemp] = useState<{ tabKey: string; spec: ViewSpec } | null>(null);
+  const [tempData, setTempData] = useState<ViewData | null>(null);
+  const tempOn = temp?.tabKey === tabKey;
+  const effectiveSpecBase = tempOn ? temp.spec : active.spec;
+  const effectiveData = tempOn && tempData ? tempData : data;
+  const query = params.toString();
+  useEffect(() => {
+    if (!tempOn) return setTempData(null);
+    let live = true;
+    const q = new URLSearchParams(query);
+    const shown = Object.fromEntries(q.getAll("more").flatMap((m) => (m.indexOf(":") > 0 ? [[m.slice(m.indexOf(":") + 1), Number(m.slice(0, m.indexOf(":"))) || 0]] : [])));
+    const from = q.get("from");
+    const to = q.get("to");
+    void previewView(page.id, temp.spec, { search, shown, window: from && to ? { start: from, end: to } : undefined }).then((r) => {
+      if (!live) return;
+      if (r.ok) setTempData(r.data);
+      else alert(r.error);
+    });
+    return () => {
+      live = false;
+    };
+  }, [tempOn, temp, data, search, query, page.id]);
   const [state, update] = useOptimistic<ViewState, (s: ViewState) => ViewState>({ props, data: effectiveData }, (s, f) => f(s));
   const [spec, patchSpec] = useOptimistic<ViewSpec, Partial<ViewSpec>>(effectiveSpecBase, (s, p) => ({ ...s, ...p }));
   const [, start] = useTransition();
@@ -165,6 +205,7 @@ export function DatabaseView({
         update(f);
         const r = await call();
         if (!r.ok) alert(r.error);
+        else update(mergeComputed(r));
         resolve();
       }),
     );
@@ -182,14 +223,7 @@ export function DatabaseView({
   };
   const setSpec = (patch: Partial<ViewSpec>) => {
     const next = { ...spec, ...patch };
-    if (specReadOnly) {
-      start(async () => {
-        const r = await previewView(page.id, next, { search });
-        if (r.ok) setTemp({ tabKey, spec: next, data: r.data });
-        else alert(r.error);
-      });
-      return;
-    }
+    if (specReadOnly) return setTemp({ tabKey, spec: next });
     start(async () => {
       patchSpec(patch);
       const r = await updateView(page.id, active.id, { spec: next });
@@ -201,6 +235,12 @@ export function DatabaseView({
       const rest = q.getAll("more").filter((m) => m.slice(m.indexOf(":") + 1) !== path);
       q.delete("more");
       [...rest, `${have + spec.loadLimit}:${path}`].forEach((m) => q.append("more", m));
+    });
+
+  const setWindow = (w: DateWindow) =>
+    setParams((q) => {
+      q.set("from", w.start);
+      q.set("to", w.end);
     });
 
   useEffect(() => {
@@ -219,8 +259,9 @@ export function DatabaseView({
       else alert(r.error);
     });
 
-  const hasSubItems = state.props.some((p) => p.type === "relation" && p.config?.relation?.databaseId === page.id && p.config?.relation?.limit === 1 && /parent/i.test(p.name));
-  const hasDeps = state.props.some((p) => p.type === "relation" && p.config?.relation?.databaseId === page.id && /block/i.test(p.name));
+  // L1: found by the marker createSelfRelationPair stores; tables from before it fall back to the column name.
+  const hasSubItems = Boolean(parentItemProp(state.props, page.id));
+  const hasDeps = state.props.some((p) => p.type === "relation" && p.config?.relation?.databaseId === page.id && (p.config.relation.blockedBy || /block/i.test(p.name)));
 
   const View = VIEW_COMPONENTS[spec.type] ?? TableView;
 
@@ -261,10 +302,10 @@ export function DatabaseView({
       />
       <PublicBanner level={publicLink} />
       <Editor pageId={page.id} userName={userName} level={level} commentsOnly />
-      {note ? <p className="rounded-sm border border-line px-3 py-2 text-sm text-ink-2">{note}</p> : null}
+      {note ? <p className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{note}</p> : null}
 
       <div className="flex flex-col">
-        <div className="flex min-h-10 flex-wrap items-center gap-x-1 border-b border-line">
+        <div className="flex min-h-10 flex-wrap items-center gap-x-2 border-b border-line">
           <ViewTabs
             views={views}
             active={active}
@@ -290,12 +331,12 @@ export function DatabaseView({
               })
             }
           />
-          <span className="ml-auto flex flex-wrap items-center gap-1 py-1">
+          <span className="ml-auto flex flex-wrap items-center gap-0.5 py-1 max-sm:ml-0 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
             {temp?.tabKey === tabKey ? (
               <button
                 type="button"
                 onClick={() => setTemp(null)}
-                className="inline-flex h-6 items-center gap-1 rounded-full border border-line px-2 text-xs text-ink-2 hover:text-ink"
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm bg-warning-soft px-2 text-sm font-medium text-warning-ink transition-colors hover:brightness-95"
                 title="Clear temporary view filters and sorts"
               >
                 Temporary · Reset
@@ -337,7 +378,7 @@ export function DatabaseView({
               }
             />
             {ro ? null : <FormsDialog databaseId={page.id} props={state.props} readOnly={ro} />}
-            {ro ? null : <NewRowButton databaseId={page.id} viewId={active.id} onNew={newRow} disabled={adding} canManageTemplates={!locked} />}
+            {ro ? null : <NewRowButton databaseId={page.id} viewId={active.id} viewDefaultId={spec.defaultTemplateId ?? null} onNew={newRow} disabled={adding} canManageTemplates={!locked} />}
           </span>
         </div>
         {VIEW_COMPONENTS[spec.type] ? null : <p className="border-b border-line py-2 text-sm text-ink-3">{TYPE_NAME[spec.type]} views aren&apos;t built yet, so this view shows as a table.</p>}
@@ -358,12 +399,22 @@ export function DatabaseView({
           newRow={newRow}
           adding={adding}
           loadMore={loadMore}
+          setWindow={setWindow}
+          search={search}
         />
-        <p className="num border-t border-line pt-2 text-sm text-ink-3">
+        <p className="num pt-2 text-xs text-ink-3">
           {state.data.total === state.data.all ? `${state.data.all} ${state.data.all === 1 ? "row" : "rows"}` : `${state.data.total} of ${state.data.all} rows`}
         </p>
       </div>
-      {ro ? null : <RowTemplatesDialog databaseId={page.id} viewId={active.id} viewName={active.name} props={state.props} people={people} />}
+      {ro ? null : <RowTemplatesDialog
+          databaseId={page.id}
+          viewId={active.id}
+          viewName={active.name}
+          props={state.props}
+          people={people}
+          viewDefaultId={spec.defaultTemplateId ?? null}
+          onViewDefault={specReadOnly ? undefined : (id) => setSpec({ defaultTemplateId: id })}
+        />}
     </article>
   );
 }
@@ -389,7 +440,7 @@ function ViewTabs({
   useEffect(() => setList(views), [views]);
   const [personal, setPersonal] = useState(!canEdit);
   return (
-    <div role="tablist" aria-label="Views" className="flex min-w-0 flex-wrap items-center gap-1">
+    <div role="tablist" aria-label="Views" className="flex min-w-0 flex-wrap items-center gap-1 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
       {list.map((v, i) => {
         const d = dragList(i, list.length, (from, to) => {
           const next = moveItem(list, from, to);
@@ -407,13 +458,15 @@ function ViewTabs({
             onClick={() => onPick(v.id)}
             {...(v.id && (canEdit || v.personal) ? { ...d.row, draggable: true, onDragStart: d.grip.onDragStart } : {})}
             className={cx(
-              "-mb-px flex h-10 items-center gap-1.5 border-b-2 px-1 text-base",
-              on ? "border-ink font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink",
+              "group/tab -mb-px flex h-10 shrink-0 items-center border-b-2 text-sm outline-none max-sm:h-11 focus-visible:[&>span]:outline-1 focus-visible:[&>span]:outline-(--accent-mark)",
+              on ? "border-accent font-medium text-ink" : "border-transparent text-ink-3 hover:text-ink-2",
             )}
           >
-            <IconTable size={15} />
-            <span className="max-w-40 truncate">{v.name}</span>
-            {v.personal ? <IconLock size={12} aria-label="Personal view" /> : null}
+            <span className="flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover">
+              <IconTable size={14} className={on ? "text-ink-2" : "text-ink-4"} />
+              <span className="max-w-40 truncate">{v.name}</span>
+              {v.personal ? <IconLock size={12} className="text-ink-4" aria-label="Personal view" /> : null}
+            </span>
           </button>
         );
       })}
@@ -427,7 +480,7 @@ function ViewTabs({
               {(Object.keys(TYPE_NAME) as ViewType[]).map((t) => (
                 <RP.Close key={t} asChild>
                   <button type="button" className={typeItem} onClick={() => onCreate(t, personal || !canEdit)}>
-                    <IconTable size={14} /> {TYPE_NAME[t]}
+                    <IconTable size={14} className="text-ink-4" /> {TYPE_NAME[t]}
                   </button>
                 </RP.Close>
               ))}
@@ -613,7 +666,6 @@ function Header({
                   onSelect={() =>
                     start(async () => {
                       await trashPage(page.id);
-                      void clearOfflineDoc(page.id);
                       router.push(crumbs.length ? `/p/${crumbs[crumbs.length - 1].id}` : home.href);
                     })
                   }
@@ -639,10 +691,10 @@ function Header({
             )}
           </RP.Trigger>
           <RP.Portal>
-            <RP.Content align="start" sideOffset={6} className="pop-in z-50 w-72 rounded-md border border-line bg-canvas p-2">
+            <RP.Content align="start" sideOffset={6} className="pop-in z-50 w-72 rounded-md bg-overlay p-2">
               <div className="grid grid-cols-8 gap-1">
                 {EMOJIS.map((e) => (
-                  <button key={e} type="button" onClick={() => pickIcon(e)} className="grid size-8 place-items-center rounded-xs text-lg hover:outline hover:outline-1 hover:outline-line-strong">
+                  <button key={e} type="button" onClick={() => pickIcon(e)} className="grid size-8 place-items-center rounded-sm text-lg transition-colors hover:bg-hover">
                     {e}
                   </button>
                 ))}
@@ -668,7 +720,7 @@ function Header({
           autoFocus={!page.title}
           aria-label="Table title"
           readOnly={readOnly}
-          className="w-full bg-transparent text-page-title font-semibold text-ink outline-none placeholder:text-ink-3"
+          className="w-full bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
         />
       </header>
       {saving ? <SaveTemplate databaseId={page.id} defaultName={title} onClose={() => setSaving(false)} /> : null}
@@ -714,7 +766,7 @@ function SaveTemplate({ databaseId, defaultName, onClose }: { databaseId: string
           {(p) => <Input {...p} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} placeholder="One line on what it's for" />}
         </Field>
         <label className="flex h-7 items-center gap-2 text-base text-ink-2">
-          <input type="checkbox" checked={includeRows} onChange={(e) => setIncludeRows(e.target.checked)} className="size-4 accent-[var(--ink)]" />
+          <input type="checkbox" checked={includeRows} onChange={(e) => setIncludeRows(e.target.checked)} className="size-4 accent-(--accent)" />
           Include rows <span className="text-sm text-ink-3">(titles and values, not page bodies)</span>
         </label>
         <button type="submit" hidden />
