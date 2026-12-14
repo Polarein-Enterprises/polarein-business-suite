@@ -16,7 +16,9 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dn
 import { CSS } from "@dnd-kit/utilities";
 import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
 import { updatePageMeta } from "@/server/actions";
-import { addProp, changePropType, deleteProp, setCell, updateProp } from "@/server/database-actions";
+import { addProp, changePropType, deleteProp, inspectPropImpact, setCell, updateProp } from "@/server/database-actions";
+import { Dialog } from "@/components/ui/Dialog";
+import { impactSummaryLines, type PropImpact } from "@/lib/prop-impact";
 import { setRelationLinks } from "@/server/relation-actions";
 import { addRowFrom, setCells } from "@/server/template-actions";
 import { Button } from "@/components/ui/Button";
@@ -774,10 +776,20 @@ function ColumnMenu({
   const [name, setName] = useState(prop.name);
   const [confirm, setConfirm] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [impactPrompt, setImpactPrompt] = useState<{ actionLabel: string; description: string; impact: PropImpact; run: () => void } | null>(null);
   const Icon = iconOf(prop.type);
+  const withImpactCheck = (actionLabel: string, description: string, fn: () => void) => {
+    void inspectPropImpact(prop.id).then((r) => {
+      if (r.ok && r.data.total > 0) {
+        setImpactPrompt({ actionLabel, description, impact: r.data, run: fn });
+      } else {
+        fn();
+      }
+    });
+  };
   const commit = () => {
     const n = name.trim();
-    if (n && n !== prop.name) onRename(n);
+    if (n && n !== prop.name) withImpactCheck("Rename column", `Renaming "${prop.name}" to "${n}" affects these items:`, () => onRename(n));
     else setName(prop.name);
   };
   return (
@@ -827,7 +839,9 @@ function ColumnMenu({
                           aria-pressed={t === prop.type}
                           className={cx(typeItem, t === prop.type && "font-semibold text-ink")}
                           onClick={() => {
-                            if (t !== prop.type) onType(t);
+                            if (t !== prop.type) {
+                              withImpactCheck("Change column type", `Changing "${prop.name}" to ${TYPE_LABEL[t as keyof typeof TYPE_LABEL] ?? t} affects:`, () => onType(t));
+                            }
                             setOpen(false);
                           }}
                         >
@@ -871,7 +885,20 @@ function ColumnMenu({
                   </Button>
                 </span>
               ) : (
-                <button type="button" className={dangerItem} onClick={() => setConfirm(true)}>
+                <button
+                  type="button"
+                  className={dangerItem}
+                  onClick={() => {
+                    void inspectPropImpact(prop.id).then((r) => {
+                      if (r.ok && r.data.total > 0) {
+                        setOpen(false);
+                        setImpactPrompt({ actionLabel: "Delete column", description: `Deleting "${prop.name}" affects these dependent items:`, impact: r.data, run: onDelete });
+                      } else {
+                        setConfirm(true);
+                      }
+                    });
+                  }}
+                >
                   <IconTrash size={14} /> Delete column
                 </button>
               )
@@ -880,6 +907,36 @@ function ColumnMenu({
         </RP.Content>
       </RP.Portal>
       {editing ? <PropEditor prop={prop} open onOpenChange={setEditing} /> : null}
+      <Dialog
+        open={Boolean(impactPrompt)}
+        onOpenChange={(o) => !o && setImpactPrompt(null)}
+        title={impactPrompt?.actionLabel ?? "Dependent items affected"}
+        description={impactPrompt?.description}
+      >
+        {impactPrompt ? (
+          <div className="flex flex-col gap-3">
+            <ul className="list-disc pl-5 text-sm text-ink-2">
+              {impactSummaryLines(impactPrompt.impact).map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="ghost" onClick={() => setImpactPrompt(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant={impactPrompt.actionLabel.startsWith("Delete") ? "danger" : "primary"}
+                onClick={() => {
+                  impactPrompt.run();
+                  setImpactPrompt(null);
+                }}
+              >
+                {impactPrompt.actionLabel}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
     </RP.Root>
   );
 }

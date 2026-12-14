@@ -2,7 +2,8 @@
 
 /* Edit property: name, description, the type's options (format, date, limits, prefix, formula) and, for select-like types, the option list with status groups. */
 import { createContext, useContext, useState, useTransition } from "react";
-import { updateProp } from "@/server/database-actions";
+import { inspectPropImpact, updateProp } from "@/server/database-actions";
+import { impactSummaryLines, type PropImpact } from "@/lib/prop-impact";
 import type { PropConfig, PropOption } from "@/lib/props/types";
 import { COLOR_VAR, groupOf, hasOptions, nextColor, REGISTRY, STATUS_GROUP_LABEL, STATUS_GROUPS, type AnyProp, type AnyRow } from "@/lib/props/registry";
 import { Dialog } from "@/components/ui/Dialog";
@@ -44,9 +45,16 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const [config, setConfig] = useState<PropConfig>(prop.config ?? {});
   const [error, setError] = useState<string | null>(null);
   const [saving, start] = useTransition();
+  const [impactWarn, setImpactWarn] = useState<{ impact: PropImpact; patch: Parameters<typeof updateProp>[1] } | null>(null);
   const table = useContext(PropTableContext);
   const ConfigEditor = CELL_REGISTRY[prop.type].ConfigEditor;
   const formulaError = prop.type === "formula" && Boolean(config.formula?.error);
+  const commitSave = (patch: Parameters<typeof updateProp>[1]) =>
+    start(async () => {
+      const r = await updateProp(prop.id, patch);
+      if (r.ok) close();
+      else setError(r.error);
+    });
   const save = () =>
     start(async () => {
       setError(null);
@@ -56,9 +64,14 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       if (hasOptions(prop.type) && JSON.stringify(options) !== JSON.stringify(prop.options)) patch.options = options;
       if (JSON.stringify(config) !== JSON.stringify(prop.config ?? {})) patch.config = config;
       if (!Object.keys(patch).length) return close();
-      const r = await updateProp(prop.id, patch);
-      if (r.ok) close();
-      else setError(r.error);
+      if (patch.name !== undefined) {
+        const res = await inspectPropImpact(prop.id);
+        if (res.ok && res.data.total > 0) {
+          setImpactWarn({ impact: res.data, patch });
+          return;
+        }
+      }
+      await commitSave(patch);
     });
   return (
     <form
@@ -100,6 +113,24 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         <p role="alert" className="text-sm text-off-track-ink">
           {error}
         </p>
+      ) : null}
+      {impactWarn ? (
+        <div className="rounded-sm border border-line bg-surface/60 p-3 text-sm">
+          <p className="mb-1 font-medium text-ink">Renaming affects dependent items:</p>
+          <ul className="mb-2 list-disc pl-5 text-ink-2">
+            {impactSummaryLines(impactWarn.impact).map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setImpactWarn(null)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="primary" disabled={saving} onClick={() => void commitSave(impactWarn.patch)}>
+              Rename anyway
+            </Button>
+          </div>
+        </div>
       ) : null}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={close}>

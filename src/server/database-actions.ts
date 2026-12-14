@@ -11,6 +11,7 @@ import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { cleanValue, convertColumn, OPTION_COLORS, PROP_TYPES, type Prop } from "@/lib/db-props";
+import { analyzePropImpact, type ImpactProp } from "@/lib/prop-impact";
 import { BUILTIN_TEMPLATES, instantiate, type DefConfig, type Definition } from "@/lib/db-templates";
 import { defaultOptions, descriptionSchema, parseConfig } from "@/lib/props/registry";
 import type { PropConfig } from "@/lib/props/types";
@@ -440,6 +441,46 @@ export async function deleteProp(propId: string) {
       }
     });
   });
+}
+
+/** 7.2.13 Inspects everything depending on a column before deleting, renaming or retyping it. */
+export async function inspectPropImpact(propId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const { prop, database } = await requireProp(user, propId);
+    const [localProps, relsHere, views, templates] = await Promise.all([
+      db.select().from(databaseProps).where(eq(databaseProps.databasePageId, database.id)),
+      db
+        .select({ databasePageId: databaseProps.databasePageId })
+        .from(databaseProps)
+        .where(and(eq(databaseProps.type, "relation"), sql`${databaseProps.config}->'relation'->>'databaseId' = ${database.id}`)),
+      db
+        .select({
+          id: databaseViews.id,
+          name: databaseViews.name,
+          databasePageId: databaseViews.databasePageId,
+          hostPageId: databaseViews.hostPageId,
+          hostPageTitle: pages.title,
+          spec: databaseViews.spec,
+        })
+        .from(databaseViews)
+        .leftJoin(pages, eq(pages.id, databaseViews.hostPageId))
+        .where(eq(databaseViews.databasePageId, database.id)),
+      db.select({ id: schema.rowTemplates.id, name: schema.rowTemplates.name, defaults: schema.rowTemplates.defaults }).from(schema.rowTemplates).where(eq(schema.rowTemplates.databasePageId, database.id)),
+    ]);
+    const remoteDbIds = [...new Set(relsHere.map((r) => r.databasePageId).filter((id) => id !== database.id))];
+    const remoteProps = remoteDbIds.length
+      ? await db.select().from(databaseProps).where(inArray(databaseProps.databasePageId, remoteDbIds))
+      : [];
+    return analyzePropImpact({
+      propId: prop.id,
+      databaseId: database.id,
+      props: localProps as ImpactProp[],
+      remoteProps: remoteProps as ImpactProp[],
+      views,
+      templates,
+    });
+  }, false);
 }
 
 /** Moves a column between two neighbours (ids of the columns it lands between; null at either end). */
