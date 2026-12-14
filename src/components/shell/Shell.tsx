@@ -15,11 +15,31 @@ import { Field, Input } from "@/components/ui/Input";
 import { Logo, LogoMark } from "@/components/ui/Logo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cx } from "@/components/ui/cx";
-import { IconCalendar, IconInbox, IconMeetings, IconMore, IconMyDay, IconPage, IconPlus, IconTrash, IconUsers, IconWorkspace } from "@/components/ui/icons";
+import {
+  IconCalendar,
+  IconInbox,
+  IconMeetings,
+  IconMore,
+  IconMyDay,
+  IconPage,
+  IconPlus,
+  IconTrash,
+  IconUsers,
+  IconWorkspace,
+} from "@/components/ui/icons";
 import { byPosition } from "@/lib/tree";
-import { HomeSection, TreeProvider, useTrees } from "./PageTree";
+import {
+  ExpansionProvider,
+  HomeSection,
+  TreeProvider,
+  useTrees,
+} from "./PageTree";
 
-type NavItem = { href: string; label: string; icon: (p: { size?: number; className?: string }) => ReactNode };
+type NavItem = {
+  href: string;
+  label: string;
+  icon: (p: { size?: number; className?: string }) => ReactNode;
+};
 
 /** The apps, shown side by side at the top of the sidebar (Notion-style switcher). */
 const APPS: NavItem[] = [
@@ -33,7 +53,9 @@ const TRASH: NavItem = { href: "/trash", label: "Trash", icon: IconTrash };
 const PEOPLE: NavItem = { href: "/people", label: "People", icon: IconUsers };
 
 const isActive = (pathname: string, href: string) =>
-  href === "/" ? pathname === "/" || pathname.startsWith("/p/") : pathname === href || pathname.startsWith(`${href}/`);
+  href === "/"
+    ? pathname === "/" || pathname.startsWith("/p/")
+    : pathname === href || pathname.startsWith(`${href}/`);
 
 function SidebarLink({ item }: { item: NavItem }) {
   const active = isActive(usePathname(), item.href);
@@ -87,12 +109,18 @@ function NewTeamspace() {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [icon, setIcon] = useState("");
-  const [visibility, setVisibility] = useState<"open" | "closed" | "private">("open");
+  const [visibility, setVisibility] = useState<"open" | "closed" | "private">(
+    "open",
+  );
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
   const submit = () =>
     start(async () => {
-      const r = await createTeamspace({ name, iconEmoji: icon.trim() || null, visibility });
+      const r = await createTeamspace({
+        name,
+        iconEmoji: icon.trim() || null,
+        visibility,
+      });
       if (!r.ok) return setError(r.error);
       setOpen(false);
       setName("");
@@ -106,7 +134,13 @@ function NewTeamspace() {
         setOpen(o);
         setError(undefined);
       }}
-      trigger={<IconButton label="New teamspace" icon={<IconPlus size={14} />} size="sm" />}
+      trigger={
+        <IconButton
+          label="New teamspace"
+          icon={<IconPlus size={14} />}
+          size="sm"
+        />
+      }
       title="New teamspace"
       footer={
         <>
@@ -127,16 +161,51 @@ function NewTeamspace() {
         }}
       >
         <Field label="Name" error={error}>
-          {(p) => <Input {...p} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoFocus />}
+          {(p) => (
+            <Input
+              {...p}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={60}
+              autoFocus
+            />
+          )}
         </Field>
-        <Field label={<>Icon <span className="text-xs font-normal text-ink-3">Optional</span></>}>
-          {(p) => <Input {...p} value={icon} onChange={(e) => setIcon(e.target.value)} maxLength={16} placeholder="🏢" className="w-20" />}
+        <Field
+          label={
+            <>
+              Icon{" "}
+              <span className="text-xs font-normal text-ink-3">Optional</span>
+            </>
+          }
+        >
+          {(p) => (
+            <Input
+              {...p}
+              value={icon}
+              onChange={(e) => setIcon(e.target.value)}
+              maxLength={16}
+              placeholder="🏢"
+              className="w-20"
+            />
+          )}
         </Field>
         <fieldset className="flex flex-col gap-1.5">
-          <legend className="mb-1.5 text-sm font-medium text-ink-2">Access</legend>
+          <legend className="mb-1.5 text-sm font-medium text-ink-2">
+            Access
+          </legend>
           {(["open", "closed", "private"] as const).map((v) => (
-            <label key={v} className="flex h-7 items-center gap-2 text-base text-ink-2">
-              <input type="radio" name="visibility" checked={visibility === v} onChange={() => setVisibility(v)} className="accent-[var(--ink)]" />
+            <label
+              key={v}
+              className="flex h-7 items-center gap-2 text-base text-ink-2"
+            >
+              <input
+                type="radio"
+                name="visibility"
+                checked={visibility === v}
+                onChange={() => setVisibility(v)}
+                className="accent-[var(--ink)]"
+              />
               {v === "open" ? "Open" : v === "closed" ? "Closed" : "Private"}
             </label>
           ))}
@@ -148,40 +217,86 @@ function NewTeamspace() {
 }
 
 /** The page trees: Favorites, every teamspace, then My pages. Used in the sidebar and on the Workspace page. */
-export function WorkspaceTree({ sidebar }: { sidebar: Sidebar }) {
+export function WorkspaceTree({
+  sidebar,
+  inSidebar = false,
+}: {
+  sidebar: Sidebar;
+  inSidebar?: boolean;
+}) {
   const trees = useTrees(sidebar);
   return (
-    <div className="flex flex-col gap-4">
-      {sidebar.favorites.length ? (
-        <div className="flex flex-col">
-          <p className="flex h-8 items-center px-2.5 text-sm text-ink-3">Favorites</p>
-          {[...sidebar.favorites].sort(byPosition).map((f) => (
-            <Link key={f.id} href={`/p/${f.id}`} className="flex h-8 items-center gap-2 px-2.5 pl-[34px] text-base text-ink-2 hover:text-ink">
-              <span className="w-4 shrink-0 text-center text-sm">{f.iconEmoji ?? <IconPage size={15} className="inline text-ink-3" />}</span>
-              <span className="truncate">{f.title || "Untitled"}</span>
-            </Link>
+    <ExpansionProvider
+      storageKey={inSidebar ? "pbs.sidebar.expanded" : "pbs.workspace.expanded"}
+      followActive={inSidebar}
+    >
+      <div className="flex flex-col gap-4">
+        {sidebar.favorites.length ? (
+          <div className="flex flex-col">
+            <p className="flex h-8 items-center px-2.5 text-sm text-ink-3">
+              Favorites
+            </p>
+            {[...sidebar.favorites].sort(byPosition).map((f) => (
+              <Link
+                key={f.id}
+                href={`/p/${f.id}`}
+                className="flex h-8 items-center gap-2 px-2.5 pl-[34px] text-base text-ink-2 hover:text-ink"
+              >
+                <span className="w-4 shrink-0 text-center text-sm">
+                  {f.iconEmoji ?? (
+                    <IconPage size={15} className="inline text-ink-3" />
+                  )}
+                </span>
+                <span className="truncate">{f.title || "Untitled"}</span>
+              </Link>
+            ))}
+          </div>
+        ) : null}
+        <div className="flex flex-col gap-2">
+          <div className="flex h-8 items-center px-2.5 text-sm text-ink-3">
+            <span className="flex-1">Teamspaces</span>
+            <NewTeamspace />
+          </div>
+          {[...sidebar.teamspaces].sort(byPosition).map((t) => (
+            <HomeSection
+              key={t.id}
+              label={t.name}
+              icon={t.iconEmoji}
+              teamspaceId={t.id}
+              roots={trees.get(`ts:${t.id}`) ?? []}
+            />
           ))}
         </div>
-      ) : null}
-      <div className="flex flex-col gap-2">
-        <div className="flex h-8 items-center px-2.5 text-sm text-ink-3">
-          <span className="flex-1">Teamspaces</span>
-          <NewTeamspace />
-        </div>
-        {[...sidebar.teamspaces].sort(byPosition).map((t) => (
-          <HomeSection key={t.id} label={t.name} icon={t.iconEmoji} teamspaceId={t.id} roots={trees.get(`ts:${t.id}`) ?? []} />
-        ))}
+        <HomeSection
+          label="My pages"
+          teamspaceId={null}
+          roots={trees.get("mine") ?? []}
+        />
       </div>
-      <HomeSection label="My pages" teamspaceId={null} roots={trees.get("mine") ?? []} />
-    </div>
+    </ExpansionProvider>
   );
 }
 
-function SidebarPanel({ sidebar, workspaceName, userName }: { sidebar: Sidebar; workspaceName: string; userName: string }) {
+function SidebarPanel({
+  sidebar,
+  workspaceName,
+  userName,
+}: {
+  sidebar: Sidebar;
+  workspaceName: string;
+  userName: string;
+}) {
   return (
-    <aside aria-label="Primary" className="sticky top-0 hidden h-dvh flex-col gap-4 border-r border-line px-3 py-4 min-[768px]:flex">
+    <aside
+      aria-label="Primary"
+      className="sticky top-0 hidden h-dvh flex-col gap-4 border-r border-line px-3 py-4 min-[768px]:flex"
+    >
       <div className="flex flex-col gap-3">
-        <Link href="/" aria-label="PBS, workspace" className="flex h-8 items-center justify-center px-1 min-[1180px]:justify-start">
+        <Link
+          href="/"
+          aria-label="PBS, workspace"
+          className="flex h-8 items-center justify-center px-1 min-[1180px]:justify-start"
+        >
           <span className="min-[1180px]:hidden">
             <LogoMark />
           </span>
@@ -189,7 +304,10 @@ function SidebarPanel({ sidebar, workspaceName, userName }: { sidebar: Sidebar; 
             <Logo />
           </span>
         </Link>
-        <p className="hidden truncate px-2.5 text-sm text-ink-2 min-[1180px]:block" title={workspaceName}>
+        <p
+          className="hidden truncate px-2.5 text-sm text-ink-2 min-[1180px]:block"
+          title={workspaceName}
+        >
           {workspaceName}
         </p>
       </div>
@@ -205,12 +323,14 @@ function SidebarPanel({ sidebar, workspaceName, userName }: { sidebar: Sidebar; 
         <SidebarLink item={INBOX} />
       </nav>
       <div className="-mx-1 hidden min-h-0 flex-1 overflow-y-auto px-1 min-[1180px]:block">
-        <WorkspaceTree sidebar={sidebar} />
+        <WorkspaceTree sidebar={sidebar} inSidebar />
       </div>
       <div className="mt-auto flex flex-col gap-0.5 min-[1180px]:mt-0">
         <SidebarLink item={PEOPLE} />
         <SidebarLink item={TRASH} />
-        <p className="hidden truncate px-2.5 pt-2 text-sm text-ink-3 min-[1180px]:block">{userName}</p>
+        <p className="hidden truncate px-2.5 pt-2 text-sm text-ink-3 min-[1180px]:block">
+          {userName}
+        </p>
       </div>
     </aside>
   );
@@ -221,20 +341,39 @@ function BottomBar() {
   const [more, setMore] = useState(false);
   const items = [MY_DAY, APPS[0], APPS[1]];
   return (
-    <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-canvas px-2 pb-[env(safe-area-inset-bottom)] min-[768px]:hidden">
+    <nav
+      aria-label="Main"
+      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-canvas px-2 pb-[env(safe-area-inset-bottom)] min-[768px]:hidden"
+    >
       {items.map((item) => {
         const active = isActive(pathname, item.href);
         const Icon = item.icon;
         return (
-          <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} className="flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold">
-            <span className={cx("flex h-7 w-12 items-center justify-center", active ? "text-accent" : "text-ink-2")}>
+          <Link
+            key={item.href}
+            href={item.href}
+            aria-current={active ? "page" : undefined}
+            className="flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold"
+          >
+            <span
+              className={cx(
+                "flex h-7 w-12 items-center justify-center",
+                active ? "text-accent" : "text-ink-2",
+              )}
+            >
               <Icon size={19} />
             </span>
-            <span className={active ? "text-ink" : "text-ink-2"}>{item.label}</span>
+            <span className={active ? "text-ink" : "text-ink-2"}>
+              {item.label}
+            </span>
           </Link>
         );
       })}
-      <button type="button" onClick={() => setMore(true)} className="flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold text-ink-2">
+      <button
+        type="button"
+        onClick={() => setMore(true)}
+        className="flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold text-ink-2"
+      >
         <span className="flex h-7 w-12 items-center justify-center">
           <IconMore size={19} />
         </span>
@@ -245,7 +384,12 @@ function BottomBar() {
           {[APPS[2], INBOX, PEOPLE, TRASH].map((item) => {
             const Icon = item.icon;
             return (
-              <Link key={item.href} href={item.href} onClick={() => setMore(false)} className="flex h-12 items-center gap-3 px-3 text-base text-ink">
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMore(false)}
+                className="flex h-12 items-center gap-3 px-3 text-base text-ink"
+              >
                 <Icon size={19} className="text-ink-2" />
                 {item.label}
               </Link>
@@ -257,21 +401,41 @@ function BottomBar() {
   );
 }
 
-export function Shell({ sidebar, workspaceName, userName, children }: { sidebar: Sidebar; workspaceName: string; userName: string; children: ReactNode }) {
+export function Shell({
+  sidebar,
+  workspaceName,
+  userName,
+  children,
+}: {
+  sidebar: Sidebar;
+  workspaceName: string;
+  userName: string;
+  children: ReactNode;
+}) {
   return (
     <TreeProvider sidebar={sidebar}>
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-canvas focus:px-3 focus:py-2 focus:text-base">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-canvas focus:px-3 focus:py-2 focus:text-base"
+      >
         Skip to content
       </a>
       <div className="min-h-dvh min-[768px]:grid min-[768px]:grid-cols-[64px_minmax(0,1fr)] min-[1180px]:grid-cols-[240px_minmax(0,1fr)]">
-        <SidebarPanel sidebar={sidebar} workspaceName={workspaceName} userName={userName} />
+        <SidebarPanel
+          sidebar={sidebar}
+          workspaceName={workspaceName}
+          userName={userName}
+        />
         <div className="flex min-w-0 flex-col">
           <header className="sticky top-0 z-30 flex h-14 items-center border-b border-line bg-canvas px-4 min-[768px]:hidden">
             <Link href="/" aria-label="PBS, workspace">
               <Logo />
             </Link>
           </header>
-          <main id="main" className="mx-auto w-full max-w-[1244px] px-4 pt-6 pb-[calc(96px+env(safe-area-inset-bottom))] min-[768px]:px-5 min-[768px]:pt-10 min-[768px]:pb-12 min-[1180px]:px-8">
+          <main
+            id="main"
+            className="mx-auto w-full max-w-[1244px] px-4 pt-6 pb-[calc(96px+env(safe-area-inset-bottom))] min-[768px]:px-5 min-[768px]:pt-10 min-[768px]:pb-12 min-[1180px]:px-8"
+          >
             {children}
           </main>
         </div>

@@ -11,61 +11,31 @@ import { cx } from "@/components/ui/cx";
 import { buildTrees, type TreeNode } from "@/lib/tree";
 import type { Sidebar } from "@/server/pages";
 
-/* ---------- shared state: expanded rows, favourites, the row being dragged ---------- */
+/* ---------- shared state: favourites, the row being dragged ---------- */
 
 type Ctx = {
-  expanded: Set<string>;
-  toggle: (id: string, open?: boolean) => void;
   favIds: Set<string>;
   dragId: string | null;
   setDragId: (id: string | null) => void;
   siblingsOf: (n: TreeNode) => TreeNode[];
+  parents: Map<string, string | null>;
 };
 const TreeCtx = createContext<Ctx | null>(null);
 const useTree = () => useContext(TreeCtx)!;
-const STORE = "pbs.sidebar.expanded";
 
 export function useTrees(sidebar: Sidebar) {
   return useMemo(() => buildTrees(sidebar.pages), [sidebar.pages]);
 }
 
 export function TreeProvider({ sidebar, children }: { sidebar: Sidebar; children: ReactNode }) {
-  const pathname = usePathname();
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [dragId, setDragId] = useState<string | null>(null);
   const trees = useTrees(sidebar);
   const parents = useMemo(() => new Map(sidebar.pages.map((p) => [p.id, p.parentId])), [sidebar.pages]);
-
-  useEffect(() => {
-    try {
-      setExpanded(new Set(JSON.parse(localStorage.getItem(STORE) ?? "[]")));
-    } catch {}
-  }, []);
-
-  // Open every ancestor of the page being viewed, so it's visible in the tree.
-  const activeId = pathname.startsWith("/p/") ? pathname.slice(3) : null;
-  useEffect(() => {
-    if (!activeId) return;
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      for (let cur = parents.get(activeId) ?? null; cur; cur = parents.get(cur) ?? null) next.add(cur);
-      return next.size === prev.size ? prev : next;
-    });
-  }, [activeId, parents]);
-
   const ctx: Ctx = {
-    expanded,
-    toggle: (id, open) =>
-      setExpanded((prev) => {
-        const next = new Set(prev);
-        if (open ?? !next.has(id)) next.add(id);
-        else next.delete(id);
-        localStorage.setItem(STORE, JSON.stringify([...next].slice(-500)));
-        return next;
-      }),
     favIds: new Set(sidebar.favorites.map((f) => f.id)),
     dragId,
     setDragId,
+    parents,
     siblingsOf: (n) => {
       if (n.parentId) {
         const find = (list: TreeNode[]): TreeNode[] | undefined => {
@@ -84,6 +54,48 @@ export function TreeProvider({ sidebar, children }: { sidebar: Sidebar; children
     },
   };
   return <TreeCtx.Provider value={ctx}>{children}</TreeCtx.Provider>;
+}
+
+/* ---------- which rows are open: one set per tree, so the sidebar and the Workspace page open independently ---------- */
+
+type Expansion = { expanded: Set<string>; toggle: (id: string, open?: boolean) => void };
+const ExpansionCtx = createContext<Expansion | null>(null);
+const useExpansion = () => useContext(ExpansionCtx)!;
+
+/** `storageKey` remembers open rows across visits; `followActive` also opens the ancestors of the page being viewed. */
+export function ExpansionProvider({ storageKey, followActive = false, children }: { storageKey: string; followActive?: boolean; children: ReactNode }) {
+  const pathname = usePathname();
+  const { parents } = useTree();
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    try {
+      setExpanded(new Set(JSON.parse(localStorage.getItem(storageKey) ?? "[]")));
+    } catch {}
+  }, [storageKey]);
+
+  const activeId = followActive && pathname.startsWith("/p/") ? pathname.slice(3) : null;
+  useEffect(() => {
+    if (!activeId) return;
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      for (let cur = parents.get(activeId) ?? null; cur; cur = parents.get(cur) ?? null) next.add(cur);
+      return next.size === prev.size ? prev : next;
+    });
+  }, [activeId, parents]);
+
+  const value: Expansion = {
+    expanded,
+    toggle: (id, open) =>
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        if (open ?? !next.has(id)) next.add(id);
+        else next.delete(id);
+        localStorage.setItem(storageKey, JSON.stringify([...next].slice(-500)));
+        return next;
+      }),
+  };
+  return <ExpansionCtx.Provider value={value}>{children}</ExpansionCtx.Provider>;
 }
 
 /* ---------- a home: a teamspace or My pages ---------- */
@@ -134,7 +146,8 @@ type Drop = "before" | "inside" | "after" | null;
 function Row({ node, depth }: { node: TreeNode; depth: number }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { expanded, toggle, dragId, setDragId, siblingsOf } = useTree();
+  const { dragId, setDragId, siblingsOf } = useTree();
+  const { expanded, toggle } = useExpansion();
   const [drop, setDrop] = useState<Drop>(null);
   const [, start] = useTransition();
   const open = expanded.has(node.id);
