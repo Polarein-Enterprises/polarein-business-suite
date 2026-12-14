@@ -1939,6 +1939,20 @@
     "checklist": []
   },
   {
+    "title": "Match Reckon's UI: fonts, icons and navigation",
+    "milestone": "7.8 General platform",
+    "key": "PBS-7.8.14",
+    "module": "General platform",
+    "description": "PBS uses Reckon's design system: Switzer font, Reckon's tokens (one black theme, hairlines, no fills), Reckon's hand-drawn icon set, and Reckon's navigation shell (sidebar, rail, phone bottom bar, floating search). See DESIGN.md. Asked by Aman, 14 Dec 2026.",
+    "priority": "high",
+    "start": "2026-12-15",
+    "due": "2027-01-02",
+    "status": "todo",
+    "parent": null,
+    "checklist": [],
+    "acceptance": "PBS reuses Reckon's fonts.ts, globals.css tokens, icons.tsx and nav shell, and a side-by-side check of the sidebar, a list page and the phone bar shows the same font, icon style and navigation behaviour."
+  },
+  {
     "title": "AU-1 Alert rules",
     "milestone": "7.9 Alerts, automations and connectors",
     "key": "PBS-7.9.1",

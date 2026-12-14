@@ -1,0 +1,24 @@
+# PBS design
+
+PBS looks and navigates like Reckon (Aman, 14 Dec 2026). Reckon's `DESIGN.md` is the source of truth, pinned at [Polarein-Enterprises/reckon@74070ca](https://github.com/Polarein-Enterprises/reckon/blob/74070ca/DESIGN.md). Where this file and Reckon's differ, Reckon wins. Write down every PBS-only exception here.
+
+## Reuse, don't redraw
+
+| What | Take from Reckon | Notes |
+|---|---|---|
+| Font | `apps/web/src/app/fonts.ts` plus `fonts/switzer/*.woff2` and `FFL.txt` | Switzer, one family, weights 400/500/560/600, italic only for forecasts. Copy the WOFF2 files byte for byte: the licence forbids subsetting or conversion. **This repo must stay private** while it holds the files. |
+| Tokens | `apps/web/src/app/globals.css` | One black theme (`#000`), monochrome ink, 1 px hairlines, no fills, no shadows, type scale with 14 px base |
+| Icons | `apps/web/src/components/ui/icons.tsx` | Hand-drawn on a 20 × 20 grid with a 1.6 stroke. New PBS icons (pages, tables, meetings, Drive and so on) are drawn the same way and added to the same file. No icon library. |
+| Navigation shell | `apps/web/src/components/app/nav.tsx` and the `(app)` layout | Desktop sidebar 240 px with no fill or border; icon rail 64 px from 768 to 1179 px; phone bottom bar with 4 targets of 44 px. Floating search pill top right (Ctrl K). Active item: ink colour and weight 600, no pill or fill. Settings sits at the bottom of the sidebar. |
+| Primitives | `apps/web/src/components/ui/*` | Buttons as outlines or text, overlays with a hairline and no shadow, 2 px underline on the active tab |
+
+## PBS navigation, in Reckon's shell
+
+- **Sidebar top:** Workspace, Meetings, Calendar, Inbox. These are the three main views from the PBS review meeting on 14 Dec, plus the inbox.
+- **Sidebar below:** teamspaces and their nested pages, then My pages and Favorites (WS-2). The sidebar collapses to the rail.
+- **Top of each view:** breadcrumbs (the "module path"), Reckon style: `Workspace / Teamspace / Page`.
+- **Phone bottom bar:** My day, Workspace, Meetings, More.
+
+## PBS-only exceptions
+
+- Page icons and cover images (WS-15) are user content inside a page, not app chrome. They are the only pictures allowed. Reckon's "no imagery" rule still applies to everything else.
