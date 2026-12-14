@@ -6,6 +6,7 @@
  * or Enter/Space/Arrow down on the focused trigger; stays open while the pointer is over it.
  */
 import { DropdownMenu as DM } from "radix-ui";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type PointerEvent, type ReactNode } from "react";
 import { createDatabase, deleteDbTemplate, listDbTemplates, renameDbTemplate } from "@/server/database-actions";
@@ -18,7 +19,9 @@ import { createDashboard } from "@/server/dashboard-actions";
 import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
 import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { createPageFromTemplate, deletePageTemplate, listPageTemplates, renamePageTemplate } from "@/server/page-tools";
-import { ImportSpreadsheetDialog } from "./ImportSpreadsheetDialog";
+// Loaded on first open: AddMenu sits in every sidebar section, so a static import put the import wizard (and the
+// props registry and formula engine behind it) into every route's first-load JS.
+const ImportSpreadsheetDialog = dynamic(() => import("./ImportSpreadsheetDialog").then((m) => m.ImportSpreadsheetDialog), { ssr: false });
 
 type Saved = Awaited<ReturnType<typeof listDbTemplates>>[number];
 let savedCache: Saved[] | null = null;
@@ -27,8 +30,8 @@ let savedPagesCache: SavedPage[] | null = null;
 /** A saved table or page template, for the shared rename and delete dialogs. */
 type AnySaved = { kind: "table" | "page"; id: string; name: string };
 
-export const menuClass = "pop-in z-50 min-w-48 rounded-md border border-line bg-canvas p-1";
-export const itemClass = "flex min-h-(--row-menu) cursor-default items-center gap-2.5 rounded-xs px-2.5 text-base text-ink-2 outline-none data-[highlighted]:text-ink data-[disabled]:opacity-45";
+export const menuClass = "pop-in z-50 min-w-48 rounded-md bg-overlay p-1";
+export const itemClass = "flex min-h-(--row-menu) cursor-default items-center gap-2.5 rounded-sm px-2.5 text-base text-ink-2 outline-none data-[highlighted]:bg-hover data-[highlighted]:text-ink data-[disabled]:opacity-45";
 
 /** `showProgress` (teamspace headers only) adds the "Progress bar" toggle for that teamspace. */
 export function AddMenu({
@@ -101,8 +104,8 @@ export function AddMenu({
         <DM.Portal>
           <DM.Content align="start" sideOffset={4} className={menuClass} {...hover}>
             <DM.Sub>
-              <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
-                <IconPage size={15} /> <span className="flex-1">Page</span> <IconChevronRight size={14} className="text-ink-3" />
+              <DM.SubTrigger className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
+                <IconPage size={15} /> <span className="flex-1">Page</span> <IconChevronRight size={14} className="text-ink-4" />
               </DM.SubTrigger>
               <DM.Portal>
                 <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} max-h-[min(560px,80dvh)] w-80 overflow-y-auto`} {...hover}>
@@ -125,7 +128,7 @@ export function AddMenu({
                   {savedPages?.length ? (
                     <>
                       <DM.Separator className="my-1 h-px bg-line" />
-                      <DM.Label className="px-2.5 py-1 text-xs text-ink-3">Saved templates</DM.Label>
+                      <DM.Label className="px-2.5 py-1 text-xs font-medium text-ink-3">Saved templates</DM.Label>
                       {savedPages.map((t) => (
                         <div key={t.id} className="group flex items-start">
                           <DM.Item className={`${itemClass} min-w-0 flex-1 items-start py-1.5`} textValue={t.name} onSelect={() => make(undefined, t.id)}>
@@ -176,8 +179,8 @@ export function AddMenu({
               <IconTable size={15} /> Import CSV / Excel…
             </DM.Item>
             <DM.Sub>
-              <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
-                <IconTable size={15} /> <span className="flex-1">Table</span> <IconChevronRight size={14} className="text-ink-3" />
+              <DM.SubTrigger className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
+                <IconTable size={15} /> <span className="flex-1">Table</span> <IconChevronRight size={14} className="text-ink-4" />
               </DM.SubTrigger>
               <DM.Portal>
                 <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} max-h-[min(560px,80dvh)] w-80 overflow-y-auto`} {...hover}>
@@ -193,7 +196,7 @@ export function AddMenu({
                   {saved?.length ? (
                     <>
                       <DM.Separator className="my-1 h-px bg-line" />
-                      <DM.Label className="px-2.5 py-1 text-xs text-ink-3">Saved templates</DM.Label>
+                      <DM.Label className="px-2.5 py-1 text-xs font-medium text-ink-3">Saved templates</DM.Label>
                       {saved.map((t) => (
                         <div key={t.id} className="group flex items-start">
                           <DM.Item className={`${itemClass} min-w-0 flex-1 items-start py-1.5`} textValue={t.name} onSelect={() => make(t.id)}>
@@ -226,23 +229,6 @@ export function AddMenu({
                 </DM.SubContent>
               </DM.Portal>
             </DM.Sub>
-            <DM.Item
-              className={itemClass}
-              onSelect={() =>
-                start(async () => {
-                  const r = await createDashboard({ teamspaceId, parentId });
-                  if (r.ok) {
-                    onCreated?.();
-                    router.push(`/p/${r.data}`);
-                  }
-                })
-              }
-            >
-              <IconDashboard size={15} /> Dashboard
-            </DM.Item>
-            <DM.Item className={itemClass} onSelect={() => setImporting(true)}>
-              <IconTable size={15} /> Import CSV / Excel…
-            </DM.Item>
             {teamspaceId && showProgress !== undefined ? (
               <>
                 <DM.Separator className="my-1 h-px bg-line" />
@@ -264,7 +250,7 @@ export function AddMenu({
         </DM.Portal>
       </DM.Root>
       {renaming ? <RenameTemplate key={renaming.id} template={renaming} onDone={() => (setRenaming(null), void refresh())} /> : null}
-      <ImportSpreadsheetDialog open={importing} onOpenChange={setImporting} teamspaceId={teamspaceId} parentId={parentId} />
+      {importing ? <ImportSpreadsheetDialog open onOpenChange={setImporting} teamspaceId={teamspaceId} parentId={parentId} /> : null}
       <Dialog
         open={Boolean(deleting)}
         onOpenChange={(o) => !o && setDeleting(null)}

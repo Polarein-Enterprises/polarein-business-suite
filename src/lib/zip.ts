@@ -46,8 +46,9 @@ export function makeZip(entries: ZipEntry[]): Uint8Array {
   return new Uint8Array(Buffer.concat([...local, ...central, end]));
 }
 
-/** Files in the archive (folders skipped). Throws on anything it can't read. */
-export function readZip(bytes: Uint8Array): ZipEntry[] {
+/** Files in the archive (folders skipped). Throws on anything it can't read, or past the limits. */
+export function readZip(bytes: Uint8Array, limits: { maxEntries?: number; maxTotal?: number; maxRatio?: number } = {}): ZipEntry[] {
+  const { maxEntries = MAX_ENTRIES, maxTotal = MAX_TOTAL, maxRatio = Infinity } = limits;
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--)
@@ -57,12 +58,14 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
     }
   if (end < 0) throw new Error("This isn't a .zip file.");
   const count = buf.readUInt16LE(end + 10);
-  if (count > MAX_ENTRIES) throw new Error("This .zip has too many files.");
+  if (count > maxEntries) throw new Error("This .zip has too many files.");
+  // Central directory first: sizes and ratio are checked before anything is unpacked.
   let p = buf.readUInt32LE(end + 16);
-  const out: ZipEntry[] = [];
+  const heads: { name: string; method: number; packedSize: number; size: number; at: number }[] = [];
   let total = 0;
+  let packed = 0;
   for (let n = 0; n < count; n++) {
-    if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error("This .zip is damaged.");
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw new Error("This .zip is damaged.");
     const flags = buf.readUInt16LE(p + 8);
     const method = buf.readUInt16LE(p + 10);
     const packedSize = buf.readUInt32LE(p + 20);
@@ -75,13 +78,19 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
     p += 46 + nameLen + extraLen + commentLen;
     if (name.endsWith("/")) continue;
     if (flags & 1) throw new Error("Encrypted .zip files can't be imported.");
+    if (size === 0xffffffff || packedSize === 0xffffffff) throw new Error("This .zip is too large once unpacked.");
     total += size;
-    if (total > MAX_TOTAL) throw new Error("This .zip is too large once unpacked.");
+    packed += packedSize;
+    if (total > maxTotal) throw new Error("This .zip is too large once unpacked.");
+    heads.push({ name, method, packedSize, size, at });
+  }
+  if (total > maxRatio * Math.max(packed, 1)) throw new Error("This .zip unpacks to far more than its size, so it can't be imported.");
+  // Each entry may unpack only to its declared size, so a lying directory can't get past the limits above.
+  return heads.map(({ name, method, packedSize, size, at }) => {
     const start = at + 30 + buf.readUInt16LE(at + 26) + buf.readUInt16LE(at + 28);
     const raw = buf.subarray(start, start + packedSize);
-    const data = method === 0 ? raw : method === 8 ? inflateRawSync(raw, { maxOutputLength: Math.max(size, 1) }) : null;
+    const data = method === 0 ? (raw.length === size ? raw : null) : method === 8 ? inflateRawSync(raw, { maxOutputLength: Math.max(size, 1) }) : null;
     if (!data) throw new Error(`"${name}" uses a compression this importer can't read.`);
-    out.push({ name, data: new Uint8Array(data) });
-  }
-  return out;
+    return { name, data: new Uint8Array(data) };
+  });
 }
