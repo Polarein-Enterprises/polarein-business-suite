@@ -5,6 +5,7 @@ import { threadsOf } from "@/lib/threads";
 import { db, schema } from "./db";
 import { attachLinks } from "./relations";
 import type { CurrentUser } from "./session";
+import { withVolatile } from "./table-engine";
 
 const { pages, databaseProps, dbTemplates, users } = schema;
 
@@ -89,7 +90,12 @@ export async function getRowContext(user: CurrentUser, page: { id: string; paren
   const values: Record<string, unknown> = { ...(page.props ?? {}) };
   await attachLinks(user, props, [{ id: page.id, props: values }]);
   const meta = row && { createdAt: row.createdAt.toISOString(), createdBy: row.createdBy, editedAt: row.editedAt?.toISOString() ?? null, editedBy: row.editedBy, number: row.number };
-  return { database: { id: parent.id, title: parent.title }, props, values, computed: row?.computed ?? {}, meta, people };
+  const [fresh] = withVolatile(
+    [{ id: page.id, title: "", props: values, computed: row?.computed ?? {}, meta }],
+    props as never,
+    { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now: new Date() },
+  );
+  return { database: { id: parent.id, title: parent.title }, props, values, computed: fresh?.computed ?? row?.computed ?? {}, meta, people };
 }
 
 /** Saved table templates in my workspace, newest first. */

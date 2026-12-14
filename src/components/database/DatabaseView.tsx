@@ -14,11 +14,12 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition, type ComponentType, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { setFavorite, trashPage, updatePageMeta } from "@/server/actions";
+import { clearOfflineDoc } from "@/lib/offline-cleanup";
 import { updatePageOptions } from "@/server/page-tools";
 import { saveDbTemplate } from "@/server/database-actions";
 import { enableDependencies, enableSubItems } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
-import { createView, deleteView, duplicateView, moveView, setViewPersonal, updateView } from "@/server/view-actions";
+import { createView, deleteView, duplicateView, moveView, previewView, setViewPersonal, updateView } from "@/server/view-actions";
 import type { TableRow, ViewData, ViewTab } from "@/server/views";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
@@ -144,8 +145,12 @@ export function DatabaseView({
   const [locked, setLocked] = useState(dbLocked);
   const active = views.find((v) => v.id === activeId) ?? views[0];
   const specReadOnly = (ro || locked) && !active.personal;
-  const [state, update] = useOptimistic<ViewState, (s: ViewState) => ViewState>({ props, data }, (s, f) => f(s));
-  const [spec, patchSpec] = useOptimistic<ViewSpec, Partial<ViewSpec>>(active.spec, (s, p) => ({ ...s, ...p }));
+  const tabKey = `${active.id ?? "default"}:${views.indexOf(active)}`;
+  const [temp, setTemp] = useState<{ tabKey: string; spec: ViewSpec; data: ViewData } | null>(null);
+  const effectiveSpecBase = temp?.tabKey === tabKey ? temp.spec : active.spec;
+  const effectiveData = temp?.tabKey === tabKey ? temp.data : data;
+  const [state, update] = useOptimistic<ViewState, (s: ViewState) => ViewState>({ props, data: effectiveData }, (s, f) => f(s));
+  const [spec, patchSpec] = useOptimistic<ViewSpec, Partial<ViewSpec>>(effectiveSpecBase, (s, p) => ({ ...s, ...p }));
   const [, start] = useTransition();
   const [adding, startAdd] = useTransition();
   const [focusRow, setFocusRow] = useState<string | null>(null);
@@ -172,8 +177,15 @@ export function DatabaseView({
     router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
   };
   const setSpec = (patch: Partial<ViewSpec>) => {
-    if (specReadOnly) return;
     const next = { ...spec, ...patch };
+    if (specReadOnly) {
+      start(async () => {
+        const r = await previewView(page.id, next, { search });
+        if (r.ok) setTemp({ tabKey, spec: next, data: r.data });
+        else alert(r.error);
+      });
+      return;
+    }
     start(async () => {
       patchSpec(patch);
       const r = await updateView(page.id, active.id, { spec: next });
@@ -274,10 +286,20 @@ export function DatabaseView({
             }
           />
           <span className="ml-auto flex flex-wrap items-center gap-1 py-1">
+            {temp?.tabKey === tabKey ? (
+              <button
+                type="button"
+                onClick={() => setTemp(null)}
+                className="inline-flex h-6 items-center gap-1 rounded-full border border-line px-2 text-xs text-ink-2 hover:text-ink"
+                title="Clear temporary view filters and sorts"
+              >
+                Temporary · Reset
+              </button>
+            ) : null}
             <SearchBox initial={search} onSearch={(s) => setParams((q) => (q.delete("more"), s ? q.set("q", s) : q.delete("q")))} />
-            <FilterEditor props={state.props} people={people} filter={spec.filter} onChange={(filter) => setSpec({ filter })} disabled={specReadOnly} />
-            <SortEditor props={state.props} sorts={spec.sorts} onChange={(sorts) => setSpec({ sorts })} disabled={specReadOnly} />
-            <GroupEditor props={state.props} group={spec.group} subGroup={spec.subGroup} onChange={(group, subGroup) => setSpec({ group, subGroup })} disabled={specReadOnly} />
+            <FilterEditor props={state.props} people={people} filter={spec.filter} onChange={(filter) => setSpec({ filter })} />
+            <SortEditor props={state.props} sorts={spec.sorts} onChange={(sorts) => setSpec({ sorts })} />
+            <GroupEditor props={state.props} group={spec.group} subGroup={spec.subGroup} onChange={(group, subGroup) => setSpec({ group, subGroup })} />
             <PropertiesMenu props={state.props} value={spec.props} onChange={(p) => setSpec({ props: p })} disabled={specReadOnly} />
             <ViewSettings
               key={active.id ?? "default"}
@@ -568,6 +590,7 @@ function Header({
                   onSelect={() =>
                     start(async () => {
                       await trashPage(page.id);
+                      void clearOfflineDoc(page.id);
                       router.push(crumbs.length ? `/p/${crumbs[crumbs.length - 1].id}` : home.href);
                     })
                   }

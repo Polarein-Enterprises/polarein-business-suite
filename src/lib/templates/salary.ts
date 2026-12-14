@@ -74,7 +74,7 @@ export const SALARY_FORMULAS = {
   pt:
     `ifs(prop("PT state") == "Karnataka", if(prop("Gross") >= ${P.ptKarnatakaFrom}, ${P.ptKarnataka}, 0), ` +
     `prop("PT state") == "Maharashtra", ifs(prop("Gross") <= ${P.ptMaharashtraNilTo}, 0, prop("Gross") <= ${P.ptMaharashtraLowTo}, ${P.ptMaharashtraLow}, month(prop("Month")) == 2, ${P.ptMaharashtraFeb}, ${P.ptMaharashtra}), 0)`,
-  tdsEstimate: `lets(taxable, prop("Gross") * 12 - ${P.standardDeduction}, slab, ${slabFormula()}, round(if(taxable <= ${P.rebateUpTo}, 0, slab) * ${1 + P.cess} / 12))`,
+  tdsEstimate: `lets(taxable, prop("Gross") * 12 - ${P.standardDeduction}, slab, ${slabFormula()}, tax, if(taxable <= ${P.rebateUpTo}, 0, min(slab, taxable - ${P.rebateUpTo})), round(tax * ${1 + P.cess} / 12))`,
   // Not empty(): that is true for 0 too, and a CA must be able to force TDS to ₹0. An unset number formats as "".
   tds: `if(format(prop("TDS override")) == "", prop("TDS estimate"), prop("TDS override"))`,
   deductions: `prop("PF") + prop("ESI") + prop("PT") + prop("TDS") + prop("Other deductions")`,
@@ -145,7 +145,7 @@ export const SALARY_VIEWS: DefView[] = [
   },
   {
     name: "By month",
-    spec: { type: "table", group: { propId: "month", bucket: "month", order: "desc", hideEmpty: true, collapsed: [] }, calcs: sums, props: hide(HIDDEN) },
+    spec: { type: "table", group: { propId: "month", bucket: "month", order: "desc", hideEmpty: true, collapsed: [], collapseOlder: true }, calcs: sums, props: hide(HIDDEN) },
   },
   {
     name: "By person",

@@ -53,6 +53,14 @@ test("TDS override wins over the estimate", () => {
   assert.equal(run({ basic: 100_000, hra: 40_000, special: 20_000, month: "2026-12-01" }).tds, 14_647);
 });
 
+test("87A marginal relief caps tax just above the ₹12L taxable threshold", () => {
+  // Gross 1,07,000/mo -> 12,84,000/yr - 75,000 std ded = 12,09,000 taxable.
+  // Slab tax on 12.09L would be 61,350, but marginal relief caps base tax at (12,09,000 - 12,00,000) = 9,000.
+  // Monthly TDS = round(9,000 * 1.04 / 12) = 780.
+  const c = run({ basic: 107_000, month: "2026-12-01" });
+  assert.equal(c.tdsEstimate, 780);
+});
+
 test("the template starts restricted, with its views and note", () => {
   assert.equal(SALARY_TEMPLATE.definition.restricted, true);
   assert.deepEqual(SALARY_TEMPLATE.definition.views!.map((v) => v.name), ["This month", "By month", "By person", "Status", "Net pay trend"]);

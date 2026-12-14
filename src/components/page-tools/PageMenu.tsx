@@ -9,6 +9,7 @@ import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { duplicatePage, movePage, trashPage } from "@/server/actions";
+import { clearOfflineDoc } from "@/lib/offline-cleanup";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
 import { FAMILIES } from "@/lib/appearance";
 import { COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
@@ -87,6 +88,7 @@ export function usePageActions(pageId: string, homeHref: string, notify: Notify)
       start(async () => {
         const r = await trashPage(pageId);
         if (!r.ok) return notify(r.error);
+        void clearOfflineDoc(pageId);
         router.push(homeHref);
       }),
   };

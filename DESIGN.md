@@ -112,3 +112,11 @@ Density tokens (px; `--row-table` is the row's pitch, its hairline included; tod
 
 New components use the tokens directly (`h-(--row-table)`, `border-(--row-line)`, `outline-(--accent-mark)`) instead of fixed sizes and `--line`, so they follow the options without a rule in `globals.css`. A table view's `rowHeight` and `lines` override density and dividers for that view.
 
+## Module 7.1 & 7.2 consistency (5C)
+
+- **Menus and toolbars:** action menus (`AddMenu`, `DragHandleMenu`, toolbar popovers) follow `--row-menu`, focus outlines use `--accent-mark`, and shortcut hints align to the right using `Kbd`.
+- **Table headers, groups & footers:** headers sit at 13 / 20 in `ink-3`, borders use `--row-line`, and footer/group calculations align numerically (`num`) under each column.
+- **Public shares and forms:** `/s/[token]` and `/f/[token]` use the page-title/page-icon and table row tokens (`text-page-title`, `text-page-icon`, `h-(--row-table)`, `border-(--row-line)`) with zero bespoke pixel sizes (`text-[...]`).
+- **Views and page blocks:** Board, List, Gallery, Calendar, Timeline, Chart, Number, Workload, Synced blocks, Button blocks/properties, Inline tables, Linked views, and Dashboards share the same hairline borders (`--line`, `--border-hairline`), surface elevation tokens (`bg-canvas`, `bg-surface`, `bg-elevated`), and 140 ms transition curve.
+
+

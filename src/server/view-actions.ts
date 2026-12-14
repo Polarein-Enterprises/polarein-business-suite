@@ -14,7 +14,7 @@ import { db, schema } from "./db";
 import { getProps } from "./databases";
 import { AppError, pageAccess } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
-import { requireView } from "./views";
+import { requireView, runView, type QueryOpts } from "./views";
 
 const { databaseViews } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -161,4 +161,15 @@ export async function setViewPersonal(viewId: string, personal: boolean) {
     await requireTable(user, view.databasePageId, "edit");
     await db.update(databaseViews).set({ ownerId: personal ? user.id : null, updatedAt: new Date() }).where(eq(databaseViews.id, view.id));
   });
+}
+
+/** Temporary view run for viewers who cannot save changes to a shared view (does not write to DB). */
+export async function previewView(databaseId: string, specInput: unknown, opts: QueryOpts = {}) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const table = await requireTable(user, databaseId, "view");
+    const props = await getProps(table.id);
+    const spec = validateViewSpec(specInput, props);
+    return runView(user, table.id, spec, opts, { props });
+  }, false);
 }

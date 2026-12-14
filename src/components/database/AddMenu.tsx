@@ -26,7 +26,7 @@ let savedPagesCache: SavedPage[] | null = null;
 type AnySaved = { kind: "table" | "page"; id: string; name: string };
 
 export const menuClass = "pop-in z-50 min-w-48 rounded-md border border-line bg-canvas p-1";
-export const itemClass = "flex min-h-8 cursor-default items-center gap-2.5 rounded-xs px-2.5 text-base text-ink-2 outline-none data-[highlighted]:text-ink data-[disabled]:opacity-45";
+export const itemClass = "flex min-h-(--row-menu) cursor-default items-center gap-2.5 rounded-xs px-2.5 text-base text-ink-2 outline-none data-[highlighted]:text-ink data-[disabled]:opacity-45";
 
 /** `showProgress` (teamspace headers only) adds the "Progress bar" toggle for that teamspace. */
 export function AddMenu({

@@ -9,6 +9,7 @@ import { useDndMonitor, useDraggable, type DragEndEvent, type DragMoveEvent, typ
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { createPage, duplicatePage, movePage, setFavorite, trashPage } from "@/server/actions";
+import { clearOfflineDoc } from "@/lib/offline-cleanup";
 import { IconButton } from "@/components/ui/Button";
 import { IconChevronRight, IconCopy, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
 import { AddMenu } from "@/components/database/AddMenu";
@@ -630,6 +631,7 @@ export function RowMenu({ node }: { node: Pick<TreeNode, "id" | "title"> }) {
             onSelect={() =>
               start(async () => {
                 await trashPage(node.id);
+                void clearOfflineDoc(node.id);
                 if (pathname === `/p/${node.id}`) router.push("/");
               })
             }

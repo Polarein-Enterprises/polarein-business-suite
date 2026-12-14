@@ -294,10 +294,12 @@ export async function movePage(input: { pageId: string; parentId: string | null;
     const v = z.object({ pageId: uuid, parentId: uuid.nullable(), teamspaceId: uuid.nullable(), beforeId: uuid.nullish(), afterId: uuid.nullish() }).parse(input);
     const page = await requirePage(user, v.pageId);
     let home: { teamspaceId: string | null; ownerId: string | null };
+    let movedIntoDb = false;
     if (v.parentId) {
       const parent = await requirePage(user, v.parentId);
       if (parent.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
       home = { teamspaceId: parent.teamspaceId, ownerId: parent.ownerId };
+      movedIntoDb = parent.kind === "database";
       const rows = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(eq(pages.workspaceId, user.workspaceId));
       if (isSelfOrDescendant(new Map(rows.map((r) => [r.id, r.parentId])), page.id, v.parentId)) throw new AppError("VALIDATION", "A page can't move inside itself.");
     } else if (v.teamspaceId) {
@@ -315,6 +317,7 @@ export async function movePage(input: { pageId: string; parentId: string | null;
       await tx.execute(sql`
         with recursive sub as (select id from pages where id = ${page.id} union all select p.id from pages p join sub on p.parent_id = sub.id)
         update pages set teamspace_id = ${home.teamspaceId}, owner_id = ${home.ownerId} where id in (select id from sub)`);
+      if (movedIntoDb) await rowWritten(tx, page.id);
     });
   });
 }
@@ -340,14 +343,27 @@ export async function restorePage(pageId: string) {
     const page = await requirePage(user, uuid.parse(pageId));
     if (!page.deletedAt) return;
     await db.transaction(async (tx) => {
+      let detached = false;
       if (page.parentId) {
         const [parent] = await tx.select({ deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, page.parentId));
         if (!parent || parent.deletedAt) {
+          detached = true;
           const position = generateKeyBetween(await lastSiblingPosition(page, null), null);
           await tx.update(pages).set({ parentId: null, position }).where(eq(pages.id, page.id));
         }
       }
+      const restoring = await tx.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(eq(pages.trashRootId, page.id));
       await tx.update(pages).set({ deletedAt: null, deletedBy: null, trashRootId: null }).where(eq(pages.trashRootId, page.id));
+      const parentIds = [...new Set(restoring.map((r) => (r.id === page.id && detached ? null : r.parentId)).filter((x): x is string => Boolean(x)))];
+      if (parentIds.length) {
+        const dbs = await tx.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, parentIds), eq(pages.kind, "database")));
+        const dbSet = new Set(dbs.map((d) => d.id));
+        for (const r of restoring) {
+          if (r.parentId && dbSet.has(r.parentId) && !(r.id === page.id && detached)) {
+            await rowWritten(tx, r.id);
+          }
+        }
+      }
     });
   });
 }

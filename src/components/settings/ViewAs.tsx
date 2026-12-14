@@ -6,6 +6,7 @@ import { useTransition } from "react";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
 import { setViewAs } from "@/server/dev-actions";
+import { clearAllOfflineDocs } from "@/lib/offline-cleanup";
 
 export function ViewAsPicker({ people, current }: { people: { id: string; name: string; email: string }[]; current: string | null }) {
   const router = useRouter();
@@ -20,7 +21,7 @@ export function ViewAsPicker({ people, current }: { people: { id: string; name: 
         aria-label="View as"
         disabled={pending}
         value={current ?? ""}
-        onChange={(e) => start(async () => void (await setViewAs(e.target.value || null), router.refresh()))}
+        onChange={(e) => start(async () => void (await clearAllOfflineDocs(), await setViewAs(e.target.value || null), router.refresh()))}
         className={cx(fieldClass, "border-line-input h-8 w-80 px-2 text-base")}
       >
         <option value="">Myself (PBS_DEV_USER_EMAIL)</option>
@@ -42,7 +43,7 @@ export function ViewingAsPill({ name }: { name: string }) {
       <span>
         Viewing as <span className="font-semibold">{name}</span>
       </span>
-      <button type="button" disabled={pending} className="text-ink-2 underline hover:text-ink" onClick={() => start(async () => void (await setViewAs(null), router.refresh()))}>
+      <button type="button" disabled={pending} className="text-ink-2 underline hover:text-ink" onClick={() => start(async () => void (await clearAllOfflineDocs(), await setViewAs(null), router.refresh()))}>
         Stop
       </button>
     </div>

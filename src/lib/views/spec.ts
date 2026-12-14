@@ -21,7 +21,7 @@ export type FilterOp =
 export type Condition = { propId: string; op: FilterOp; value?: unknown };
 export type FilterGroup = { op: "and" | "or"; children: (Condition | FilterGroup)[] };
 export type Bucket = "day" | "week" | "month" | "quarter" | "year" | "relative" | { size: number };
-export type GroupBy = { propId: string; bucket?: Bucket; hideEmpty: boolean; order: "asc" | "desc" | "manual"; manual?: string[]; collapsed: string[] };
+export type GroupBy = { propId: string; bucket?: Bucket; hideEmpty: boolean; order: "asc" | "desc" | "manual"; manual?: string[]; collapsed: string[]; collapseOlder?: boolean; opened?: string[] };
 export type ViewType = "table" | "board" | "list" | "gallery" | "calendar" | "timeline" | "chart";
 export type ViewSort = { propId: string; dir: "asc" | "desc" };
 export type ViewProp = { id: string; visible: boolean; width?: number; wrap?: boolean };
@@ -180,6 +180,8 @@ const groupBy = z.object({
   order: z.enum(["asc", "desc", "manual"]).default("asc"),
   manual: z.array(z.string().max(200)).max(500).optional(),
   collapsed: z.array(z.string().max(200)).max(500).default([]),
+  collapseOlder: z.boolean().optional(),
+  opened: z.array(z.string().max(200)).max(500).optional(),
 });
 
 const FIELDS = {

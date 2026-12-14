@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { deletePageForever, restorePage } from "@/server/actions";
+import { clearOfflineDoc } from "@/lib/offline-cleanup";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { IconPage } from "@/components/ui/icons";
@@ -50,6 +51,7 @@ export function TrashList({ rows }: { rows: Row[] }) {
               onClick={() =>
                 start(async () => {
                   await deletePageForever(confirm!.id);
+                  void clearOfflineDoc(confirm!.id);
                   setConfirm(null);
                   router.refresh();
                 })

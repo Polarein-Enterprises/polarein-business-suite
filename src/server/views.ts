@@ -46,14 +46,13 @@ export async function listViews(user: CurrentUser, databaseId: string, props: Pi
 }
 
 /** Every live row of a table with its stored results and auto-property values. */
-export async function loadRows(databaseId: string): Promise<TableRow[]> {
-  const rows = await db
+export async function loadRows(databaseId: string, opts?: { covers?: boolean; limit?: number }): Promise<TableRow[]> {
+  const base = db
     .select({
       id: pages.id,
       title: pages.title,
       iconEmoji: pages.iconEmoji,
-      coverUrl: pages.coverUrl,
-      coverPosition: pages.coverPosition,
+      ...(opts?.covers !== false ? { coverUrl: pages.coverUrl, coverPosition: pages.coverPosition } : {}),
       props: pages.props,
       computed: pages.computed,
       createdAt: pages.createdAt,
@@ -65,12 +64,13 @@ export async function loadRows(databaseId: string): Promise<TableRow[]> {
     .from(pages)
     .where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt)))
     .orderBy(sql`${pages.position} collate "C"`);
+  const rows = opts?.limit ? await base.limit(opts.limit) : await base;
   return rows.map((r) => ({
     id: r.id,
     title: r.title,
     iconEmoji: r.iconEmoji,
-    coverUrl: r.coverUrl,
-    coverPosition: r.coverPosition,
+    coverUrl: "coverUrl" in r ? r.coverUrl : null,
+    coverPosition: "coverPosition" in r ? r.coverPosition : 50,
     props: r.props ?? {},
     computed: r.computed ?? {},
     meta: { createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, editedAt: r.editedAt?.toISOString() ?? null, editedBy: r.editedBy, number: r.number },
@@ -89,12 +89,49 @@ export type QueryOpts = {
 
 /** Runs a spec over a table's rows. `props`/`people` may be passed when the caller already has them. */
 export async function runView(user: CurrentUser, databaseId: string, spec: ViewSpec, opts: QueryOpts = {}, have?: { props?: Prop[]; people?: { id: string; name: string }[] }): Promise<ViewData> {
-  const [props, stored, people] = await Promise.all([have?.props ?? (getProps(databaseId) as Promise<Prop[]>), loadRows(databaseId), have?.people ?? workspacePeople(user)]);
+  const search = [spec.search, opts.search ?? ""].filter((s) => s.trim()).join(" ");
+  const props = have?.props ?? ((await getProps(databaseId)) as Prop[]);
+  const needsCovers = (spec.type === "board" || spec.type === "gallery") && spec.card?.preview === "cover";
+  const hasCalc = Object.keys(spec.calcs).length > 0;
+  const hasColorRules = (spec.colorRules?.length ?? 0) > 0;
+  const hasSelfRelation = props.some((p) => p.type === "relation" && p.config?.relation?.databaseId === databaseId);
+  const canFastPage =
+    (spec.type === "table" || spec.type === "list") &&
+    !spec.filter.children.length &&
+    !search &&
+    !spec.sorts.length &&
+    !spec.group &&
+    !spec.subGroup &&
+    !hasCalc &&
+    !hasColorRules &&
+    opts.groupKey === undefined &&
+    !hasSelfRelation &&
+    spec.subItems !== "nested" &&
+    spec.subItems !== "top";
+
+  if (canFastPage) {
+    const pageSize = opts.shown?.__all__ ?? spec.loadLimit;
+    const [stored, [{ total }], people] = await Promise.all([
+      loadRows(databaseId, { covers: false, limit: pageSize }),
+      db.select({ total: sql<number>`count(*)::int` }).from(pages).where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt))),
+      have?.people ?? workspacePeople(user),
+    ]);
+    const rowTitles = await attachLinks(user, props, stored);
+    const ctx: ViewCtx = { me: user.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
+    const rows = withVolatile(stored, props, { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now: ctx.now });
+    return {
+      total,
+      all: total,
+      calcs: {},
+      groups: [{ key: "__all__", label: "", count: total, calcs: {}, rows }],
+    } as ViewData;
+  }
+
+  const [stored, people] = await Promise.all([loadRows(databaseId, { covers: needsCovers }), have?.people ?? workspacePeople(user)]);
   const rowTitles = await attachLinks(user, props, stored);
   const ctx: ViewCtx = { me: user.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
   // Volatile formulas (now/today) aren't stored; the table engine (1D) evaluates them here, on read.
   const rows = withVolatile(stored, props, { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now: ctx.now });
-  const search = [spec.search, opts.search ?? ""].filter((s) => s.trim()).join(" ");
   const effective = spec.type === "chart" ? chartApplySpec(spec, props) : spec;
   const full = applyView(rows, props, effective, ctx, search);
   if (opts.groupKey !== undefined) {

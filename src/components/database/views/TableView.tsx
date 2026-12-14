@@ -27,7 +27,7 @@ import { convertColumn, PROP_TYPES, TYPE_LABEL } from "@/lib/db-props";
 import { parseTSV, planPaste, toTSV } from "@/lib/grid-clipboard";
 import { COLOR_VAR, REGISTRY, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropOption, PropType } from "@/lib/props/types";
-import { ALL, compileFilter, groupPath, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
+import { ALL, collapsedGroupSet, compileFilter, groupPath, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
 import { visibleProps, type GroupBy, type ViewSpec } from "@/lib/views/spec";
 import { openSend } from "@/components/share/SendDialog";
 import type { TableRow } from "@/server/views";
@@ -481,16 +481,23 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
       </tr>
     ) : null;
 
+  const collapsedTop = collapsedGroupSet(spec.group, data.groups);
   const toggle = (which: "group" | "subGroup", key: string) => {
     const g = spec[which];
     if (!g) return;
-    const collapsed = g.collapsed.includes(key) ? g.collapsed.filter((k) => k !== key) : [...g.collapsed, key];
-    setSpec({ [which]: { ...g, collapsed } as GroupBy });
+    const isCollapsed = which === "group" ? collapsedTop.has(key) : g.collapsed.includes(key);
+    const collapsed = isCollapsed ? g.collapsed.filter((k) => k !== key) : [...g.collapsed, key];
+    const opened = g.collapseOlder
+      ? isCollapsed
+        ? [...new Set([...(g.opened ?? []), key])]
+        : (g.opened ?? []).filter((k) => k !== key)
+      : g.opened;
+    setSpec({ [which]: { ...g, collapsed, ...(opened !== undefined ? { opened } : {}) } as GroupBy });
   };
   const groupHeader = (g: ViewGroup, by: GroupBy, which: "group" | "subGroup", depth: number) => {
     const p = state.props.find((x) => x.id === by.propId);
     const option = p?.options.find((o) => o.id === g.key);
-    const open = !by.collapsed.includes(g.key);
+    const open = !(which === "group" ? collapsedTop.has(g.key) : by.collapsed.includes(g.key));
     return (
       <tr className="border-b border-line">
         <td colSpan={cols.length + 1} className="p-0">
@@ -605,7 +612,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
               ? data.groups.map((g) => (
                   <Fragment key={g.key}>
                     {groupHeader(g, spec.group!, "group", 0)}
-                    {spec.group!.collapsed.includes(g.key) ? null : g.sub ? (
+                    {collapsedTop.has(g.key) ? null : g.sub ? (
                       g.sub.map((s) => (
                         <Fragment key={s.key}>
                           {groupHeader(s, spec.subGroup!, "subGroup", 1)}
@@ -623,7 +630,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                         {more(g, g.key)}
                       </>
                     )}
-                    {spec.group!.collapsed.includes(g.key) ? null : calcRow(g.calcs, `calc:${g.key}`)}
+                    {collapsedTop.has(g.key) ? null : calcRow(g.calcs, `calc:${g.key}`)}
                   </Fragment>
                 ))
               : (

@@ -39,15 +39,23 @@ const defs: Def[] = [
   { name: "Link", type: "url" },
 ];
 
-const [last] = await db
+const topPos = await db
   .select({ p: pages.position })
   .from(pages)
   .where(and(eq(pages.ownerId, user.id), isNull(pages.teamspaceId), isNull(pages.parentId)))
   .orderBy(sql`${pages.position} collate "C" desc`)
-  .limit(1);
+  .limit(20);
+const validLast = topPos.map((r) => r.p).find((k) => {
+  try {
+    generateKeyBetween(k, null);
+    return true;
+  } catch {
+    return false;
+  }
+});
 const [table] = await db
   .insert(pages)
-  .values({ workspaceId: user.workspaceId, ownerId: user.id, title: TITLE, iconEmoji: "🧪", kind: "database", position: generateKeyBetween(last?.p ?? null, null), createdBy: user.id })
+  .values({ workspaceId: user.workspaceId, ownerId: user.id, title: TITLE, iconEmoji: "🧪", kind: "database", position: generateKeyBetween(validLast ?? null, null), createdBy: user.id })
   .returning({ id: pages.id });
 const propKeys = generateNKeysBetween(null, null, defs.length);
 const props = await db

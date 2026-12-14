@@ -37,6 +37,7 @@ import { HostPageContext } from "@/components/editor/components/ComponentBlock";
 import { ComponentGallery, type GalleryEditor } from "@/components/editor/components/Gallery";
 import { atLeast, type Level } from "@/lib/access";
 import { collabEditorOptions, openPageDoc } from "@/lib/collab-editor";
+import { clearOfflineDoc, shouldClearOfflineOnAuthError } from "@/lib/offline-cleanup";
 import { bareUrl } from "@/lib/embeds";
 import { uploadFile } from "@/lib/upload-client";
 import { getEditorDirectory, type EditorDirectory } from "@/server/editor-actions";
@@ -63,12 +64,27 @@ function useProvider(pageId: string) {
       (saved) => {
         // The token (7.6) carries my level; collab makes view and comment connections read-only. Asked for on every
         // (re)connect, so it can stay short-lived.
+        let networkError = false;
         const provider = new HocuspocusProvider({
           url: process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234",
           name: pageId,
           document: doc,
-          token: () => collabToken(pageId).catch(() => ""),
-          onAuthenticationFailed: () => setStatus("denied"),
+          token: async () => {
+            networkError = false;
+            try {
+              return await collabToken(pageId);
+            } catch (e) {
+              networkError = e instanceof TypeError || (typeof navigator !== "undefined" && !navigator.onLine);
+              return "";
+            }
+          },
+          onAuthenticationFailed: () => {
+            setStatus("denied");
+            const online = typeof navigator === "undefined" ? true : navigator.onLine;
+            if (shouldClearOfflineOnAuthError({ online, tokenRejected: !networkError })) {
+              void clearOfflineDoc(pageId);
+            }
+          },
         });
         let synced = false; // provider.isSynced drops on every disconnect; once synced, losing the socket is "offline"
         const update = () => {
@@ -258,7 +274,7 @@ function CollabEditor({
     collabEditorOptions(doc, provider.awareness ?? undefined, userName, {
       schema: pageSchema,
       uploadFile: (file: File) => uploadFile(file, pageId),
-      extensions: [CommentsExtension({ threadStore, resolveUsers: resolveUsersFrom(() => dirRef.current), schema: commentSchema }), pbsShortcuts],
+      extensions: [CommentsExtension({ threadStore, resolveUsers: resolveUsersFrom(() => dirRef.current), schema: commentSchema }), pbsShortcuts()],
       // Paste a bare link: it lands as a link as usual, then we offer to turn it into an embed or bookmark.
       pasteHandler: ({ event, editor, defaultPasteHandler }) => {
         const url = bareUrl(event.clipboardData?.getData("text/plain") ?? "");

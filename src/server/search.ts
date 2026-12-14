@@ -18,24 +18,47 @@ export async function searchPages(q: unknown): Promise<SearchHit[]> {
   const query = z.string().max(200).catch("").parse(q).trim();
   const user = await getCurrentUser();
   const pattern = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-  // ponytail: 200 matches before the access filter; someone who can open few of them may see fewer than 20.
-  const rows = await db.execute<Row>(sql`
-    with recursive hits as (
-      select p.id from pages p
-      where p.workspace_id = ${user.workspaceId} and p.deleted_at is null and p.title ilike ${pattern}
-        and p.kind <> 'synced'
-        and not (p.kind = 'database' and coalesce(p.props->>'inline', '') = 'true')
-        and not exists (select 1 from pages d where d.id = p.parent_id and d.kind = 'database')
-      order by p.last_edited_at desc nulls last
-      limit 200
-    ), up as (
-      select id, parent_id, teamspace_id, owner_id, title, icon_emoji, kind, access_restricted, last_edited_at, true as hit
-      from pages where id in (select id from hits)
-      union
-      select p.id, p.parent_id, p.teamspace_id, p.owner_id, p.title, p.icon_emoji, p.kind, p.access_restricted, p.last_edited_at, false
-      from pages p join up on p.id = up.parent_id
-    ) select * from up`);
-  const levels = await pageLevels(user, [...rows].map((r) => ({ id: r.id, parentId: r.parent_id, teamspaceId: r.teamspace_id, ownerId: r.owner_id, kind: r.kind, accessRestricted: r.access_restricted })));
-  const list: SearchRow[] = [...rows].map((r) => ({ id: r.id, parentId: r.parent_id, title: r.title, iconEmoji: r.icon_emoji, kind: r.kind, lastEditedAt: r.last_edited_at ? new Date(r.last_edited_at) : null, hit: r.hit }));
-  return pickHits(list, levels);
+  const merged = new Map<string, SearchRow>();
+  const levelInputs = new Map<string, { id: string; parentId: string | null; teamspaceId: string | null; ownerId: string | null; kind: string; accessRestricted: boolean }>();
+
+  // Page through candidate matches so heavy access restrictions don't starve results below 20 hits.
+  for (let offset = 0; offset < 1000; offset += 200) {
+    const rows = await db.execute<Row>(sql`
+      with recursive hits as (
+        select p.id from pages p
+        where p.workspace_id = ${user.workspaceId} and p.deleted_at is null and p.title ilike ${pattern}
+          and p.kind <> 'synced'
+          and not (p.kind = 'database' and coalesce(p.props->>'inline', '') = 'true')
+          and not exists (select 1 from pages d where d.id = p.parent_id and d.kind = 'database')
+        order by p.last_edited_at desc nulls last
+        limit 200 offset ${offset}
+      ), up as (
+        select id, parent_id, teamspace_id, owner_id, title, icon_emoji, kind, access_restricted, last_edited_at, true as hit
+        from pages where id in (select id from hits)
+        union
+        select p.id, p.parent_id, p.teamspace_id, p.owner_id, p.title, p.icon_emoji, p.kind, p.access_restricted, p.last_edited_at, false
+        from pages p join up on p.id = up.parent_id
+      ) select * from up`);
+    const batch = [...rows];
+    let hitCount = 0;
+    for (const r of batch) {
+      if (r.hit) hitCount++;
+      levelInputs.set(r.id, { id: r.id, parentId: r.parent_id, teamspaceId: r.teamspace_id, ownerId: r.owner_id, kind: r.kind, accessRestricted: r.access_restricted });
+      const prev = merged.get(r.id);
+      merged.set(r.id, {
+        id: r.id,
+        parentId: r.parent_id,
+        title: r.title,
+        iconEmoji: r.icon_emoji,
+        kind: r.kind,
+        lastEditedAt: r.last_edited_at ? new Date(r.last_edited_at) : null,
+        hit: Boolean(prev?.hit || r.hit),
+      });
+    }
+    const levels = await pageLevels(user, [...levelInputs.values()]);
+    const visible = pickHits([...merged.values()], levels);
+    if (visible.length >= 20 || hitCount < 200) return visible;
+  }
+  const levels = await pageLevels(user, [...levelInputs.values()]);
+  return pickHits([...merged.values()], levels);
 }

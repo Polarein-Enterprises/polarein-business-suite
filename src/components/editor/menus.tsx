@@ -6,7 +6,8 @@
  */
 import { createExtension, insertOrUpdateBlockForSlashMenu, type BlockNoteEditor } from "@blocknote/core";
 import { CommentsExtension } from "@blocknote/core/comments";
-import { SideMenuExtension } from "@blocknote/core/extensions";
+import { SideMenuExtension, SuggestionMenu } from "@blocknote/core/extensions";
+import { stripBlockIds } from "@/lib/synced-blocks";
 import {
   BlockColorsItem,
   blockTypeSelectItems,
@@ -96,13 +97,69 @@ const CalloutIcon = ({ size }: { size?: number | string }) => <Svg size={size}>{
 
 /* Markdown shortcuts for blocks BlockNote has no rule for ------------------------------------------- */
 
-export const pbsShortcuts = createExtension({
+export const pbsShortcuts = createExtension(({ editor }) => ({
   key: "pbsShortcuts",
   inputRules: [
     { find: /^>>\s$/, replace: () => ({ type: "toggleListItem", props: {} }) }, // "> " is BlockNote's quote
     { find: /^!>\s$/, replace: () => ({ type: "callout", props: {} }) },
   ],
-});
+  keyboardShortcuts: {
+    "Mod-d": () => {
+      if (!editor.isEditable) return false;
+      const sel = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block];
+      if (!sel.length) return false;
+      const clones = stripBlockIds(sel as never[]);
+      editor.insertBlocks(clones as never[], sel[sel.length - 1], "after");
+      return true;
+    },
+    "Mod-/": () => {
+      if (!editor.isEditable) return false;
+      editor.getExtension(SuggestionMenu)?.openSuggestionMenu("/", { deleteTriggerCharacter: true });
+      return true;
+    },
+    "Mod-Shift-h": () => {
+      if (!editor.isEditable) return false;
+      const active = editor.getActiveStyles() as { textColor?: string; backgroundColor?: string };
+      const STORAGE_KEY = "pbs:last-highlight";
+      if (active.textColor || active.backgroundColor) {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...(active.textColor ? { textColor: active.textColor } : {}), ...(active.backgroundColor ? { backgroundColor: active.backgroundColor } : {}) }));
+        } catch {}
+        if (active.textColor) editor.removeStyles({ textColor: active.textColor });
+        if (active.backgroundColor) editor.removeStyles({ backgroundColor: active.backgroundColor });
+        return true;
+      }
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") as { textColor?: string; backgroundColor?: string } | null;
+        if (saved && (saved.textColor || saved.backgroundColor)) {
+          editor.addStyles(saved as never);
+          return true;
+        }
+      } catch {}
+      editor.addStyles({ backgroundColor: "yellow" });
+      return true;
+    },
+    "Mod-Alt-t": () => {
+      const root = editor.domElement;
+      if (!root) return false;
+      const buttons = [...root.querySelectorAll<HTMLButtonElement>(".bn-toggle-wrapper > button")];
+      if (!buttons.length) return false;
+      const anyClosed = buttons.some((b) => b.getAttribute("aria-expanded") === "false");
+      for (const b of buttons) {
+        const isOpen = b.getAttribute("aria-expanded") !== "false";
+        if (anyClosed ? !isOpen : isOpen) b.click();
+      }
+      return true;
+    },
+    "Mod-Shift-m": () => {
+      if (!editor.prosemirrorState.selection.empty) {
+        editor.getExtension(CommentsExtension)?.startPendingComment();
+        return true;
+      }
+      return false;
+    },
+  },
+}));
 
 /* "/" menu -------------------------------------------------------------------------------------------- */
 

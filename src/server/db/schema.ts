@@ -182,6 +182,7 @@ export const pages = pgTable(
     /* 1D: table engine */
     uniqueIndex("pages_row_number").on(t.parentId, t.rowNumber),
     index("pages_rows").on(t.parentId, t.position).where(sql`${t.deletedAt} is null`),
+    index("pages_rows_c").on(t.parentId, sql`${t.position} collate "C"`).where(sql`${t.deletedAt} is null`),
     /* end 1D */
   ],
 );

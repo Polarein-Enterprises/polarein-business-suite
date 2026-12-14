@@ -34,8 +34,8 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
   const hero = page.coverUrl ? page.heroPos : null;
   const identity = (
     <>
-      {page.iconEmoji ? <div className="text-[44px] leading-none">{page.iconEmoji}</div> : null}
-      <h1 className="text-[32px] leading-tight font-semibold tracking-[-0.01em]">{page.title || "Untitled"}</h1>
+      {page.iconEmoji ? <div className="text-page-icon">{page.iconEmoji}</div> : null}
+      <h1 className="text-page-title font-semibold">{page.title || "Untitled"}</h1>
     </>
   );
   return (
@@ -62,7 +62,7 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
           <div className="overflow-x-auto">
             <table className="num w-full border-collapse text-base">
               <thead>
-                <tr className="border-b border-line text-left text-sm text-ink-3">
+                <tr className="border-b border-(--row-line) text-left text-sm text-ink-3">
                   {data.table.columns.map((c, i) => (
                     <th key={i} scope="col" className="h-8 px-2 font-normal">
                       {c}
@@ -72,7 +72,7 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
               </thead>
               <tbody>
                 {data.table.rows.map((r, i) => (
-                  <tr key={i} className="h-9 border-b border-line">
+                  <tr key={i} className="h-(--row-table) border-b border-(--row-line)">
                     {r.map((v, j) => (
                       <td key={j} className={j === 0 ? "px-2 font-medium" : "px-2 text-ink-2"}>
                         {v}

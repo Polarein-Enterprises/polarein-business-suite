@@ -445,12 +445,24 @@ export function applyView(rows: R[], props: P[], spec: ViewSpec, ctx: ViewCtx, s
 /** Path of a group for "Load more": "group" or "group::subgroup". */
 export const groupPath = (key: string, sub?: string) => (sub === undefined ? key : `${key}::${sub}`);
 
+/** Group keys collapsed by default: explicit `collapsed`, plus older month buckets when `collapseOlder` is on. */
+export function collapsedGroupSet(by: GroupBy | null | undefined, groups: { key: string }[]): Set<string> {
+  const collapsed = new Set(by?.collapsed ?? []);
+  if (!by?.collapseOlder) return collapsed;
+  const opened = new Set(by.opened ?? []);
+  const monthKeys = groups.map((g) => g.key).filter((k) => /^\d{4}-\d{2}$/.test(k)).sort();
+  const latest = monthKeys[monthKeys.length - 1];
+  if (!latest) return collapsed;
+  for (const k of monthKeys) if (k < latest && !opened.has(k)) collapsed.add(k);
+  return collapsed;
+}
+
 /**
  * First `limit` rows of each leaf group (or `shown[path]` where a "Load more" asked for more); collapsed
  * groups send no rows. Counts and calculations still cover every row.
  */
 export function sliceGroups(res: ViewResult, spec: ViewSpec, shown: Record<string, number> = {}): ViewResult {
-  const collapsed = new Set(spec.group?.collapsed ?? []);
+  const collapsed = collapsedGroupSet(spec.group, res.groups);
   const subCollapsed = new Set(spec.subGroup?.collapsed ?? []);
   const cut = (g: ViewGroup, path: string, hidden: boolean): ViewGroup => ({ ...g, rows: hidden ? [] : g.rows.slice(0, shown[path] ?? spec.loadLimit) });
   return {

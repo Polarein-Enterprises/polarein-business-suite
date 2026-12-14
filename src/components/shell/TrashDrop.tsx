@@ -4,6 +4,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useTransition, type ReactNode } from "react";
 import { restorePage, trashPage } from "@/server/actions";
+import { clearOfflineDoc } from "@/lib/offline-cleanup";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { useDropTarget } from "@/components/dnd/DndProvider";
 
@@ -21,6 +22,7 @@ export function TrashDrop({ children }: { children: ReactNode }) {
       start(async () => {
         const r = await trashPage(page.id);
         if (!r.ok) return show(r.error);
+        void clearOfflineDoc(page.id);
         if (pathname === `/p/${page.id}`) router.push("/");
         show(`Moved ${title} to Trash`, () =>
           start(async () => {
