@@ -2,13 +2,14 @@
  * Test import: loads a Notion export (one folder per teamspace, one .md file per page with front
  * matter) into PBS as teamspaces, nested pages and page bodies (Yjs, the same format the editor saves).
  *
- *   pnpm import:notion <export dir> [--reset]
+ *   pnpm import:notion <export dir> [--reset] [--only=hq,internal]
  *
  * --reset first deletes PBS teamspaces with the same names, so the import can be re-run.
  * ponytail: databases become a page holding a table of their rows, because PBS has no databases
  * until 7.2. Re-import rows as real records then.
  */
 import { ServerBlockNoteEditor } from "@blocknote/server-util";
+import { getDocument } from "@blocknote/server-util/dom";
 import { generateKeyBetween } from "fractional-indexing";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -25,22 +26,26 @@ const TEAMSPACES: Record<string, { name: string; icon: string; visibility: "open
   vareeka: { name: "Vareeka", icon: "📦", visibility: "private" },
 };
 
+/** Left out on purpose: applicants' and enquirers' personal details don't belong in a test copy. */
+const SKIP = new Set(["41f3fad0b55c8175b64bd8f7d8858be6" /* Job Applications */, "d88db11cab51483783ed9da219cd177f" /* Website Enquiries */]);
+
 const [dir, ...flags] = process.argv.slice(2);
+const only = flags.find((f) => f.startsWith("--only="))?.slice(7).split(",");
 if (!dir) throw new Error("Usage: pnpm import:notion <export dir> [--reset]");
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 1 });
-const editor = ServerBlockNoteEditor.create();
+const editor = ServerBlockNoteEditor.create(undefined, getDocument());
 
 const [user] = await sql`select id, workspace_id from users where email = ${process.env.PBS_DEV_USER_EMAIL ?? "aman.raj@polarein.com"}`;
 if (!user) throw new Error("Run pnpm db:seed first.");
 
 // Read every teamspace folder first, so links between teamspaces resolve too.
-const folders = readdirSync(dir).filter((f) => statSync(join(dir, f)).isDirectory() && TEAMSPACES[f]);
+const folders = readdirSync(dir).filter((f) => statSync(join(dir, f)).isDirectory() && TEAMSPACES[f] && (!only || only.includes(f)));
 const all: { folder: string; pages: ExportPage[] }[] = folders.map((folder) => ({
   folder,
   pages: readdirSync(join(dir, folder))
     .filter((f) => f.endsWith(".md"))
     .map((f) => parseExportFile(readFileSync(join(dir, folder, f), "utf8")))
-    .filter((p): p is ExportPage => Boolean(p)),
+    .filter((p): p is ExportPage => Boolean(p) && !SKIP.has(p!.id)),
 }));
 const newId = new Map<string, string>(); // notion id without dashes -> PBS id
 for (const { pages } of all) for (const p of pages) newId.set(p.id, crypto.randomUUID());
