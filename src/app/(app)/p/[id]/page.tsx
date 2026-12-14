@@ -1,21 +1,32 @@
 import { notFound } from "next/navigation";
+import { after } from "next/server";
+import { maybeSweepOrphans } from "@/server/orphans";
 import { PageView } from "@/components/page/PageView";
-import { DatabaseView } from "@/components/database/DatabaseView";
-import { DashboardPageView } from "@/components/dashboard/DashboardPageView";
+import { DashboardPageView, DatabaseView } from "@/components/page/LazyViews";
 import { RowProps } from "@/components/database/RowProps";
-import { parseDashboardWidgets } from "@/lib/dashboards";
+import { RepeatMenu } from "@/components/database/RepeatMenu";
+import { maskDeniedWidgets, parseDashboardWidgets, widgetSource, type DashboardWidget } from "@/lib/dashboards";
 import { getProps, getRowContext, rowCommentCounts, workspacePeople } from "@/server/databases";
 import { listViews, runView } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
-import { AppError, getPage } from "@/server/pages";
+import { AppError, getPage, pageAccess } from "@/server/pages";
 import { getPageExtras } from "@/server/page-data";
 
-import { getCurrentUser } from "@/server/session";
+import { getCurrentUser, type CurrentUser } from "@/server/session";
+
+/** A dashboard's widgets for this viewer (M1: widgets on tables they can't open are masked). */
+async function dashboardWidgetsFor(user: CurrentUser, props: Record<string, unknown> | null): Promise<DashboardWidget[]> {
+  const widgets = parseDashboardWidgets(props);
+  const ids = [...new Set(widgets.map(widgetSource).filter((x): x is string => Boolean(x)))];
+  const open = new Map(await Promise.all(ids.map(async (id) => [id, Boolean((await pageAccess(user, id))?.level)] as const)));
+  return maskDeniedWidgets(widgets, (id) => open.get(id) === true);
+}
 
 export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const user = await getCurrentUser();
+  after(() => maybeSweepOrphans(user.workspaceId)); // M2/M3: hourly, after the response
   const data = await getPage(user, id).catch((e) => (e instanceof AppError ? null : Promise.reject(e)));
   if (!data) notFound();
   const { page, home, crumbs, isFavorite, level, publicLink } = data;
@@ -30,7 +41,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         home={homeLink}
         crumbs={crumbs}
         isFavorite={isFavorite}
-        initialWidgets={parseDashboardWidgets(page.props)}
+        initialWidgets={await dashboardWidgetsFor(user, page.props)}
+        userName={user.name}
         level={level}
         publicLink={publicLink}
       />
@@ -51,7 +63,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         return i > 0 && Number.isInteger(n) && n > 0 ? [[m.slice(i + 1), Math.min(n, 10_000)]] : [];
       }),
     );
-    const data = await runView(user, page.id, active.spec, { search, shown }, { props, people });
+    const day = (s: string) => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "");
+    const dateWindow = day(one(sp.from)) && day(one(sp.to)) ? { start: one(sp.from), end: one(sp.to) } : undefined; // calendar days (M4)
+    const data = await runView(user, page.id, active.spec, { search, shown, window: dateWindow }, { props, people });
     const rowIds = data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((s) => s.rows)]).map((r) => r.id);
     return (
       <DatabaseView
@@ -85,7 +99,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       isFavorite={isFavorite}
       userName={user.name}
       {...extras}
-      properties={row ? <div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} /></div> : null}
+      properties={row ? <div className="flex flex-col gap-2"><span className="-mt-4 -ml-1.5 flex"><RepeatMenu rowId={page.id} /></span><div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} /></div></div> : null}
       level={level}
       publicLink={publicLink}
     />

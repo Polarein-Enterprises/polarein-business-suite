@@ -71,7 +71,7 @@ function editorNames(document: Document, connection: Connection | undefined): st
 }
 
 const server = new Server({
-  address: "127.0.0.1",
+  address: process.env.COLLAB_HOST ?? "127.0.0.1", // 0.0.0.0 to reach it from other devices on the network
   port: Number(process.env.COLLAB_PORT ?? 1234),
   debounce: 2000,
   maxDebounce: 10000,
@@ -125,5 +125,6 @@ const server = new Server({
 });
 
 await server.listen();
-console.log(`collab listening on ws://127.0.0.1:${server.address.port}`);
+console.log(`collab listening on ws://${process.env.COLLAB_HOST ?? "127.0.0.1"}:${server.address.port}`);
 (await import("./reminders")).startReminders(sql); // 4C: @remind and date reminders, every 60 s (server/reminders.ts)
+(await import("./recurrence")).startRecurrence(); // 7.2.18: recurring rows, every 60 s (server/recurrence.ts)

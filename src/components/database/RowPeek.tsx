@@ -14,7 +14,9 @@ import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import type { Level } from "@/lib/access";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
+import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight } from "@/components/ui/icons";
+import { RepeatMenu } from "./RepeatMenu";
 import { RowProps } from "./RowProps";
 import { TitleInput, type Person } from "./cells";
 
@@ -57,22 +59,24 @@ export function RowPeek({
       open
       onOpenChange={(o) => !o && onClose()}
       title={
-        <Link href={`/p/${row.id}`} className="flex w-fit items-center gap-1.5 text-sm font-normal text-ink-3 hover:text-ink">
+        <Link href={`/p/${row.id}`} className="-ml-1.5 flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-sm font-normal text-ink-3 transition-colors hover:bg-hover hover:text-ink">
           <IconArrowUpRight size={14} /> Open as page
         </Link>
       }
-      className={mode === "center" ? "max-w-3xl" : "sm:w-[min(760px,92vw)]"}
+      // Phones: full screen either way, so the row reads like a page.
+      className={cx(mode === "center" ? "max-w-3xl" : "sm:inset-y-0! sm:right-0! sm:w-[min(760px,92vw)] sm:rounded-r-none!", "max-sm:h-dvh max-sm:max-h-dvh! max-sm:rounded-none max-sm:border-t-0 max-sm:pt-[max(20px,env(safe-area-inset-top))]")}
     >
       <div className="flex flex-col gap-4">
         <div className="flex items-center gap-2">
-          {row.iconEmoji ? <span className="text-2xl">{row.iconEmoji}</span> : null}
+          {row.iconEmoji ? <span className="text-3xl leading-none">{row.iconEmoji}</span> : null}
           <TitleInput
             value={row.title}
             readOnly={readOnly}
             onCommit={onTitle}
             aria-label="Row title"
-            className="h-10 w-full min-w-0 bg-transparent text-2xl font-semibold text-ink outline-none placeholder:text-ink-3"
+            className="h-11 w-full min-w-0 bg-transparent text-2xl font-bold text-ink outline-none placeholder:text-ink-4 min-[640px]:text-3xl"
           />
+          <RepeatMenu key={row.id} rowId={row.id} />
         </div>
         {/* The database link above the list leads back to the table this peek sits on, so it's dropped here. */}
         <div inert={readOnly || undefined} className="[&_section>a]:hidden">

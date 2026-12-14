@@ -608,3 +608,57 @@ export const databaseForms = pgTable(
   (t) => [index("database_forms_db").on(t.databasePageId, t.createdAt)],
 );
 /* end 7.2.11 */
+
+/* forms-fix: public form rate limits (H3) */
+/**
+ * Submission counts per bucket per one-minute window: "ip:<sha256>:<formId>" or "form:<formId>". Upserted by
+ * POST /api/forms/[token]/submit; rows older than a few minutes are deleted on the way.
+ */
+export const formRateLimits = pgTable(
+  "form_rate_limits",
+  {
+    bucket: text("bucket").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    hits: integer("hits").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.bucket, t.windowStart] }), index("form_rate_limits_window").on(t.windowStart)],
+);
+/* end forms-fix */
+
+/* 7.2.18: recurring rows (TB-19) */
+/**
+ * A row's repeat schedule (one per row): `schedule` is src/lib/recurrence.ts scheduleSchema (rule, start, end or
+ * count, due-date column, template, lead days). The scheduler (server/recurrence.ts) makes copies as owner_id;
+ * next_date is the next occurrence still to make (null: the series is over); paused_reason is set when the owner
+ * can no longer edit the table.
+ */
+export const recurrences = pgTable(
+  "recurrences",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    databasePageId: uuid("database_page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    rowId: uuid("row_id").notNull().unique().references(() => pages.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id").notNull().references(() => users.id),
+    schedule: jsonb("schedule").$type<Record<string, unknown>>().notNull(),
+    nextDate: date("next_date", { mode: "string" }),
+    lastMade: date("last_made", { mode: "string" }),
+    pausedReason: text("paused_reason"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("recurrences_next").on(t.nextDate).where(sql`${t.pausedReason} is null`)],
+);
+/** Each occurrence made (row_id) or skipped, once: the primary key is the scheduler's idempotency key. */
+export const recurrenceRuns = pgTable(
+  "recurrence_runs",
+  {
+    recurrenceId: uuid("recurrence_id").notNull().references(() => recurrences.id, { onDelete: "cascade" }),
+    occurrence: date("occurrence", { mode: "string" }).notNull(),
+    rowId: uuid("row_id").references(() => pages.id, { onDelete: "set null" }),
+    skipped: boolean("skipped").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.recurrenceId, t.occurrence] })],
+);
+/* end 7.2.18 */
