@@ -1,7 +1,7 @@
 import type { FilterGroup } from "@/lib/views/spec"; // 1C defines it (§3.4)
 export type PropType = "title"|"text"|"number"|"select"|"multi_select"|"status"|"date"|"person"|"files"|"checkbox"
   |"url"|"email"|"phone"|"duration"|"formula"|"relation"|"rollup"|"created_time"|"created_by"|"edited_time"|"edited_by"|"unique_id"|"button";
-export type OptionColor = "gray"|"blue"|"pink"|"olive"|"teal"|"green"|"amber"|"red"|"purple"; // as today
+export type OptionColor = "gray"|"blue"|"pink"|"olive"|"teal"|"green"|"amber"|"red"|"purple"|"orange";
 export type PropOption = { id: string; name: string; color: OptionColor; group?: "todo"|"in_progress"|"complete" };
 export type NumberFormat = { kind: "number"|"commas"|"percent"|"currency"; currency?: string /* ISO 4217 */; decimals?: number|null /* null = auto */;
   grouping?: "indian"|"international"|"none"; display?: "number"|"bar"|"ring"; divideBy?: number; color?: OptionColor };
@@ -14,7 +14,8 @@ export type PropConfig = {
   files?: { max: number };
   uniqueId?: { prefix: string };                       // A–Z0–9, 0–8 chars
   formula?: { text: string; ast: unknown; deps: string[]; type: FType; volatile: boolean; error: string|null; format?: NumberFormat };
-  relation?: { databaseId: string; pairedPropId: string|null; limit: 1|null };            // Phase 3
+  /** `parentItem` / `blockedBy` (L1): the "Parent item" side of sub-items, the "Blocked by" side of dependencies. */
+  relation?: { databaseId: string; pairedPropId: string|null; limit: 1|null; parentItem?: boolean; blockedBy?: boolean }; // Phase 3
   rollup?: { relationPropId: string; targetPropId: string; fn: CalcFn; filter?: FilterGroup; format?: NumberFormat }; // Phase 3
   button?: { label: string; actions: unknown[] };                                         // Phase 4
 };

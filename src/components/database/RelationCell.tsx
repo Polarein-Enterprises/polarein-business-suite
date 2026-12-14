@@ -37,7 +37,7 @@ export function RelationDisplay({ value }: { value: unknown }) {
     <span className="flex min-w-0 items-center gap-1 overflow-hidden">
       {items.map((item) =>
         item.restricted ? (
-          <span key={item.id} className="inline-flex h-5 max-w-40 shrink-0 items-center rounded-xs border border-line px-1.5 text-sm text-ink-3">
+          <span key={item.id} className="inline-flex h-5 max-w-40 shrink-0 items-center rounded-xs bg-hover px-1.5 text-sm text-ink-3">
             <span className="truncate">Restricted row</span>
           </span>
         ) : (
@@ -45,7 +45,7 @@ export function RelationDisplay({ value }: { value: unknown }) {
             key={item.id}
             href={`/p/${item.id}`}
             onClick={(e) => e.stopPropagation()}
-            className="inline-flex h-5 max-w-40 shrink-0 items-center rounded-xs border border-line-strong px-1.5 text-sm text-ink-2 hover:border-ink hover:text-ink"
+            className="inline-flex h-5 max-w-40 shrink-0 items-center gap-1 rounded-xs bg-hover px-1.5 text-sm font-medium text-ink-2 underline-offset-2 transition-colors hover:bg-active hover:text-ink hover:underline"
           >
             <span className="truncate">{item.title || "Untitled"}</span>
           </Link>
@@ -60,11 +60,14 @@ export function RelationCell({
   value,
   rowId,
   label,
+  onLinks,
 }: {
   prop: AnyProp;
   value: unknown;
   rowId?: string;
   label: string;
+  /** A view's write path (act + mapRow, M6): saves the links and merges the recomputed rows. */
+  onLinks?: (items: LinkItem[]) => Promise<void>;
 }) {
   const targetDbId = prop.config?.relation?.databaseId;
   const limitOne = prop.config?.relation?.limit === 1;
@@ -113,6 +116,7 @@ export function RelationCell({
 
     setDraft(next);
     if (limitOne && !exists) setOpen(false);
+    if (onLinks) return void onLinks(next);
     start(async () => {
       const r = await setRelationLinks(
         rowId,
@@ -130,7 +134,7 @@ export function RelationCell({
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setQ(""))}>
       <RP.Trigger
         aria-label={label}
-        className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3"
+        className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:rounded-sm data-[state=open]:outline-1 data-[state=open]:-outline-offset-1 data-[state=open]:outline-(--accent-mark)"
       >
         {current.length ? (
           <RelationDisplay value={current} />
@@ -141,14 +145,14 @@ export function RelationCell({
         )}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 flex w-64 flex-col rounded-md border border-line bg-canvas p-1">
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 flex w-64 flex-col rounded-md bg-overlay p-1">
           <input
             autoFocus
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search rows…"
             aria-label="Search related rows"
-            className="mb-1 h-8 w-full border-b border-line bg-transparent px-2 text-base text-ink outline-none placeholder:text-ink-3"
+            className="mb-1 h-8 w-full border-b border-line bg-transparent px-2 text-base text-ink outline-none placeholder:text-ink-4"
           />
           <div className="flex max-h-64 flex-col overflow-y-auto">
             {options.map((opt) => {
@@ -160,14 +164,14 @@ export function RelationCell({
                   aria-pressed={on}
                   onClick={() => toggle(opt)}
                   className={cx(
-                    "flex min-h-8 w-full items-center gap-2 rounded-xs px-2 text-left text-base text-ink-2 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-ink-3",
+                    "flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-base text-ink-2 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-(--accent-mark)",
                   )}
                 >
                   <span className="flex-1 truncate">
                     {opt.iconEmoji ? `${opt.iconEmoji} ` : ""}
                     {opt.title || "Untitled"}
                   </span>
-                  {on ? <IconCheck size={14} className="text-ink" /> : null}
+                  {on ? <IconCheck size={14} className="text-accent" /> : null}
                 </button>
               );
             })}

@@ -6,7 +6,7 @@
  * calculations computed on the server (src/server/views.ts + src/lib/views/charts.ts).
  */
 import { Popover as RP } from "radix-ui";
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { Bars, Columns } from "@/components/charts/Bars";
 import { Donut } from "@/components/charts/Donut";
 import { Line } from "@/components/charts/Line";
@@ -34,10 +34,8 @@ const DATE_BUCKETS: [Exclude<Bucket, { size: number }>, string][] = [
 ];
 
 export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
+  // L2: an unsaved chart shows its defaults; only a change in the settings saves the spec.
   const chart = useMemo(() => resolveChartConfig(spec, state.props), [spec, state.props]);
-  useEffect(() => {
-    if (!spec.chart && !specReadOnly) setSpec({ chart });
-  }, [spec.chart, specReadOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const xProp = chart.x?.propId ? state.props.find((p) => p.id === chart.x!.propId) : undefined;
   const yProp = chart.y.propId ? state.props.find((p) => p.id === chart.y.propId) : undefined;
@@ -47,7 +45,7 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
     [numFmt, chart.y.fn],
   );
 
-  const { groups, total } = useMemo(() => extractChartGroups(state.data, spec, state.props), [state.data, spec, state.props]);
+  const { groups, total, sum } = useMemo(() => extractChartGroups(state.data, spec, state.props), [state.data, spec, state.props]);
   const setChart = (patch: Partial<ChartConfig>) => setSpec({ chart: { ...chart, ...patch } });
   const numericProps = state.props.filter((p) => kindOf(p) === "number");
   const needProp = chart.y.fn !== "count_all";
@@ -60,7 +58,7 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   return (
     <div className="flex flex-col gap-3">
       <ViewBar>
-        <span className="mr-auto text-sm text-ink-3">
+        <span className="mr-auto min-w-0 truncate text-sm font-medium text-ink-2">
           {caption}
           {xProp && chart.kind !== "number" ? ` by ${xProp.name}` : ""}
         </span>
@@ -68,21 +66,21 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
       </ViewBar>
 
       {chart.kind === "number" ? (
-        <div className="border-y border-line py-6">
+        <div className="py-4">
           <BigNumber value={format(total)}>{caption}</BigNumber>
         </div>
       ) : !groups.length ? (
-        <p className="border-y border-line py-4 text-sm text-ink-3">No data matches the current filters.</p>
+        <p className="py-4 text-sm text-ink-3">No data matches the current filters.</p>
       ) : (
-        <div className="border-y border-line py-4">
+        <div className="py-2">
           {chart.kind === "bar" ? (
             <Columns groups={groups} height={HEIGHT_PX[chart.height]} labels={chart.labels} grid={chart.grid} format={format} />
           ) : chart.kind === "hbar" ? (
-            <Bars groups={groups} total={total} format={format} />
+            <Bars groups={groups} total={sum} format={format} />
           ) : chart.kind === "line" ? (
             <Line groups={groups} format={format} labels={chart.labels} grid={chart.grid} />
           ) : (
-            <Donut groups={groups} total={total} format={format} pie={chart.kind === "pie"} />
+            <Donut groups={groups} total={sum} format={format} pie={chart.kind === "pie"} />
           )}
         </div>
       )}

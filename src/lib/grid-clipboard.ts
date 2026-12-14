@@ -58,20 +58,24 @@ export function toTSV(rows: string[][]): string {
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-/** A typed date: "2026-12-14", "14/12/2026", "14-12-2026", "14.12.2026" or "14 Dec 2026" (day first). Null if it isn't one. */
-export function parseDateText(s: string): string | null {
+/**
+ * A typed date: "2026-12-14", "14/12/2026", "14-12-2026", "14.12.2026" or "14 Dec 2026" (day first, en-IN;
+ * `order` "mdy" reads 12/14/2026). A calendar date, no time zone. Null if it isn't one.
+ */
+export function parseDateText(s: string, order: "dmy" | "mdy" = "dmy"): string | null {
   const t = s.trim();
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
   let y: number, mo: number, d: number;
   if (m) [y, mo, d] = [+m[1], +m[2], +m[3]];
-  else if ((m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(t))) [d, mo, y] = [+m[1], +m[2], +m[3]];
+  else if ((m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(t))) [d, mo, y] = order === "mdy" ? [+m[2], +m[1], +m[3]] : [+m[1], +m[2], +m[3]];
   else {
     const p = Date.parse(`${t} UTC`);
     if (!/[a-z]/i.test(t) || Number.isNaN(p)) return null;
     return new Date(p).toISOString().slice(0, 10);
   }
   const out = `${y}-${pad(mo)}-${pad(d)}`;
-  return new Date(`${out}T00:00:00Z`).toISOString().startsWith(out) ? out : null;
+  const dt = new Date(`${out}T00:00:00Z`); // month 13 is an Invalid Date, 30 Feb rolls into March
+  return !Number.isNaN(dt.getTime()) && dt.toISOString().startsWith(out) ? out : null;
 }
 
 export type Coerced = { ok: true; value: unknown } | { ok: false; error: string };

@@ -11,7 +11,7 @@ import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { cleanValue, convertColumn, OPTION_COLORS, PROP_TYPES, type Prop } from "@/lib/db-props";
-import { analyzePropImpact, type ImpactProp } from "@/lib/prop-impact";
+import { renameImpact } from "@/lib/prop-impact";
 import { BUILTIN_TEMPLATES, instantiate, type DefConfig, type Definition } from "@/lib/db-templates";
 import { defaultOptions, descriptionSchema, parseConfig } from "@/lib/props/registry";
 import type { PropConfig } from "@/lib/props/types";
@@ -19,10 +19,11 @@ import { PAYROLL_MONTHS_META } from "@/lib/templates/salary";
 import { defaultSpec, readViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
 import { getProps, listTemplates, workspacePeople } from "./databases";
-import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace } from "./pages";
-import { linkPayrollMonthRows } from "./relations";
+import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireUnlockedSchema } from "./pages";
+import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
+import { linkPayrollMonthRows, onlyViewable } from "./relations";
 import { getCurrentUser, type CurrentUser } from "./session";
-import { compileAll, compileFormula, crossCycleMessage, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute } from "./table-engine";
+import { compileAll, compileFormula, crossCycleMessage, crossRels, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute, tableNotify } from "./table-engine";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -60,10 +61,6 @@ async function requireDatabase(user: CurrentUser, id: string) {
   return page;
 }
 
-function requireUnlockedSchema(database: { pageOptions?: { dbLocked?: boolean } | null }) {
-  if (database.pageOptions?.dbLocked) throw new AppError("FORBIDDEN", "This database is locked. Unlock it to edit columns.");
-}
-
 async function requireProp(user: CurrentUser, propId: string) {
   const [prop] = await db.select().from(databaseProps).where(eq(databaseProps.id, uuid.parse(propId)));
   if (!prop) throw new AppError("NOT_FOUND", "That column no longer exists.");
@@ -85,6 +82,15 @@ function compiledConfig(type: Prop["type"], config: PropConfig | undefined, prop
 }
 
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** C1: a rollup, or a formula reading through a relation, needs Can view on every table it reads from. */
+async function requireCrossTargets(user: CurrentUser, candidate: Parameters<typeof findCrossCycle>[1]["prop"], props: Prop[]) {
+  for (const relId of crossRels(candidate as unknown as Parameters<typeof crossRels>[0], props)) {
+    const target = props.find((p) => p.id === relId)?.config?.relation?.databaseId;
+    if (!target) throw new AppError("VALIDATION", "Pick a relation for this property first.");
+    await requirePage(user, target, "view");
+  }
+}
 
 async function assertNoCrossCycle(tx: DbTx, databaseId: string, candidate: Parameters<typeof findCrossCycle>[1]["prop"]) {
   if (candidate.type !== "formula" && candidate.type !== "rollup") return;
@@ -109,7 +115,7 @@ async function syncRelationPartner(
   await requirePage(user, nextCfg.databaseId, "view");
   // Sentinel "auto" from PropEditor creates a paired column on the target table.
   if (nextCfg.pairedPropId === "auto") {
-    await requirePage(user, nextCfg.databaseId, "edit");
+    requireUnlockedSchema(await requirePage(user, nextCfg.databaseId, "edit"));
     const partnerId = crypto.randomUUID();
     const [last] = await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, nextCfg.databaseId)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1);
     await tx.insert(databaseProps).values({
@@ -288,7 +294,6 @@ export async function setCell(rowId: string, propId: string, value: unknown) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
-    requireUnlockedSchema(database);
     const row = await requirePage(user, uuid.parse(rowId));
     if (row.parentId !== database.id) throw new AppError("VALIDATION", "That row isn't in this table.");
     let clean: unknown;
@@ -297,7 +302,7 @@ export async function setCell(rowId: string, propId: string, value: unknown) {
     } catch (e) {
       throw new AppError("VALIDATION", (e as Error).message);
     }
-    return db.transaction(async (tx) => {
+    const rows = await db.transaction(async (tx) => {
       await tx
         .update(pages)
         .set({
@@ -305,8 +310,9 @@ export async function setCell(rowId: string, propId: string, value: unknown) {
           ...touch(user),
         })
         .where(eq(pages.id, row.id));
-      return { rows: await recompute(tx, database, [row.id], [prop.id]) };
+      return recompute(tx, database, [row.id], [prop.id]);
     });
+    return { rows: await onlyViewable(user, rows) };
   });
 }
 
@@ -326,6 +332,7 @@ export async function addProp(databaseId: string, input: { name: string; type: P
         config = { ...config, relation: partner };
       }
       const candidate = { id, name: v.name, type: v.type, options: defaultOptions(v.type), config, description: v.description ?? null } as Parameters<typeof findCrossCycle>[1]["prop"];
+      await requireCrossTargets(user, candidate, existing);
       await assertNoCrossCycle(tx, database.id, candidate);
       const last = existing.length ? (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p : null;
       await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: v.name, type: v.type, options: defaultOptions(v.type), config, description: v.description ?? null, position: generateKeyBetween(last ?? null, null) });
@@ -344,7 +351,8 @@ export async function updateProp(propId: string, patch: { name?: string; options
     const user = await getCurrentUser();
     const v = z.object({ name: propName.optional(), options: options.optional(), config: z.record(z.string(), z.unknown()).optional(), description: descriptionSchema.optional() }).parse(patch);
     const { prop, database } = await requireProp(user, propId);
-    if (v.name !== undefined || v.config !== undefined || v.description !== undefined) requireUnlockedSchema(database);
+    const optionsChanged = v.options !== undefined && JSON.stringify(v.options) !== JSON.stringify(prop.options);
+    if (v.name !== undefined || v.config !== undefined || v.description !== undefined || optionsChanged) requireUnlockedSchema(database);
     await db.transaction(async (tx) => {
       const all = await loadProps(tx, database.id);
       const set: Partial<typeof databaseProps.$inferInsert> = {};
@@ -354,15 +362,20 @@ export async function updateProp(propId: string, patch: { name?: string; options
       if (v.config !== undefined) {
         const others = all.map((p) => (p.id === prop.id ? { ...p, name: v.name ?? p.name } : p));
         let nextCfg = compiledConfig(prop.type, v.config as PropConfig, others, prop.id);
+        // L1: the sub-items / dependencies markers aren't in the editor's config; keep them.
+        const was = (prop.config as PropConfig)?.relation;
+        if (nextCfg.relation && was && nextCfg.relation.databaseId === was.databaseId && (was.parentItem || was.blockedBy)) nextCfg = { ...nextCfg, relation: { ...nextCfg.relation, ...(was.parentItem ? { parentItem: true } : {}), ...(was.blockedBy ? { blockedBy: true } : {}) } };
         if (prop.type === "relation") {
           const partner = await syncRelationPartner(tx, user, database, prop.id, (prop.config as PropConfig)?.relation, nextCfg.relation);
           nextCfg = partner ? { ...nextCfg, relation: partner } : nextCfg;
         }
         const candidate = { ...prop, name: v.name ?? prop.name, config: nextCfg } as Parameters<typeof findCrossCycle>[1]["prop"];
+        await requireCrossTargets(user, candidate, all);
         await assertNoCrossCycle(tx, database.id, candidate);
         set.config = nextCfg;
       }
       if (Object.keys(set).length) await tx.update(databaseProps).set(set).where(eq(databaseProps.id, prop.id));
+      await tableNotify(tx, database.id); // 7.2.15: renames and option edits show on every open screen
       if (set.config) await recompute(tx, database, null, [prop.id]);
       if (!v.options) return;
       const kept = new Set(v.options.map((o) => o.id));
@@ -386,8 +399,8 @@ export async function updateProp(propId: string, patch: { name?: string; options
   });
 }
 
-/** Changes a column's type and converts every row's value (see convertColumn). */
-export async function changePropType(propId: string, type: Prop["type"]) {
+/** Changes a column's type and converts every row's value (see convertColumn). Dependents (TB-13) need `confirmed`. */
+export async function changePropType(propId: string, type: Prop["type"], confirmed = false) {
   return run(async () => {
     const user = await getCurrentUser();
     const to = propType.exclude(["title"]).parse(type);
@@ -395,6 +408,7 @@ export async function changePropType(propId: string, type: Prop["type"]) {
     requireUnlockedSchema(database);
     if (prop.type === "title") throw new AppError("VALIDATION", "The title column can't change type.");
     if (prop.type === to) return;
+    requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed === true);
     await db.transaction(async (tx) => {
       const rows = await tx.select({ id: pages.id, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
       const out = convertColumn(prop, to, rows.map((r) => r.props?.[prop.id] ?? null));
@@ -415,13 +429,14 @@ export async function changePropType(propId: string, type: Prop["type"]) {
   });
 }
 
-/** Deletes a column and its values. The title column stays. Formulas that read it show an error until edited. */
-export async function deleteProp(propId: string) {
+/** Deletes a column and its values. The title column stays. Formulas that read it show an error until edited. Dependents (TB-13) need `confirmed`. */
+export async function deleteProp(propId: string, confirmed = false) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
     requireUnlockedSchema(database);
     if (prop.type === "title") throw new AppError("VALIDATION", "The title column can't be deleted.");
+    requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed === true);
     await db.transaction(async (tx) => {
       const pairedId = prop.type === "relation" ? (prop.config as PropConfig)?.relation?.pairedPropId : null;
       if (pairedId) {
@@ -432,6 +447,7 @@ export async function deleteProp(propId: string) {
         }
       }
       await tx.delete(databaseProps).where(eq(databaseProps.id, prop.id));
+      await tableNotify(tx, database.id);
       await tx.execute(sql`update pages set props = props - ${prop.id}::text where parent_id = ${database.id} and props ? ${prop.id}::text`);
       await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
       for (const p of await loadProps(tx, database.id)) {
@@ -443,45 +459,13 @@ export async function deleteProp(propId: string) {
   });
 }
 
-/** 7.2.13 Inspects everything depending on a column before deleting, renaming or retyping it. */
-export async function inspectPropImpact(propId: string) {
+/** 7.2.13 Inspects everything depending on a column before deleting, renaming or retyping it (src/server/prop-impact.ts). */
+export async function inspectPropImpact(propId: string, action?: "rename") {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
-    const [localProps, relsHere, views, templates, forms] = await Promise.all([
-      db.select().from(databaseProps).where(eq(databaseProps.databasePageId, database.id)),
-      db
-        .select({ databasePageId: databaseProps.databasePageId })
-        .from(databaseProps)
-        .where(and(eq(databaseProps.type, "relation"), sql`${databaseProps.config}->'relation'->>'databaseId' = ${database.id}`)),
-      db
-        .select({
-          id: databaseViews.id,
-          name: databaseViews.name,
-          databasePageId: databaseViews.databasePageId,
-          hostPageId: databaseViews.hostPageId,
-          hostPageTitle: pages.title,
-          spec: databaseViews.spec,
-        })
-        .from(databaseViews)
-        .leftJoin(pages, eq(pages.id, databaseViews.hostPageId))
-        .where(eq(databaseViews.databasePageId, database.id)),
-      db.select({ id: schema.rowTemplates.id, name: schema.rowTemplates.name, defaults: schema.rowTemplates.defaults }).from(schema.rowTemplates).where(eq(schema.rowTemplates.databasePageId, database.id)),
-      db.select({ id: schema.databaseForms.id, title: schema.databaseForms.title, fields: schema.databaseForms.fields }).from(schema.databaseForms).where(eq(schema.databaseForms.databasePageId, database.id)),
-    ]);
-    const remoteDbIds = [...new Set(relsHere.map((r) => r.databasePageId).filter((id) => id !== database.id))];
-    const remoteProps = remoteDbIds.length
-      ? await db.select().from(databaseProps).where(inArray(databaseProps.databasePageId, remoteDbIds))
-      : [];
-    return analyzePropImpact({
-      propId: prop.id,
-      databaseId: database.id,
-      props: localProps as ImpactProp[],
-      remoteProps: remoteProps as ImpactProp[],
-      views,
-      templates,
-      forms: forms.map((f) => ({ id: f.id, title: f.title, fields: ((f.fields as { propId: string }[] | null) ?? []).map((x) => ({ propId: x.propId })) })),
-    });
+    const impact = await propImpactFor(user, prop, database);
+    return action === "rename" ? renameImpact(impact) : impact;
   }, false);
 }
 
@@ -496,6 +480,7 @@ export async function moveProp(propId: string, beforeId: string | null, afterId:
     const near = ids.length ? await db.select({ id: databaseProps.id, p: databaseProps.position }).from(databaseProps).where(and(inArray(databaseProps.id, ids), eq(databaseProps.databasePageId, database.id))) : [];
     const pos = (id: string | null) => (id ? (near.find((n) => n.id === id)?.p ?? null) : null);
     await db.update(databaseProps).set({ position: generateKeyBetween(pos(v.beforeId), pos(v.afterId)) }).where(eq(databaseProps.id, prop.id));
+    await tableNotify(db, database.id);
   });
 }
 

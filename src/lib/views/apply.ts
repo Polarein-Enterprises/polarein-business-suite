@@ -436,18 +436,22 @@ function searchRows<T extends R>(rows: T[], props: P[], q: string, ctx: ViewCtx)
 }
 
 /**
+ * The sub-items "Parent item" column: a one-row self-relation. The explicit marker in its relation config
+ * (`parentItem: true`) wins; tables made before the marker fall back to the column's name.
+ */
+export function parentItemProp<T extends Pick<P, "type" | "name" | "config">>(props: T[], databaseId: string): T | undefined {
+  const self = props.filter((p) => p.type === "relation" && p.config?.relation?.databaseId === databaseId && p.config?.relation?.limit === 1);
+  return self.find((p) => (p.config?.relation as { parentItem?: boolean } | undefined)?.parentItem === true) ?? self.find((p) => /parent/i.test(p.name));
+}
+
+/**
  * The whole view over every row: filter, search, sort, then groups (each holding all its rows) and
  * calculations. Slice with `sliceGroups` before sending to a client.
  */
 export function applyView(rows: R[], props: P[], spec: ViewSpec, ctx: ViewCtx, search = spec.search): ViewResult {
   let baseRows = rows;
   if (spec.subItems === "top") {
-    const parentProp = props.find(
-      (p) =>
-        p.type === "relation" &&
-        ((ctx.databaseId && p.config?.relation?.databaseId === ctx.databaseId) || p.config?.relation?.limit === 1) &&
-        /parent/i.test(p.name),
-    );
+    const parentProp = ctx.databaseId ? parentItemProp(props, ctx.databaseId) : undefined;
     if (parentProp) {
       const allIds = new Set(rows.map((r) => r.id));
       baseRows = rows.filter((r) => {

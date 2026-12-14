@@ -1,5 +1,5 @@
 /*
- * GET /api/databases/<id>/export?view=<viewId>&values=raw|formatted: a table view as CSV (workspace-plan §2.4).
+ * GET /api/databases/<id>/export?view=<viewId>&values=raw|formatted&format=csv|xlsx: a table view as CSV or .xlsx (workspace-plan §2.4).
  * Rows go through the view's filter, search, sort and grouping (all rows, not the load limit); columns are the
  * view's visible ones in its order. raw (default): plain numbers, ISO dates, option and person names, what
  * Excel wants. formatted: as the table shows them ("₹1,23,456"). UTF-8 with a BOM. Every export writes an
@@ -7,16 +7,16 @@
  */
 import { z } from "zod";
 import { toCsv } from "@/lib/csv";
-import { buildXlsxBuffer } from "@/lib/spreadsheet";
 import { REGISTRY, textOf, valueOf, type PropCtx } from "@/lib/props/registry";
 import type { Prop } from "@/lib/props/types";
 import { applyView, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
 import { readViewSpec, visibleProps } from "@/lib/views/spec";
 import { db, schema } from "@/server/db";
 import { getProps, workspacePeople } from "@/server/databases";
+import { withReadValues } from "@/server/relations";
 import { AppError, requirePage } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
-import { withVolatile } from "@/server/table-engine";
+import { buildXlsxBuffer, xlsxDate, type XlsxCell } from "@/server/spreadsheet";
 import { listViews, loadRows, requireView, TIME_ZONE, WEEK_START } from "@/server/views";
 
 /** A formula result as a plain value: numbers unformatted, dates ISO, people and pages by name, lists joined. */
@@ -60,8 +60,8 @@ export async function GET(request: Request, ctx: RouteContext<"/api/databases/[i
 
     const now = new Date();
     const peopleMap = new Map(people.map((p) => [p.id, { name: p.name, email: "" }]));
-    const rows = withVolatile(await loadRows(table.id), props, { people: peopleMap, now });
-    const vctx: ViewCtx = { me: user.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now, people: new Map(people.map((p) => [p.id, p.name])) };
+    const rows = await withReadValues(user, table.id, await loadRows(table.id), props, people, now);
+    const vctx: ViewCtx = { me: user.id, databaseId: table.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now, people: new Map(people.map((p) => [p.id, p.name])) };
     const shown = flat(applyView(rows, props, spec, vctx).groups);
     const cols = visibleProps(spec, props);
     const pctx: PropCtx = { people: peopleMap, now };
@@ -71,11 +71,19 @@ export async function GET(request: Request, ctx: RouteContext<"/api/databases/[i
       if (p.type === "formula" || p.type === "rollup") return rawComputed(v);
       return v === null || v === undefined ? "" : REGISTRY[p.type].csvOut(p, v, pctx);
     };
-    const matrixRows = shown.map((r) => cols.map((p) => cell(r, p)));
+    // M7: raw .xlsx cells keep their type (numbers, true/false, single dates); formatted ones are the shown text.
+    const xlsxCell = (r: (typeof shown)[number], p: Prop): XlsxCell => {
+      const v = valueOf(r, p);
+      if (formatted) return textOf(p, v, pctx);
+      if (p.type === "checkbox") return v === true;
+      if (typeof v === "boolean" || (typeof v === "number" && p.type !== "duration")) return v;
+      const point = p.type === "date" ? v : v && typeof v === "object" && !Array.isArray(v) && !(v as { end?: unknown }).end ? (v as { start?: unknown }).start : null;
+      return xlsxDate(point) ?? (cell(r, p) as XlsxCell);
+    };
     await db.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: table.id, action: "table.export", detail: { format, view: viewId, values: formatted ? "formatted" : "raw", rows: shown.length, columns: cols.length } });
 
     if (format === "xlsx") {
-      const xlsxBytes = await buildXlsxBuffer(table.title || "Export", cols.map((p) => p.name), matrixRows);
+      const xlsxBytes = await buildXlsxBuffer(table.title || "Export", cols.map((p) => p.name), shown.map((r) => cols.map((p) => xlsxCell(r, p))));
       const file = `${fileName(name)}.xlsx`;
       return new Response(xlsxBytes as BodyInit, {
         headers: {
@@ -87,7 +95,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/databases/[i
       });
     }
 
-    const csv = toCsv([cols.map((p) => p.name), ...matrixRows]);
+    const csv = toCsv([cols.map((p) => p.name), ...shown.map((r) => cols.map((p) => cell(r, p)))]);
     const file = `${fileName(name)}.csv`;
     return new Response(csv, {
       headers: {

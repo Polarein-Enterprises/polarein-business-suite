@@ -124,6 +124,16 @@ export function rescheduleDate(currentValue: unknown, targetDay: string): string
   return `${nextStart}/${endDay}${endTime}`;
 }
 
+/**
+ * A calendar drop (M2): a card grabbed on `grabbedDay` (any day of its range) and dropped on `dropDay` moves the
+ * whole value by dropDay - grabbedDay, keeping times and span. No grabbed day: its start lands on `dropDay`.
+ */
+export function dropDate(currentValue: unknown, dropDay: string, grabbedDay?: string): string {
+  const p = parseDate(currentValue);
+  if (!p || !grabbedDay) return rescheduleDate(currentValue, dropDay);
+  return rescheduleDate(currentValue, addDays(p.start.slice(0, 10), daysBetween(grabbedDay, dropDay)));
+}
+
 /** Shifts a date (or date range) by `deltaDays`, or sets a single-day value if none exists. */
 export function shiftDateValue(currentValue: unknown, deltaDays: number, fallbackDay: string): string {
   const p = parseDate(currentValue);
@@ -147,4 +157,32 @@ export function formatDayNumber(day: string): string {
 export function formatShortDay(day: string): string {
   const [y, m, d] = day.split("-").map(Number);
   return `${pad(d)} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]} ${y}`;
+}
+
+/* ── Timeline (TB-16, M4): the server sends only rows whose bars touch the window on screen. ── */
+
+type TlZoom = "day" | "week" | "month" | "quarter" | "year";
+/** Days loaded per zoom level; the window starts a quarter of the way before the anchor day. */
+const TL_DAYS: Record<TlZoom, number> = { day: 92, week: 183, month: 366, quarter: 1096, year: 3653 };
+
+export function timelineWindow(zoom: TlZoom, anchor: string): { start: string; end: string } {
+  const len = TL_DAYS[zoom] ?? TL_DAYS.month;
+  const start = addDays(anchor, -Math.round(len / 4));
+  return { start, end: addDays(start, len - 1) };
+}
+
+/** The timeline's start and end columns, as TimelineView picks them (stale ids fall back to defaults). */
+export function timelineProps<P extends Pick<Prop, "id" | "type" | "name">>(tl: { startPropId?: string; endPropId?: string } | undefined, props: P[]): { start?: P; end?: P } {
+  const dates = props.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time");
+  const start = dates.find((p) => p.id === tl?.startPropId) ?? dates.find((p) => /start/i.test(p.name)) ?? dates.find((p) => p.type === "date") ?? dates[0];
+  const end = tl?.startPropId && dates.some((p) => p.id === tl.startPropId) ? dates.find((p) => p.id === tl.endPropId) : dates.find((p) => /end|due/i.test(p.name) && p.id !== start?.id);
+  return { start, end };
+}
+
+/** A row's bar: start column's start to end column's end (when that isn't before the start). */
+export function timelineSpan(row: Pick<Row, "props" | "computed" | "meta">, start: Pick<Prop, "id" | "type">, end?: Pick<Prop, "id" | "type">, tz = "Asia/Kolkata"): { start: string; end: string } | null {
+  const s = rowDateSpan(row, start, tz);
+  if (!s) return null;
+  const e = end ? rowDateSpan(row, end, tz) : null;
+  return { start: s.start, end: e && e.end >= s.start ? e.end : s.end };
 }

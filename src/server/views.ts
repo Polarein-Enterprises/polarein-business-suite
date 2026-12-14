@@ -8,28 +8,32 @@ import "server-only";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { atLeast } from "@/lib/access";
 import type { Prop, Row } from "@/lib/props/types";
-import { applyView, groupPath, sliceGroups, type ViewCtx, type ViewGroup, type ViewResult } from "@/lib/views/apply";
+import { ALL, applyView, groupPath, sliceGroups, type ViewCtx, type ViewGroup, type ViewResult } from "@/lib/views/apply";
+import { monthGrid, monthOf, rowDateSpan, timelineProps, timelineSpan, timelineWindow, todayIn } from "@/lib/views/calendar";
 import { chartApplySpec, resolveChartConfig } from "@/lib/views/charts";
+import { STOPPED } from "@/lib/recurrence";
 import { defaultSpec, readViewSpec, type ViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
 import { getProps, workspacePeople } from "./databases";
 import { AppError, pageAccess } from "./pages";
-import { attachLinks } from "./relations";
+import { attachLinks, withReadValues } from "./relations";
 import type { CurrentUser } from "./session";
-import { withVolatile } from "./table-engine";
 
-const { pages, databaseViews } = schema;
+const { pages, databaseViews, recurrences } = schema;
 
 /** Workspace calendar for "today", relative dates and week buckets. ponytail: fixed until settings carry a time zone (Phase 2 `tables.*`). */
 export const TIME_ZONE = "Asia/Kolkata";
 export const WEEK_START = "monday" as const;
 
 export type ViewTab = { id: string | null; name: string; personal: boolean; spec: ViewSpec };
-/** `cover*`: the row page's cover, for gallery and board card previews (3A). */
-export type TableRow = Row & { iconEmoji: string | null; coverUrl?: string | null; coverPosition?: number };
+/** `cover*`: the row page's cover, for gallery and board card previews (3A). `repeat` (7.2.18): the next copy's day,
+ * "" when the series is over, "paused", or absent when the row doesn't repeat. */
+export type TableRow = Row & { iconEmoji: string | null; coverUrl?: string | null; coverPosition?: number; repeat?: string };
 /** What a client needs to draw one view: the result with rows cut per group. */
 type DataGroup = Omit<ViewGroup, "rows" | "sub"> & { rows: TableRow[]; sub?: DataGroup[] };
-export type ViewData = Omit<ViewResult, "groups"> & { groups: DataGroup[]; all: number };
+export type ViewData = Omit<ViewResult, "groups"> & { groups: DataGroup[]; all: number; window?: DateWindow };
+/** First and last day ("YYYY-MM-DD") a calendar shows. */
+export type DateWindow = { start: string; end: string };
 
 /** The tab shown when a table has no saved views yet; saving any change stores it. */
 export const defaultTab = (props: Pick<Prop, "id">[]): ViewTab => ({ id: null, name: "Table", personal: false, spec: readViewSpec(defaultSpec(), props) });
@@ -60,6 +64,8 @@ export async function loadRows(databaseId: string, opts?: { covers?: boolean; li
       editedAt: pages.lastEditedAt,
       editedBy: pages.lastEditedBy,
       number: pages.rowNumber,
+      // Qualified by hand: drizzle drops table names from columns inside a select field, which would bind "id" to recurrences.
+      repeat: sql<string | null>`(select case when r.paused_reason is null then coalesce(r.next_date::text, '') else 'paused' end from ${recurrences} r where r.row_id = "pages"."id" and r.paused_reason is distinct from ${STOPPED})`,
     })
     .from(pages)
     .where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt)))
@@ -74,6 +80,7 @@ export async function loadRows(databaseId: string, opts?: { covers?: boolean; li
     props: r.props ?? {},
     computed: r.computed ?? {},
     meta: { createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, editedAt: r.editedAt?.toISOString() ?? null, editedBy: r.editedBy, number: r.number },
+    ...(r.repeat !== null ? { repeat: r.repeat } : {}),
   }));
 }
 
@@ -85,6 +92,15 @@ export type QueryOpts = {
   /** One group's next rows only: `groupPath(key, sub?)` plus how many it already has. */
   groupKey?: string;
   offset?: number;
+  /** Calendar and timeline: the days on screen (M4); default the month grid (calendar) or zoom window (timeline) around today. */
+  window?: DateWindow;
+};
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** The calendar's date column, as CalendarView picks it. */
+const calendarProp = (spec: ViewSpec, props: Prop[]) => {
+  const dates = props.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time");
+  return dates.find((p) => p.id === spec.calendar?.datePropId) ?? dates.find((p) => p.type === "date") ?? dates[0];
 };
 
 /** Runs a spec over a table's rows. `props`/`people` may be passed when the caller already has them. */
@@ -110,7 +126,7 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
     spec.subItems !== "top";
 
   if (canFastPage) {
-    const pageSize = opts.shown?.__all__ ?? spec.loadLimit;
+    const pageSize = opts.shown?.[ALL] ?? spec.loadLimit;
     const [stored, [{ total }], people] = await Promise.all([
       loadRows(databaseId, { covers: false, limit: pageSize }),
       db.select({ total: sql<number>`count(*)::int` }).from(pages).where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt))),
@@ -118,20 +134,43 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
     ]);
     const rowTitles = await attachLinks(user, props, stored);
     const ctx: ViewCtx = { me: user.id, databaseId, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
-    const rows = withVolatile(stored, props, { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now: ctx.now });
+    const rows = await withReadValues(user, databaseId, stored, props, people, ctx.now);
     return {
       total,
       all: total,
       calcs: {},
-      groups: [{ key: "__all__", label: "", count: total, calcs: {}, rows }],
+      groups: [{ key: ALL, label: "", count: total, calcs: {}, rows }],
     } as ViewData;
   }
 
   const [stored, people] = await Promise.all([loadRows(databaseId, { covers: needsCovers }), have?.people ?? workspacePeople(user)]);
   const rowTitles = await attachLinks(user, props, stored);
   const ctx: ViewCtx = { me: user.id, databaseId, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
-  // Volatile formulas (now/today) aren't stored; the table engine (1D) evaluates them here, on read.
-  const rows = withVolatile(stored, props, { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now: ctx.now });
+  // Volatile formulas (now/today) and values read across tables some viewers can't open (C1) aren't stored:
+  // the table engine evaluates them here, on read, for this viewer.
+  let rows = await withReadValues(user, databaseId, stored, props, people, ctx.now);
+  // M4: a calendar gets the rows on its days (plus undated ones), all of them, instead of the first 500.
+  let window: DateWindow | undefined;
+  const calProp = spec.type === "calendar" ? calendarProp(spec, props) : undefined;
+  if (calProp) {
+    const w = opts.window && DAY.test(opts.window.start) && DAY.test(opts.window.end) ? opts.window : null;
+    const grid = w ? null : monthGrid(monthOf(todayIn(TIME_ZONE)), spec.calendar?.start ?? "monday").days;
+    window = w ?? { start: grid![0], end: grid!.at(-1)! };
+    rows = rows.filter((r) => {
+      const span = rowDateSpan(r, calProp, TIME_ZONE);
+      return !span || (span.end >= window!.start && span.start <= window!.end);
+    });
+  }
+  // M4 for the timeline: only bars that touch the window (plus undated rows, listed as "No date").
+  const tl = spec.type === "timeline" ? timelineProps(spec.timeline, props) : undefined;
+  if (tl?.start) {
+    const w = opts.window && DAY.test(opts.window.start) && DAY.test(opts.window.end) ? opts.window : null;
+    window = w ?? timelineWindow(spec.timeline?.zoom ?? "month", todayIn(TIME_ZONE));
+    rows = rows.filter((r) => {
+      const span = timelineSpan(r, tl.start!, tl.end, TIME_ZONE);
+      return !span || (span.end >= window!.start && span.start <= window!.end);
+    });
+  }
   const effective =
     spec.type === "chart"
       ? chartApplySpec(spec, props)
@@ -142,15 +181,16 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
   if (opts.groupKey !== undefined) {
     const offset = Math.max(0, opts.offset ?? 0);
     const cut = (g: ViewResult["groups"][number], path: string) => ({ ...g, rows: path === opts.groupKey ? g.rows.slice(offset, offset + effective.loadLimit) : [] });
-    return { ...full, all: rows.length, groups: full.groups.map((g) => (g.sub ? { ...g, rows: [], sub: g.sub.map((s) => cut(s, groupPath(g.key, s.key))) } : cut(g, g.key))) } as ViewData;
+    return { ...full, all: rows.length, window, groups: full.groups.map((g) => (g.sub ? { ...g, rows: [], sub: g.sub.map((s) => cut(s, groupPath(g.key, s.key))) } : cut(g, g.key))) } as ViewData;
   }
+  // Calendar and timeline (both windowed above) draw every row they get; charts and numbers only need the groups.
   const slicedSpec =
     spec.type === "calendar" || spec.type === "timeline"
-      ? { ...effective, loadLimit: Math.max(effective.loadLimit, 500) as ViewSpec["loadLimit"] }
+      ? { ...effective, loadLimit: Infinity as never }
       : spec.type === "chart" || spec.type === "number"
         ? { ...effective, loadLimit: 0 as never }
         : effective;
-  return { ...sliceGroups(full, slicedSpec, opts.shown), all: rows.length } as ViewData;
+  return { ...sliceGroups(full, slicedSpec, opts.shown), all: rows.length, window } as ViewData;
 }
 
 /** A saved view I can open: its table must be viewable, and a personal view must be mine. */

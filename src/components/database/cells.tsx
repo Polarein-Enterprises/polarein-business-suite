@@ -4,7 +4,7 @@
 import { Popover as RP } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PropOption, PropType } from "@/lib/props/types";
-import { COLOR_VAR, dateConfig, nextColor, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
+import { COLOR_VAR, dateConfig, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
 import { fillOf, formatDuration, formatNumber, parseDuration, parseNumber } from "@/lib/number-format";
 import { uploadFile } from "@/lib/upload-client";
 import {
@@ -36,6 +36,7 @@ import { cx } from "@/components/ui/cx";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { DateReminder } from "./DateReminder"; // 4C
 import { RelationCell, RelationDisplay } from "./RelationCell"; // 3C
+import type { LinkItem } from "@/server/relations";
 import { RunActionButton } from "./ButtonConfig"; // 4B
 import { buttonActionsListSchema } from "@/lib/buttons";
 
@@ -68,13 +69,26 @@ export const TYPE_ICON: Record<PropType, (p: IconProps) => ReactNode> = {
   unique_id: IconFlag,
 };
 
-const inputClass = "h-9 w-full min-w-0 bg-transparent px-2 text-ink-2 outline-none placeholder:text-ink-3 focus:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3";
+// Editing (focus): the cell lifts into a small overlay with the accent ring, like a popover over the grid.
+const inputClass =
+  "h-9 w-full min-w-0 bg-transparent px-2 text-ink-2 outline-none placeholder:text-ink-4 focus:rounded-sm focus:bg-overlay focus:text-ink focus:shadow-md focus:outline-1 focus:-outline-offset-1 focus:outline-(--accent-mark)";
 
-/** An option: hairline chip with a colour ring, never a fill. */
+/** A person's initials on a soft avatar tint (--avatar-1…4, picked by id so it stays put). */
+const AVATAR_INK = ["--tag-blue-ink", "--tag-green-ink", "--tag-amber-ink", "--tag-purple-ink"];
+function Avatar({ id, name }: { id: string; name: string }) {
+  const n = [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % 4;
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+  return (
+    <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-full text-[10px] leading-none font-semibold" style={{ background: `var(--avatar-${n + 1})`, color: `var(${AVATAR_INK[n]})` }}>
+      {initials}
+    </span>
+  );
+}
+
+/** An option: a soft tag-palette chip (fill + text at 4.5:1 or more), the same in every view. */
 export function OptionChip({ option }: { option: PropOption }) {
   return (
-    <span className="inline-flex h-5 max-w-full shrink-0 items-center gap-1.5 rounded-xs border border-line-strong px-1.5 text-sm text-ink-2">
-      <span aria-hidden className="size-2 shrink-0 rounded-full border-[1.5px]" style={{ borderColor: COLOR_VAR[option.color] }} />
+    <span className="inline-flex h-5 max-w-full shrink-0 items-center rounded-xs px-1.5 text-sm font-medium" style={{ background: TAG_BG[option.color] ?? TAG_BG.gray, color: TAG_INK[option.color] ?? TAG_INK.gray }}>
       <span className="truncate">{option.name}</span>
     </span>
   );
@@ -126,9 +140,9 @@ function LinkCell({ value, href, label, onChange, open, ...rest }: { value: unkn
   const v = typeof value === "string" ? value : "";
   return (
     <span className="flex items-center">
-      <DraftInput aria-label={label} value={v} onCommit={(x) => onChange(x.trim() || null)} {...rest} />
+      <DraftInput aria-label={label} value={v} onCommit={(x) => onChange(x.trim() || null)} className={cx(inputClass, "text-ink underline-offset-2 hover:underline focus:no-underline")} {...rest} />
       {v ? (
-        <a href={href(v)} target="_blank" rel="noreferrer" aria-label={`${open} ${v}`} className="grid size-7 shrink-0 place-items-center text-ink-3 hover:text-ink">
+        <a href={href(v)} target="_blank" rel="noreferrer" aria-label={`${open} ${v}`} className="mr-1 grid size-6 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
           <IconLink size={14} />
         </a>
       ) : null}
@@ -196,11 +210,14 @@ export function Cell({
   onOptions,
   label,
   row,
+  onLinks,
 }: {
   prop: Prop;
   value: unknown;
   people: Person[];
   onChange: (v: unknown) => void;
+  /** Relation cells: saves the linked rows through the view (see RelationCell). */
+  onLinks?: (items: LinkItem[]) => Promise<void>;
   /** New option list (an option was created in the picker). Resolves once saved. */
   onOptions: (options: PropOption[]) => Promise<unknown>;
   /** Accessible name, e.g. "Status of Fix login". */
@@ -227,7 +244,7 @@ export function Cell({
     case "checkbox":
       return (
         <span className="flex h-9 items-center px-2">
-          <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-[var(--ink)]" />
+          <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-(--accent)" />
         </span>
       );
     case "select":
@@ -239,7 +256,7 @@ export function Cell({
     case "files":
       return <FilesCell prop={prop} value={value} label={label} onChange={onChange} rowId={row?.id} />;
     case "relation":
-      return <RelationCell prop={prop} value={value} rowId={row?.id} label={label} />;
+      return <RelationCell prop={prop} value={value} rowId={row?.id} label={label} onLinks={onLinks} />;
     case "button": {
       const cfg = prop.config?.button;
       const parsed = buttonActionsListSchema.safeParse(cfg?.actions ?? []);
@@ -258,13 +275,13 @@ export function Cell({
 export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
-  if (err) return <span className="flex h-9 items-center px-2 text-sm text-off-track" title={err}>Error</span>;
+  if (err) return <span className="flex h-9 items-center px-2 text-sm text-danger-ink" title={err}>Error</span>;
   if (prop.type === "relation") return <span className="flex h-9 min-w-0 items-center px-2"><RelationDisplay value={value} /></span>;
   if (prop.type === "number" || ((prop.type === "formula" || prop.type === "rollup") && typeof value === "number")) return <span className="flex h-9 items-center justify-end px-2"><NumberDisplay prop={prop} value={value} /></span>;
   if (prop.type === "formula" && typeof value === "boolean")
     return (
       <span className="flex h-9 items-center px-2">
-        <input type="checkbox" disabled checked={value} aria-label={prop.name} className="size-4 accent-[var(--ink)]" />
+        <input type="checkbox" disabled checked={value} aria-label={prop.name} className="size-4 accent-(--accent)" />
       </span>
     );
   const text = REGISTRY[prop.type] ? textOf(prop, value, { people: map }) : "";
@@ -275,11 +292,14 @@ export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknow
 function Picker({ label, display, children, open, setOpen }: { label: string; display: ReactNode; children: ReactNode; open: boolean; setOpen: (o: boolean) => void }) {
   return (
     <RP.Root open={open} onOpenChange={setOpen}>
-      <RP.Trigger aria-label={label} className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3">
+      <RP.Trigger
+        aria-label={label}
+        className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:rounded-sm data-[state=open]:outline-1 data-[state=open]:-outline-offset-1 data-[state=open]:outline-(--accent-mark)"
+      >
         {display}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 flex w-64 flex-col rounded-md border border-line bg-canvas p-1">
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 flex w-64 flex-col rounded-md bg-overlay p-1">
           {children}
         </RP.Content>
       </RP.Portal>
@@ -287,7 +307,7 @@ function Picker({ label, display, children, open, setOpen }: { label: string; di
   );
 }
 
-const pickItem = "flex min-h-8 w-full items-center gap-2 rounded-xs px-2 text-left text-base text-ink-2 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-ink-3";
+const pickItem = "flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-base text-ink-2 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-(--accent-mark) disabled:opacity-45";
 
 function DateCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
   const [open, setOpen] = useState(false);
@@ -329,10 +349,10 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
       <div className="flex max-h-64 flex-col overflow-y-auto">
         {files.map((f, i) => (
           <span key={f.url + i} className="flex min-h-8 items-center gap-2 px-2">
-            <a href={f.url} target="_blank" rel="noreferrer" className="flex-1 truncate text-base text-ink-2 hover:text-ink">
+            <a href={f.url} target="_blank" rel="noreferrer" className="flex-1 truncate text-base text-ink underline-offset-2 hover:underline">
               {f.name}
             </a>
-            <button type="button" aria-label={`Remove ${f.name}`} onClick={() => onChange(files.filter((_, j) => j !== i))} className="grid size-6 place-items-center text-ink-3 hover:text-ink">
+            <button type="button" aria-label={`Remove ${f.name}`} onClick={() => onChange(files.filter((_, j) => j !== i))} className="grid size-6 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
               <IconClose size={14} />
             </button>
           </span>
@@ -342,7 +362,7 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
       <button type="button" className={pickItem} disabled={busy || (max > 1 && files.length >= max)} onClick={() => input.current?.click()}>
         <IconUpload size={14} /> {busy ? "Uploading…" : files.length && max === 1 ? "Replace file" : "Upload a file"}
       </button>
-      {error ? <p role="alert" className="px-2 py-1 text-sm text-off-track">{error}</p> : null}
+      {error ? <p role="alert" className="px-2 py-1 text-sm text-danger-ink">{error}</p> : null}
     </Picker>
   );
 }
@@ -402,7 +422,7 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
             <span className="flex min-w-0 flex-1">
               <OptionChip option={o} />
             </span>
-            {selected.includes(o.id) ? <IconCheck size={14} className="text-ink" /> : null}
+            {selected.includes(o.id) ? <IconCheck size={14} className="text-accent" /> : null}
           </button>
         ))}
         {q.trim() && !exact ? (
@@ -422,7 +442,21 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
   const names = value.map((id) => people.find((p) => p.id === id)?.name ?? "Former member");
   const shown = people.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()));
   return (
-    <Picker label={label} open={open} setOpen={(o) => (setOpen(o), setQ(""))} display={<span className="truncate text-ink-2">{names.join(", ")}</span>}>
+    <Picker
+      label={label}
+      open={open}
+      setOpen={(o) => (setOpen(o), setQ(""))}
+      display={
+        <span className="flex min-w-0 items-center gap-2 text-ink-2">
+          {value.map((id, i) => (
+            <span key={id} className="flex min-w-0 items-center gap-1.5">
+              <Avatar id={id} name={names[i]} />
+              <span className="truncate">{names[i]}</span>
+            </span>
+          ))}
+        </span>
+      }
+    >
       <input
         autoFocus
         value={q}
@@ -447,8 +481,9 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
                 } else onChange(on ? value.filter((x) => x !== p.id) : [...value, p.id]);
               }}
             >
+              <Avatar id={p.id} name={p.name} />
               <span className="flex-1 truncate">{p.name}</span>
-              {on ? <IconCheck size={14} className="text-ink" /> : null}
+              {on ? <IconCheck size={14} className="text-accent" /> : null}
             </button>
           );
         })}

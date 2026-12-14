@@ -33,19 +33,11 @@ export type FValue = number | string | boolean | FDate | FPerson | FValue[] | nu
 export type PropCtx = { people?: Map<string, { name: string; email?: string }>; now?: Date };
 export type FileValue = { name: string; url: string };
 
-export const OPTION_COLORS = ["gray", "blue", "pink", "olive", "teal", "green", "amber", "red", "purple"] as const satisfies readonly OptionColor[];
-/** Option colours: monochrome plus Reckon's health and series tokens (DESIGN.md), never a fill. */
-export const COLOR_VAR: Record<OptionColor, string> = {
-  gray: "var(--ink-3)",
-  blue: "var(--series-1)",
-  pink: "var(--series-2)",
-  olive: "var(--series-3)",
-  teal: "var(--series-4)",
-  green: "var(--health-on-track)",
-  amber: "var(--health-at-risk)",
-  red: "var(--health-off-track)",
-  purple: "var(--health-stale)",
-};
+export const OPTION_COLORS = ["gray", "blue", "pink", "olive", "teal", "green", "amber", "red", "purple", "orange"] as const satisfies readonly OptionColor[];
+/** Option colours: the tag palette (globals.css --tag-*). COLOR_VAR is the vivid dot/bar colour; TAG_BG and TAG_INK the chip. */
+export const COLOR_VAR = Object.fromEntries(OPTION_COLORS.map((c) => [c, `var(--tag-${c})`])) as Record<OptionColor, string>;
+export const TAG_BG = Object.fromEntries(OPTION_COLORS.map((c) => [c, `var(--tag-${c}-bg)`])) as Record<OptionColor, string>;
+export const TAG_INK = Object.fromEntries(OPTION_COLORS.map((c) => [c, `var(--tag-${c}-ink)`])) as Record<OptionColor, string>;
 export const STATUS_GROUPS = ["todo", "in_progress", "complete"] as const;
 export const STATUS_GROUP_LABEL = { todo: "To-do", in_progress: "In progress", complete: "Complete" } as const;
 export const CALC_FNS = [
@@ -449,7 +441,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     label: "Relation",
     group: "advanced",
     editable: false,
-    configSchema: z.object({ relation: z.object({ databaseId: z.uuid(), pairedPropId: z.string().max(64).nullable(), limit: z.literal(1).nullable() }).optional() }) as z.ZodType<PropConfig>,
+    configSchema: z.object({ relation: z.object({ databaseId: z.uuid(), pairedPropId: z.string().max(64).nullable(), limit: z.literal(1).nullable(), parentItem: z.boolean().optional(), blockedBy: z.boolean().optional() }).optional() }) as z.ZodType<PropConfig>,
     valueSchema: z.unknown(),
     read: (row, prop) => (Array.isArray(row.props?.[prop.id]) ? row.props[prop.id] : []),
     text: (_, v) =>

@@ -7,13 +7,13 @@
  */
 import { and, eq, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
-import { revalidatePath } from "next/cache";
+import { refresh as refreshRoute, revalidatePath } from "next/cache";
 import { z } from "zod";
-import type { Prop } from "@/lib/props/types";
+import type { Prop, PropConfig } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
-import { AppError, requirePage } from "./pages";
-import { listViewableDatabases, searchLinkableRows, setRowLinks } from "./relations";
+import { AppError, requirePage, requireUnlockedSchema } from "./pages";
+import { listViewableDatabases, onlyViewable, searchLinkableRows, setRowLinks } from "./relations";
 import { getCurrentUser } from "./session";
 
 const { databaseProps, pages } = schema;
@@ -33,7 +33,10 @@ async function run<T>(fn: () => Promise<T>, refresh = true): Promise<Result<T>> 
 
 const uuid = z.uuid();
 
-/** Updates the linked rows for one relation cell (two-way + recompute in one transaction). */
+/**
+ * Updates the linked rows for one relation cell (two-way + recompute in one transaction). Returns the recomputed
+ * rows ({id, computed}) for the view to merge; only the current route is re-run, not the whole app (M6).
+ */
 export async function setRelationLinks(rowId: string, propId: string, targetRowIds: string[]) {
   return run(async () => {
     const user = await getCurrentUser();
@@ -47,8 +50,9 @@ export async function setRelationLinks(rowId: string, propId: string, targetRowI
     const [row] = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, rId), eq(pages.parentId, database.id)));
     if (!row || !row.parentId) throw new AppError("VALIDATION", "That row isn't in this table.");
     const rows = await db.transaction((tx) => setRowLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, targets));
-    return { rows };
-  });
+    refreshRoute();
+    return { rows: await onlyViewable(user, rows) };
+  }, false);
 }
 
 /** Searches rows in a related table that the viewer can open. */
@@ -71,21 +75,31 @@ export async function getTargetDatabaseProps(targetDatabaseId: string) {
   return getProps(id);
 }
 
-async function createSelfRelationPair(databaseId: string, aName: string, bName: string, aLimit: 1 | null, bLimit: 1 | null) {
+/**
+ * L1: the "a" side carries `marker` in its relation config (parentItem / blockedBy), so views find it by marker
+ * and type, not by name. A table that already has the pair (by marker, or by name from before the marker) keeps it.
+ */
+async function createSelfRelationPair(databaseId: string, aName: string, bName: string, aLimit: 1 | null, bLimit: 1 | null, marker: "parentItem" | "blockedBy") {
   return run(async () => {
     const user = await getCurrentUser();
     const dbPage = await requirePage(user, uuid.parse(databaseId), "edit");
     if (dbPage.kind !== "database") throw new AppError("VALIDATION", "That page isn't a table.");
+    requireUnlockedSchema(dbPage);
     return db.transaction(async (tx) => {
-      const existing = await tx.select({ id: databaseProps.id, name: databaseProps.name, position: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, dbPage.id)).orderBy(sql`${databaseProps.position} collate "C"`);
-      const already = existing.find((p) => p.name.toLowerCase() === aName.toLowerCase());
+      const existing = await tx
+        .select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, config: databaseProps.config, position: databaseProps.position })
+        .from(databaseProps)
+        .where(eq(databaseProps.databasePageId, dbPage.id))
+        .orderBy(sql`${databaseProps.position} collate "C"`);
+      const selfRel = existing.filter((p) => p.type === "relation" && (p.config as PropConfig)?.relation?.databaseId === dbPage.id);
+      const already = selfRel.find((p) => (p.config as PropConfig).relation?.[marker]) ?? selfRel.find((p) => p.name.toLowerCase() === aName.toLowerCase() && (p.config as PropConfig).relation?.limit === aLimit);
       if (already) return already.id;
       const aId = crypto.randomUUID();
       const bId = crypto.randomUUID();
       const posA = generateKeyBetween(existing.at(-1)?.position ?? null, null);
       const posB = generateKeyBetween(posA, null);
       await tx.insert(databaseProps).values([
-        { id: aId, databasePageId: dbPage.id, name: aName, type: "relation", options: [], config: { relation: { databaseId: dbPage.id, pairedPropId: bId, limit: aLimit } }, position: posA },
+        { id: aId, databasePageId: dbPage.id, name: aName, type: "relation", options: [], config: { relation: { databaseId: dbPage.id, pairedPropId: bId, limit: aLimit, [marker]: true } }, position: posA },
         { id: bId, databasePageId: dbPage.id, name: bName, type: "relation", options: [], config: { relation: { databaseId: dbPage.id, pairedPropId: aId, limit: bLimit } }, position: posB },
       ]);
       return aId;
@@ -95,10 +109,10 @@ async function createSelfRelationPair(databaseId: string, aName: string, bName: 
 
 /** Enables sub-items on a table by adding the paired "Parent item" ↔ "Sub-items" self-relation (§3.6). */
 export async function enableSubItems(databaseId: string) {
-  return createSelfRelationPair(databaseId, "Parent item", "Sub-items", 1, null);
+  return createSelfRelationPair(databaseId, "Parent item", "Sub-items", 1, null, "parentItem");
 }
 
 /** Enables dependencies on a table by adding the paired "Blocked by" ↔ "Blocking" self-relation (§3.6). */
 export async function enableDependencies(databaseId: string) {
-  return createSelfRelationPair(databaseId, "Blocked by", "Blocking", null, null);
+  return createSelfRelationPair(databaseId, "Blocked by", "Blocking", null, null, "blockedBy");
 }

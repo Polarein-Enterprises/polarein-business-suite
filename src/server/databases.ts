@@ -3,9 +3,8 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Prop, Row } from "@/lib/props/types";
 import { threadsOf } from "@/lib/threads";
 import { db, schema } from "./db";
-import { attachLinks } from "./relations";
+import { attachLinks, withReadValues } from "./relations";
 import type { CurrentUser } from "./session";
-import { withVolatile } from "./table-engine";
 
 const { pages, databaseProps, dbTemplates, users } = schema;
 
@@ -60,7 +59,7 @@ export async function getDatabase(user: CurrentUser, page: { id: string; props?:
     meta: { createdAt: createdAt.toISOString(), createdBy, editedAt: editedAt?.toISOString() ?? null, editedBy, number },
   }));
   await attachLinks(user, props, out);
-  return { props, rows: out, people, note };
+  return { props, rows: await withReadValues(user, page.id, out, props, people), people, note };
 }
 
 /**
@@ -90,11 +89,7 @@ export async function getRowContext(user: CurrentUser, page: { id: string; paren
   const values: Record<string, unknown> = { ...(page.props ?? {}) };
   await attachLinks(user, props, [{ id: page.id, props: values }]);
   const meta = row && { createdAt: row.createdAt.toISOString(), createdBy: row.createdBy, editedAt: row.editedAt?.toISOString() ?? null, editedBy: row.editedBy, number: row.number };
-  const [fresh] = withVolatile(
-    [{ id: page.id, title: "", props: values, computed: row?.computed ?? {}, meta }],
-    props as never,
-    { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now: new Date() },
-  );
+  const [fresh] = await withReadValues(user, parent.id, [{ id: page.id, title: "", props: values, computed: row?.computed ?? {}, meta: meta! }], props, people);
   return { database: { id: parent.id, title: parent.title }, props, values, computed: fresh?.computed ?? row?.computed ?? {}, meta, people };
 }
 

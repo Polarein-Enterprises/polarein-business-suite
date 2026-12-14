@@ -24,7 +24,14 @@ import {
   type RelativeDate,
 } from "@/lib/views/spec";
 import type { Person } from "../cells";
-import { inputClass, selectClass, typeItem, widePopClass } from "./styles";
+import { activeTrigger, inputClass, selectClass, typeItem, widePopClass } from "./styles";
+
+/**
+ * AC-10 "My company" relation filter. Off until a client-to-company data model exists: nothing maps a
+ * signed-in person to a company row yet, so the token can only fail closed (apply.ts). What AC-10 should
+ * mean is open with the owner.
+ */
+const MY_COMPANY_FILTER = false;
 
 const ME = "@me";
 const REL_LABEL: Record<RelativeDate, string> = {
@@ -63,8 +70,8 @@ export function FilterEditor({ props, people, filter, onChange, disabled }: { pr
       }}
     >
       <RP.Trigger asChild>
-        <Button size="sm" variant="ghost" icon={<IconFilter size={14} />} disabled={disabled} className={cx(n && "text-ink")}>
-          Filter{n ? <span className="num text-ink-3">{n}</span> : null}
+        <Button size="sm" variant="ghost" icon={<IconFilter size={14} />} disabled={disabled} className={cx(n && activeTrigger)}>
+          Filter{n ? <span className="num opacity-75">{n}</span> : null}
         </Button>
       </RP.Trigger>
       <RP.Portal>
@@ -86,7 +93,7 @@ function GroupBox({ group, depth, props, people, onChange, onRemove }: { group: 
   const set = (i: number, c: Condition | FilterGroup) => onChange({ ...group, children: group.children.map((x, j) => (j === i ? c : x)) });
   const remove = (i: number) => onChange({ ...group, children: group.children.filter((_, j) => j !== i) });
   return (
-    <div className={cx("flex flex-col gap-2", depth > 1 && "rounded-sm border border-line p-2")}>
+    <div className={cx("flex flex-col gap-2", depth > 1 && "rounded-md bg-surface p-2")}>
       {group.children.map((c, i) => (
         <div key={i} className="flex items-start gap-2">
           <span className="flex h-8 w-16 shrink-0 items-center text-sm text-ink-3">
@@ -160,7 +167,7 @@ function ConditionRow({ c, props, people, onChange, onRemove }: { c: Condition; 
         ))}
       </select>
       {prop && !NO_VALUE.includes(c.op) ? <ValueInput prop={prop} op={c.op} value={c.value} people={people} onChange={(value) => onChange({ ...c, value })} /> : null}
-      <button type="button" aria-label="Remove filter rule" onClick={onRemove} className="ml-auto inline-flex size-8 items-center justify-center rounded-xs text-ink-3 hover:text-ink">
+      <button type="button" aria-label="Remove filter rule" onClick={onRemove} className="ml-auto inline-flex size-8 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
         <IconClose size={14} />
       </button>
     </div>
@@ -223,14 +230,17 @@ function ValueInput({ prop, op, value, people, onChange }: { prop: Prop; op: Fil
     const isCo = (value as { token?: string } | null)?.token === "my_company";
     return (
       <div className="flex items-center gap-1">
-        <button
-          type="button"
-          onClick={() => onChange(isCo ? undefined : { token: "my_company" })}
-          className={cx("h-8 rounded-xs border px-2 text-xs", isCo ? "border-ink text-ink" : "border-line text-ink-3 hover:text-ink")}
-          title="Filter rows matching the signed-in client company (AC-10)"
-        >
-          My company
-        </button>
+        {/* Shown only behind the flag, or to clear a filter that already uses it. */}
+        {MY_COMPANY_FILTER || isCo ? (
+          <button
+            type="button"
+            onClick={() => onChange(isCo ? undefined : { token: "my_company" })}
+            className={cx("h-8 rounded-sm px-2 text-sm font-medium", isCo ? "bg-accent-soft text-accent" : "text-ink-3 hover:bg-hover hover:text-ink")}
+            title="Filter rows matching the signed-in client company (AC-10)"
+          >
+            My company
+          </button>
+        ) : null}
         {!isCo ? (
           <input
             aria-label="Row id"

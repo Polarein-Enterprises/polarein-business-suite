@@ -8,14 +8,15 @@
 import { Popover as RP } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { setCell } from "@/server/database-actions";
+import { setCells } from "@/server/template-actions";
 import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import { addDays } from "@/lib/views/apply";
-import { daysBetween, rowDateSpan, shiftDateValue, todayIn } from "@/lib/views/calendar";
+import { daysBetween, shiftDateValue, timelineProps, timelineSpan, timelineWindow, todayIn } from "@/lib/views/calendar";
 import type { ViewSpec } from "@/lib/views/spec";
-import { IconButton } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
-import { IconSliders } from "@/components/ui/icons";
+import { IconChevronLeft, IconChevronRight, IconSliders } from "@/components/ui/icons";
 import type { ViewProps } from "../DatabaseView";
 import { checkClass, popClass, selectClass } from "../toolbar/styles";
 import { allRows, RowLink, useRowOpen, ViewBar } from "./cards";
@@ -51,28 +52,25 @@ function tickDays(start: string, totalDays: number, zoom: Zoom): { offset: numbe
 }
 
 export function TimelineView(v: ViewProps) {
-  const { spec, setSpec, state, act, mapRow, readOnly: ro, specReadOnly } = v;
+  const { databaseId, spec, setSpec, state, act, mapRow, readOnly: ro, specReadOnly } = v;
   const dateProps = useMemo(() => state.props.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time"), [state.props]);
   const relationProps = useMemo(() => state.props.filter((p) => p.type === "relation"), [state.props]);
-  const defaultStart = dateProps.find((p) => /start/i.test(p.name)) ?? dateProps.find((p) => p.type === "date") ?? dateProps[0];
-  const defaultEnd = dateProps.find((p) => /end|due/i.test(p.name) && p.id !== defaultStart?.id);
+  // Same pick as the server's window filter (views.ts), so both agree on which dates a bar spans.
+  const picked = useMemo(() => timelineProps(spec.timeline, dateProps), [spec.timeline, dateProps]);
 
   const tl: TlSpec = useMemo(
     () => ({
-      startPropId: spec.timeline?.startPropId && dateProps.some((p) => p.id === spec.timeline!.startPropId) ? spec.timeline.startPropId : (defaultStart?.id ?? ""),
-      endPropId: spec.timeline?.endPropId && dateProps.some((p) => p.id === spec.timeline!.endPropId) ? spec.timeline.endPropId : defaultEnd?.id,
+      startPropId: picked.start?.id ?? "",
+      endPropId: picked.end?.id,
       zoom: spec.timeline?.zoom ?? "month",
       showTable: spec.timeline?.showTable ?? true,
-      depPropId: spec.timeline?.depPropId && relationProps.some((p) => p.id === spec.timeline!.depPropId) ? spec.timeline.depPropId : relationProps.find((p) => /block/i.test(p.name))?.id,
+      depPropId:
+        spec.timeline?.depPropId && relationProps.some((p) => p.id === spec.timeline!.depPropId)
+          ? spec.timeline.depPropId
+          : (relationProps.find((p) => p.config?.relation?.blockedBy) ?? relationProps.find((p) => /block/i.test(p.name)))?.id,
     }),
-    [spec.timeline, dateProps, relationProps, defaultStart, defaultEnd],
+    [spec.timeline, relationProps, picked],
   );
-
-  useEffect(() => {
-    if (!spec.timeline && defaultStart && !specReadOnly) {
-      setSpec({ timeline: { startPropId: defaultStart.id, ...(defaultEnd ? { endPropId: defaultEnd.id } : {}), zoom: "month", showTable: true } });
-    }
-  }, [spec.timeline, defaultStart?.id, specReadOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const startProp = dateProps.find((p) => p.id === tl.startPropId);
   const endProp = dateProps.find((p) => p.id === tl.endPropId);
@@ -86,23 +84,23 @@ export function TimelineView(v: ViewProps) {
     const m = new Map<string, { start: string; end: string }>();
     if (!startProp) return m;
     for (const r of rows) {
-      const s = rowDateSpan(r, startProp);
-      if (!s) continue;
-      const e = endProp ? rowDateSpan(r, endProp) : null;
-      const end = e && e.end >= s.start ? e.end : s.end;
-      m.set(r.id, { start: s.start, end });
+      const s = timelineSpan(r, startProp, endProp);
+      if (s) m.set(r.id, s);
     }
     return m;
   }, [rows, startProp, endProp]);
 
-  const { axisStart, totalDays } = useMemo(() => {
-    const all = [...spans.values()];
-    const min = all.reduce((a, b) => (b.start < a ? b.start : a), today);
-    const max = all.reduce((a, b) => (b.end > a ? b.end : a), today);
-    const s = addDays(min, -14);
-    const e = addDays(max, 30);
-    return { axisStart: s, totalDays: Math.max(60, daysBetween(s, e)) };
-  }, [spans, today]);
+  // M4: the server sends only rows whose bars touch the window around `anchor`; the axis is that window.
+  const { setWindow } = v;
+  const have = state.data.window;
+  const [anchor, setAnchor] = useState(() => (have ? addDays(have.start, daysBetween(timelineWindow(tl.zoom, today).start, today)) : today));
+  const win = useMemo(() => timelineWindow(tl.zoom, anchor), [tl.zoom, anchor]);
+  useEffect(() => {
+    if (setWindow && (have?.start !== win.start || have?.end !== win.end)) setWindow(win);
+  }, [win, have?.start, have?.end]); // eslint-disable-line react-hooks/exhaustive-deps
+  const axisStart = win.start;
+  const totalDays = daysBetween(win.start, win.end) + 1;
+  const page = (dir: -1 | 1) => setAnchor((a) => addDays(a, dir * Math.round(totalDays / 2)));
 
   const pxDay = PX_PER_DAY[tl.zoom];
   const axisWidth = Math.max(640, Math.round(totalDays * pxDay));
@@ -110,15 +108,18 @@ export function TimelineView(v: ViewProps) {
   const ticks = useMemo(() => tickDays(axisStart, totalDays, tl.zoom), [axisStart, totalDays, tl.zoom]);
 
   const scrollToday = () => {
+    if (today < win.start || today > win.end) return setAnchor(today);
     if (!scroller.current) return;
     scroller.current.scrollTo({ left: Math.max(0, todayX - scroller.current.clientWidth / 3), behavior: "smooth" });
   };
   useEffect(() => {
-    if (scroller.current) scroller.current.scrollLeft = Math.max(0, todayX - 180);
-  }, [tl.zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (scroller.current) scroller.current.scrollLeft = todayX >= 0 && todayX <= axisWidth ? Math.max(0, todayX - 180) : 0;
+  }, [tl.zoom, axisStart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Bar drag to shift dates horizontally.
   const [drag, setDrag] = useState<{ rowId: string; deltaDays: number } | null>(null);
+  // L3: the click that ends a drag doesn't open the row.
+  const dragged = useRef(false);
   const beginDrag = (e: React.PointerEvent, row: TableRow) => {
     if (!writable || !startProp || e.button !== 0) return;
     const x0 = e.clientX;
@@ -132,15 +133,13 @@ export function TimelineView(v: ViewProps) {
       window.removeEventListener("pointerup", up);
       setDrag(null);
       if (!deltaDays) return;
+      dragged.current = true;
       const nextStart = shiftDateValue(row.props[startProp.id], deltaDays, today);
       if (endProp && endProp.type === "date" && endProp.id !== startProp.id && row.props[endProp.id]) {
         const nextEnd = shiftDateValue(row.props[endProp.id], deltaDays, today);
-        void act(
-          mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [startProp.id]: nextStart, [endProp.id]: nextEnd } })),
-          async () => {
-            const a = await setCell(row.id, startProp.id, nextStart);
-            return a.ok ? setCell(row.id, endProp.id, nextEnd) : a;
-          },
+        // L3: start and end in one write, so a failure can't leave them apart.
+        void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [startProp.id]: nextStart, [endProp.id]: nextEnd } })), () =>
+          setCells(databaseId, { cells: [{ rowId: row.id, propId: startProp.id, value: nextStart }, { rowId: row.id, propId: endProp.id, value: nextEnd }] }),
         );
       } else {
         void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [startProp.id]: nextStart } })), () => setCell(row.id, startProp.id, nextStart));
@@ -180,11 +179,13 @@ export function TimelineView(v: ViewProps) {
   return (
     <div className="flex flex-col">
       <ViewBar>
-        <div className="mr-auto flex items-center gap-2">
-          <button type="button" onClick={scrollToday} className="h-7 rounded-xs border border-line px-2 text-xs text-ink-2 hover:border-line-strong hover:text-ink">
+        <div className="mr-auto flex min-w-0 items-center gap-1">
+          <Button size="sm" onClick={scrollToday}>
             Today
-          </button>
-          <div role="radiogroup" aria-label="Zoom" className="flex rounded-xs border border-line p-0.5">
+          </Button>
+          <IconButton label="Earlier" icon={<IconChevronLeft size={15} />} size="sm" onClick={() => page(-1)} />
+          <IconButton label="Later" icon={<IconChevronRight size={15} />} size="sm" onClick={() => page(1)} />
+          <div role="radiogroup" aria-label="Zoom" className="ml-1 flex rounded-sm bg-hover p-0.5">
             {ZOOMS.map(([z, label]) => (
               <button
                 key={z}
@@ -192,7 +193,7 @@ export function TimelineView(v: ViewProps) {
                 role="radio"
                 aria-checked={tl.zoom === z}
                 onClick={() => !specReadOnly && setTl({ zoom: z })}
-                className={cx("h-6 rounded-xs px-2 text-xs", tl.zoom === z ? "border border-line-strong font-medium text-ink" : "text-ink-3 hover:text-ink")}
+                className={cx("h-6 rounded-xs px-2 text-xs font-medium transition-colors", tl.zoom === z ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}
               >
                 {label}
               </button>
@@ -207,14 +208,14 @@ export function TimelineView(v: ViewProps) {
       </ViewBar>
 
       {!startProp ? (
-        <p className="border-y border-line py-3 text-sm text-ink-3">Add a Date column to show rows on a timeline.</p>
+        <p className="py-3 text-sm text-ink-3">Add a Date column to show rows on a timeline.</p>
       ) : (
-        <div className="flex overflow-hidden border-y border-line">
+        <div className="flex overflow-hidden rounded-md border border-line">
           {tl.showTable ? (
-            <div className="w-56 shrink-0 border-r border-line">
-              <div className="flex h-8 items-center border-b border-line px-2 text-xs text-ink-3">Item</div>
+            <div className="w-56 shrink-0 border-r border-line max-sm:w-36">
+              <div className="flex h-8 items-center border-b border-line px-2 text-xs font-medium text-ink-3">Item</div>
               {rows.map((r) => (
-                <div key={r.id} className="relative flex h-9 items-center border-b border-(--row-line) px-2 last:border-b-0">
+                <div key={r.id} className="relative flex h-9 min-w-0 items-center border-b border-(--row-line) px-2 last:border-b-0 hover:bg-hover">
                   <RowLink row={r} link={link(r)} className="truncate text-sm font-medium" />
                 </div>
               ))}
@@ -225,9 +226,15 @@ export function TimelineView(v: ViewProps) {
               {/* Axis header */}
               <div className="relative h-8 border-b border-line">
                 {ticks.map((t) => (
-                  <span key={t.offset} className="num absolute top-0 flex h-8 items-center border-l border-(--line-faint) pl-1.5 text-xs text-ink-3" style={{ left: t.offset * pxDay }}>
+                  <span key={t.offset} className="num absolute top-0 flex h-8 items-center border-l border-line-faint pl-1.5 text-xs whitespace-nowrap text-ink-3" style={{ left: t.offset * pxDay }}>
                     {t.label}
                   </span>
+                ))}
+              </div>
+              {/* Gridlines under the bars, one per tick */}
+              <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0" style={{ top: HEADER_H }}>
+                {ticks.map((t) => (
+                  <span key={t.offset} className="absolute inset-y-0 w-px bg-line-faint" style={{ left: t.offset * pxDay }} />
                 ))}
               </div>
               {/* Today line */}
@@ -245,17 +252,29 @@ export function TimelineView(v: ViewProps) {
               {rows.map((r, i) => {
                 const span = spans.get(r.id);
                 const shift = drag?.rowId === r.id ? drag.deltaDays : 0;
-                const left = span ? (daysBetween(axisStart, span.start) + shift) * pxDay : 0;
-                const width = span ? Math.max(24, (daysBetween(span.start, span.end) + 1) * pxDay) : 0;
+                // Bars that run past either edge of the window are cut at it.
+                const from = span ? Math.max(0, daysBetween(axisStart, span.start) + shift) : 0;
+                const to = span ? Math.min(totalDays, daysBetween(axisStart, span.end) + shift + 1) : 0;
+                const left = from * pxDay;
+                const width = span ? Math.max(24, (to - from) * pxDay) : 0;
                 return (
                   <div key={r.id} className="relative h-9 border-b border-(--row-line) last:border-b-0" style={{ top: 0 }}>
                     {span ? (
                       <div
-                        onPointerDown={(e) => beginDrag(e, r)}
+                        onPointerDown={(e) => {
+                          dragged.current = false;
+                          beginDrag(e, r);
+                        }}
+                        onClickCapture={(e) => {
+                          if (!dragged.current) return;
+                          dragged.current = false;
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }}
                         style={{ left, width }}
                         title={`${r.title || "Untitled"}: ${span.start}${span.end !== span.start ? ` → ${span.end}` : ""}`}
                         className={cx(
-                          "absolute top-1.5 flex h-6 items-center rounded-xs border border-line-strong bg-canvas px-2 text-xs hover:border-ink",
+                          "absolute top-1.5 flex h-6 min-w-0 items-center rounded-sm border border-transparent bg-accent-soft px-2 text-xs text-ink transition-colors hover:border-(--accent-mark)",
                           writable && "cursor-grab active:cursor-grabbing",
                           drag?.rowId === r.id && "opacity-75",
                         )}

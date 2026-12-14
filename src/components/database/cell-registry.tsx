@@ -14,18 +14,18 @@ import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { Cell, CellDisplay } from "./cells";
 import { ButtonActionListEditor } from "./ButtonConfig";
-import { buttonActionsListSchema, type ButtonAction } from "@/lib/buttons";
+import { buttonStepErrors, type ButtonAction } from "@/lib/buttons";
 
 export type ConfigEditorProps = { prop: AnyProp; config: PropConfig; set: (c: PropConfig) => void; props?: AnyProp[] };
 type CellUI = { Display: typeof CellDisplay; Editor: typeof Cell; ConfigEditor: ((p: ConfigEditorProps) => ReactNode) | null };
 
-export const control = cx(fieldClass, "border-line-input h-8 px-2 text-base [color-scheme:dark]");
+export const control = cx(fieldClass, "border-line-input h-8 px-2 text-base");
 
 export function Row({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId();
   return (
     <div className="grid grid-cols-[120px_minmax(0,1fr)] items-center gap-3">
-      <label htmlFor={id} className="text-sm text-ink-2">
+      <label htmlFor={id} className="text-sm text-ink-3">
         {label}
       </label>
       {children(id)}
@@ -48,7 +48,7 @@ function Select<T extends string>({ id, value, onChange, options }: { id: string
 function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <label className="flex w-fit items-center gap-2 text-base text-ink-2">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-[var(--color-ink)]" />
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-(--accent)" />
       {label}
     </label>
   );
@@ -232,32 +232,36 @@ function RelationEditor({ config, set }: ConfigEditorProps) {
 
 const NUMERIC_CALC = new Set<CalcFn>(["count_all", "count_values", "count_unique", "count_empty", "count_not_empty", "percent_empty", "percent_not_empty", "sum", "average", "median", "min", "max", "range", "date_range", "checked", "unchecked", "percent_checked", "percent_unchecked"]);
 
-function RollupEditor({ config, set, props = [] }: ConfigEditorProps) {
+function RollupEditor({ prop, config, set, props = [] }: ConfigEditorProps) {
   const relProps = props.filter((p) => p.type === "relation" && p.config?.relation?.databaseId);
   const r = config.rollup;
   const selectedRel = relProps.find((p) => p.id === r?.relationPropId) ?? relProps[0];
   const targetDbId = selectedRel?.config?.relation?.databaseId;
-  const [targetProps, setTargetProps] = useState<AnyProp[]>([]);
+  // The related table's columns, tagged with the table they came from so a stale list never shows (L6).
+  const [loaded, setLoaded] = useState<{ db: string; list: AnyProp[] } | null>(null);
+  const targetProps = loaded && loaded.db === targetDbId ? loaded.list.filter((p) => p.id !== prop.id) : [];
 
   useEffect(() => {
-    if (!targetDbId) {
-      setTargetProps([]);
-      return;
-    }
+    if (!targetDbId) return;
     let live = true;
-    void getTargetDatabaseProps(targetDbId).then((list) => live && setTargetProps(list));
+    void getTargetDatabaseProps(targetDbId).then((list) => live && setLoaded({ db: targetDbId, list }));
     return () => {
       live = false;
     };
   }, [targetDbId]);
 
-  if (!relProps.length) return <p className="text-sm text-ink-3">Add a Relation column to this table first.</p>;
-
-  const curRelId = r?.relationPropId || selectedRel.id;
-  const curTargetId = r?.targetPropId || targetProps[0]?.id || "";
+  const validTarget = targetProps.some((p) => p.id === r?.targetPropId);
+  const curRelId = r?.relationPropId || selectedRel?.id || "";
+  const curTargetId = validTarget ? r!.targetPropId : (targetProps[0]?.id ?? "");
   const curFn: CalcFn = r?.fn ?? "count_all";
   const put = (patch: Partial<NonNullable<PropConfig["rollup"]>>) =>
     set({ ...config, rollup: { relationPropId: curRelId, targetPropId: curTargetId, fn: curFn, ...(r?.filter ? { filter: r.filter } : {}), ...(r?.format ? { format: r.format } : {}), ...patch } });
+  // A new relation (or a target that no longer exists) saves the first column the Property list shows.
+  useEffect(() => {
+    if (selectedRel && targetProps.length && !validTarget) put({ relationPropId: selectedRel.id, targetPropId: targetProps[0].id });
+  }, [selectedRel?.id, targetProps.length, validTarget]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!relProps.length) return <p className="text-sm text-ink-3">Add a Relation column to this table first.</p>;
   const dateTargets = targetProps.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time");
   const hasMonthFilter = Boolean((r?.filter as FilterGroup | undefined)?.children?.length);
 
@@ -314,8 +318,8 @@ const CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => ReactNode>> = {
   rollup: (p) => <RollupEditor {...p} />,
   button: ({ config, set }) => {
     const b = config.button ?? { label: "Run", actions: [] };
-    const parsed = buttonActionsListSchema.safeParse(b.actions ?? []);
-    const actions: ButtonAction[] = parsed.success ? parsed.data : [];
+    // H4: edit the stored steps as they are (a bad one shows its error), never a parsed-or-empty copy.
+    const actions = (Array.isArray(b.actions) ? b.actions : []) as ButtonAction[];
     return (
       <>
         <Row label="Label">
@@ -333,6 +337,7 @@ const CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => ReactNode>> = {
         <div className="pl-[132px]">
           <ButtonActionListEditor
             actions={actions}
+            errors={buttonStepErrors(actions, true)}
             rowContext
             onChange={(next) => set({ ...config, button: { ...b, actions: next } })}
           />

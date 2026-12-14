@@ -16,6 +16,7 @@ import { isToken, resolveDefaults } from "@/lib/row-templates";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
+import { onlyViewable } from "./relations";
 import { loadProps, nextRowNumbers, recompute } from "./table-engine";
 
 const { pages, pageDocs, rowTemplates, databaseViews } = schema;
@@ -154,8 +155,14 @@ export async function addRowFrom(databaseId: string, input: { templateId?: strin
     let template: typeof rowTemplates.$inferSelect | undefined;
     if (v.templateId) [template] = await db.select().from(rowTemplates).where(and(mine, eq(rowTemplates.id, v.templateId)));
     else if (v.templateId === undefined) {
-      const defaults = await db.select().from(rowTemplates).where(and(mine, eq(rowTemplates.isDefault, true)));
-      template = defaults.find((t) => v.viewId && t.viewId === v.viewId) ?? defaults.find((t) => !t.viewId);
+      // 7.2.9: the view's own default (spec.defaultTemplateId) first, then a template marked default for the view, then the table's.
+      const [view] = v.viewId ? await db.select({ spec: databaseViews.spec }).from(databaseViews).where(and(eq(databaseViews.id, v.viewId), eq(databaseViews.databasePageId, database.id))) : [];
+      const viewDefault = (view?.spec as { defaultTemplateId?: unknown } | undefined)?.defaultTemplateId;
+      if (typeof viewDefault === "string") [template] = await db.select().from(rowTemplates).where(and(mine, eq(rowTemplates.id, viewDefault)));
+      if (!template) {
+        const defaults = await db.select().from(rowTemplates).where(and(mine, eq(rowTemplates.isDefault, true)));
+        template = defaults.find((t) => v.viewId && t.viewId === v.viewId) ?? defaults.find((t) => !t.viewId);
+      }
     }
     const cells = {
       ...(template ? resolveDefaults(template.defaults, props, { me: user.id, now: new Date(), timeZone: TIME_ZONE }) : {}),
@@ -216,7 +223,8 @@ export async function setCells(databaseId: string, input: z.input<typeof cellsIn
         rejected.push({ rowId: c.rowId, propId: c.propId, error: (err as Error).message });
       }
     }
-    return db.transaction(async (tx) => {
+    // recompute() also returns rows of dependent tables; send back only rows this user can open.
+    const out = await db.transaction(async (tx) => {
       for (const [id, e] of patch)
         await tx
           .update(pages)
@@ -231,5 +239,6 @@ export async function setCells(databaseId: string, input: z.input<typeof cellsIn
       const rows = touched.length ? await recompute(tx, database, touched, changed) : [];
       return { rows, rejected };
     });
+    return { ...out, rows: await onlyViewable(user, out.rows) };
   });
 }

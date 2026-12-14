@@ -5,7 +5,7 @@
  * from the filtered table rows using `BigNumber` and duration/currency formatting.
  */
 import { Popover as RP } from "radix-ui";
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { BigNumber } from "@/components/charts/Number";
 import { fmt } from "@/components/charts/shared";
 import { IconButton } from "@/components/ui/Button";
@@ -14,7 +14,7 @@ import { formatDuration, formatNumber } from "@/lib/number-format";
 import { numberFormatOf } from "@/lib/props/registry";
 import type { CalcFn } from "@/lib/props/types";
 import { chartCalcPropId, resolveChartConfig, type ChartConfig } from "@/lib/views/charts";
-import { CALC_LABEL, kindOf } from "@/lib/views/spec";
+import { CALC_LABEL, calcsFor } from "@/lib/views/spec";
 import type { ViewProps } from "../DatabaseView";
 import { popClass, selectClass } from "../toolbar/styles";
 import { ViewBar } from "./cards";
@@ -23,19 +23,20 @@ const FNS: CalcFn[] = ["count_all", "sum", "average", "median", "min", "max", "c
 
 export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   const chart = useMemo(() => ({ ...resolveChartConfig(spec, state.props), kind: "number" as const, x: undefined }), [spec, state.props]);
-  useEffect(() => {
-    if ((!spec.chart || spec.chart.kind !== "number") && !specReadOnly) setSpec({ chart });
-  }, [spec.chart, specReadOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const calcId = chartCalcPropId(chart, state.props);
   const yProp = chart.y.propId ? state.props.find((p) => p.id === chart.y.propId) : undefined;
-  const rawVal = calcId ? state.data.calcs[calcId] : state.data.total;
-  const numVal = typeof rawVal === "number" ? rawVal : state.data.total;
-  const numericProps = state.props.filter((p) => kindOf(p) === "number");
+  const rawVal = chart.y.fn === "count_all" ? state.data.total : calcId ? state.data.calcs[calcId] : undefined;
+  // M6: a calculation with no numeric result (no values, or a column it doesn't apply to) shows a dash, never the row count.
+  const numVal = typeof rawVal === "number" && Number.isFinite(rawVal) ? rawVal : null;
+  /** M7: the columns this calculation applies to (checkbox for Checked, any column for Count values, and so on). */
+  const propsFor = (fn: CalcFn) => state.props.filter((p) => calcsFor(p).includes(fn));
+  const fieldProps = propsFor(chart.y.fn);
   const needProp = chart.y.fn !== "count_all";
 
   const display = useMemo(() => {
-    if (chart.y.fn === "count_all" || chart.y.fn === "count_values" || chart.y.fn === "count_unique") return fmt(numVal);
+    if (numVal === null) return "–";
+    if (chart.y.fn === "count_all" || chart.y.fn === "count_values" || chart.y.fn === "count_unique" || chart.y.fn === "checked") return fmt(numVal);
     if (yProp?.type === "duration") return formatDuration(Math.round(numVal));
     const nf = yProp ? numberFormatOf(yProp) : undefined;
     return nf ? formatNumber(numVal, nf) : fmt(numVal);
@@ -47,7 +48,7 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   return (
     <div className="flex flex-col gap-3">
       <ViewBar>
-        <span className="mr-auto text-sm text-ink-3">{caption}</span>
+        <span className="num mr-auto min-w-0 truncate text-sm font-medium text-ink-2">{caption}</span>
         <RP.Root>
           <RP.Trigger asChild>
             <IconButton label="Number options" icon={<IconSliders size={15} />} size="sm" disabled={specReadOnly} />
@@ -56,7 +57,16 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
             <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label="Number view options">
               <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 text-sm text-ink-2">
                 <label htmlFor="nv-fn">Calculate</label>
-                <select id="nv-fn" value={chart.y.fn} onChange={(e) => setChart({ y: { fn: e.target.value as CalcFn, propId: chart.y.propId ?? numericProps[0]?.id } })} className={selectClass}>
+                <select
+                  id="nv-fn"
+                  value={chart.y.fn}
+                  onChange={(e) => {
+                    const fn = e.target.value as CalcFn;
+                    const ok = propsFor(fn);
+                    setChart({ y: { fn, propId: ok.some((p) => p.id === chart.y.propId) ? chart.y.propId : ok[0]?.id } });
+                  }}
+                  className={selectClass}
+                >
                   {FNS.map((fn) => (
                     <option key={fn} value={fn}>
                       {CALC_LABEL[fn]}
@@ -66,8 +76,9 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
                 {needProp ? (
                   <>
                     <label htmlFor="nv-prop">Field</label>
-                    <select id="nv-prop" value={chart.y.propId ?? numericProps[0]?.id ?? ""} onChange={(e) => setChart({ y: { fn: chart.y.fn, propId: e.target.value } })} className={selectClass}>
-                      {numericProps.map((p) => (
+                    <select id="nv-prop" value={chart.y.propId ?? ""} onChange={(e) => setChart({ y: { fn: chart.y.fn, propId: e.target.value } })} className={selectClass}>
+                      {!fieldProps.some((p) => p.id === chart.y.propId) ? <option value="">Choose a column…</option> : null}
+                      {fieldProps.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}
                         </option>
@@ -80,7 +91,7 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
           </RP.Portal>
         </RP.Root>
       </ViewBar>
-      <div className="border-y border-(--row-line) py-8">
+      <div className="py-6">
         <BigNumber value={display}>{caption}</BigNumber>
       </div>
     </div>

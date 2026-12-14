@@ -5,7 +5,7 @@ import { createContext, useContext, useState, useTransition } from "react";
 import { inspectPropImpact, updateProp } from "@/server/database-actions";
 import { impactSummaryLines, type PropImpact } from "@/lib/prop-impact";
 import type { PropConfig, PropOption } from "@/lib/props/types";
-import { COLOR_VAR, groupOf, hasOptions, nextColor, REGISTRY, STATUS_GROUP_LABEL, STATUS_GROUPS, type AnyProp, type AnyRow } from "@/lib/props/registry";
+import { groupOf, TAG_BG, TAG_INK, hasOptions, nextColor, REGISTRY, STATUS_GROUP_LABEL, STATUS_GROUPS, type AnyProp, type AnyRow } from "@/lib/props/registry";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { IconClose, IconPencil, IconPlus } from "@/components/ui/icons";
@@ -65,7 +65,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       if (JSON.stringify(config) !== JSON.stringify(prop.config ?? {})) patch.config = config;
       if (!Object.keys(patch).length) return close();
       if (patch.name !== undefined) {
-        const res = await inspectPropImpact(prop.id);
+        const res = await inspectPropImpact(prop.id, "rename");
         if (res.ok && res.data.total > 0) {
           setImpactWarn({ impact: res.data, patch });
           return;
@@ -110,13 +110,13 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         </div>
       ) : null}
       {error ? (
-        <p role="alert" className="text-sm text-off-track-ink">
+        <p role="alert" className="text-sm text-danger-ink">
           {error}
         </p>
       ) : null}
       {impactWarn ? (
-        <div className="rounded-sm border border-line bg-surface/60 p-3 text-sm">
-          <p className="mb-1 font-medium text-ink">Renaming affects dependent items:</p>
+        <div className="rounded-md border border-line bg-warning-soft p-3 text-sm">
+          <p className="mb-1 font-medium text-ink">These show the column’s name and will show the new one:</p>
           <ul className="mb-2 list-disc pl-5 text-ink-2">
             {impactSummaryLines(impactWarn.impact).map((l) => (
               <li key={l}>{l}</li>
@@ -152,14 +152,16 @@ function Options({ title, group, all, onChange }: { title: string; group?: PropO
   return (
     <section aria-label={title} className="flex flex-col gap-1">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-medium text-ink">{title}</h3>
-        <button type="button" onClick={add} aria-label={`Add an option to ${title}`} className="grid size-7 place-items-center rounded-xs text-ink-3 hover:text-ink">
+        <h3 className="text-xs font-medium text-ink-3">{title}</h3>
+        <button type="button" onClick={add} aria-label={`Add an option to ${title}`} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
           <IconPlus size={14} />
         </button>
       </div>
       {list.map((o) => (
         <div key={o.id} className="flex items-center gap-2">
-          <span aria-hidden className="size-2.5 shrink-0 rounded-full border-[1.5px]" style={{ borderColor: COLOR_VAR[o.color] }} />
+          <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-xs text-xs font-medium" style={{ background: TAG_BG[o.color] ?? TAG_BG.gray, color: TAG_INK[o.color] ?? TAG_INK.gray }}>
+            {(o.name.trim()[0] ?? "A").toUpperCase()}
+          </span>
           <input value={o.name} onChange={(e) => put(o.id, { name: e.target.value })} maxLength={100} aria-label="Option name" className={cx(control, "flex-1")} />
           <select value={o.color} onChange={(e) => put(o.id, { color: e.target.value as PropOption["color"] })} aria-label={`Colour of ${o.name}`} className={cx(control, "max-w-24")}>
             {colorOptions.map(([v, l]) => (
@@ -177,7 +179,7 @@ function Options({ title, group, all, onChange }: { title: string; group?: PropO
               ))}
             </select>
           ) : null}
-          <button type="button" onClick={() => onChange(all.filter((x) => x.id !== o.id))} aria-label={`Delete ${o.name}`} className="grid size-7 shrink-0 place-items-center text-ink-3 hover:text-ink">
+          <button type="button" onClick={() => onChange(all.filter((x) => x.id !== o.id))} aria-label={`Delete ${o.name}`} className="grid size-7 shrink-0 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
             <IconClose size={14} />
           </button>
         </div>

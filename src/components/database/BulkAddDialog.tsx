@@ -131,14 +131,14 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
             <div className="flex flex-wrap gap-x-4 gap-y-2 text-base text-ink-2">
               {opts.teamspaces.length ? (
                 <label className="flex items-center gap-2">
-                  <input type="radio" name="bulk-source" checked={source === "teamspace"} onChange={() => setSource("teamspace")} className="accent-[var(--color-ink)]" /> A teamspace
+                  <input type="radio" name="bulk-source" checked={source === "teamspace"} onChange={() => setSource("teamspace")} className="accent-(--accent)" /> A teamspace
                 </label>
               ) : null}
               <label className="flex items-center gap-2">
-                <input type="radio" name="bulk-source" checked={source === "workspace"} onChange={() => setSource("workspace")} className="accent-[var(--color-ink)]" /> Everyone in the workspace
+                <input type="radio" name="bulk-source" checked={source === "workspace"} onChange={() => setSource("workspace")} className="accent-(--accent)" /> Everyone in the workspace
               </label>
               <label className="flex items-center gap-2">
-                <input type="radio" name="bulk-source" checked={source === "people"} onChange={() => setSource("people")} className="accent-[var(--color-ink)]" /> Chosen people
+                <input type="radio" name="bulk-source" checked={source === "people"} onChange={() => setSource("people")} className="accent-(--accent)" /> Chosen people
               </label>
             </div>
             {source === "teamspace" ? (
@@ -151,23 +151,23 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
               </select>
             ) : null}
             {source === "people" ? (
-              <div className="flex max-h-48 flex-col overflow-y-auto rounded-sm border border-line-input py-1">
-                <label className="flex min-h-8 items-center gap-2 border-b border-line px-2.5 text-sm text-ink-3">
+              <div className="flex max-h-48 flex-col overflow-y-auto rounded-sm border border-line-input bg-field p-1">
+                <label className="mb-1 flex min-h-8 items-center gap-2 rounded-sm border-b border-line px-2 text-sm text-ink-3 hover:bg-hover">
                   <input
                     type="checkbox"
                     checked={userIds.length === opts.people.length}
                     onChange={(e) => setUserIds(e.target.checked ? opts.people.map((p) => p.id) : [])}
-                    className="size-4 accent-[var(--color-ink)]"
+                    className="size-4 accent-(--accent)"
                   />
                   Everyone ({opts.people.length})
                 </label>
                 {opts.people.map((p) => (
-                  <label key={p.id} className="flex min-h-8 items-center gap-2 px-2.5 text-base text-ink-2">
+                  <label key={p.id} className="flex min-h-8 items-center gap-2 rounded-sm px-2 text-base text-ink-2 hover:bg-hover">
                     <input
                       type="checkbox"
                       checked={userIds.includes(p.id)}
                       onChange={(e) => setUserIds(e.target.checked ? [...userIds, p.id] : userIds.filter((x) => x !== p.id))}
-                      className="size-4 accent-[var(--color-ink)]"
+                      className="size-4 accent-(--accent)"
                     />
                     {p.name}
                   </label>
@@ -192,7 +192,7 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
           {opts.dateProps.length ? (
             <div className="flex flex-col gap-2">
               <label className="flex items-center gap-2 text-base text-ink-2">
-                <input type="checkbox" checked={perMonth} onChange={(e) => setPerMonth(e.target.checked)} className="size-4 accent-[var(--color-ink)]" />
+                <input type="checkbox" checked={perMonth} onChange={(e) => setPerMonth(e.target.checked)} className="size-4 accent-(--accent)" />
                 One row per month
               </label>
               {perMonth ? (
@@ -223,11 +223,11 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
           ) : null}
 
           <label className="flex items-center gap-2 text-base text-ink-2">
-            <input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} className="size-4 accent-[var(--color-ink)]" />
+            <input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} className="size-4 accent-(--accent)" />
             Copy amounts from each person&apos;s last row
           </label>
 
-          <p role="status" aria-live="polite" className={cx("text-sm", error ? "text-off-track-ink" : "text-ink-3")}>
+          <p role="status" aria-live="polite" className={cx("text-sm", error ? "text-danger-ink" : "text-ink-3")}>
             {error ??
               (summary
                 ? `Adds ${plural(summary.added, "row")} (${plural(summary.people, "person", "people")}${perMonth ? ` × ${plural(summary.months, "month")}` : ""}).${summary.skipped ? ` Skips ${summary.skipped} that already exist${summary.skipped === 1 ? "s" : ""}.` : ""}`
@@ -245,6 +245,7 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
 export function NewRowButton({
   databaseId,
   viewId = null,
+  viewDefaultId = null,
   onNew,
   disabled,
   canManageTemplates = true,
@@ -252,6 +253,7 @@ export function NewRowButton({
 }: {
   databaseId: string;
   viewId?: string | null;
+  viewDefaultId?: string | null;
   onNew: (templateId?: string | null) => void;
   disabled?: boolean;
   canManageTemplates?: boolean;
@@ -261,18 +263,18 @@ export function NewRowButton({
   const [open, setOpen] = useState(false);
   return (
     <span className="ml-1 flex items-center">
-      <Button size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={() => onNew(undefined)} disabled={disabled} className="rounded-r-none">
+      <Button size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={() => onNew(undefined)} disabled={disabled} className="rounded-r-none!">
         New
       </Button>
       <DM.Root modal={false}>
         <DM.Trigger asChild>
-          <Button size="sm" variant="primary" aria-label="More ways to add rows" className="rounded-l-none border-l border-canvas/30 px-1.5">
+          <Button size="sm" variant="primary" aria-label="More ways to add rows" className="rounded-l-none! border-l-[color-mix(in_oklch,var(--accent-ink)_28%,transparent)]! px-1.5">
             <IconChevronDown size={14} />
           </Button>
         </DM.Trigger>
         <DM.Portal>
           <DM.Content align="end" sideOffset={4} className={menuClass}>
-            <RowTemplateItems databaseId={databaseId} viewId={viewId} onNew={onNew} canManage={canManageTemplates} />
+            <RowTemplateItems databaseId={databaseId} viewId={viewId} viewDefaultId={viewDefaultId} onNew={onNew} canManage={canManageTemplates} />
             <DM.Item className={itemClass} onSelect={() => setOpen(true)}>
               <IconUsers size={15} /> Add people…
             </DM.Item>

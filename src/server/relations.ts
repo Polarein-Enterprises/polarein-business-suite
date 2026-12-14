@@ -13,7 +13,7 @@ import type { Prop, Row } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
-import { nextRowNumbers, recompute } from "./table-engine";
+import { nextRowNumbers, recompute, withOnRead, type EngineCtx } from "./table-engine";
 
 const { pages, databaseProps, rowLinks, pageShares } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
@@ -21,36 +21,42 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
 export type LinkItem = { id: string; title: string; restricted?: boolean };
 
 /**
- * Checks which target `pageIds` `user` has at least `view` access to.
- * Fast path: checks each unique parent database via `pageAccess`, then checks direct `pageShares` on any
- * remaining rows whose parent database wasn't readable (or that are restricted themselves).
+ * Which of `targetRows` `user` can open (at least `view`): loads the rows and their ancestors in one query and
+ * checks them all at once through pageLevels (M3).
  */
 export async function viewableRowIds(user: CurrentUser, targetRows: { id: string; parentId: string | null; accessRestricted: boolean }[]): Promise<Set<string>> {
   if (!targetRows.length) return new Set();
-  const parentIds = [...new Set(targetRows.map((r) => r.parentId).filter((x): x is string => Boolean(x)))];
-  const parentAccess = new Map<string, boolean>();
-  await Promise.all(
-    parentIds.map(async (pid) => {
-      const a = await pageAccess(user, pid);
-      parentAccess.set(pid, Boolean(a?.level && atLeast(a.level, "view")));
-    }),
+  const ids = [...new Set(targetRows.map((r) => r.id))];
+  // ponytail: one statement for every id; chunk it if a view ever links more than ~30k distinct rows.
+  const chain = await db.execute<{ id: string; parent_id: string | null; teamspace_id: string | null; owner_id: string | null; kind: string; access_restricted: boolean }>(sql`
+    with recursive up as (
+      select id, parent_id, teamspace_id, owner_id, kind, access_restricted, 0 as depth from pages where workspace_id = ${user.workspaceId} and id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
+      union
+      select p.id, p.parent_id, p.teamspace_id, p.owner_id, p.kind, p.access_restricted, up.depth + 1 from pages p join up on p.id = up.parent_id where up.depth < 100
+    ) select distinct id, parent_id, teamspace_id, owner_id, kind, access_restricted from up`);
+  const levels = await pageLevels(
+    user,
+    [...chain].map((c) => ({ id: c.id, parentId: c.parent_id, teamspaceId: c.teamspace_id, ownerId: c.owner_id, kind: c.kind, accessRestricted: c.access_restricted })),
   );
+  return new Set(ids.filter((id) => atLeast(levels.get(id), "view")));
+}
 
-  const ok = new Set<string>();
-  const checkIndividually: string[] = [];
-  for (const r of targetRows) {
-    if (r.accessRestricted || !r.parentId || !parentAccess.get(r.parentId)) checkIndividually.push(r.id);
-    else ok.add(r.id);
-  }
-  if (checkIndividually.length) {
-    await Promise.all(
-      checkIndividually.map(async (id) => {
-        const a = await pageAccess(user, id);
-        if (a?.level && atLeast(a.level, "view")) ok.add(id);
-      }),
-    );
-  }
-  return ok;
+/**
+ * recompute() returns rows in every table a change cascaded to; a reply to the client keeps only the ones `user`
+ * can open (a rollup elsewhere may sit in a table they can't see). viewableRowIds loads each row's chain itself.
+ */
+export async function onlyViewable<T extends { id: string }>(user: CurrentUser, rows: T[]): Promise<T[]> {
+  const ok = await viewableRowIds(user, rows.map((r) => ({ id: r.id, parentId: null, accessRestricted: false })));
+  return rows.filter((r) => ok.has(r.id));
+}
+
+/**
+ * C1: a table's rows with every value computed on read filled in for `user` (volatile formulas, and rollups and
+ * relation formulas over tables some viewers can't open), from only the linked rows they can open.
+ */
+export function withReadValues<R extends Row>(user: CurrentUser, databaseId: string, rows: R[], props: Prop[], people: { id: string; name: string }[], now = new Date()): Promise<R[]> {
+  const ctx: EngineCtx = { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now };
+  return withOnRead(db, databaseId, rows, props, ctx, (targets) => viewableRowIds(user, targets));
 }
 
 /**
@@ -121,6 +127,16 @@ export async function setRowLinks(
 
   const deduped = [...new Set(targetRowIds)];
   const nextIds = rel.limit === 1 ? deduped.slice(0, 1) : deduped;
+  const self = rel.databaseId === row.parentId;
+  if (self && nextIds.includes(row.id)) throw new AppError("VALIDATION", "A row can't link to itself.");
+
+  let paired: Prop | null = null;
+  if (rel.pairedPropId) {
+    const [p] = await tx.select().from(databaseProps).where(eq(databaseProps.id, rel.pairedPropId));
+    if (p && p.type === "relation") paired = p as unknown as Prop;
+  }
+  // M1: a two-way link writes the other table's column too.
+  if (paired && !self) await requirePage(user, rel.databaseId, "edit");
 
   const existing = await tx
     .select({ id: rowLinks.id, toRowId: rowLinks.toRowId, position: rowLinks.position })
@@ -141,14 +157,23 @@ export async function setRowLinks(
     if (valid.length !== toAdd.length) throw new AppError("VALIDATION", "One or more selected rows aren't in the target table.");
     const allowed = await viewableRowIds(user, valid);
     if (allowed.size !== valid.length) throw new AppError("FORBIDDEN", "You don't have access to link one of those rows.");
+    // H4: in a self-relation with a parent side (limit 1), a row can't end up under itself.
+    const parentProp = self && rel.limit === 1 ? prop : self && paired?.config?.relation?.limit === 1 ? paired : null;
+    if (parentProp) {
+      const pairs = parentProp === prop ? toAdd.map((parent) => ({ child: row.id, parent })) : toAdd.map((child) => ({ child, parent: row.id }));
+      for (const { child, parent } of pairs) {
+        const up = await tx.execute<{ id: string }>(sql`
+          with recursive up as (
+            select ${parent}::uuid as id, 0 as d
+            union
+            select l.to_row_id, up.d + 1 from row_links l join up on l.from_row_id = up.id where l.prop_id = ${parentProp.id} and up.d < 100
+          ) select id from up`);
+        if ([...up].some((r) => r.id === child)) throw new AppError("VALIDATION", "That would put a row inside its own sub-items.");
+      }
+    }
   }
 
-  let paired: Prop | null = null;
-  if (rel.pairedPropId) {
-    const [p] = await tx.select().from(databaseProps).where(eq(databaseProps.id, rel.pairedPropId));
-    if (p && p.type === "relation") paired = p as unknown as Prop;
-  }
-
+  const displacedFrom = new Set<string>();
   if (toRemove.length) {
     await tx.delete(rowLinks).where(and(eq(rowLinks.propId, prop.id), eq(rowLinks.fromRowId, row.id), inArray(rowLinks.toRowId, toRemove)));
     if (paired) {
@@ -175,6 +200,7 @@ export async function setRowLinks(
           await tx.delete(rowLinks).where(and(eq(rowLinks.propId, paired.id), inArray(rowLinks.fromRowId, toAdd)));
           for (const d of displaced) {
             await tx.delete(rowLinks).where(and(eq(rowLinks.propId, prop.id), eq(rowLinks.fromRowId, d.toRowId), eq(rowLinks.toRowId, d.fromRowId)));
+            displacedFrom.add(d.toRowId); // M5: the old owner lost a link, so its rollups change too
           }
         }
       }
@@ -200,7 +226,7 @@ export async function setRowLinks(
     }
   }
 
-  const touchedHere = await recompute(tx, { id: row.parentId, workspaceId: user.workspaceId }, [row.id], [prop.id]);
+  const touchedHere = await recompute(tx, { id: row.parentId, workspaceId: user.workspaceId }, [...new Set([row.id, ...displacedFrom])], [prop.id]);
   const touchedTargets = [...new Set([...toRemove, ...toAdd])];
   const touchedThere =
     paired && touchedTargets.length
@@ -258,6 +284,9 @@ export async function linkPayrollMonthRows(
   const targetDbId = relProp.config.relation.databaseId;
   const [targetDb] = await tx.select().from(pages).where(and(eq(pages.id, targetDbId), isNull(pages.deletedAt)));
   if (!targetDb) return;
+  // M1: months are created and linked only for someone who can edit the Payroll months table.
+  const access = await pageAccess(user, targetDb.id);
+  if (!atLeast(access?.level, "edit")) return;
 
   const uniqueMonths = [...new Set(items.map((x) => x.month))];
   const existingMonthRows = await tx
@@ -300,23 +329,29 @@ export async function linkPayrollMonthRows(
     for (let i = 0; i < toCreate.length; i++) monthRowId.set(toCreate[i].ym, inserted[i].id);
   }
 
+  // M3: one insert per side, whatever the number of rows.
   const pairedId = relProp.config.relation.pairedPropId;
-  for (const item of items) {
-    const targetId = monthRowId.get(item.month);
-    if (!targetId) continue;
-    await tx.insert(rowLinks).values({ propId: relProp.id, fromRowId: item.rowId, toRowId: targetId, position: "a0", createdBy: user.id }).onConflictDoNothing();
-    if (pairedId) {
-      const [last] = await tx
-        .select({ p: rowLinks.position })
-        .from(rowLinks)
-        .where(and(eq(rowLinks.propId, pairedId), eq(rowLinks.fromRowId, targetId)))
-        .orderBy(sql`${rowLinks.position} collate "C" desc`)
-        .limit(1);
-      await tx
-        .insert(rowLinks)
-        .values({ propId: pairedId, fromRowId: targetId, toRowId: item.rowId, position: generateKeyBetween(last?.p ?? null, null), createdBy: user.id })
-        .onConflictDoNothing();
-    }
+  const links = items.flatMap((item) => (monthRowId.get(item.month) ? [{ rowId: item.rowId, targetId: monthRowId.get(item.month)! }] : []));
+  if (!links.length) return;
+  await tx
+    .insert(rowLinks)
+    .values(links.map((l) => ({ propId: relProp.id, fromRowId: l.rowId, toRowId: l.targetId, position: "a0", createdBy: user.id })))
+    .onConflictDoNothing();
+  if (pairedId) {
+    const targets = [...new Set(links.map((l) => l.targetId))];
+    const last = new Map<string, string>();
+    for (const m of await tx
+      .select({ from: rowLinks.fromRowId, p: rowLinks.position })
+      .from(rowLinks)
+      .where(and(eq(rowLinks.propId, pairedId), inArray(rowLinks.fromRowId, targets)))
+      .orderBy(sql`${rowLinks.position} collate "C"`))
+      last.set(m.from, m.p);
+    const values = targets.flatMap((t) => {
+      const mine = links.filter((l) => l.targetId === t);
+      const keys = generateNKeysBetween(last.get(t) ?? null, null, mine.length);
+      return mine.map((l, i) => ({ propId: pairedId, fromRowId: t, toRowId: l.rowId, position: keys[i], createdBy: user.id }));
+    });
+    await tx.insert(rowLinks).values(values).onConflictDoNothing();
   }
   await recompute(tx, { id: targetDb.id, workspaceId: user.workspaceId }, [...new Set(monthRowId.values())]);
 }

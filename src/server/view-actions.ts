@@ -12,7 +12,7 @@ import { atLeast } from "@/lib/access";
 import { defaultSpec, readViewSpec, validateViewSpec, VIEW_TYPES, type ViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
-import { AppError, pageAccess } from "./pages";
+import { AppError, pageAccess, requireUnlockedSchema } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { requireView, runView, type QueryOpts } from "./views";
 
@@ -43,6 +43,13 @@ async function requireTable(user: CurrentUser, databaseId: string, need: "view" 
   return a.page;
 }
 
+/** H2: a locked table's shared views can't change; personal views still can. */
+async function requireUnlockedView(view: { databasePageId: string; ownerId: string | null }) {
+  if (view.ownerId) return;
+  const [t] = await db.select({ pageOptions: schema.pages.pageOptions }).from(schema.pages).where(eq(schema.pages.id, view.databasePageId));
+  if (t) requireUnlockedSchema(t);
+}
+
 async function lastPosition(databaseId: string) {
   const [last] = await db
     .select({ p: databaseViews.position })
@@ -59,6 +66,7 @@ export async function createView(databaseId: string, input: { name: string; type
     const user = await getCurrentUser();
     const v = z.object({ name: viewName, type: z.enum(VIEW_TYPES).default("table"), personal: z.boolean().default(false), spec: z.unknown().optional() }).parse(input);
     const table = await requireTable(user, databaseId, v.personal ? "view" : "edit");
+    if (!v.personal) requireUnlockedSchema(table);
     const props = await getProps(table.id);
     const spec = validateViewSpec(v.spec ?? readViewSpec(defaultSpec(v.type), props), props);
     // A table with no saved views shows an unsaved "Table" tab: keep it as a shared view so it doesn't vanish.
@@ -83,6 +91,7 @@ export async function updateView(databaseId: string, viewId: string | null, patc
     const v = z.object({ name: viewName.optional(), spec: z.unknown().optional() }).parse(patch);
     if (viewId === null) {
       const table = await requireTable(user, databaseId, "edit");
+      requireUnlockedSchema(table);
       const props = await getProps(table.id);
       const spec = validateViewSpec(v.spec ?? readViewSpec(defaultSpec(), props), props);
       const [row] = await db
@@ -93,6 +102,7 @@ export async function updateView(databaseId: string, viewId: string | null, patc
     }
     const view = await requireView(user, uuid.parse(viewId), "edit");
     if (view.databasePageId !== databaseId) throw new AppError("NOT_FOUND", "That view no longer exists.");
+    await requireUnlockedView(view);
     const props = v.spec === undefined ? [] : await getProps(view.databasePageId);
     await db
       .update(databaseViews)
@@ -108,6 +118,7 @@ export async function duplicateView(viewId: string) {
     const user = await getCurrentUser();
     const view = await requireView(user, uuid.parse(viewId), "view");
     await requireTable(user, view.databasePageId, view.ownerId ? "view" : "edit");
+    await requireUnlockedView(view);
     const [next] = await db
       .select({ p: databaseViews.position })
       .from(databaseViews)
@@ -136,6 +147,7 @@ export async function moveView(viewId: string, beforeId: string | null, afterId:
     const user = await getCurrentUser();
     const v = z.object({ beforeId: uuid.nullable(), afterId: uuid.nullable() }).parse({ beforeId, afterId });
     const view = await requireView(user, uuid.parse(viewId), "edit");
+    await requireUnlockedView(view);
     const ids = [v.beforeId, v.afterId].filter((x): x is string => Boolean(x));
     const near = ids.length
       ? await db.select({ id: databaseViews.id, p: databaseViews.position }).from(databaseViews).where(and(inArray(databaseViews.id, ids), eq(databaseViews.databasePageId, view.databasePageId)))
@@ -149,6 +161,7 @@ export async function deleteView(viewId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const view = await requireView(user, uuid.parse(viewId), "edit");
+    await requireUnlockedView(view);
     await db.delete(databaseViews).where(eq(databaseViews.id, view.id));
   });
 }
@@ -158,7 +171,7 @@ export async function setViewPersonal(viewId: string, personal: boolean) {
   return run(async () => {
     const user = await getCurrentUser();
     const view = await requireView(user, uuid.parse(viewId), "view");
-    await requireTable(user, view.databasePageId, "edit");
+    requireUnlockedSchema(await requireTable(user, view.databasePageId, "edit"));
     await db.update(databaseViews).set({ ownerId: personal ? user.id : null, updatedAt: new Date() }).where(eq(databaseViews.id, view.id));
   });
 }

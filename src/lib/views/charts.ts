@@ -40,32 +40,35 @@ export function chartCalcPropId(chart: ChartConfig, props: Pick<Prop, "id" | "ty
 export function chartApplySpec(spec: ViewSpec, props: Pick<Prop, "id" | "name" | "type" | "config">[]): ViewSpec {
   const chart = resolveChartConfig(spec, props);
   const calcId = chartCalcPropId(chart, props);
+  // L4: "Omit zero values" drops zero bars in extractChartGroups; it isn't the group's "hide empty groups".
   const group = chart.x?.propId
     ? {
         propId: chart.x.propId,
         ...(chart.x.bucket ? { bucket: chart.x.bucket } : {}),
-        hideEmpty: chart.omitZero,
+        hideEmpty: false,
         order: "asc" as const,
         collapsed: [] as string[],
       }
     : null;
-  const subGroup = chart.split && chart.split !== chart.x?.propId
-    ? { propId: chart.split, hideEmpty: chart.omitZero, order: "asc" as const, collapsed: [] as string[] }
-    : null;
+  // ponytail: `split` (sub-group bars) isn't drawn, so it isn't applied either; stack bars by it when the chart can.
   return {
     ...spec,
     group,
-    subGroup,
+    subGroup: null,
     calcs: calcId ? { ...spec.calcs, [calcId]: chart.y.fn } : spec.calcs,
   };
 }
 
-/** Extracts `ChartGroup[]` and total from an `applyView` result, applying `omitZero` and `cumulative`. */
+/**
+ * Extracts `ChartGroup[]` from an `applyView` result, applying `omitZero` and `cumulative`. `total` is the Y
+ * calculation over all the rows (the number chart; for an average it is the rows' average, not a sum of group
+ * averages); `sum` adds up the bars shown, the whole a donut or bar share is a part of.
+ */
 export function extractChartGroups(
   res: Pick<ViewResult, "groups" | "calcs">,
   spec: ViewSpec,
   props: Pick<Prop, "id" | "name" | "type" | "options" | "config">[],
-): { groups: ChartGroup[]; total: number; calcKey: string | null } {
+): { groups: ChartGroup[]; total: number; sum: number; calcKey: string | null } {
   const chart = resolveChartConfig(spec, props);
   const calcKey = chartCalcPropId(chart, props);
   const xProp = chart.x?.propId ? props.find((p) => p.id === chart.x!.propId) : undefined;
@@ -85,7 +88,8 @@ export function extractChartGroups(
       value,
     });
   }
-  const totalRaw = calcKey ? res.calcs[calcKey] : groups.reduce((s, g) => s + g.value, 0);
-  const total = chart.cumulative ? running : typeof totalRaw === "number" && Number.isFinite(totalRaw) ? totalRaw : groups.reduce((s, g) => s + g.value, 0);
-  return { groups, total, calcKey };
+  const sum = groups.reduce((s, g) => s + g.value, 0);
+  const totalRaw = calcKey ? res.calcs[calcKey] : undefined;
+  const total = typeof totalRaw === "number" && Number.isFinite(totalRaw) ? totalRaw : chart.cumulative ? running : sum;
+  return { groups, total, sum, calcKey };
 }
