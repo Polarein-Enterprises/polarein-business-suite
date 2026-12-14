@@ -1,8 +1,13 @@
 node_modules/
 .next/
+.next-build/
 .env
 *.tsbuildinfo
 next-env.d.ts
 
 # WS-6 uploads (default: <repo>/uploads)
 /uploads/
+docs/.claude-run-*.log
+
+# Headless agent run transcripts
+docs/.claude-run-*.log
