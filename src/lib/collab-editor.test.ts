@@ -12,7 +12,7 @@ for (const k of ["Node", "HTMLElement", "Element", "DOMParser", "MutationObserve
 const { BlockNoteEditor } = await import("@blocknote/core");
 const { ServerBlockNoteEditor } = await import("@blocknote/server-util");
 const Y = await import("yjs");
-const { collabEditorOptions } = await import("./collab-editor");
+const { collabEditorOptions, cursorColor } = await import("./collab-editor");
 
 test("an editor touched before the first sync writes nothing that can collide with the server's doc", async () => {
   const server = ServerBlockNoteEditor.create();
@@ -31,4 +31,47 @@ test("an editor touched before the first sync writes nothing that can collide wi
   assert.equal(doc.getXmlFragment("document-store").length, 1, "one top-level blockGroup");
   assert.deepEqual(editor.document.map((b) => b.type).slice(0, 2), ["paragraph", "table"]);
   editor.unmount();
+});
+
+test("typing then undo restores the text, after a remount, and never undoes a remote edit", () => {
+  // Both editors start from the server's state, as they do in the app (they mount after the first sync).
+  const serverState = Y.encodeStateAsUpdate(ServerBlockNoteEditor.create().blocksToYDoc([{ type: "paragraph", content: "a" }], "document-store"));
+  const open = (name: string) => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, serverState);
+    const editor = BlockNoteEditor.create(collabEditorOptions(doc, undefined, name));
+    const el = document.body.appendChild(document.createElement("div"));
+    editor.mount(el);
+    editor.unmount(); // React StrictMode mounts, unmounts and mounts again: this used to kill the UndoManager
+    editor.mount(el);
+    editor.setTextCursorPosition(editor.document[0], "end");
+    const text = () => (editor.document[0].content as { text: string }[]).map((c) => c.text).join("");
+    return { doc, editor, text };
+  };
+  const me = open("me");
+  me.editor.insertInlineContent("b");
+  assert.equal(me.text(), "ab");
+  me.editor.undo();
+  assert.equal(me.text(), "a", "undo removes what was typed");
+  me.editor.redo();
+  assert.equal(me.text(), "ab", "redo brings it back");
+
+  // Someone else types; their edit reaches my doc as a Yjs update with the provider's origin.
+  const them = open("them");
+  Y.applyUpdate(them.doc, Y.encodeStateAsUpdate(me.doc));
+  them.editor.setTextCursorPosition(them.editor.document[0], "end");
+  them.editor.insertInlineContent("c");
+  Y.applyUpdate(me.doc, Y.encodeStateAsUpdate(them.doc, Y.encodeStateVector(me.doc)), "provider");
+  assert.equal(me.text(), "abc");
+  me.editor.undo();
+  assert.equal(me.text(), "ac", "undo takes back only my own typing");
+  them.editor.unmount();
+  me.editor.unmount();
+});
+
+test("cursor colours are stable per person and differ between people", () => {
+  assert.equal(cursorColor("Aman Raj"), cursorColor("Aman Raj"));
+  assert.match(cursorColor("Aman Raj"), /^#[0-9a-f]{6}$/i); // BlockNote falls back to orange otherwise
+  const names = ["Aman Raj", "Ambika Sharma", "Arnav Vats", "Chaitanya Yadav", "Madhav Agarwal", "Rohit Kansal"];
+  assert.ok(new Set(names.map(cursorColor)).size >= 4, "a team gets several colours, not one grey");
 });

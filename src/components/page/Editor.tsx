@@ -26,7 +26,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import { commentSchema, DirectoryContext, pageSchema, type PageEditor } from "@/components/editor/blocks";
-import { COMMENTS_EVENT } from "@/components/editor/CommentsButton";
+import { COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
 import { CommentsPanel, composerWithAttach, resolveUsersFrom, threadWithAttach } from "@/components/editor/comments";
 import { mentionItems, PbsDragHandleMenu, ProofButton, pbsShortcuts, slashItems, turnIntoItems } from "@/components/editor/menus";
 import { PastePrompt, type Pasted } from "@/components/editor/PastePrompt";
@@ -151,6 +151,11 @@ function CollabEditor({
       },
     }),
   ) as unknown as PageEditor;
+  useEffect(() => {
+    const undo = () => editor.undo();
+    window.addEventListener(UNDO_EVENT, undo);
+    return () => window.removeEventListener(UNDO_EVENT, undo);
+  }, [editor]);
   const Composer = useMemo(() => composerWithAttach(pageId), [pageId]);
   const FloatingThread = useMemo(() => threadWithAttach(pageId), [pageId]);
 

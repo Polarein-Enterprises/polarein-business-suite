@@ -6,6 +6,8 @@
  * this file stays free of BlockNote so the header can import it without pulling the editor into SSR.
  */
 export const COMMENTS_EVENT = "pbs:toggle-comments";
+/** Undo in the page editor, e.g. from the page "⋯" menu; the editor runs its own (Yjs) undo. */
+export const UNDO_EVENT = "pbs:undo";
 
 export function CommentsButton({ className }: { className?: string }) {
   return (

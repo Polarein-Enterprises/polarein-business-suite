@@ -11,7 +11,7 @@ import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { duplicatePage, movePage, trashPage } from "@/server/actions";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
 import { FAMILIES } from "@/lib/appearance";
-import { COMMENTS_EVENT } from "@/components/editor/CommentsButton";
+import { COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
 import type { FontStyle, PageOptionKey, ResolvedPageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -53,14 +53,8 @@ const wordCount = () => {
   return text.trim() ? text.trim().split(/\s+/).length : 0;
 };
 
-/** Undo in the editor: the same Mod-Z the editor's keymap handles. */
-function undoInEditor() {
-  const el = document.querySelector<HTMLElement>("[data-page-body] .bn-editor");
-  if (!el) return;
-  el.focus();
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-  el.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
-}
+/** Undo in the editor: the same editor.undo() its Mod-Z runs. */
+const undoInEditor = () => window.dispatchEvent(new Event(UNDO_EVENT));
 
 /** Copy link, Duplicate, Move to Trash: shared with the sidebar row menu if it wants them. */
 export function usePageActions(pageId: string, homeHref: string, notify: Notify) {
