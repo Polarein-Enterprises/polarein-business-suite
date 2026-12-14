@@ -348,7 +348,10 @@ function SidebarPanel({
         </div>
       </div>
       <div className="mt-auto flex flex-col gap-0.5 min-[1180px]:mt-0">
-        <SidebarLink item={PEOPLE} />
+        {/* Full sidebar: People is the expandable row above (link + draggable list); the rail keeps the plain link. */}
+        <span className="min-[1180px]:hidden">
+          <SidebarLink item={PEOPLE} />
+        </span>
         <TrashDrop>
           <SidebarLink item={TRASH} />
         </TrashDrop>
