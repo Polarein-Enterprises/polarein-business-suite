@@ -9,7 +9,9 @@ import {
   boolean,
   check,
   customType,
+  date,
   index,
+  integer,
   pgEnum,
   pgTable,
   primaryKey,
@@ -47,6 +49,7 @@ export const users = pgTable("users", {
 
 export const teamspaceVisibility = pgEnum("teamspace_visibility", ["open", "closed", "private"]);
 export const teamspaceRole = pgEnum("teamspace_role", ["owner", "member"]);
+export const teamspaceStatus = pgEnum("teamspace_status", ["planning", "active", "on_hold", "done"]);
 
 export const teamspaces = pgTable("teamspaces", {
   id: id(),
@@ -54,11 +57,36 @@ export const teamspaces = pgTable("teamspaces", {
   name: text("name").notNull(),
   iconEmoji: text("icon_emoji"),
   visibility: teamspaceVisibility("visibility").notNull().default("open"),
+  /** Overview details, shown on /t/[id]. */
+  description: text("description"),
+  client: text("client"),
+  project: text("project"),
+  scope: text("scope"),
+  status: teamspaceStatus("status").notNull().default("active"),
+  /** Percent done, entered by hand until tasks (7.2) can drive it. */
+  progress: integer("progress"),
+  startDate: date("start_date"),
+  targetDate: date("target_date"),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-});
+}, (t) => [check("teamspaces_progress", sql`${t.progress} between 0 and 100`)]);
+
+/** Links a teamspace keeps on its overview (specs, drives, boards). */
+export const teamspaceResources = pgTable(
+  "teamspace_resources",
+  {
+    id: id(),
+    teamspaceId: uuid("teamspace_id").notNull().references(() => teamspaces.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    url: text("url").notNull(),
+    position: sortKey("position"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("teamspace_resources_order").on(t.teamspaceId, t.position)],
+);
 
 export const teamspaceMembers = pgTable(
   "teamspace_members",

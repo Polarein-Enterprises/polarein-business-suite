@@ -14,7 +14,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     <PageView
       key={page.id}
       page={{ id: page.id, title: page.title, iconEmoji: page.iconEmoji, inTrash: Boolean(page.deletedAt) }}
-      home={{ name: home.name, iconEmoji: home.iconEmoji, href: "/" }}
+      home={{ name: home.name, iconEmoji: home.iconEmoji, href: page.teamspaceId ? `/t/${page.teamspaceId}` : "/" }}
       crumbs={crumbs}
       isFavorite={isFavorite}
       userName={user.name}

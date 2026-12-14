@@ -76,5 +76,15 @@ export function notionToMarkdown(src: string, link: (notionId: string) => string
   // Markdown links to Notion URLs, then any bare Notion URL left in the text.
   s = s.replace(new RegExp(`\\[([^\\]]*)\\]\\((${NOTION})\\)`, "gi"), (_, t, u) => mk(t, u));
   s = s.replace(new RegExp(NOTION, "gi"), "");
+  s = s.replace(/^\|.*\|[ \t]*\n\|[ \t:|-]*-[ \t:|-]*\|[ \t]*(?:\n\|.*\|[ \t]*)*$/gm, dropEmptyColumns);
   return s.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** A pipe table (header, delimiter, body rows) without the columns whose body cells are all empty. */
+function dropEmptyColumns(table: string): string {
+  const rows = table.split("\n").map((l) => l.trim().slice(1, -1).split(/(?<!\\)\|/).map((c) => c.trim()));
+  const body = rows.slice(2);
+  const keep = rows[0].map((_, i) => !body.length || body.some((r) => r[i]));
+  if (!keep.includes(true) || !keep.includes(false)) return table;
+  return rows.map((r) => `| ${r.filter((_, i) => keep[i]).join(" | ")} |`).join("\n");
 }

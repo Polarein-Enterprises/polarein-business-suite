@@ -37,3 +37,13 @@ test("notionToMarkdown turns unimported Notion links into plain text", () => {
   assert.match(md, /^Later see {2}and \[site\]\(https:\/\/example\.com\/x\) and \[Run\]\(\/p\/new\) and$/m);
   assert.doesNotMatch(md, /notion/);
 });
+
+test("notionToMarkdown drops table columns whose body cells are all empty", () => {
+  const md = notionToMarkdown(
+    "| Task | Priority | Module | Due |\n| --- | --- | --- | --- |\n| Ship a\\|b |  | CDN | 2026-10-19 |\n| Test |  |  | 2026-10-21 |\n\n<table><tr><th>A</th><th>Empty</th><th>B</th></tr><tr><td>1</td><td> </td><td>2</td></tr></table>\n\n| Only | Header |\n| --- | --- |",
+    () => null,
+  );
+  assert.match(md, /^\| Task \| Module \| Due \|\n\| --- \| --- \| --- \|\n\| Ship a\\\|b \| CDN \| 2026-10-19 \|\n\| Test \|  \| 2026-10-21 \|$/m);
+  assert.match(md, /^\| A \| B \|\n\| --- \| --- \|\n\| 1 \| 2 \|$/m);
+  assert.match(md, /^\| Only \| Header \|\n\| --- \| --- \|$/m);
+});

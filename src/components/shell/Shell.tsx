@@ -54,7 +54,7 @@ const PEOPLE: NavItem = { href: "/people", label: "People", icon: IconUsers };
 
 const isActive = (pathname: string, href: string) =>
   href === "/"
-    ? pathname === "/" || pathname.startsWith("/p/")
+    ? pathname === "/" || pathname.startsWith("/p/") || pathname.startsWith("/t/")
     : pathname === href || pathname.startsWith(`${href}/`);
 
 function SidebarLink({ item }: { item: NavItem }) {
@@ -262,6 +262,7 @@ export function WorkspaceTree({
               key={t.id}
               label={t.name}
               icon={t.iconEmoji}
+              href={`/t/${t.id}`}
               teamspaceId={t.id}
               roots={trees.get(`ts:${t.id}`) ?? []}
             />

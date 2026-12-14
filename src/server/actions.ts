@@ -3,7 +3,7 @@
  * Server actions for 7.1. Each one: who is asking, validate with zod, check access, change in one
  * transaction, refresh the app shell. Errors come back as { error } with a plain message.
  */
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -12,7 +12,7 @@ import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
 import { getCurrentUser } from "./session";
 
-const { pages, pageDocs, teamspaces, teamspaceMembers, favorites } = schema;
+const { pages, pageDocs, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
 async function run<T>(fn: () => Promise<T>): Promise<Result<T>> {
@@ -44,6 +44,110 @@ export async function createTeamspace(input: { name: string; iconEmoji?: string 
       await tx.insert(teamspaceMembers).values({ teamspaceId: ts.id, userId: user.id, role: "owner", sidebarPosition: generateKeyBetween(last?.p ?? null, null) });
       return ts.id;
     });
+  });
+}
+
+/** Blank text clears the field. */
+const optText = (max: number) => z.string().trim().max(max).transform((s) => s || null).nullable().optional();
+const day = z.iso.date("Use a valid date.").nullable().optional();
+
+/**
+ * Edits a teamspace's name, icon, access and overview details. Fields left out stay as they are.
+ * ponytail: any member can edit the teamspace and its people; owner-only rights come with roles (7.6).
+ */
+export async function updateTeamspace(
+  teamspaceId: string,
+  patch: {
+    name?: string;
+    iconEmoji?: string | null;
+    description?: string | null;
+    client?: string | null;
+    project?: string | null;
+    scope?: string | null;
+    status?: "planning" | "active" | "on_hold" | "done";
+    progress?: number | null;
+    startDate?: string | null;
+    targetDate?: string | null;
+    visibility?: "open" | "closed" | "private";
+  },
+) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const id = uuid.parse(teamspaceId);
+    const v = z
+      .object({
+        name: z.string().trim().min(1, "Give the teamspace a name.").max(60).optional(),
+        iconEmoji: emoji.optional(),
+        description: optText(4000),
+        client: optText(200),
+        project: optText(200),
+        scope: optText(4000),
+        status: z.enum(["planning", "active", "on_hold", "done"]).optional(),
+        progress: z.number().int("Progress is a whole number.").min(0, "Progress is between 0 and 100.").max(100, "Progress is between 0 and 100.").nullable().optional(),
+        startDate: day,
+        targetDate: day,
+        visibility: z.enum(["open", "closed", "private"]).optional(),
+      })
+      .parse(patch);
+    await requireTeamspace(user, id);
+    if (v.startDate && v.targetDate && v.targetDate < v.startDate) throw new AppError("VALIDATION", "The target date can't be before the start date.");
+    if (v.name) {
+      const taken = await db.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), ne(teamspaces.id, id), sql`lower(${teamspaces.name}) = lower(${v.name})`));
+      if (taken.length) throw new AppError("CONFLICT", "A teamspace with this name already exists.");
+    }
+    await db.update(teamspaces).set({ ...v, updatedAt: new Date() }).where(eq(teamspaces.id, id));
+  });
+}
+
+/** Adds someone from the workspace to the teamspace as a member, at the end of their sidebar. */
+export async function addTeamspaceMember(teamspaceId: string, userId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ teamspaceId: uuid, userId: uuid }).parse({ teamspaceId, userId });
+    await requireTeamspace(user, v.teamspaceId);
+    const [person] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, v.userId), eq(users.workspaceId, user.workspaceId), eq(users.active, true)));
+    if (!person) throw new AppError("NOT_FOUND", "That person isn't in this workspace.");
+    const [last] = await db.select({ p: teamspaceMembers.sidebarPosition }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, person.id)).orderBy(sql`${teamspaceMembers.sidebarPosition} collate "C" desc`).limit(1);
+    await db.insert(teamspaceMembers).values({ teamspaceId: v.teamspaceId, userId: person.id, sidebarPosition: generateKeyBetween(last?.p ?? null, null) }).onConflictDoNothing();
+  });
+}
+
+/** Removes someone from the teamspace. The last owner can't be removed. */
+export async function removeTeamspaceMember(teamspaceId: string, userId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ teamspaceId: uuid, userId: uuid }).parse({ teamspaceId, userId });
+    await requireTeamspace(user, v.teamspaceId);
+    await db.transaction(async (tx) => {
+      // Lock the owner rows so two removals at once can't leave the teamspace without an owner.
+      const owners = await tx.select({ userId: teamspaceMembers.userId }).from(teamspaceMembers).where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.role, "owner"))).for("update");
+      if (owners.length === 1 && owners[0].userId === v.userId) throw new AppError("CONFLICT", "A teamspace needs at least one owner.");
+      await tx.delete(teamspaceMembers).where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.userId, v.userId)));
+    });
+  });
+}
+
+/** Adds a link to the teamspace's resources. Only http and https links; the title defaults to the site name. */
+export async function addResource(teamspaceId: string, input: { title?: string; url: string }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const id = uuid.parse(teamspaceId);
+    const v = z
+      .object({ title: z.string().trim().max(200).default(""), url: z.url({ protocol: /^https?$/, error: "Use a full link starting with http:// or https://." }).max(2000) })
+      .parse(input);
+    await requireTeamspace(user, id);
+    const [last] = await db.select({ p: teamspaceResources.position }).from(teamspaceResources).where(eq(teamspaceResources.teamspaceId, id)).orderBy(sql`${teamspaceResources.position} collate "C" desc`).limit(1);
+    await db.insert(teamspaceResources).values({ teamspaceId: id, title: v.title || new URL(v.url).hostname, url: v.url, position: generateKeyBetween(last?.p ?? null, null), createdBy: user.id });
+  });
+}
+
+export async function removeResource(resourceId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const [r] = await db.select({ id: teamspaceResources.id, teamspaceId: teamspaceResources.teamspaceId }).from(teamspaceResources).where(eq(teamspaceResources.id, uuid.parse(resourceId)));
+    if (!r) return;
+    await requireTeamspace(user, r.teamspaceId);
+    await db.delete(teamspaceResources).where(eq(teamspaceResources.id, r.id));
   });
 }
 

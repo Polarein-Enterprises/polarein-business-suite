@@ -100,8 +100,11 @@ export function ExpansionProvider({ storageKey, followActive = false, children }
 
 /* ---------- a home: a teamspace or My pages ---------- */
 
-export function HomeSection({ label, icon, teamspaceId, roots }: { label: string; icon?: ReactNode; teamspaceId: string | null; roots: TreeNode[] }) {
+/** `href` turns the label into a link (a teamspace's overview). */
+export function HomeSection({ label, icon, href, teamspaceId, roots }: { label: string; icon?: ReactNode; href?: string; teamspaceId: string | null; roots: TreeNode[] }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const active = Boolean(href) && pathname === href;
   const { dragId, setDragId } = useTree();
   const [over, setOver] = useState(false);
   const [, start] = useTransition();
@@ -131,8 +134,14 @@ export function HomeSection({ label, icon, teamspaceId, roots }: { label: string
         className={cx("group flex h-8 items-center gap-2 px-2.5 text-sm text-ink-3", over && "text-ink underline decoration-1 underline-offset-4")}
       >
         {icon ? <span className="w-4 text-center text-sm">{icon}</span> : null}
-        <span className="flex-1 truncate">{label}</span>
-        <IconButton label={`New page in ${label}`} icon={<IconPlus size={14} />} size="sm" onClick={add} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />
+        {href ? (
+          <Link href={href} aria-current={active ? "page" : undefined} className={cx("flex-1 truncate hover:text-ink", active && "font-semibold text-ink")}>
+            {label}
+          </Link>
+        ) : (
+          <span className="flex-1 truncate">{label}</span>
+        )}
+        <IconButton label={`New page in ${label}`} icon={<IconPlus size={14} />} size="sm" onClick={add} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />
       </div>
       {roots.length ? roots.map((n) => <Row key={n.id} node={n} depth={0} />) : <p className="px-2.5 py-1 pl-8 text-sm text-ink-3">No pages</p>}
     </div>
@@ -215,7 +224,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
           <span className="w-4 shrink-0 text-center text-sm">{node.iconEmoji ?? <IconPage size={15} className="inline text-ink-3" />}</span>
           <span className="truncate">{node.title || "Untitled"}</span>
         </Link>
-        <span className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+        <span className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
           <RowMenu node={node} />
           <IconButton
             label="Add a page inside"

@@ -680,3 +680,172 @@
   outline: 1px solid var(--line-strong);
   outline-offset: -1px;
 }
+
+/*
+ * Blocks read as a calm document (Reckon DESIGN.md §0, §5–6, §13): headings on Reckon's scale under the
+ * 32 px page title, hairlines instead of boxes, ink-2 for secondary text, no colour.
+ */
+.pbs-editor .bn-block-content[data-content-type="heading"] {
+  --level: 1em;
+  --prev-level: 1em;
+  padding-top: 16px;
+  line-height: 1.35;
+}
+.pbs-editor [data-content-type="heading"][data-level="1"] { --level: 1.6em; padding-top: 28px; } /* 24 px */
+.pbs-editor [data-content-type="heading"][data-level="2"] { --level: 1.3334em; padding-top: 24px; } /* 20 px */
+.pbs-editor [data-content-type="heading"][data-level="3"] { --level: 1.1334em; padding-top: 20px; } /* 17 px */
+.pbs-editor [data-prev-level="1"] { --prev-level: 1.6em; }
+.pbs-editor [data-prev-level="2"] { --prev-level: 1.3334em; }
+.pbs-editor [data-prev-level="3"] { --prev-level: 1.1334em; }
+.pbs-editor [data-content-type="heading"] > :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+/* Quotes (Notion callouts import as quotes): a 1 px rule at the left, ink-2. */
+.pbs-editor [data-content-type="quote"] blockquote {
+  color: var(--ink-2);
+  border-left: 1px solid var(--line-strong);
+  padding-left: 14px;
+}
+
+/* Lists: quiet markers, tabular numbers. Checklists: Reckon's native checkbox in ink. */
+.pbs-editor .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"])::before {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.pbs-editor .bn-block-content[data-content-type="checkListItem"] > div > input {
+  width: 14px;
+  accent-color: var(--ink);
+}
+.pbs-editor .bn-block-content[data-content-type="checkListItem"][data-checked="true"] .bn-inline-content {
+  color: var(--ink-3);
+  text-decoration-color: var(--ink-3);
+}
+
+/* Links ink with a hairline underline (as `.prose a`); inline code and code blocks outlined, never filled. */
+.pbs-editor .bn-editor a {
+  color: var(--ink);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-input);
+}
+.pbs-editor .bn-editor a:hover {
+  text-decoration-color: var(--ink);
+}
+.pbs-editor .bn-inline-content code {
+  font-size: 0.9em;
+  padding: 0.1em 0.3em;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.pbs-editor .bn-block-content[data-content-type="codeBlock"] {
+  color: var(--ink);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.pbs-editor .bn-block-content[data-content-type="codeBlock"] > pre {
+  --bn-suggestion-surface: var(--canvas);
+  padding: 16px;
+  font-size: 13px;
+}
+.pbs-editor [data-content-type="divider"] hr {
+  border-top-color: var(--line);
+  margin-block: 12px;
+}
+
+/* Block selection and drop target: a neutral hairline, not the stock blue. */
+.pbs-editor .bn-block-content.ProseMirror-selectednode > ::after,
+.pbs-editor .ProseMirror-selectednode > .bn-block-content > ::after,
+.pbs-editor .bn-block-content .ProseMirror-selectednode::after,
+.pbs-editor .bn-block-outer[data-drop-target="true"]::after {
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.pbs-editor .bn-inline-content .ProseMirror-selectednode::after {
+  background: color-mix(in oklab, var(--ink) 16%, transparent);
+  box-shadow: none;
+}
+
+/*
+ * Tables in Reckon's one table system (`ui/Table.tsx`): no box, no vertical lines, a 1 px hairline under
+ * every row, header text-sm ink-3 at weight 400, body ink-2 with the first column in ink, tabular figures.
+ * The table fills the column and sizes columns to content (auto layout, not BlockNote's fixed one); a wide
+ * table scrolls inside BlockNote's wrapper. A cell never wraps below its own text width up to 12rem, so
+ * dates and short values stay on one line and long text wraps (calc-size: Chromium; elsewhere cells
+ * wrap as usual). Hover brightens the row's text; nothing is filled.
+ */
+.pbs-editor .bn-editor [data-content-type="table"] .tableWrapper {
+  /* The wrapper pads round the table for BlockNote's handles; pull it out so the table lines up with the text. */
+  width: calc(100% + var(--bn-table-handle-size) + var(--bn-table-widget-size));
+  margin-left: calc(-1 * var(--bn-table-handle-size));
+  margin-right: calc(-1 * var(--bn-table-widget-size));
+}
+.pbs-editor .bn-editor [data-content-type="table"] table {
+  width: 100% !important;
+  /* BlockNote's inline 120 px floor per column; short columns ("Done") may be narrower. */
+  --default-cell-min-width: 4rem !important;
+  table-layout: auto;
+  word-break: normal;
+  overflow-wrap: break-word;
+  font-size: 14px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.pbs-editor .bn-editor [data-content-type="table"] :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 12px;
+  vertical-align: top;
+  color: var(--ink-2);
+  transition: color 150ms ease-out;
+}
+.pbs-editor .bn-editor [data-content-type="table"] :is(th, td):first-child {
+  padding-left: 0;
+  color: var(--ink);
+}
+.pbs-editor .bn-editor [data-content-type="table"] :is(th, td):last-child {
+  padding-right: 0;
+}
+.pbs-editor .bn-editor [data-content-type="table"] :is(th, td) > p {
+  min-height: 20px;
+  /* !important: BlockNote's .bn-default-styles p sets min-width: 2px !important. */
+  min-width: calc-size(max-content, min(size, 12rem)) !important;
+}
+.pbs-editor .bn-editor [data-content-type="table"] th,
+.pbs-editor .bn-editor [data-content-type="table"] th:first-child {
+  padding-block: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.pbs-editor .bn-editor [data-content-type="table"] tr:hover > td {
+  color: var(--ink);
+}
+.pbs-editor .ProseMirror .selectedCell::after {
+  background: color-mix(in oklab, var(--ink) 12%, transparent);
+}
+.pbs-editor .ProseMirror .column-resize-handle {
+  width: 2px;
+  right: -1px;
+  background: var(--ink-3);
+}
+.pbs-editor .bn-table-drop-cursor {
+  background: var(--ink-2);
+}
+.pbs-editor .bn-table-handle,
+.pbs-editor .bn-extend-button,
+.pbs-editor .bn-table-cell-handle {
+  color: var(--ink-3);
+}
+.pbs-editor .bn-table-handle:hover,
+.pbs-editor .bn-table-handle-dragging,
+.pbs-editor .bn-extend-button:hover,
+.pbs-editor .bn-extend-button-editing,
+.pbs-editor .bn-table-cell-handle:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}

@@ -1,9 +1,10 @@
 import "server-only";
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { pageStats } from "@/lib/teamspace";
 import { db, schema } from "./db";
 import type { CurrentUser } from "./session";
 
-const { pages, teamspaces, teamspaceMembers, favorites } = schema;
+const { pages, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
 
 export class AppError extends Error {
   constructor(public code: "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "CONFLICT", message: string) {
@@ -67,6 +68,48 @@ export async function getSidebar(user: CurrentUser) {
   return { teamspaces: tsRows, pages: pageRows, favorites: favRows };
 }
 export type Sidebar = Awaited<ReturnType<typeof getSidebar>>;
+
+/** Everything the teamspace overview (/t/[id]) shows, plus the workspace people who could join. */
+export async function getTeamspaceOverview(user: CurrentUser, teamspaceId: string) {
+  await requireTeamspace(user, teamspaceId);
+  const [[teamspace], members, pageRows, resources, people] = await Promise.all([
+    db.select().from(teamspaces).where(eq(teamspaces.id, teamspaceId)),
+    db
+      .select({ userId: users.id, name: users.name, email: users.email, jobTitle: users.jobTitle, role: teamspaceMembers.role })
+      .from(teamspaceMembers)
+      .innerJoin(users, eq(users.id, teamspaceMembers.userId))
+      .where(eq(teamspaceMembers.teamspaceId, teamspaceId))
+      .orderBy(asc(users.name)),
+    db
+      .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, title: pages.title, iconEmoji: pages.iconEmoji, position: pages.position, lastEditedAt: pages.lastEditedAt })
+      .from(pages)
+      .where(and(eq(pages.teamspaceId, teamspaceId), isNull(pages.deletedAt))),
+    db
+      .select({ id: teamspaceResources.id, title: teamspaceResources.title, url: teamspaceResources.url })
+      .from(teamspaceResources)
+      .where(eq(teamspaceResources.teamspaceId, teamspaceId))
+      .orderBy(sql`${teamspaceResources.position} collate "C"`),
+    db
+      .select({ id: users.id, name: users.name, email: users.email, jobTitle: users.jobTitle })
+      .from(users)
+      .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true)))
+      .orderBy(asc(users.name)),
+  ]);
+  const memberIds = new Set(members.map((m) => m.userId));
+  return {
+    teamspace,
+    members,
+    pages: pageRows,
+    stats: pageStats(pageRows),
+    recent: pageRows
+      .filter((p) => p.lastEditedAt)
+      .sort((a, b) => b.lastEditedAt!.getTime() - a.lastEditedAt!.getTime())
+      .slice(0, 5),
+    resources,
+    candidates: people.filter((p) => !memberIds.has(p.id)),
+  };
+}
+export type TeamspaceOverview = Awaited<ReturnType<typeof getTeamspaceOverview>>;
 
 /** Page plus its breadcrumb: home (teamspace or My pages), then every ancestor. */
 export async function getPage(user: CurrentUser, pageId: string) {
