@@ -35,6 +35,7 @@ import { SendButton } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
 import { itemClass, menuClass } from "./AddMenu";
 import { NewRowButton } from "./BulkAddDialog";
+import { FormsDialog } from "./FormBuilderDialog";
 import { RowTemplatesDialog } from "./RowTemplates";
 import type { Person } from "./cells";
 import { FilterEditor } from "./toolbar/FilterEditor";
@@ -333,6 +334,7 @@ export function DatabaseView({
                 })
               }
             />
+            {ro ? null : <FormsDialog databaseId={page.id} props={state.props} readOnly={ro} />}
             {ro ? null : <NewRowButton databaseId={page.id} viewId={active.id} onNew={newRow} disabled={adding} canManageTemplates={!locked} />}
           </span>
         </div>

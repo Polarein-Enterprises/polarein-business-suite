@@ -19,12 +19,8 @@ import type { CurrentUser } from "./session";
 
 const uploadDir = () => path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"));
 
-/** Writes the bytes under yyyy/mm/<uuid> (no user-supplied path parts) and adds the row. */
-export async function saveFile(user: CurrentUser, input: { bytes: Uint8Array; name: string; mime: string; pageId: string | null }) {
-  if (input.pageId) {
-    const page = await requirePage(user, input.pageId);
-    if (page.deletedAt) throw new AppError("VALIDATION", "This page is in Trash. Restore it to add files.");
-  }
+/** Low-level file persistence shared by signed-in uploads and public form submissions. */
+export async function saveFileBytes(workspaceId: string, createdBy: string, input: { bytes: Uint8Array; name: string; mime: string; pageId: string | null }) {
   const id = randomUUID();
   const now = new Date();
   const storageKey = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}/${id}`;
@@ -34,13 +30,22 @@ export async function saveFile(user: CurrentUser, input: { bytes: Uint8Array; na
   try {
     const [row] = await db
       .insert(schema.files)
-      .values({ id, workspaceId: user.workspaceId, pageId: input.pageId, name: input.name, mime: input.mime, size: input.bytes.byteLength, storageKey, createdBy: user.id })
+      .values({ id, workspaceId, pageId: input.pageId, name: input.name, mime: input.mime, size: input.bytes.byteLength, storageKey, createdBy })
       .returning();
     return row;
   } catch (e) {
     await unlink(full).catch(() => {});
     throw e;
   }
+}
+
+/** Writes the bytes under yyyy/mm/<uuid> (no user-supplied path parts) and adds the row. */
+export async function saveFile(user: CurrentUser, input: { bytes: Uint8Array; name: string; mime: string; pageId: string | null }) {
+  if (input.pageId) {
+    const page = await requirePage(user, input.pageId);
+    if (page.deletedAt) throw new AppError("VALIDATION", "This page is in Trash. Restore it to add files.");
+  }
+  return saveFileBytes(user.workspaceId, user.id, input);
 }
 
 /** The file row if the person may see it: its page is visible to them, or it has no page and is in their workspace. */

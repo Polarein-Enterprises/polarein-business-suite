@@ -448,7 +448,7 @@ export async function inspectPropImpact(propId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
-    const [localProps, relsHere, views, templates] = await Promise.all([
+    const [localProps, relsHere, views, templates, forms] = await Promise.all([
       db.select().from(databaseProps).where(eq(databaseProps.databasePageId, database.id)),
       db
         .select({ databasePageId: databaseProps.databasePageId })
@@ -467,6 +467,7 @@ export async function inspectPropImpact(propId: string) {
         .leftJoin(pages, eq(pages.id, databaseViews.hostPageId))
         .where(eq(databaseViews.databasePageId, database.id)),
       db.select({ id: schema.rowTemplates.id, name: schema.rowTemplates.name, defaults: schema.rowTemplates.defaults }).from(schema.rowTemplates).where(eq(schema.rowTemplates.databasePageId, database.id)),
+      db.select({ id: schema.databaseForms.id, title: schema.databaseForms.title, fields: schema.databaseForms.fields }).from(schema.databaseForms).where(eq(schema.databaseForms.databasePageId, database.id)),
     ]);
     const remoteDbIds = [...new Set(relsHere.map((r) => r.databasePageId).filter((id) => id !== database.id))];
     const remoteProps = remoteDbIds.length
@@ -479,6 +480,7 @@ export async function inspectPropImpact(propId: string) {
       remoteProps: remoteProps as ImpactProp[],
       views,
       templates,
+      forms: forms.map((f) => ({ id: f.id, title: f.title, fields: ((f.fields as { propId: string }[] | null) ?? []).map((x) => ({ propId: x.propId })) })),
     });
   }, false);
 }

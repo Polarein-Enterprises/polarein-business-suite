@@ -587,3 +587,24 @@ export const rowLinks = pgTable(
   (t) => [uniqueIndex("row_links_unique").on(t.propId, t.fromRowId, t.toRowId), index("row_links_to").on(t.propId, t.toRowId)],
 );
 /* end 3C */
+
+/* 7.2.11: forms (TB-11) */
+export const databaseForms = pgTable(
+  "database_forms",
+  {
+    id: id(),
+    databasePageId: uuid("database_page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    token: text("token").notNull().unique(),
+    title: text("title").notNull(),
+    description: text("description"),
+    fields: jsonb("fields").$type<Record<string, unknown>[]>().notNull().default([]),
+    thankYou: text("thank_you").notNull().default("Thanks, your response has been recorded."),
+    enabled: boolean("enabled").notNull().default(true),
+    notifyOwners: boolean("notify_owners").notNull().default(true),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("database_forms_db").on(t.databasePageId, t.createdAt)],
+);
+/* end 7.2.11 */
