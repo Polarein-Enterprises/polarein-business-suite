@@ -38,6 +38,10 @@ export const users = pgTable("users", {
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
   email: text("email").notNull().unique(),
   name: text("name").notNull(),
+  /** Job title, e.g. "CTO". Not a permission: workspace roles come with 7.6. */
+  jobTitle: text("job_title"),
+  employeeId: text("employee_id"),
+  active: boolean("active").notNull().default(true),
   createdAt: createdAt(),
 });
 

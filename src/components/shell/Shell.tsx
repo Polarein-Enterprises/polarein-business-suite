@@ -15,7 +15,7 @@ import { Field, Input } from "@/components/ui/Input";
 import { Logo, LogoMark } from "@/components/ui/Logo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cx } from "@/components/ui/cx";
-import { IconCalendar, IconInbox, IconMeetings, IconMore, IconMyDay, IconPage, IconPlus, IconTrash, IconWorkspace } from "@/components/ui/icons";
+import { IconCalendar, IconInbox, IconMeetings, IconMore, IconMyDay, IconPage, IconPlus, IconTrash, IconUsers, IconWorkspace } from "@/components/ui/icons";
 import { byPosition } from "@/lib/tree";
 import { HomeSection, TreeProvider, useTrees } from "./PageTree";
 
@@ -30,6 +30,7 @@ const APPS: NavItem[] = [
 const INBOX: NavItem = { href: "/inbox", label: "Inbox", icon: IconInbox };
 const MY_DAY: NavItem = { href: "/my-day", label: "My day", icon: IconMyDay };
 const TRASH: NavItem = { href: "/trash", label: "Trash", icon: IconTrash };
+const PEOPLE: NavItem = { href: "/people", label: "People", icon: IconUsers };
 
 const isActive = (pathname: string, href: string) =>
   href === "/" ? pathname === "/" || pathname.startsWith("/p/") : pathname === href || pathname.startsWith(`${href}/`);
@@ -207,6 +208,7 @@ function SidebarPanel({ sidebar, workspaceName, userName }: { sidebar: Sidebar; 
         <WorkspaceTree sidebar={sidebar} />
       </div>
       <div className="mt-auto flex flex-col gap-0.5 min-[1180px]:mt-0">
+        <SidebarLink item={PEOPLE} />
         <SidebarLink item={TRASH} />
         <p className="hidden truncate px-2.5 pt-2 text-sm text-ink-3 min-[1180px]:block">{userName}</p>
       </div>
@@ -240,7 +242,7 @@ function BottomBar() {
       </button>
       <Sheet open={more} onOpenChange={setMore} title="More">
         <nav aria-label="More" className="flex flex-col gap-1">
-          {[APPS[2], INBOX, TRASH].map((item) => {
+          {[APPS[2], INBOX, PEOPLE, TRASH].map((item) => {
             const Icon = item.icon;
             return (
               <Link key={item.href} href={item.href} onClick={() => setMore(false)} className="flex h-12 items-center gap-3 px-3 text-base text-ink">
