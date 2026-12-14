@@ -10,7 +10,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-8 An Admin or teamspace owner invites a client to chosen pages or teamspaces",
@@ -23,7 +24,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-10 A table view shared with clients shows only its filtered rows and chosen…",
@@ -36,7 +38,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-19 A role matrix in Settings shows every action against every role, built-in…",
@@ -49,7 +52,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-20 Custom workspace roles",
@@ -62,7 +66,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-23 Each client person belongs to a client company, linked to the firm's own…",
@@ -75,7 +80,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-25 Hidden fields",
@@ -88,7 +94,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "GW-1 Members sign in with Google, limited to the domains the workspace allows",
@@ -101,7 +108,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "GP-1 Hosted version",
@@ -114,7 +122,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "GP-3 Setup",
@@ -127,7 +136,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "GP-4 A firm can export its whole workspace (pages, tables, files, meetings,…",
@@ -140,7 +150,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "WS-1 Teamspaces for teams, clients or functions, each open, closed or private…",
@@ -1297,7 +1308,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-3 Page levels",
@@ -1310,7 +1322,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-4 Share a page with people, groups or a teamspace's members",
@@ -1323,7 +1336,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-5 A row follows its table's access",
@@ -1336,7 +1350,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-6 Clients see only what's explicitly shared",
@@ -1349,7 +1364,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-7 On what's shared with them, clients can view, comment, approve or send back…",
@@ -1362,7 +1378,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-11 On pages clients can see, comments stay internal unless marked for the client",
@@ -1375,7 +1392,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-12 Public read-only links, which can be revoked at once and are hidden from…",
@@ -1388,7 +1406,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-13 \"View as client\" shows a page or view exactly as a chosen client will see…",
@@ -1401,7 +1420,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-14 A client's home lists every page shared with them, across every firm that…",
@@ -1414,7 +1434,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-15 Removing a person cuts their access at once",
@@ -1427,7 +1448,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-16 Pages visible outside the firm carry a banner saying who can see them",
@@ -1440,7 +1462,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-17 An audit log of sign-ins, sharing, public links, removals, role changes, API…",
@@ -1453,7 +1476,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-18 Members can see when a client last opened a shared page",
@@ -1466,7 +1490,8 @@
     "due": "2027-01-02",
     "status": "backlog",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-21 Guests",
@@ -1479,7 +1504,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-22 A \"Why can this person see this?\" panel for Admins, on any page or row",
@@ -1492,7 +1518,8 @@
     "due": "2027-01-02",
     "status": "todo",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "AC-24 A client company can sign in through its own company login (for example Okta…",
@@ -1505,7 +1532,8 @@
     "due": "2027-01-02",
     "status": "backlog",
     "parent": null,
-    "checklist": []
+    "checklist": [],
+    "reviewer": "chaitanya@polarein.com"
   },
   {
     "title": "SN-1 Search titles and content across pages, rows, meeting notes and file names…",
