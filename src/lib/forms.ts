@@ -32,30 +32,80 @@ export const formUpdateSchema = z.object({
   notifyOwners: z.boolean().optional(),
 });
 
-const buckets = new Map<string, number[]>();
+/** Per-IP and per-form submission caps, per fixed one-minute window (counted in Postgres: form_rate_limits). */
+export const FORM_RATE = { perIp: 10, perForm: 60, windowMs: 60_000 };
 
-/** Fixed-window sliding limiter: max `limit` submissions per `windowMs` per key. */
-export function checkFormRateLimit(key: string, now = Date.now(), limit = 10, windowMs = 60_000): boolean {
-  const cutoff = now - windowMs;
-  const list = (buckets.get(key) ?? []).filter((t) => t > cutoff);
-  if (list.length >= limit) {
-    buckets.set(key, list);
-    return false;
-  }
-  list.push(now);
-  buckets.set(key, list);
-  return true;
+/**
+ * The client address to rate-limit on, or null when we can't know it. X-Forwarded-For is set by whoever sent
+ * the request (Next only fills it in when it's missing), so it counts only behind our own proxy: TRUST_PROXY =
+ * the number of proxies in front of us ("true" = 1), and the client is that many entries from the right.
+ * Without it there's no per-IP key and only the per-form cap applies.
+ */
+export function clientIp(headers: Headers, trustProxy = process.env.TRUST_PROXY): string | null {
+  const hops = trustProxy === "true" ? 1 : Number(trustProxy) || 0;
+  if (hops < 1) return null;
+  const list = (headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return list[Math.max(0, list.length - hops)] ?? headers.get("x-real-ip")?.trim() ?? null;
 }
 
-export function clearFormRateLimitsForTest() {
-  buckets.clear();
+/**
+ * True if this submission is within the caps. `hit` adds one to a bucket's count for the window and returns the
+ * new count (an upsert in the route). The per-IP bucket is checked first so one noisy client doesn't use up
+ * the form's shared allowance with rejected attempts.
+ */
+export async function checkFormRateLimit(
+  keys: { ipHash: string | null; formId: string },
+  hit: (bucket: string, windowStart: Date) => Promise<number>,
+  now = Date.now(),
+): Promise<boolean> {
+  const windowStart = new Date(Math.floor(now / FORM_RATE.windowMs) * FORM_RATE.windowMs);
+  if (keys.ipHash && (await hit(`ip:${keys.ipHash}:${keys.formId}`, windowStart)) > FORM_RATE.perIp) return false;
+  return (await hit(`form:${keys.formId}`, windowStart)) <= FORM_RATE.perForm;
+}
+
+/** The body, erroring with TooLargeError once more than `max` bytes have streamed (Content-Length isn't trusted). */
+export class TooLargeError extends Error {}
+export function capStream(body: ReadableStream<Uint8Array>, max: number): ReadableStream<Uint8Array> {
+  let seen = 0;
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, ctl) {
+        seen += chunk.byteLength;
+        if (seen > max) ctl.error(new TooLargeError(`Submission exceeds ${Math.round(max / 1024 / 1024)} MB.`));
+        else ctl.enqueue(chunk);
+      },
+    }),
+  );
+}
+
+/** File types a public form accepts: images, PDF, office documents, plain text and CSV, zip. */
+const UPLOAD_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "heif", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "txt", "csv", "zip"]);
+const UPLOAD_MIME = /^(image\/(png|jpeg|gif|webp|avif|heic|heif)|application\/(pdf|zip|x-zip-compressed|msword|rtf|vnd\.ms-[a-z.-]+|vnd\.openxmlformats-officedocument\.[a-z.-]+|vnd\.oasis\.opendocument\.[a-z.-]+|octet-stream)|text\/(plain|csv|rtf))$/;
+const ascii = (b: Uint8Array, n: number) => String.fromCharCode(...b.subarray(0, n));
+
+/** Checks the name, the stored type (src/lib/files.ts resolveMime) and the first bytes. Refuses HTML, SVG and programs. */
+export function isAllowedFormUpload(name: string, mime: string, bytes: Uint8Array): boolean {
+  const ext = name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+  if (!ext || !UPLOAD_EXT.has(ext) || !UPLOAD_MIME.test(mime)) return false;
+  const head = ascii(bytes, Math.min(bytes.length, 512));
+  if (head.startsWith("MZ") || head.startsWith("\x7fELF") || /^(\xfe\xed\xfa|\xcf\xfa\xed\xfe|\xca\xfe\xba\xbe|#!)/.test(head)) return false;
+  return !/^[\s\ufeff]*<(!doctype|html|svg|\?xml|script|head|body|iframe)/i.test(head);
+}
+
+/** URL values from a public form: http, https and mailto only. A bare "example.com" gets https://. */
+export function cleanFormUrl(raw: string): string | null {
+  const s = raw.trim();
+  const scheme = s.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
+  if (!scheme) return /^[^\s/]+\.[^\s/]+/.test(s) ? `https://${s}` : null;
+  return scheme === "http" || scheme === "https" || scheme === "mailto" ? s : null;
 }
 
 export function isHoneypotTripped(value: unknown): boolean {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-const UNSUPPORTED_FORM_TYPES = new Set(["formula", "rollup", "relation", "button", "created_time", "created_by", "edited_time", "edited_by", "unique_id"]);
+// person: a public form would list the workspace's people to anyone with the link.
+const UNSUPPORTED_FORM_TYPES = new Set(["person", "formula", "rollup", "relation", "button", "created_time", "created_by", "edited_time", "edited_by", "unique_id"]);
 
 export function isFormEligibleProp(prop: Pick<Prop, "type">): boolean {
   return !UNSUPPORTED_FORM_TYPES.has(prop.type);
@@ -98,11 +148,15 @@ export function buildFormRowPayload(input: {
     }
 
     if (p.type === "title") {
-      rowTitle = typeof rawVal === "string" ? rawVal.trim().slice(0, 2000) : "";
+      rowTitle = typeof rawVal === "string" ? rawVal.trim().slice(0, 500) : "";
       continue;
     }
 
     if (rawVal === undefined || rawVal === null || rawVal === "") continue;
+    if (p.type === "url") {
+      rawVal = typeof rawVal === "string" ? cleanFormUrl(rawVal) : null;
+      if (!rawVal) return { ok: false, error: `${f.label || p.name}: use a link starting with http://, https:// or mailto:.` };
+    }
     try {
       const cleaned = cleanValue(p as never, rawVal);
       if (cleaned !== null) cells[p.id] = cleaned;

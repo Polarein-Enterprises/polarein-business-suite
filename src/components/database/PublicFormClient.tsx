@@ -7,6 +7,7 @@ import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
+import { IconAtRisk, IconCheck } from "@/components/ui/icons";
 import type { FormFieldConfig } from "@/lib/forms";
 import { formatDuration, parseDuration } from "@/lib/number-format";
 import type { Prop } from "@/lib/props/types";
@@ -78,24 +79,24 @@ export function PublicFormClient({
 
   if (done) {
     return (
-      <div className="rounded-md border border-(--line) bg-surface/40 p-6">
-        <h2 className="text-xl font-semibold text-ink">Response submitted</h2>
-        <p className="mt-2 text-base text-ink-2">{done}</p>
-        <div className="mt-4">
-          <Button variant="ghost" onClick={() => setDone(null)}>
-            Submit another response
-          </Button>
-        </div>
+      <div role="status" className="flex flex-col items-start gap-4 pt-2">
+        <h1 className="sr-only">Response submitted</h1>
+        <p className="flex items-start gap-2.5 text-md text-ink">
+          <IconCheck size={20} className="mt-0.5 shrink-0 text-success-ink" aria-hidden />
+          <span className="min-w-0">{done}</span>
+        </p>
+        <Button variant="ghost" onClick={() => setDone(null)} className="-ml-3">
+          Submit another response
+        </Button>
       </div>
     );
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-5">
-      <header className="border-b border-(--line) pb-4">
-        <p className="text-xs text-ink-3">{tableTitle || "Form"}</p>
-        <h1 className="mt-1 text-page-title font-semibold text-ink">{title}</h1>
-        {description ? <p className="mt-2 text-base text-ink-2">{description}</p> : null}
+    <form onSubmit={submit} className="flex flex-col gap-6" aria-label={tableTitle ? `${title} (${tableTitle})` : title}>
+      <header className="flex flex-col gap-2">
+        <h1 className="text-page-title font-bold text-ink">{title}</h1>
+        {description ? <p className="text-md text-ink-2">{description}</p> : null}
       </header>
 
       {/* Honeypot: invisible to humans, traps bots */}
@@ -117,9 +118,9 @@ export function PublicFormClient({
           <div key={prop.id} className="flex flex-col gap-1.5">
             <label htmlFor={`fld-${prop.id}`} className="text-sm font-medium text-ink">
               {label}
-              {f.required ? <span className="ml-1 text-off-track-ink">*</span> : null}
+              {f.required ? <span aria-hidden className="ml-0.5 text-danger-ink">*</span> : null}
             </label>
-            {f.help ? <p className="text-xs text-ink-3">{f.help}</p> : null}
+            {f.help ? <p className="-mt-0.5 text-sm text-ink-3">{f.help}</p> : null}
 
             {prop.type === "checkbox" ? (
               <label className="flex items-center gap-2 text-base text-ink-2">
@@ -128,7 +129,7 @@ export function PublicFormClient({
                   type="checkbox"
                   checked={val === true}
                   onChange={(e) => setVal(prop.id, e.target.checked)}
-                  className="size-4 accent-(--accent-mark)"
+                  className="size-4 accent-(--accent)"
                 />
                 <span>Yes</span>
               </label>
@@ -138,7 +139,7 @@ export function PublicFormClient({
                 required={f.required}
                 value={typeof val === "string" ? val : ""}
                 onChange={(e) => setVal(prop.id, e.target.value || null)}
-                className={cx(fieldClass, "border-line-input h-9 px-2.5 text-base")}
+                className={cx(fieldClass, "border-line-input h-11 px-3 text-base sm:h-9 sm:px-2.5")}
               >
                 <option value="">Choose…</option>
                 {prop.options.map((o) => (
@@ -148,7 +149,7 @@ export function PublicFormClient({
                 ))}
               </select>
             ) : prop.type === "multi_select" ? (
-              <div className="flex flex-wrap gap-2 rounded-sm border border-line-input p-2">
+              <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
                 {prop.options.map((o) => {
                   const arr = Array.isArray(val) ? (val as string[]) : [];
                   const on = arr.includes(o.id);
@@ -158,7 +159,10 @@ export function PublicFormClient({
                       type="button"
                       aria-pressed={on}
                       onClick={() => setVal(prop.id, on ? arr.filter((x) => x !== o.id) : [...arr, o.id])}
-                      className={cx("rounded-xs border px-2 py-0.5 text-sm", on ? "border-ink text-ink" : "border-line text-ink-3 hover:text-ink")}
+                      className={cx(
+                        "h-8 rounded-sm border px-2.5 text-sm font-medium transition-colors max-sm:h-11",
+                        on ? "border-accent bg-accent-soft text-ink" : "border-line-strong bg-surface-raised text-ink-2 shadow-xs hover:bg-hover hover:text-ink",
+                      )}
                     >
                       {o.name}
                     </button>
@@ -169,10 +173,11 @@ export function PublicFormClient({
               <input
                 id={`fld-${prop.id}`}
                 type="file"
+                accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.zip"
                 required={f.required}
                 multiple={(prop.config?.files?.max ?? 10) > 1}
                 onChange={(e) => setFileMap((prev) => ({ ...prev, [prop.id]: [...(e.target.files ?? [])] }))}
-                className="text-sm text-ink-2 file:mr-3 file:rounded-xs file:border file:border-line file:bg-elevated file:px-3 file:py-1.5 file:text-sm file:text-ink"
+                className="min-w-0 text-sm text-ink-2 file:mr-3 file:h-8 file:rounded-sm file:border file:border-line-strong file:bg-surface-raised file:px-3 file:text-sm file:font-medium file:text-ink file:shadow-xs hover:file:bg-hover"
               />
             ) : (
               <input
@@ -182,7 +187,7 @@ export function PublicFormClient({
                 placeholder={prop.type === "duration" ? `hh:mm (e.g. ${formatDuration(90)})` : undefined}
                 value={typeof val === "string" || typeof val === "number" ? String(val) : ""}
                 onChange={(e) => setVal(prop.id, e.target.value)}
-                className={cx(fieldClass, "border-line-input h-9 px-2.5 text-base")}
+                className={cx(fieldClass, "border-line-input h-11 px-3 text-base sm:h-9 sm:px-2.5")}
               />
             )}
           </div>
@@ -190,13 +195,14 @@ export function PublicFormClient({
       })}
 
       {error ? (
-        <p role="alert" className="text-sm text-off-track-ink">
+        <p role="alert" className="flex items-start gap-1.5 text-sm text-danger-ink">
+          <IconAtRisk size={15} className="mt-0.5 shrink-0" aria-hidden />
           {error}
         </p>
       ) : null}
 
       <div className="pt-2">
-        <Button type="submit" variant="primary" disabled={pending}>
+        <Button type="submit" variant="primary" size="lg" disabled={pending} className="max-sm:w-full">
           {pending ? "Submitting…" : "Submit"}
         </Button>
       </div>

@@ -2,19 +2,22 @@
 
 /*
  * 7.2.11 Table forms (TB-11): CRUD actions for form builders + unauthenticated loader for `/f/[token]`.
+ * Anything that changes a form (create, edit, open/close, new link, delete) needs Full access on the table,
+ * so a restricted table can't be opened to the public by an editor, and writes an audit_log row.
  */
 import { randomBytes } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { atLeast } from "@/lib/access";
 import { formUpdateSchema, isFormEligibleProp, type FormFieldConfig } from "@/lib/forms";
 import type { Prop } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
-import { AppError, requirePage } from "./pages";
-import { getCurrentUser } from "./session";
+import { AppError, pageAccess, requirePage } from "./pages";
+import { getCurrentUser, type CurrentUser } from "./session";
 
-const { databaseForms, pages } = schema;
+const { auditLog, databaseForms, pages } = schema;
 const uuid = z.uuid();
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -31,9 +34,15 @@ async function run<T>(fn: () => Promise<T>, refresh = true): Promise<Result<T>> 
   }
 }
 
+const audit = (user: CurrentUser, pageId: string, action: string, detail: Record<string, unknown>) =>
+  db.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId, action, detail });
+
+const newToken = () => randomBytes(24).toString("base64url");
+
 export type DatabaseForm = {
   id: string;
   databasePageId: string;
+  /** Empty for people below Can edit: they can see a table has forms, not the public link. */
   token: string;
   title: string;
   description: string | null;
@@ -43,28 +52,41 @@ export type DatabaseForm = {
   notifyOwners: boolean;
 };
 
-/** Lists all forms configured on a table (requires view access). */
+const toForm = (r: typeof databaseForms.$inferSelect, showToken: boolean): DatabaseForm => ({
+  id: r.id,
+  databasePageId: r.databasePageId,
+  token: showToken ? r.token : "",
+  title: r.title,
+  description: r.description,
+  fields: (r.fields as unknown as FormFieldConfig[]) ?? [],
+  thankYou: r.thankYou,
+  enabled: r.enabled,
+  notifyOwners: r.notifyOwners,
+});
+
+async function requireFormTable(user: CurrentUser, databaseId: string) {
+  const page = await requirePage(user, databaseId, "full");
+  if (page.kind !== "database" || page.deletedAt) throw new AppError("NOT_FOUND", "Table not found.");
+  return page;
+}
+
+async function requireForm(user: CurrentUser, formId: string) {
+  const [form] = await db.select().from(databaseForms).where(eq(databaseForms.id, uuid.parse(formId)));
+  if (!form) throw new AppError("NOT_FOUND", "Form no longer exists.");
+  await requireFormTable(user, form.databasePageId);
+  return form;
+}
+
+/** Forms on a table (view access). Links only for Can edit and up; `canManage` = Full access. */
 export async function listDatabaseForms(databaseId: string) {
   return run(async () => {
     const user = await getCurrentUser();
-    const page = await requirePage(user, uuid.parse(databaseId), "view");
-    if (page.kind !== "database" || page.deletedAt) throw new AppError("NOT_FOUND", "Table not found.");
-    const rows = await db
-      .select()
-      .from(databaseForms)
-      .where(eq(databaseForms.databasePageId, page.id))
-      .orderBy(asc(databaseForms.createdAt));
-    return rows.map((r) => ({
-      id: r.id,
-      databasePageId: r.databasePageId,
-      token: r.token,
-      title: r.title,
-      description: r.description,
-      fields: (r.fields as unknown as FormFieldConfig[]) ?? [],
-      thankYou: r.thankYou,
-      enabled: r.enabled,
-      notifyOwners: r.notifyOwners,
-    }));
+    const a = await pageAccess(user, uuid.parse(databaseId));
+    if (!a?.level) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
+    if (a.page.kind !== "database" || a.page.deletedAt) throw new AppError("NOT_FOUND", "Table not found.");
+    const rows = await db.select().from(databaseForms).where(eq(databaseForms.databasePageId, a.page.id)).orderBy(asc(databaseForms.createdAt));
+    const showToken = atLeast(a.level, "edit");
+    return { forms: rows.map((r) => toForm(r, showToken)), canManage: atLeast(a.level, "full"), restricted: a.page.accessRestricted };
   }, false);
 }
 
@@ -72,35 +94,15 @@ export async function listDatabaseForms(databaseId: string) {
 export async function createDatabaseForm(databaseId: string, title?: string) {
   return run(async () => {
     const user = await getCurrentUser();
-    const page = await requirePage(user, uuid.parse(databaseId), "edit");
-    if (page.kind !== "database" || page.deletedAt) throw new AppError("NOT_FOUND", "Table not found.");
+    const page = await requireFormTable(user, uuid.parse(databaseId));
     const props = await getProps(page.id);
-    const defaultFields: FormFieldConfig[] = props.filter(isFormEligibleProp).map((p) => ({
-      propId: p.id,
-      required: p.type === "title",
-    }));
-    const token = randomBytes(24).toString("base64url");
+    const defaultFields: FormFieldConfig[] = props.filter(isFormEligibleProp).map((p) => ({ propId: p.id, required: p.type === "title" }));
     const [row] = await db
       .insert(databaseForms)
-      .values({
-        databasePageId: page.id,
-        token,
-        title: title?.trim() || `${page.title || "Table"} form`,
-        fields: defaultFields,
-        createdBy: user.id,
-      })
+      .values({ databasePageId: page.id, token: newToken(), title: title?.trim().slice(0, 120) || `${page.title || "Table"} form`.slice(0, 120), fields: defaultFields, createdBy: user.id })
       .returning();
-    return {
-      id: row.id,
-      databasePageId: row.databasePageId,
-      token: row.token,
-      title: row.title,
-      description: row.description,
-      fields: defaultFields,
-      thankYou: row.thankYou,
-      enabled: row.enabled,
-      notifyOwners: row.notifyOwners,
-    } satisfies DatabaseForm;
+    await audit(user, page.id, "form.create", { formId: row.id, title: row.title });
+    return toForm(row, true);
   });
 }
 
@@ -109,9 +111,7 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
   return run(async () => {
     const user = await getCurrentUser();
     const parsed = formUpdateSchema.parse(patch);
-    const [form] = await db.select().from(databaseForms).where(eq(databaseForms.id, uuid.parse(formId)));
-    if (!form) throw new AppError("NOT_FOUND", "Form no longer exists.");
-    await requirePage(user, form.databasePageId, "edit");
+    const form = await requireForm(user, formId);
     await db
       .update(databaseForms)
       .set({
@@ -124,16 +124,34 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
         updatedAt: new Date(),
       })
       .where(eq(databaseForms.id, form.id));
+    await audit(user, form.databasePageId, "form.update", {
+      formId: form.id,
+      title: parsed.title,
+      fields: parsed.fields.length,
+      ...(parsed.enabled !== undefined && parsed.enabled !== form.enabled ? { enabled: parsed.enabled } : {}),
+      ...(parsed.notifyOwners !== undefined && parsed.notifyOwners !== form.notifyOwners ? { notifyOwners: parsed.notifyOwners } : {}),
+    });
+  });
+}
+
+/** New public link; the old one stops working at once. */
+export async function regenerateFormToken(formId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const form = await requireForm(user, formId);
+    const token = newToken();
+    await db.update(databaseForms).set({ token, updatedAt: new Date() }).where(eq(databaseForms.id, form.id));
+    await audit(user, form.databasePageId, "form.update", { formId: form.id, regenerated: true });
+    return token;
   });
 }
 
 export async function deleteDatabaseForm(formId: string) {
   return run(async () => {
     const user = await getCurrentUser();
-    const [form] = await db.select().from(databaseForms).where(eq(databaseForms.id, uuid.parse(formId)));
-    if (!form) throw new AppError("NOT_FOUND", "Form no longer exists.");
-    await requirePage(user, form.databasePageId, "edit");
+    const form = await requireForm(user, formId);
     await db.delete(databaseForms).where(eq(databaseForms.id, form.id));
+    await audit(user, form.databasePageId, "form.delete", { formId: form.id, title: form.title });
   });
 }
 
@@ -151,6 +169,9 @@ export async function loadPublicForm(token: string) {
     .innerJoin(pages, eq(pages.id, databaseForms.databasePageId))
     .where(and(eq(databaseForms.token, token), eq(databaseForms.enabled, true), isNull(pages.deletedAt)));
   if (!row || row.tableKind !== "database") return null;
+  // Same rule as the submit route: rows go in as the form's creator, so the form closes when they can't edit.
+  const [creator] = await db.select().from(schema.users).where(eq(schema.users.id, row.form.createdBy));
+  if (!creator?.active || !atLeast((await pageAccess(creator, row.form.databasePageId))?.level ?? null, "edit")) return null;
   const props = (await getProps(row.form.databasePageId)) as Prop[];
   const byId = new Map(props.map((p) => [p.id, p]));
   const fields = ((row.form.fields as unknown as FormFieldConfig[]) ?? [])

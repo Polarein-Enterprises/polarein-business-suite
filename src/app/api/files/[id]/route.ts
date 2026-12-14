@@ -4,7 +4,7 @@
  * uploaded SVG or HTML file can't run script on the app's origin. Supports a single byte Range.
  */
 import { z } from "zod";
-import { contentDisposition, parseRange } from "@/lib/files";
+import { contentDisposition, isInline, parseRange } from "@/lib/files";
 import { openFile, requireFile } from "@/server/files";
 import { AppError } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
@@ -25,7 +25,8 @@ export async function GET(request: Request, ctx: RouteContext<"/api/files/[id]">
   if (!stored) return notFound();
 
   const headers = new Headers({
-    "Content-Type": file.mime,
+    // Only inline types keep their own type; anything else is bytes to save, so no browser tries to render it.
+    "Content-Type": isInline(file.mime) ? file.mime : "application/octet-stream",
     "Content-Disposition": contentDisposition(file.mime, file.name),
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, max-age=3600",

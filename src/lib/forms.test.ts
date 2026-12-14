@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Prop } from "@/lib/props/types";
-import { buildFormRowPayload, checkFormRateLimit, clearFormRateLimitsForTest, formUpdateSchema, isHoneypotTripped } from "./forms";
+import {
+  buildFormRowPayload,
+  capStream,
+  checkFormRateLimit,
+  cleanFormUrl,
+  clientIp,
+  FORM_RATE,
+  formUpdateSchema,
+  isAllowedFormUpload,
+  isFormEligibleProp,
+  isHoneypotTripped,
+  TooLargeError,
+} from "./forms";
 
 const mk = (part: Pick<Prop, "id" | "name" | "type"> & Partial<Prop>): Prop => ({ options: [], config: {}, description: null, ...part });
 
-test("PBS-7.2.11 form schema, rate limit and honeypot validate cleanly", () => {
-  clearFormRateLimitsForTest();
+test("PBS-7.2.11 form schema and honeypot validate cleanly", () => {
   assert.equal(isHoneypotTripped(""), false);
   assert.equal(isHoneypotTripped("spam bot"), true);
-
-  for (let i = 0; i < 10; i++) assert.equal(checkFormRateLimit("1.2.3.4:tok", 1000 + i), true);
-  assert.equal(checkFormRateLimit("1.2.3.4:tok", 2000), false);
-  assert.equal(checkFormRateLimit("1.2.3.4:tok", 70_000), true);
 
   const ok = formUpdateSchema.safeParse({
     title: "Client Intake",
@@ -61,5 +68,84 @@ test("PBS-7.2.11 buildFormRowPayload enforces required fields, applies hidden pr
     assert.equal(good.cells.status, "new");
     assert.equal(good.cells.dt, "2026-12-14");
     assert.equal((good.cells.att as { name: string }[])[0].name, "brief.pdf");
+  }
+});
+
+/** The route's Postgres upsert, as a Map. */
+const fakeHits = () => {
+  const m = new Map<string, number>();
+  return async (bucket: string, w: Date) => {
+    const k = `${bucket}@${w.toISOString()}`;
+    m.set(k, (m.get(k) ?? 0) + 1);
+    return m.get(k)!;
+  };
+};
+
+test("rate limiter: per IP per minute, per form cap, new window resets", async () => {
+  const hit = fakeHits();
+  for (let i = 0; i < FORM_RATE.perIp; i++) assert.equal(await checkFormRateLimit({ ipHash: "a", formId: "f" }, hit, 1000 + i), true);
+  assert.equal(await checkFormRateLimit({ ipHash: "a", formId: "f" }, hit, 2000), false);
+  assert.equal(await checkFormRateLimit({ ipHash: "b", formId: "f" }, hit, 2000), true);
+  assert.equal(await checkFormRateLimit({ ipHash: "a", formId: "f" }, hit, 61_000), true);
+
+  // Unknown IP (no TRUST_PROXY): only the per-form cap applies, so rotating anything client-set can't bypass it.
+  const h2 = fakeHits();
+  for (let i = 0; i < FORM_RATE.perForm; i++) assert.equal(await checkFormRateLimit({ ipHash: null, formId: "g" }, h2, 5000), true);
+  assert.equal(await checkFormRateLimit({ ipHash: null, formId: "g" }, h2, 5000), false);
+  assert.equal(await checkFormRateLimit({ ipHash: null, formId: "other" }, h2, 5000), true);
+});
+
+test("clientIp ignores X-Forwarded-For unless TRUST_PROXY is set, then takes the hop our proxy added", () => {
+  const h = new Headers({ "x-forwarded-for": "6.6.6.6, 10.0.0.9" });
+  assert.equal(clientIp(h, undefined), null);
+  assert.equal(clientIp(h, ""), null);
+  assert.equal(clientIp(h, "1"), "10.0.0.9");
+  assert.equal(clientIp(h, "true"), "10.0.0.9");
+  assert.equal(clientIp(h, "2"), "6.6.6.6");
+  assert.equal(clientIp(new Headers({ "x-real-ip": "1.2.3.4" }), "1"), "1.2.3.4");
+});
+
+test("capStream errors past the byte cap instead of trusting Content-Length", async () => {
+  const body = (n: number) => new Response(new Uint8Array(n)).body!;
+  assert.equal((await new Response(capStream(body(1000), 1000)).arrayBuffer()).byteLength, 1000);
+  await assert.rejects(new Response(capStream(body(1001), 1000)).arrayBuffer(), (e: unknown) => e instanceof TooLargeError || (e as { cause?: unknown }).cause instanceof TooLargeError);
+});
+
+test("upload allowlist: images, pdf, office, text, zip in; html, svg, programs out", () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const txt = new TextEncoder().encode("hello");
+  assert.equal(isAllowedFormUpload("a.png", "image/png", png), true);
+  assert.equal(isAllowedFormUpload("brief.pdf", "application/pdf", new TextEncoder().encode("%PDF-1.7")), true);
+  assert.equal(isAllowedFormUpload("cv.docx", "application/zip", new Uint8Array([0x50, 0x4b, 3, 4])), true);
+  assert.equal(isAllowedFormUpload("notes.txt", "text/plain", txt), true);
+  assert.equal(isAllowedFormUpload("list.csv", "text/csv", txt), true);
+  assert.equal(isAllowedFormUpload("x.html", "text/html", txt), false);
+  assert.equal(isAllowedFormUpload("x.svg", "image/svg+xml", txt), false);
+  assert.equal(isAllowedFormUpload("x.txt", "text/html", txt), false);
+  assert.equal(isAllowedFormUpload("x.txt", "text/plain", new TextEncoder().encode("<!DOCTYPE html><script>")), false);
+  assert.equal(isAllowedFormUpload("x.txt", "text/plain", new TextEncoder().encode("  <svg onload=x>")), false);
+  assert.equal(isAllowedFormUpload("setup.exe", "application/octet-stream", new TextEncoder().encode("MZ")), false);
+  assert.equal(isAllowedFormUpload("a.pdf", "application/octet-stream", new TextEncoder().encode("MZ\x90")), false);
+  assert.equal(isAllowedFormUpload("noext", "text/plain", txt), false);
+});
+
+test("form URLs: http, https, mailto only; person fields stay off public forms", () => {
+  assert.equal(cleanFormUrl("https://acme.test/x"), "https://acme.test/x");
+  assert.equal(cleanFormUrl("mailto:a@b.co"), "mailto:a@b.co");
+  assert.equal(cleanFormUrl("acme.test"), "https://acme.test");
+  assert.equal(cleanFormUrl("javascript:alert(1)"), null);
+  assert.equal(cleanFormUrl("data:text/html,x"), null);
+  assert.equal(isFormEligibleProp({ type: "person" }), false);
+
+  const props: Prop[] = [mk({ id: "t", name: "Name", type: "title" }), mk({ id: "u", name: "Site", type: "url" }), mk({ id: "p", name: "Owner", type: "person" })];
+  const fields = [{ propId: "t" }, { propId: "u" }, { propId: "p" }];
+  const bad = buildFormRowPayload({ fields, props, submitted: { t: "A", u: "javascript:alert(1)" }, uploadedFiles: {}, todayISO: "2026-12-15" });
+  assert.equal(bad.ok, false);
+  const good = buildFormRowPayload({ fields, props, submitted: { t: "x".repeat(900), u: "acme.test", p: ["someone"] }, uploadedFiles: {}, todayISO: "2026-12-15" });
+  assert.ok(good.ok);
+  if (good.ok) {
+    assert.equal(good.title.length, 500);
+    assert.equal(good.cells.u, "https://acme.test");
+    assert.equal(good.cells.p, undefined);
   }
 });

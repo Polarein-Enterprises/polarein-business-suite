@@ -5,18 +5,19 @@
  * customize thank-you text, and copy public `/f/[token]` share links.
  */
 import { useEffect, useState, useTransition } from "react";
-import { createDatabaseForm, deleteDatabaseForm, listDatabaseForms, updateDatabaseForm, type DatabaseForm } from "@/server/form-actions";
-import { Button } from "@/components/ui/Button";
+import { createDatabaseForm, deleteDatabaseForm, listDatabaseForms, regenerateFormToken, updateDatabaseForm, type DatabaseForm } from "@/server/form-actions";
+import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
-import { IconCheck, IconCopy, IconDocument, IconPlus, IconTrash } from "@/components/ui/icons";
+import { checkClass, inputClass } from "./toolbar/styles";
+import { IconCheck, IconCopy, IconDocument, IconPlus, IconRefresh, IconTrash } from "@/components/ui/icons";
 import { isFormEligibleProp, type FormFieldConfig } from "@/lib/forms";
 import type { Prop } from "@/lib/props/types";
 
 export function FormsDialog({
   databaseId,
   props,
-  readOnly,
+  readOnly: notEditor,
 }: {
   databaseId: string;
   props: Prop[];
@@ -27,12 +28,19 @@ export function FormsDialog({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [pending, start] = useTransition();
+  // Changing forms needs Full access on the table (src/server/form-actions.ts); editors see them read-only.
+  const [canManage, setCanManage] = useState(false);
+  const [restricted, setRestricted] = useState(false);
+  const readOnly = notEditor || !canManage;
 
   const load = () => {
     void listDatabaseForms(databaseId).then((r) => {
       if (!r.ok) return;
-      setForms(r.data);
-      setSelectedId((prev) => (prev && r.data.some((f) => f.id === prev) ? prev : r.data[0]?.id ?? null));
+      const list = r.data.forms;
+      setForms(list);
+      setCanManage(r.data.canManage);
+      setRestricted(r.data.restricted);
+      setSelectedId((prev) => (prev && list.some((f) => f.id === prev) ? prev : list[0]?.id ?? null));
     });
   };
 
@@ -71,13 +79,24 @@ export function FormsDialog({
     });
   };
 
-  const remove = (id: string) => {
+  const remove = (f: DatabaseForm) => {
+    if (!confirm(`Delete “${f.title}”? Its link stops working at once. Rows it already created stay in the table.`)) return;
+    const id = f.id;
     start(async () => {
       const r = await deleteDatabaseForm(id);
       if (!r.ok) return alert(r.error);
       const rest = forms.filter((f) => f.id !== id);
       setForms(rest);
       setSelectedId(rest[0]?.id ?? null);
+    });
+  };
+
+  const regenerate = (f: DatabaseForm) => {
+    if (!confirm("Make a new link for this form? The current link stops working at once.")) return;
+    start(async () => {
+      const r = await regenerateFormToken(f.id);
+      if (!r.ok) return alert(r.error);
+      patchLocal(f.id, { token: r.data });
     });
   };
 
@@ -101,83 +120,99 @@ export function FormsDialog({
       description="Shareable public intake links that create rows without signing in."
     >
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-line pb-2">
+        {restricted ? (
+          <p role="note" className="rounded-sm bg-warning-soft px-3 py-2 text-sm text-warning-ink">
+            This table has restricted access. A form link lets anyone who has it add rows, so only people with Full access can create or change forms here.
+          </p>
+        ) : null}
+        {!notEditor && !canManage ? <p className="text-sm text-ink-3">Only people with Full access on this table can create or change forms.</p> : null}
+        <div className="flex min-w-0 flex-wrap items-center gap-1 border-b border-line">
           {forms.map((f) => (
             <button
               key={f.id}
               type="button"
+              aria-pressed={f.id === active?.id}
               onClick={() => setSelectedId(f.id)}
-              className={cx("h-7 rounded-xs border px-2 text-xs", f.id === active?.id ? "border-ink text-ink" : "border-line text-ink-3 hover:text-ink")}
+              className={cx(
+                "-mb-px h-9 max-w-48 truncate border-b-2 px-2 text-sm font-medium transition-colors",
+                f.id === active?.id ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink",
+              )}
             >
-              {f.title}
+              {f.title || "Untitled form"}
             </button>
           ))}
           {!readOnly ? (
-            <Button size="sm" variant="ghost" icon={<IconPlus size={13} />} disabled={pending} onClick={createNew}>
+            <Button size="sm" variant="ghost" icon={<IconPlus size={13} />} disabled={pending} onClick={createNew} className="mb-1">
               New form
             </Button>
           ) : null}
         </div>
 
         {!active ? (
-          <p className="py-4 text-sm text-ink-3">No forms yet. Create one to share a submission link.</p>
+          <div className="flex flex-col items-start gap-3 py-4">
+            <p className="text-sm text-ink-3">No forms yet. Create one to share a submission link.</p>
+            {!readOnly ? (
+              <Button variant="primary" icon={<IconPlus size={14} />} disabled={pending} onClick={createNew}>
+                New form
+              </Button>
+            ) : null}
+          </div>
         ) : (
-          <div className="flex max-h-[60dvh] flex-col gap-3 overflow-y-auto pr-1">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-line bg-surface/40 px-2.5 py-2 text-xs">
-              <a href={`/f/${active.token}`} target="_blank" rel="noreferrer" className="truncate text-ink-2 hover:text-ink hover:underline">
+          <div className="flex max-h-[60dvh] flex-col gap-4 overflow-y-auto pr-1">
+            {active.token ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-sm bg-surface px-3 py-2 text-sm">
+              <a href={`/f/${active.token}`} target="_blank" rel="noreferrer" className="num min-w-0 truncate text-ink-2 hover:text-ink hover:underline">
                 /f/{active.token}
               </a>
-              <div className="flex items-center gap-1.5">
-                <button type="button" onClick={() => copyShareUrl(active.token)} className="inline-flex items-center gap-1 rounded border border-line px-2 py-0.5 text-xs text-ink-2 hover:text-ink">
-                  {copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
+              <div className="flex items-center gap-1">
+                <Button size="sm" onClick={() => copyShareUrl(active.token)} icon={copied ? <IconCheck size={13} className="text-success-ink" /> : <IconCopy size={13} />}>
                   {copied ? "Copied link" : "Copy link"}
-                </button>
+                </Button>
                 {!readOnly ? (
-                  <button type="button" onClick={() => remove(active.id)} aria-label="Delete form" className="grid size-6 place-items-center text-ink-3 hover:text-danger">
-                    <IconTrash size={13} />
-                  </button>
+                  <>
+                    <Button size="sm" variant="ghost" disabled={pending} onClick={() => regenerate(active)} icon={<IconRefresh size={13} />}>
+                      Regenerate link
+                    </Button>
+                    <IconButton label="Delete form" size="sm" disabled={pending} onClick={() => remove(active)} icon={<IconTrash size={14} />} className="text-ink-3 hover:bg-danger-soft hover:text-danger-ink" />
+                  </>
                 ) : null}
+              </div>
+            </div> : null}
+
+            <div className="grid gap-3">
+              <div className="grid gap-1.5">
+                <label htmlFor="fb-title" className="text-xs font-medium text-ink-3">Form title</label>
+                <input id="fb-title" disabled={readOnly} value={active.title} onChange={(e) => patchLocal(active.id, { title: e.target.value })} className={inputClass} />
+              </div>
+              <div className="grid gap-1.5">
+                <label htmlFor="fb-desc" className="text-xs font-medium text-ink-3">Description</label>
+                <input
+                  id="fb-desc"
+                  disabled={readOnly}
+                  value={active.description ?? ""}
+                  placeholder="Instructions for respondents (optional)"
+                  onChange={(e) => patchLocal(active.id, { description: e.target.value || null })}
+                  className={inputClass}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <label htmlFor="fb-thanks" className="text-xs font-medium text-ink-3">Thank-you message</label>
+                <input id="fb-thanks" disabled={readOnly} value={active.thankYou} onChange={(e) => patchLocal(active.id, { thankYou: e.target.value })} className={inputClass} />
               </div>
             </div>
 
-            <div className="grid gap-2">
-              <label className="text-xs text-ink-3">Form title</label>
-              <input
-                disabled={readOnly}
-                value={active.title}
-                onChange={(e) => patchLocal(active.id, { title: e.target.value })}
-                className="h-8 rounded-xs border border-line-input bg-transparent px-2 text-sm text-ink outline-none"
-              />
-              <label className="text-xs text-ink-3">Description</label>
-              <input
-                disabled={readOnly}
-                value={active.description ?? ""}
-                placeholder="Instructions for respondents (optional)"
-                onChange={(e) => patchLocal(active.id, { description: e.target.value || null })}
-                className="h-8 rounded-xs border border-line-input bg-transparent px-2 text-sm text-ink outline-none"
-              />
-              <label className="text-xs text-ink-3">Thank-you message</label>
-              <input
-                disabled={readOnly}
-                value={active.thankYou}
-                onChange={(e) => patchLocal(active.id, { thankYou: e.target.value })}
-                className="h-8 rounded-xs border border-line-input bg-transparent px-2 text-sm text-ink outline-none"
-              />
-            </div>
-
-            <div className="flex items-center gap-4 text-xs text-ink-2">
-              <label className="flex items-center gap-1.5">
-                <input type="checkbox" disabled={readOnly} checked={active.enabled} onChange={(e) => patchLocal(active.id, { enabled: e.target.checked })} className="size-3.5 accent-(--accent-mark)" />
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-ink-2">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" disabled={readOnly} checked={active.enabled} onChange={(e) => patchLocal(active.id, { enabled: e.target.checked })} className={checkClass} />
                 Accepting responses
               </label>
-              <label className="flex items-center gap-1.5">
-                <input type="checkbox" disabled={readOnly} checked={active.notifyOwners} onChange={(e) => patchLocal(active.id, { notifyOwners: e.target.checked })} className="size-3.5 accent-(--accent-mark)" />
+              <label className="flex items-center gap-2">
+                <input type="checkbox" disabled={readOnly} checked={active.notifyOwners} onChange={(e) => patchLocal(active.id, { notifyOwners: e.target.checked })} className={checkClass} />
                 Notify table owners on submit
               </label>
             </div>
 
-            <div className="flex flex-col gap-1.5 border-t border-line pt-2">
-              <p className="text-xs font-medium text-ink-2">Fields</p>
+            <div className="flex flex-col gap-0.5 border-t border-line pt-3">
+              <p className="mb-1 text-xs font-medium text-ink-3">Fields</p>
               {eligibleProps.map((prop) => {
                 const f = active.fields.find((x) => x.propId === prop.id);
                 const included = Boolean(f);
@@ -193,28 +228,29 @@ export function FormsDialog({
                 };
 
                 return (
-                  <div key={prop.id} className="flex flex-wrap items-center gap-2 rounded-xs border border-line px-2 py-1.5 text-xs">
-                    <label className="flex min-w-28 flex-1 items-center gap-1.5 text-ink">
-                      <input type="checkbox" disabled={readOnly} checked={included} onChange={(e) => toggleInclude(e.target.checked)} className="size-3.5 accent-(--accent-mark)" />
+                  <div key={prop.id} className="flex min-h-(--row-menu) flex-wrap items-center gap-x-3 gap-y-1 rounded-sm px-2 py-1 text-sm transition-colors hover:bg-hover">
+                    <label className="flex min-w-28 flex-1 items-center gap-2 text-ink">
+                      <input type="checkbox" disabled={readOnly} checked={included} onChange={(e) => toggleInclude(e.target.checked)} className={checkClass} />
                       <span className="truncate">{prop.name}</span>
                     </label>
                     {included && f ? (
                       <>
-                        <label className="flex items-center gap-1 text-ink-3">
-                          <input type="checkbox" disabled={readOnly} checked={Boolean(f.required)} onChange={(e) => setField({ required: e.target.checked })} className="size-3.5" />
+                        <label className="flex items-center gap-1.5 text-ink-3">
+                          <input type="checkbox" disabled={readOnly} checked={Boolean(f.required)} onChange={(e) => setField({ required: e.target.checked })} className={checkClass} />
                           Required
                         </label>
-                        <label className="flex items-center gap-1 text-ink-3">
-                          <input type="checkbox" disabled={readOnly} checked={Boolean(f.hidden)} onChange={(e) => setField({ hidden: e.target.checked })} className="size-3.5" />
+                        <label className="flex items-center gap-1.5 text-ink-3">
+                          <input type="checkbox" disabled={readOnly} checked={Boolean(f.hidden)} onChange={(e) => setField({ hidden: e.target.checked })} className={checkClass} />
                           Hidden
                         </label>
                         {f.hidden ? (
                           <input
                             disabled={readOnly}
+                            aria-label={`Pre-fill value for ${prop.name}`}
                             value={f.defaultValue === undefined || f.defaultValue === null ? "" : String(f.defaultValue)}
                             onChange={(e) => setField({ defaultValue: e.target.value })}
                             placeholder="Pre-fill value or @today"
-                            className="h-6 w-36 rounded-xs border border-line bg-canvas px-1.5 text-xs text-ink outline-none"
+                            className={cx(inputClass, "h-7 w-40 text-sm")}
                           />
                         ) : null}
                       </>

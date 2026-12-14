@@ -4,7 +4,7 @@
  */
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { contentDisposition } from "@/lib/files";
+import { contentDisposition, isInline } from "@/lib/files";
 import { db, schema } from "@/server/db";
 import { openFile } from "@/server/files";
 import { liveLink } from "@/server/public-share";
@@ -21,7 +21,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/s/[token]/f/[id
   if (!file || !stored) return notFound();
   return new Response(stored.stream(), {
     headers: {
-      "Content-Type": file.mime,
+      "Content-Type": isInline(file.mime) ? file.mime : "application/octet-stream",
       "Content-Disposition": contentDisposition(file.mime, file.name),
       "X-Content-Type-Options": "nosniff",
       "X-Robots-Tag": "noindex, nofollow",
