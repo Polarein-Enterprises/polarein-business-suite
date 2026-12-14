@@ -2,7 +2,7 @@
  * 7.1 Workspace and pages: the first slice of the data model (v2 spec, 7.1.md).
  * Tenancy is deferred (PBS review meeting, 14 Dec), so there is one seeded workspace and no RLS yet,
  * but every workspace-owned table already carries workspace_id so 7.0 can add RLS without a rewrite.
- * Not yet here: blocks (derived copy for search), versions, tags, comments, mentions, files, templates.
+ * Not yet here: blocks (derived copy for search), versions, tags, comments, mentions, templates.
  */
 import { sql } from "drizzle-orm";
 import {
@@ -151,3 +151,19 @@ export const favorites = pgTable(
   },
   (t) => [primaryKey({ columns: [t.userId, t.pageId] })],
 );
+
+/**
+ * WS-6 uploads: images and files placed in pages. The bytes live on disk under storage_key (src/server/files.ts).
+ * page_id is null for files not tied to a page, or once the page is deleted for good.
+ */
+export const files = pgTable("files", {
+  id: id(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+  pageId: uuid("page_id").references(() => pages.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  storageKey: text("storage_key").notNull(),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => [index("files_page").on(t.pageId)]);

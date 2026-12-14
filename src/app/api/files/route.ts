@@ -1,0 +1,36 @@
+/*
+ * POST /api/files: multipart form-data with `file` and optional `pageId`.
+ * Returns { id, url, name, size, mime }. Errors are { error } with a plain message.
+ */
+import { z } from "zod";
+import { cleanName, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
+import { saveFile } from "@/server/files";
+import { AppError } from "@/server/pages";
+import { getCurrentUser } from "@/server/session";
+
+const fail = (status: number, error: string) => Response.json({ error }, { status });
+const TOO_BIG = `Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`;
+const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION: 400, CONFLICT: 409 } as const;
+
+export async function POST(request: Request) {
+  // ponytail: formData() buffers the whole body in memory; the Content-Length check stops honest oversize
+  // uploads first. Stream to disk (busboy) if the limit grows well past 25 MB.
+  if (Number(request.headers.get("content-length")) > MAX_UPLOAD_BYTES + 64 * 1024) return fail(413, TOO_BIG);
+  const form = await request.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File)) return fail(400, "Choose a file to upload.");
+  if (file.size > MAX_UPLOAD_BYTES) return fail(413, TOO_BIG);
+  if (file.size === 0) return fail(400, "This file is empty.");
+  const pageId = z.uuid().nullable().safeParse(form!.get("pageId") || null);
+  if (!pageId.success) return fail(400, "That page id isn't valid.");
+
+  try {
+    const user = await getCurrentUser();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const row = await saveFile(user, { bytes, name: cleanName(file.name), mime: resolveMime(bytes, file.type), pageId: pageId.data });
+    return Response.json({ id: row.id, url: `/api/files/${row.id}`, name: row.name, size: row.size, mime: row.mime }, { status: 201 });
+  } catch (e) {
+    if (e instanceof AppError) return fail(STATUS[e.code], e.message);
+    throw e;
+  }
+}
