@@ -17,6 +17,7 @@ import { IconCheck, IconChevronRight, IconPage, IconPencil, IconTable, IconTrash
 import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
 import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { createPageFromTemplate, deletePageTemplate, listPageTemplates, renamePageTemplate } from "@/server/page-tools";
+import { ImportSpreadsheetDialog } from "./ImportSpreadsheetDialog";
 
 type Saved = Awaited<ReturnType<typeof listDbTemplates>>[number];
 let savedCache: Saved[] | null = null;
@@ -48,6 +49,7 @@ export function AddMenu({
   const [savedPages, setSavedPages] = useState<SavedPage[] | null>(savedPagesCache);
   const [renaming, setRenaming] = useState<AnySaved | null>(null);
   const [deleting, setDeleting] = useState<AnySaved | null>(null);
+  const [importing, setImporting] = useState(false);
   const [pending, start] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -155,6 +157,9 @@ export function AddMenu({
                 </DM.SubContent>
               </DM.Portal>
             </DM.Sub>
+            <DM.Item className={itemClass} onSelect={() => setImporting(true)}>
+              <IconTable size={15} /> Import CSV / Excel…
+            </DM.Item>
             <DM.Sub>
               <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
                 <IconTable size={15} /> <span className="flex-1">Table</span> <IconChevronRight size={14} className="text-ink-3" />
@@ -206,6 +211,9 @@ export function AddMenu({
                 </DM.SubContent>
               </DM.Portal>
             </DM.Sub>
+            <DM.Item className={itemClass} onSelect={() => setImporting(true)}>
+              <IconTable size={15} /> Import CSV / Excel…
+            </DM.Item>
             {teamspaceId && showProgress !== undefined ? (
               <>
                 <DM.Separator className="my-1 h-px bg-line" />
@@ -227,6 +235,7 @@ export function AddMenu({
         </DM.Portal>
       </DM.Root>
       {renaming ? <RenameTemplate key={renaming.id} template={renaming} onDone={() => (setRenaming(null), void refresh())} /> : null}
+      <ImportSpreadsheetDialog open={importing} onOpenChange={setImporting} teamspaceId={teamspaceId} parentId={parentId} />
       <Dialog
         open={Boolean(deleting)}
         onOpenChange={(o) => !o && setDeleting(null)}

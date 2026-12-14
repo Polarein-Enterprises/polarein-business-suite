@@ -7,6 +7,7 @@
  */
 import { z } from "zod";
 import { toCsv } from "@/lib/csv";
+import { buildXlsxBuffer } from "@/lib/spreadsheet";
 import { REGISTRY, textOf, valueOf, type PropCtx } from "@/lib/props/registry";
 import type { Prop } from "@/lib/props/types";
 import { applyView, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
@@ -41,6 +42,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/databases/[i
   const url = new URL(request.url);
   const viewId = url.searchParams.get("view");
   const formatted = url.searchParams.get("values") === "formatted";
+  const format = url.searchParams.get("format") === "xlsx" ? "xlsx" : "csv";
   try {
     if (!z.uuid().safeParse(id).success || (viewId && !z.uuid().safeParse(viewId).success)) throw new AppError("NOT_FOUND", "Not found");
     const user = await getCurrentUser();
@@ -69,9 +71,23 @@ export async function GET(request: Request, ctx: RouteContext<"/api/databases/[i
       if (p.type === "formula" || p.type === "rollup") return rawComputed(v);
       return v === null || v === undefined ? "" : REGISTRY[p.type].csvOut(p, v, pctx);
     };
-    const csv = toCsv([cols.map((p) => p.name), ...shown.map((r) => cols.map((p) => cell(r, p)))]);
+    const matrixRows = shown.map((r) => cols.map((p) => cell(r, p)));
+    await db.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: table.id, action: "table.export", detail: { format, view: viewId, values: formatted ? "formatted" : "raw", rows: shown.length, columns: cols.length } });
 
-    await db.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: table.id, action: "table.export", detail: { view: viewId, values: formatted ? "formatted" : "raw", rows: shown.length, columns: cols.length } });
+    if (format === "xlsx") {
+      const xlsxBytes = await buildXlsxBuffer(table.title || "Export", cols.map((p) => p.name), matrixRows);
+      const file = `${fileName(name)}.xlsx`;
+      return new Response(xlsxBytes as BodyInit, {
+        headers: {
+          "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "content-disposition": `attachment; filename="${file.replace(/[^\x20-\x7e]|"/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file)}`,
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
+
+    const csv = toCsv([cols.map((p) => p.name), ...matrixRows]);
     const file = `${fileName(name)}.csv`;
     return new Response(csv, {
       headers: {

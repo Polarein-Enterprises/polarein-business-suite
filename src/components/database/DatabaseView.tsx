@@ -36,6 +36,7 @@ import { atLeast, type Level } from "@/lib/access";
 import { itemClass, menuClass } from "./AddMenu";
 import { NewRowButton } from "./BulkAddDialog";
 import { FormsDialog } from "./FormBuilderDialog";
+import { ImportSpreadsheetDialog } from "./ImportSpreadsheetDialog";
 import { RowTemplatesDialog } from "./RowTemplates";
 import type { Person } from "./cells";
 import { FilterEditor } from "./toolbar/FilterEditor";
@@ -230,6 +231,7 @@ export function DatabaseView({
         home={home}
         crumbs={crumbs}
         isFavorite={isFavorite}
+        props={state.props}
         readOnly={ro}
         locked={locked}
         hasSubItems={hasSubItems}
@@ -481,6 +483,7 @@ function Header({
   home,
   crumbs,
   isFavorite,
+  props = [],
   readOnly = false,
   locked = false,
   hasSubItems = false,
@@ -494,6 +497,7 @@ function Header({
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
   crumbs: Crumb[];
   isFavorite: boolean;
+  props?: Prop[];
   readOnly?: boolean;
   locked?: boolean;
   hasSubItems?: boolean;
@@ -508,6 +512,7 @@ function Header({
   const [icon, setIcon] = useState(page.iconEmoji);
   const [fav, setFav] = useState(isFavorite);
   const [saving, setSaving] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [iconOpen, setIconOpen] = useState(false);
   const [, start] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -568,6 +573,20 @@ function Header({
                     <IconUpload size={15} /> {values === "raw" ? "Export CSV" : "Export CSV as shown"}
                   </DM.Item>
                 ))}
+                <DM.Item
+                  className={itemClass}
+                  onSelect={() => {
+                    const view = new URLSearchParams(window.location.search).get("v");
+                    window.location.assign(`/api/databases/${page.id}/export?${new URLSearchParams({ ...(view ? { view } : {}), format: "xlsx" })}`);
+                  }}
+                >
+                  <IconUpload size={15} /> Export Excel (.xlsx)
+                </DM.Item>
+                {!readOnly ? (
+                  <DM.Item className={itemClass} onSelect={() => setImporting(true)}>
+                    <IconTable size={15} /> Import CSV / Excel…
+                  </DM.Item>
+                ) : null}
                 <DM.Item className={itemClass} onSelect={() => setSaving(true)}>
                   <IconTable size={15} /> Save as template…
                 </DM.Item>
@@ -653,6 +672,7 @@ function Header({
         />
       </header>
       {saving ? <SaveTemplate databaseId={page.id} defaultName={title} onClose={() => setSaving(false)} /> : null}
+      <ImportSpreadsheetDialog open={importing} onOpenChange={setImporting} databaseId={page.id} existingProps={props} />
     </>
   );
 }
