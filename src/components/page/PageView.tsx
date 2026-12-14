@@ -77,7 +77,7 @@ function IconPicker({ value, onChange, disabled }: { value: string | null; onCha
         )}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={6} className="z-50 w-72 rounded-md bg-overlay p-2 shadow-md">
+        <RP.Content align="start" sideOffset={6} className="pop-in z-50 w-72 rounded-md bg-overlay p-2 shadow-md">
           <div className="grid grid-cols-8 gap-1">
             {EMOJIS.map((e) => (
               <button key={e} type="button" onClick={() => pick(e)} className="grid size-8 place-items-center rounded-sm text-lg transition-colors hover:bg-hover">

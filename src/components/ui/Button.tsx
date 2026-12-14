@@ -12,16 +12,17 @@ export type ButtonSize = "sm" | "md" | "lg";
 /*
  * Buttons (DESIGN.md "Components"): one radius (6 px), three heights, a press scale of 0.97 on the micro spring.
  * Primary is the one accent fill on a screen; secondary a raised surface with a hairline; ghost text that gains the
- * hover fill. Hover styles apply only where the pointer can hover.
+ * hover fill. Hover styles apply only where the pointer can hover. Shadows, the top highlight, the primary glow and the
+ * focus glow come from `.btn[data-variant]` in effects.css.
  */
 const base =
-  "inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-sm border font-medium press disabled:opacity-50 disabled:pointer-events-none [&_svg]:shrink-0";
+  "inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap btn rounded-sm border font-medium press disabled:opacity-50 disabled:pointer-events-none [&_svg]:shrink-0";
 
 const variants: Record<ButtonVariant, string> = {
-  primary: "border-transparent bg-accent text-accent-ink shadow-xs hover:bg-accent-hover",
-  secondary: "border-line-strong bg-surface-raised text-ink shadow-xs hover:bg-hover hover:border-line-input dark:bg-hover dark:hover:bg-active",
+  primary: "border-transparent bg-accent text-accent-ink hover:bg-accent-hover",
+  secondary: "border-line-strong bg-surface-raised text-ink hover:bg-hover hover:border-line-input dark:bg-hover dark:hover:bg-active",
   ghost: "border-transparent bg-transparent text-ink-2 hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-pressed:bg-active aria-pressed:text-ink",
-  danger: "border-transparent bg-danger text-white shadow-xs hover:bg-danger-hover",
+  danger: "border-transparent bg-danger text-white hover:bg-danger-hover",
 };
 
 const sizes: Record<ButtonSize, string> = {
@@ -54,13 +55,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   const classes = cx(base, variants[variant], sizes[size], className);
   if (asChild) {
     return (
-      <Slot.Root ref={ref} className={classes} {...rest}>
+      <Slot.Root ref={ref} data-variant={variant} className={classes} {...rest}>
         {children}
       </Slot.Root>
     );
   }
   return (
-    <button ref={ref} type={type ?? "button"} className={classes} {...rest}>
+    <button ref={ref} type={type ?? "button"} data-variant={variant} className={classes} {...rest}>
       {icon}
       {children}
       {shortcut ? (
@@ -95,6 +96,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       ref={ref}
       type={type ?? "button"}
       aria-label={label}
+      data-variant={variant}
       className={cx(base, variants[variant], iconSizes[size], "px-0", className)}
       {...rest}
     >

@@ -145,7 +145,7 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
       {/* Each widget morphs (view transitions) on the list spring: Reckon's motion tokens. */}
       <style>{`::view-transition-group(.home-widget){animation-duration:var(--duration-spring-list);animation-timing-function:var(--ease-spring-list)}`}</style>
       {editing ? (
-        <div className="sticky top-0 z-20 -mx-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-canvas px-2 py-2">
+        <div className="sticky top-0 z-20 -mx-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-canvas frost px-2 py-2">
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="text-md font-semibold text-ink">Customize home</span>
             <span role="status" className="truncate text-sm text-ink-3">

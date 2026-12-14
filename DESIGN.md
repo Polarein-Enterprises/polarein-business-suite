@@ -96,7 +96,8 @@ Radius scale: `xs` 4 (chips, kbd), `sm` 6 (buttons, inputs, rows, menu items), `
 
 Reckon's spring tokens stay (`src/lib/motion.ts`, "Motion" in globals.css):
 
-- **Page enter:** `RouteEnter`, 4 px rise and a 200 ms fade; rows inside 8 px, 30 ms apart, capped at 180 ms.
+- **Page enter:** `RouteEnter`, 8 px rise and a 200 ms fade; rows inside 8 px, 30 ms apart, capped at 180 ms.
+- **Premium effects** (`src/app/effects.css`): top highlight (`--edge-hi`) on raised surfaces, `lift` (2 px rise + `--shadow-hover`) on cards, `frost` on sticky bars, focus glow and primary glow on `.btn`, `sheen` once on hover for number cards, `toast-timer` bars, `NumberTicker` for changing figures, gliding (layoutId) view-tab and settings-nav indicators. Grain is off unless `html[data-grain]`.
 - **Menus, popovers, tooltips:** scale from 0.96 on the popover spring from the trigger side, 150 ms fade; close in 120 ms.
 - **Dialogs and sheets:** scrim fades in, panel scales from 0.96; sheets slide 24 px on the layout spring. Use `DialogClose` for Cancel.
 - **Hover:** colour, fill, border and shadow ease over 140 ms. Press is `press` (0.97).

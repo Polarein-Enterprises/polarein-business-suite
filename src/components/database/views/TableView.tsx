@@ -605,7 +605,7 @@ export function TableView(view: ViewProps) {
             ))}
             <col style={{ width: 48 }} />
           </colgroup>
-          <thead className="sticky top-0 z-10 bg-canvas" inert={ro || undefined}>
+          <thead className="frost sticky top-0 z-10 bg-canvas" inert={ro || undefined}>
             <tr className="border-b border-(--row-line)">
               <th scope="col" style={{ ...GUTTER_STYLE, zIndex: 2 }} className="h-8 p-0">
                 {!ro && flatRows.length ? (

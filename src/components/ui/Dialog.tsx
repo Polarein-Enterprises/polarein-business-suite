@@ -39,10 +39,10 @@ function Header({ title, description }: { title: ReactNode; description?: ReactN
 }
 
 /**
- * The page behind dims under the theme's scrim with a light 2 px blur. An element, not a component: Radix's Portal
+ * The page behind dims under the theme's scrim, frosted (8 px blur, a touch more saturation). An element, not a component: Radix's Portal
  * reads the ref of each child to keep it mounted through its exit.
  */
-const overlay = <RD.Overlay className="backdrop-fade fixed inset-0 z-40 bg-scrim backdrop-blur-[2px]" />;
+const overlay = <RD.Overlay className="backdrop-fade fixed inset-0 z-40 bg-scrim backdrop-blur-sm backdrop-saturate-150" />;
 
 /** --duration-exit in globals.css. */
 const EXIT_MS = 120;
