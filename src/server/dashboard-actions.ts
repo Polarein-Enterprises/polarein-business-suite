@@ -3,17 +3,17 @@
 /*
  * 7.2.14 Dashboards (TB-14): create a `kind = 'dashboard'` page and update its multi-table widgets grid.
  */
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { dashboardWidgetsListSchema, type DashboardWidget } from "@/lib/dashboards";
+import { compactWidget, dashboardWidgetSchema } from "@/lib/dashboards";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
 import { touch } from "./page-data";
 import { getCurrentUser } from "./session";
 
-const { pages } = schema;
+const { pages, databaseViews } = schema;
 const uuid = z.uuid();
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -39,6 +39,7 @@ export async function createDashboard(input: { teamspaceId?: string | null; pare
     if (v.parentId) {
       const parent = await requirePage(user, v.parentId);
       if (parent.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
+      if (parent.kind === "database" || parent.kind === "dashboard") throw new AppError("VALIDATION", "A dashboard can't go inside a table or another dashboard.");
       home = { teamspaceId: parent.teamspaceId, ownerId: parent.ownerId };
     } else if (v.teamspaceId) {
       await requireTeamspace(user, v.teamspaceId);
@@ -66,19 +67,58 @@ export async function createDashboard(input: { teamspaceId?: string | null; pare
   });
 }
 
-/** Persists the ordered list of widgets (`view`, `chart`, `kpi`) on a Dashboard page. */
-export async function saveDashboardWidgets(pageId: string, widgets: DashboardWidget[]) {
-  return run(async () => {
-    const user = await getCurrentUser();
-    const page = await requirePage(user, uuid.parse(pageId), "edit");
-    if (page.kind !== "dashboard" || page.deletedAt) throw new AppError("VALIDATION", "Page isn't an active dashboard.");
-    const parsed = dashboardWidgetsListSchema.parse(widgets);
-    await db
-      .update(pages)
-      .set({
-        props: { ...(page.props ?? {}), widgets: parsed },
-        ...touch(user),
-      })
-      .where(eq(pages.id, page.id));
+type Stored = { id?: unknown } & Record<string, unknown>;
+
+/**
+ * Changes one dashboard's widget list under a row lock, so two editors changing different widgets don't
+ * overwrite each other (each call patches by widget id against the stored list, not a client copy).
+ * No layout refresh: nothing in the sidebar changes, and the other widgets keep their data.
+ */
+async function changeWidgets<T>(pageId: string, fn: (list: Stored[]) => { list: Stored[]; out: T }) {
+  const user = await getCurrentUser();
+  const page = await requirePage(user, uuid.parse(pageId), "edit");
+  if (page.kind !== "dashboard" || page.deletedAt) throw new AppError("VALIDATION", "Page isn't an active dashboard.");
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select({ props: pages.props }).from(pages).where(eq(pages.id, page.id)).for("update");
+    const cur = Array.isArray(row?.props?.widgets) ? (row.props.widgets as Stored[]) : [];
+    const { list, out } = fn(cur);
+    if (list.length > 40) throw new AppError("VALIDATION", "A dashboard holds at most 40 widgets.");
+    await tx.update(pages).set({ props: { ...(row?.props ?? {}), widgets: list }, ...touch(user) }).where(eq(pages.id, page.id));
+    return { out, page };
   });
+}
+
+const widgetPatch = dashboardWidgetSchema.omit({ id: true, kind: true }).partial();
+
+/** Appends a widget. */
+export async function addDashboardWidget(pageId: string, widget: unknown) {
+  return run(async () => {
+    const w = compactWidget(widget);
+    await changeWidgets(pageId, (list) => {
+      if (list.some((x) => x.id === w.id)) throw new AppError("CONFLICT", "That widget already exists.");
+      return { list: [...list, w], out: null };
+    });
+  }, false);
+}
+
+/** Patches one widget by id (span, title, linked view, config). */
+export async function updateDashboardWidget(pageId: string, widgetId: string, patch: unknown) {
+  return run(async () => {
+    const p = widgetPatch.parse(patch);
+    await changeWidgets(pageId, (list) => {
+      const i = list.findIndex((x) => x.id === widgetId);
+      if (i < 0) throw new AppError("NOT_FOUND", "That widget was removed.");
+      const next = compactWidget({ ...list[i], ...p, config: p.config !== undefined ? p.config : list[i].config });
+      return { list: list.map((x, j) => (j === i ? next : x)), out: null };
+    });
+  }, false);
+}
+
+/** Removes a widget and the linked view it created (its database_views row on this page). */
+export async function removeDashboardWidget(pageId: string, widgetId: string) {
+  return run(async () => {
+    const id = z.string().min(1).max(64).parse(widgetId);
+    const { page } = await changeWidgets(pageId, (list) => ({ list: list.filter((x) => x.id !== id), out: null }));
+    await db.delete(databaseViews).where(and(eq(databaseViews.hostPageId, page.id), eq(databaseViews.hostBlockId, id)));
+  }, false);
 }

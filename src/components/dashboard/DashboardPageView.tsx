@@ -2,27 +2,43 @@
 
 /*
  * 7.2.14 Dashboard view (`pages.kind === "dashboard"`): combines linked database views, charts and KPI
- * figures from several tables in a clean 2-column grid.
+ * figures from several tables in a 2-column grid. Each change saves one widget by id (dashboard-actions.ts),
+ * so co-editors don't overwrite each other and the other widgets keep their data.
  */
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { Fragment, useEffect, useState, useTransition } from "react";
-import { setFavorite, updatePageMeta } from "@/server/actions";
-import { saveDashboardWidgets } from "@/server/dashboard-actions";
+import { useRouter } from "next/navigation";
+import { DropdownMenu as DM } from "radix-ui";
+import { Fragment, useEffect, useRef, useState, useTransition, type ComponentType } from "react";
+import { movePage, setFavorite, updatePageMeta } from "@/server/actions";
+import { addDashboardWidget, removeDashboardWidget, updateDashboardWidget } from "@/server/dashboard-actions";
 import { createLinkedView, listTablesForLinkedView } from "@/server/linked-view-actions";
+import { menuClass, itemClass } from "@/components/database/AddMenu";
 import { EmbeddedDatabaseView } from "@/components/database/EmbeddedDatabaseView";
+import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButton";
 import { ComponentBody } from "@/components/editor/components/ComponentBlock";
 import { Settings } from "@/components/editor/components/Settings";
+import { Destinations } from "@/components/page-tools/Destinations";
+import { usePageActions } from "@/components/page-tools/PageMenu";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendButton } from "@/components/share/SendDialog";
 import { Button, IconButton } from "@/components/ui/Button";
+import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
+import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
-import { IconClose, IconDashboard, IconPlus, IconStar, IconStarFilled } from "@/components/ui/icons";
+import { IconArrowUpRight, IconClose, IconCopy, IconEye, IconLink, IconMore, IconPlus, IconStar, IconStarFilled, IconTable, IconTrash } from "@/components/ui/icons";
 import { atLeast, type Level } from "@/lib/access";
 import { DEFAULTS } from "@/lib/components";
 import type { DashboardWidget } from "@/lib/dashboards";
 
+const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level; commentsOnly?: boolean }>;
+
 type Crumb = { id: string; title: string; iconEmoji: string | null };
+type Patch = Partial<Omit<DashboardWidget, "id" | "kind" | "denied">>;
+
+const KIND_LABEL: Record<DashboardWidget["kind"], string> = { view: "Linked view", chart: "Chart", kpi: "Number" };
+const NO_ACCESS = <p className="py-2 text-sm text-ink-3">No access</p>;
 
 export function DashboardPageView({
   page,
@@ -30,6 +46,7 @@ export function DashboardPageView({
   crumbs,
   isFavorite,
   initialWidgets,
+  userName,
   level = "edit",
   publicLink = null,
 }: {
@@ -38,57 +55,100 @@ export function DashboardPageView({
   crumbs: Crumb[];
   isFavorite: boolean;
   initialWidgets: DashboardWidget[];
+  userName: string;
   level?: Level;
   publicLink?: "view" | "comment" | null;
 }) {
+  const router = useRouter();
   const canEdit = atLeast(level, "edit");
   const [title, setTitle] = useState(page.title);
   const [fav, setFav] = useState(isFavorite);
   const [widgets, setWidgets] = useState<DashboardWidget[]>(initialWidgets);
-  const [pickingTableFor, setPickingTableFor] = useState<string | null>(null);
-  const [tables, setTables] = useState<{ id: string; title: string; iconEmoji: string | null }[]>([]);
+  const [tables, setTables] = useState<{ id: string; title: string; iconEmoji: string | null }[] | null>(null);
+  const [removing, setRemoving] = useState<DashboardWidget | null>(null);
+  const [moving, setMoving] = useState(false);
   const [, start] = useTransition();
+  const { status, show } = useUndo();
+  const actions = usePageActions(page.id, home.href, show);
+  // Settings typed into a widget save once the typing pauses: one timer and one pending patch per widget.
+  const pending = useRef(new Map<string, { patch: Patch; timer: ReturnType<typeof setTimeout> }>());
 
+  // Leaving the page saves settings still waiting for their pause.
   useEffect(() => {
-    if (!pickingTableFor || tables.length) return;
-    void listTablesForLinkedView().then((r) => {
-      if (r.ok) setTables(r.data);
-    });
-  }, [pickingTableFor, tables.length]);
+    const map = pending.current;
+    return () => {
+      for (const [id, p] of map) {
+        clearTimeout(p.timer);
+        void updateDashboardWidget(page.id, id, p.patch);
+      }
+      map.clear();
+    };
+  }, [page.id]);
 
-  const commitWidgets = (next: DashboardWidget[]) => {
-    setWidgets(next);
-    start(async () => {
-      const r = await saveDashboardWidgets(page.id, next);
-      if (!r.ok) alert(r.error);
-    });
-  };
+  const needsTables = widgets.some((w) => w.kind === "view" && !w.viewId && !w.denied);
+  useEffect(() => {
+    if (!needsTables || tables) return;
+    void listTablesForLinkedView().then((r) => setTables(r.ok ? r.data : []));
+  }, [needsTables, tables]);
+
+  const fail = (error: string) => show(error);
 
   const addWidget = (kind: DashboardWidget["kind"]) => {
-    const id = crypto.randomUUID().slice(0, 8);
-    const widget: DashboardWidget = {
-      id,
-      kind,
-      span: kind === "view" ? 2 : 1,
-      config: { ...DEFAULTS },
-    };
-    commitWidgets([...widgets, widget]);
-    if (kind === "view") setPickingTableFor(id);
+    const widget: DashboardWidget = { id: crypto.randomUUID().slice(0, 8), kind, span: kind === "view" ? 2 : 1, config: { ...DEFAULTS } };
+    setWidgets((ws) => [...ws, widget]);
+    start(async () => {
+      const r = await addDashboardWidget(page.id, widget);
+      if (!r.ok) {
+        setWidgets((ws) => ws.filter((w) => w.id !== widget.id));
+        fail(r.error);
+      }
+    });
   };
 
-  const updateWidget = (id: string, patch: Partial<DashboardWidget>) => {
-    commitWidgets(widgets.map((w) => (w.id === id ? { ...w, ...patch } : w)));
+  const save = (id: string, patch: Patch) =>
+    start(async () => {
+      const r = await updateDashboardWidget(page.id, id, patch);
+      if (!r.ok) fail(r.error);
+    });
+
+  const updateWidget = (id: string, patch: Patch, debounce = false) => {
+    setWidgets((ws) => ws.map((w) => (w.id === id ? { ...w, ...patch } : w)));
+    const p = pending.current.get(id);
+    if (p) clearTimeout(p.timer);
+    const merged = { ...p?.patch, ...patch };
+    if (!debounce) {
+      pending.current.delete(id);
+      return save(id, merged);
+    }
+    pending.current.set(id, { patch: merged, timer: setTimeout(() => (pending.current.delete(id), save(id, merged)), 500) });
   };
 
-  const removeWidget = (id: string) => {
-    commitWidgets(widgets.filter((w) => w.id !== id));
+  const removeWidget = (w: DashboardWidget) => {
+    const p = pending.current.get(w.id);
+    if (p) clearTimeout(p.timer);
+    pending.current.delete(w.id);
+    setWidgets((ws) => ws.filter((x) => x.id !== w.id));
+    start(async () => {
+      const r = await removeDashboardWidget(page.id, w.id);
+      if (!r.ok) {
+        setWidgets((ws) => [...ws, w]);
+        fail(r.error);
+      }
+    });
   };
 
-  const sep = <span className="text-ink-3">/</span>;
+  const pickTable = (w: DashboardWidget, t: { id: string; title: string }) =>
+    start(async () => {
+      const r = await createLinkedView({ hostPageId: page.id, hostBlockId: w.id, databaseId: t.id });
+      if (!r.ok) return fail(r.error);
+      updateWidget(w.id, { viewId: r.data.viewId, databaseId: t.id, title: t.title });
+    });
+
+  const sep = <span className="text-ink-4">/</span>;
 
   return (
-    <article className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 pb-16">
-      <div className="flex flex-wrap items-center gap-2">
+    <article className="flex w-full max-w-[1200px] flex-col gap-6 pb-16">
+      <div className="flex items-center gap-2">
         <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-ink-2">
           <Link href={home.href} className="hover:text-ink">
             <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} className="mr-1 align-[-2px]" />
@@ -108,9 +168,10 @@ export function DashboardPageView({
             {title || "Untitled dashboard"}
           </span>
         </nav>
-        <span className="ml-auto flex items-center gap-1">
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
           <ShareButton pageId={page.id} />
-          <SendButton pageId={page.id} />
+          <SendButton pageId={page.id} notify={show} />
           <IconButton
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
             icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />}
@@ -119,14 +180,45 @@ export function DashboardPageView({
               start(async () => void (await setFavorite(page.id, !fav)));
             }}
           />
+          <CommentsButton />
+          <DM.Root modal={false}>
+            <DM.Trigger asChild>
+              <IconButton label="Page options" icon={<IconMore size={16} />} />
+            </DM.Trigger>
+            <DM.Portal>
+              <DM.Content align="end" sideOffset={4} collisionPadding={12} className={menuClass}>
+                <DM.Item className={itemClass} onSelect={() => void actions.copyLink()}>
+                  <IconLink size={15} /> Copy link
+                </DM.Item>
+                <DM.Item className={itemClass} onSelect={() => window.dispatchEvent(new Event(COMMENTS_EVENT))}>
+                  <IconEye size={15} /> Open comments
+                </DM.Item>
+                {canEdit ? (
+                  <>
+                    <DM.Item className={itemClass} onSelect={actions.duplicate}>
+                      <IconCopy size={15} /> Duplicate
+                    </DM.Item>
+                    <DM.Item className={itemClass} onSelect={() => setMoving(true)}>
+                      <IconArrowUpRight size={15} /> Move to…
+                    </DM.Item>
+                    <DM.Separator className="my-1 h-px bg-line" />
+                    <DM.Item className={itemClass} onSelect={actions.trash}>
+                      <IconTrash size={15} /> Move to Trash
+                    </DM.Item>
+                  </>
+                ) : null}
+              </DM.Content>
+            </DM.Portal>
+          </DM.Root>
         </span>
       </div>
 
       <PublicBanner level={publicLink} />
+      <Editor pageId={page.id} userName={userName} level={level} commentsOnly />
 
-      <header className="flex flex-wrap items-center justify-between gap-3 pt-2">
+      {/* Under sm the add buttons take their own row, so the title keeps the full width. */}
+      <header className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center">
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          <IconDashboard size={28} className="shrink-0 text-ink-3" />
           {canEdit ? (
             <input
               value={title}
@@ -136,30 +228,31 @@ export function DashboardPageView({
               onBlur={() => {
                 if (title !== page.title) start(async () => void (await updatePageMeta(page.id, { title })));
               }}
-              className="w-full min-w-0 bg-transparent text-page-title font-semibold text-ink outline-none placeholder:text-ink-3"
+              className="w-full min-w-0 bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
             />
           ) : (
-            <h1 className="truncate text-page-title font-semibold text-ink">{title || "Untitled dashboard"}</h1>
+            <h1 className="min-w-0 truncate text-page-title font-bold text-ink">{title || "Untitled dashboard"}</h1>
           )}
         </div>
         {canEdit ? (
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />} onClick={() => addWidget("view")}>
-              Linked view
-            </Button>
-            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />} onClick={() => addWidget("chart")}>
-              Chart
-            </Button>
-            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />} onClick={() => addWidget("kpi")}>
-              Number
-            </Button>
+            {(["view", "chart", "kpi"] as const).map((k) => (
+              <Button key={k} size="sm" variant="ghost" icon={<IconPlus size={14} />} onClick={() => addWidget(k)}>
+                {KIND_LABEL[k]}
+              </Button>
+            ))}
           </div>
         ) : null}
       </header>
 
       {!widgets.length ? (
-        <div className="rounded-md border border-dashed border-line px-6 py-12 text-center">
-          <p className="text-base text-ink-2">Build a multi-table dashboard by adding linked views, charts or KPI numbers.</p>
+        <div className="flex flex-col items-start gap-3 py-6">
+          <p className="text-base text-ink-2">{canEdit ? "This dashboard has no widgets yet." : "This dashboard is empty."}</p>
+          {canEdit ? (
+            <Button variant="primary" icon={<IconPlus size={14} />} onClick={() => addWidget("view")}>
+              Add a linked view
+            </Button>
+          ) : null}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -167,78 +260,49 @@ export function DashboardPageView({
             <section
               key={w.id}
               className={cx(
-                "flex flex-col gap-2 rounded-md border border-line bg-surface/20 p-4",
+                "group/component flex min-w-0 flex-col gap-3 rounded-md border border-line bg-surface-raised p-4 shadow-xs max-sm:p-3",
                 w.span === 2 ? "md:col-span-2" : "md:col-span-1",
               )}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm font-semibold text-ink-2">
-                  {w.title || w.config?.title || (w.kind === "view" ? "Linked view" : w.kind === "chart" ? "Chart" : "Number")}
-                </span>
+              <div className="-my-1 flex min-h-7 items-center justify-between gap-2">
+                <h2 className="min-w-0 truncate text-sm font-semibold text-ink">{(!w.denied && (w.title || w.config?.title)) || KIND_LABEL[w.kind]}</h2>
                 {canEdit ? (
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => updateWidget(w.id, { span: w.span === 2 ? 1 : 2 })}
-                      className="rounded px-1.5 py-0.5 text-xs text-ink-3 hover:bg-hover hover:text-ink"
-                      title="Toggle width"
-                    >
-                      {w.span === 2 ? "Full width" : "Half width"}
-                    </button>
-                    {w.kind !== "view" ? (
-                      <Settings
-                        kind={w.kind}
-                        config={w.config ?? DEFAULTS}
-                        onChange={(config) => updateWidget(w.id, { config, title: config.title || w.title })}
-                      />
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <Button size="sm" variant="ghost" onClick={() => updateWidget(w.id, { span: w.span === 2 ? 1 : 2 })} className="hidden text-xs text-ink-3 md:inline-flex">
+                      {w.span === 2 ? "Half width" : "Full width"}
+                    </Button>
+                    {w.kind !== "view" && !w.denied ? (
+                      <Settings kind={w.kind} config={w.config ?? DEFAULTS} onChange={(config) => updateWidget(w.id, { config }, true)} />
                     ) : null}
-                    <button
-                      type="button"
-                      aria-label="Remove widget"
-                      onClick={() => removeWidget(w.id)}
-                      className="grid size-6 place-items-center text-ink-3 hover:text-ink"
-                    >
-                      <IconClose size={13} />
-                    </button>
+                    <IconButton label="Remove widget" icon={<IconClose size={14} />} size="sm" className="text-ink-3" onClick={() => setRemoving(w)} />
                   </div>
                 ) : null}
               </div>
 
-              {w.kind === "view" ? (
+              {w.denied ? (
+                NO_ACCESS
+              ) : w.kind === "view" ? (
                 w.viewId ? (
                   <EmbeddedDatabaseView viewId={w.viewId} compact />
-                ) : (
-                  <div className="flex flex-col gap-2 py-2">
-                    <p className="text-sm text-ink-3">Pick a table to show in this widget:</p>
+                ) : canEdit ? (
+                  <div className="flex flex-col gap-2 py-1">
+                    <p className="text-sm text-ink-3">{tables === null ? "Loading tables…" : tables.length ? "Pick a table to show:" : "No tables you can open."}</p>
                     <div className="flex flex-wrap gap-1.5">
-                      {tables.map((t) => (
-                        <button
+                      {tables?.map((t) => (
+                        <Button
                           key={t.id}
-                          type="button"
-                          onClick={() => {
-                            void createLinkedView({ hostPageId: page.id, hostBlockId: w.id, databaseId: t.id }).then((r) => {
-                              if (!r.ok) return alert(r.error);
-                              updateWidget(w.id, { viewId: r.data.viewId, databaseId: t.id, title: t.title });
-                              setPickingTableFor(null);
-                            });
-                          }}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-xs border border-line bg-canvas px-2.5 text-sm text-ink-2 hover:border-line-strong hover:text-ink"
+                          size="sm"
+                          onClick={() => pickTable(w, t)}
+                          icon={t.iconEmoji ? <span>{t.iconEmoji}</span> : <IconTable size={15} className="text-ink-3" />}
+                          className="max-w-full"
                         >
-                          <span>{t.iconEmoji ?? "🗃️"}</span>
-                          <span>{t.title}</span>
-                        </button>
+                          <span className="truncate">{t.title || "Untitled"}</span>
+                        </Button>
                       ))}
-                      {!tables.length ? (
-                        <button
-                          type="button"
-                          onClick={() => setPickingTableFor(w.id)}
-                          className="text-xs text-ink-2 underline"
-                        >
-                          Load tables
-                        </button>
-                      ) : null}
                     </div>
                   </div>
+                ) : (
+                  <p className="py-2 text-sm text-ink-3">No table chosen yet.</p>
                 )
               ) : (
                 <ComponentBody kind={w.kind} c={w.config ?? DEFAULTS} />
@@ -247,6 +311,44 @@ export function DashboardPageView({
           ))}
         </div>
       )}
+
+      <Dialog
+        open={Boolean(removing)}
+        onOpenChange={(o) => !o && setRemoving(null)}
+        title="Remove widget?"
+        description={removing?.kind === "view" ? "The widget and its linked view are removed. The table and its rows stay." : "The widget is removed. The table and its rows stay."}
+        footer={
+          <>
+            <DialogClose asChild>
+              <Button variant="ghost">Cancel</Button>
+            </DialogClose>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (removing) removeWidget(removing);
+                setRemoving(null);
+              }}
+            >
+              Remove
+            </Button>
+          </>
+        }
+      />
+      {moving ? (
+        <Dialog open onOpenChange={(o) => !o && setMoving(false)} title="Move to" description={`Move “${title || "Untitled dashboard"}”.`}>
+          <Destinations
+            exclude={page.id}
+            onSelect={async (d) => {
+              const r = await movePage({ pageId: page.id, parentId: d.parentId, teamspaceId: d.teamspaceId });
+              if (!r.ok) return show(r.error);
+              setMoving(false);
+              show(`Moved to ${d.label}`);
+              router.refresh();
+            }}
+          />
+        </Dialog>
+      ) : null}
+      <UndoStatus status={status} toast />
     </article>
   );
 }

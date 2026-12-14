@@ -3,7 +3,7 @@
  * combining linked database views, charts and KPI numbers from multiple tables in a responsive grid.
  */
 import { z } from "zod";
-import { DEFAULTS, parseConfig, type Config } from "./components";
+import { DEFAULTS, parseConfig, stringifyConfig, type Config } from "./components";
 
 export type DashboardWidget = {
   id: string;
@@ -13,6 +13,8 @@ export type DashboardWidget = {
   viewId?: string | null;
   databaseId?: string | null;
   config?: Config;
+  /** Set on the server for a viewer who can't open the widget's table; never stored. */
+  denied?: boolean;
 };
 
 export const dashboardWidgetSchema = z.object({
@@ -47,3 +49,22 @@ export function parseDashboardWidgets(rawProps: Record<string, unknown> | null |
   }
   return out;
 }
+
+/** The stored form of a widget: validated, unknown keys dropped, config reduced to its non-default keys (L6). */
+export function compactWidget(raw: unknown): z.infer<typeof dashboardWidgetSchema> {
+  const w = dashboardWidgetSchema.parse(raw);
+  const config = w.config === undefined ? {} : JSON.parse(stringifyConfig(parseConfig(typeof w.config === "string" ? w.config : JSON.stringify(w.config))));
+  const { config: _c, ...rest } = w;
+  return Object.keys(config).length ? { ...rest, config } : rest;
+}
+
+/** The table a widget reads: the linked view's table, or a chart's or number's tableId. */
+export const widgetSource = (w: DashboardWidget) => w.databaseId ?? w.config?.tableId ?? null;
+
+/** M1: a widget whose table the viewer can't open keeps only its id, kind and width, so no title or config leaks. */
+export const maskDeniedWidgets = (widgets: DashboardWidget[], canOpen: (tableId: string) => boolean): DashboardWidget[] =>
+  widgets.map((w) => {
+    // Both ids count: a widget carrying a databaseId and a different config.tableId mustn't slip past on the first.
+    const srcs = [w.databaseId, w.config?.tableId].filter((x): x is string => Boolean(x));
+    return srcs.some((s) => !canOpen(s)) ? { id: w.id, kind: w.kind, span: w.span, denied: true } : w;
+  });

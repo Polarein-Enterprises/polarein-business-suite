@@ -2,6 +2,8 @@
  * 7.2.13 Field dependency impact analysis (TB-13): pure detector of what depends on a column
  * (formulas, rollups, views/linked views, templates, buttons, forms) before deleting, renaming or retyping it.
  */
+import { parseButtonBlockConfig } from "./buttons";
+import { parseConfig, type Config } from "./components";
 import type { PropConfig, PropType } from "./props/types";
 import { propIdsOf, readViewSpec } from "./views/spec";
 
@@ -19,6 +21,8 @@ export type ImpactView = {
   databasePageId: string;
   hostPageId: string | null;
   hostPageTitle?: string | null;
+  /** Set on a personal view (TB-4). */
+  ownerId?: string | null;
   spec: unknown;
 };
 
@@ -31,9 +35,16 @@ export type ImpactTemplate = {
 export type ImpactForm = {
   id: string;
   title: string;
-  fields: { propId: string }[];
+  /** label: the form's own label for the field; without one the form shows the column's name. */
+  fields: { propId: string; label?: string }[];
   defaults?: Record<string, unknown>;
 };
+
+/** A dashboard page's chart and number widgets (their config holds tableId and column ids). */
+export type ImpactDashboard = { id: string; title: string; widgets: { kind: string; config?: unknown }[] };
+
+/** A component or button block inside a page body (props as stored: config is a JSON string). */
+export type ImpactBlock = { pageId?: string; pageTitle: string; type: "component" | "button"; kind?: string; config: string; ownDatabaseId?: string | null };
 
 export type PropImpact = {
   propId: string;
@@ -44,8 +55,29 @@ export type PropImpact = {
   templates: string[];
   buttons: string[];
   forms: string[];
+  dashboards: string[];
+  blocks: string[];
+  relations: string[];
+  /** Dependents that show the column's name (forms without their own label), the only ones a rename touches. */
+  renames: string[];
   total: number;
 };
+
+/** Column ids a page component's settings read, when it reads this table. */
+function componentRefs(c: Config): string[] {
+  return [c.groupBy, c.valueProp, c.statusProp, c.dateProp, c.sort?.propId, ...c.filters.map((f) => f.propId), ...c.fields, ...c.required, ...Object.keys(c.values)].filter((x): x is string => Boolean(x));
+}
+
+/** Whether button actions write this column of this table (add_row targets its table; edit_rows its own table unless set). */
+function buttonWrites(actions: unknown, ownDb: string | null | undefined, databaseId: string, propId: string): boolean {
+  if (!Array.isArray(actions)) return false;
+  return actions.some((a) => {
+    if (!a || typeof a !== "object") return false;
+    const x = a as { type?: string; databaseId?: string; values?: Record<string, unknown> };
+    const target = x.type === "add_row" ? x.databaseId : x.type === "edit_rows" ? (x.databaseId ?? ownDb) : null;
+    return target === databaseId && Boolean(x.values && Object.prototype.hasOwnProperty.call(x.values, propId));
+  });
+}
 
 function astCrossRefs(ast: unknown): [string, string][] {
   const out: [string, string][] = [];
@@ -68,8 +100,12 @@ export function analyzePropImpact(input: {
   views: ImpactView[];
   templates: ImpactTemplate[];
   forms?: ImpactForm[];
+  /** Button columns on other tables (any of their actions may target this one). */
+  remoteButtons?: ImpactProp[];
+  dashboards?: ImpactDashboard[];
+  blocks?: ImpactBlock[];
 }): PropImpact {
-  const { propId, databaseId, props, remoteProps = [], views, templates, forms = [] } = input;
+  const { propId, databaseId, props, remoteProps = [], views, templates, forms = [], remoteButtons = [], dashboards = [], blocks = [] } = input;
   const formulas: string[] = [];
   const rollups: string[] = [];
   const viewNames: string[] = [];
@@ -77,6 +113,10 @@ export function analyzePropImpact(input: {
   const templateNames: string[] = [];
   const buttons: string[] = [];
   const formNames: string[] = [];
+  const dashboardNames: string[] = [];
+  const blockNames: string[] = [];
+  const relations: string[] = [];
+  const renames: string[] = [];
 
   // Same-table relations pointing to this database (or relations on remote tables pointing to this database).
   const remoteRelIdsPointingHere = new Set(
@@ -101,14 +141,23 @@ export function analyzePropImpact(input: {
       if (cfg.rollup.relationPropId === propId || (localSelfRelIds.has(cfg.rollup.relationPropId) && cfg.rollup.targetPropId === propId)) {
         rollups.push(p.name);
       }
-    } else if (p.type === "button" && Array.isArray(cfg.button?.actions)) {
-      const hits = cfg.button.actions.some((a) => {
-        if (!a || typeof a !== "object") return false;
-        const vals = (a as { values?: Record<string, unknown> }).values;
-        return Boolean(vals && Object.prototype.hasOwnProperty.call(vals, propId));
-      });
-      if (hits) buttons.push(p.name);
+    } else if (p.type === "button" && buttonWrites(cfg.button?.actions, databaseId, databaseId, propId)) {
+      buttons.push(p.name);
     }
+  }
+
+  const seenButtons = new Set<string>();
+  for (const p of [...remoteProps, ...remoteButtons]) {
+    if (p.type !== "button" || p.databasePageId === databaseId || seenButtons.has(p.id)) continue;
+    seenButtons.add(p.id);
+    if (buttonWrites(p.config?.button?.actions, p.databasePageId, databaseId, propId)) buttons.push(`${p.name} (other table)`);
+  }
+
+  const target = props.find((p) => p.id === propId);
+  const pairedId = target?.type === "relation" ? target.config?.relation?.pairedPropId : null;
+  if (pairedId) {
+    const partner = [...props, ...remoteProps].find((p) => p.id === pairedId);
+    relations.push(partner ? `${partner.name} (paired relation)` : "The paired relation column");
   }
 
   for (const p of remoteProps) {
@@ -126,8 +175,8 @@ export function analyzePropImpact(input: {
 
   const fakeProps = props.map((p) => ({ id: p.id }));
   for (const v of views) {
-    const parsed = readViewSpec(v.spec, fakeProps);
-    const ids = new Set(propIdsOf(parsed));
+    // Only real uses: readViewSpec lists every column in `props` (order and widths), which isn't a dependency.
+    const ids = new Set(propIdsOf({ ...readViewSpec(v.spec, fakeProps), props: [] }));
     if (ids.has(propId)) {
       if (v.hostPageId) linkedViews.push(v.hostPageTitle ? `${v.name} (on ${v.hostPageTitle})` : v.name);
       else viewNames.push(v.name);
@@ -144,10 +193,61 @@ export function analyzePropImpact(input: {
     const inFields = f.fields.some((x) => x.propId === propId);
     const inDefaults = Boolean(f.defaults && Object.prototype.hasOwnProperty.call(f.defaults, propId));
     if (inFields || inDefaults) formNames.push(f.title);
+    if (f.fields.some((x) => x.propId === propId && !x.label?.trim())) renames.push(f.title);
   }
 
-  const total = formulas.length + rollups.length + viewNames.length + linkedViews.length + templateNames.length + buttons.length + formNames.length;
-  return { propId, formulas, rollups, views: viewNames, linkedViews, templates: templateNames, buttons, forms: formNames, total };
+  for (const d of dashboards) {
+    const hit = d.widgets.some((w) => {
+      if (w.kind !== "chart" && w.kind !== "kpi") return false;
+      const c = parseConfig(typeof w.config === "string" ? w.config : JSON.stringify(w.config ?? {}));
+      return c.tableId === databaseId && componentRefs(c).includes(propId);
+    });
+    if (hit) dashboardNames.push(d.title || "Untitled dashboard");
+  }
+
+  for (const b of blocks) {
+    if (b.type === "button") {
+      if (buttonWrites(parseButtonBlockConfig(b.config).actions, b.ownDatabaseId, databaseId, propId)) blockNames.push(`Button on ${b.pageTitle}`);
+      continue;
+    }
+    const c = parseConfig(b.config);
+    if (c.tableId !== databaseId) continue;
+    const refs = componentRefs(c);
+    // A form with no field list asks every column, and shows each column's name.
+    if (refs.includes(propId) || (b.kind === "form" && !c.fields.length)) {
+      const name = `${b.kind ? b.kind[0].toUpperCase() + b.kind.slice(1) : "Component"} on ${b.pageTitle}`;
+      blockNames.push(name);
+      if (b.kind === "form" && (!c.fields.length || c.fields.includes(propId))) renames.push(name);
+    }
+  }
+
+  const uniq = (xs: string[]) => [...new Set(xs)];
+  const out = {
+    propId,
+    formulas: uniq(formulas),
+    rollups: uniq(rollups),
+    views: uniq(viewNames),
+    linkedViews: uniq(linkedViews),
+    templates: uniq(templateNames),
+    buttons: uniq(buttons),
+    forms: uniq(formNames),
+    dashboards: uniq(dashboardNames),
+    blocks: uniq(blockNames),
+    relations,
+    renames: uniq(renames),
+  };
+  const total = out.formulas.length + out.rollups.length + out.views.length + out.linkedViews.length + out.templates.length + out.buttons.length + out.forms.length + out.dashboards.length + out.blocks.length + out.relations.length;
+  return { ...out, total };
+}
+
+/**
+ * What a rename touches. Formulas, rollups, views, buttons and templates store column ids, so they keep
+ * working; only dependents that show the name (forms without their own label) are listed.
+ * ponytail: CSV exports read the current name when they run, so there is nothing stored to warn about.
+ */
+export function renameImpact(impact: PropImpact): PropImpact {
+  const empty = { formulas: [], rollups: [], views: [], linkedViews: [], templates: [], buttons: [], dashboards: [], blocks: [], relations: [] };
+  return { ...empty, propId: impact.propId, forms: impact.renames, renames: impact.renames, total: impact.renames.length };
 }
 
 /** Human summary lines of impacted dependents for confirmation dialogs. */
@@ -160,5 +260,31 @@ export function impactSummaryLines(impact: PropImpact): string[] {
   if (impact.templates.length) lines.push(`Row templates: ${impact.templates.join(", ")}`);
   if (impact.buttons.length) lines.push(`Buttons: ${impact.buttons.join(", ")}`);
   if (impact.forms.length) lines.push(`Forms: ${impact.forms.join(", ")}`);
+  if (impact.dashboards.length) lines.push(`Dashboards: ${impact.dashboards.join(", ")}`);
+  if (impact.blocks.length) lines.push(`Page blocks: ${impact.blocks.join(", ")}`);
+  if (impact.relations.length) lines.push(`Relations: ${impact.relations.join(", ")}`);
   return lines;
+}
+
+export const HIDDEN_PAGE = "a page you can't open";
+type ImpactInput = Parameters<typeof analyzePropImpact>[0];
+
+/**
+ * M1: the input as one viewer may see it. Pages, dashboards and tables they can't open, and other people's
+ * personal views, still count (the column is still used) but under a neutral name.
+ */
+export function redactImpactInput(input: ImpactInput, me: string, canOpen: (pageId: string) => boolean): ImpactInput {
+  const hideProp = (p: ImpactProp) => (canOpen(p.databasePageId) ? p : { ...p, name: "A column in a table you can't open" });
+  return {
+    ...input,
+    remoteProps: input.remoteProps?.map(hideProp),
+    remoteButtons: input.remoteButtons?.map(hideProp),
+    views: input.views.map((v) => ({
+      ...v,
+      name: v.ownerId && v.ownerId !== me ? "Someone's personal view" : v.name,
+      hostPageTitle: v.hostPageId && !canOpen(v.hostPageId) ? HIDDEN_PAGE : v.hostPageTitle,
+    })),
+    dashboards: input.dashboards?.map((d) => (canOpen(d.id) ? d : { ...d, title: HIDDEN_PAGE })),
+    blocks: input.blocks?.map((b) => (b.pageId && !canOpen(b.pageId) ? { ...b, pageTitle: HIDDEN_PAGE } : b)),
+  };
 }
