@@ -26,21 +26,28 @@ export function parseExportFile(text: string): ExportPage | null {
 
 /**
  * Notion-flavoured markdown -> CommonMark that BlockNote's parser reads. Links to exported pages go
- * through `link` (notion id without dashes -> PBS path, or null to keep the Notion URL).
+ * through `link` (notion id without dashes -> PBS path, or null: Notion links then become plain text).
  * ponytail: regex conversion of the tags Notion's export uses; anything unknown keeps its text and
  * loses the tag. Good enough for a test import, not a round trip.
  */
 export function notionToMarkdown(src: string, link: (notionId: string) => string | null): string {
-  const href = (url: string) => {
+  const NOTION = "https?://(?:[\\w-]+\\.)*notion\\.(?:so|com|site)\\b[^\\s)<>\\]\"']*";
+  /** Imported page -> PBS link; other Notion URL -> plain label (none if the label is an address or "link"); anything else stays a link. */
+  const mk = (label: string, url: string, title = "") => {
+    label = label.trim();
     const id = /([0-9a-f]{32})/i.exec(url.replace(/-/g, ""))?.[1];
-    return (id && link(id.toLowerCase())) ?? url;
+    const path = id && link(id.toLowerCase());
+    if (path) return `[${label || title || "link"}](${path})`;
+    if (new RegExp(`^${NOTION}$`, "i").test(url)) return !label || /^(link|https?:\/\/\S*)$/i.test(label) ? title : label;
+    return `[${label || title || "link"}](${url})`;
   };
   const attr = (tag: string, name: string) => new RegExp(`${name}="([^"]*)"`).exec(tag)?.[1] ?? "";
   let s = src;
   // Child pages and databases: one link per line.
-  s = s.replace(/<(page|database)\b([^>]*)>([\s\S]*?)<\/\1>/g, (_, kind, a, t) => `\n${kind === "database" ? "🗃️" : "📄"} [${t.trim() || "Untitled"}](${href(attr(a, "url"))})\n`);
-  s = s.replace(/<mention\b([^>]*)>([\s\S]*?)<\/mention>/g, (_, a, t) => `[${t.trim() || "link"}](${href(attr(a, "url"))})`);
-  s = s.replace(/<mention\b([^>]*)\/>/g, (_, a) => `[link](${href(attr(a, "url"))})`);
+  s = s.replace(/<(page|database)\b([^>]*)>([\s\S]*?)<\/\1>/g, (_, kind, a, t) => `\n${kind === "database" ? "🗃️" : "📄"} ${mk(t.trim() || "Untitled", attr(a, "url"))}\n`);
+  // Self-closing first, or the paired pattern would swallow text up to the next </mention>.
+  s = s.replace(/<mention\b([^>]*)\/>/g, (_, a) => mk("", attr(a, "url"), attr(a, "title")));
+  s = s.replace(/<mention\b([^>]*)>([\s\S]*?)<\/mention>/g, (_, a, t) => mk(t, attr(a, "url"), attr(a, "title")));
   // Callouts become quotes with their icon.
   s = s.replace(/<callout\b([^>]*)>([\s\S]*?)<\/callout>/g, (_, a, t) => {
     const lines = `${attr(a, "icon")} ${t.trim()}`.trim().split("\n");
@@ -66,7 +73,8 @@ export function notionToMarkdown(src: string, link: (notionId: string) => string
     .replace(/<br\s*\/?>/g, "\n")
     .replace(/<empty-block\s*\/>/g, "\n")
     .replace(/<\/?[a-z][a-z-]*\b[^>]*>/g, ""); // any tag left: keep its text
-  // Bare Notion links in markdown links.
-  s = s.replace(/\]\((https:\/\/[^)\s]*notion\.(?:so|com)[^)\s]*)\)/g, (_, u) => `](${href(u)})`);
+  // Markdown links to Notion URLs, then any bare Notion URL left in the text.
+  s = s.replace(new RegExp(`\\[([^\\]]*)\\]\\((${NOTION})\\)`, "gi"), (_, t, u) => mk(t, u));
+  s = s.replace(new RegExp(NOTION, "gi"), "");
   return s.replace(/\n{3,}/g, "\n\n").trim();
 }

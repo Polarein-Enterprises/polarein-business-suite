@@ -20,6 +20,20 @@ test("notionToMarkdown rewrites tags and links to imported pages", () => {
   assert.match(md, /^> 🧭 One centre\./);
   assert.match(md, /- \*\*Run:\*\* \[Run-OS\]\(\/p\/new\)/);
   assert.match(md, /\| A \| B \|\n\| --- \| --- \|\n\| 1 \| 2 \|/);
-  assert.match(md, /📄 \[Dictionary\]\(https:\/\/app\.notion\.com\/p\/b04fbb849ff346c9ad284483e3bc249c\)/);
+  assert.match(md, /^📄 Dictionary$/m);
   assert.doesNotMatch(md, /<[a-z]/);
+});
+
+test("notionToMarkdown turns unimported Notion links into plain text", () => {
+  const link = (id: string) => (id === "c2eb04d2284f41cbb607778991fe0fbd" ? "/p/new" : null);
+  const n = "https://app.notion.com/p/40c42776e02c4119bfe4ebb7872ee1d7";
+  // The self-closing mention comes before a paired one: it must not swallow the text in between.
+  const md = notionToMarkdown(
+    `<mention url="${n}">Rohit</mention>, <mention url="${n}" />, <mention url="${n}" title="Tracker"/>.\n\n## Heading\n\n<mention url="${n}">Later</mention> see ${n} and [site](https://example.com/x) and [Run](https://www.notion.so/c2eb04d2284f41cbb607778991fe0fbd) and [${n}](${n})`,
+    link,
+  );
+  assert.match(md, /^Rohit, , Tracker\./);
+  assert.match(md, /^## Heading$/m);
+  assert.match(md, /^Later see {2}and \[site\]\(https:\/\/example\.com\/x\) and \[Run\]\(\/p\/new\) and$/m);
+  assert.doesNotMatch(md, /notion/);
 });
