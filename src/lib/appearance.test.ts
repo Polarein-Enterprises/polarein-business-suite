@@ -4,7 +4,7 @@ import { DEFAULTS, FAMILIES, parseSettingsJson, readSettings, readWorkspaceSetti
 import { workspaceSettingsSchema } from "./workspace-settings";
 
 test("defaults: Switzer at 14px, no section variables", () => {
-  assert.deepEqual(toCssVars({}), { "--font-global": FAMILIES.switzer.stack, "--fs-global": "14px" });
+  assert.deepEqual(toCssVars({}), { "--font-global": FAMILIES.inter.stack, "--fs-global": "14px" });
 });
 
 test("sections only set their own variables", () => {
@@ -25,7 +25,7 @@ test("stored values are clamped and sanitised, junk dropped", () => {
   assert.deepEqual(readSettings(null), {});
   assert.deepEqual(readSettings(["x"]), {});
   // Defaults are not kept as "modified".
-  assert.deepEqual(readSettings({ "global.fontFamily": "switzer", "global.fontSize": 14 }), {});
+  assert.deepEqual(readSettings({ "global.fontFamily": "inter", "global.fontSize": 14 }), {});
 });
 
 test("custom families keep only letters, digits, spaces, hyphens, commas and paired quotes", () => {
@@ -40,7 +40,7 @@ test("custom families keep only letters, digits, spaces, hyphens, commas and pai
 });
 
 test("the JSON editor is strict", () => {
-  assert.deepEqual(parseSettingsJson(`{"global.fontSize": 16, "global.fontFamily": "switzer"}`), { ok: true, settings: { "global.fontSize": 16 } });
+  assert.deepEqual(parseSettingsJson(`{"global.fontSize": 16, "global.fontFamily": "inter"}`), { ok: true, settings: { "global.fontSize": 16 } });
   assert.deepEqual(parseSettingsJson(""), { ok: true, settings: {} });
   const bad = parseSettingsJson(`{"global.fontSize": 40, "sidebar.fontFamily": "x;y", "foo": 1}`);
   assert.equal(bad.ok, false);
@@ -62,7 +62,9 @@ test("resolution: person > workspace > built-in", () => {
   assert.equal(resolveSettings(DEFAULTS, ws, null)["tables.currency"], "USD");
   // Fonts and notifications aren't workspace defaults; "email" isn't a setting.
   assert.equal(resolveSettings(DEFAULTS, { "global.fontSize": 18, "notifications.toasts": false }, null)["global.fontSize"], 14);
-  assert.deepEqual(readWorkspaceSettings(ws), { "ui.density": "comfortable", "ui.theme": "paper", "tables.currency": "USD" });
+  // Pre-15 Dec themes map onto the new ones: paper → light, graphite → dark.
+  assert.deepEqual(readWorkspaceSettings(ws), { "ui.density": "comfortable", "ui.theme": "light", "tables.currency": "USD" });
+  assert.equal(readSettings({ "ui.theme": "graphite" })["ui.theme"], "dark");
   // Stored against what they inherit, so the built-in value survives as an override.
   const inherited = resolveSettings(DEFAULTS, ws, null);
   assert.deepEqual(readSettings({ "ui.density": "default", "ui.theme": "paper" }, inherited), { "ui.density": "default" });
@@ -88,9 +90,9 @@ test("lenient read clamps and drops", () => {
 });
 
 test("tokens: data attributes always set, variables only when changed", () => {
-  assert.deepEqual(toDataAttrs({}), { "data-theme": "black", "data-density": "default", "data-dividers": "hairline", "data-hairline": "default", "data-contrast": "normal", "data-accent": "mono", "data-hover-fill": "off", "data-icon-size": "default", "data-motion": "full" });
+  assert.deepEqual(toDataAttrs({}), { "data-theme": "system", "data-density": "default", "data-dividers": "hairline", "data-hairline": "default", "data-contrast": "normal", "data-accent": "blue", "data-icon-size": "default", "data-motion": "full" });
   assert.equal(toDataAttrs(resolveSettings(DEFAULTS, { "ui.density": "comfortable" }, null))["data-density"], "comfortable");
-  assert.equal(toDataAttrs({ "ui.theme": "x\"><script>" })["data-theme"], "black");
+  assert.equal(toDataAttrs({ "ui.theme": "x\"><script>" })["data-theme"], "system");
   const v = toCssVars(resolveSettings(DEFAULTS, { "ui.iconStroke": "2", "ui.sidebarWidth": 280 }, null));
   assert.equal(v["--icon-stroke"], "2");
   assert.equal(v["--sidebar-w"], "280px");

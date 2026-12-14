@@ -2,9 +2,9 @@ import { forwardRef, useId, type InputHTMLAttributes, type ReactNode, type Texta
 import { IconAtRisk } from "./icons";
 import { cx } from "./cx";
 
-/* Fields: canvas, 1 px border at 3:1 (WCAG 1.4.11) so the control is findable; no fill. */
+/* Fields: the field fill, a hairline border, and on focus an accent border with a soft 3 px accent ring. */
 export const fieldClass =
-  "w-full rounded-sm border bg-transparent text-ink placeholder:text-ink-3 transition-colors hover:border-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-50 aria-invalid:border-off-track";
+  "w-full rounded-sm border bg-field text-ink shadow-xs placeholder:text-ink-3 transition-[border-color,box-shadow,background-color] hover:border-ink-4 focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-accent-soft disabled:opacity-50 aria-invalid:border-danger aria-invalid:focus-visible:outline-danger-soft";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className, ...rest },
@@ -48,12 +48,12 @@ export function Field({
   const describedBy = [errId, hintId].filter(Boolean).join(" ") || undefined;
   return (
     <div className={cx("flex flex-col gap-1.5", className)}>
-      <label htmlFor={id} className="text-sm font-medium text-ink">
+      <label htmlFor={id} className="text-sm font-medium text-ink-2">
         {label}
       </label>
       {children({ id, "aria-describedby": describedBy, "aria-invalid": error ? true : undefined })}
       {error ? (
-        <p id={errId} className="flex items-start gap-1.5 text-sm text-off-track-ink">
+        <p id={errId} className="flex items-start gap-1.5 text-sm text-danger-ink">
           <IconAtRisk size={15} className="mt-px shrink-0" />
           {error}
         </p>

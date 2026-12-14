@@ -34,16 +34,16 @@ export function UndoStatus({ status, toast = false, className }: { status: Undoa
         if (!status && e.animationName === "reckon-fade-out") setShown(null);
       }}
       className={cx(
-        "flex items-center gap-3 text-sm text-ink-2",
-        toast && "fixed bottom-6 left-1/2 z-50 -translate-x-1/2",
-        toast && shown && "toast-in rounded-xs border border-line bg-canvas px-3 py-2",
+        "flex items-center gap-3 text-sm",
+        toast ? "fixed bottom-6 left-1/2 z-50 -translate-x-1/2 text-tooltip-ink" : "text-ink-2",
+        toast && shown && "toast-in min-h-9 rounded-md bg-tooltip px-3 py-1.5 font-medium shadow-lg",
         !toast && shown && (open ? "enter" : "pointer-events-none animate-[reckon-fade-out_150ms_ease-out_forwards]"),
         className,
       )}
     >
       {shown?.text}
       {shown?.undo ? (
-        <button type="button" onClick={shown.undo} tabIndex={open ? undefined : -1} className="font-semibold text-ink underline decoration-1 underline-offset-4">
+        <button type="button" onClick={shown.undo} tabIndex={open ? undefined : -1} className={cx("font-semibold underline decoration-1 underline-offset-4", toast ? "text-tooltip-ink" : "text-ink")}>
           Undo
         </button>
       ) : null}

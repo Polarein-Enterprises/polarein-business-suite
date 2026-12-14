@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { parseDateText } from "@/lib/grid-clipboard";
 import { joinDate, parseDate } from "@/lib/props/registry";
 import { cx } from "./cx";
+import { fieldClass } from "./Input";
 import { IconChevronLeft, IconChevronRight, IconClose } from "./icons";
 
 export type DatePickerProps = {
@@ -105,19 +106,19 @@ export function DatePicker({ value, onChange, time = false, range = false, weekS
       </div>
       <div className="flex items-center gap-1">
         <span className="flex-1 px-1 text-sm font-medium text-ink">{MONTH.format(utc(first))}</span>
-        <button type="button" onClick={() => (setMonth(t.slice(0, 7)), setFocus(t))} className="h-7 rounded-xs px-2 text-sm text-ink-3 hover:text-ink">
+        <button type="button" onClick={() => (setMonth(t.slice(0, 7)), setFocus(t))} className="h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
           Today
         </button>
-        <button type="button" aria-label="Previous month" onClick={() => shift(-1)} className="grid size-7 place-items-center rounded-xs text-ink-3 hover:text-ink">
+        <button type="button" aria-label="Previous month" onClick={() => shift(-1)} className="grid size-7 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
           <IconChevronLeft size={14} />
         </button>
-        <button type="button" aria-label="Next month" onClick={() => shift(1)} className="grid size-7 place-items-center rounded-xs text-ink-3 hover:text-ink">
+        <button type="button" aria-label="Next month" onClick={() => shift(1)} className="grid size-7 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
           <IconChevronRight size={14} />
         </button>
       </div>
       <div role="grid" aria-label={MONTH.format(utc(first))} ref={grid} className="grid grid-cols-7 text-center">
         {dow.map((x) => (
-          <span key={x} role="columnheader" className="pb-1 text-xs text-ink-3">
+          <span key={x} role="columnheader" className="pb-1 text-xs font-medium text-ink-3">
             {x}
           </span>
         ))}
@@ -140,12 +141,12 @@ export function DatePicker({ value, onChange, time = false, range = false, weekS
                   moveFocus(n);
                 }
               }}
-              style={inRange(day) ? { background: "var(--select-fill-idle)" } : undefined}
+              style={inRange(day) ? { background: "var(--accent-soft)" } : undefined}
               className={cx(
-                "num grid h-8 place-items-center rounded-xs text-sm outline-none focus-visible:outline-1 focus-visible:outline-ink-3",
-                day.slice(0, 7) === month ? "text-ink-2" : "text-ink-3/60",
-                on ? "bg-ink font-semibold text-canvas" : "hover:text-ink",
-                day === t && !on && "font-semibold text-ink underline underline-offset-4",
+                "num grid h-8 place-items-center rounded-sm text-sm outline-none transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)",
+                on
+                  ? "bg-accent font-semibold text-accent-ink hover:bg-accent-hover"
+                  : cx("hover:bg-hover hover:text-ink", day === t ? "font-semibold text-accent ring-1 ring-inset ring-(--accent-mark)" : day.slice(0, 7) === month ? "text-ink-2" : "text-ink-4"),
               )}
             >
               {Number(day.slice(8))}
@@ -154,7 +155,7 @@ export function DatePicker({ value, onChange, time = false, range = false, weekS
         })}
       </div>
       {value ? (
-        <button type="button" onClick={() => (onChange(null), setPicking("start"), onDone?.())} className="flex h-8 items-center gap-2 rounded-xs px-2 text-left text-base text-ink-2 hover:text-ink">
+        <button type="button" onClick={() => (onChange(null), setPicking("start"), onDone?.())} className="flex h-8 items-center gap-2 rounded-sm px-2 text-left text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink">
           <IconClose size={14} /> Clear
         </button>
       ) : null}
@@ -162,7 +163,7 @@ export function DatePicker({ value, onChange, time = false, range = false, weekS
   );
 }
 
-const typedClass = "num h-8 w-full min-w-0 rounded-xs border border-line bg-transparent px-2 text-base text-ink outline-none placeholder:text-ink-3 focus-visible:border-line-strong";
+const typedClass = cx(fieldClass, "num h-8 min-w-0 border-line-input px-2 text-base");
 
 /** Typed date: shows DD/MM/YYYY, commits on Enter or blur; a bad entry goes back to the saved value. */
 function TypedDate({ label, value, onCommit }: { label: string; value: string | null; onCommit: (v: string | null) => void }) {
@@ -214,11 +215,11 @@ export function DateField({ label, children, className, ...picker }: DatePickerP
   const [open, setOpen] = useState(false);
   return (
     <RP.Root open={open} onOpenChange={setOpen}>
-      <RP.Trigger aria-label={label} className={cx("outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3", className)}>
+      <RP.Trigger aria-label={label} className={cx("outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent-mark)", className)}>
         {children}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 w-72 rounded-md border border-line bg-canvas p-2">
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 w-72 rounded-md bg-overlay p-2 shadow-md">
           <DatePicker {...picker} onDone={() => (picker.onDone?.(), setOpen(false))} />
         </RP.Content>
       </RP.Portal>

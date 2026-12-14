@@ -15,11 +15,11 @@ import { z } from "zod";
 import { FONT_STYLES, PAGE_OPTION_DEFAULTS } from "./page-options";
 import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from "./sidebar";
 
-/** Preset families. No web fonts are downloaded: Switzer is bundled, the rest are system stacks. */
+/** Preset families. Inter and Switzer are bundled (src/app/fonts.ts), the rest are system stacks. */
 export const FAMILIES = {
+  inter: { label: "Inter", stack: 'var(--font-inter), "Inter Variable", Inter, system-ui, -apple-system, sans-serif' },
   switzer: { label: "Switzer", stack: "var(--font-reckon-sans), ui-sans-serif, system-ui, sans-serif" },
   system: { label: "System sans", stack: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' },
-  inter: { label: "Inter (if installed)", stack: 'Inter, "Inter Variable", system-ui, -apple-system, sans-serif' },
   serif: { label: "Serif", stack: 'Georgia, ui-serif, "Times New Roman", serif' },
   mono: { label: "Mono", stack: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' },
 } as const;
@@ -34,16 +34,15 @@ export const HISTORY_MAX = 3650;
 
 /**
  * Every setting with a fixed list of values, as [value, label]. The first value is the built-in default
- * (Reckon's look). ui.* tokens are applied by globals.css (see toDataAttrs and toCssVars).
+ * (DESIGN.md, 15 Dec 2026). ui.* tokens are applied by globals.css (see toDataAttrs and toCssVars).
  */
 export const CHOICES = {
-  "ui.theme": [["black", "Black"], ["graphite", "Graphite"], ["paper", "Paper (light)"]],
+  "ui.theme": [["system", "System"], ["light", "Light"], ["dark", "Dark"], ["black", "Black (OLED)"]],
   "ui.density": [["default", "Default"], ["compact", "Compact"], ["comfortable", "Comfortable"]],
   "ui.dividers": [["hairline", "Hairline"], ["faint", "Faint"], ["strong", "Strong"], ["none", "None"]],
   "ui.hairline": [["default", "1 px"], ["fine", "Fine (0.5 px on sharp screens)"]],
   "ui.contrast": [["normal", "Normal"], ["high", "High"]],
-  "ui.accent": [["mono", "Mono"], ["blue", "Blue"], ["teal", "Teal"], ["green", "Green"], ["amber", "Amber"], ["pink", "Pink"], ["purple", "Purple"]],
-  "ui.hoverFill": [["off", "Off"], ["on", "On"]],
+  "ui.accent": [["blue", "Blue"], ["indigo", "Indigo"], ["purple", "Violet"], ["pink", "Rose"], ["teal", "Teal"], ["green", "Green"], ["amber", "Amber"], ["mono", "Graphite"]],
   "ui.iconStroke": [["1.6", "Regular (1.6)"], ["1.4", "Light (1.4)"], ["2", "Bold (2)"]],
   "ui.iconSize": [["default", "Default"], ["small", "Small"], ["large", "Large"]],
   "ui.motion": [["full", "Full"], ["reduced", "Reduced (fades only)"], ["off", "Off"]],
@@ -62,7 +61,7 @@ type ChoiceValue<K extends ChoiceKey> = (typeof CHOICES)[K][number][0];
 const firstOf = <K extends ChoiceKey>(k: K) => CHOICES[k][0][0] as ChoiceValue<K>;
 
 export const DEFAULTS = {
-  "global.fontFamily": "switzer",
+  "global.fontFamily": "inter",
   "global.fontSize": 14,
   "editor.lineHeight": 1.625,
   "ui.theme": firstOf("ui.theme"),
@@ -71,7 +70,6 @@ export const DEFAULTS = {
   "ui.hairline": firstOf("ui.hairline"),
   "ui.contrast": firstOf("ui.contrast"),
   "ui.accent": firstOf("ui.accent"),
-  "ui.hoverFill": firstOf("ui.hoverFill"),
   "ui.iconStroke": firstOf("ui.iconStroke"),
   "ui.iconSize": firstOf("ui.iconSize"),
   "ui.motion": firstOf("ui.motion"),
@@ -130,7 +128,7 @@ const family = z
   .trim()
   .min(1, "Font family can't be empty.")
   .max(200)
-  .refine((v) => isFamilyId(v) || CUSTOM_RE.test(v), "Use switzer, system, inter, serif, mono, or a font-family list of letters, digits, spaces, hyphens, commas and quotes.");
+  .refine((v) => isFamilyId(v) || CUSTOM_RE.test(v), "Use inter, switzer, system, serif, mono, or a font-family list of letters, digits, spaces, hyphens, commas and quotes.");
 const size = z.number().int("Font size must be a whole number.").min(SIZE_MIN, `Font size must be ${SIZE_MIN} to ${SIZE_MAX}.`).max(SIZE_MAX, `Font size must be ${SIZE_MIN} to ${SIZE_MAX}.`);
 const lineHeight = z.number().min(LH_MIN, `Line height must be ${LH_MIN} to ${LH_MAX}.`).max(LH_MAX, `Line height must be ${LH_MIN} to ${LH_MAX}.`);
 const bool = z.boolean("Use true or false.").optional();
@@ -164,7 +162,6 @@ export const allSettingsSchema = z
     "ui.hairline": choice("ui.hairline"),
     "ui.contrast": choice("ui.contrast"),
     "ui.accent": choice("ui.accent"),
-    "ui.hoverFill": choice("ui.hoverFill"),
     "ui.iconStroke": choice("ui.iconStroke"),
     "ui.iconSize": choice("ui.iconSize"),
     "ui.motion": choice("ui.motion"),
@@ -235,16 +232,15 @@ export const SETTINGS: SettingDef[] = [
     if (s === "editor") defs.push({ key: "editor.lineHeight", title: "Editor: Line height", description: "Line spacing of the page body, as a multiple of the font size.", kind: "lineHeight", section: s });
     return defs;
   }),
-  pick("ui.theme", "Theme", "Black is Reckon's own. Graphite is a softer dark; Paper is light.", "theme"),
+  pick("ui.theme", "Theme", "System follows your device's light or dark setting. Black is the dark theme on a true-black canvas.", "theme"),
   pick("ui.density", "Density", "Row heights and spacing in the sidebar, menus, tables and pages. A table view's row height wins for that view.", "theme"),
   pick("ui.dividers", "Dividers", "How strong the lines between rows are. None separates rows with space.", "theme"),
   pick("ui.hairline", "Line width", "Fine draws half-pixel lines on high-resolution screens.", "theme"),
   pick("ui.contrast", "Contrast", "High raises secondary text and lines one step.", "theme"),
-  pick("ui.accent", "Accent", "Colour for the focus ring, selection, checkboxes, links and progress. Never fills a surface.", "theme"),
-  pick("ui.hoverFill", "Hover fill", "A faint fill under the row or menu item you point at. Off keeps Reckon's no-fill rule.", "theme"),
+  pick("ui.accent", "Accent", "Colour of primary buttons, the focus ring, selection, checkboxes, links and progress.", "theme"),
   pick("ui.iconStroke", "Icon stroke", "Line weight of the icons.", "theme"),
   pick("ui.iconSize", "Icon size", "Size of the icons in rows and menus.", "theme"),
-  pick("ui.motion", "Motion", "Animations. Reduced keeps fades only; Off removes them.", "theme"),
+  pick("ui.motion", "Motion", "Animations. Reduced keeps fades only; Off removes them. Your device's reduce-motion setting is always respected.", "theme"),
   { key: "ui.sidebarWidth", title: "Sidebar width", description: "Starting width of the sidebar. Dragging its edge keeps your own width on this device.", kind: "number", section: "theme", min: SIDEBAR_MIN, max: SIDEBAR_MAX, unit: "px" },
   pick("pages.fontStyle", "Pages: Font style", "Typeface of new and existing pages that haven't picked their own in the page's ⋯ menu.", "pages"),
   { key: "pages.smallText", title: "Pages: Small text", description: "Smaller body text on pages, unless a page turns it off.", kind: "toggle", section: "pages" },
@@ -274,6 +270,7 @@ export const PERSON_DEFS = SETTINGS.filter((d) => d.section !== "workspace");
 export const WORKSPACE_DEFS = SETTINGS.filter((d) => d.section !== "notifications" && d.kind !== "family" && d.kind !== "size" && d.kind !== "lineHeight");
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const OLD_THEMES = { graphite: "dark", paper: "light" } as const;
 
 /** Lenient read of stored keys for the given defs: clamps numbers, sanitises families, drops the rest. No normalising. */
 function readKeys(raw: unknown, defs: SettingDef[]): Settings {
@@ -282,7 +279,9 @@ function readKeys(raw: unknown, defs: SettingDef[]): Settings {
   const r = raw as Record<string, unknown>;
   for (const def of defs) {
     // Old key: "pages.fullWidth" (true/false) is now "pages.width".
-    const v = def.key === "pages.width" && r[def.key] === undefined && typeof r["pages.fullWidth"] === "boolean" ? (r["pages.fullWidth"] ? "full" : "default") : r[def.key];
+    let v = def.key === "pages.width" && r[def.key] === undefined && typeof r["pages.fullWidth"] === "boolean" ? (r["pages.fullWidth"] ? "full" : "default") : r[def.key];
+    // Themes before 15 Dec 2026: graphite is now dark, paper is now light.
+    if (def.key === "ui.theme" && typeof v === "string" && v in OLD_THEMES) v = OLD_THEMES[v as keyof typeof OLD_THEMES];
     if (def.kind === "family" && typeof v === "string") {
       const s = isFamilyId(v.trim()) ? v.trim() : sanitizeFamily(v);
       if (s) out[def.key] = s;
@@ -340,7 +339,7 @@ export function resolveSettings(builtin: Settings, workspace: unknown, user: unk
 export function toCssVars(input: Settings): Record<string, string> {
   const s = readSettings(input);
   const vars: Record<string, string> = {
-    "--font-global": familyStack(s["global.fontFamily"] ?? DEFAULTS["global.fontFamily"]) ?? FAMILIES.switzer.stack,
+    "--font-global": familyStack(s["global.fontFamily"] ?? DEFAULTS["global.fontFamily"]) ?? FAMILIES.inter.stack,
     "--fs-global": `${s["global.fontSize"] ?? DEFAULTS["global.fontSize"]}px`,
   };
   for (const sec of SECTIONS) {
@@ -360,7 +359,7 @@ export function toCssVars(input: Settings): Record<string, string> {
 /** Every variable toCssVars can set that a live preview may set and clear. --sidebar-w is left out: an inline value would beat a dragged width. */
 export const ALL_VARS = ["--font-global", "--fs-global", ...SECTIONS.flatMap((s) => [`--font-${s}`, `--fs-${s}`]), "--lh-editor", "--icon-stroke"];
 
-/** The ui.* tokens applied as data attributes on <html>; globals.css styles [data-theme="paper"] and so on. */
+/** The ui.* tokens applied as data attributes on <html>; globals.css styles [data-theme="dark"] and so on. */
 export const DATA_ATTRS = {
   "ui.theme": "data-theme",
   "ui.density": "data-density",
@@ -368,7 +367,6 @@ export const DATA_ATTRS = {
   "ui.hairline": "data-hairline",
   "ui.contrast": "data-contrast",
   "ui.accent": "data-accent",
-  "ui.hoverFill": "data-hover-fill",
   "ui.iconSize": "data-icon-size",
   "ui.motion": "data-motion",
 } as const satisfies Partial<Record<SettingKey, string>>;

@@ -10,28 +10,23 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
 
 /*
- * No button has a fill (DESIGN.md §13). Variants differ by border and text only; hover answers
- * through colour, a press through `press` (scale 0.97, back on the micro spring), never a background.
+ * Buttons (DESIGN.md "Components"): one radius (6 px), three heights, a press scale of 0.97 on the micro spring.
+ * Primary is the one accent fill on a screen; secondary a raised surface with a hairline; ghost text that gains the
+ * hover fill. Hover styles apply only where the pointer can hover.
  */
 const base =
-  "inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-sm border bg-transparent font-medium press disabled:opacity-45 disabled:pointer-events-none";
+  "inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-sm border font-medium press disabled:opacity-50 disabled:pointer-events-none [&_svg]:shrink-0";
 
 const variants: Record<ButtonVariant, string> = {
-  /* 1 px ink border, ink text. Hover: the label gains a hairline underline. */
-  primary:
-    "border-ink text-ink hover:underline hover:decoration-1 hover:underline-offset-[5px] hover:decoration-ink-3",
-  /* Hairline border, muted text; hover brings both up to ink. */
-  secondary: "border-line-strong text-ink-2 hover:border-ink-3 hover:text-ink",
-  /* Text only. */
-  ghost: "border-transparent text-ink-2 hover:text-ink",
-  /* Danger text and border. */
-  danger:
-    "border-danger text-danger hover:border-danger-hover hover:text-danger-hover hover:underline hover:decoration-1 hover:underline-offset-[5px]",
+  primary: "border-transparent bg-accent text-accent-ink shadow-xs hover:bg-accent-hover",
+  secondary: "border-line-strong bg-surface-raised text-ink shadow-xs hover:bg-hover hover:border-line-input dark:bg-hover dark:hover:bg-active",
+  ghost: "border-transparent bg-transparent text-ink-2 hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-pressed:bg-active aria-pressed:text-ink",
+  danger: "border-transparent bg-danger text-white shadow-xs hover:bg-danger-hover",
 };
 
 const sizes: Record<ButtonSize, string> = {
   sm: "h-7 gap-1.5 px-2.5 text-sm",
-  md: "h-8 px-3 text-base",
+  md: "h-8 px-3 text-sm",
   lg: "h-10 px-4 text-base",
 };
 

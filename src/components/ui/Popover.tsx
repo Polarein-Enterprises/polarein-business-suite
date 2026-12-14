@@ -27,7 +27,7 @@ export function Popover({ trigger, children, side = "bottom", align = "start", c
           align={align}
           sideOffset={6}
           collisionPadding={12}
-          className={cx("pop-in z-50 w-80 max-w-[calc(100vw-24px)] rounded-md border border-line bg-canvas p-4 text-sm text-ink shadow-2", className)}
+          className={cx("pop-in z-50 w-80 max-w-[calc(100vw-24px)] rounded-md bg-overlay p-4 text-sm text-ink shadow-md", className)}
         >
           {children}
         </RP.Content>
@@ -81,7 +81,7 @@ export function HowCalculated({
         <p className="text-base font-medium">{title}</p>
         <RP.Close
           aria-label="Close"
-          className="-mt-1 -mr-1 inline-flex size-7 items-center justify-center rounded-sm text-ink-3 hover:text-ink"
+          className="-mt-1 -mr-1 inline-flex size-7 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink"
         >
           <IconClose size={14} />
         </RP.Close>

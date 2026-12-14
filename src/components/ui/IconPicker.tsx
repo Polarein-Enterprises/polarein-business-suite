@@ -24,8 +24,8 @@ const EMOJI = `🏢 office building company|🏭 factory industry|🏠 home hous
     return { e, words: words.join(" ") };
   });
 
-const tabClass = "h-8 border-b-2 border-transparent px-1 text-sm text-ink-2 hover:text-ink data-[state=active]:border-ink data-[state=active]:font-semibold data-[state=active]:text-ink";
-const cellClass = "grid size-8 place-items-center rounded-xs hover:outline hover:outline-1 hover:outline-line-strong focus-visible:outline-2";
+const tabClass = "-mb-px h-8 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink-2 data-[state=active]:border-accent data-[state=active]:text-ink";
+const cellClass = "grid size-8 place-items-center rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)";
 
 export function IconPicker({ value, onChange, trigger, align = "start" }: { value: IconValue; onChange: (v: IconValue) => void; trigger: ReactNode; align?: "start" | "center" | "end" }) {
   const [open, setOpen] = useState(false);
@@ -40,7 +40,7 @@ export function IconPicker({ value, onChange, trigger, align = "start" }: { valu
     <RP.Root open={open} onOpenChange={setOpen}>
       <RP.Trigger asChild>{trigger}</RP.Trigger>
       <RP.Portal>
-        <RP.Content align={align} sideOffset={6} collisionPadding={12} className="pop-in z-50 w-80 max-w-[calc(100vw-24px)] rounded-md border border-line bg-canvas p-3">
+        <RP.Content align={align} sideOffset={6} collisionPadding={12} className="pop-in z-50 w-80 max-w-[calc(100vw-24px)] rounded-md bg-overlay p-3 shadow-md">
           <Tabs.Root defaultValue={value.url ? "upload" : value.emoji?.startsWith(ICON_PREFIX) ? "icons" : "emoji"}>
             <div className="flex items-center justify-between gap-2 border-b border-line">
               <Tabs.List aria-label="Icon type" className="flex gap-3">
@@ -49,7 +49,7 @@ export function IconPicker({ value, onChange, trigger, align = "start" }: { valu
                 <Tabs.Trigger value="upload" className={tabClass}>Upload</Tabs.Trigger>
               </Tabs.List>
               {value.emoji || value.url ? (
-                <button type="button" onClick={() => pick({ emoji: null, url: null })} className="h-8 text-sm text-ink-3 hover:text-ink">
+                <button type="button" onClick={() => pick({ emoji: null, url: null })} className="h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
                   Remove
                 </button>
               ) : null}
@@ -58,7 +58,7 @@ export function IconPicker({ value, onChange, trigger, align = "start" }: { valu
               <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search emoji" aria-label="Search emoji" autoFocus />
               <div className="grid max-h-56 grid-cols-8 gap-1 overflow-y-auto">
                 {emoji.map((x) => (
-                  <button key={x.e} type="button" title={x.words} aria-label={x.words.split(" ")[0]} onClick={() => pick({ emoji: x.e, url: null })} className={cx(cellClass, "text-lg")}>
+                  <button key={x.e} type="button" title={x.words} aria-label={x.words.split(" ")[0]} onClick={() => pick({ emoji: x.e, url: null })} className={cx(cellClass, "text-lg hover:bg-hover")}>
                     {x.e}
                   </button>
                 ))}
@@ -71,7 +71,7 @@ export function IconPicker({ value, onChange, trigger, align = "start" }: { valu
                   const Glyph = DEFAULT_ICON_GLYPHS[name];
                   const on = value.emoji === ICON_PREFIX + name && !value.url;
                   return (
-                    <button key={name} type="button" title={name} aria-label={name} aria-pressed={on} onClick={() => pick({ emoji: ICON_PREFIX + name, url: null })} className={cx(cellClass, on ? "text-ink outline outline-1 outline-ink" : "text-ink-2 hover:text-ink")}>
+                    <button key={name} type="button" title={name} aria-label={name} aria-pressed={on} onClick={() => pick({ emoji: ICON_PREFIX + name, url: null })} className={cx(cellClass, on ? "bg-accent text-accent-ink hover:bg-accent-hover" : "text-ink-2 hover:bg-hover hover:text-ink")}>
                       <Glyph size={18} />
                     </button>
                   );
@@ -137,12 +137,12 @@ function UploadTab({ current, onDone }: { current: string | null; onDone: (url: 
         }}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
-        className={cx("flex cursor-pointer items-center gap-3 rounded-md border border-dashed p-3 text-sm", over ? "border-ink text-ink" : "border-line-strong text-ink-2 hover:text-ink")}
+        className={cx("flex cursor-pointer items-center gap-3 rounded-md border border-dashed p-3 text-sm transition-colors", over ? "border-accent bg-accent-soft text-ink" : "border-line-strong bg-field text-ink-2 hover:bg-hover hover:text-ink")}
       >
         {shown ? (
           <img src={shown} alt="Icon preview" className="size-14 shrink-0 rounded-full bg-white object-contain p-2" />
         ) : (
-          <span className="grid size-14 shrink-0 place-items-center rounded-[12px] border border-line text-ink-3">
+          <span className="grid size-14 shrink-0 place-items-center rounded-lg border border-line bg-surface text-ink-3">
             <IconUpload size={18} />
           </span>
         )}
@@ -153,7 +153,7 @@ function UploadTab({ current, onDone }: { current: string | null; onDone: (url: 
       </label>
       <input id={inputId} type="file" accept={ICON_IMAGE_TYPES.join(",")} className="sr-only" onChange={(e) => choose(e.target.files?.[0])} />
       {error ? (
-        <p role="alert" className="text-sm text-off-track-ink">
+        <p role="alert" className="text-sm text-danger-ink">
           {error}
         </p>
       ) : null}
