@@ -30,25 +30,28 @@ type Crumb = { id: string; title: string; iconEmoji: string | null };
 const EMOJIS = "📄 📝 📌 📎 📁 🗂️ 📊 📈 📅 ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🖼️ 🧭 🏭 📦 🚚 🗓️ 📣 👋".split(" ");
 
 function Crumbs({ home, crumbs, title }: { home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string }; crumbs: Crumb[]; title: string }) {
-  const sep = <span className="text-ink-3">/</span>;
+  const sep = <span className="shrink-0 text-ink-4">/</span>;
+  // Phones: one line that truncates, without the page's own title (the top bar shows it).
   return (
-    <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-ink-2">
-      <Link href={home.href} className="hover:text-ink">
+    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-0.5 text-sm text-ink-3 min-[768px]:flex-wrap">
+      <Link href={home.href} className="truncate rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
         <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} className="mr-1 align-[-2px]" />
         {home.name}
       </Link>
       {crumbs.map((c) => (
         <Fragment key={c.id}>
           {sep}
-          <Link href={`/p/${c.id}`} className="max-w-48 truncate hover:text-ink">
+          <Link href={`/p/${c.id}`} className="max-w-48 truncate rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
             {c.iconEmoji ? `${c.iconEmoji} ` : ""}
             {c.title || "Untitled"}
           </Link>
         </Fragment>
       ))}
-      {sep}
-      <span aria-current="page" className="max-w-48 truncate text-ink">
-        {title || "Untitled"}
+      <span className="contents max-[767px]:hidden">
+        {sep}
+        <span aria-current="page" className="max-w-48 truncate px-1 text-ink-2">
+          {title || "Untitled"}
+        </span>
       </span>
     </nav>
   );
@@ -64,20 +67,20 @@ function IconPicker({ value, onChange, disabled }: { value: string | null; onCha
     <RP.Root open={open} onOpenChange={(o) => setOpen(o && !disabled)}>
       <RP.Trigger asChild>
         {value ? (
-          <button type="button" aria-label="Change icon" disabled={disabled} className="w-fit text-page-icon">
+          <button type="button" aria-label="Change icon" disabled={disabled} className="w-fit rounded-md text-page-icon transition-colors hover:bg-hover disabled:hover:bg-transparent">
             {value}
           </button>
         ) : (
-          <Button variant="ghost" size="sm" className="-ml-2.5 w-fit">
+          <Button variant="ghost" size="sm" className="-ml-2.5 w-fit text-ink-3! hover:text-ink!">
             Add icon
           </Button>
         )}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={6} className="z-50 w-72 rounded-md border border-line bg-canvas p-2">
+        <RP.Content align="start" sideOffset={6} className="z-50 w-72 rounded-md bg-overlay p-2 shadow-md">
           <div className="grid grid-cols-8 gap-1">
             {EMOJIS.map((e) => (
-              <button key={e} type="button" onClick={() => pick(e)} className="grid size-8 place-items-center rounded-xs text-lg hover:outline hover:outline-1 hover:outline-line-strong">
+              <button key={e} type="button" onClick={() => pick(e)} className="grid size-8 place-items-center rounded-sm text-lg transition-colors hover:bg-hover">
                 {e}
               </button>
             ))}
@@ -99,14 +102,14 @@ function Backlinks({ links }: { links: { id: string; title: string; iconEmoji: s
   if (!links.length) return null;
   return (
     <div className="flex flex-col gap-1 text-sm">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="w-fit text-ink-3 hover:text-ink">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="-ml-1.5 w-fit rounded-sm px-1.5 py-0.5 text-ink-3 num transition-colors hover:bg-hover hover:text-ink-2">
         ↗ {links.length} backlink{links.length === 1 ? "" : "s"}
       </button>
       {open ? (
-        <ul className="flex flex-col gap-0.5 border-l border-line pl-3">
+        <ul className="flex flex-col gap-0.5 border-l border-line pl-2">
           {links.map((l) => (
-            <li key={l.id}>
-              <Link href={`/p/${l.id}`} className="text-ink-2 hover:text-ink">
+            <li key={l.id} className="min-w-0">
+              <Link href={`/p/${l.id}`} className="block truncate rounded-sm px-1.5 py-0.5 text-ink-2 transition-colors hover:bg-hover hover:text-ink">
                 {l.iconEmoji ? `${l.iconEmoji} ` : ""}
                 {l.title || "Untitled"}
               </Link>
@@ -136,7 +139,7 @@ function useBlockHash() {
         clearInterval(timer);
         if (!el) return;
         el.scrollIntoView({ behavior: "smooth", block: "center" });
-        el.animate([{ outline: "2px solid var(--color-ink)", outlineOffset: "4px", borderRadius: "4px" }, { outline: "2px solid transparent", outlineOffset: "4px", borderRadius: "4px" }], { duration: 2400, easing: "ease-out" });
+        el.animate([{ outline: "2px solid var(--accent-mark)", outlineOffset: "4px", borderRadius: "4px" }, { outline: "2px solid transparent", outlineOffset: "4px", borderRadius: "4px" }], { duration: 2400, easing: "ease-out" });
       }, 100);
     };
     go();
@@ -246,7 +249,7 @@ export function PageView({
   if (page.inTrash)
     return (
       <div className="mx-auto flex max-w-[720px] flex-col gap-4">
-        <h1 className="text-page-title font-semibold">{page.title || "Untitled"}</h1>
+        <h1 className="text-page-title font-bold">{page.title || "Untitled"}</h1>
         <p className="text-base text-ink-2">This page is in Trash.</p>
         <Button variant="primary" className="w-fit" onClick={() => start(async () => void (await restorePage(page.id), router.refresh()))}>
           Restore
@@ -269,8 +272,11 @@ export function PageView({
           ) : null}
           {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
           <ShareButton pageId={page.id} />
-          <SendButton pageId={page.id} notify={show} />
-          <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
+          {/* Phones: Send and Favorites live in the ⋯ menu, so the row keeps to one line. */}
+          <span className="contents max-[639px]:hidden">
+            <SendButton pageId={page.id} notify={show} />
+            <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
+          </span>
           {opts.showComments ? <CommentsButton /> : null}
           <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} />
         </span>
@@ -293,28 +299,28 @@ export function PageView({
         </div>
       ) : null}
       <article className={cx("mx-auto flex w-full flex-col gap-6", width)}>
-        <header className={cx("group/header relative flex flex-col gap-3", cover.url ? (icon && !(opts.heroPos && coverSlot) ? "-mt-16" : "pt-6") : "pt-10")}>
+        <header className={cx("group/header relative flex flex-col gap-3 max-[767px]:pointer-coarse:pl-3", cover.url ? (icon && !(opts.heroPos && coverSlot) ? "-mt-16" : "pt-6") : "pt-10")}>
           {locked ? (
             atLeast(level, "comment") && !opts.locked ? (
-              <div className="-ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
-                <Button variant="ghost" size="sm" onClick={addComment}>
+              <div className="-ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:order-last pointer-coarse:opacity-100">
+                <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
                   Add comment
                 </Button>
               </div>
             ) : null
           ) : (
-            <div className="-ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
+            <div className="-ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:order-last pointer-coarse:opacity-100">
               {icon ? null : (
                 <span className="ml-2.5">
                   <IconPicker value={null} onChange={(v) => (setIcon(v), start(async () => void (await updatePageMeta(page.id, { iconEmoji: v }))))} />
                 </span>
               )}
               {cover.url ? null : (
-                <Button variant="ghost" size="sm" onClick={() => changeCover({ coverUrl: randomGalleryCover() })}>
+                <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={() => changeCover({ coverUrl: randomGalleryCover() })}>
                   Add cover
                 </Button>
               )}
-              <Button variant="ghost" size="sm" onClick={addComment}>
+              <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
                 Add comment
               </Button>
             </div>
@@ -343,7 +349,7 @@ export function PageView({
               autoFocus={!page.title && !locked}
               aria-label="Page title"
               style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
-              className="w-full resize-none overflow-hidden bg-transparent text-page-title font-semibold text-ink outline-none placeholder:text-ink-3"
+              className="w-full resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
             />
           </CoverHero>
           {opts.showBacklinks ? <Backlinks links={backlinks} /> : null}

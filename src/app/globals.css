@@ -1,88 +1,108 @@
 @import "tailwindcss";
 
 /*
- * Reckon design tokens, copied from Polarein-Enterprises/reckon@74070ca (PBS DESIGN.md). Source of truth: Reckon DESIGN.md §0, §5–9.
- * One theme: a pure black canvas (#000). Every surface token equals the canvas. Ink is neutral;
- * colour appears only where it carries data (health, chart series, the dial arc, danger). No
- * pictures anywhere (owner, 13 Dec). All colours are OKLCH.
- * The light theme was removed on 11 Dec 2026 (owner: "just keep one theme, black").
+ * PBS design tokens (DESIGN.md "PBS UI system", owner decision 15 Dec 2026). One place for every colour, surface,
+ * shadow, radius and type size. Light and dark themes (system by default), neutral greys with a faint cool cast,
+ * one brand accent (Settings ▸ Appearance can swap it), semantic colours and a 10-colour tag palette.
+ * All colours are OKLCH. Theme and accent are attributes on <html> (src/lib/appearance.ts → toDataAttrs):
+ *   data-theme   system | light | dark | black
+ *   data-accent  blue | indigo | purple | pink | teal | green | amber | mono
+ * "system" follows prefers-color-scheme in CSS alone, so there is no flash on load.
  */
 
-/* `dark:` is kept as a variant name for old call sites; with one theme it always applies. */
-@custom-variant dark (&:where(html, html *));
+/* `dark:` matches the dark themes, and the system theme while the OS is dark. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="black"], [data-theme="black"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where([data-theme="system"], [data-theme="system"] *) {
+      @slot;
+    }
+  }
+}
 
+/* The full sidebar's layout: from 1180 px, and inside the phone drawer (< 768 px). Between them the sidebar is the 64 px rail. */
+@custom-variant sb-full {
+  @media (width >= 1180px) {
+    @slot;
+  }
+  @media (width < 768px) {
+    @slot;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Light theme (the base; also "system" while the OS is light)          */
+/* ------------------------------------------------------------------ */
 :root {
-  color-scheme: dark;
-  --canvas: oklch(0 0 0);
+  color-scheme: light;
 
-  /*
-   * One background. Every surface token equals the canvas (DESIGN.md §0).
-   * The names stay so existing code keeps working; none of them may tint anything.
-   */
-  --surface: var(--canvas);
-  --surface-raised: var(--canvas);
-  --surface-sunken: var(--canvas);
-  --tooltip-bg: var(--canvas);
-  --tooltip-ink: var(--ink);
-  --tooltip-ink-2: var(--ink-2);
-  --health-on-track-soft: var(--canvas);
-  --health-at-risk-soft: var(--canvas);
-  --health-off-track-soft: var(--canvas);
-  --health-stale-soft: var(--canvas);
-  --health-none-soft: var(--canvas);
-  --avatar-1: var(--canvas);
-  --avatar-2: var(--canvas);
-  --avatar-3: var(--canvas);
-  --avatar-4: var(--canvas);
-  --dial-edge: transparent;
-  --dial-halo: var(--canvas);
+  /* Surfaces, back to front: sidebar (sunken) < canvas (page) < raised (cards, inputs) < overlay (menus, dialogs). */
+  --canvas: oklch(1 0 0);
+  --surface: oklch(0.985 0.002 265);
+  --surface-sunken: oklch(0.977 0.003 265);
+  --surface-raised: oklch(1 0 0);
+  --surface-overlay: oklch(1 0 0);
+  --sidebar: oklch(0.977 0.003 265);
 
-  /*
-   * No colour accent. Focus, links, selection and the active state are ink (DESIGN.md §7).
-   * Never use bg-accent: it would be a fill.
-   */
-  --accent: var(--ink);
-  --accent-hover: var(--ink-2);
-  --accent-ink: var(--canvas);
-  --accent-soft: var(--canvas);
+  /* Ink: primary text about 16:1, secondary 8:1, tertiary 4.9:1 on the canvas (4.6:1 on the sidebar). ink-4 is for icons and disabled text only. */
+  --ink: oklch(0.22 0.006 265);
+  --ink-2: oklch(0.42 0.008 265);
+  --ink-3: oklch(0.55 0.009 265);
+  --ink-4: oklch(0.7 0.007 265);
 
-  --ink: oklch(0.95 0 0);
-  --ink-2: oklch(0.77 0 0);
-  --ink-3: oklch(0.65 0 0);
+  /* Lines: hairlines between things, stronger for controls. */
+  --line: oklch(0.925 0.003 265);
+  --line-faint: oklch(0.955 0.002 265);
+  --line-strong: oklch(0.87 0.004 265);
+  --line-input: oklch(0.83 0.005 265);
+
+  /* State fills: hover, pressed or active, and a field's inner fill. */
+  --hover: oklch(0.22 0.006 265 / 0.045);
+  --active: oklch(0.22 0.006 265 / 0.08);
+  --field: oklch(1 0 0);
+
+  /* Accent lightness and chroma for this theme; the hue comes from data-accent below. */
+  --accent-l: 0.55;
+  --accent-c: 0.2;
+  --accent-h: 262;
+  --accent-ink: oklch(1 0 0);
+
+  /* Semantic: base (icons, bars, 3:1 or more), -ink (text, 4.5:1 or more), -soft (tinted backgrounds). */
+  --success: oklch(0.62 0.15 155);
+  --success-ink: oklch(0.47 0.12 155);
+  --success-soft: oklch(0.96 0.035 155);
+  --warning: oklch(0.75 0.15 70);
+  --warning-ink: oklch(0.5 0.11 60);
+  --warning-soft: oklch(0.97 0.04 85);
+  --danger: oklch(0.58 0.21 27);
+  --danger-hover: oklch(0.52 0.21 27);
+  --danger-ink: oklch(0.5 0.19 27);
+  --danger-soft: oklch(0.96 0.025 27);
+  --info: oklch(0.6 0.15 245);
+  --info-ink: oklch(0.48 0.14 250);
+  --info-soft: oklch(0.96 0.025 245);
+
+  /* Tag palette inputs (select, status, multi-select): soft fill + text at 4.5:1 or more, and a vivid dot colour. */
+  --tag-bg-l: 0.945;
+  --tag-bg-c: 0.032;
+  --tag-ink-l: 0.43;
+  --tag-ink-c: 0.12;
+  --tag-dot-l: 0.66;
+  --tag-dot-c: 0.15;
+
+  /* Depth: soft layered shadows. xs raised controls, sm cards, md menus and popovers, lg dialogs. */
+  --shadow-xs: 0 1px 2px oklch(0.2 0.01 265 / 0.06);
+  --shadow-sm: 0 1px 2px oklch(0.2 0.01 265 / 0.05), 0 1px 3px oklch(0.2 0.01 265 / 0.07);
+  --shadow-md: 0 0 0 1px oklch(0.2 0.01 265 / 0.06), 0 4px 10px -2px oklch(0.2 0.01 265 / 0.08), 0 12px 28px -6px oklch(0.2 0.01 265 / 0.12);
+  --shadow-lg: 0 0 0 1px oklch(0.2 0.01 265 / 0.06), 0 8px 20px -6px oklch(0.2 0.01 265 / 0.1), 0 28px 64px -12px oklch(0.2 0.01 265 / 0.22);
+  --shadow-drag: 0 0 0 1px oklch(0.2 0.01 265 / 0.08), 0 12px 32px -8px oklch(0.2 0.01 265 / 0.28);
+  /* Dialog and drawer backdrop. */
+  --scrim: oklch(0.2 0.01 265 / 0.32);
 
   /* Sticky table headers sit under the top bar: 56 px on phones, 64 px from 768 px. */
   --sticky-top: 56px;
-
-  --line: oklch(0.28 0 0);
-  --line-strong: oklch(0.37 0 0);
-  --line-input: oklch(0.52 0 0);
-
-  --danger: oklch(0.68 0.17 28);
-  --danger-hover: oklch(0.74 0.15 28);
-
-  /* Health: arc (graphics, >= 3:1 on canvas) and ink (text and icons, >= 4.5:1 on canvas). */
-  --health-on-track: oklch(0.7 0.12 172);
-  --health-on-track-ink: oklch(0.8 0.11 172);
-  --health-at-risk: oklch(0.78 0.14 75);
-  --health-at-risk-ink: oklch(0.84 0.12 78);
-  --health-off-track: oklch(0.67 0.17 32);
-  --health-off-track-ink: oklch(0.77 0.13 32);
-  --health-stale: oklch(0.7 0.11 295);
-  --health-stale-ink: oklch(0.8 0.08 295);
-  --health-none: oklch(0.6 0 0);
-  --health-none-ink: oklch(0.77 0 0);
-
-  /* Chart categorical palette, fixed order (DESIGN.md §12) */
-  --series-1: oklch(0.66 0.13 252);
-  --series-2: oklch(0.68 0.16 355);
-  --series-3: oklch(0.69 0.13 100);
-  --series-4: oklch(0.66 0.11 205);
-  --series-other: oklch(0.65 0 0);
-
-  /* No shadows: the hairline alone separates overlays. */
-  --elev-1: none;
-  --elev-2: none;
-  --elev-3: none;
 
   /*
    * Spring easings for CSS transitions, sampled from lib/motion.ts (closed form, 26 steps) so
@@ -95,9 +115,210 @@
   --duration-spring-stagger: 350ms;
 }
 
+/* ------------------------------------------------------------------ */
+/* Dark theme (also "system" while the OS is dark) and Black (OLED)     */
+/* The same block twice: CSS has no mixins, and the system copy must    */
+/* sit inside the media query.                                          */
+/* ------------------------------------------------------------------ */
+html[data-theme="dark"],
+html[data-theme="black"] {
+  color-scheme: dark;
+  --canvas: oklch(0.2 0.004 265);
+  --surface: oklch(0.22 0.005 265);
+  --surface-sunken: oklch(0.18 0.004 265);
+  --surface-raised: oklch(0.235 0.005 265);
+  --surface-overlay: oklch(0.25 0.006 265);
+  --sidebar: oklch(0.18 0.004 265);
+  --ink: oklch(0.95 0.003 265);
+  --ink-2: oklch(0.79 0.006 265);
+  --ink-3: oklch(0.65 0.008 265);
+  --ink-4: oklch(0.5 0.008 265);
+  --line: oklch(0.29 0.005 265);
+  --line-faint: oklch(0.25 0.005 265);
+  --line-strong: oklch(0.35 0.006 265);
+  --line-input: oklch(0.38 0.007 265);
+  --hover: oklch(0.95 0.003 265 / 0.06);
+  --active: oklch(0.95 0.003 265 / 0.1);
+  --field: oklch(0.95 0.003 265 / 0.03);
+  --accent-l: 0.68;
+  --accent-c: 0.16;
+  --accent-ink: oklch(0.16 0.01 265);
+  --success: oklch(0.7 0.15 155);
+  --success-ink: oklch(0.8 0.13 155);
+  --success-soft: oklch(0.3 0.05 155);
+  --warning: oklch(0.8 0.14 75);
+  --warning-ink: oklch(0.85 0.12 80);
+  --warning-soft: oklch(0.32 0.05 75);
+  --danger: oklch(0.66 0.19 25);
+  --danger-hover: oklch(0.72 0.17 25);
+  --danger-ink: oklch(0.77 0.14 25);
+  --danger-soft: oklch(0.31 0.06 25);
+  --info: oklch(0.7 0.13 245);
+  --info-ink: oklch(0.8 0.1 245);
+  --info-soft: oklch(0.3 0.05 245);
+  --tag-bg-l: 0.32;
+  --tag-bg-c: 0.05;
+  --tag-ink-l: 0.87;
+  --tag-ink-c: 0.08;
+  --tag-dot-l: 0.7;
+  --tag-dot-c: 0.14;
+  --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.3);
+  --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.3), 0 1px 3px oklch(0 0 0 / 0.25);
+  --shadow-md: 0 0 0 1px oklch(1 0 0 / 0.07), inset 0 1px 0 oklch(1 0 0 / 0.04), 0 6px 16px -4px oklch(0 0 0 / 0.45), 0 16px 36px -8px oklch(0 0 0 / 0.5);
+  --shadow-lg: 0 0 0 1px oklch(1 0 0 / 0.08), inset 0 1px 0 oklch(1 0 0 / 0.05), 0 12px 28px -8px oklch(0 0 0 / 0.5), 0 32px 72px -16px oklch(0 0 0 / 0.65);
+  --shadow-drag: 0 0 0 1px oklch(1 0 0 / 0.1), 0 16px 40px -8px oklch(0 0 0 / 0.7);
+  --scrim: oklch(0.1 0.005 265 / 0.6);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"] {
+    color-scheme: dark;
+    --canvas: oklch(0.2 0.004 265);
+    --surface: oklch(0.22 0.005 265);
+    --surface-sunken: oklch(0.18 0.004 265);
+    --surface-raised: oklch(0.235 0.005 265);
+    --surface-overlay: oklch(0.25 0.006 265);
+    --sidebar: oklch(0.18 0.004 265);
+    --ink: oklch(0.95 0.003 265);
+    --ink-2: oklch(0.79 0.006 265);
+    --ink-3: oklch(0.65 0.008 265);
+    --ink-4: oklch(0.5 0.008 265);
+    --line: oklch(0.29 0.005 265);
+    --line-faint: oklch(0.25 0.005 265);
+    --line-strong: oklch(0.35 0.006 265);
+    --line-input: oklch(0.38 0.007 265);
+    --hover: oklch(0.95 0.003 265 / 0.06);
+    --active: oklch(0.95 0.003 265 / 0.1);
+    --field: oklch(0.95 0.003 265 / 0.03);
+    --accent-l: 0.68;
+    --accent-c: 0.16;
+    --accent-ink: oklch(0.16 0.01 265);
+    --success: oklch(0.7 0.15 155);
+    --success-ink: oklch(0.8 0.13 155);
+    --success-soft: oklch(0.3 0.05 155);
+    --warning: oklch(0.8 0.14 75);
+    --warning-ink: oklch(0.85 0.12 80);
+    --warning-soft: oklch(0.32 0.05 75);
+    --danger: oklch(0.66 0.19 25);
+    --danger-hover: oklch(0.72 0.17 25);
+    --danger-ink: oklch(0.77 0.14 25);
+    --danger-soft: oklch(0.31 0.06 25);
+    --info: oklch(0.7 0.13 245);
+    --info-ink: oklch(0.8 0.1 245);
+    --info-soft: oklch(0.3 0.05 245);
+    --tag-bg-l: 0.32;
+    --tag-bg-c: 0.05;
+    --tag-ink-l: 0.87;
+    --tag-ink-c: 0.08;
+    --tag-dot-l: 0.7;
+    --tag-dot-c: 0.14;
+    --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.3);
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.3), 0 1px 3px oklch(0 0 0 / 0.25);
+    --shadow-md: 0 0 0 1px oklch(1 0 0 / 0.07), inset 0 1px 0 oklch(1 0 0 / 0.04), 0 6px 16px -4px oklch(0 0 0 / 0.45), 0 16px 36px -8px oklch(0 0 0 / 0.5);
+    --shadow-lg: 0 0 0 1px oklch(1 0 0 / 0.08), inset 0 1px 0 oklch(1 0 0 / 0.05), 0 12px 28px -8px oklch(0 0 0 / 0.5), 0 32px 72px -16px oklch(0 0 0 / 0.65);
+    --shadow-drag: 0 0 0 1px oklch(1 0 0 / 0.1), 0 16px 40px -8px oklch(0 0 0 / 0.7);
+    --scrim: oklch(0.1 0.005 265 / 0.6);
+  }
+}
+/* Black: the dark theme on a true-black canvas for OLED screens (the pre-15 Dec PBS look). */
+html[data-theme="black"] {
+  --canvas: oklch(0 0 0);
+  --surface: oklch(0.13 0 0);
+  --surface-sunken: oklch(0.09 0 0);
+  --surface-raised: oklch(0.16 0.003 265);
+  --surface-overlay: oklch(0.18 0.004 265);
+  --sidebar: oklch(0.09 0.002 265);
+  --line: oklch(0.25 0.004 265);
+  --line-faint: oklch(0.2 0.003 265);
+  --line-strong: oklch(0.33 0.005 265);
+}
+
+/* Derived tokens: every theme and accent feeds these. */
+:root {
+  --accent: oklch(var(--accent-l) var(--accent-c) var(--accent-h));
+  --accent-hover: oklch(calc(var(--accent-l) - 0.05) var(--accent-c) var(--accent-h));
+  --accent-soft: color-mix(in oklch, var(--accent) 12%, transparent);
+  /* Focus ring, selection, checkbox tick, insertion line, links in content. */
+  --accent-mark: var(--accent);
+  --tooltip-bg: var(--ink);
+  --tooltip-ink: var(--canvas);
+  --tooltip-ink-2: color-mix(in oklch, var(--canvas) 72%, transparent);
+  /* Reckon's health names map to the semantic colours. */
+  --health-on-track: var(--success);
+  --health-on-track-ink: var(--success-ink);
+  --health-on-track-soft: var(--success-soft);
+  --health-at-risk: var(--warning);
+  --health-at-risk-ink: var(--warning-ink);
+  --health-at-risk-soft: var(--warning-soft);
+  --health-off-track: var(--danger);
+  --health-off-track-ink: var(--danger-ink);
+  --health-off-track-soft: var(--danger-soft);
+  --health-stale: var(--tag-purple);
+  --health-stale-ink: var(--tag-purple-ink);
+  --health-stale-soft: var(--tag-purple-bg);
+  --health-none: var(--ink-4);
+  --health-none-ink: var(--ink-2);
+  --health-none-soft: var(--surface);
+  --avatar-1: var(--tag-blue-bg);
+  --avatar-2: var(--tag-green-bg);
+  --avatar-3: var(--tag-amber-bg);
+  --avatar-4: var(--tag-purple-bg);
+  --dial-edge: transparent;
+  --dial-halo: var(--canvas);
+  /* Chart categorical palette, fixed order: the tag dots. */
+  --series-1: var(--tag-blue);
+  --series-2: var(--tag-pink);
+  --series-3: var(--tag-olive);
+  --series-4: var(--tag-teal);
+  --series-other: var(--ink-4);
+  --elev-1: var(--shadow-sm);
+  --elev-2: var(--shadow-md);
+  --elev-3: var(--shadow-lg);
+
+  /* Tags: gray, blue, pink, olive, teal, green, amber, red, purple, orange (src/lib/props/registry.ts). */
+  --tag-gray: oklch(var(--tag-dot-l) 0.01 265);
+  --tag-gray-bg: oklch(var(--tag-bg-l) 0.005 265);
+  --tag-gray-ink: oklch(var(--tag-ink-l) 0.012 265);
+  --tag-blue: oklch(var(--tag-dot-l) var(--tag-dot-c) 255);
+  --tag-blue-bg: oklch(var(--tag-bg-l) var(--tag-bg-c) 255);
+  --tag-blue-ink: oklch(var(--tag-ink-l) var(--tag-ink-c) 255);
+  --tag-pink: oklch(var(--tag-dot-l) var(--tag-dot-c) 350);
+  --tag-pink-bg: oklch(var(--tag-bg-l) var(--tag-bg-c) 350);
+  --tag-pink-ink: oklch(var(--tag-ink-l) var(--tag-ink-c) 350);
+  --tag-olive: oklch(var(--tag-dot-l) var(--tag-dot-c) 115);
+  --tag-olive-bg: oklch(var(--tag-bg-l) var(--tag-bg-c) 115);
+  --tag-olive-ink: oklch(var(--tag-ink-l) var(--tag-ink-c) 115);
+  --tag-teal: oklch(var(--tag-dot-l) var(--tag-dot-c) 195);
+  --tag-teal-bg: oklch(var(--tag-bg-l) var(--tag-bg-c) 195);
+  --tag-teal-ink: oklch(var(--tag-ink-l) var(--tag-ink-c) 195);
+  --tag-green: oklch(var(--tag-dot-l) var(--tag-dot-c) 150);
+  --tag-green-bg: oklch(var(--tag-bg-l) var(--tag-bg-c) 150);
+  --tag-green-ink: oklch(var(--tag-ink-l) var(--tag-ink-c) 150);
+  --tag-amber: oklch(calc(var(--tag-dot-l) + 0.1) var(--tag-dot-c) 80);
+  --tag-amber-bg: oklch(var(--tag-bg-l) calc(var(--tag-bg-c) * 1.4) 85);
+  --tag-amber-ink: oklch(var(--tag-ink-l) var(--tag-ink-c) 65);
+  --tag-red: oklch(var(--tag-dot-l) var(--tag-dot-c) 25);
+  --tag-red-bg: oklch(var(--tag-bg-l) var(--tag-bg-c) 25);
+  --tag-red-ink: oklch(var(--tag-ink-l) var(--tag-ink-c) 25);
+  --tag-purple: oklch(var(--tag-dot-l) var(--tag-dot-c) 300);
+  --tag-purple-bg: oklch(var(--tag-bg-l) var(--tag-bg-c) 300);
+  --tag-purple-ink: oklch(var(--tag-ink-l) var(--tag-ink-c) 300);
+  --tag-orange: oklch(calc(var(--tag-dot-l) + 0.04) var(--tag-dot-c) 50);
+  --tag-orange-bg: oklch(var(--tag-bg-l) var(--tag-bg-c) 50);
+  --tag-orange-ink: oklch(var(--tag-ink-l) var(--tag-ink-c) 45);
+}
+
+/* Accent presets (ui.accent; workspace default < person). Blue is the PBS brand accent. */
+html[data-accent="indigo"] { --accent-h: 277; }
+html[data-accent="purple"] { --accent-h: 300; }
+html[data-accent="pink"] { --accent-h: 355; }
+html[data-accent="teal"] { --accent-h: 195; --accent-c: 0.11; }
+html[data-accent="green"] { --accent-h: 152; --accent-c: 0.15; }
+html[data-accent="amber"] { --accent-h: 70; --accent-c: 0.15; --accent-l: 0.74; --accent-ink: oklch(0.2 0.02 70); }
+html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); --accent-ink: var(--canvas); --accent-soft: var(--active); }
+
 /* Old name for the face variable, kept so any stray var(--font-archivo) still resolves. */
 :root {
-  --font-archivo: var(--font-reckon-sans);
+  --font-archivo: var(--font-sans);
 }
 
 /* ------------------------------------------------------------------ */
@@ -111,26 +332,50 @@
   --color-white: oklch(1 0 0);
   --color-black: oklch(0 0 0);
 
+  /* Surfaces */
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
   --color-surface-raised: var(--surface-raised);
   --color-surface-sunken: var(--surface-sunken);
+  --color-overlay: var(--surface-overlay);
+  --color-sidebar: var(--sidebar);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-field: var(--field);
+  --color-scrim: var(--scrim);
+  /* Ink and lines */
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
+  --color-ink-4: var(--ink-4);
   --color-line: var(--line);
+  --color-line-faint: var(--line-faint);
   --color-line-strong: var(--line-strong);
   --color-line-input: var(--line-input);
+  /* Accent */
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-ink: var(--accent-ink);
   --color-accent-soft: var(--accent-soft);
+  /* Semantic */
+  --color-success: var(--success);
+  --color-success-ink: var(--success-ink);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-ink: var(--warning-ink);
+  --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-hover: var(--danger-hover);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-ink: var(--info-ink);
+  --color-info-soft: var(--info-soft);
   --color-tooltip: var(--tooltip-bg);
   --color-tooltip-ink: var(--tooltip-ink);
   --color-tooltip-ink-2: var(--tooltip-ink-2);
 
+  /* Reckon's health names (kept for old call sites; they map to the semantic colours). */
   --color-on-track: var(--health-on-track);
   --color-on-track-ink: var(--health-on-track-ink);
   --color-on-track-soft: var(--health-on-track-soft);
@@ -155,78 +400,83 @@
 
   --font-*: initial;
   /*
-   * One family, Switzer (DESIGN.md §5), declared in app/fonts.ts as --font-reckon-sans.
-   * font-display is kept as a name for headings and figures.
+   * Inter (variable, with the optical-size axis, so large titles get Inter Display's tighter shapes) for everything,
+   * declared in app/fonts.ts as --font-inter. Settings ▸ Appearance can swap the family (--font-global).
    */
-  --font-display: var(--font-reckon-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-sans: var(--font-reckon-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
 
   /*
-   * Type scale (DESIGN.md "Type scale", 14 Dec 2026). One scale, each size paired with a line height on the
-   * 4 px grid (30/38 is the one exception), tracking tightening as the size grows. Values are px at the
-   * default 14 px font size and are written as multiples of the Settings font variables
-   * (src/lib/appearance.ts), so they follow them: UI sizes scale with --fs-r, the base size of the region
-   * the text sits in (sidebar, tables, menus and dialogs set their own; everywhere else it is --fs-global);
+   * Type scale (DESIGN.md "Type"). One scale, each size paired with a line height on the 4 px grid and tracking
+   * tuned for Inter (tighter as the size grows). Values are px at the default 14 px font size, written as
+   * multiples of the Settings font variables (src/lib/appearance.ts): UI sizes scale with --fs-r, the base size of
+   * the region the text sits in (sidebar, tables, menus and dialogs set their own; everywhere else --fs-global);
    * view and page titles scale with --fs-headings.
    */
   --text-*: initial;
   --text-xs: calc(var(--fs-r, var(--fs-global, 14px)) * 12 / 14);
   --text-xs--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 16 / 14);
-  --text-xs--letter-spacing: 0.01em;
+  --text-xs--letter-spacing: 0.002em;
   --text-sm: calc(var(--fs-r, var(--fs-global, 14px)) * 13 / 14);
   --text-sm--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
-  --text-sm--letter-spacing: 0.004em;
+  --text-sm--letter-spacing: -0.003em;
   --text-base: var(--fs-r, var(--fs-global, 14px));
   --text-base--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
-  --text-base--letter-spacing: 0em;
+  --text-base--letter-spacing: -0.006em;
   --text-md: calc(var(--fs-r, var(--fs-global, 14px)) * 15 / 14);
   --text-md--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
-  --text-md--letter-spacing: -0.003em;
+  --text-md--letter-spacing: -0.009em;
   --text-lg: calc(var(--fs-r, var(--fs-global, 14px)) * 16 / 14);
   --text-lg--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
-  --text-lg--letter-spacing: -0.006em;
+  --text-lg--letter-spacing: -0.011em;
   --text-xl: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
   --text-xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 28 / 14);
-  --text-xl--letter-spacing: -0.012em;
+  --text-xl--letter-spacing: -0.017em;
   --text-2xl: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
   --text-2xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 32 / 14);
-  --text-2xl--letter-spacing: -0.016em;
+  --text-2xl--letter-spacing: -0.019em;
   --text-3xl: calc(var(--fs-r, var(--fs-global, 14px)) * 30 / 14);
-  --text-3xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 38 / 14);
-  --text-3xl--letter-spacing: -0.02em;
+  --text-3xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 36 / 14);
+  --text-3xl--letter-spacing: -0.021em;
   /* View titles (h1 of Workspace, Inbox, People, Settings, a teamspace): 24/32, weight 600, the headings family's size. */
   --text-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 24 / 14);
   --text-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 32 / 14);
-  --text-title--letter-spacing: -0.016em;
-  /* Page titles above the editor and on a table page: 40/48, weight 600. */
+  --text-title--letter-spacing: -0.021em;
+  /* Page titles above the editor and on a table page: 40/48, weight 700. */
   --text-page-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 40 / 14);
   --text-page-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 48 / 14);
-  --text-page-title--letter-spacing: -0.022em;
+  --text-page-title--letter-spacing: -0.026em;
   /* A page's emoji icon over its title: 48 px, set solid. */
   --text-page-icon: calc(var(--fs-headings, var(--fs-global, 14px)) * 48 / 14);
   --text-page-icon--line-height: 1;
   /* The sign-in statement only. */
   --text-hero: 3.5rem;
-  --text-hero--line-height: 3.625rem;
-  --text-hero--letter-spacing: -0.038em;
-  /* THE number of a page (My score, the dashboard's portfolio figure): 32/40. */
+  --text-hero--line-height: 3.75rem;
+  --text-hero--letter-spacing: -0.034em;
+  /* THE number of a page (a number view, the dashboard's headline figure): 32/40. */
   --text-stat: calc(var(--fs-r, var(--fs-global, 14px)) * 32 / 14);
   --text-stat--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 40 / 14);
-  --text-stat--letter-spacing: -0.024em;
+  --text-stat--letter-spacing: -0.028em;
 
   /* Hover and colour changes ease in 140 ms (Tailwind's transition-* utilities default to these). */
   --default-transition-duration: 140ms;
   --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 
-  /* Radius with hierarchy (DESIGN.md §9) */
+  /* Radius scale: xs chips and kbd, sm buttons, inputs and rows, md popovers, menus and cards, lg dialogs and sheets. */
   --radius-*: initial;
-  --radius-xs: 2px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
 
   /* Elevation */
   --shadow-*: initial;
+  --shadow-xs: var(--shadow-xs);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
   --shadow-1: var(--elev-1);
   --shadow-2: var(--elev-2);
   --shadow-3: var(--elev-3);
@@ -275,7 +525,9 @@
     background: var(--canvas);
     color: var(--ink);
     font-family: var(--font-sans);
-    font-feature-settings: "kern", "calt";
+    /* Inter: contextual alternates, plus a tailed l (cv05) and a serifed capital I (cv08) so Il1 never look alike. */
+    font-feature-settings: "kern", "calt", "cv05", "cv08";
+    font-optical-sizing: auto;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -313,19 +565,18 @@
     text-wrap: pretty;
   }
 
-  /* Text selection is the one system highlight we keep: a neutral, not a colour. */
+  /* Text selection: the accent at 22 %. */
   ::selection {
-    background: color-mix(in oklab, var(--accent-mark) 16%, var(--canvas));
-    color: var(--ink);
+    background: color-mix(in oklab, var(--accent-mark) 22%, transparent);
   }
 
-  /* One focus ring everywhere (WCAG 2.4.7, 2.4.13 target): 2px ink (or the ui.accent colour), 2px offset. */
+  /* One focus ring everywhere (WCAG 2.4.7, 2.4.13 target): 2 px accent, 2 px offset. */
   :focus-visible {
     outline: 2px solid var(--accent-mark);
     outline-offset: 2px;
   }
 
-  /* Links are ink with a hairline underline; no link colour. */
+  /* Links in content: ink with an accent underline that strengthens on hover. */
   a.link,
   .prose a {
     color: var(--ink);
@@ -337,7 +588,17 @@
 
   a.link:hover,
   .prose a:hover {
-    text-decoration-color: var(--ink);
+    text-decoration-color: var(--accent);
+  }
+
+  /* Scrollbars: thin and quiet, in the theme's colours. */
+  * {
+    scrollbar-color: var(--line-strong) transparent;
+  }
+  @media (pointer: fine) {
+    * {
+      scrollbar-width: thin;
+    }
   }
 
   :focus:not(:focus-visible) {
@@ -364,10 +625,10 @@
 
   /*
    * Hover, focus and highlight answer in 140 ms on a quick ease-out (zero specificity: any transition-* or
-   * `press` utility replaces it). Colour and opacity only, so nothing re-lays out.
+   * `press` utility replaces it). Colour, fill and opacity only, so nothing re-lays out.
    */
   :where(a, button, summary, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="option"], [role="tab"]) {
-    transition-property: color, border-color, text-decoration-color, opacity, outline-color;
+    transition-property: color, background-color, border-color, box-shadow, text-decoration-color, opacity, outline-color;
     transition-duration: 140ms;
     transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
   }
@@ -437,11 +698,12 @@
   font-weight: 560;
 }
 
-/* Kept for old call sites. A "card" is no longer a box: no fill, no border, no radius. */
+/* A card: one level only, for a self-contained unit the user acts on as a whole (a gallery card, a widget). */
 @utility surface-card {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
 }
 
 /*
@@ -502,16 +764,16 @@
  * release has a little give. Transform only. Reduced motion: dims to 70% instead of moving.
  */
 @utility press {
-  transition-property: color, border-color, opacity, transform;
-  transition-duration: 150ms, 150ms, 120ms, var(--duration-spring-micro);
-  transition-timing-function: ease-out, ease-out, ease-out, var(--ease-spring-micro);
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: 140ms, 140ms, 140ms, 140ms, 120ms, var(--duration-spring-micro);
+  transition-timing-function: ease-out, ease-out, ease-out, ease-out, ease-out, var(--ease-spring-micro);
   &:active:not(:disabled, [aria-disabled="true"]) {
     transform: scale(var(--press-scale, 0.97));
-    transition-duration: 150ms, 150ms, 90ms, 90ms;
+    transition-duration: 140ms, 140ms, 140ms, 140ms, 90ms, 90ms;
     transition-timing-function: ease-out;
   }
   @media (prefers-reduced-motion: reduce) {
-    transition-property: color, border-color, opacity !important;
+    transition-property: color, background-color, border-color, box-shadow, opacity !important;
     transition-duration: 120ms !important;
     transition-timing-function: ease-out !important;
     &:active:not(:disabled, [aria-disabled="true"]) {
@@ -663,29 +925,48 @@
 }
 
 /*
- * PBS: the block editor (BlockNote) in Reckon's look. One canvas, Switzer, hairline menus with no
- * shadow, and selection and hover marked by ink, never a fill (Reckon DESIGN.md §0).
+ * PBS: the block editor (BlockNote) on the PBS tokens. The page canvas, Inter, overlay menus with the md shadow,
+ * hover and selection as the theme's state fills.
  */
 .pbs-editor .bn-container[data-color-scheme] {
-  --bn-font-family: var(--font-editor, var(--font-global, var(--font-reckon-sans))), ui-sans-serif, system-ui, sans-serif;
-  --bn-border-radius: 6px;
-  --bn-shadow-medium: none;
-  --bn-shadow-light: none;
+  --bn-font-family: var(--font-editor, var(--font-global, var(--font-sans)));
+  --bn-border-radius: var(--radius-md);
+  --bn-shadow-medium: var(--shadow-md);
+  --bn-shadow-light: var(--shadow-sm);
   --bn-colors-editor-background: var(--canvas);
   --bn-colors-editor-text: var(--ink);
-  --bn-colors-menu-background: var(--canvas);
-  --bn-colors-menu-text: var(--ink-2);
-  --bn-colors-tooltip-background: var(--canvas);
-  --bn-colors-tooltip-text: var(--ink);
-  --bn-colors-hovered-background: var(--canvas);
+  --bn-colors-menu-background: var(--surface-overlay);
+  --bn-colors-menu-text: var(--ink);
+  --bn-colors-tooltip-background: var(--tooltip-bg);
+  --bn-colors-tooltip-text: var(--tooltip-ink);
+  --bn-colors-hovered-background: var(--hover);
   --bn-colors-hovered-text: var(--ink);
-  --bn-colors-selected-background: var(--canvas);
+  --bn-colors-selected-background: var(--active);
   --bn-colors-selected-text: var(--ink);
-  --bn-colors-disabled-background: var(--canvas);
-  --bn-colors-disabled-text: var(--ink-3);
-  --bn-colors-shadow: transparent;
+  --bn-colors-disabled-background: transparent;
+  --bn-colors-disabled-text: var(--ink-4);
+  --bn-colors-shadow: oklch(0.2 0.01 265 / 0.12);
   --bn-colors-border: var(--line);
-  --bn-colors-side-menu: var(--ink-3);
+  --bn-colors-side-menu: var(--ink-4);
+  /* BlockNote's text and background colours (the colour menu): the tag palette. */
+  --bn-colors-highlights-gray-text: var(--tag-gray-ink);
+  --bn-colors-highlights-gray-background: var(--tag-gray-bg);
+  --bn-colors-highlights-brown-text: var(--tag-orange-ink);
+  --bn-colors-highlights-brown-background: var(--tag-orange-bg);
+  --bn-colors-highlights-red-text: var(--tag-red-ink);
+  --bn-colors-highlights-red-background: var(--tag-red-bg);
+  --bn-colors-highlights-orange-text: var(--tag-orange-ink);
+  --bn-colors-highlights-orange-background: var(--tag-orange-bg);
+  --bn-colors-highlights-yellow-text: var(--tag-amber-ink);
+  --bn-colors-highlights-yellow-background: var(--tag-amber-bg);
+  --bn-colors-highlights-green-text: var(--tag-green-ink);
+  --bn-colors-highlights-green-background: var(--tag-green-bg);
+  --bn-colors-highlights-blue-text: var(--tag-blue-ink);
+  --bn-colors-highlights-blue-background: var(--tag-blue-bg);
+  --bn-colors-highlights-purple-text: var(--tag-purple-ink);
+  --bn-colors-highlights-purple-background: var(--tag-purple-bg);
+  --bn-colors-highlights-pink-text: var(--tag-pink-ink);
+  --bn-colors-highlights-pink-background: var(--tag-pink-bg);
 }
 /*
  * Body text: 16/26 at the 14 px default (--fs-editor and --lh-editor from Settings override it). --editor-fs is
@@ -724,13 +1005,35 @@
 .pbs-editor .bn-suggestion-menu,
 .pbs-editor .bn-toolbar,
 .pbs-editor .mantine-Popover-dropdown {
-  border: 1px solid var(--line) !important;
-  box-shadow: none !important;
+  background: var(--surface-overlay) !important;
+  border: 0 !important;
+  border-radius: var(--radius-md) !important;
+  box-shadow: var(--shadow-md) !important;
 }
 .pbs-editor .bn-suggestion-menu-item[aria-selected="true"],
 .pbs-editor .mantine-Menu-item[data-hovered] {
-  outline: 1px solid var(--line-strong);
-  outline-offset: -1px;
+  background: var(--hover) !important;
+  border-radius: var(--radius-sm);
+}
+.pbs-editor .bn-suggestion-menu-label {
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+/* The block menu (drag handle, Mod-/) follows the density's menu row like the app's own menus (DESIGN.md 5C). */
+.pbs-editor .bn-drag-handle-menu .mantine-Menu-item {
+  min-height: var(--row-menu);
+}
+/* Side menu (+ and drag handle): ink-4 at rest, ink-2 on the hover fill. */
+.pbs-editor .bn-side-menu :is(button, .mantine-UnstyledButton-root) {
+  color: var(--ink-4);
+  border-radius: var(--radius-sm);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.pbs-editor .bn-side-menu :is(button, .mantine-UnstyledButton-root):hover {
+  --bn-colors-side-menu: var(--ink-2);
+  color: var(--ink-2);
+  background: var(--hover) !important;
 }
 
 /*
@@ -766,7 +1069,7 @@
 /* Quotes (Notion callouts import as quotes): a 1 px rule at the left, ink-2. */
 .pbs-editor [data-content-type="quote"] blockquote {
   color: var(--ink-2);
-  border-left: 1px solid var(--line-strong);
+  border-left: 3px solid var(--ink);
   padding-left: 14px;
 }
 
@@ -799,17 +1102,18 @@
   font-family: var(--font-code, ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace);
   font-size: var(--fs-code, 0.875em);
   padding: 0.1em 0.3em;
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  color: var(--tag-red-ink);
+  background: var(--hover);
+  border-radius: var(--radius-xs);
 }
 .pbs-editor .bn-block-content[data-content-type="codeBlock"] {
   color: var(--ink);
-  background: var(--canvas);
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .pbs-editor .bn-block-content[data-content-type="codeBlock"] > pre {
-  --bn-suggestion-surface: var(--canvas);
+  --bn-suggestion-surface: var(--surface);
   padding: 16px;
   font-family: var(--font-code, ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace);
   font-size: var(--fs-code, 0.875em);
@@ -824,11 +1128,12 @@
 .pbs-editor .ProseMirror-selectednode > .bn-block-content > ::after,
 .pbs-editor .bn-block-content .ProseMirror-selectednode::after,
 .pbs-editor .bn-block-outer[data-drop-target="true"]::after {
-  background: color-mix(in oklab, var(--ink) 6%, transparent);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  background: var(--accent-soft);
+  box-shadow: none;
+  border-radius: var(--radius-xs);
 }
 .pbs-editor .bn-inline-content .ProseMirror-selectednode::after {
-  background: color-mix(in oklab, var(--ink) 16%, transparent);
+  background: color-mix(in oklab, var(--accent) 22%, transparent);
   box-shadow: none;
 }
 
@@ -961,7 +1266,7 @@
   color: var(--ink);
 }
 .pbs-editor .ProseMirror .selectedCell::after {
-  background: color-mix(in oklab, var(--ink) 12%, transparent);
+  background: var(--accent-soft);
 }
 .pbs-editor .ProseMirror .column-resize-handle {
   width: 2px;
@@ -986,8 +1291,8 @@
 }
 
 /*
- * Board block (Board.tsx): free-position images, files and text in a 1 px --line box the width of the
- * column. Selection is a 1 px ink outline, guides are 1 px ink lines across the board; nothing is filled.
+ * Board block (Board.tsx): free-position images, files and text on a surface box the width of the column.
+ * Selection, handles and snap guides are the accent; files are small raised cards.
  */
 .pbs-editor .pbs-board {
   width: 100%;
@@ -1008,13 +1313,13 @@
 }
 .pbs-editor .pbs-board-bar > button {
   padding: 3px 8px;
-  border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--ink-3);
+  transition: background-color 140ms ease, color 140ms ease;
 }
 .pbs-editor .pbs-board-bar > button:hover {
   color: var(--ink);
-  border-color: var(--line);
+  background: var(--hover);
 }
 .pbs-editor .pbs-board-status {
   margin-left: 8px;
@@ -1023,11 +1328,12 @@
 .pbs-editor .pbs-board-area {
   position: relative;
   overflow: auto;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .pbs-editor .pbs-board-area:focus-visible {
-  outline: 1px solid var(--ink-3);
+  outline: 2px solid var(--accent-mark);
   outline-offset: 0;
 }
 .pbs-editor .pbs-board-item {
@@ -1047,11 +1353,11 @@
   cursor: grabbing;
 }
 .pbs-editor .pbs-board-item[data-selected] > button {
-  outline: 1px solid var(--ink);
+  outline: 1.5px solid var(--accent-mark);
   outline-offset: 0;
 }
 .pbs-editor .pbs-board-item > button:focus-visible {
-  outline: 2px solid var(--ink);
+  outline: 2px solid var(--accent-mark);
   outline-offset: 2px;
 }
 .pbs-editor .pbs-board-item img {
@@ -1067,8 +1373,10 @@
   width: 100%;
   height: 100%;
   padding-inline: 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
   font-size: 13px;
   color: var(--ink-2);
 }
@@ -1095,9 +1403,10 @@
 .pbs-editor .pbs-board-item > textarea {
   resize: none;
   cursor: text;
-  background: transparent;
-  outline: 1px solid var(--ink);
+  background: var(--field);
+  outline: 1.5px solid var(--accent-mark);
   border: 0;
+  border-radius: var(--radius-xs);
   user-select: text;
   -webkit-user-select: text;
 }
@@ -1106,7 +1415,8 @@
   width: 9px;
   height: 9px;
   margin: -4px;
-  border: 1px solid var(--ink);
+  border: 1.5px solid var(--accent-mark);
+  border-radius: 2px;
   background: var(--canvas);
   touch-action: none;
 }
@@ -1120,7 +1430,7 @@
 }
 .pbs-editor .pbs-board-guide {
   position: absolute;
-  background: var(--ink);
+  background: var(--accent-mark);
   pointer-events: none;
 }
 /* The bottom edge: drag to change the board's height. */
@@ -1143,30 +1453,34 @@
   background: var(--line-strong);
 }
 
-/* File, image, video and audio blocks (uploads): BlockNote's grey "Add image" / file chips become hairlines. */
+/* File, image, video and audio blocks (uploads): BlockNote's grey "Add image" / file chips sit on the surface fill. */
 .pbs-editor .bn-add-file-button,
 .pbs-editor [data-file-block] .bn-file-name-with-icon {
   color: var(--ink-2);
-  background-color: transparent !important;
+  background-color: var(--surface) !important;
   border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .pbs-editor .bn-add-file-button:hover,
 .pbs-editor [data-file-block] .bn-file-name-with-icon:hover,
 .pbs-editor .ProseMirror-selectednode .bn-file-name-with-icon {
   color: var(--ink);
+  background-color: var(--hover) !important;
   border-color: var(--line-strong);
 }
 
-/* Callout (WS-4): an icon and text in a hairline box, no fill. */
+/* Callout (WS-4): an icon and text on the soft surface. */
 .pbs-editor .pbs-callout {
   display: flex;
   gap: 10px;
   align-items: flex-start;
   width: 100%;
   margin: 4px 0;
-  padding: 12px 14px;
+  padding: 14px 16px;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .pbs-editor .pbs-callout-icon {
   display: inline-grid;
@@ -1176,9 +1490,10 @@
   height: calc(1em * var(--lh-editor, 1.625));
   color: var(--ink-2);
   font-size: 18px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
+  transition: background-color 140ms ease, color 140ms ease;
 }
-.pbs-editor .pbs-callout-icon:hover { color: var(--ink); outline: 1px solid var(--line-strong); }
+.pbs-editor .pbs-callout-icon:hover { color: var(--ink); background: var(--hover); }
 .pbs-editor .pbs-callout-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
 .pbs-editor .pbs-callout-text { flex: 1; min-width: 0; }
 
@@ -1232,25 +1547,29 @@
   text-decoration: underline !important;
   text-decoration-color: var(--line-strong) !important;
   text-underline-offset: 3px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
+  transition: background-color 140ms ease;
 }
-.pbs-editor a.pbs-link-to-page:hover { outline: 1px solid var(--line-strong); }
-.pbs-editor .pbs-page-picker { display: flex; flex-direction: column; gap: 4px; width: min(100%, 360px); padding: 4px; border: 1px solid var(--line); border-radius: 6px; }
-.pbs-editor .pbs-page-picker input { height: 30px; padding: 0 8px; background: transparent; border: 1px solid var(--line-input); border-radius: 4px; color: var(--ink); font-size: 13px; }
+.pbs-editor a.pbs-link-to-page:hover { background: var(--hover); }
+.pbs-editor .pbs-page-picker { display: flex; flex-direction: column; gap: 4px; width: min(100%, 360px); padding: 4px; background: var(--surface-overlay); border-radius: var(--radius-md); box-shadow: var(--shadow-md); }
+.pbs-editor .pbs-page-picker input { height: 32px; padding: 0 10px; background: var(--field); border: 1px solid var(--line-input); border-radius: var(--radius-sm); color: var(--ink); font-size: 13px; transition: border-color 140ms ease, box-shadow 140ms ease; }
+.pbs-editor .pbs-page-picker input::placeholder { color: var(--ink-3); }
+.pbs-editor .pbs-page-picker input:focus-visible { border-color: var(--accent); outline: 3px solid var(--accent-soft); outline-offset: 0; }
 .pbs-editor .pbs-page-picker ul { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; max-height: 240px; overflow-y: auto; }
 .pbs-editor .pbs-page-picker li { margin: 0; padding: 0; font-size: 13px; }
 .pbs-editor .pbs-page-picker li.text-ink-3 { padding: 6px 8px; }
-.pbs-editor .pbs-page-picker button { width: 100%; height: 30px; padding: 0 8px; text-align: left; font-size: 13px; color: var(--ink-2); border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pbs-editor .pbs-page-picker button { width: 100%; height: var(--row-menu, 32px); padding: 0 8px; text-align: left; font-size: 13px; color: var(--ink-2); border-radius: var(--radius-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pbs-editor .pbs-page-picker button:hover,
-.pbs-editor .pbs-page-picker button:focus-visible { color: var(--ink); outline: 1px solid var(--line-strong); outline-offset: -1px; }
-.pbs-editor .pbs-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 14px; color: var(--ink-2); }
-.pbs-editor .pbs-breadcrumb a { display: inline-flex; align-items: center; gap: 4px; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit !important; text-decoration: none !important; }
-.pbs-editor .pbs-breadcrumb a:hover { color: var(--ink) !important; }
+.pbs-editor .pbs-page-picker button:focus-visible { color: var(--ink); background: var(--hover); }
+.pbs-editor .pbs-page-picker button:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
+.pbs-editor .pbs-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; font-size: 14px; color: var(--ink-3); }
+.pbs-editor .pbs-breadcrumb a { display: inline-flex; align-items: center; gap: 4px; max-width: 12rem; padding: 1px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit !important; text-decoration: none !important; border-radius: var(--radius-xs); transition: background-color 140ms ease, color 140ms ease; }
+.pbs-editor .pbs-breadcrumb a:hover { color: var(--ink) !important; background: var(--hover); }
 .pbs-editor .pbs-breadcrumb [aria-current] { color: var(--ink); }
 
 /* Embeds and bookmark cards (WS-14). */
 .pbs-editor .pbs-embed { width: 100%; display: flex; flex-direction: column; gap: 6px; margin: 4px 0; }
-.pbs-editor .pbs-embed iframe { width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); }
+.pbs-editor .pbs-embed iframe { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
 .pbs-editor .pbs-embed-source { align-self: flex-start; font-size: 12px; color: var(--ink-3) !important; text-decoration: none !important; }
 .pbs-editor .pbs-embed-source:hover { color: var(--ink) !important; }
 
@@ -1265,8 +1584,8 @@
 .pbs-video[data-align="center"] { margin-inline: auto; }
 .pbs-video[data-align="right"] { margin-left: auto; }
 @media (max-width: 639px) { .pbs-video[data-size] { width: 100%; } }
-.pbs-video-stage { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border: 1px solid var(--line); border-radius: 6px; outline: none; }
-.pbs-video-stage:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.pbs-video-stage { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border: 1px solid var(--line); border-radius: var(--radius-md); outline: none; }
+.pbs-video-stage:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; }
 .pbs-video-stage iframe, .pbs-video-stage video { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
 .pbs-video-poster { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; height: 100%; cursor: pointer; }
 .pbs-video-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -1284,7 +1603,7 @@
 }
 .pbs-video-play svg { fill: currentColor; }
 .pbs-video-poster:hover .pbs-video-play, .pbs-video-poster:focus-visible .pbs-video-play { background: oklch(0 0 0 / 0.8); border-color: #fff; }
-.pbs-video-poster:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.pbs-video-poster:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
 .pbs-video-title {
   position: absolute;
   inset: 0 0 auto;
@@ -1301,7 +1620,7 @@
 .pbs-video-tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; opacity: 0; }
 .pbs-video-stage:hover .pbs-video-tools, .pbs-video-tools:focus-within, .pbs-video-tools:has([data-state="open"]) { opacity: 1; }
 @media (pointer: coarse) { .pbs-video-tools { opacity: 1; } }
-.pbs-video-tool { display: grid; place-items: center; width: 28px; height: 28px; color: #fff; background: oklch(0 0 0 / 0.6); border: 1px solid oklch(1 0 0 / 0.3); border-radius: 4px; }
+.pbs-video-tool { display: grid; place-items: center; width: 28px; height: 28px; color: #fff; background: oklch(0 0 0 / 0.6); border: 1px solid oklch(1 0 0 / 0.3); border-radius: var(--radius-sm); }
 .pbs-video-tool:hover { border-color: #fff; }
 .pbs-video figcaption { font-size: 13px; color: var(--ink-2); }
 .pbs-video[data-align="center"] figcaption { text-align: center; }
@@ -1316,13 +1635,17 @@
   padding: 0 10px;
   font-size: 13px;
   color: var(--ink);
-  background: transparent;
+  background: var(--field);
   border: 1px solid var(--line-input);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 140ms ease;
 }
-.pbs-editor .pbs-embed-empty input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
-.pbs-editor .pbs-embed-empty button { height: 32px; padding: 0 12px; font-size: 13px; color: var(--ink); border: 1px solid var(--ink); border-radius: 4px; }
-.pbs-editor .pbs-embed-empty p { width: 100%; font-size: 12px; color: var(--danger); }
+.pbs-editor .pbs-embed-empty input::placeholder { color: var(--ink-3); }
+.pbs-editor .pbs-embed-empty input:focus { border-color: var(--accent); outline: 3px solid var(--accent-soft); outline-offset: 0; }
+.pbs-editor .pbs-embed-empty button { height: 32px; padding: 0 12px; font-size: 13px; font-weight: 500; color: var(--accent-ink); background: var(--accent); border-radius: var(--radius-sm); box-shadow: var(--shadow-xs); transition: background-color 140ms ease; }
+.pbs-editor .pbs-embed-empty button:hover { background: var(--accent-hover); }
+.pbs-editor .pbs-embed-empty p { width: 100%; font-size: 12px; color: var(--danger-ink); }
 .pbs-editor a.pbs-bookmark {
   display: flex;
   flex-direction: column;
@@ -1332,10 +1655,13 @@
   padding: 12px 14px;
   color: var(--ink);
   text-decoration: none;
+  background: var(--surface-raised);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
-.pbs-editor a.pbs-bookmark:hover { border-color: var(--line-strong); text-decoration: none; }
+.pbs-editor a.pbs-bookmark:hover { border-color: var(--line-strong); box-shadow: var(--shadow-sm); text-decoration: none; }
 .pbs-editor .pbs-bookmark-title { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pbs-editor .pbs-bookmark-desc { font-size: 13px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .pbs-editor .pbs-bookmark-url { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
@@ -1350,31 +1676,33 @@
   flex-direction: column;
   min-width: 180px;
   padding: 4px;
-  background: var(--canvas);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  background: var(--surface-overlay);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
 }
-.pbs-editor .pbs-paste-menu button { height: 30px; padding: 0 10px; text-align: left; font-size: 13px; color: var(--ink-2); border-radius: 4px; }
+.pbs-editor .pbs-paste-menu button { height: var(--row-menu, 32px); padding: 0 10px; text-align: left; font-size: 13px; color: var(--ink-2); border-radius: var(--radius-sm); }
 .pbs-editor .pbs-paste-menu button.pbs-paste-video { display: flex; align-items: center; gap: 10px; height: auto; max-width: 320px; padding: 6px 10px 6px 6px; }
-.pbs-editor .pbs-paste-thumb { flex-shrink: 0; width: 96px; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border: 1px solid var(--line); border-radius: 4px; }
+.pbs-editor .pbs-paste-thumb { flex-shrink: 0; width: 96px; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border: 1px solid var(--line); border-radius: var(--radius-xs); }
 .pbs-editor .pbs-paste-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .pbs-editor .pbs-paste-menu button:hover,
-.pbs-editor .pbs-paste-menu button:focus-visible { color: var(--ink); outline: 1px solid var(--line-strong); outline-offset: -1px; }
+.pbs-editor .pbs-paste-menu button:focus-visible { color: var(--ink); background: var(--hover); }
+.pbs-editor .pbs-paste-menu button:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
 
-/* @ mention chips (WS-7): ink-2 text, no fill; a page chip is a link. */
+/* @ mention chips (WS-7): a soft hover-fill chip with ink text; a page chip is a link. */
 .pbs-editor .pbs-mention {
   display: inline-flex;
   align-items: baseline;
   gap: 2px;
-  padding: 0 3px;
-  color: var(--ink-2) !important;
+  padding: 0 4px;
+  color: var(--ink) !important;
   font-weight: 500;
   text-decoration: none !important;
-  border-radius: 3px;
+  background: var(--hover);
+  border-radius: var(--radius-xs);
   white-space: nowrap;
+  transition: background-color 140ms ease;
 }
-.pbs-editor a.pbs-mention { text-decoration: underline !important; text-decoration-color: var(--line-strong) !important; text-underline-offset: 3px; }
-.pbs-editor .pbs-mention:hover { color: var(--ink) !important; outline: 1px solid var(--line-strong); }
+.pbs-editor .pbs-mention:hover { background: var(--active); }
 .pbs-editor .pbs-mention > button { color: inherit; font: inherit; }
 .pbs-editor .pbs-mention-date { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
@@ -1465,10 +1793,10 @@
     left: 0;
     width: 64px;
     height: auto;
-    border: 1px solid var(--line);
-    border-left: 0;
-    border-radius: 0 8px 8px 0;
-    background: var(--canvas);
+    border: 0;
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    background: var(--sidebar);
+    box-shadow: var(--shadow-lg);
     transform: translateX(-100%);
     visibility: hidden;
     transition: transform var(--duration-spring-layout) var(--ease-spring-layout), visibility 0s linear var(--duration-spring-layout);
@@ -1524,7 +1852,7 @@
   .app-sidebar-resizer:focus-visible::after,
   html[data-sidebar-resizing] .app-sidebar-resizer::after {
     width: 2px;
-    background: var(--ink-3);
+    background: var(--accent-mark);
   }
   .app-sidebar-resizer:focus-visible {
     outline: none;
@@ -1754,22 +2082,16 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
 /* ------------------------------------------------------------------ */
 /* Drag and drop (src/components/dnd/DndProvider.tsx)                   */
 /* ------------------------------------------------------------------ */
-/*
- * The one shadow PBS allows (DESIGN.md, PBS-only exceptions): the lifted copy that follows the pointer.
- * Reckon's --shadow-pop, so a drag looks the same in both apps.
- */
-:root {
-  --shadow-drag: 0 24px 48px -16px oklch(0 0 0 / 0.8), 0 0 0 1px var(--line-strong);
-}
+/* The lifted copy that follows the pointer uses --shadow-drag (theme tokens at the top). */
 
 /*
- * macOS selection and drop states: the one place PBS fills (DESIGN.md, PBS-only exceptions). Monochrome:
- * ink at 14 % while the list has focus, 8 % when it doesn't (macOS's accent / inactive grey).
+ * macOS selection and drop states: the accent at 16 % while the list has focus, a neutral 8 % when it doesn't
+ * (macOS's accent / inactive grey).
  */
 :root {
-  --select-fill: color-mix(in oklch, var(--ink) 14%, transparent);
-  --select-fill-idle: color-mix(in oklch, var(--ink) 8%, transparent);
-  --drop-fill: color-mix(in oklch, var(--ink) 7%, transparent);
+  --select-fill: color-mix(in oklch, var(--accent-mark) 16%, transparent);
+  --select-fill-idle: var(--active);
+  --drop-fill: color-mix(in oklch, var(--accent-mark) 8%, transparent);
 }
 
 /*
@@ -1784,7 +2106,7 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
     inset: 0;
     border-radius: 6px;
     background: var(--drop-fill);
-    box-shadow: inset 0 0 0 2px var(--ink);
+    box-shadow: inset 0 0 0 2px var(--accent-mark);
     opacity: 0;
     transform: scale(0.96);
     transition:
@@ -1837,7 +2159,7 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
   z-index: 60;
   pointer-events: none;
   background: var(--select-fill-idle);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ink) 45%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent-mark) 60%, transparent);
 }
 
 /* macOS list insertion point: a 2 px ink line with a small open circle at its left end. */
@@ -1878,33 +2200,71 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
 [data-tree-dragging] [data-row-actions] {
   visibility: hidden;
 }
+/*
+ * A tree row's hover actions float over the row's end (PageTree.tsx ACTIONS): opaque, painted as the row's own fill
+ * (--row-fill, inherited from the row) over the surface the tree sits on (--row-under: the sidebar, else the canvas).
+ */
+#app-sidebar {
+  --row-under: var(--sidebar);
+}
+@media (pointer: fine) {
+  [data-row-actions] {
+    background:
+      linear-gradient(var(--row-fill, transparent), var(--row-fill, transparent)),
+      var(--row-under, var(--canvas));
+  }
+}
 
 /*
- * Menu and list highlight (Radix menus, listboxes): the same 1 px --line-strong box as BlockNote's menus, so the
- * item under the pointer or keyboard is visible as a shape, not only as brighter text. Unlayered, so it beats the
- * base `:focus:not(:focus-visible)` reset Radix's programmatic focus would otherwise hit.
+ * Menu and list highlight (Radix menus, listboxes): the hover fill on a 6 px rounded row, as BlockNote's menus.
+ * Unlayered, so it beats the base `:focus:not(:focus-visible)` reset Radix's programmatic focus would otherwise hit.
  */
 :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[data-highlighted] {
-  outline: 1px solid var(--line-strong);
-  outline-offset: -1px;
+  background-color: var(--hover);
+  color: var(--ink);
+  outline: none;
+}
+:is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[data-highlighted]:focus-visible {
+  outline: none;
+}
+
+/*
+ * Overlays (Radix menus, popovers, selects; DESIGN.md "Surfaces"): the overlay surface lifted by the md shadow,
+ * whose first layer is the hairline ring, so a component's own `border-line` turns transparent. Unlayered, so it
+ * wins over a component's bg-canvas. Tooltips draw their own inverted chip.
+ */
+[data-radix-popper-content-wrapper] > :not(.pbs-tooltip, .pbs-bare) {
+  background-color: var(--surface-overlay);
+  border-color: transparent;
+  box-shadow: var(--shadow-md);
+}
+[data-radix-popper-content-wrapper] > [role="menu"],
+[data-radix-popper-content-wrapper] > [role="listbox"] {
+  padding: 4px;
+  border-radius: var(--radius-md);
+}
+[role="menu"] :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]),
+[role="listbox"] [role="option"] {
+  border-radius: var(--radius-sm);
+}
+[role="menu"] [role="separator"] {
+  background-color: var(--line);
 }
 
 /* ================================================================== */
-/* Configurable appearance (DESIGN.md "Configurable appearance", D5)    */
+/* Configurable appearance (DESIGN.md "Configurable appearance")        */
 /* ================================================================== */
 /*
  * Settings ▸ Appearance (ui.* in src/lib/appearance.ts) lands as data attributes on <html> (src/app/layout.tsx,
- * toDataAttrs) plus --icon-stroke from toCssVars. Reckon's look is the default: every token below equals
- * today's value, and the rules that reach into components only apply under a non-default value, so the
- * defaults are unchanged pixel for pixel. Options never add shadows or surface fills.
- * New components should use the tokens directly: h-(--row-table), border-(--row-line), outline-(--accent-mark).
+ * toDataAttrs) plus CSS variables from toCssVars (fonts, sizes, --icon-stroke, --sidebar-w). Theme and accent are at
+ * the top of this file. New components use the tokens directly: h-(--row-table), border-(--row-line),
+ * outline-(--accent-mark).
  */
 :root {
-  /* Lines (§4.3). --row-line is the separator between rows; ui.dividers swaps it. */
-  --line-faint: oklch(0.22 0 0);
+  /* Lines. --row-line is the separator between rows; ui.dividers swaps it. */
   --row-line: var(--line);
   --hairline: 1px;
-  /* Density (§4.4): default column. */
+  /* Density: default column. */
   --row-sidebar: 28px;
   --row-menu: 32px;
   --row-table: 36px;
@@ -1913,9 +2273,8 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
   --cell-y: 8px;
   --block-rhythm: 1;
   --page-top: 40px;
-  /* Accent: focus ring, selection, checkbox tick, links in content, insertion line. Never a surface fill. */
-  --accent-mark: var(--ink);
-  --link-line: var(--line-input);
+  /* Underline of links in content. */
+  --link-line: color-mix(in oklch, var(--accent) 45%, transparent);
   /* Icons (src/components/ui/icons.tsx). */
   --icon-stroke: 1.6;
   --icon-scale: 1;
@@ -1923,71 +2282,39 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
   --pop-scale: 0.96;
   --toast-rise: 64px;
 }
-
-/* ui.theme. Black is :root above. */
-html[data-theme="graphite"] {
-  --canvas: oklch(0.17 0 0);
-  --line: oklch(0.32 0 0);
-  --line-faint: oklch(0.26 0 0);
-  --line-strong: oklch(0.41 0 0);
-  --line-input: oklch(0.56 0 0);
-}
-/* Paper: light. Ink 0.2 on 0.99 is about 17:1, ink-3 about 6:1; health and danger inks darken to keep 4.5:1. */
-html[data-theme="paper"] {
-  color-scheme: light;
-  --canvas: oklch(0.99 0 0);
-  --ink: oklch(0.2 0 0);
-  --ink-2: oklch(0.38 0 0);
-  --ink-3: oklch(0.48 0 0);
-  --line: oklch(0.88 0 0);
-  --line-faint: oklch(0.93 0 0);
-  --line-strong: oklch(0.8 0 0);
-  --line-input: oklch(0.6 0 0);
-  --danger: oklch(0.52 0.19 28);
-  --danger-hover: oklch(0.46 0.19 28);
-  --health-on-track: oklch(0.6 0.12 172);
-  --health-on-track-ink: oklch(0.48 0.1 172);
-  --health-at-risk: oklch(0.66 0.14 75);
-  --health-at-risk-ink: oklch(0.5 0.11 70);
-  --health-off-track: oklch(0.58 0.17 32);
-  --health-off-track-ink: oklch(0.5 0.17 32);
-  --health-stale: oklch(0.58 0.11 295);
-  --health-stale-ink: oklch(0.48 0.12 295);
-  --health-none: oklch(0.6 0 0);
-  --health-none-ink: oklch(0.45 0 0);
-  --shadow-drag: 0 24px 48px -16px oklch(0 0 0 / 0.25), 0 0 0 1px var(--line-strong);
+html[data-accent="mono"] {
+  --link-line: var(--line-strong);
 }
 
-/* ui.contrast = high: secondary text and lines one step further from the canvas. */
+/* ui.contrast = high: secondary text and lines one step further from the canvas, per theme. */
 html[data-contrast="high"] {
-  --ink-2: oklch(0.85 0 0);
-  --ink-3: oklch(0.77 0 0);
-  --line: oklch(0.37 0 0);
-  --line-faint: oklch(0.28 0 0);
-  --line-strong: oklch(0.46 0 0);
+  --ink-2: oklch(0.34 0.008 265);
+  --ink-3: oklch(0.44 0.009 265);
+  --line: oklch(0.86 0.004 265);
+  --line-faint: oklch(0.91 0.003 265);
+  --line-strong: oklch(0.78 0.005 265);
+  --line-input: oklch(0.66 0.006 265);
 }
-html[data-theme="graphite"][data-contrast="high"] {
-  --line: oklch(0.41 0 0);
-  --line-faint: oklch(0.32 0 0);
-  --line-strong: oklch(0.5 0 0);
+html:is([data-theme="dark"], [data-theme="black"])[data-contrast="high"] {
+  --ink-2: oklch(0.87 0.005 265);
+  --ink-3: oklch(0.77 0.007 265);
+  --line: oklch(0.37 0.006 265);
+  --line-faint: oklch(0.3 0.005 265);
+  --line-strong: oklch(0.46 0.007 265);
+  --line-input: oklch(0.55 0.008 265);
 }
-html[data-theme="paper"][data-contrast="high"] {
-  --ink-2: oklch(0.3 0 0);
-  --ink-3: oklch(0.38 0 0);
-  --line: oklch(0.8 0 0);
-  --line-faint: oklch(0.88 0 0);
-  --line-strong: oklch(0.7 0 0);
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"][data-contrast="high"] {
+    --ink-2: oklch(0.87 0.005 265);
+    --ink-3: oklch(0.77 0.007 265);
+    --line: oklch(0.37 0.006 265);
+    --line-faint: oklch(0.3 0.005 265);
+    --line-strong: oklch(0.46 0.007 265);
+    --line-input: oklch(0.55 0.008 265);
+  }
 }
 
-/* ui.accent: the series and health colours. */
-html[data-accent="blue"] { --accent-mark: var(--series-1); }
-html[data-accent="teal"] { --accent-mark: var(--series-4); }
-html[data-accent="green"] { --accent-mark: var(--health-on-track); }
-html[data-accent="amber"] { --accent-mark: var(--health-at-risk); }
-html[data-accent="pink"] { --accent-mark: var(--series-2); }
-html[data-accent="purple"] { --accent-mark: var(--health-stale); }
-html[data-accent]:not([data-accent="mono"]) { --link-line: var(--accent-mark); }
-/* Native checkboxes, radios and ranges: components set accent-[var(--ink)]; this one rule follows the accent. */
+/* Native checkboxes, radios and ranges follow the accent. */
 input:is([type="checkbox"], [type="radio"], [type="range"]) {
   accent-color: var(--accent-mark);
 }
@@ -2061,10 +2388,6 @@ html[data-dividers="none"] :is(main table thead tr, .pbs-editor [data-content-ty
   }
 }
 
-/* ui.hoverFill = on: ink at 4 % under the hovered row or menu item. Off (default) keeps Reckon's no-fill rule. */
-html[data-hover-fill="on"] :is(main table tbody tr, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]):hover {
-  background-color: color-mix(in oklch, var(--ink) 4%, transparent);
-}
 
 /*
  * Icons: stroke from --icon-stroke (ui.iconStroke); size scaled by ui.iconSize from the icon's own size
@@ -2126,7 +2449,7 @@ html[data-motion="off"] ::after {
     position: relative;
     overflow: hidden;
     border-radius: var(--radius-sm);
-    background: color-mix(in oklch, var(--ink) 7%, transparent);
+    background: var(--active);
     animation: reckon-fade-in 200ms ease-out 150ms backwards;
   }
   .pbs-skel::after {
@@ -2174,5 +2497,206 @@ html[data-motion="off"] ::after {
 @layer utilities {
   .enter:has(> .pbs-skel-group) {
     animation: none !important;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Phones and touch (mobile pass, 15 Dec 2026)                          */
+/* ------------------------------------------------------------------ */
+/*
+ * Phone drawer (< 768 px, src/components/shell/SidebarCollapse.tsx): the sidebar slides in from the left over a
+ * blurred backdrop on the layout spring, laid out like the full sidebar (`sb-full:`) with list-height rows so each
+ * is a 44 px target. Closed, it is off screen and hidden from focus and screen readers.
+ */
+.app-drawer-backdrop {
+  display: none;
+}
+@media (width < 768px) {
+  #app-sidebar {
+    position: fixed;
+    z-index: 50;
+    inset: 0 auto 0 0;
+    width: min(320px, 86vw);
+    height: 100dvh;
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding-left: max(12px, env(safe-area-inset-left));
+    background: var(--sidebar);
+    box-shadow: var(--shadow-lg);
+    overscroll-behavior: contain;
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform var(--duration-spring-layout) var(--ease-spring-layout), visibility 0s linear var(--duration-spring-layout);
+  }
+  html[data-drawer] #app-sidebar {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--duration-spring-layout) var(--ease-spring-layout);
+  }
+  #app-sidebar :is(a, button, p, div).h-7,
+  #app-sidebar :is(a, button, p, div).h-8 {
+    height: var(--row-list);
+  }
+  .app-drawer-backdrop {
+    display: block;
+    position: fixed;
+    z-index: 49;
+    inset: 0;
+    background: var(--scrim);
+    backdrop-filter: blur(2px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--duration-fade) ease-out;
+  }
+  html[data-drawer] .app-drawer-backdrop {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  html[data-drawer] {
+    overflow: hidden;
+  }
+}
+
+/* With viewport-fit=cover (root layout), the page keeps clear of a landscape notch. */
+body {
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+
+/*
+ * Touch screens: fields at 16 px or more so iOS Safari doesn't zoom in on focus. Unlayered, so it wins over a
+ * field's own text-* class. Devices that hover (desktops, laptops) keep their sizes.
+ */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+  /* A tooltip on a touch screen only opens on focus, after the tap, and then lingers: the label is the control's name. */
+  .pbs-tooltip {
+    display: none;
+  }
+}
+
+/*
+ * Phones (< 640 px): every Radix menu (role=menu) and popover (role=dialog) is a bottom sheet: the full width,
+ * scrolling inside 85 % of the screen, above the home indicator, over the same blurred backdrop as a dialog. The
+ * backdrop lets taps through, so a tap on it is a tap outside, which closes the menu. Selects, listboxes and
+ * tooltips keep their place next to the trigger.
+ */
+@media (width < 640px) {
+  [data-radix-popper-content-wrapper]:has(> [role="menu"], > [role="dialog"]) {
+    position: fixed !important;
+    inset: auto 0 0 0 !important;
+    transform: none !important;
+    min-width: 0 !important;
+  }
+  [data-radix-popper-content-wrapper]:has(> [role="menu"], > [role="dialog"])::before {
+    content: "";
+    position: fixed;
+    z-index: -1;
+    inset: 0;
+    background: var(--scrim);
+    backdrop-filter: blur(2px);
+    pointer-events: none;
+    animation: reckon-fade-in var(--duration-fade) ease-out backwards;
+  }
+  [data-radix-popper-content-wrapper] > :is([role="menu"], [role="dialog"]) {
+    width: 100% !important;
+    max-width: none !important;
+    max-height: 85dvh !important;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-width: 1px 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    transform-origin: bottom center;
+  }
+  /* Menu rows at list height: 44 px targets. */
+  [data-radix-popper-content-wrapper] > [role="menu"] :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]) {
+    min-height: var(--row-list);
+  }
+}
+
+/*
+ * Settings on phones (< 768 px, /settings): the categories are a list of 44 px rows, and each category opens on
+ * its own, CSS-only through the URL hash (:target), so the browser's back button and "All settings" lead back.
+ */
+@media (width < 768px) {
+  [data-settings-page] nav[aria-label="Settings categories"] a {
+    height: var(--row-list);
+    border-bottom: 1px solid var(--line);
+  }
+  [data-settings-page]:not(:has(:target)) :is(#appearance, #workspace, [aria-labelledby="settings-view-as"]) {
+    display: none;
+  }
+  [data-settings-page]:has(:target) :is(nav[aria-label="Settings categories"], [aria-labelledby="settings-view-as"]) {
+    display: none;
+  }
+  [data-settings-page]:has(:target) [data-settings-back] {
+    display: flex;
+  }
+  [data-settings-page]:has(#appearance section:target) #appearance > section:not(:target),
+  [data-settings-page]:has(#appearance:target, #appearance section:target) #workspace,
+  [data-settings-page]:has(#workspace:target, #workspace :target) #appearance,
+  [data-settings-page]:has(#email:target) #sent-mail,
+  [data-settings-page]:has(#sent-mail:target) #email {
+    display: none;
+  }
+}
+
+/* Comments panel on phones: a bottom sheet over the bottom bar, scrolling inside 85 % of the screen. */
+@media (width < 640px) {
+  .pbs-editor .pbs-comments {
+    z-index: 40;
+    top: auto;
+    left: 0;
+    width: 100%;
+    height: 85dvh;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/*
+ * The editor on touch phones. BlockNote shows a block's side menu after a tap; it sits left of the block, so the
+ * body keeps a 12 px gutter for the drag handle (its menu holds Move up and Move down, `.pbs-touch-only`), and "+"
+ * goes (the slash menu adds blocks). Slash-menu shortcut hints go too: there is no keyboard to press them on.
+ */
+.pbs-touch-only {
+  display: none !important;
+}
+@media (hover: none) and (pointer: coarse) {
+  .pbs-touch-only {
+    display: flex !important;
+  }
+  .bn-suggestion-menu-item [data-position="right"] {
+    display: none;
+  }
+}
+@media (pointer: coarse) and (width < 768px) {
+  .pbs-editor .bn-editor {
+    padding-left: 12px;
+  }
+  .pbs-editor .bn-side-menu button[aria-label="Add block"] {
+    display: none;
+  }
+  /* The phone bottom bar steps aside while a field or the editor has the keyboard. */
+  body:has(:is(input, textarea, select, [contenteditable="true"]):focus) [data-bottom-bar] {
+    display: none;
+  }
+}
+
+/* Tables on phones (TableView `.pbs-table`): the table scrolls sideways in its own box, the first column stays put. */
+@media (width < 640px) {
+  .pbs-table > :is(thead, tbody, tfoot) > tr > :first-child:not([colspan]) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    /* --row-bg: the opaque hover tint TableView sets on a hovered row. */
+    background: var(--row-bg, var(--canvas));
+    border-right: var(--hairline, 1px) solid var(--line);
   }
 }

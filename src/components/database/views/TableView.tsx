@@ -24,12 +24,13 @@ import { addRowFrom, setCells } from "@/server/template-actions";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconEyeOff, IconPencil, IconPlus, IconSort, IconText, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconEyeOff, IconPencil, IconPlus, IconRefresh, IconSort, IconText, IconTrash } from "@/components/ui/icons";
+import { formatDay } from "@/lib/recurrence";
 import { convertColumn, PROP_TYPES, TYPE_LABEL } from "@/lib/db-props";
 import { parseTSV, planPaste, toTSV } from "@/lib/grid-clipboard";
 import { COLOR_VAR, REGISTRY, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropOption, PropType } from "@/lib/props/types";
-import { ALL, collapsedGroupSet, compileFilter, groupPath, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
+import { ALL, collapsedGroupSet, compileFilter, groupPath, parentItemProp, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
 import { visibleProps, type GroupBy, type ViewSpec } from "@/lib/views/spec";
 import { openSend } from "@/components/share/SendDialog";
 import type { TableRow } from "@/server/views";
@@ -38,6 +39,7 @@ import { CalcCell } from "../toolbar/CalcFooter";
 import { PropEditor, PropTableContext } from "../PropEditor";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
+import { tableChanged } from "@/components/editor/components/data";
 import { useRowOpen } from "./cards";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
@@ -61,6 +63,19 @@ function orderSubItems(rows: TableRow[], parentPropId: string | undefined, mode:
     }
   }
   const roots = rows.filter((r) => !parentOf.has(r.id));
+  // H4: rows in a parent cycle never hang off a root; the first of each stands in as one, so none disappear.
+  const reach = new Set<string>();
+  const mark = (id: string) => {
+    if (reach.has(id)) return;
+    reach.add(id);
+    for (const k of childrenOf.get(id) ?? []) mark(k.id);
+  };
+  for (const r of roots) mark(r.id);
+  for (const r of rows)
+    if (!reach.has(r.id)) {
+      roots.push(r);
+      mark(r.id);
+    }
   if (mode === "top") return roots.map((row) => ({ row, depth: 0, hasChildren: (childrenOf.get(row.id)?.length ?? 0) > 0 }));
   const out: { row: TableRow; depth: number; hasChildren: boolean }[] = [];
   const seen = new Set<string>();
@@ -86,8 +101,8 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
   const titleProp = state.props.find((p) => p.type === "title");
   const rowH = ROW_H[spec.rowHeight];
   const { data } = state;
-  const grouped = !(data.groups.length === 1 && data.groups[0].key === ALL);
-  const parentProp = state.props.find((p) => p.type === "relation" && p.config?.relation?.databaseId === databaseId && p.config?.relation?.limit === 1 && /parent/i.test(p.name));
+  const grouped = !!spec.group && !(data.groups.length === 1 && data.groups[0].key === ALL);
+  const parentProp = parentItemProp(state.props, databaseId);
   const [collapsedSubs, setCollapsedSubs] = useState<Set<string>>(() => new Set());
   const toggleSub = (id: string) => setCollapsedSubs((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set(s).add(id)));
 
@@ -140,12 +155,13 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
   });
   const cellStyle = (p: Prop): React.CSSProperties | undefined => {
     const left = frozenLeft.get(p.id);
-    const frozen = left !== undefined ? { position: "sticky" as const, left, zIndex: 1, background: "var(--canvas)" } : undefined;
+    // --row-bg: the row's opaque hover tint (set on the hovered <tr>), so a frozen cell keeps covering what scrolls under it.
+    const frozen = left !== undefined ? { position: "sticky" as const, left, zIndex: 1, background: "var(--row-bg, var(--canvas))" } : undefined;
     if (!colDrag) return frozen;
     return { ...frozen, transform: `translateX(var(--dx-${p.id}, 0px))`, opacity: p.id === colDrag ? 0.4 : undefined, transition: "transform var(--duration-spring-list) var(--ease-spring-list)" };
   };
   const frozenEdge = (p: Prop) => spec.frozen > 0 && cols[spec.frozen - 1]?.id === p.id && "border-r border-line";
-  const gridBorder = spec.lines === "grid" ? "border-r border-(--row-line)" : undefined;
+  const gridBorder = spec.lines === "grid" ? "border-r border-line-faint" : undefined;
   const rowBorder = spec.lines === "none" ? "" : "border-b border-(--row-line)";
   const tableWidth = cols.reduce((n, p) => n + widthOf(p), 0) + 48;
 
@@ -361,7 +377,11 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
         <tr
           key={r.id}
           style={{ "--i": i, ...(rc ? { borderLeft: `2px solid ${rc}` } : {}) } as React.CSSProperties}
-          className={cx("enter group hover:text-ink", rowBorder, spec.wrapAll ? "min-h-(--row-table)" : rowH)}
+          className={cx(
+            "enter group transition-colors hover:bg-hover hover:[--row-bg:color-mix(in_oklch,var(--ink)_4%,var(--canvas))]",
+            rowBorder,
+            spec.wrapAll ? "min-h-(--row-table)" : rowH,
+          )}
         >
           {cols.map((p, cIdx) => {
             const cc = cellColor(r, p.id);
@@ -379,14 +399,14 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                   wrap ? "min-h-(--row-table) whitespace-normal break-words [&_*]:whitespace-normal" : rowH,
                   frozenEdge(p),
                   gridBorder,
-                  selected && "bg-ink/[0.06]",
+                  selected && "bg-accent-soft",
                   focused && "outline-1 -outline-offset-1 outline-(--accent-mark)",
                 )}
               >
                 {p.type === "title" ? (
                   <span className="flex items-center" style={depth ? { paddingLeft: depth * 18 } : undefined}>
                     {hasChildren ? (
-                      <button type="button" aria-label={collapsedSubs.has(r.id) ? "Expand sub-items" : "Collapse sub-items"} onClick={() => toggleSub(r.id)} className="ml-1 grid size-5 shrink-0 place-items-center text-ink-3 hover:text-ink">
+                      <button type="button" aria-label={collapsedSubs.has(r.id) ? "Expand sub-items" : "Collapse sub-items"} onClick={() => toggleSub(r.id)} className="ml-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
                         {collapsedSubs.has(r.id) ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}
                       </button>
                     ) : depth ? (
@@ -398,22 +418,32 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                       aria-label={`${titleProp?.name ?? "Name"} of row`}
                       value={r.title}
                       onCommit={(title) => act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }))}
-                      className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3"
+                      className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)"
                     />
+                    {r.repeat !== undefined ? (
+                      <span
+                        role="img"
+                        title={r.repeat === "paused" ? "Repeat paused" : r.repeat ? `Repeats · next ${formatDay(r.repeat)}` : "Repeats · no more copies"}
+                        aria-label={r.repeat === "paused" ? "Repeat paused" : "Repeats"}
+                        className={cx("mr-1 grid size-5 shrink-0 place-items-center", r.repeat === "paused" ? "text-danger" : "text-ink-3")}
+                      >
+                        <IconRefresh size={13} />
+                      </span>
+                    ) : null}
                     {parentProp && !ro ? (
                       <button
                         type="button"
                         onClick={() => addSubItem(r.id)}
                         title="Add sub-item"
                         aria-label={`Add sub-item to ${r.title || "Untitled"}`}
-                        className="mr-1 flex h-6 shrink-0 items-center rounded-xs border border-line px-1 text-xs text-ink-3 opacity-0 group-hover:opacity-100 hover:border-line-strong hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
+                        className="mr-1 flex h-6 shrink-0 items-center rounded-xs px-1 text-xs text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
                       >
                         <IconPlus size={11} />
                       </button>
                     ) : null}
                     <Link
                       {...link(r)}
-                      className="mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs border border-line-strong px-1.5 text-xs text-ink-2 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
+                      className="mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs border border-line bg-surface-raised px-1.5 text-xs font-medium text-ink-2 opacity-0 shadow-xs group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
                     >
                       <IconArrowUpRight size={12} /> Open
                     </Link>
@@ -421,7 +451,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                       type="button"
                       onClick={() => openSend({ pageId: r.id })}
                       aria-label={`Send ${r.title || "Untitled"}`}
-                      className="mr-1 flex h-6 shrink-0 items-center rounded-xs border border-line-strong px-1.5 text-xs text-ink-2 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
+                      className="mr-1 flex h-6 shrink-0 items-center rounded-xs border border-line bg-surface-raised px-1.5 text-xs font-medium text-ink-2 opacity-0 shadow-xs group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
                     >
                       Send
                     </button>
@@ -429,7 +459,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                       href={`/p/${r.id}?comments=1`}
                       aria-label={commentCounts[r.id] ? `${commentCounts[r.id]} comment${commentCounts[r.id] === 1 ? "" : "s"} on ${r.title || "Untitled"}` : `Comment on ${r.title || "Untitled"}`}
                       className={cx(
-                        "num mr-1 flex h-6 shrink-0 items-center gap-1 px-1 text-xs text-ink-3 hover:text-ink focus-visible:opacity-100",
+                        "num mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink focus-visible:opacity-100",
                         commentCounts[r.id] ? null : "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
                       )}
                     >
@@ -448,6 +478,13 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                       people={people}
                       label={`${p.name} of ${r.title || "Untitled"}`}
                       onChange={(v) => act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v))}
+                      onLinks={(items) =>
+                        act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: items } })), async () => {
+                          const res = await setRelationLinks(r.id, p.id, items.map((i) => i.id));
+                          if (res.ok) for (const id of new Set([databaseId, p.config?.relation?.databaseId])) if (id) tableChanged(id);
+                          return res;
+                        })
+                      }
                       onOptions={setOptions(p.id)}
                     />
                   </div>
@@ -464,7 +501,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
     g.count > g.rows.length ? (
       <tr>
         <td colSpan={cols.length + 1} className="p-0">
-          <button type="button" onClick={() => loadMore(path, g.rows.length)} className="num flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 hover:text-ink">
+          <button type="button" onClick={() => loadMore(path, g.rows.length)} className="num flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
             <IconChevronDown size={14} /> Load more <span>({g.count - g.rows.length} more)</span>
           </button>
         </td>
@@ -501,17 +538,17 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
     const option = p?.options.find((o) => o.id === g.key);
     const open = !(which === "group" ? collapsedTop.has(g.key) : by.collapsed.includes(g.key));
     return (
-      <tr className="border-b border-line">
-        <td colSpan={cols.length + 1} className="p-0">
+      <tr className="border-b border-(--row-line)">
+        <td colSpan={cols.length + 1} className="p-0 pt-2">
           <button
             type="button"
             aria-expanded={open}
             onClick={() => toggle(which, g.key)}
-            className={cx("sticky left-0 flex h-10 items-center gap-2 px-2 text-left text-base text-ink-2 hover:text-ink", depth && "pl-8")}
+            className={cx("sticky left-0 my-1 flex h-8 items-center gap-2 rounded-sm px-2 text-left text-sm font-semibold text-ink transition-colors hover:bg-hover", depth && "ml-6")}
           >
-            {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
-            {option ? <OptionChip option={option} /> : <span className="font-semibold text-ink">{g.label}</span>}
-            <span className="num text-sm text-ink-3">{g.count}</span>
+            <span className="text-ink-3">{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</span>
+            {option ? <OptionChip option={option} /> : <span className="truncate">{g.label}</span>}
+            <span className="num font-normal text-ink-3">{g.count}</span>
           </button>
         </td>
       </tr>
@@ -538,7 +575,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
         onPaste={onGridPaste}
         className="pbs-scroll-fade max-h-[calc(100dvh-320px)] min-h-48 overflow-auto outline-none"
       >
-        <table ref={table} className="num table-fixed border-collapse text-base" style={{ width: tableWidth }}>
+        <table ref={table} className="pbs-table num table-fixed border-collapse text-base" style={{ width: tableWidth }}>
           <colgroup>
             {cols.map((p) => (
               <col key={p.id} style={{ width: widthOf(p) }} />
@@ -546,7 +583,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
             <col style={{ width: 48 }} />
           </colgroup>
           <thead className="sticky top-0 z-10 bg-canvas" inert={ro || undefined}>
-            <tr className="border-b border-line">
+            <tr className="border-b border-(--row-line)">
               <PropTableContext.Provider value={{ props: state.props, rows: state.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]), people }}>
                 <SortableContext items={cols.map((p) => `col:${p.id}`)} strategy={horizontalListSortingStrategy}>
                   {cols.map((p) => (
@@ -568,7 +605,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                         wrap={wrapOf(p)}
                         schemaLocked={schemaLocked}
                         onRename={(name) => act(mapProp(p.id, (x) => ({ ...x, name })), () => updateProp(p.id, { name }))}
-                        onType={(type) =>
+                        onType={(type, confirmed) =>
                           act(
                             (s) => {
                               const rows = s.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]);
@@ -580,10 +617,10 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                                 data: { ...s.data, groups: s.data.groups.map((g) => ({ ...g, rows: g.rows.map(fix), sub: g.sub?.map((x) => ({ ...x, rows: x.rows.map(fix) })) })) },
                               };
                             },
-                            () => changePropType(p.id, type as never),
+                            () => changePropType(p.id, type as never, confirmed === true),
                           )
                         }
-                        onDelete={() => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id))}
+                        onDelete={(confirmed) => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id, confirmed === true))}
                         onSort={(dir) => setSpec({ sorts: [{ propId: p.id, dir }, ...spec.sorts.filter((s) => s.propId !== p.id)].slice(0, 10) })}
                         onWrap={specReadOnly ? undefined : () => toggleColWrap(p.id)}
                         onHide={specReadOnly ? undefined : () => setSpec({ props: spec.props.map((v) => (v.id === p.id ? { ...v, visible: false } : v)) })}
@@ -643,7 +680,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                 )}
             <tr hidden={ro}>
               <td colSpan={cols.length + 1} className="p-0">
-                <button type="button" onClick={() => newRow()} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-base text-ink-3 hover:text-ink disabled:opacity-45">
+                <button type="button" onClick={() => newRow()} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-45">
                   <IconPlus size={14} /> New
                 </button>
               </td>
@@ -742,7 +779,7 @@ function SortableTh({
           aria-orientation="vertical"
           aria-label={`Resize ${prop.name}`}
           onPointerDown={startResize}
-          className="absolute top-1 right-0 bottom-1 w-1.5 cursor-col-resize rounded-full opacity-0 group-hover/th:bg-line-strong group-hover/th:opacity-100"
+          className="absolute top-1 right-0 bottom-1 w-1 cursor-col-resize rounded-full opacity-0 group-hover/th:bg-line-strong group-hover/th:opacity-100 hover:bg-accent! active:bg-accent!"
         />
       ) : null}
     </th>
@@ -766,8 +803,8 @@ function ColumnMenu({
   wrap: boolean;
   schemaLocked: boolean;
   onRename: (name: string) => void;
-  onType: (t: PropType) => void;
-  onDelete: () => void;
+  onType: (t: PropType, confirmed?: boolean) => void;
+  onDelete: (confirmed?: boolean) => void;
   onSort: (dir: "asc" | "desc") => void;
   onWrap?: () => void;
   onHide?: () => void;
@@ -778,18 +815,18 @@ function ColumnMenu({
   const [editing, setEditing] = useState(false);
   const [impactPrompt, setImpactPrompt] = useState<{ actionLabel: string; description: string; impact: PropImpact; run: () => void } | null>(null);
   const Icon = iconOf(prop.type);
-  const withImpactCheck = (actionLabel: string, description: string, fn: () => void) => {
-    void inspectPropImpact(prop.id).then((r) => {
-      if (r.ok && r.data.total > 0) {
-        setImpactPrompt({ actionLabel, description, impact: r.data, run: fn });
-      } else {
-        fn();
-      }
-    });
+  const withImpactCheck = (actionLabel: string, description: string, fn: (confirmed?: boolean) => void, action?: "rename") => {
+    void inspectPropImpact(prop.id, action)
+      .then((r) => {
+        if (!r.ok) return alert(r.error);
+        if (r.data.total > 0) setImpactPrompt({ actionLabel, description, impact: r.data, run: () => fn(true) });
+        else fn();
+      })
+      .catch(() => alert("Couldn't check what uses this column. Try again."));
   };
   const commit = () => {
     const n = name.trim();
-    if (n && n !== prop.name) withImpactCheck("Rename column", `Renaming "${prop.name}" to "${n}" affects these items:`, () => onRename(n));
+    if (n && n !== prop.name) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${n}" instead:`, () => onRename(n), "rename");
     else setName(prop.name);
   };
   return (
@@ -802,13 +839,13 @@ function ColumnMenu({
         else if (!schemaLocked) commit();
       }}
     >
-      <RP.Trigger title={prop.description ?? undefined} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3">
-        <Icon size={14} className="shrink-0" />
+      <RP.Trigger title={prop.description ?? undefined} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+        <Icon size={14} className="shrink-0 text-ink-4" />
         <span className="truncate">{prop.name}</span>
-        {sort ? <span aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
+        {sort ? <span className="text-accent" aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={2} collisionPadding={12} className={popClass}>
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} className={cx(popClass, "max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain")}>
           {!schemaLocked ? (
             <>
               <Input
@@ -825,7 +862,7 @@ function ColumnMenu({
                 autoFocus
               />
               <div className="flex flex-col">
-                <p className="px-2 pb-1 text-xs text-ink-3">Type</p>
+                <p className="px-2 pb-1 text-xs font-medium text-ink-3">Type</p>
                 {prop.type === "title" ? (
                   <p className="px-2 text-sm text-ink-3">The title column is each row&apos;s page name.</p>
                 ) : (
@@ -837,10 +874,10 @@ function ColumnMenu({
                           key={t}
                           type="button"
                           aria-pressed={t === prop.type}
-                          className={cx(typeItem, t === prop.type && "font-semibold text-ink")}
+                          className={cx(typeItem, t === prop.type && "bg-active text-ink")}
                           onClick={() => {
                             if (t !== prop.type) {
-                              withImpactCheck("Change column type", `Changing "${prop.name}" to ${TYPE_LABEL[t as keyof typeof TYPE_LABEL] ?? t} affects:`, () => onType(t));
+                              withImpactCheck("Change column type", `Changing "${prop.name}" to ${TYPE_LABEL[t as keyof typeof TYPE_LABEL] ?? t} affects:`, (confirmed) => onType(t, confirmed));
                             }
                             setOpen(false);
                           }}
@@ -889,14 +926,17 @@ function ColumnMenu({
                   type="button"
                   className={dangerItem}
                   onClick={() => {
-                    void inspectPropImpact(prop.id).then((r) => {
-                      if (r.ok && r.data.total > 0) {
-                        setOpen(false);
-                        setImpactPrompt({ actionLabel: "Delete column", description: `Deleting "${prop.name}" affects these dependent items:`, impact: r.data, run: onDelete });
-                      } else {
-                        setConfirm(true);
-                      }
-                    });
+                    void inspectPropImpact(prop.id)
+                      .then((r) => {
+                        if (!r.ok) return alert(r.error);
+                        if (r.data.total > 0) {
+                          setOpen(false);
+                          setImpactPrompt({ actionLabel: "Delete column", description: `Deleting "${prop.name}" affects these dependent items:`, impact: r.data, run: () => onDelete(true) });
+                        } else {
+                          setConfirm(true);
+                        }
+                      })
+                      .catch(() => alert("Couldn't check what uses this column. Try again."));
                   }}
                 >
                   <IconTrash size={14} /> Delete column
@@ -946,14 +986,14 @@ function AddColumn({ onAdd, count }: { onAdd: (name: string, type: PropType) => 
   const [name, setName] = useState("");
   return (
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setName(""))}>
-      <RP.Trigger aria-label="Add a column" className="grid h-8 w-full place-items-center text-ink-3 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-ink-3">
+      <RP.Trigger aria-label="Add a column" className="grid h-8 w-full place-items-center text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">
         <IconPlus size={14} />
       </RP.Trigger>
       <RP.Portal>
         <RP.Content align="end" sideOffset={2} collisionPadding={12} className={popClass}>
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder={`Column ${count}`} aria-label="New column name" autoFocus />
           <div className="flex flex-col">
-            <p className="px-2 pb-1 text-xs text-ink-3">Pick a type to add it</p>
+            <p className="px-2 pb-1 text-xs font-medium text-ink-3">Pick a type to add it</p>
             <div className="grid grid-cols-2">
               {PROP_TYPES.filter((t) => t !== "title").map((t) => {
                 const TI = iconOf(t);

@@ -23,14 +23,14 @@ function Header({ title, description }: { title: ReactNode; description?: ReactN
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="flex flex-col gap-1">
-        <RD.Title className="text-md font-semibold text-ink">{title}</RD.Title>
+        <RD.Title className="text-lg font-semibold text-ink">{title}</RD.Title>
         {description ? (
           <RD.Description className="text-sm text-ink-2">{description}</RD.Description>
         ) : null}
       </div>
       <RD.Close
         aria-label="Close"
-        className="-mt-1 -mr-2 inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:text-ink"
+        className="-mt-1 -mr-2 inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink"
       >
         <IconClose size={16} />
       </RD.Close>
@@ -39,10 +39,10 @@ function Header({ title, description }: { title: ReactNode; description?: ReactN
 }
 
 /**
- * The page behind fades toward the canvas colour and softens under a 4 px blur; never a tinted scrim. An element,
- * not a component: Radix's Portal reads the ref of each child to keep it mounted through its exit.
+ * The page behind dims under the theme's scrim with a light 2 px blur. An element, not a component: Radix's Portal
+ * reads the ref of each child to keep it mounted through its exit.
  */
-const overlay = <RD.Overlay className="backdrop-fade fixed inset-0 z-40 bg-canvas/75 backdrop-blur-xs" />;
+const overlay = <RD.Overlay className="backdrop-fade fixed inset-0 z-40 bg-scrim backdrop-blur-[2px]" />;
 
 /** --duration-exit in globals.css. */
 const EXIT_MS = 120;
@@ -75,7 +75,7 @@ function useExitThenClose(open: boolean | undefined, onOpenChange?: (open: boole
   return { open: open && !closing, onOpenChange: (o: boolean) => (o ? onOpenChange?.(true) : setClosing(true)) };
 }
 
-/** Centred dialog for confirmations and short forms: canvas, 1 px hairline, soft shadow in light only. */
+/** Centred dialog for confirmations and short forms: the overlay surface with the lg shadow. A bottom sheet on phones. */
 export function Dialog({ open, onOpenChange, trigger, title, description, children, footer, className }: BaseProps & { className?: string }) {
   return (
     <RD.Root {...useExitThenClose(open, onOpenChange)}>
@@ -86,7 +86,12 @@ export function Dialog({ open, onOpenChange, trigger, title, description, childr
         <RD.Content
           onEscapeKeyDown={(e) => isDragging() && e.preventDefault()}
           {...(description ? {} : { "aria-describedby": undefined })}
-          className={cx("pop-in fixed inset-0 z-50 m-auto flex h-fit max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg flex-col gap-4 overflow-auto rounded-lg border border-line bg-canvas p-5 shadow-3", className)}
+          className={cx(
+            "pop-in fixed inset-0 z-50 m-auto flex h-fit max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg flex-col gap-5 overflow-auto overscroll-contain rounded-lg bg-overlay p-6 shadow-lg",
+            // Phones: a bottom sheet, the full width, above the home indicator.
+            "max-sm:sheet-slide max-sm:top-auto max-sm:mb-0 max-sm:max-h-[90dvh] max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none max-sm:p-5 max-sm:pb-[max(20px,env(safe-area-inset-bottom))]",
+            className,
+          )}
         >
           <Header title={title} description={description} />
           {children}
@@ -119,9 +124,9 @@ export function Sheet({
         <RD.Content
           {...(description ? {} : { "aria-describedby": undefined })}
           className={cx(
-            "sheet-slide fixed z-50 flex flex-col gap-5 overflow-auto border-line bg-canvas p-5 shadow-3",
-            "inset-x-0 bottom-0 max-h-[90dvh] rounded-t-lg border-t pb-[max(20px,env(safe-area-inset-bottom))]",
-            "sm:inset-y-0 sm:right-0 sm:left-auto sm:max-h-none sm:w-[440px] sm:rounded-none sm:rounded-l-lg sm:border-t-0 sm:border-l sm:p-6",
+            "sheet-slide fixed z-50 flex flex-col gap-5 overflow-auto bg-overlay p-5 shadow-lg",
+            "inset-x-0 bottom-0 max-h-[90dvh] rounded-t-lg pb-[max(20px,env(safe-area-inset-bottom))]",
+            "sm:inset-y-2 sm:right-2 sm:left-auto sm:max-h-none sm:w-[440px] sm:rounded-lg sm:p-6",
             className,
           )}
         >

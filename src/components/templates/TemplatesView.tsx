@@ -36,11 +36,11 @@ const FILTERS: [Kind | "all", string][] = [
   ["table", "Tables"],
   ["component", "Components"],
 ];
-const tabClass = "h-8 border-b-2 border-transparent px-1 text-sm text-ink-2 hover:text-ink aria-pressed:border-ink aria-pressed:font-semibold aria-pressed:text-ink";
+const tabClass = "h-8 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink aria-pressed:border-accent aria-pressed:text-ink";
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { dateStyle: "medium" });
 const ErrorText = ({ text }: { text?: string }) =>
   text ? (
-    <p role="alert" className="text-sm text-off-track-ink">
+    <p role="alert" className="text-sm text-danger-ink">
       {text}
     </p>
   ) : null;
@@ -56,7 +56,7 @@ export function TemplatesView({ rows }: { rows: TemplateRow[] }) {
 
   return (
     <div className="flex flex-col gap-6">
-      {rows.some((r) => !r.builtin) ? null : <p className="text-base text-ink-2">No saved templates yet. Save any page or table as a template from its ⋯ menu; built-in ones are below.</p>}
+      {rows.some((r) => !r.builtin) ? null : <p className="text-sm text-ink-3">No saved templates yet. Save a page or table as a template from its ⋯ menu.</p>}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="relative min-w-56 flex-1">
           <IconSearch size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
@@ -78,16 +78,16 @@ export function TemplatesView({ rows }: { rows: TemplateRow[] }) {
       {SECTIONS.filter(([kind]) => filter === "all" || filter === kind).map(([kind, title]) => {
         const list = shown.filter((r) => r.kind === kind);
         return (
-          <section key={kind} aria-label={title} className="flex flex-col gap-1">
-            <h2 className="text-sm font-semibold text-ink-2">{title}</h2>
+          <section key={kind} aria-label={title} className="flex flex-col gap-3">
+            <h2 className="text-md font-semibold text-ink">{title}</h2>
             {list.length ? (
-              <ul className="flex flex-col">
+              <ul className="grid gap-3 min-[640px]:grid-cols-2">
                 {list.map((r, i) => (
                   <Row key={`${r.kind}:${r.id}`} row={r} index={i} onOpen={(what) => setOpen({ what, row: r })} />
                 ))}
               </ul>
             ) : (
-              <p className="border-b border-line py-3 text-sm text-ink-3">
+              <p className="text-sm text-ink-3">
                 {kind === "component"
                   ? query
                     ? `No components match “${q}”.`
@@ -116,20 +116,22 @@ function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpe
   const Fallback = r.kind === "page" ? IconPage : r.kind === "table" ? IconTable : IconTemplate;
   const meta = [r.creator ?? (r.builtin ? null : "Someone"), r.createdAt ? day(r.createdAt) : null, r.subpages ? `${r.subpages} subpage${r.subpages === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ");
   return (
-    <li style={{ "--i": index } as React.CSSProperties} className="enter flex items-start gap-3 border-b border-line py-3">
-      <span className="flex h-6 w-5 shrink-0 items-center justify-center text-base">{r.icon ?? <Fallback size={16} className="text-ink-3" />}</span>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <button type="button" onClick={() => onOpen("preview")} className="truncate text-left text-base font-medium text-ink hover:underline hover:decoration-ink-3 hover:underline-offset-4">
-            {r.name}
-          </button>
-          {r.builtin ? <span className="shrink-0 rounded-xs border border-line px-1.5 text-xs leading-5 text-ink-3">Built-in</span> : null}
+    <li style={{ "--i": index } as React.CSSProperties} className="enter flex min-w-0 flex-col gap-3 rounded-md border border-line bg-surface-raised p-4 shadow-xs transition-[box-shadow,border-color] hover:border-line-strong hover:shadow-sm">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="flex h-6 w-5 shrink-0 items-center justify-center text-base">{r.icon ?? <Fallback size={16} className="text-ink-3" />}</span>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <button type="button" onClick={() => onOpen("preview")} className="truncate rounded-xs text-left text-base font-medium text-ink hover:underline hover:decoration-ink-3 hover:underline-offset-4">
+              {r.name}
+            </button>
+            {r.builtin ? <span className="shrink-0 rounded-xs bg-hover px-1.5 text-xs leading-5 font-medium text-ink-3">Built-in</span> : null}
+          </div>
+          {r.description ? <p className="truncate text-sm text-ink-2">{r.description}</p> : null}
+          {r.preview ? <p className="truncate text-sm text-ink-3">{r.preview}</p> : null}
         </div>
-        {r.description ? <p className="truncate text-sm text-ink-2">{r.description}</p> : null}
-        {r.preview ? <p className="truncate text-sm text-ink-3">{r.preview}</p> : null}
-        {meta ? <p className="num text-xs text-ink-3">{meta}</p> : null}
       </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="mt-auto flex min-w-0 items-center gap-1">
+        <p className="num min-w-0 flex-1 truncate text-sm text-ink-3">{meta}</p>
         <Button size="sm" variant="ghost" onClick={() => onOpen("preview")}>
           Preview
         </Button>
@@ -157,9 +159,7 @@ function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpe
               </DM.Content>
             </DM.Portal>
           </DM.Root>
-        ) : (
-          <span aria-hidden className="size-7" />
-        )}
+        ) : null}
       </div>
     </li>
   );

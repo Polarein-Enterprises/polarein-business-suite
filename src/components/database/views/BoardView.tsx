@@ -94,7 +94,7 @@ export function BoardView(v: ViewProps) {
     return (
       <div className="flex flex-col">
         {bar}
-        <p className="border-y border-line py-3 text-sm text-ink-3">
+        <p className="py-3 text-sm text-ink-3">
           {candidate ? "Grouping this board…" : "A board needs a status, select, multi-select, person or checkbox property to make its columns. Add one, then group by it."}
         </p>
       </div>
@@ -104,7 +104,7 @@ export function BoardView(v: ViewProps) {
   return (
     <div className="flex flex-col">
       {bar}
-      <div className="pbs-scroll-fade flex min-h-48 gap-3 overflow-x-auto pb-3">
+      <div className="pbs-scroll-fade flex min-h-48 gap-3 overflow-x-auto overscroll-x-contain pb-3 max-sm:snap-x max-sm:snap-mandatory">
         {state.data.groups.map((g) => (
           <Column
             key={g.key}
@@ -153,19 +153,19 @@ function Column({
   const option = prop.options.find((o) => o.id === g.key);
   const shown = rowsOf(g).length;
   return (
-    <section ref={setNodeRef} aria-label={label} data-over={isOver || undefined} className={cx("drop-target flex shrink-0 flex-col gap-2 rounded-md p-1", width)}>
-      <header className="flex h-8 items-center gap-2 px-1">
-        {option ? <OptionChip option={option} /> : <span className="truncate text-sm font-semibold text-ink">{label}</span>}
+    <section ref={setNodeRef} aria-label={label} data-over={isOver || undefined} className={cx("drop-target flex shrink-0 snap-start flex-col gap-2 rounded-md bg-surface p-1.5", width)}>
+      <header className="flex h-8 min-w-0 items-center gap-2 px-1">
+        {option ? <OptionChip option={option} /> : <span className="min-w-0 truncate text-sm font-semibold text-ink">{label}</span>}
         <span className="num text-sm text-ink-3">{g.count}</span>
       </header>
       {children}
       {onMore && g.count > shown ? (
-        <button type="button" onClick={onMore} className="num flex h-8 items-center gap-2 px-1 text-left text-sm text-ink-3 hover:text-ink">
+        <button type="button" onClick={onMore} className="num flex h-8 items-center gap-2 rounded-sm px-2 text-left text-sm text-ink-3 hover:bg-hover hover:text-ink">
           <IconChevronDown size={14} /> Load more <span>({g.count - shown} more)</span>
         </button>
       ) : null}
       {onNew ? (
-        <button type="button" onClick={onNew} className="flex h-8 items-center gap-2 px-1 text-left text-sm text-ink-3 hover:text-ink">
+        <button type="button" onClick={onNew} className="flex h-8 items-center gap-2 rounded-sm px-2 text-left text-sm text-ink-3 hover:bg-hover hover:text-ink">
           <IconPlus size={14} /> New
         </button>
       ) : null}
@@ -202,7 +202,7 @@ function BoardCard({
   const body = (
     <>
       <CardPreview row={row} card={card} props={props} />
-      <div className="flex flex-col gap-1.5 px-2.5 py-2">
+      <div className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5">
         <RowLink row={row} link={link} className="text-base font-medium" />
         <CardFields row={row} props={fields} people={people} />
       </div>
@@ -219,7 +219,7 @@ function BoardCard({
       scope,
       from,
       page: { id: row.id, title: label },
-      overlay: () => <DragCard className="flex-col items-stretch gap-0 overflow-hidden border border-line-strong p-0">{body}</DragCard>,
+      overlay: () => <DragCard className="flex-col items-stretch gap-0 overflow-hidden rounded-md border border-line p-0">{body}</DragCard>,
     } satisfies DragData & { from: string },
   });
   const h = handles(d.listeners);
@@ -230,7 +230,7 @@ function BoardCard({
       {...(draggable ? h.pointer : {})}
       {...noNativeDrag}
       className={cx(
-        "enter group relative flex touch-manipulation flex-col overflow-hidden rounded-sm border border-line bg-canvas hover:border-line-strong",
+        "enter group relative flex touch-manipulation flex-col overflow-hidden rounded-md border border-line bg-surface-raised shadow-xs transition-[box-shadow,border-color] hover:border-line-strong hover:shadow-sm",
         dimmed && "opacity-40",
       )}
     >
@@ -241,7 +241,7 @@ function BoardCard({
           {...d.attributes}
           {...h.keys}
           aria-label={`Move ${label}`}
-          className="absolute top-1 right-1 z-10 grid size-6 place-items-center rounded-xs text-ink-3 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:outline-1 focus-visible:outline-ink-3 pointer-coarse:opacity-100"
+          className="absolute top-1 right-1 z-10 grid size-6 place-items-center rounded-xs text-ink-4 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-(--accent-mark) pointer-coarse:opacity-100"
         >
           <IconGrip size={14} />
         </button>

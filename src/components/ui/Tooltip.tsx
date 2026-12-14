@@ -36,10 +36,10 @@ export function Tooltip({ content, shortcut, side = "top", align = "center", chi
             align={align}
             sideOffset={6}
             collisionPadding={8}
-            className="pop-in z-50 flex max-w-72 items-center gap-2 rounded-sm border border-line bg-canvas px-2.5 py-1.5 text-sm text-ink shadow-2"
+            className="pbs-tooltip pop-in z-50 flex max-w-72 items-center gap-2 rounded-sm bg-tooltip px-2 py-1 text-xs font-medium text-tooltip-ink shadow-md"
           >
             <span>{content}</span>
-            {shortcut ? <Kbd>{shortcut}</Kbd> : null}
+            {shortcut ? <Kbd tone="inverse">{shortcut}</Kbd> : null}
           </RT.Content>
         </RT.Portal>
       </RT.Root>

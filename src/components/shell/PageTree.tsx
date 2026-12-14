@@ -9,7 +9,6 @@ import { useDndMonitor, useDraggable, type DragEndEvent, type DragMoveEvent, typ
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { createPage, duplicatePage, movePage, setFavorite, trashPage } from "@/server/actions";
-import { clearOfflineDoc } from "@/lib/offline-cleanup";
 import { IconButton } from "@/components/ui/Button";
 import { IconChevronRight, IconCopy, IconDashboard, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
 import { AddMenu } from "@/components/database/AddMenu";
@@ -373,12 +372,17 @@ function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansio
 
 const LIST_SPRING = { duration: 400, easing: "var(--ease-spring-list)" };
 /**
- * A row's hover actions. With a mouse they float over the end of the row (on the canvas colour) instead of
- * holding 56 px of it, so titles use the full width and only lose their end while the row is hovered.
+ * A row's hover actions. With a mouse they float over the end of the row (painted as the row's own fill,
+ * `--row-fill`, over the surface under the tree: globals.css "[data-row-actions]") instead of holding 56 px of it,
+ * so titles use the full width and only lose their end while the row is hovered.
  * On touch screens they stay in the row and always show.
  */
 const ACTIONS =
-  "flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100 pointer-fine:absolute pointer-fine:inset-y-0 pointer-fine:right-0 pointer-fine:items-center pointer-fine:bg-canvas pointer-fine:pl-1";
+  "flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100 pointer-fine:absolute pointer-fine:inset-y-0 pointer-fine:right-0 pointer-fine:rounded-r-sm pointer-fine:pr-0.5 pointer-fine:pl-1";
+/** A row's fill as a variable, so the floating actions can paint the same fill: hover, menu open, current page. */
+const ROW_FILL = "bg-(--row-fill) [--row-fill:transparent] hover:[--row-fill:var(--hover)] has-[[data-state=open]]:[--row-fill:var(--hover)]";
+/** The small ghost icon buttons inside ACTIONS. */
+const ACTION_BTN = "size-6 rounded-xs text-ink-3 hover:text-ink";
 /** Keeps a press on a row's buttons from picking the row up. */
 const stop = { onMouseDown: (e: SyntheticEvent) => e.stopPropagation(), onTouchStart: (e: SyntheticEvent) => e.stopPropagation() };
 
@@ -422,27 +426,32 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           data-title={label}
           {...noNativeDrag}
           {...h.pointer}
-          className={cx("drop-target group relative flex h-7 items-center gap-2 rounded-xs px-2.5 text-sm text-ink-3", drag && "touch-manipulation select-none")}
+          className={cx(
+            "drop-target group relative flex h-7 items-center gap-2 rounded-sm px-2.5 text-sm font-medium text-ink-3 transition-colors",
+            ROW_FILL,
+            "has-[a[aria-current=page]]:[--row-fill:var(--active)]",
+            drag && "touch-manipulation select-none",
+          )}
         >
-          {icon ? <span className="w-4 text-center text-sm">{icon}</span> : null}
+          {icon ? <span className="w-4 shrink-0 text-center text-sm">{icon}</span> : null}
           {href ? (
             <Link
               ref={drag ? s.setActivatorNodeRef : undefined}
               href={href}
               aria-current={active ? "page" : undefined}
               {...(drag ? { "aria-roledescription": "draggable teamspace", "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
-              className={cx("flex-1 truncate hover:text-ink", active && "font-semibold text-ink")}
+              className={cx("min-w-0 flex-1 truncate rounded-xs hover:text-ink", active ? "text-ink" : "group-hover:text-ink-2")}
             >
               {label}
             </Link>
           ) : (
-            <span className="flex-1 truncate">{label}</span>
+            <span className="min-w-0 flex-1 truncate">{label}</span>
           )}
           <span {...stop} data-row-actions className={ACTIONS}>
             <AddMenu
               teamspaceId={teamspaceId}
               showProgress={showProgress}
-              trigger={<IconButton label={`Add to ${label}`} noTooltip icon={<IconPlus size={14} />} size="sm" />}
+              trigger={<IconButton label={`Add to ${label}`} noTooltip icon={<IconPlus size={14} />} size="sm" className={ACTION_BTN} />}
             />
           </span>
         </div>
@@ -523,7 +532,6 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         <DragCard style={{ paddingLeft: pad + 28 }}>
           <PageGlyph node={node} />
           <span className="truncate">{title}</span>
-          {node.kind === "dashboard" ? <span className="shrink-0 text-xs text-ink-3">Dashboard</span> : null}
         </DragCard>
       ),
     } satisfies DragData,
@@ -545,15 +553,16 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         {...h.pointer}
         style={{ paddingLeft: pad }}
         className={cx(
-          "drop-target group relative flex h-7 touch-manipulation items-center gap-1 rounded-xs pr-1 text-base select-none",
-          active ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
+          "drop-target group relative flex h-7 touch-manipulation items-center gap-1 rounded-sm pr-1 text-base transition-colors select-none",
+          ROW_FILL,
+          active ? "font-medium text-ink [--row-fill:var(--active)]!" : "text-ink-2 hover:text-ink",
         )}
       >
         <button
           type="button"
           aria-label={open ? "Collapse" : "Expand"}
           onClick={() => toggle(node.id)}
-          className={cx("grid size-6 shrink-0 place-items-center text-ink-3 hover:text-ink", !node.children.length && "invisible")}
+          className={cx("grid size-6 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink", !node.children.length && "invisible")}
         >
           <IconChevronRight size={14} className={cx("transition-transform motion-reduce:transition-none", open && "rotate-90")} />
         </button>
@@ -568,17 +577,18 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         >
           <PageGlyph node={node} />
           <span className="truncate">{title}</span>
-          {node.kind === "dashboard" ? <span className="shrink-0 text-xs text-ink-3">Dashboard</span> : null}
         </Link>
         <span {...stop} data-row-actions className={ACTIONS}>
           <RowMenu node={node} />
-          {node.kind !== "database" ? (
-            <AddMenu parentId={node.id} onCreated={() => toggle(node.id, true)} trigger={<IconButton label="Add inside" noTooltip icon={<IconPlus size={14} />} size="sm" />} />
+          {/* A dashboard shows widgets, not subpages, so it gets no "+". */}
+          {node.kind === "dashboard" ? null : node.kind !== "database" ? (
+            <AddMenu parentId={node.id} onCreated={() => toggle(node.id, true)} trigger={<IconButton label="Add inside" noTooltip icon={<IconPlus size={14} />} size="sm" className={ACTION_BTN} />} />
           ) : (
           <IconButton
             label="Add a row"
             icon={<IconPlus size={14} />}
             size="sm"
+            className={ACTION_BTN}
             onClick={() =>
               start(async () => {
                 const r = await createPage({ parentId: node.id });
@@ -607,7 +617,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
 
 /* ---------- row menu ---------- */
 
-const itemClass = "flex h-8 cursor-default items-center gap-2.5 rounded-xs px-2.5 text-base text-ink-2 outline-none data-[highlighted]:text-ink";
+const itemClass = "flex h-8 cursor-default items-center gap-2.5 rounded-sm px-2 text-base text-ink outline-none [&_svg]:text-ink-3";
 
 export function RowMenu({ node }: { node: Pick<TreeNode, "id" | "title"> }) {
   const router = useRouter();
@@ -618,10 +628,10 @@ export function RowMenu({ node }: { node: Pick<TreeNode, "id" | "title"> }) {
   return (
     <DM.Root>
       <DM.Trigger asChild>
-        <IconButton label={`More actions for ${node.title || "Untitled"}`} icon={<IconMore size={14} />} size="sm" />
+        <IconButton label={`More actions for ${node.title || "Untitled"}`} icon={<IconMore size={14} />} size="sm" className={ACTION_BTN} />
       </DM.Trigger>
       <DM.Portal>
-        <DM.Content align="start" sideOffset={4} className="pop-in z-50 min-w-48 rounded-md border border-line bg-canvas p-1">
+        <DM.Content align="start" sideOffset={4} className="pop-in z-50 min-w-48 rounded-md bg-overlay p-1">
           <DM.Item className={itemClass} onSelect={() => start(async () => void (await setFavorite(node.id, !fav)))}>
             <IconStar size={15} /> {fav ? "Remove from Favorites" : "Add to Favorites"}
           </DM.Item>
@@ -642,7 +652,6 @@ export function RowMenu({ node }: { node: Pick<TreeNode, "id" | "title"> }) {
             onSelect={() =>
               start(async () => {
                 await trashPage(node.id);
-                void clearOfflineDoc(node.id);
                 if (pathname === `/p/${node.id}`) router.push("/");
               })
             }

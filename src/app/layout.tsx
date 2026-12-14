@@ -1,9 +1,7 @@
 import type { Metadata, Viewport } from "next";
-import { eq } from "drizzle-orm";
 import { SIDEBAR_SCRIPT } from "@/lib/sidebar";
 import { DEFAULTS, resolveSettings, toDataAttrs } from "@/lib/appearance";
-import { db, schema } from "@/server/db";
-import { getCurrentUser } from "@/server/session";
+import { getCurrentUser, getWorkspace } from "@/server/session";
 import { TooltipProvider } from "@/components/ui/Tooltip";
 import { fontVariables } from "./fonts";
 import "./globals.css";
@@ -13,8 +11,17 @@ export const metadata: Metadata = {
   applicationName: "Polarein Business Suite",
 };
 
-/** Black, like Reckon, by default; Settings ▸ Appearance can pick graphite or paper (data-theme below). */
-export const viewport: Viewport = { themeColor: "#000000", colorScheme: "dark", interactiveWidget: "resizes-content" };
+/** Light and dark follow the device by default; Settings ▸ Appearance can fix one (data-theme below, styled in globals.css). */
+/* viewportFit "cover": the app draws under the notch and home indicator itself and pads with env(safe-area-inset-*). */
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#18191c" },
+  ],
+  colorScheme: "light dark",
+  interactiveWidget: "resizes-content",
+  viewportFit: "cover",
+};
 
 /**
  * Appearance tokens (ui.theme, density, dividers, accent, icons, motion: DESIGN.md "Configurable appearance") as
@@ -24,7 +31,7 @@ export const viewport: Viewport = { themeColor: "#000000", colorScheme: "dark", 
 async function appearanceAttrs() {
   try {
     const user = await getCurrentUser();
-    const [ws] = await db.select({ settings: schema.workspaces.settings }).from(schema.workspaces).where(eq(schema.workspaces.id, user.workspaceId));
+    const ws = await getWorkspace(user.workspaceId);
     return toDataAttrs(resolveSettings(DEFAULTS, ws?.settings, user.settings));
   } catch {
     return toDataAttrs({});
@@ -34,7 +41,7 @@ async function appearanceAttrs() {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const attrs = await appearanceAttrs();
   return (
-    <html lang="en" className={fontVariables} style={{ colorScheme: attrs["data-theme"] === "paper" ? "light" : "dark" }} {...attrs} suppressHydrationWarning>
+    <html lang="en" className={fontVariables} style={{ colorScheme: attrs["data-theme"] === "light" ? "light" : attrs["data-theme"] === "system" ? "light dark" : "dark" }} {...attrs} suppressHydrationWarning>
       <head>
         {/* Sidebar collapsed state and width, before the first paint (src/components/shell/SidebarCollapse.tsx). */}
         <script dangerouslySetInnerHTML={{ __html: SIDEBAR_SCRIPT }} />

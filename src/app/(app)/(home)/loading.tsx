@@ -34,7 +34,7 @@ export default function Loading() {
         <SkeletonText lines={1} widths={["9rem"]} className="-mt-1 text-sm min-[640px]:hidden" />
       </header>
       <div className="@container">
-      <div className="grid grid-cols-12 items-start gap-10">
+      <div className="grid grid-cols-12 items-start gap-x-0 gap-y-10 @min-[720px]:gap-x-10">
         <div className="@container col-span-12 min-w-0 @min-[720px]:col-span-8">
           <Heading w="7rem" />
           <div className="hidden h-8 border-t border-line @min-[700px]:block" />

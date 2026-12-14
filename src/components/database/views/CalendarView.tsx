@@ -21,8 +21,8 @@ import {
   isWeekend,
   monthGrid,
   monthOf,
+  dropDate,
   placeRowsOnDays,
-  rescheduleDate,
   rowDateSpan,
   shiftMonth,
   todayIn,
@@ -30,7 +30,7 @@ import {
   weekdayLabels,
 } from "@/lib/views/calendar";
 import { visibleProps, type ViewSpec } from "@/lib/views/spec";
-import { IconButton } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { IconChevronLeft, IconChevronRight, IconPlus, IconSliders } from "@/components/ui/icons";
 import type { ViewProps, ViewState } from "../DatabaseView";
@@ -54,10 +54,6 @@ export function CalendarView(v: ViewProps) {
   const dateProp = dateProps.find((p) => p.id === cal.datePropId);
   const writable = Boolean(!ro && dateProp?.type === "date");
 
-  useEffect(() => {
-    if (!spec.calendar && defaultDate && !specReadOnly) setSpec({ calendar: { datePropId: defaultDate.id, weekends: true, start: "monday" } });
-  }, [spec.calendar, defaultDate?.id, specReadOnly]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const today = useMemo(() => todayIn(), []);
   const [mode, setMode] = useState<"month" | "week">("month");
   const [cursor, setCursor] = useState(today);
@@ -65,6 +61,15 @@ export function CalendarView(v: ViewProps) {
   const { link, peek } = useRowOpen(v);
   const fields = visibleProps(spec, state.props).filter((p) => p.type !== "title" && p.id !== dateProp?.id);
   const rows = allRows(state);
+
+  // M4: the server sends the rows of the month grid on screen; ask for another when it moves.
+  const grid = useMemo(() => monthGrid(activeMonth, cal.start).days, [activeMonth, cal.start]);
+  const { setWindow } = v;
+  const have = state.data.window;
+  useEffect(() => {
+    const w = { start: grid[0], end: grid[grid.length - 1] };
+    if (setWindow && (have?.start !== w.start || have?.end !== w.end)) setWindow(w);
+  }, [grid, have?.start, have?.end]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const visibleDays = useMemo(() => {
     const all = mode === "month" ? monthGrid(activeMonth, cal.start).days : weekGrid(cursor, cal.start);
@@ -89,7 +94,7 @@ export function CalendarView(v: ViewProps) {
       if (d?.kind !== "row" || d.scope !== databaseId || !day || !writable || !dateProp || !d.id) return;
       const row = rows.find((r) => r.id === d.id);
       if (!row) return;
-      const next = rescheduleDate(row.props[dateProp.id] ?? null, day);
+      const next = dropDate(row.props[dateProp.id] ?? null, day, d.day);
       if (next === row.props[dateProp.id]) return;
       void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [dateProp.id]: next } })), () => setCell(row.id, dateProp.id, next));
     },
@@ -124,18 +129,14 @@ export function CalendarView(v: ViewProps) {
   return (
     <div className="flex flex-col">
       <ViewBar>
-        <div className="mr-auto flex items-center gap-1.5">
-          <button type="button" onClick={() => shift(-1)} aria-label="Previous" className="grid size-7 place-items-center rounded-xs text-ink-3 hover:text-ink">
-            <IconChevronLeft size={14} />
-          </button>
-          <span className="min-w-36 text-center text-sm font-medium text-ink">{heading}</span>
-          <button type="button" onClick={() => shift(1)} aria-label="Next" className="grid size-7 place-items-center rounded-xs text-ink-3 hover:text-ink">
-            <IconChevronRight size={14} />
-          </button>
-          <button type="button" onClick={() => setCursor(today)} className="h-7 rounded-xs border border-line px-2 text-xs text-ink-2 hover:border-line-strong hover:text-ink">
+        <div className="mr-auto flex min-w-0 flex-wrap items-center gap-1">
+          <h3 className="num mr-1 min-w-0 truncate text-lg font-semibold text-ink">{heading}</h3>
+          <IconButton label="Previous" icon={<IconChevronLeft size={15} />} size="sm" onClick={() => shift(-1)} className="max-sm:size-11" />
+          <IconButton label="Next" icon={<IconChevronRight size={15} />} size="sm" onClick={() => shift(1)} className="max-sm:size-11" />
+          <Button size="sm" onClick={() => setCursor(today)} className="ml-1">
             Today
-          </button>
-          <div role="radiogroup" aria-label="Calendar span" className="ml-2 flex rounded-xs border border-line p-0.5">
+          </Button>
+          <div role="radiogroup" aria-label="Calendar span" className="ml-2 flex rounded-sm bg-hover p-0.5">
             {(["month", "week"] as const).map((m) => (
               <button
                 key={m}
@@ -143,7 +144,7 @@ export function CalendarView(v: ViewProps) {
                 role="radio"
                 aria-checked={mode === m}
                 onClick={() => setMode(m)}
-                className={cx("h-6 rounded-xs px-2 text-xs capitalize", mode === m ? "border border-line-strong font-medium text-ink" : "text-ink-3 hover:text-ink")}
+                className={cx("h-6 rounded-xs px-2 text-xs font-medium capitalize transition-colors", mode === m ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}
               >
                 {m}
               </button>
@@ -154,12 +155,13 @@ export function CalendarView(v: ViewProps) {
       </ViewBar>
 
       {!dateProp ? (
-        <p className="border-y border-line py-3 text-sm text-ink-3">Add a Date column to show rows on a calendar.</p>
+        <p className="py-3 text-sm text-ink-3">Add a Date column to show rows on a calendar.</p>
       ) : (
         <>
-          <div className="grid border-t border-l border-line" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {/* Phones: an agenda, one row per day that has rows (and today), in date order. */}
+          <div className="mt-1 grid border-t border-l border-line max-sm:grid-cols-1! max-sm:border-l-0" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
             {labels.map((l) => (
-              <div key={l} className="border-r border-b border-line px-2 py-1.5 text-xs font-medium text-ink-3">
+              <div key={l} className="border-r border-b border-line px-2 py-1.5 text-right text-xs font-medium text-ink-3 max-sm:hidden">
                 {l}
               </div>
             ))}
@@ -181,13 +183,13 @@ export function CalendarView(v: ViewProps) {
             ))}
           </div>
           {unscheduled.length ? (
-            <details className="mt-3 border-t border-line pt-2 text-sm">
-              <summary className="cursor-pointer text-ink-3 hover:text-ink">
+            <details className="mt-3 text-sm">
+              <summary className="num w-fit cursor-pointer rounded-sm px-2 py-1 text-ink-3 hover:bg-hover hover:text-ink">
                 No {dateProp.name.toLowerCase()} ({unscheduled.length})
               </summary>
               <ul className="mt-2 flex flex-wrap gap-2">
                 {unscheduled.map((r) => (
-                  <li key={r.id} className="relative rounded-xs border border-line px-2.5 py-1 hover:border-line-strong">
+                  <li key={r.id} className="relative min-w-0 max-w-full truncate rounded-sm border border-line bg-surface-raised px-2.5 py-1 shadow-xs hover:border-line-strong">
                     <RowLink row={r} link={link(r)} className="text-sm" />
                   </li>
                 ))}
@@ -230,20 +232,34 @@ function DayCell({
   const { setNodeRef, isOver } = useDropTarget(target);
   const dayLabel = day.endsWith("-01") ? formatDate(day, { format: "full" }).replace(/\s+\d{4}$/, "") : formatDayNumber(day);
   return (
-    <div ref={setNodeRef} data-over={isOver || undefined} className="drop-target group flex min-h-28 flex-col gap-1 border-r border-b border-line p-1.5">
-      <div className="flex items-center justify-between gap-1">
-        <span className={cx("num inline-flex h-5 min-w-5 items-center justify-center rounded-xs px-1 text-xs", isToday ? "border border-(--accent-mark) font-semibold text-ink" : inMonth ? "text-ink-2" : "text-ink-3 opacity-60")}>
-          {dayLabel}
+    <div
+      ref={setNodeRef}
+      data-over={isOver || undefined}
+      className={cx(
+        "drop-target group flex min-h-28 min-w-0 flex-col gap-1 border-r border-b border-line p-1.5 max-sm:min-h-0 max-sm:border-r-0 max-sm:py-2",
+        isWeekend(day) && "bg-surface max-sm:bg-transparent",
+        (!inMonth || (!entries.length && !isToday)) && "max-sm:hidden",
+      )}
+    >
+      <div className="flex flex-row-reverse items-center justify-between gap-1 max-sm:flex-row">
+        <span
+          className={cx(
+            "num inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-xs max-sm:text-sm",
+            isToday ? "bg-accent font-semibold text-accent-ink max-sm:bg-transparent max-sm:px-0 max-sm:text-accent" : inMonth ? "text-ink-2" : "text-ink-4",
+          )}
+        >
+          <span className="max-sm:hidden">{dayLabel}</span>
+          <span className="sm:hidden">{formatDate(day, { format: "full" })}</span>
         </span>
         {writable ? (
-          <button type="button" onClick={onNew} aria-label={`New row on ${day}`} className="grid size-5 place-items-center rounded-xs text-ink-3 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100">
+          <button type="button" onClick={onNew} aria-label={`New row on ${day}`} className="grid size-6 place-items-center rounded-sm text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100 max-sm:size-11">
             <IconPlus size={12} />
           </button>
         ) : null}
       </div>
       <div className="flex flex-col gap-1">
         {entries.map(({ row }) => (
-          <CalCard key={row.id} row={row} scope={scope} fields={fields} people={people} link={link(row)} draggable={writable} dimmed={dragging === row.id} />
+          <CalCard key={row.id} row={row} day={day} scope={scope} fields={fields} people={people} link={link(row)} draggable={writable} dimmed={dragging === row.id} />
         ))}
       </div>
     </div>
@@ -252,6 +268,7 @@ function DayCell({
 
 function CalCard({
   row,
+  day,
   scope,
   fields,
   people,
@@ -260,6 +277,8 @@ function CalCard({
   dimmed,
 }: {
   row: TableRow;
+  /** The day this copy of the card sits on. */
+  day: string;
   scope: string;
   fields: Prop[];
   people: ViewProps["people"];
@@ -269,22 +288,23 @@ function CalCard({
 }) {
   const label = row.title || "Untitled";
   const body = (
-    <div className="flex flex-col gap-1 px-2 py-1">
+    <div className="flex min-w-0 flex-col gap-1 px-1.5 py-0.5">
       <RowLink row={row} link={link} className="truncate text-sm font-medium" />
       <CardFields row={row} props={fields.slice(0, 2)} people={people} />
     </div>
   );
   const d = useDraggable({
-    id: `row:${row.id}`,
+    id: `row:${row.id}:${day}`,
     disabled: !draggable,
     attributes: { roleDescription: "draggable calendar item" },
     data: {
       kind: "row",
       id: row.id,
+      day,
       label,
       scope,
       page: { id: row.id, title: label },
-      overlay: () => <DragCard className="border border-line-strong px-2 py-1 text-sm">{label}</DragCard>,
+      overlay: () => <DragCard className="px-2 py-1 text-sm font-medium">{label}</DragCard>,
     } satisfies DragData,
   });
   const h = handles(d.listeners);
@@ -293,7 +313,7 @@ function CalCard({
       ref={d.setNodeRef}
       {...(draggable ? h.pointer : {})}
       {...noNativeDrag}
-      className={cx("relative touch-manipulation rounded-xs border border-line bg-canvas hover:border-line-strong", dimmed && "opacity-40")}
+      className={cx("relative min-w-0 touch-manipulation rounded-xs border border-transparent bg-accent-soft transition-colors hover:border-(--accent-mark)", dimmed && "opacity-40")}
     >
       {body}
     </div>

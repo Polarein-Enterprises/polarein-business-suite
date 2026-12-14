@@ -14,7 +14,7 @@ import { searchPages } from "@/server/search";
 import { updateSettings } from "@/server/settings-actions";
 import { CHOICES } from "@/lib/appearance";
 import type { SearchHit } from "@/lib/search";
-import { formatKeys, isMac, shortcutFor, SHORTCUTS, SHORTCUTS_EVENT, type ShortcutId } from "@/lib/shortcuts";
+import { formatKeys, isMac, PALETTE_EVENT, shortcutFor, SHORTCUTS, SHORTCUTS_EVENT, type ShortcutId } from "@/lib/shortcuts";
 import { openSend } from "@/components/share/SendDialog";
 import { OPEN_SHARE_EVENT } from "@/components/share/SharePopover";
 import { COMMENTS_EVENT } from "@/components/editor/CommentsButton";
@@ -23,7 +23,7 @@ import { ShortcutSheet } from "./ShortcutSheet";
 import { Kbd } from "@/components/ui/Kbd";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
-import { IconCommand, IconGear, IconInbox, IconLink, IconPage, IconPlay, IconPlus, IconShare, IconSliders, IconSun, IconTable, IconTemplate, IconTrash, IconArrowUpRight, IconQuestion } from "@/components/ui/icons";
+import { IconCommand, IconDashboard, IconGear, IconInbox, IconLink, IconPage, IconPlay, IconPlus, IconShare, IconSliders, IconSun, IconTable, IconTemplate, IconTrash, IconArrowUpRight, IconQuestion, IconSearch } from "@/components/ui/icons";
 
 type Command = { id: string; label: string; icon: ReactNode; shortcut?: ShortcutId; run: () => void };
 type Item = { kind: "page"; hit: SearchHit } | { kind: "command"; cmd: Command };
@@ -172,8 +172,13 @@ export function CommandPalette() {
       const id = shortcutFor(e, mac);
       if (id && onShortcut(id)) e.preventDefault();
     };
+    const onOpen = () => (setQ(""), setOpen(true));
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener(PALETTE_EVENT, onOpen);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener(PALETTE_EVENT, onOpen);
+    };
   }, []);
 
   const mac = open && isMac();
@@ -182,13 +187,15 @@ export function CommandPalette() {
     <>
       <RD.Root open={open} onOpenChange={setOpen}>
         <RD.Portal>
-          <RD.Overlay className="backdrop-fade fixed inset-0 z-40 bg-canvas/75 backdrop-blur-xs" />
+          <RD.Overlay className="backdrop-fade fixed inset-0 z-40 bg-scrim backdrop-blur-[2px]" />
           <RD.Content
             aria-describedby={undefined}
             onCloseAutoFocus={(e) => e.preventDefault()}
-            className="pop-in fixed inset-x-0 top-[12dvh] z-50 mx-auto flex max-h-[70dvh] w-[calc(100%-2rem)] max-w-xl flex-col overflow-hidden rounded-lg border border-line bg-canvas shadow-3"
+            className="pop-in fixed inset-x-0 top-[max(8px,env(safe-area-inset-top))] z-50 mx-auto flex max-h-[calc(100dvh-16px)] w-[calc(100%-16px)] max-w-xl flex-col min-[640px]:top-[12dvh] min-[640px]:max-h-[70dvh] min-[640px]:w-[calc(100%-2rem)] overflow-hidden rounded-lg bg-overlay shadow-lg"
           >
             <RD.Title className="sr-only">Search and commands</RD.Title>
+            <div className="flex h-13 shrink-0 items-center gap-3 border-b border-line px-4">
+            <IconSearch size={18} className="shrink-0 text-ink-3" />
             <input
               autoFocus
               role="combobox"
@@ -213,12 +220,17 @@ export function CommandPalette() {
                   else choose(items[active], newTab);
                 }
               }}
-              className="h-12 shrink-0 border-b border-line bg-transparent px-4 text-md text-ink outline-none placeholder:text-ink-3"
+              className="h-full min-w-0 flex-1 bg-transparent text-md text-ink outline-none placeholder:text-ink-4"
             />
+            </div>
             <ul id="palette-options" role="listbox" aria-label={commandMode ? "Commands" : "Pages"} className="flex min-h-0 flex-col overflow-y-auto p-1.5">
               {items.length === 0 ? (
-                <li className="px-2.5 py-3 text-sm text-ink-3">{commandMode ? "No commands match." : res.q === q ? (q ? "No pages match." : "No pages yet.") : "Searching…"}</li>
-              ) : null}
+                <li className="px-2.5 py-6 text-center text-sm text-ink-3">{commandMode ? "No commands match." : res.q === q ? (q ? "No pages match." : "No pages yet.") : "Searching…"}</li>
+              ) : (
+                <li role="presentation" aria-hidden className="flex h-7 shrink-0 items-center px-2.5 text-xs font-medium text-ink-3">
+                  {commandMode ? "Commands" : q ? "Pages" : "Recent"}
+                </li>
+              )}
               {items.map((item, i) => {
                 const shortcut = item.kind === "command" && item.cmd.shortcut ? formatKeys(keysOf(item.cmd.shortcut), mac) : null;
                 return (
@@ -232,12 +244,12 @@ export function CommandPalette() {
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={(e) => choose(item, e.metaKey || e.ctrlKey)}
                     className={cx(
-                      "flex h-8 shrink-0 cursor-default items-center gap-2.5 rounded-sm px-2.5 text-base text-ink-2",
-                      i === active && "text-ink outline outline-1 -outline-offset-1 outline-line-strong",
+                      "flex h-9 shrink-0 cursor-default items-center gap-2.5 rounded-sm px-2.5 text-base text-ink-2 pointer-coarse:h-11",
+                      i === active && "bg-hover text-ink",
                     )}
                   >
                     <span className="grid w-4 shrink-0 place-items-center text-sm text-ink-3">
-                      {item.kind === "command" ? item.cmd.icon : item.hit.iconEmoji ?? (item.hit.kind === "database" ? <IconTable size={16} /> : <IconPage size={16} />)}
+                      {item.kind === "command" ? item.cmd.icon : item.hit.iconEmoji ?? (item.hit.kind === "database" ? <IconTable size={16} /> : item.hit.kind === "dashboard" ? <IconDashboard size={16} /> : <IconPage size={16} />)}
                     </span>
                     <span className="truncate">{item.kind === "page" ? item.hit.title || "Untitled" : item.cmd.label}</span>
                     {item.kind === "page" && item.hit.parent ? <span className="truncate text-sm text-ink-3">{item.hit.parent}</span> : null}

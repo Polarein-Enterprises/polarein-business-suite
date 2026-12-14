@@ -9,7 +9,10 @@
  *   --sidebar-w                full-sidebar width, 200–400 px (>= 1180 px only; the rail stays 64 px)
  * SIDEBAR_SCRIPT (src/lib/sidebar.ts, in the root layout <head>) sets the first and the last from localStorage before the first paint.
  * Cmd/Ctrl+\ toggles, as in Notion.
+ * Phones (< 768 px): the same sidebar is an off-canvas drawer, html[data-drawer] (globals.css "Phone drawer"), opened
+ * from the top bar's menu button and closed by its backdrop, ×, Escape, a swipe to the left or any navigation.
  */
+import { usePathname } from "next/navigation";
 import { useEffect, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { SIDEBAR_DEFAULT as DEFAULT, SIDEBAR_KEY as KEY, SIDEBAR_MAX as MAX, SIDEBAR_MIN as MIN, SIDEBAR_WIDTH_KEY as WIDTH_KEY } from "@/lib/sidebar";
@@ -18,12 +21,12 @@ export const SIDEBAR_ID = "app-sidebar";
 const OPEN_ID = "app-sidebar-open";
 /* ---------- tiny store over the <html> attributes ---------- */
 
-type State = { collapsed: boolean; peek: boolean };
-const SERVER: State = { collapsed: false, peek: false };
+type State = { collapsed: boolean; peek: boolean; drawer: boolean };
+const SERVER: State = { collapsed: false, peek: false, drawer: false };
 let state: State | null = null;
 const listeners = new Set<() => void>();
 const html = () => document.documentElement;
-const snapshot = () => (state ??= { collapsed: html().dataset.sidebar === "collapsed", peek: false });
+const snapshot = () => (state ??= { collapsed: html().dataset.sidebar === "collapsed", peek: false, drawer: false });
 const subscribe = (fn: () => void) => {
   listeners.add(fn);
   return () => listeners.delete(fn);
@@ -33,9 +36,10 @@ function set(next: Partial<State>) {
   if (state.collapsed) html().dataset.sidebar = "collapsed";
   else delete html().dataset.sidebar;
   html().toggleAttribute("data-sidebar-peek", state.collapsed && state.peek);
+  html().toggleAttribute("data-drawer", state.drawer);
   listeners.forEach((fn) => fn());
 }
-const useSidebarState = () => useSyncExternalStore(subscribe, snapshot, () => SERVER);
+export const useSidebarState = () => useSyncExternalStore(subscribe, snapshot, () => SERVER);
 
 /** Synchronous: focus() recalculates style, so the control just shown by the <html> attribute is focusable. */
 const focusById = (id: string) => document.getElementById(id)?.focus();
@@ -52,6 +56,16 @@ function setCollapsed(collapsed: boolean) {
   if (!collapsed && document.activeElement?.id === OPEN_ID) focusById(`${SIDEBAR_ID}-toggle`);
 }
 const toggle = () => setCollapsed(!snapshot().collapsed);
+
+export const MENU_ID = "app-menu";
+/** The phone drawer. Opening focuses its ×; closing hands focus back to the menu button if it was inside. */
+export function setDrawer(drawer: boolean) {
+  if (snapshot().drawer === drawer) return;
+  const focusInside = Boolean(document.getElementById(SIDEBAR_ID)?.contains(document.activeElement));
+  set({ drawer });
+  if (drawer) focusById(`${SIDEBAR_ID}-close`);
+  else if (focusInside) focusById(MENU_ID);
+}
 
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
 const peekOpen = () => {
@@ -88,7 +102,7 @@ export function SidebarToggle() {
         aria-expanded={!collapsed}
         aria-controls={SIDEBAR_ID}
         onClick={toggle}
-        className="grid size-7 shrink-0 place-items-center rounded-sm text-ink-3 transition-colors hover:text-ink"
+        className="grid size-7 shrink-0 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink"
       >
         <SidebarGlyph />
       </button>
@@ -102,25 +116,50 @@ export function SidebarToggle() {
  */
 export function SidebarControls() {
   const { collapsed } = useSidebarState();
+  const pathname = usePathname();
+  useEffect(() => setDrawer(false), [pathname]);
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "\\" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
         e.preventDefault();
         toggle();
-      } else if (e.key === "Escape" && snapshot().peek) set({ peek: false });
+      } else if (e.key === "Escape" && snapshot().drawer) setDrawer(false);
+      else if (e.key === "Escape" && snapshot().peek) set({ peek: false });
     };
+    // Drawer: a tap on a link closes it even when the link is the current page; a swipe to the left closes it.
+    let start: { x: number; y: number } | null = null;
+    const onClick = (e: MouseEvent) => (e.target as Element).closest("a[href]") && setDrawer(false);
+    const onTouchStart = (e: TouchEvent) => (start = snapshot().drawer && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null);
+    const onTouchEnd = (e: TouchEvent) => {
+      const t = e.changedTouches[0];
+      if (start && t && start.x - t.clientX > 60 && Math.abs(t.clientY - start.y) < start.x - t.clientX) setDrawer(false);
+      start = null;
+    };
+    // Widening past the phone layout with the drawer open would leave the page inert (Shell) behind no backdrop.
+    const wide = window.matchMedia("(min-width: 768px)");
+    const onWide = () => wide.matches && setDrawer(false);
+    wide.addEventListener("change", onWide);
     const sidebar = document.getElementById(SIDEBAR_ID);
     window.addEventListener("keydown", onKey);
     sidebar?.addEventListener("mouseenter", peekOpen);
     sidebar?.addEventListener("mouseleave", peekClose);
+    sidebar?.addEventListener("click", onClick);
+    sidebar?.addEventListener("touchstart", onTouchStart, { passive: true });
+    sidebar?.addEventListener("touchend", onTouchEnd, { passive: true });
     return () => {
+      wide.removeEventListener("change", onWide);
       window.removeEventListener("keydown", onKey);
       sidebar?.removeEventListener("mouseenter", peekOpen);
       sidebar?.removeEventListener("mouseleave", peekClose);
+      sidebar?.removeEventListener("click", onClick);
+      sidebar?.removeEventListener("touchstart", onTouchStart);
+      sidebar?.removeEventListener("touchend", onTouchEnd);
     };
   }, []);
   return (
     <>
+      {/* Phones: the drawer's backdrop (canvas at 75 % under a blur, like a dialog's). Hidden from 768 px. */}
+      <button type="button" tabIndex={-1} aria-hidden aria-label="Close menu" className="app-drawer-backdrop no-tap-area" onClick={() => setDrawer(false)} />
       <div aria-hidden className="app-sidebar-edge" onMouseEnter={peekOpen} onMouseLeave={peekClose} />
       <Tooltip content="Open sidebar" shortcut={shortcut()} side="right">
         <button
@@ -132,7 +171,7 @@ export function SidebarControls() {
           onClick={() => setCollapsed(false)}
           onMouseEnter={peekOpen}
           onMouseLeave={peekClose}
-          className="app-sidebar-open size-8 place-items-center rounded-sm border border-line bg-canvas text-ink-3 transition-colors hover:text-ink"
+          className="app-sidebar-open size-8 place-items-center rounded-sm border border-line bg-surface-raised text-ink-3 shadow-xs transition-colors hover:bg-hover hover:text-ink"
         >
           <SidebarGlyph />
         </button>

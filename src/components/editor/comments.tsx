@@ -198,7 +198,7 @@ function PageComposer({ threadStore, pageId, target, onClearTarget }: { threadSt
       {target ? (
         <p className="flex items-center gap-2 text-sm text-ink-2">
           <span className="min-w-0 flex-1 truncate">On {target.label}</span>
-          <button type="button" aria-label="Comment on the page instead" className="text-ink-3 hover:text-ink" onClick={onClearTarget}>
+          <button type="button" aria-label="Comment on the page instead" className="grid size-6 shrink-0 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink" onClick={onClearTarget}>
             ×
           </button>
         </p>
@@ -260,15 +260,16 @@ export function CommentsPanel({ pageId, onClose, target = null, onClearTarget = 
   const list = all.filter((t) => t.resolved === (tab === "resolved")).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const count = (resolved: boolean) => all.filter((t) => t.resolved === resolved).length;
   const m = useMotionTokens();
-  // Slides 24 px in from the right on the layout spring and back out in 120 ms (Editor wraps it in AnimatePresence).
-  // Reduced motion: fades only. A closing panel ignores the pointer.
-  const away = m.reduced ? { opacity: 0 } : { opacity: 0, x: 24 };
+  // Slides 24 px in from the right on the layout spring and back out in 120 ms (Editor wraps it in AnimatePresence);
+  // on phones it is a bottom sheet (globals.css) and rises instead. Reduced motion: fades only. A closing panel ignores the pointer.
+  const phone = typeof window !== "undefined" && window.matchMedia("(width < 640px)").matches;
+  const away = m.reduced ? { opacity: 0 } : phone ? { opacity: 0, y: 24 } : { opacity: 0, x: 24 };
   return (
     <motion.aside
       className="pbs-comments"
       aria-label="Comments"
       initial={away}
-      animate={{ opacity: 1, x: 0 }}
+      animate={{ opacity: 1, x: 0, y: 0 }}
       exit={{ ...away, pointerEvents: "none", transition: { duration: 0.12, ease: "easeOut" } }}
       transition={m.transition.layout}
     >

@@ -135,20 +135,20 @@ export function EditDetails({ ts, tables = [] }: { ts: Ts; tables?: { id: string
           <Field label={<>Target date {optional}</>}>{(p) => <Input {...p} name="targetDate" type="date" defaultValue={ts.targetDate ?? ""} />}</Field>
         </div>
         <label className="flex h-7 items-center gap-2 text-base text-ink-2">
-          <input type="checkbox" name="showProgress" defaultChecked={ts.showProgress} className="accent-[var(--ink)]" />
+          <input type="checkbox" name="showProgress" defaultChecked={ts.showProgress} />
           Show progress bar
         </label>
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 text-sm font-medium text-ink">Access</legend>
           {(["open", "closed", "private"] as const).map((v) => (
             <label key={v} className="flex h-7 items-center gap-2 text-base text-ink-2">
-              <input type="radio" name="visibility" value={v} defaultChecked={ts.visibility === v} className="accent-[var(--ink)]" />
+              <input type="radio" name="visibility" value={v} defaultChecked={ts.visibility === v} />
               {VISIBILITY_LABEL[v]}
             </label>
           ))}
         </fieldset>
         {error ? (
-          <p role="alert" className="text-sm text-off-track-ink">
+          <p role="alert" className="text-sm text-danger-ink">
             {error}
           </p>
         ) : null}
@@ -217,9 +217,9 @@ export function Resources({ teamspaceId, resources }: { teamspaceId: string; res
           {resources.map((r) => (
             <li key={r.id} className="flex items-center gap-3 border-b border-line py-2.5">
               <IconLink size={15} className="shrink-0 text-ink-3" />
-              <a href={r.url} target="_blank" rel="noopener noreferrer" className="flex min-w-0 flex-1 flex-col hover:text-ink">
-                <span className="truncate text-base text-ink">{r.title}</span>
-                <span className="truncate text-xs text-ink-3">{new URL(r.url).hostname}</span>
+              <a href={r.url} target="_blank" rel="noopener noreferrer" className="group/link flex min-w-0 flex-1 flex-col rounded-xs">
+                <span className="truncate text-base text-ink decoration-(--link-line) underline-offset-4 group-hover/link:underline">{r.title}</span>
+                <span className="truncate text-xs text-ink-3">{URL.canParse(r.url) ? new URL(r.url).hostname : r.url}</span>
               </a>
               <IconButton
                 label={`Remove ${r.title}`}

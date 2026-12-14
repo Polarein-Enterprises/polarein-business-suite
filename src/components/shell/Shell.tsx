@@ -4,7 +4,10 @@
  * The signed-in frame, laid out like Reckon's AppFrame (Reckon DESIGN.md §10):
  * phone < 768 bottom bar, rail 768–1179 (64 px, icons only), full >= 1180 (240 px with the page tree).
  */
+import dynamic from "next/dynamic";
 import Link from "next/link";
+import { motion } from "motion/react";
+import { springs } from "@/lib/motion";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useOptimistic, useState, useTransition, type ReactNode } from "react";
 import { useDndMonitor } from "@dnd-kit/core";
@@ -25,9 +28,14 @@ import {
   IconCalendar,
   IconInbox,
   IconMeetings,
+  IconMenu,
   IconMore,
+  IconSearch,
+  IconClose,
   IconMyDay,
+  IconDashboard,
   IconPage,
+  IconTable,
   IconPlus,
   IconTemplate,
   IconTrash,
@@ -39,9 +47,12 @@ import { byPosition } from "@/lib/tree";
 import { startScrollFadeFallback } from "@/lib/scroll-fade";
 import { ExpansionProvider, HomeSection, TreeProvider } from "./PageTree";
 import { TrashDrop } from "./TrashDrop";
-import { SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle } from "./SidebarCollapse";
+import { MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
+import { PALETTE_EVENT } from "@/lib/shortcuts";
 import { SidebarPeople } from "@/components/people/SidebarPeople";
-import { CommandPalette } from "./CommandPalette";
+// Loaded right after hydration instead of in the first-load JS: nothing of it shows until Cmd+K, and it pulled in
+// the settings schema (zod), Send and Share. Shortcuts start working a moment after the page does.
+const CommandPalette = dynamic(() => import("./CommandPalette").then((m) => m.CommandPalette), { ssr: false });
 
 type NavItem = {
   href: string;
@@ -77,39 +88,102 @@ function SidebarLink({ item, className }: { item: NavItem; className?: string })
         href={item.href}
         aria-current={active ? "page" : undefined}
         className={cx(
-          "flex h-9 items-center justify-center gap-3 px-2.5 text-base min-[1180px]:h-7 min-[1180px]:justify-start",
-          active ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
+          "flex h-9 items-center justify-center gap-2 rounded-sm px-2.5 text-base transition-colors sb-full:h-7 sb-full:justify-start max-[767px]:h-(--row-list)!",
+          active ? "bg-active font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
           className,
         )}
       >
-        <Icon size={18} className={active ? "text-accent" : undefined} />
-        <span className="sr-only min-[1180px]:not-sr-only">{item.label}</span>
+        <Icon size={18} className={cx("shrink-0", active ? "text-ink" : "text-ink-3")} />
+        <span className="sr-only sb-full:not-sr-only">{item.label}</span>
       </Link>
     </Tooltip>
   );
 }
 
-/** Full sidebar only: the three apps in one row, icon over label; the active one is ink and 600, no underline. */
+/** Which app a path belongs to (Meetings and Calendar own their subpaths; everything else is Workspace). */
+const appOf = (pathname: string) => APPS.find((a) => a.href !== "/" && isActive(pathname, a.href)) ?? APPS[0];
+const LAST_KEY = "pbs:last-app-path";
+const MotionLink = motion.create(Link);
+
+/**
+ * Full sidebar only: Notion-style app switcher. A segmented control whose pill slides to the chosen app the
+ * moment you click (before the route loads). Each app reopens where you left it; clicking the active app again
+ * goes to its start page.
+ */
 function AppTabs() {
   const pathname = usePathname();
+  const router = useRouter();
+  const current = appOf(pathname);
+  const [picked, setPicked] = useState<string | null>(null);
+  const shown = picked ?? current.href;
+  useEffect(() => setPicked(null), [pathname]);
+  useEffect(() => {
+    try {
+      const last = JSON.parse(sessionStorage.getItem(LAST_KEY) ?? "{}");
+      last[current.href] = pathname;
+      sessionStorage.setItem(LAST_KEY, JSON.stringify(last));
+    } catch {}
+  }, [pathname, current.href]);
+  const go = (href: string) => {
+    let target = href;
+    if (href !== current.href) {
+      try {
+        target = JSON.parse(sessionStorage.getItem(LAST_KEY) ?? "{}")[href] ?? href;
+      } catch {}
+    }
+    setPicked(href);
+    router.push(target);
+  };
   return (
-    <nav aria-label="Apps" className="hidden grid-cols-3 min-[1180px]:grid">
+    <nav aria-label="Apps" className="hidden gap-0.5 rounded-md bg-hover p-0.5 sb-full:flex">
       {APPS.map((item) => {
-        const active = isActive(pathname, item.href);
+        const active = shown === item.href;
         const Icon = item.icon;
         return (
-          <Link
+          <MotionLink
             key={item.href}
             href={item.href}
+            layout
+            transition={springs.layout}
             aria-current={active ? "page" : undefined}
+            title={active ? undefined : item.label}
+            onClick={(e: React.MouseEvent) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              e.preventDefault();
+              go(item.href);
+            }}
+            // The active app grows to fit its name; the others shrink to icons. Width, pill and label all spring together.
+            style={active ? { flexGrow: 1, flexBasis: 0 } : { flexGrow: 0, flexBasis: 32 }}
             className={cx(
-              "flex h-14 flex-col items-center justify-center gap-1 text-xs transition-colors",
-              active ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
+              "relative flex h-7 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-sm px-2 text-sm outline-none transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)",
+              active ? "font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink",
             )}
           >
-            <Icon size={18} className={active ? "text-accent" : undefined} />
-            {item.label}
-          </Link>
+            {active && (
+              <motion.span
+                layoutId="app-tab-pill"
+                transition={springs.layout}
+                className="absolute inset-0 rounded-sm bg-surface-raised shadow-xs dark:bg-active"
+              />
+            )}
+            <motion.span layout="position" transition={springs.layout} className="relative flex shrink-0">
+              <Icon size={16} />
+            </motion.span>
+            {/* Notion shows only the current app's name; the others are icon-only. */}
+            {active ? (
+              <motion.span
+                key="label"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.18, delay: 0.06 }}
+                className="relative truncate"
+              >
+                {item.label}
+              </motion.span>
+            ) : (
+              <span className="sr-only">{item.label}</span>
+            )}
+          </MotionLink>
         );
       })}
     </nav>
@@ -153,6 +227,7 @@ export function NewTeamspace({ trigger }: { trigger?: ReactNode }) {
             label="New teamspace"
             icon={<IconPlus size={14} />}
             size="sm"
+            className="size-6 rounded-xs text-ink-3 hover:text-ink"
           />
         )
       }
@@ -199,7 +274,7 @@ export function NewTeamspace({ trigger }: { trigger?: ReactNode }) {
               value={icon}
               onChange={setIcon}
               trigger={
-                <button {...p} type="button" aria-label="Choose icon" className="grid size-10 place-items-center rounded-md border border-line-input text-ink-3 hover:border-ink-3">
+                <button {...p} type="button" aria-label="Choose icon" className="grid size-10 place-items-center rounded-sm border border-line-input bg-field text-ink-3 transition-colors hover:border-line-strong hover:bg-hover">
                   <TeamspaceIcon emoji={icon.emoji} url={icon.url} size={24} fallback={<IconPlus size={16} />} />
                 </button>
               }
@@ -220,7 +295,6 @@ export function NewTeamspace({ trigger }: { trigger?: ReactNode }) {
                 name="visibility"
                 checked={visibility === v}
                 onChange={() => setVisibility(v)}
-                className="accent-[var(--ink)]"
               />
               {v === "open" ? "Open" : v === "closed" ? "Closed" : "Private"}
             </label>
@@ -246,14 +320,14 @@ export function WorkspaceTree({
       <div className="flex flex-col gap-4">
         {sidebar.favorites.length ? (
           <div className="flex flex-col">
-            <p className="flex h-7 items-center px-2.5 text-sm text-ink-3">
+            <p className="flex h-7 items-center px-2.5 text-xs font-medium text-ink-3">
               Favorites
             </p>
             {[...sidebar.favorites].sort(byPosition).map((f) => (
               <Link
                 key={f.id}
                 href={`/p/${f.id}`}
-                className="flex h-7 items-center gap-2 pr-2.5 pl-8 text-base text-ink-2 hover:text-ink"
+                className="flex h-7 items-center gap-2 rounded-sm pr-2.5 pl-8 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink"
               >
                 <span className="w-4 shrink-0 text-center text-sm">
                   {f.iconEmoji ?? (
@@ -265,8 +339,8 @@ export function WorkspaceTree({
             ))}
           </div>
         ) : null}
-        <div className="flex flex-col gap-2">
-          <div className="flex h-7 items-center px-2.5 text-sm text-ink-3">
+        <div className="flex flex-col gap-1">
+          <div className="flex h-7 items-center pr-0.5 pl-2.5 text-xs font-medium text-ink-3">
             <span className="flex-1">Teamspaces</span>
             <NewTeamspace />
           </div>
@@ -276,10 +350,19 @@ export function WorkspaceTree({
         {/* 7.6: pages shared with me from teamspaces I'm not in, or from someone's My pages. */}
         {sidebar.shared.length ? (
           <div className="flex flex-col">
-            <p className="flex h-8 items-center px-2.5 text-sm text-ink-3">Shared with me</p>
+            <p className="flex h-7 items-center px-2.5 text-xs font-medium text-ink-3">Shared with me</p>
             {[...sidebar.shared].sort((a, b) => a.title.localeCompare(b.title)).map((p) => (
-              <Link key={p.id} href={`/p/${p.id}`} className="flex h-8 items-center gap-2 px-2.5 pl-[34px] text-base text-ink-2 hover:text-ink">
-                <span className="w-4 shrink-0 text-center text-sm">{p.iconEmoji ?? <IconPage size={15} className="inline text-ink-3" />}</span>
+              <Link key={p.id} href={`/p/${p.id}`} className="flex h-7 items-center gap-2 rounded-sm pr-2.5 pl-8 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+                <span className="w-4 shrink-0 text-center text-sm">
+                  {p.iconEmoji ??
+                    (p.kind === "database" ? (
+                      <IconTable size={15} className="inline text-ink-3" />
+                    ) : p.kind === "dashboard" ? (
+                      <IconDashboard size={15} className="inline text-ink-3" />
+                    ) : (
+                      <IconPage size={15} className="inline text-ink-3" />
+                    ))}
+                </span>
                 <span className="truncate">{p.title || "Untitled"}</span>
               </Link>
             ))}
@@ -347,27 +430,31 @@ function SidebarPanel({
     <aside
       id={SIDEBAR_ID}
       aria-label="Primary"
-      className="sticky top-0 hidden h-dvh flex-col gap-4 border-r border-line px-3 py-4 min-[768px]:flex"
+      className="sticky top-0 flex h-dvh flex-col gap-3 border-r border-line bg-sidebar px-2 py-3 sb-full:px-2.5"
     >
       <SidebarResizer />
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col items-center gap-2 min-[1180px]:flex-row">
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-col items-center gap-2 sb-full:flex-row sb-full:gap-1">
         <Link
           href="/"
           aria-label="PBS, workspace"
-          className="flex h-8 items-center justify-center px-1 min-[1180px]:flex-1 min-[1180px]:justify-start"
+          className="flex h-8 items-center justify-center rounded-sm px-1.5 transition-colors hover:bg-hover sb-full:flex-1 sb-full:justify-start"
         >
-          <span className="min-[1180px]:hidden">
+          <span className="sb-full:hidden">
             <LogoMark />
           </span>
-          <span className="hidden min-[1180px]:inline-flex">
+          <span className="hidden sb-full:inline-flex">
             <Logo />
           </span>
         </Link>
-        <SidebarToggle />
+        <span className="hidden min-[768px]:contents">
+          <SidebarToggle />
+        </span>
+        {/* Phones: the drawer's own close button (the collapse toggle is a desktop control). */}
+        <IconButton id={`${SIDEBAR_ID}-close`} label="Close menu" noTooltip icon={<IconClose size={16} />} onClick={() => setDrawer(false)} className="text-ink-3 min-[768px]:hidden" />
         </div>
         <p
-          className="hidden truncate px-2.5 text-sm text-ink-2 min-[1180px]:block"
+          className="hidden truncate px-1.5 text-sm text-ink-3 sb-full:block"
           title={workspaceName}
         >
           {workspaceName}
@@ -377,40 +464,82 @@ function SidebarPanel({
       <nav aria-label="Main" className="flex flex-col gap-0.5">
         {/* Rail (768–1179): no room for a row, so the apps stack as icons. */}
         {APPS.map((item) => (
-          <span key={item.href} className="min-[1180px]:hidden">
+          <span key={item.href} className="sb-full:hidden">
             <SidebarLink item={item} />
           </span>
         ))}
         <SidebarLink item={MY_DAY} />
         <SidebarLink item={INBOX} />
       </nav>
-      <div className="-mx-1 hidden min-h-0 flex-1 overflow-y-auto px-1 min-[1180px]:block">
+      <div className="-mx-1 hidden min-h-0 flex-1 overflow-y-auto px-1 pt-1 sb-full:block">
         <WorkspaceTree sidebar={sidebar} inSidebar />
         <div className="mt-4">
           <SidebarPeople people={sidebar.people} teamspaces={[...sidebar.teamspaces].sort(byPosition)} />
         </div>
       </div>
-      <div className="mt-auto flex flex-col gap-0.5 min-[1180px]:mt-0">
+      <div className="mt-auto flex flex-col gap-0.5 sb-full:mt-0">
         {/* Full sidebar: People is the expandable row above (link + draggable list); the rail keeps the plain link. */}
-        <span className="min-[1180px]:hidden">
+        <span className="sb-full:hidden">
           <SidebarLink item={PEOPLE} />
         </span>
-        <div className="flex flex-col gap-0.5 min-[1180px]:flex-row min-[1180px]:items-center min-[1180px]:justify-between min-[1180px]:gap-1">
-          <div className="min-w-0 min-[1180px]:flex-1">
+        <div className="flex flex-col gap-0.5 sb-full:flex-row sb-full:items-center sb-full:justify-between sb-full:gap-1">
+          <div className="min-w-0 sb-full:flex-1">
             <TrashDrop>
-              <SidebarLink item={TRASH} className="min-[1180px]:gap-2 min-[1180px]:pr-2" />
+              <SidebarLink item={TRASH} className="sb-full:gap-2 sb-full:pr-2" />
             </TrashDrop>
           </div>
           <div className="min-w-0 shrink-0">
-            <SidebarLink item={TEMPLATES} className="min-[1180px]:gap-2 min-[1180px]:px-2" />
+            <SidebarLink item={TEMPLATES} className="sb-full:gap-2 sb-full:px-2" />
           </div>
         </div>
         <SidebarLink item={SETTINGS} />
-        <p className="hidden truncate px-2.5 pt-2 text-sm text-ink-3 min-[1180px]:block">
+        <p className="hidden truncate px-2.5 pt-2 text-sm text-ink-3 sb-full:block">
           {userName}
         </p>
       </div>
     </aside>
+  );
+}
+
+/**
+ * The current view's name from <title> ("Inbox · PBS" → "Inbox"; Next swaps the title on every navigation), once the
+ * view's own heading has scrolled away; until then the bar shows the logo, so the name isn't on screen twice.
+ */
+function useViewTitle() {
+  const [title, setTitle] = useState("");
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const read = () => setTitle(document.title.replace(/\s·\s[^·]*$/, ""));
+    const onScroll = () => setScrolled(window.scrollY > 96);
+    read();
+    onScroll();
+    const mo = new MutationObserver(read);
+    mo.observe(document.head, { childList: true, subtree: true, characterData: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      mo.disconnect();
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+  return scrolled ? title : "";
+}
+
+/** Phones (< 768 px): menu (the sidebar as a drawer), the view's name, and search (the command palette). */
+function TopBar() {
+  const title = useViewTitle();
+  const { drawer } = useSidebarState();
+  return (
+    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-1 border-b border-line-faint bg-canvas pt-[env(safe-area-inset-top)] pr-[max(8px,env(safe-area-inset-right))] pl-[max(8px,env(safe-area-inset-left))] box-content min-[768px]:hidden">
+      <IconButton id={MENU_ID} label="Open menu" noTooltip icon={<IconMenu size={20} />} aria-expanded={drawer} aria-controls={SIDEBAR_ID} onClick={() => setDrawer(true)} className="size-11" />
+      <p className="min-w-0 flex-1 truncate px-1 text-md font-semibold text-ink">
+        {title || (
+          <Link href="/" aria-label="PBS, workspace" className="inline-flex">
+            <Logo />
+          </Link>
+        )}
+      </p>
+      <IconButton label="Search" noTooltip icon={<IconSearch size={20} />} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="size-11" />
+    </header>
   );
 }
 
@@ -421,7 +550,8 @@ function BottomBar() {
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-canvas px-2 pb-[env(safe-area-inset-bottom)] min-[768px]:hidden"
+      data-bottom-bar
+      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-sidebar px-2 pb-[env(safe-area-inset-bottom)] min-[768px]:hidden"
     >
       {items.map((item) => {
         const active = isActive(pathname, item.href);
@@ -431,17 +561,17 @@ function BottomBar() {
             key={item.href}
             href={item.href}
             aria-current={active ? "page" : undefined}
-            className="flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold"
+            className="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium"
           >
             <span
               className={cx(
-                "flex h-7 w-12 items-center justify-center",
-                active ? "text-accent" : "text-ink-2",
+                "flex h-7 w-12 items-center justify-center rounded-full transition-colors",
+                active ? "bg-accent-soft text-accent" : "text-ink-3",
               )}
             >
               <Icon size={19} />
             </span>
-            <span className={active ? "text-ink" : "text-ink-2"}>
+            <span className={active ? "text-ink" : "text-ink-3"}>
               {item.label}
             </span>
           </Link>
@@ -450,9 +580,9 @@ function BottomBar() {
       <button
         type="button"
         onClick={() => setMore(true)}
-        className="flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold text-ink-2"
+        className="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-ink-3"
       >
-        <span className="flex h-7 w-12 items-center justify-center">
+        <span className="flex h-7 w-12 items-center justify-center rounded-full">
           <IconMore size={19} />
         </span>
         More
@@ -466,9 +596,9 @@ function BottomBar() {
                 key={item.href}
                 href={item.href}
                 onClick={() => setMore(false)}
-                className="flex h-12 items-center gap-3 px-3 text-base text-ink"
+                className="flex h-12 items-center gap-3 rounded-sm px-3 text-base text-ink active:bg-active"
               >
-                <Icon size={19} className="text-ink-2" />
+                <Icon size={19} className="text-ink-3" />
                 {item.label}
               </Link>
             );
@@ -491,6 +621,7 @@ export function Shell({
   children: ReactNode;
 }) {
   useEffect(startScrollFadeFallback, []);
+  const { drawer } = useSidebarState();
   return (
     <TreeProvider sidebar={sidebar}>
       <DndProvider>
@@ -506,12 +637,8 @@ export function Shell({
           workspaceName={workspaceName}
           userName={userName}
         />
-        <div className="flex min-w-0 flex-col">
-          <header className="sticky top-0 z-30 flex h-14 items-center border-b border-line bg-canvas px-4 min-[768px]:hidden">
-            <Link href="/" aria-label="PBS, workspace">
-              <Logo />
-            </Link>
-          </header>
+        <div className="flex min-w-0 flex-col" inert={drawer || undefined}>
+          <TopBar />
           <main
             id="main"
             className="@container mx-auto w-full max-w-[1244px] px-4 pt-6 pb-[calc(96px+env(safe-area-inset-bottom))] min-[768px]:px-5 min-[768px]:pt-10 min-[768px]:pb-12 min-[1180px]:px-8"
@@ -520,7 +647,9 @@ export function Shell({
           </main>
         </div>
       </div>
-      <BottomBar />
+      <div inert={drawer || undefined}>
+        <BottomBar />
+      </div>
       <SidebarControls />
       <CommandPalette />
       </DndProvider>

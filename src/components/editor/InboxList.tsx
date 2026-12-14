@@ -23,10 +23,10 @@ export function InboxList({ items }: { items: Item[] }) {
     });
   const unread = list.filter((i) => !i.readAt).length;
 
-  if (!list.length) return <p className="text-base text-ink-3">Nothing here yet. When someone @mentions you, sends you something or wants to show you a page, it shows up here.</p>;
+  if (!list.length) return <p className="text-base text-ink-3">No notifications. Mentions, pages sent to you and show requests land here.</p>;
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-3 text-sm text-ink-3">
+      <div className="flex h-7 items-center gap-3 text-sm text-ink-3">
         <span className="num">{unread ? `${unread} unread` : "All read"}</span>
         {unread ? (
           <Button variant="ghost" size="sm" className="ml-auto" onClick={() => mark(null, true)}>
@@ -34,23 +34,23 @@ export function InboxList({ items }: { items: Item[] }) {
           </Button>
         ) : null}
       </div>
-      <ul className="flex flex-col border-t border-line">
+      <ul className="-mx-2 flex flex-col">
         {list.map((i) => (
-          <li key={i.id} className="group flex items-center gap-3 border-b border-line py-3">
-            <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${i.readAt ? "" : "bg-ink"}`} />
-            <Link href={`/p/${i.pageId}${i.detail?.blockId ? `#${i.detail.blockId}` : ""}`} onClick={() => !i.readAt && mark([i.id], true)} className={`flex min-w-0 flex-1 flex-col text-base ${i.readAt ? "text-ink-2" : "font-medium text-ink"}`}>
+          <li key={i.id} className="group flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm px-2 py-3 transition-colors hover:bg-hover">
+            <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${i.readAt ? "" : "bg-accent"}`} />
+            <Link href={`/p/${i.pageId}${i.detail?.blockId ? `#${i.detail.blockId}` : ""}`} onClick={() => !i.readAt && mark([i.id], true)} className={`flex min-w-0 flex-1 flex-col text-base max-[639px]:basis-[calc(100%-18px)] ${i.readAt ? "text-ink-2" : "font-medium text-ink"}`}>
               <span>
                 {i.kind === "reminder" ? "Reminder on " /* 4C */ : `${i.actorName ?? "Someone"} ${VERB[i.kind] ?? "mentioned you on"} `}
                 {i.kind === "sent_to_you" && i.detail?.label && !i.detail.label.startsWith("‘") ? `${i.detail.label.replace(/ ‘.*$/, "")} ` : ""}
-                <span className="underline decoration-line-strong underline-offset-4">
+                <span className="underline decoration-line-strong underline-offset-4 group-hover:decoration-ink-3">
                   {i.pageIcon ? `${i.pageIcon} ` : ""}
                   {i.pageTitle || "Untitled"}
                 </span>
               </span>
               {i.detail?.message ? <span className="line-clamp-2 text-sm font-normal text-ink-2">{i.detail.message}</span> : null}
             </Link>
-            <span className="num shrink-0 text-sm text-ink-3" suppressHydrationWarning>{/* local time; the server render may differ */}{when(i.createdAt)}</span>
-            <Button variant="ghost" size="sm" onClick={() => mark([i.id], !i.readAt)}>
+            <span className="num shrink-0 text-sm text-ink-3 max-[639px]:ml-4.5" suppressHydrationWarning>{/* local time; the server render may differ */}{when(i.createdAt)}</span>
+            <Button variant="ghost" size="sm" className="max-[639px]:ml-auto" onClick={() => mark([i.id], !i.readAt)}>
               {i.readAt ? "Mark unread" : "Mark read"}
             </Button>
             <span className="sr-only">{i.readAt ? "Read" : "Unread"}</span>

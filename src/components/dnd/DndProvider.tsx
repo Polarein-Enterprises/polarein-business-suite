@@ -56,6 +56,8 @@ export type DragData = {
   /** Sortable lists: the id of the teamspace or column. */
   id?: string;
   page?: { id: string; title: string };
+  /** Calendar: the day the card was picked up on (a range shows on each of its days). */
+  day?: string;
   /** People: the ids to add (the selection, active people only). */
   ids?: () => string[];
   member?: { userId: string; name: string };
@@ -238,7 +240,7 @@ function Lifted({ children }: { children: ReactNode }) {
 /** The usual overlay: the row's own content on the canvas, the size of the row it came from. */
 export function DragCard({ children, className, style }: { children: ReactNode; className?: string; style?: React.CSSProperties }) {
   return (
-    <div style={style} className={cx("relative flex h-full w-full items-center gap-2 rounded-sm bg-canvas px-2.5 text-base text-ink", className)}>
+    <div style={style} className={cx("relative flex h-full w-full items-center gap-2 rounded-sm bg-overlay px-2.5 text-base text-ink", className)}>
       {children}
     </div>
   );
@@ -260,7 +262,7 @@ export function DragStack({ names, from }: { names: string[]; from: number[] }) 
             initial={{ x: 0, y: from[i + 1] ?? 0, opacity: 0.6 }}
             animate={{ x: (i + 1) * 4, y: (i + 1) * 4, opacity: 1 }}
             transition={{ ...t.transition.micro, delay: t.reduced ? 0 : i * 0.03 }}
-            className="absolute inset-0 rounded-sm border border-line-strong bg-canvas"
+            className="absolute inset-0 rounded-sm border border-line-strong bg-overlay"
           />
         ))
         .reverse()}
@@ -272,7 +274,7 @@ export function DragStack({ names, from }: { names: string[]; from: number[] }) 
           initial={t.reduced ? { opacity: 0 } : { scale: 0.4, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ ...t.transition.micro, scale: springs.micro }}
-          className="num absolute -top-2 -right-2 grid h-5 min-w-5 place-items-center rounded-full bg-ink px-1.5 text-xs font-semibold text-canvas"
+          className="num absolute -top-2 -right-2 grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1.5 text-xs font-semibold text-accent-ink"
         >
           {names.length}
         </motion.span>

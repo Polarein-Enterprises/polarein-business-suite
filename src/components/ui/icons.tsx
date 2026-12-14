@@ -86,6 +86,8 @@ export const IconCheck = make("IconCheck", <path d="M4.5 10.4l3.6 3.6 7.4-8" />)
 export const IconClose = make("IconClose", <path d="M5.2 5.2l9.6 9.6M14.8 5.2l-9.6 9.6" />);
 export const IconPlus = make("IconPlus", <path d="M10 4.2v11.6M4.2 10h11.6" />);
 export const IconMinus = make("IconMinus", <path d="M4.2 10h11.6" />);
+/** The phone top bar's sidebar button. */
+export const IconMenu = make("IconMenu", <path d="M3.6 5.8h12.8M3.6 10h12.8M3.6 14.2h12.8" />);
 export const IconChevronDown = make("IconChevronDown", <path d="M5.5 8l4.5 4.5L14.5 8" />);
 export const IconChevronUp = make("IconChevronUp", <path d="M5.5 12L10 7.5l4.5 4.5" />);
 export const IconChevronRight = make("IconChevronRight", <path d="M8 5.5l4.5 4.5L8 14.5" />);

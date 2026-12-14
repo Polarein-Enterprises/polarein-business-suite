@@ -174,7 +174,7 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
 
       <div className="@container">
         <SortableContext items={shown.map((w) => `widget:${w.id}`)} strategy={rectSortingStrategy}>
-          <div className="grid grid-cols-12 items-start gap-x-10 gap-y-10">
+          <div className="grid grid-cols-12 items-start gap-x-0 gap-y-10 @min-[720px]:gap-x-10">
             {shown.map((w, i) => (
               <Frame key={w.id} w={w} editing={editing} data={data} onChange={(patch, animate) => update(w.id, patch, animate)} onRemove={() => change({ widgets: layout.widgets.filter((x) => x.id !== w.id) })}>
                 <WidgetBody w={w} data={data} toolbar={i === 0 && !editing ? customize : undefined} />
@@ -183,9 +183,14 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
           </div>
         </SortableContext>
         {!shown.length ? (
-          <p className="border-t border-line py-3 text-sm text-ink-3">
-            Nothing on your home. {editing ? "Add a widget above." : "Customize to add widgets."}
-          </p>
+          <div className="flex flex-col items-start gap-3 border-t border-line py-6">
+            <p className="text-sm text-ink-3">Nothing on your home. {editing ? "Add a widget above." : null}</p>
+            {editing ? null : (
+              <Button size="sm" variant="primary" icon={<IconSliders size={14} />} onClick={() => (setStatus(null), setEditing(true))}>
+                Customize home
+              </Button>
+            )}
+          </div>
         ) : null}
       </div>
     </div>
@@ -219,7 +224,7 @@ function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; 
             {...s.listeners}
             aria-label={`Move ${title}`}
             aria-roledescription="draggable widget"
-            className="-ml-1 grid size-6 shrink-0 cursor-grab touch-none place-items-center rounded-xs text-ink-3 hover:text-ink active:cursor-grabbing"
+            className="-ml-1 grid size-6 shrink-0 cursor-grab touch-none place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink active:cursor-grabbing"
           >
             <IconGrip size={14} />
           </button>
@@ -273,8 +278,8 @@ function AddWidget({ onAdd, full }: { onAdd: (type: WidgetType, kind?: Kind) => 
   const pick = (type: WidgetType, kind?: Kind) => (onAdd(type, kind), setOpen(false));
   const item = (key: string, name: string, description: string, onClick: () => void) => (
     <li key={key}>
-      <button type="button" onClick={onClick} className="group flex w-full flex-col items-start rounded-xs px-2 py-1.5 text-left">
-        <span className="text-base text-ink-2 group-hover:text-ink group-focus-visible:text-ink">{name}</span>
+      <button type="button" onClick={onClick} className="flex w-full flex-col items-start rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-hover">
+        <span className="text-base text-ink">{name}</span>
         <span className="text-sm text-ink-3">{description}</span>
       </button>
     </li>
@@ -292,12 +297,12 @@ function AddWidget({ onAdd, full }: { onAdd: (type: WidgetType, kind?: Kind) => 
         </Button>
       }
     >
-      <p className="px-2 pt-1 pb-1 text-sm text-ink-3">Home</p>
+      <p className="px-2 pt-1 pb-1 text-xs font-medium text-ink-3">Home</p>
       <ul className="flex flex-col">
         {BUILTIN.map((b) => item(b.type, b.name, b.description, () => pick(b.type)))}
         {item("mytasks", "My tasks", "Open rows assigned to you, across every table", () => pick("component", "mytasks"))}
       </ul>
-      <p className="px-2 pt-3 pb-1 text-sm text-ink-3">Page components</p>
+      <p className="px-2 pt-3 pb-1 text-xs font-medium text-ink-3">Page components</p>
       <ul className="flex flex-col">{components.map((c) => item(c.key, c.name, c.description, () => pick("component", c.kind!)))}</ul>
     </Popover>
   );

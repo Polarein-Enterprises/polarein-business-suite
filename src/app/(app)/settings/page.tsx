@@ -17,7 +17,7 @@ export default async function SettingsPage() {
   const workspace = <EmailSettings initial={email} outbox={outbox.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }))} />;
   if (!viewAsAllowed())
     return (
-      <div className="flex flex-col gap-8">
+      <div data-settings-page className="flex flex-col gap-8">
         {editor}
         {workspace}
       </div>
@@ -26,7 +26,7 @@ export default async function SettingsPage() {
   const u = schema.users;
   const people = await db.select({ id: u.id, name: u.name, email: u.email }).from(u).where(and(eq(u.workspaceId, dev.workspaceId), eq(u.active, true), ne(u.id, dev.id))).orderBy(asc(u.name));
   return (
-    <div className="flex flex-col gap-8">
+    <div data-settings-page className="flex flex-col gap-8">
       {editor}
       {workspace}
       <ViewAsPicker people={people} current={viewAs?.id ?? null} />
