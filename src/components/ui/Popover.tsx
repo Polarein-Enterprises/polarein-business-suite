@@ -1,9 +1,7 @@
 "use client";
 
 import { Popover as RP } from "radix-ui";
-import { motion } from "motion/react";
 import type { ReactNode } from "react";
-import { useMotionTokens } from "@/lib/motion";
 import { IconClose, IconQuestion } from "./icons";
 import { cx } from "./cx";
 
@@ -20,23 +18,18 @@ export interface PopoverProps {
 }
 
 export function Popover({ trigger, children, side = "bottom", align = "start", className, anchorOnly, ...root }: PopoverProps) {
-  const t = useMotionTokens();
   return (
     <RP.Root {...root}>
       {anchorOnly ? <RP.Anchor asChild>{trigger}</RP.Anchor> : <RP.Trigger asChild>{trigger}</RP.Trigger>}
       <RP.Portal>
-        <RP.Content side={side} align={align} sideOffset={6} collisionPadding={12} asChild>
-          <motion.div
-            initial={t.presets.popover.initial}
-            animate={t.presets.popover.animate}
-            transition={t.transition.popover}
-            className={cx(
-              "z-50 w-80 max-w-[calc(100vw-24px)] origin-(--radix-popover-content-transform-origin) rounded-md border border-line bg-canvas p-4 text-sm text-ink shadow-2",
-              className,
-            )}
-          >
-            {children}
-          </motion.div>
+        <RP.Content
+          side={side}
+          align={align}
+          sideOffset={6}
+          collisionPadding={12}
+          className={cx("pop-in z-50 w-80 max-w-[calc(100vw-24px)] rounded-md border border-line bg-canvas p-4 text-sm text-ink shadow-2", className)}
+        >
+          {children}
         </RP.Content>
       </RP.Portal>
     </RP.Root>

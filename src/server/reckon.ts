@@ -61,12 +61,3 @@ export async function getReckonSync(projectId: string): Promise<ReckonSync> {
   }
 }
 
-/**
- * The one progress number for a teamspace, for anywhere that shows it (overview, workspace lists):
- * Reckon's % when linked (null while Reckon is unavailable), else the hand-entered progress.
- */
-export async function teamspaceProgress(ts: { progress: number | null; reckonProject: string | null }): Promise<number | null> {
-  if (!ts.reckonProject) return ts.progress;
-  const r = await getReckonSync(ts.reckonProject);
-  return r.ok ? r.progress.percent : null;
-}

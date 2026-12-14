@@ -5,7 +5,9 @@ import { useOptimistic, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { setNotificationsRead } from "@/server/editor-actions";
 
-type Item = { id: string; kind: string; createdAt: string; readAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorName: string | null };
+type Item = { id: string; kind: string; createdAt: string; readAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorName: string | null; detail?: { subject?: string; message?: string; blockId?: string; label?: string } | null };
+
+const VERB: Record<string, string> = { mention: "mentioned you on", comment_mention: "mentioned you in a comment on", sent_to_you: "sent you", show: "wants to show you" };
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -21,7 +23,7 @@ export function InboxList({ items }: { items: Item[] }) {
     });
   const unread = list.filter((i) => !i.readAt).length;
 
-  if (!list.length) return <p className="text-base text-ink-3">Nothing here yet. When someone @mentions you on a page or in a comment, it shows up here.</p>;
+  if (!list.length) return <p className="text-base text-ink-3">Nothing here yet. When someone @mentions you, sends you something or wants to show you a page, it shows up here.</p>;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-3 text-sm text-ink-3">
@@ -36,12 +38,16 @@ export function InboxList({ items }: { items: Item[] }) {
         {list.map((i) => (
           <li key={i.id} className="group flex items-center gap-3 border-b border-line py-3">
             <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${i.readAt ? "" : "bg-ink"}`} />
-            <Link href={`/p/${i.pageId}`} onClick={() => !i.readAt && mark([i.id], true)} className={`min-w-0 flex-1 text-base ${i.readAt ? "text-ink-2" : "font-medium text-ink"}`}>
-              {i.actorName ?? "Someone"} mentioned you {i.kind === "comment_mention" ? "in a comment " : ""}on{" "}
-              <span className="underline decoration-line-strong underline-offset-4">
-                {i.pageIcon ? `${i.pageIcon} ` : ""}
-                {i.pageTitle || "Untitled"}
+            <Link href={`/p/${i.pageId}${i.detail?.blockId ? `#${i.detail.blockId}` : ""}`} onClick={() => !i.readAt && mark([i.id], true)} className={`flex min-w-0 flex-1 flex-col text-base ${i.readAt ? "text-ink-2" : "font-medium text-ink"}`}>
+              <span>
+                {i.kind === "reminder" ? "Reminder on " /* 4C */ : `${i.actorName ?? "Someone"} ${VERB[i.kind] ?? "mentioned you on"} `}
+                {i.kind === "sent_to_you" && i.detail?.label && !i.detail.label.startsWith("‘") ? `${i.detail.label.replace(/ ‘.*$/, "")} ` : ""}
+                <span className="underline decoration-line-strong underline-offset-4">
+                  {i.pageIcon ? `${i.pageIcon} ` : ""}
+                  {i.pageTitle || "Untitled"}
+                </span>
               </span>
+              {i.detail?.message ? <span className="line-clamp-2 text-sm font-normal text-ink-2">{i.detail.message}</span> : null}
             </Link>
             <span className="num shrink-0 text-sm text-ink-3" suppressHydrationWarning>{/* local time; the server render may differ */}{when(i.createdAt)}</span>
             <Button variant="ghost" size="sm" onClick={() => mark([i.id], !i.readAt)}>

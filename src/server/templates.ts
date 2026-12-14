@@ -1,20 +1,22 @@
 "use server";
 /*
- * /templates: every page and table template in the workspace, saved ones first, then the built-ins.
+ * /templates: every page and table template in the workspace, saved ones first, then the built-ins, then
+ * saved page components ("My components", src/server/component-actions.ts).
  * Reads plus the description edit; create, rename and delete reuse page-tools.ts and database-actions.ts.
  */
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
 import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
+import { describeBlocks } from "@/lib/components";
 import { blocksToState, stateToHTML, stateToMarkdown } from "./blocknote";
 import { db, schema } from "./db";
 import { getCurrentUser } from "./session";
 
-const { pageTemplates, dbTemplates, users } = schema;
+const { pageTemplates, dbTemplates, savedComponents, users } = schema;
 
 export type TemplateRow = {
-  kind: "page" | "table";
+  kind: "page" | "table" | "component";
   /** Saved template id, or the built-in key. */
   id: string;
   builtin: boolean;
@@ -24,7 +26,7 @@ export type TemplateRow = {
   creator: string | null;
   mine: boolean;
   createdAt: string | null;
-  /** Pages: the first lines of the body. Tables: the column names. */
+  /** Pages: the first lines of the body. Tables: the column names. Components: what the blocks are. */
   preview: string;
   subpages: number;
 };
@@ -46,7 +48,7 @@ async function previewOf(state: Uint8Array | null) {
 
 export async function listAllTemplates(): Promise<TemplateRow[]> {
   const user = await getCurrentUser();
-  const [pageRows, tableRows] = await Promise.all([
+  const [pageRows, tableRows, componentRows] = await Promise.all([
     db
       .select({ id: pageTemplates.id, name: pageTemplates.name, description: pageTemplates.description, content: pageTemplates.content, createdBy: pageTemplates.createdBy, createdAt: pageTemplates.createdAt, creator: users.name })
       .from(pageTemplates)
@@ -59,6 +61,12 @@ export async function listAllTemplates(): Promise<TemplateRow[]> {
       .leftJoin(users, eq(users.id, dbTemplates.createdBy))
       .where(eq(dbTemplates.workspaceId, user.workspaceId))
       .orderBy(desc(dbTemplates.createdAt)),
+    db
+      .select({ id: savedComponents.id, name: savedComponents.name, description: savedComponents.description, blocks: savedComponents.blocks, createdBy: savedComponents.createdBy, createdAt: savedComponents.createdAt, creator: users.name })
+      .from(savedComponents)
+      .leftJoin(users, eq(users.id, savedComponents.createdBy))
+      .where(eq(savedComponents.workspaceId, user.workspaceId))
+      .orderBy(desc(savedComponents.createdAt)),
   ]);
   const base = { builtin: false, subpages: 0 } as const;
   const savedPages = await Promise.all(
@@ -117,14 +125,31 @@ export async function listAllTemplates(): Promise<TemplateRow[]> {
     preview: columns(t.definition.props),
     subpages: 0,
   }));
-  return [...savedPages, ...builtinPages, ...savedTables, ...builtinTables];
+  const components = componentRows.map((t): TemplateRow => ({
+    ...base,
+    kind: "component",
+    id: t.id,
+    name: t.name,
+    description: t.description,
+    icon: null,
+    creator: t.creator,
+    mine: t.createdBy === user.id,
+    createdAt: t.createdAt.toISOString(),
+    preview: describeBlocks(t.blocks as { type: string }[]),
+  }));
+  return [...savedPages, ...builtinPages, ...savedTables, ...builtinTables, ...components];
 }
 
-export type TemplatePreview = { html: string } | { columns: { name: string; type: string }[]; rows: string[] };
+export type TemplatePreview = { html: string } | { columns: { name: string; type: string }[]; rows: string[] } | { blocks: string[] };
 
 /** Read-only preview for the side sheet: a page body as HTML, or a table's columns and saved row titles. */
-export async function previewTemplate(kind: "page" | "table", id: string): Promise<TemplatePreview | null> {
+export async function previewTemplate(kind: TemplateRow["kind"], id: string): Promise<TemplatePreview | null> {
   const user = await getCurrentUser();
+  if (kind === "component") {
+    if (!z.uuid().safeParse(id).success) return null;
+    const [t] = await db.select({ blocks: savedComponents.blocks }).from(savedComponents).where(and(eq(savedComponents.id, id), eq(savedComponents.workspaceId, user.workspaceId)));
+    return t ? { blocks: (t.blocks as { type: string }[]).map((b) => describeBlocks([b])) } : null;
+  }
   if (kind === "page") {
     const builtin = BUILTIN_PAGE_TEMPLATES.find((t) => t.key === id);
     if (builtin) return { html: await stateToHTML(await blocksToState(builtin.blocks)) };
@@ -141,11 +166,11 @@ export async function previewTemplate(kind: "page" | "table", id: string): Promi
 }
 
 /** One-line description of a saved template; only the person who saved it. Empty clears it. */
-export async function setTemplateDescription(kind: "page" | "table", id: string, description: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function setTemplateDescription(kind: TemplateRow["kind"], id: string, description: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const user = await getCurrentUser();
-  const v = z.object({ kind: z.enum(["page", "table"]), id: z.uuid(), description: z.string().trim().max(200, "Keep it under 200 characters.") }).safeParse({ kind, id, description });
+  const v = z.object({ kind: z.enum(["page", "table", "component"]), id: z.uuid(), description: z.string().trim().max(200, "Keep it under 200 characters.") }).safeParse({ kind, id, description });
   if (!v.success) return { ok: false, error: v.error.issues[0]?.message ?? "Check the description." };
-  const table = v.data.kind === "page" ? pageTemplates : dbTemplates;
+  const table = v.data.kind === "page" ? pageTemplates : v.data.kind === "table" ? dbTemplates : savedComponents;
   const [t] = await db.select({ createdBy: table.createdBy }).from(table).where(and(eq(table.id, v.data.id), eq(table.workspaceId, user.workspaceId)));
   if (!t) return { ok: false, error: "That template no longer exists." };
   if (t.createdBy !== user.id) return { ok: false, error: "Only the person who saved this template can change it." };

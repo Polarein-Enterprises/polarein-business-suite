@@ -1,8 +1,10 @@
-import { teamspaceProgress } from "@/server/reckon";
+import { teamspaceProgress } from "@/server/teamspace-progress";
 import "server-only";
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, max, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, max, notInArray, or, sql } from "drizzle-orm";
+import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { db, schema } from "./db";
-import { myTeamspaceIds } from "./pages";
+import { getSidebar, myTeamspaceIds } from "./pages";
+import { notARow, realPage } from "./page-filters";
 import type { CurrentUser } from "./session";
 
 const { pages, teamspaces, teamspaceMembers, users, workspaces, favorites } = schema;
@@ -31,6 +33,7 @@ export async function getWorkspaceHome(user: CurrentUser) {
             progress: teamspaces.progress,
             showProgress: teamspaces.showProgress,
             reckonProject: teamspaces.reckonProject,
+            progressTable: teamspaces.progressTable,
             position: teamspaceMembers.sidebarPosition,
           })
           .from(teamspaces)
@@ -45,22 +48,25 @@ export async function getWorkspaceHome(user: CurrentUser) {
       ? db
           .select({ id: pages.teamspaceId, n: count(), lastEditedAt: max(pages.lastEditedAt) })
           .from(pages)
-          .where(and(inArray(pages.teamspaceId, tsIds), isNull(pages.deletedAt)))
+          .where(and(inArray(pages.teamspaceId, tsIds), realPage))
           .groupBy(pages.teamspaceId)
       : [],
-    db.select({ n: count() }).from(pages).where(live),
+    // Real pages only: table rows (a 10k-row table would be 10k "pages") and Trash don't count.
+    db.select({ n: count() }).from(pages).where(and(live, notARow)),
     db
       .select({ id: users.id, name: users.name, jobTitle: users.jobTitle, email: users.email })
       .from(users)
       .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true)))
       .orderBy(asc(users.name)),
     db
-      .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, lastEditedAt: pages.lastEditedAt, teamspace: teamspaces.name })
+      .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, kind: pages.kind, lastEditedAt: pages.lastEditedAt, teamspaceId: pages.teamspaceId, teamspace: teamspaces.name })
       .from(pages)
       .leftJoin(teamspaces, eq(teamspaces.id, pages.teamspaceId))
-      .where(and(live, isNotNull(pages.lastEditedAt)))
+      .where(and(live, notARow, isNotNull(pages.lastEditedAt)))
       .orderBy(desc(pages.lastEditedAt))
-      .limit(8),
+      // The Recently edited widgets filter (kind, teamspace) and cut (5 to 25) this list on the client.
+      // ponytail: a narrow filter can come up short of its count; query per widget if that bites.
+      .limit(100),
     db
       .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, lastEditedAt: pages.lastEditedAt })
       .from(pages)
@@ -78,9 +84,9 @@ export async function getWorkspaceHome(user: CurrentUser) {
   return {
     workspaceName: ws?.name ?? "",
     counts: { teamspaces: tsRows.length, pages: pageTotal.n, people: people.length },
-    teamspaces: await Promise.all(tsRows.map(async ({ reckonProject, ...t }) => ({
+    teamspaces: await Promise.all(tsRows.map(async ({ reckonProject, progressTable, ...t }) => ({
       ...t,
-      progress: await teamspaceProgress({ progress: t.progress, reckonProject }),
+      progress: await teamspaceProgress({ progress: t.progress, reckonProject, progressTable }),
       memberCount: members.get(t.id) ?? 0,
       pageCount: agg.get(t.id)?.n ?? 0,
       lastEditedAt: agg.get(t.id)?.lastEditedAt ?? null,
@@ -93,3 +99,74 @@ export async function getWorkspaceHome(user: CurrentUser) {
   };
 }
 export type WorkspaceHome = Awaited<ReturnType<typeof getWorkspaceHome>>;
+
+/*
+ * What the home's other widgets need (src/lib/home-layout.ts): teamspaces beyond mine (open ones I'm not in, and my
+ * archived ones), who is in which of my teamspaces, the Inbox summary, page templates, and Shared with me (only when
+ * a visible widget asks: it walks every page, as the sidebar does).
+ */
+export async function getHomeExtras(user: CurrentUser, need: { shared: boolean }) {
+  const tsIds = await myTeamspaceIds(user);
+  const n = schema.notifications;
+  const t = schema.pageTemplates;
+  const member = sql<boolean>`exists (select 1 from teamspace_members m where m.teamspace_id = ${teamspaces.id} and m.user_id = ${user.id})`;
+  const [extra, memberships, [unread], latest, saved, shared] = await Promise.all([
+    db
+      .select({
+        id: teamspaces.id,
+        name: teamspaces.name,
+        iconEmoji: teamspaces.iconEmoji,
+        iconUrl: teamspaces.iconUrl,
+        description: teamspaces.description,
+        status: teamspaces.status,
+        progress: teamspaces.progress,
+        showProgress: teamspaces.showProgress,
+        reckonProject: teamspaces.reckonProject,
+        progressTable: teamspaces.progressTable,
+        archived: sql<boolean>`${teamspaces.archivedAt} is not null`,
+        isMember: member,
+      })
+      .from(teamspaces)
+      .where(and(eq(teamspaces.workspaceId, user.workspaceId), tsIds.length ? notInArray(teamspaces.id, tsIds) : undefined, or(eq(teamspaces.visibility, "open"), member)))
+      .orderBy(asc(teamspaces.name)),
+    tsIds.length
+      ? db.select({ teamspaceId: teamspaceMembers.teamspaceId, userId: teamspaceMembers.userId, role: teamspaceMembers.role, title: teamspaceMembers.title }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds))
+      : [],
+    db.select({ n: count() }).from(n).innerJoin(pages, eq(pages.id, n.pageId)).where(and(eq(n.userId, user.id), isNull(n.readAt), isNull(pages.deletedAt))),
+    db
+      .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: n.pageId, pageTitle: pages.title, pageIcon: pages.iconEmoji, actorName: users.name })
+      .from(n)
+      .innerJoin(pages, eq(pages.id, n.pageId))
+      .leftJoin(users, eq(users.id, n.actorId))
+      .where(and(eq(n.userId, user.id), isNull(pages.deletedAt)))
+      .orderBy(desc(n.createdAt))
+      .limit(5),
+    db.select({ id: t.id, name: t.name, icon: sql<string | null>`${t.content} -> 0 ->> 'iconEmoji'` }).from(t).where(eq(t.workspaceId, user.workspaceId)).orderBy(asc(t.name)),
+    need.shared ? getSidebar(user).then((s) => s.shared) : [],
+  ]);
+  const ids = extra.map((x) => x.id);
+  const [memberCounts, pageAgg] = ids.length
+    ? await Promise.all([
+        db.select({ id: teamspaceMembers.teamspaceId, n: count() }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, ids)).groupBy(teamspaceMembers.teamspaceId),
+        db.select({ id: pages.teamspaceId, n: count(), lastEditedAt: max(pages.lastEditedAt) }).from(pages).where(and(inArray(pages.teamspaceId, ids), realPage)).groupBy(pages.teamspaceId),
+      ])
+    : [[], []];
+  const members = new Map(memberCounts.map((r) => [r.id, r.n]));
+  const agg = new Map(pageAgg.map((r) => [r.id, r]));
+  return {
+    teamspaces: await Promise.all(
+      extra.map(async ({ reckonProject, progressTable, ...x }) => ({
+        ...x,
+        progress: await teamspaceProgress({ progress: x.progress, reckonProject, progressTable }),
+        memberCount: members.get(x.id) ?? 0,
+        pageCount: agg.get(x.id)?.n ?? 0,
+        lastEditedAt: agg.get(x.id)?.lastEditedAt ?? null,
+      })),
+    ),
+    memberships,
+    inbox: { unread: unread?.n ?? 0, latest },
+    templates: [...saved, ...BUILTIN_PAGE_TEMPLATES.map((b) => ({ id: b.key, name: b.name, icon: b.icon }))],
+    shared: [...shared].sort((a, b) => a.title.localeCompare(b.title)),
+  };
+}
+export type HomeExtras = Awaited<ReturnType<typeof getHomeExtras>>;

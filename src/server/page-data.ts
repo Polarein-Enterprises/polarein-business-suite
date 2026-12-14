@@ -30,15 +30,18 @@ export async function getBacklinks(user: CurrentUser, pageId: string) {
   return [...rows].map((r) => ({ id: r.id, title: r.title, iconEmoji: r.icon_emoji }));
 }
 
-/** Everything PageView needs beyond getPage: options, the person's defaults, cover, backlinks, last edit. */
+/** Everything PageView needs beyond getPage: options, the defaults (person's over workspace's), cover, backlinks, last edit. */
 export async function getPageExtras(user: CurrentUser, page: typeof pages.$inferSelect) {
-  const [backlinks, [editor]] = await Promise.all([
+  // 5B: record a view, one upsert per open (src/server/analytics.ts). Never holds up or fails the page.
+  void import("./analytics").then((m) => m.recordPageView(user.id, page.id)).catch((e) => console.warn("[analytics] view not recorded:", e instanceof Error ? e.message : e));
+  const [backlinks, [editor], [ws]] = await Promise.all([
     getBacklinks(user, page.id),
     page.lastEditedBy ? db.select({ name: users.name }).from(users).where(eq(users.id, page.lastEditedBy)) : [undefined],
+    db.select({ settings: schema.workspaces.settings }).from(schema.workspaces).where(eq(schema.workspaces.id, user.workspaceId)),
   ]);
   return {
     options: readPageOptions(page.pageOptions),
-    defaults: pageDefaultsFromSettings(user.settings),
+    defaults: pageDefaultsFromSettings(user.settings, ws?.settings),
     cover: { url: page.coverUrl, position: page.coverPosition },
     backlinks,
     lastEdited: page.lastEditedAt ? { name: editor?.name ?? null, at: page.lastEditedAt.toISOString() } : null,

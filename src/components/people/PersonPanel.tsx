@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, useTransition, type ReactElement } from "react";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Dialog";
+import { Skeleton, SkeletonGroup, SkeletonText } from "@/components/ui/Skeleton";
 import { Field, Input } from "@/components/ui/Input";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { IconPage } from "@/components/ui/icons";
@@ -72,7 +73,7 @@ export function PersonPanel({
       title={data?.person.name ?? name}
     >
       {data === undefined ? (
-        <p className="text-base text-ink-3">Loading…</p>
+        <PersonSkeleton panel />
       ) : data === null ? (
         <p className="text-base text-ink-3">This person isn't in the workspace.</p>
       ) : (
@@ -85,6 +86,41 @@ export function PersonPanel({
       )}
     </Sheet>
     </span>
+  );
+}
+
+/** PersonDetails' shape while it loads (the panel, and the /people/[id] route with its h1). */
+export function PersonSkeleton({ panel = false }: { panel?: boolean }) {
+  const list = (h: string) => (
+    <section className="flex flex-col gap-1">
+      <div className="border-b border-line pb-1.5 text-sm">
+        <SkeletonText lines={1} className="w-28" />
+      </div>
+      {["52%", "38%", "46%"].map((w) => (
+        <div key={w} className={`flex items-center gap-2.5 ${h}`}>
+          <Skeleton className="size-4 shrink-0" />
+          <Skeleton className="h-2.5" w={w} />
+        </div>
+      ))}
+    </section>
+  );
+  return (
+    <SkeletonGroup className="flex flex-col gap-6">
+      <div className="flex items-center gap-3">
+        <Skeleton className="size-12 shrink-0 rounded-full" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          {panel ? null : <SkeletonText lines={1} className="w-48 text-title" />}
+          <SkeletonText lines={1} className="w-32 text-base" />
+        </div>
+      </div>
+      <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-2 text-base">
+        {["w-12", "w-52", "w-20", "w-16"].map((w) => (
+          <SkeletonText key={w} lines={1} className={w} />
+        ))}
+      </div>
+      {list("min-h-9")}
+      {list("h-8")}
+    </SkeletonGroup>
   );
 }
 

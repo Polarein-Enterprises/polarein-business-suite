@@ -1,13 +1,24 @@
 /*
  * 7.2 table templates: the built-in ones offered under "Table ▸", and the shape a saved template
  * (db_templates.definition) uses. Pure data plus instantiate(), which gives a definition fresh ids.
- * Templates make the columns only; no example rows, no fake data.
+ * Templates make the columns (and views) only; no example rows, no fake data.
+ *
+ * Definition v2 (workspace-plan §3.1, package 1D): props carry `config` and `description`, a template can
+ * bring saved `views` and start `restricted` (only the creator and teamspace owners can open it), and a
+ * `note` shown above the table. A formula may carry only its `text`: createDatabase compiles it against the
+ * new columns. Older definitions (props with options only) still load unchanged.
  */
-import type { OptionColor, PropOption, PropType } from "./db-props";
+import type { OptionColor, PropConfig, PropOption, PropType } from "./props/types";
+import type { ViewSpec } from "./views/spec";
+import { SALARY_TEMPLATE } from "./templates/salary";
 
-export type DefProp = { id: string; name: string; type: PropType; options?: PropOption[] };
+/** A formula in a template may be just its text; the rest is filled in when the table is made. */
+export type DefConfig = Omit<PropConfig, "formula"> & { formula?: Partial<NonNullable<PropConfig["formula"]>> & { text: string } };
+export type DefProp = { id: string; name: string; type: PropType; options?: PropOption[]; config?: DefConfig; description?: string | null };
 export type DefRow = { title: string; props: Record<string, unknown> };
-export type Definition = { icon: string | null; props: DefProp[]; rows?: DefRow[] };
+/** A saved view: a partial ViewSpec (missing fields take defaultSpec's values), property ids as in `props`. */
+export type DefView = { name: string; spec: Partial<ViewSpec> };
+export type Definition = { icon: string | null; props: DefProp[]; rows?: DefRow[]; views?: DefView[]; restricted?: boolean; note?: string };
 export type BuiltinTemplate = { key: string; name: string; description: string; definition: Definition };
 
 const opts = (...list: [string, OptionColor][]): PropOption[] => list.map(([name, color]) => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, color }));
@@ -87,20 +98,72 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
       props: [title, p("category", "Category", "select", opts(["Guide", "blue"], ["Policy", "amber"], ["Reference", "teal"], ["How-to", "olive"])), p("owner", "Owner", "person"), p("reviewed", "Last reviewed", "date")],
     },
   },
+  SALARY_TEMPLATE,
 ];
 
 /**
- * Gives every column a fresh id and moves row values onto the new ids. Option ids stay as they are: they
- * only need to be unique within their column. Values for columns that no longer exist are dropped.
+ * Moves every property id a view spec refers to onto new ids (filter, sorts, groups, columns, calcs, colour
+ * rules, card, calendar, timeline, chart). Ids with no mapping are kept; readViewSpec drops them on read.
  */
-export function instantiate(def: Definition, newId: () => string = () => crypto.randomUUID()): { icon: string | null; props: (DefProp & { options: PropOption[] })[]; rows: DefRow[] } {
+export function remapViewSpec<S extends Partial<ViewSpec>>(spec: S, ids: Map<string, string>): S {
+  const m = (id: string) => ids.get(id) ?? id;
+  const mo = (id: string | undefined) => (id === undefined ? undefined : m(id));
+  const filter = (g: unknown): unknown => {
+    const x = g as { op?: string; children?: unknown[]; propId?: string } | null;
+    if (!x || typeof x !== "object") return x;
+    if (Array.isArray(x.children)) return { ...x, children: x.children.map(filter) };
+    return typeof x.propId === "string" ? { ...x, propId: m(x.propId) } : x;
+  };
+  const s = { ...spec } as Partial<ViewSpec>;
+  if (s.filter) s.filter = filter(s.filter) as ViewSpec["filter"];
+  if (s.sorts) s.sorts = s.sorts.map((x) => ({ ...x, propId: m(x.propId) }));
+  if (s.group) s.group = { ...s.group, propId: m(s.group.propId) };
+  if (s.subGroup) s.subGroup = { ...s.subGroup, propId: m(s.subGroup.propId) };
+  if (s.props) s.props = s.props.map((x) => ({ ...x, id: m(x.id) }));
+  if (s.calcs) s.calcs = Object.fromEntries(Object.entries(s.calcs).map(([k, v]) => [m(k), v]));
+  if (s.colorRules) s.colorRules = s.colorRules.map((r) => ({ ...r, filter: filter(r.filter) as ViewSpec["filter"], target: r.target === "row" ? "row" : m(r.target) }));
+  if (s.card) s.card = { ...s.card, filesPropId: mo(s.card.filesPropId) };
+  if (s.calendar) s.calendar = { ...s.calendar, datePropId: m(s.calendar.datePropId) };
+  if (s.timeline) s.timeline = { ...s.timeline, startPropId: m(s.timeline.startPropId), endPropId: mo(s.timeline.endPropId), depPropId: mo(s.timeline.depPropId) };
+  if (s.chart) s.chart = { ...s.chart, x: s.chart.x && { ...s.chart.x, propId: m(s.chart.x.propId) }, y: { ...s.chart.y, propId: mo(s.chart.y.propId) }, split: mo(s.chart.split) };
+  return s as S;
+}
+
+const ID_KEYS = new Set(["id", "propId", "rel", "relationPropId", "targetPropId", "pairedPropId"]);
+
+/**
+ * Moves property ids inside a column's config: a formula's AST (prop nodes keep `id`, and `rel` for a relation)
+ * and deps, a rollup's relation, target and filter. Only strings under those keys move, never `text` or formats.
+ * Decision: not the registry's remapIds, which replaces every string equal to an old id; built-in templates use
+ * short ids ("month"), which would also hit values such as a date format of "month".
+ */
+export function remapConfig<C extends DefConfig | PropConfig>(config: C | undefined, ids: Map<string, string>): C {
+  const walk = (v: unknown, key = ""): unknown => {
+    if (Array.isArray(v)) return v.map((x) => (key === "deps" && typeof x === "string" ? (ids.get(x) ?? x) : walk(x)));
+    if (!v || typeof v !== "object") return ID_KEYS.has(key) && typeof v === "string" ? (ids.get(v) ?? v) : v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "text" ? x : walk(x, k)]));
+  };
+  return (config ? walk(config) : {}) as C;
+}
+
+export type Instantiated = { icon: string | null; props: (DefProp & { options: PropOption[]; config: DefConfig; description: string | null })[]; rows: DefRow[]; views: DefView[]; restricted: boolean; note: string | null };
+
+/**
+ * Gives every column a fresh id and moves row values, formula/rollup configs and views onto the new ids.
+ * Option ids stay as they are: they only need to be unique within their column. Values for columns that no
+ * longer exist are dropped.
+ */
+export function instantiate(def: Definition, newId: () => string = () => crypto.randomUUID()): Instantiated {
   const ids = new Map(def.props.map((p) => [p.id, newId()]));
   return {
     icon: def.icon,
-    props: def.props.map((p) => ({ ...p, id: ids.get(p.id)!, options: p.options ?? [] })),
+    props: def.props.map((p) => ({ ...p, id: ids.get(p.id)!, options: p.options ?? [], config: remapConfig(p.config, ids), description: p.description ?? null })),
     rows: (def.rows ?? []).map((r) => ({
       title: r.title,
       props: Object.fromEntries(Object.entries(r.props).flatMap(([k, v]) => (ids.has(k) ? [[ids.get(k)!, v]] : []))),
     })),
+    views: (def.views ?? []).map((v) => ({ name: v.name, spec: remapViewSpec(v.spec, ids) })),
+    restricted: def.restricted === true,
+    note: def.note ?? null,
   };
 }

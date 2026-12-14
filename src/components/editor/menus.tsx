@@ -25,9 +25,14 @@ import {
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { proofHref } from "@/lib/proof";
+import { openSend } from "@/components/share/SendDialog";
+import { CATALOGUE } from "@/lib/components";
 import { COMMENT_BLOCK_EVENT } from "./CommentsButton";
+import { OPEN_GALLERY_EVENT, SAVE_COMPONENT_EVENT } from "./components/Gallery";
 import type { EditorDirectory } from "@/server/editor-actions";
 import { dateLabel, todayISO, type PageEditor } from "./blocks";
+import { reminderItems } from "./blocks/reminder"; // 4C
+import { insertColumns } from "./columns";
 
 /* Icons, drawn on Reckon's 20 × 20 grid with a 1.6 stroke ------------------------------------------- */
 
@@ -101,19 +106,6 @@ export const pbsShortcuts = createExtension({
 
 /* "/" menu -------------------------------------------------------------------------------------------- */
 
-function insertColumns(editor: PageEditor, n: 2 | 3) {
-  const cur = editor.getTextCursorPosition().block;
-  const empty = Array.isArray(cur.content) && cur.content.length === 0 && cur.type === "paragraph";
-  const [list] = editor.insertBlocks(
-    [{ type: "columnList", children: Array.from({ length: n }, () => ({ type: "column" as const, children: [{ type: "paragraph" as const }] })) }],
-    cur,
-    "after",
-  );
-  if (empty) editor.removeBlocks([cur]);
-  const first = list.children[0]?.children[0];
-  if (first) editor.setTextCursorPosition(first, "start");
-}
-
 export function slashItems(editor: PageEditor): DefaultReactSuggestionItem[] {
   const items = getDefaultReactSlashMenuItems(editor);
   const add = (group: string, item: DefaultReactSuggestionItem) => {
@@ -128,8 +120,15 @@ export function slashItems(editor: PageEditor): DefaultReactSuggestionItem[] {
     icon: icons.callout,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "callout" }),
   });
-  add("Basic blocks", { title: "2 columns", subtext: "Two columns side by side", aliases: ["columns", "column", "layout", "split", "side"], icon: icons.columns2, onItemClick: () => insertColumns(editor, 2) });
-  add("Basic blocks", { title: "3 columns", subtext: "Three columns side by side", aliases: ["columns", "column", "layout", "three"], icon: icons.columns3, onItemClick: () => insertColumns(editor, 3) });
+  // 4A: 2 to 5 columns (columns.tsx), resizable by dragging the line between them.
+  for (const n of [2, 3, 4, 5])
+    add("Basic blocks", {
+      title: `${n} columns`,
+      subtext: `${["Two", "Three", "Four", "Five"][n - 2]} columns side by side`,
+      aliases: ["columns", "column", "layout", "split", "side", String(n)],
+      icon: n === 2 ? icons.columns2 : icons.columns3,
+      onItemClick: () => insertColumns(editor, n),
+    });
   add("Media", {
     title: "Embed",
     subtext: "YouTube, Vimeo, Figma, Loom, Maps, CodePen, X… or a bookmark card for any link",
@@ -144,8 +143,63 @@ export function slashItems(editor: PageEditor): DefaultReactSuggestionItem[] {
     icon: icons.board,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "board" }),
   });
+  // Page components (docs/components-catalogue.md): the buildable ones, then the full gallery.
+  for (const c of CATALOGUE)
+    if (c.kind)
+      add("Components", {
+        title: c.name,
+        subtext: c.description,
+        aliases: ["component", ...c.keywords.split(" ")],
+        icon: icons.board,
+        onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "component", props: { kind: c.kind!, config: "{}" } }),
+      });
+  add("Components", {
+    title: "Browse components…",
+    subtext: "All components, saved ones and what's coming",
+    aliases: ["component", "components", "gallery", "widget", "saved", "dashboard"],
+    icon: icons.board,
+    onItemClick: () => window.dispatchEvent(new Event(OPEN_GALLERY_EVENT)),
+  });
+  // 4A: equation, link to page, breadcrumb. Heading 4 and toggle headings come with BlockNote's defaults.
+  add("Basic blocks", {
+    title: "Equation",
+    subtext: "A block equation in LaTeX, set with KaTeX. Type $x^2$ for an inline one",
+    aliases: ["equation", "math", "latex", "katex", "formula", "tex", "$$"],
+    badge: "$$",
+    icon: icons4A.equation,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "equation" }),
+  });
+  add("Basic blocks", {
+    title: "Link to page",
+    subtext: "A link to another page. Type [[ to link one inline",
+    aliases: ["link", "page", "link to page", "[[", "reference"],
+    badge: "[[",
+    icon: icons.page,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "linkToPage" }),
+  });
+  add("Advanced", {
+    title: "Breadcrumb",
+    subtext: "The path to this page",
+    aliases: ["breadcrumb", "path", "location", "parent"],
+    icon: icons4A.breadcrumb,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "breadcrumb" }),
+  });
   return items;
 }
+
+/** 4A slash-menu icons, on the same 20 × 20 grid. */
+const icons4A = {
+  equation: (
+    <Svg>
+      <path d="M13.8 4.2H6.2l4.4 5.8-4.4 5.8h7.6" />
+    </Svg>
+  ),
+  breadcrumb: (
+    <Svg>
+      <path d="M3 10h3.4M8.6 7.4 11 10l-2.4 2.6M13.4 10H17" />
+    </Svg>
+  ),
+};
 
 /* "@" picker ------------------------------------------------------------------------------------------- */
 
@@ -175,7 +229,7 @@ export function mentionItems(editor: PageEditor | BlockNoteEditor<any, any, any>
   ]
     .filter((d) => d.id === iso || hit(d.title, d.words))
     .map((d) => ({ title: d.title, subtext: d.id ? dateLabel(d.id) === d.title ? d.id : dateLabel(d.id) : "Opens a date picker", group: "Dates", icon: icons.date, onItemClick: insert("date", d.id, d.id) }));
-  return [...people, ...pages, ...dates];
+  return [...people, ...pages, ...dates, ...reminderItems(editor, dir.me.id, query)]; // 4C: "@remind …"
 }
 
 /* Turn into ------------------------------------------------------------------------------------------- */
@@ -254,12 +308,59 @@ function CommentItem() {
   );
 }
 
+/** Save as component: the selected blocks when this one is among them, else just this block (the gallery opens the dialog). */
+function SaveComponentItem() {
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor<any, any, any>();
+  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
+  if (!block || !editor.isEditable) return null;
+  return (
+    <Components.Generic.Menu.Item
+      className="bn-menu-item"
+      onClick={() => {
+        const sel = editor.getSelection()?.blocks ?? [];
+        window.dispatchEvent(new CustomEvent(SAVE_COMPONENT_EVENT, { detail: sel.some((b: { id: string }) => b.id === block.id) ? sel : [block] }));
+      }}
+    >
+      Save as component
+    </Components.Generic.Menu.Item>
+  );
+}
+
+/** "Send this block…" (the Send dialog, src/components/share/SendDialog.tsx) and "Copy link to block" (/p/<id>#<block>). */
+function SendBlockItems() {
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor<any, any, any>();
+  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
+  if (!block) return null;
+  const hint = Array.isArray(block.content) ? block.content.map((c: { text?: string; props?: { label?: string } }) => c.text ?? c.props?.label ?? "").join("").slice(0, 300) : "";
+  const link = () => `${location.origin}${location.pathname}#${block.id}`;
+  return (
+    <>
+      <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => openSend({ blockId: block.id, hint: hint || undefined })}>
+        Send this block…
+      </Components.Generic.Menu.Item>
+      <Components.Generic.Menu.Item
+        className="bn-menu-item"
+        onClick={() => {
+          void navigator.clipboard.writeText(link());
+          history.replaceState(null, "", `#${block.id}`);
+        }}
+      >
+        Copy link to block
+      </Components.Generic.Menu.Item>
+    </>
+  );
+}
+
 export function PbsDragHandleMenu() {
   const Components = useComponentsContext()!;
   return (
     <Components.Generic.Menu.Dropdown className="bn-menu-dropdown bn-drag-handle-menu">
       <TurnIntoItem />
       <CommentItem />
+      <SendBlockItems />
+      <SaveComponentItem />
       <BlockColorsItem>Colors</BlockColorsItem>
       <TableRowHeaderItem>Header row</TableRowHeaderItem>
       <TableColumnHeaderItem>Header column</TableColumnHeaderItem>

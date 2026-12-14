@@ -24,53 +24,67 @@ import {
   useCreateBlockNote,
 } from "@blocknote/react";
 import { useSearchParams } from "next/navigation";
+import { AnimatePresence } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 import { commentSchema, DirectoryContext, pageSchema, type PageEditor } from "@/components/editor/blocks";
 import { COMMENT_BLOCK_EVENT, COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
 import { BlockThreadMarks, CommentsPanel, composerWithAttach, ReadOnlyAuth, resolveUsersFrom, ServerThreadStore, threadWithAttach, type BlockTarget } from "@/components/editor/comments";
 import { mentionItems, PbsDragHandleMenu, ProofButton, pbsShortcuts, slashItems, turnIntoItems } from "@/components/editor/menus";
 import { PastePrompt, type Pasted } from "@/components/editor/PastePrompt";
+import { HostPageContext } from "@/components/editor/components/ComponentBlock";
+import { ComponentGallery, type GalleryEditor } from "@/components/editor/components/Gallery";
 import { atLeast, type Level } from "@/lib/access";
-import { collabEditorOptions } from "@/lib/collab-editor";
+import { collabEditorOptions, openPageDoc } from "@/lib/collab-editor";
 import { bareUrl } from "@/lib/embeds";
 import { uploadFile } from "@/lib/upload-client";
 import { getEditorDirectory, type EditorDirectory } from "@/server/editor-actions";
 import { collabToken } from "@/server/share-actions";
+import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 
-type Status = "connecting" | "saved" | "saving" | "offline" | "denied";
+type Status = "connecting" | "saved" | "saving" | "offline" | "offlineTab" | "denied";
 
 /**
  * One provider per mounted editor, created in the effect so React's dev double-mount can't reuse a destroyed one.
  * conn is only set once the first sync lands: an editor bound to the still-empty doc turns anything
  * typed before then into a second top-level blockGroup, and that wipes the page (collab-editor.ts).
+ * 5A offline: y-indexeddb keeps a copy of the doc in this browser, loaded before the provider connects
+ * (openPageDoc says why that order is safe), so edits made offline survive a reload and sync on reconnect.
  */
 function useProvider(pageId: string) {
   const [conn, setConn] = useState<{ doc: Y.Doc; provider: HocuspocusProvider } | null>(null);
   const [status, setStatus] = useState<Status>("connecting");
   useEffect(() => {
     const doc = new Y.Doc();
-    // The token (7.6) carries my level; collab makes view and comment connections read-only. Asked for on every
-    // (re)connect, so it can stay short-lived.
-    const provider = new HocuspocusProvider({
-      url: process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234",
-      name: pageId,
-      document: doc,
-      token: () => collabToken(pageId).catch(() => ""),
-      onAuthenticationFailed: () => setStatus("denied"),
-    });
-    const update = () => {
-      const connected = provider.configuration.websocketProvider.status === "connected";
-      setStatus(!connected ? (provider.isSynced ? "offline" : "connecting") : provider.hasUnsyncedChanges ? "saving" : "saved");
-    };
-    provider.on("status", update);
-    provider.on("synced", update);
-    provider.on("unsyncedChanges", update);
-    const conn = { doc, provider };
-    provider.on("synced", () => setConn(conn));
+    const local = new IndexeddbPersistence(`pbs-page:${pageId}`, doc); // doc.destroy() closes it
+    const close = openPageDoc(
+      local,
+      (saved) => {
+        // The token (7.6) carries my level; collab makes view and comment connections read-only. Asked for on every
+        // (re)connect, so it can stay short-lived.
+        const provider = new HocuspocusProvider({
+          url: process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234",
+          name: pageId,
+          document: doc,
+          token: () => collabToken(pageId).catch(() => ""),
+          onAuthenticationFailed: () => setStatus("denied"),
+        });
+        let synced = false; // provider.isSynced drops on every disconnect; once synced, losing the socket is "offline"
+        const update = () => {
+          const connected = provider.configuration.websocketProvider.status === "connected";
+          setStatus(!connected ? (synced ? (saved ? "offline" : "offlineTab") : "connecting") : provider.hasUnsyncedChanges ? "saving" : "saved");
+        };
+        provider.on("status", update);
+        provider.on("synced", () => ((synced = true), update()));
+        provider.on("unsyncedChanges", update);
+        return provider;
+      },
+      (provider) => setConn((c) => (c?.provider === provider ? c : { doc, provider })),
+    );
     return () => {
       setConn(null);
-      provider.destroy();
+      close();
       doc.destroy();
     };
   }, [pageId]);
@@ -97,7 +111,8 @@ const LABEL: Record<Status, string> = {
   connecting: "Connecting…",
   saved: "Saved",
   saving: "Saving…",
-  offline: "Offline. Changes are kept and sync when you're back.",
+  offline: "Offline. Edits are kept in this browser and sync when you're back.",
+  offlineTab: "Offline. Keep this tab open: edits sync when you're back.",
   denied: "You can't open this page's content. Reload, or ask for access.",
 };
 
@@ -139,8 +154,11 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
     setHover({ blockId: el.dataset.id!, label: text ? `“${text.slice(0, 60)}”` : `this ${type}`, top: el.getBoundingClientRect().top - wrap.current.getBoundingClientRect().top });
   };
   const hoverComment = level === "comment" && !commentsOnly;
+  // The live editor, for the + Component gallery in the status line (page components, docs/components-catalogue.md).
+  const [galleryEditor, setGalleryEditor] = useState<GalleryEditor | null>(null);
   return (
     <DirectoryContext.Provider value={dir}>
+      <HostPageContext.Provider value={pageId}>
       <div ref={wrap} className="pbs-editor relative flex flex-col gap-2" onMouseOver={hoverComment ? trackHover : undefined}>
         {conn && dir ? (
           <CollabEditor
@@ -156,9 +174,12 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
             onCloseComments={() => setCommentsOpen(false)}
             target={target}
             onClearTarget={() => setTarget(null)}
+            onEditor={setGalleryEditor}
           />
         ) : (
-          <div className="h-10" />
+          <SkeletonGroup>
+            <EditorSkeleton />
+          </SkeletonGroup>
         )}
         {hoverComment && hover ? (
           <button
@@ -180,8 +201,10 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
           <button type="button" className="hover:text-ink" aria-expanded={commentsOpen} onClick={() => setCommentsOpen((o) => !o)}>
             {commentsOpen ? "Hide comments" : "Comments"}
           </button>
+          {galleryEditor && !readOnly && atLeast(level, "edit") ? <ComponentGallery editor={galleryEditor} /> : null}
         </p>
       </div>
+      </HostPageContext.Provider>
     </DirectoryContext.Provider>
   );
 }
@@ -199,7 +222,9 @@ function CollabEditor({
   onCloseComments,
   target,
   onClearTarget,
+  onEditor,
 }: {
+  onEditor: (editor: GalleryEditor | null) => void;
   readOnly: boolean;
   level: Level;
   commentsOnly: boolean;
@@ -241,6 +266,10 @@ function CollabEditor({
     window.addEventListener(UNDO_EVENT, undo);
     return () => window.removeEventListener(UNDO_EVENT, undo);
   }, [editor]);
+  useEffect(() => {
+    onEditor(editor as unknown as GalleryEditor);
+    return () => onEditor(null);
+  }, [editor, onEditor]);
   const Composer = useMemo(() => composerWithAttach(pageId), [pageId]);
   const FloatingThread = useMemo(() => threadWithAttach(pageId), [pageId]);
 
@@ -267,7 +296,7 @@ function CollabEditor({
       <FloatingComposerController floatingComposer={Composer} />
       <FloatingThreadController floatingThread={FloatingThread} />
       {pasted ? <PastePrompt editor={editor} pasted={pasted} onDone={() => setPasted(null)} /> : null}
-      {commentsOpen ? <CommentsPanel pageId={pageId} onClose={onCloseComments} target={target} onClearTarget={onClearTarget} /> : null}
+      <AnimatePresence>{commentsOpen ? <CommentsPanel key="comments" pageId={pageId} onClose={onCloseComments} target={target} onClearTarget={onClearTarget} /> : null}</AnimatePresence>
     </BlockNoteView>
   );
 }

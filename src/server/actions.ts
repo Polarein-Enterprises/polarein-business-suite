@@ -8,11 +8,14 @@ import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { isSelfOrDescendant } from "@/lib/tree";
+import { remapViewSpec } from "@/lib/db-templates";
+import { remapIds } from "@/lib/props/registry";
 import { removeMemberError } from "@/lib/teamspace-roles";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
 import { parseReckonProject } from "./reckon";
+import { rowWritten } from "./table-engine";
 import { getCurrentUser } from "./session";
 
 const { pages, pageDocs, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
@@ -86,6 +89,8 @@ export async function updateTeamspace(
     showProgress?: boolean;
     /** Reckon project id or link; "" or null unlinks. */
     reckonProject?: string | null;
+    /** Progress source "From a table": a table in this teamspace; null is "Manual". */
+    progressTable?: string | null;
   },
 ) {
   return run(async () => {
@@ -109,10 +114,15 @@ export async function updateTeamspace(
         reckonProject: optText(300)
           .refine((s) => !s || parseReckonProject(s), "Paste the Reckon project's id or link.")
           .transform((s) => (s ? parseReckonProject(s) : s)),
+        progressTable: uuid.nullable().optional(),
       })
       .parse(patch);
     await requireTeamspace(user, id);
     await checkIconFile(user.workspaceId, v.iconUrl);
+    if (v.progressTable) {
+      const [t] = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.id, v.progressTable), eq(pages.teamspaceId, id), eq(pages.kind, "database"), isNull(pages.deletedAt)));
+      if (!t) throw new AppError("VALIDATION", "Pick a table in this teamspace for progress.");
+    }
     if (v.startDate && v.targetDate && v.targetDate < v.startDate) throw new AppError("VALIDATION", "The target date can't be before the start date.");
     if (v.name) {
       const taken = await db.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), ne(teamspaces.id, id), sql`lower(${teamspaces.name}) = lower(${v.name})`));
@@ -257,6 +267,7 @@ export async function createPage(input: { teamspaceId?: string | null; parentId?
       .insert(pages)
       .values({ workspaceId: user.workspaceId, ...home, parentId: v.parentId ?? null, title: v.title, position, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
       .returning({ id: pages.id });
+    if (v.parentId) await rowWritten(db, page.id); // 1D: a page made inside a table is a row: number it, compute its formulas
     return page.id;
   });
 }
@@ -268,6 +279,7 @@ export async function updatePageMeta(pageId: string, patch: { title?: string; ic
     const page = await requirePage(user, uuid.parse(pageId));
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to edit it.");
     await db.update(pages).set({ ...v, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, page.id));
+    if (v.title !== undefined && page.parentId) await rowWritten(db, page.id); // 1D: formulas can read a row's title
   });
 }
 
@@ -368,8 +380,17 @@ export async function duplicatePage(pageId: string) {
       const dbIds = src.filter((p) => p.kind === "database").map((p) => p.id);
       const cols = dbIds.length ? await tx.select().from(schema.databaseProps).where(inArray(schema.databaseProps.databasePageId, dbIds)) : [];
       const newCol = new Map(cols.map((c) => [c.id, crypto.randomUUID()]));
-      if (cols.length) await tx.insert(schema.databaseProps).values(cols.map((c) => ({ ...c, id: newCol.get(c.id)!, databasePageId: newId.get(c.databasePageId)!, createdAt: undefined })));
       const remap = (props: Record<string, unknown> | null) => (props ? Object.fromEntries(Object.entries(props).map(([k, v]) => [newCol.get(k) ?? k, v])) : props);
+      // 1D: columns (formula ASTs and deps remapped through the registry) and shared views are inserted after the pages they belong to.
+      const copyTables = async () => {
+        // A restricted page stays restricted in the copy (a salary table must not open up), and its copier keeps full access.
+        const locked = src.filter((p) => p.accessRestricted).map((p) => ({ pageId: newId.get(p.id)!, userId: user.id, level: "full" as const, createdBy: user.id }));
+        if (locked.length) await tx.insert(schema.pageShares).values(locked);
+        if (!cols.length) return;
+        await tx.insert(schema.databaseProps).values(cols.map((c) => ({ ...c, id: newCol.get(c.id)!, databasePageId: newId.get(c.databasePageId)!, config: remapIds(c.config, newCol), createdAt: undefined })));
+        const views = await tx.select().from(schema.databaseViews).where(and(inArray(schema.databaseViews.databasePageId, dbIds), isNull(schema.databaseViews.hostPageId), isNull(schema.databaseViews.ownerId)));
+        if (views.length) await tx.insert(schema.databaseViews).values(views.map((v) => ({ ...v, id: undefined, databasePageId: newId.get(v.databasePageId)!, spec: remapViewSpec(v.spec, newCol), createdBy: user.id, createdAt: undefined, updatedAt: undefined })));
+      };
       const [next] = await tx
         .select({ p: pages.position })
         .from(pages)
@@ -391,6 +412,9 @@ export async function duplicatePage(pageId: string) {
             iconEmoji: s.iconEmoji,
             kind: s.kind,
             props: remap(s.props),
+            computed: remap(s.computed),
+            rowNumber: s.rowNumber,
+            accessRestricted: s.accessRestricted,
             pageOptions: s.pageOptions,
             coverUrl: s.coverUrl,
             coverPosition: s.coverPosition,
@@ -402,6 +426,7 @@ export async function duplicatePage(pageId: string) {
         }),
       );
       if (docs.length) await tx.insert(pageDocs).values(docs.map((d) => ({ pageId: newId.get(d.pageId)!, state: d.state })));
+      await copyTables();
       return newId.get(root.id)!;
     });
   });

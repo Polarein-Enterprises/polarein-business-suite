@@ -12,9 +12,9 @@ import { duplicatePage, movePage, trashPage } from "@/server/actions";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
 import { FAMILIES } from "@/lib/appearance";
 import { COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
-import type { FontStyle, PageOptionKey, ResolvedPageOptions } from "@/lib/page-options";
+import type { FontStyle, PageOptionKey, PageWidth, ResolvedPageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
-import { Dialog } from "@/components/ui/Dialog";
+import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
 import {
   IconCheck,
@@ -31,16 +31,28 @@ import {
   IconUndo,
   IconUpload,
   IconArrowUpRight,
+  IconPlay,
+  IconUsers,
   IconPage,
 } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { openSend } from "@/components/share/SendDialog";
 import { menuClass, itemClass } from "@/components/database/AddMenu";
 import { Destinations, type Destination } from "./Destinations";
 import { HistoryPanel, formatWhen } from "./HistoryPanel";
+import { VerifyBadge, VerifyMenu } from "./Verify"; // 4C
+import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
+import { IconActivity } from "@/components/ui/icons"; // 5B
+import { NotionImport, openNotionImport } from "./NotionImport"; // 5B
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
 type Notify = (text: string, undo?: () => void) => void;
 
+const WIDTHS: [PageWidth, string][] = [
+  ["default", "Default"],
+  ["wide", "Wide"],
+  ["full", "Full"],
+];
 const STYLES: [FontStyle, string, string][] = [
   ["default", "Default", "var(--font-global)"],
   ["serif", "Serif", FAMILIES.serif.stack],
@@ -126,6 +138,7 @@ export function PageMenu({
 
   return (
     <>
+      <VerifyBadge pageId={page.id} />
       <DM.Root onOpenChange={(o) => o && setWords(wordCount())}>
         <DM.Trigger asChild>
           <IconButton label="Page options" icon={<IconMore size={16} />} />
@@ -155,19 +168,40 @@ export function PageMenu({
             </div>
             {sep}
             {item(<IconLink size={15} />, "Copy link", () => void actions.copyLink())}
+            {item(<IconArrowUpRight size={15} />, "Send…", () => openSend())}
+            {item(<IconUsers size={15} />, "Show to…", () => openSend({ mode: "show" }))}
+            {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: "Full screen" })}
             {item(<IconCopy size={15} />, "Duplicate", actions.duplicate)}
             {item(<IconArrowUpRight size={15} />, "Move to…", () => setDialog("move"))}
             {item(<IconTrash size={15} />, "Move to Trash", actions.trash)}
             {sep}
             {toggle("Small text", "smallText", opts.smallText, opts.locked)}
-            {toggle("Full width", "fullWidth", opts.fullWidth, opts.locked)}
+            <div role="radiogroup" aria-label="Page width" className="grid grid-cols-3 gap-1 px-1 py-1">
+              {WIDTHS.map(([key, label]) => (
+                <DM.Item
+                  key={key}
+                  role="radio"
+                  aria-checked={opts.width === key}
+                  disabled={opts.locked}
+                  onSelect={(e) => (e.preventDefault(), setOption("width", key))}
+                  className={cx(
+                    "flex h-7 cursor-default items-center justify-center rounded-xs border text-sm outline-none data-[disabled]:opacity-45 data-[highlighted]:border-ink-3",
+                    opts.width === key ? "border-ink text-ink" : "border-transparent text-ink-2",
+                  )}
+                >
+                  {label}
+                </DM.Item>
+              ))}
+            </div>
             {item(<IconSliders size={15} />, "Customize page", () => setDialog("customize"))}
             {sep}
             {toggle("Lock page", "locked", opts.locked)}
+            <VerifyMenu pageId={page.id} notify={notify} />
             {item(<IconStar size={15} />, fav ? "Remove from Favorites" : "Add to Favorites", toggleFav)}
             {sep}
             {item(<IconUndo size={15} />, "Undo", undoInEditor, { disabled: opts.locked, hint: /Mac/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘Z" : "Ctrl+Z" })}
             {item(<IconClock size={15} />, "Page history", () => setDialog("history"))}
+            {item(<IconActivity size={15} />, "Page analytics", openPageAnalytics) /* 5B */}
             <DM.Sub>
               <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
                 <IconEye size={15} /> <span className="flex-1">Comments</span> <IconChevronRight size={14} className="text-ink-3" />
@@ -182,6 +216,7 @@ export function PageMenu({
             </DM.Sub>
             {sep}
             {item(<IconUpload size={15} />, "Import", () => setDialog("import"), { disabled: opts.locked })}
+            {item(<IconUpload size={15} />, "Import from Notion", openNotionImport, { disabled: opts.locked }) /* 5B */}
             <DM.Sub>
               <DM.SubTrigger className={`${itemClass} data-[state=open]:text-ink`}>
                 <IconDocument size={15} /> <span className="flex-1">Export</span> <IconChevronRight size={14} className="text-ink-3" />
@@ -198,6 +233,13 @@ export function PageMenu({
                     <span className="flex flex-col py-1">
                       <span>PDF</span>
                       <span className="text-sm text-ink-3">Opens a print view; choose Save as PDF</span>
+                    </span>
+                  </DM.Item>
+                  {/* 5B */}
+                  <DM.Item className={itemClass} onSelect={() => (location.href = `/api/pages/${page.id}/export?format=html`)}>
+                    <span className="flex flex-col py-1">
+                      <span>HTML</span>
+                      <span className="text-sm text-ink-3">.zip with subpages and images; opens offline</span>
                     </span>
                   </DM.Item>
                 </DM.SubContent>
@@ -236,6 +278,8 @@ export function PageMenu({
       {dialog === "template" ? <TemplateDialog page={page} onClose={() => setDialog(null)} notify={notify} /> : null}
       {dialog === "customize" ? <CustomizeDialog opts={opts} setOption={setOption} onClose={() => setDialog(null)} /> : null}
       <HistoryPanel pageId={page.id} open={dialog === "history"} onOpenChange={close} locked={opts.locked} />
+      <PageAnalytics pageId={page.id} /* 5B */ />
+      <NotionImport pageId={page.id} notify={notify} /* 5B */ />
     </>
   );
 }
@@ -257,9 +301,9 @@ function CustomizeDialog({ opts, setOption, onClose }: { opts: ResolvedPageOptio
           <Button variant="ghost" onClick={() => rows.forEach(([k]) => setOption(k, null))}>
             Use my defaults
           </Button>
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
+          <DialogClose asChild>
+            <Button variant="primary">Done</Button>
+          </DialogClose>
         </>
       }
     >
@@ -311,9 +355,9 @@ function ImportDialog({ pageId, onClose, notify }: { pageId: string; onClose: ()
               {error}
             </p>
           ) : null}
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
           <Button variant="primary" disabled={!file || pending} onClick={submit}>
             {pending ? "Importing…" : `Import into ${dest.label}`}
           </Button>
@@ -350,9 +394,9 @@ function TemplateDialog({ page, onClose, notify }: { page: { id: string; title: 
       description="Everyone in the workspace can start a page from it under + ▸ Page. Pages made from it keep their own copy."
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
           <Button variant="primary" onClick={save} disabled={pending}>
             {existing ? "Replace template" : "Save template"}
           </Button>

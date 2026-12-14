@@ -17,28 +17,46 @@ export function workspacePeople(user: CurrentUser): Promise<Person[]> {
 /** A database's columns in order. Callers check access to the database page first. */
 export async function getProps(databasePageId: string): Promise<Prop[]> {
   const rows = await db
-    .select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, options: databaseProps.options })
+    .select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, options: databaseProps.options, config: databaseProps.config, description: databaseProps.description })
     .from(databaseProps)
     .where(eq(databaseProps.databasePageId, databasePageId))
     .orderBy(sql`${databaseProps.position} collate "C"`);
-  return rows;
+  return rows as Prop[];
 }
 
 /**
  * Everything the table view needs. `page` must come from requirePage, so access is already checked.
  * ponytail: loads every row at once; page through rows (keyset on position) past a few thousand.
  */
-export async function getDatabase(user: CurrentUser, page: { id: string }) {
+export async function getDatabase(user: CurrentUser, page: { id: string; props?: Record<string, unknown> | null }) {
   const [props, rows, people] = await Promise.all([
     getProps(page.id),
     db
-      .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, props: pages.props })
+      .select({
+        id: pages.id,
+        title: pages.title,
+        iconEmoji: pages.iconEmoji,
+        props: pages.props,
+        computed: pages.computed,
+        createdAt: pages.createdAt,
+        createdBy: pages.createdBy,
+        editedAt: pages.lastEditedAt,
+        editedBy: pages.lastEditedBy,
+        number: pages.rowNumber,
+      })
       .from(pages)
       .where(and(eq(pages.parentId, page.id), isNull(pages.deletedAt)))
       .orderBy(sql`${pages.position} collate "C"`),
     workspacePeople(user),
   ]);
-  return { props, rows: rows.map((r): Row & { iconEmoji: string | null } => ({ ...r, props: r.props ?? {} })), people };
+  // `note`: a template's callout shown above the table (the salary template's privacy line), kept in the table page's props.
+  const note = typeof page.props?.note === "string" ? page.props.note : null;
+  return { props, rows: rows.map(({ createdAt, createdBy, editedAt, editedBy, number, ...r }): Row & { iconEmoji: string | null } => ({
+      ...r,
+      props: r.props ?? {},
+      computed: r.computed ?? {},
+      meta: { createdAt: createdAt.toISOString(), createdBy, editedAt: editedAt?.toISOString() ?? null, editedBy, number },
+    })), people, note };
 }
 
 /**
@@ -52,12 +70,21 @@ export async function rowCommentCounts(rowIds: string[]): Promise<Record<string,
 }
 
 /** When the page is a row of a database: the database's columns and the people to pick from. */
-export async function getRowContext(user: CurrentUser, page: { parentId: string | null; props: Record<string, unknown> | null }) {
+export async function getRowContext(user: CurrentUser, page: { id: string; parentId: string | null; props: Record<string, unknown> | null }) {
   if (!page.parentId) return null;
   const [parent] = await db.select({ id: pages.id, kind: pages.kind, title: pages.title }).from(pages).where(eq(pages.id, page.parentId));
   if (parent?.kind !== "database") return null;
-  const [props, people] = await Promise.all([getProps(parent.id), workspacePeople(user)]);
-  return { database: { id: parent.id, title: parent.title }, props, values: page.props ?? {}, people };
+  const [props, people, [row]] = await Promise.all([
+    getProps(parent.id),
+    workspacePeople(user),
+    // Formula results and the auto properties (created/edited, unique ID) for the row's own page.
+    db
+      .select({ computed: pages.computed, createdAt: pages.createdAt, createdBy: pages.createdBy, editedAt: pages.lastEditedAt, editedBy: pages.lastEditedBy, number: pages.rowNumber })
+      .from(pages)
+      .where(eq(pages.id, page.id)),
+  ]);
+  const meta = row && { createdAt: row.createdAt.toISOString(), createdBy: row.createdBy, editedAt: row.editedAt?.toISOString() ?? null, editedBy: row.editedBy, number: row.number };
+  return { database: { id: parent.id, title: parent.title }, props, values: page.props ?? {}, computed: row?.computed ?? {}, meta, people };
 }
 
 /** Saved table templates in my workspace, newest first. */

@@ -5,6 +5,7 @@ import "server-only";
  */
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { textOf } from "@/lib/db-props";
+import { readPageOptions } from "@/lib/page-options";
 import { threadsOf, visitorName } from "@/lib/threads";
 import { stateToBlocksHTML } from "./blocknote";
 import { getProps } from "./databases";
@@ -46,7 +47,7 @@ export async function loadPublicPage(token: string) {
   const link = await liveLink(null, token);
   if (!link) return null;
   const [page] = await db
-    .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, coverUrl: pages.coverUrl, coverPosition: pages.coverPosition, kind: pages.kind, state: pageDocs.state })
+    .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, coverUrl: pages.coverUrl, coverPosition: pages.coverPosition, pageOptions: pages.pageOptions, kind: pages.kind, state: pageDocs.state })
     .from(pages)
     .leftJoin(pageDocs, eq(pageDocs.pageId, pages.id))
     .where(eq(pages.id, link.pageId));
@@ -83,7 +84,7 @@ export async function loadPublicPage(token: string) {
   return {
     token: link.token,
     level: link.level as "view" | "comment",
-    page: { title: page.title, iconEmoji: page.iconEmoji, coverUrl: page.coverUrl?.startsWith("/api/files/") ? `/s/${link.token}/f/${page.coverUrl.slice(11)}` : page.coverUrl, coverPosition: page.coverPosition, kind: page.kind },
+    page: { title: page.title, iconEmoji: page.iconEmoji, coverUrl: page.coverUrl?.startsWith("/api/files/") ? `/s/${link.token}/f/${page.coverUrl.slice(11)}` : page.coverUrl, coverPosition: page.coverPosition, heroPos: readPageOptions(page.pageOptions).heroPos ?? null, kind: page.kind },
     blocks,
     table,
     threads: threads.map((t) => ({ id: t.id, blockId: t.metadata?.blockId ?? null, quote: t.metadata?.quote ?? null, onPage: Boolean(t.metadata?.page), comments: t.comments.map((c) => ({ id: c.id, author: author(c.userId), at: c.createdAt, text: c.text })) })),

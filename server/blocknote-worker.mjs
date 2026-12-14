@@ -3,17 +3,167 @@
  * ServerBlockNoteEditor installs window/document globals and pulls in React's client build; neither may
  * leak into the Next process, and a worker has its own globals and module graph. Plain JS so Node loads it
  * without a bundler or loader.
- * ponytail: the default BlockNote schema. Custom blocks (board, and whatever Editor.tsx adds) aren't in it,
- * so y-prosemirror drops them from these copies; stored pages are never touched by this. Share the editor's
- * schema once it lives in a server-safe module.
+ * ponytail: the default BlockNote schema plus fallbacks for the editor's own blocks (below). A block type the
+ * editor adds later and this file doesn't know is dropped by y-prosemirror from these copies; stored pages are
+ * never touched by this. Share the editor's schema once it lives in a server-safe module.
+ * Page components (src/components/editor/components/) are the one exception: a `component` block spec here
+ * turns each into a placeholder naming it, so public links, print and exports say what's there.
  */
 import { parentPort } from "node:worker_threads";
+import { BlockNoteSchema, createBlockSpec, createInlineContentSpec, createVideoBlockConfig, defaultBlockSpecs, defaultInlineContentSpecs } from "@blocknote/core";
 import { ServerBlockNoteEditor } from "@blocknote/server-util";
 import { getDocument } from "@blocknote/server-util/dom";
 import * as Y from "yjs";
 
 const FRAGMENT = "document-store";
-const editor = ServerBlockNoteEditor.create(undefined, getDocument());
+const dom = getDocument();
+// ponytail: names copied from CATALOGUE in src/lib/components.ts (this plain .mjs can't import TypeScript).
+const COMPONENT_NAMES = { table: "Linked table", chart: "Chart", kpi: "Number", progress: "Progress", mytasks: "My tasks", agenda: "Agenda", people: "Team", children: "Subpages", toc: "Table of contents", button: "New-row button", form: "Form" };
+const placeholder = (block) => {
+  const el = dom.createElement("p");
+  el.setAttribute("data-pbs-component", block.props.kind);
+  el.textContent = `${COMPONENT_NAMES[block.props.kind] ?? "Component"}: a live component, shown to people signed in to PBS.`;
+  return { dom: el };
+};
+const component = createBlockSpec(
+  { type: "component", propSchema: { kind: { default: "table" }, config: { default: "{}" } }, content: "none" },
+  { render: placeholder, toExternalHTML: placeholder },
+);
+
+/*
+ * Videos (src/components/editor/VideoBlocks.tsx) as a poster that links to the video: YouTube, Vimeo and Loom
+ * embeds and uploads. Public links and print never get an iframe or a player. Other embeds are a plain link.
+ * ponytail: thumbnail rules copied from thumbSrc and THUMB_HOSTS in src/lib/embeds.ts.
+ */
+const THUMB_HOSTS = new Set(["i.ytimg.com", "i.vimeocdn.com", "cdn.loom.com"]);
+const thumbSrc = (s) => {
+  if (/^\/api\/files\/[0-9a-f-]{36}$/.test(s)) return s;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" && THUMB_HOSTS.has(u.hostname) && !u.port && !u.username ? `/api/thumb?u=${encodeURIComponent(s)}` : "";
+  } catch {
+    return "";
+  }
+};
+const VIDEO_LINK = /^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com|player\.vimeo\.com|loom\.com)\//i;
+const fmt = (sec) => {
+  const s = Math.round(sec), m = Math.floor(s / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${m}:${String(s % 60).padStart(2, "0")}`;
+};
+const el = (tag, attrs = {}, ...kids) => {
+  const e = dom.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  for (const k of kids) e.append(k);
+  return e;
+};
+const videoFigure = ({ href, poster, title, label, duration, caption }) => {
+  const img = poster ? el("img", { src: poster, alt: title || "Video" }) : el("span", { "data-pbs-video-blank": "" });
+  const fig = el("figure", { "data-pbs-video": "" }, el("a", { href, target: "_blank", rel: "noopener noreferrer" }, img, el("span", { "data-pbs-video-play": "" }, "▶")));
+  fig.append(el("figcaption", {}, [title || label, duration > 0 ? fmt(duration) : "", caption].filter(Boolean).join(" · ")));
+  return { dom: fig };
+};
+const embedHTML = (block) => {
+  const { url, title, thumb, duration, caption } = block.props;
+  if (!/^https?:\/\//i.test(url)) return { dom: el("span") };
+  if (VIDEO_LINK.test(url) && (thumb || /youtu/i.test(url))) return videoFigure({ href: url, poster: thumbSrc(thumb), title, label: "Watch the video", duration, caption });
+  return { dom: el("p", {}, el("a", { href: url }, title || url)) };
+};
+const embed = createBlockSpec(
+  { type: "embed", propSchema: { url: { default: "" }, title: { default: "" }, thumb: { default: "" }, duration: { default: 0 }, caption: { default: "" } }, content: "none" },
+  { render: embedHTML, toExternalHTML: embedHTML },
+);
+const baseVideo = createVideoBlockConfig({});
+const videoHTML = (block) => {
+  const { url, name, posterUrl, duration, caption } = block.props;
+  if (!url) return { dom: el("span") };
+  return videoFigure({ href: url, poster: thumbSrc(posterUrl), title: "", label: name || "Video", duration, caption });
+};
+const video = createBlockSpec(
+  { ...baseVideo, propSchema: { ...baseVideo.propSchema, posterUrl: { default: "" }, duration: { default: 0 } } },
+  { render: videoHTML, toExternalHTML: videoHTML },
+);
+/*
+ * 5B: readable fallbacks for the editor's other blocks (src/components/editor/blocks.tsx, page/Board.tsx), so
+ * exports, print and public links keep them: a callout as a quote with its emoji, columns as side-by-side
+ * boxes, a board as its images, files and notes in order, mentions as text (a page mention links to it).
+ * Text goes in through textContent / append, never as markup; URLs only http(s) or same-origin paths.
+ */
+const safeHref = (u) => (typeof u === "string" && (/^https?:\/\//i.test(u) || /^\/(?!\/)/.test(u)) ? u : "");
+const calloutHTML = (block) => {
+  const text = el("span", { "data-pbs-callout-text": "" });
+  const icon = block.props.icon && !block.props.icon.startsWith("icon:") ? [el("span", { "data-pbs-callout-icon": "" }, block.props.icon), " "] : [];
+  return { dom: el("blockquote", { "data-callout": "" }, ...icon, text), contentDOM: text };
+};
+const callout = createBlockSpec(
+  { type: "callout", propSchema: { icon: { default: "icon:bulb" }, iconUrl: { default: "" } }, content: "inline" },
+  { render: calloutHTML, toExternalHTML: calloutHTML },
+);
+const frame = (className) => () => {
+  const d = el("div", { class: className });
+  return { dom: d, slot: d };
+};
+const columnList = createBlockSpec(
+  { type: "columnList", propSchema: {}, content: "none", layoutOnly: true, children: { allow: ["column"], min: 2 } },
+  { renderFrame: frame("pbs-columns") },
+);
+const column = createBlockSpec({ type: "column", propSchema: {}, content: "none", layoutOnly: true, placeable: "namedOnly" }, { renderFrame: frame("pbs-column") });
+const boardHTML = (block) => {
+  let items = [];
+  try {
+    items = JSON.parse(block.props.items);
+  } catch {}
+  const box = el("div", { "data-pbs-board": "" });
+  for (const i of Array.isArray(items) ? items : []) {
+    const url = safeHref(i?.url);
+    if (i?.kind === "image" && url) box.append(el("p", {}, el("img", { src: url, alt: String(i.name ?? "") })));
+    else if (i?.kind === "file" && url) box.append(el("p", {}, el("a", { href: url }, String(i.name || "File"))));
+    else if (i?.kind === "text" && i.text) box.append(el("p", {}, String(i.text)));
+  }
+  return { dom: box };
+};
+const board = createBlockSpec({ type: "board", propSchema: { items: { default: "[]" }, height: { default: 360 } }, content: "none" }, { render: boardHTML, toExternalHTML: boardHTML });
+const mentionHTML = (ic) => {
+  const { kind, id, label } = ic.props;
+  if (kind === "page" && /^[0-9a-f-]{36}$/.test(id)) return { dom: el("a", { href: `/p/${id}`, "data-pbs-mention": "page" }, label || "Untitled") };
+  return { dom: el("span", { "data-pbs-mention": kind }, kind === "date" ? label || id : `@${label || "someone"}`) };
+};
+const mention = createInlineContentSpec(
+  { type: "mention", propSchema: { kind: { default: "user", values: ["user", "page", "date"] }, id: { default: "" }, label: { default: "" }, mid: { default: "" }, by: { default: "" } }, content: "none" },
+  { render: mentionHTML, toExternalHTML: mentionHTML },
+);
+/* end 5B */
+/*
+ * 4A: equations export as $$…$$ and $…$ (Markdown keeps the LaTeX), a link-to-page block as a link with
+ * the title it was linked with. Copies of src/components/editor/blocks/{equation,linkToPage}.tsx.
+ */
+const plain = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((t) => t.text ?? "").join("") : "");
+const sourceDOM = (tag) => () => {
+  const d = el(tag, { "data-pbs-equation": "" });
+  return { dom: d, contentDOM: d };
+};
+const equation = createBlockSpec(
+  { type: "equation", propSchema: {}, content: "plain" },
+  { render: sourceDOM("p"), toExternalHTML: (block) => ({ dom: el("p", { "data-pbs-equation": "" }, `$$${plain(block.content)}$$`) }) },
+);
+const inlineEquation = createInlineContentSpec(
+  { type: "inlineEquation", propSchema: {}, content: "plain" },
+  { render: sourceDOM("span"), toExternalHTML: (ic) => ({ dom: el("span", { "data-pbs-equation": "" }, `$${plain(ic.content)}$`) }) },
+);
+const linkToPageHTML = (block) => {
+  const { pageId, title } = block.props;
+  return { dom: /^[0-9a-f-]{36}$/.test(pageId) ? el("p", {}, el("a", { href: `/p/${pageId}` }, title || "Untitled")) : el("span") };
+};
+const linkToPage = createBlockSpec({ type: "linkToPage", propSchema: { pageId: { default: "" }, title: { default: "" } }, content: "none" }, { render: linkToPageHTML, toExternalHTML: linkToPageHTML });
+/* end 4A */
+const editor = ServerBlockNoteEditor.create(
+  {
+    schema: BlockNoteSchema.create({
+      blockSpecs: { ...defaultBlockSpecs, video: video(), embed: embed(), component: component(), callout: callout(), columnList: columnList(), column: column(), board: board(), equation: equation(), linkToPage: linkToPage() },
+      inlineContentSpecs: { ...defaultInlineContentSpecs, mention, inlineEquation },
+    }),
+  },
+  dom,
+);
 
 function toBlocks(state) {
   if (!state?.length) return [];

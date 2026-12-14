@@ -4,15 +4,25 @@
  * PBS's own blocks and inline content for the page editor (WS-4, WS-7, WS-14), next to BlockNote's
  * defaults. All MIT/MPL code: columns are BlockNote core layout blocks, not @blocknote/xl-multi-column.
  */
-import { BlockNoteSchema, createBlockSpec, defaultBlockSpecs, defaultInlineContentSpecs, defaultStyleSpecs } from "@blocknote/core";
+import { BlockNoteSchema, defaultBlockSpecs, defaultInlineContentSpecs, defaultStyleSpecs } from "@blocknote/core";
 import { createReactBlockSpec, createReactInlineContentSpec } from "@blocknote/react";
 import Link from "next/link";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { IconPicker } from "@/components/ui/IconPicker";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
-import { isAllowedEmbedSrc, toEmbed } from "@/lib/embeds";
+import { isAllowedEmbedSrc, toEmbed, videoRef } from "@/lib/embeds";
 import type { EditorDirectory } from "@/server/editor-actions";
 import { boardBlock } from "../page/Board";
+import { componentBlock } from "./components/ComponentBlock";
+import { playProps, VideoEmbed, videoBlock } from "./VideoBlocks";
+import { codeBlockOptions, syntaxHighlighter } from "@blocknote/code-block";
+import { createCodeBlockSpec } from "@blocknote/core";
+import { columnBlock, columnListBlock } from "./columns";
+import { breadcrumbBlock } from "./blocks/breadcrumb";
+import { equationBlock, inlineEquationSpec } from "./blocks/equation";
+import { linkToPageBlock } from "./blocks/linkToPage";
+import { linkMentionSpec } from "./blocks/linkMention"; // 4C
+import { reminderSpec } from "./blocks/reminder"; // 4C
 
 /* Directory: people and pages for mention chips, provided by the Editor ---------------------------- */
 
@@ -46,22 +56,8 @@ export const calloutBlock = createReactBlockSpec(
   },
 );
 
-/* Columns: a column list holds 2–3 columns side by side, each column any blocks ------------------- */
-
-const frame = (className: string) => () => {
-  const dom = document.createElement("div");
-  dom.className = className;
-  return { dom, slot: dom };
-};
-
-export const columnListBlock = createBlockSpec(
-  { type: "columnList", propSchema: {}, content: "none", layoutOnly: true, children: { allow: ["column"], min: 2 } },
-  { renderFrame: frame("pbs-columns") },
-);
-export const columnBlock = createBlockSpec(
-  { type: "column", propSchema: {}, content: "none", layoutOnly: true, placeable: "namedOnly" },
-  { renderFrame: frame("pbs-column") },
-);
+/* Columns live in ./columns.tsx (4A); re-exported here for older imports. */
+export { columnBlock, columnListBlock } from "./columns";
 
 /* Embed and bookmark --------------------------------------------------------------------------------- */
 
@@ -136,16 +132,20 @@ function EmbedView({ url, card, onUrl, onCard }: { url: string; card: Card; onUr
 }
 
 export const embedBlock = createReactBlockSpec(
-  { type: "embed", propSchema: { url: { default: "" }, title: { default: "" }, description: { default: "" }, icon: { default: "" } }, content: "none" },
+  // thumb, duration and the play options are for YouTube, Vimeo and Loom links (VideoBlocks.tsx).
+  { type: "embed", propSchema: { url: { default: "" }, title: { default: "" }, description: { default: "" }, icon: { default: "" }, thumb: { default: "" }, duration: { default: 0 }, ...playProps }, content: "none" },
   {
-    render: ({ block, editor }) => (
+    render: ({ block, editor }) =>
+      videoRef(block.props.url) ? (
+        <VideoEmbed block={block} editor={editor} />
+      ) : (
       <EmbedView
         url={block.props.url}
         card={block.props}
-        onUrl={(url) => editor.updateBlock(block, { props: { url, title: "", description: "", icon: "" } })}
+        onUrl={(url) => editor.updateBlock(block, { props: { url, title: "", description: "", icon: "", thumb: "", duration: 0 } })}
         onCard={(c) => editor.updateBlock(block.id, { props: c })}
       />
-    ),
+      ),
     toExternalHTML: ({ block }) => <a href={block.props.url}>{block.props.title || block.props.url}</a>,
   },
 );
@@ -231,13 +231,20 @@ export const mentionSpec = createReactInlineContentSpec(
 export const pageSchema = BlockNoteSchema.create({
   blockSpecs: {
     ...defaultBlockSpecs,
+    video: videoBlock(),
     board: boardBlock(),
     callout: calloutBlock(),
     columnList: columnListBlock(),
     column: columnBlock(),
     embed: embedBlock(),
+    component: componentBlock(),
+    // 4A: code with a language picker and Shiki highlighting (@blocknote/code-block, MPL-2.0), equations, breadcrumb, link to page.
+    codeBlock: { ...createCodeBlockSpec({ ...codeBlockOptions, defaultLanguage: "text" }), extensions: [syntaxHighlighter] },
+    equation: equationBlock(),
+    breadcrumb: breadcrumbBlock(),
+    linkToPage: linkToPageBlock(),
   },
-  inlineContentSpecs: { ...defaultInlineContentSpecs, mention: mentionSpec },
+  inlineContentSpecs: { ...defaultInlineContentSpecs, mention: mentionSpec, inlineEquation: inlineEquationSpec, reminder: reminderSpec, linkMention: linkMentionSpec },
 });
 export type PageEditor = typeof pageSchema.BlockNoteEditor;
 

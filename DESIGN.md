@@ -23,8 +23,11 @@ PBS looks and navigates like Reckon (Aman, 14 Dec 2026). Reckon's `DESIGN.md` is
 ## PBS-only exceptions
 
 - Page icons and cover images (WS-15) are user content inside a page, not app chrome. They are the only pictures allowed. Reckon's "no imagery" rule still applies to everything else.
+- **Video previews** (14 Dec 2026): thumbnails and posters of embedded or uploaded videos are user content too. On top of them only, the play button (a round 64 px button), the title and duration badge and the player tools sit on translucent black scrims so they stay legible on any picture (`.pbs-video-*` in globals.css).
 - **One shadow, for dragging only** (14 Dec 2026). The copy that follows the pointer during a drag lifts with `--shadow-drag` (Reckon's `--shadow-pop`, in globals.css). Nothing else may use it; overlays, menus and dialogs keep the hairline and no shadow. Drag and drop is @dnd-kit, as in Reckon (`src/components/dnd/DndProvider.tsx`).
 - **Fills for selection and drop states only** (14 Dec 2026, "the UI of drag, drop and selection must be the same as on a MacBook"). Selected rows get a 6 px rounded fill inset 4 px (`select-row`: ink at 14 % while the list has focus, 8 % when it doesn't; a run of selected rows joins into one block). Drop targets get a rounded 2 px ink outline over a faint fill (`drop-target`). The rubber band is a translucent rectangle with a 1 px border, the insertion point a 2 px ink line with a small circle, the count badge on a dragged stack an ink circle. All monochrome; nothing else may fill.
+- **Skeleton loaders** (14 Dec 2026, "Skeleton loader must be there"). The one other fill: placeholder bars in ink at 7 % with a 1.6 s linear shimmer (transform only), each shown after 150 ms so fast loads never flash. Shapes copy the real layout. Reduced motion or `ui.motion` off: no shimmer. `src/components/ui/Skeleton.tsx`, "Skeleton" in globals.css, and a `loading.tsx` per route.
+- **Configurable appearance, opt-in** (D5 in `docs/workspace-plan.md`, 14 Dec 2026). Reckon's look stays the default for everyone. A person or workspace may opt into another theme (graphite, paper), density, divider strength, line width, contrast, accent colour, hover fill, icon stroke and size, and motion level. Paper is the one light theme, against Reckon's black-only rule; the accent is the one colour outside data. See "Configurable appearance" below.
 
 ## Type scale
 
@@ -69,8 +72,8 @@ Headings: a view has one `text-title` h1. Its sections use `text-md font-semibol
 Reckon's spring tokens stay as they are (`src/lib/motion.ts`, "Motion (from Reckon)" in globals.css). On top of them:
 
 - **Page enter:** `RouteEnter` plays `enter` with a 4 px rise and a 200 ms fade. Rows inside play their own 8 px `enter`, 30 ms apart, capped at 180 ms. The editor fades in over 200 ms when its content arrives after the sync, so it doesn't pop.
-- **Menus, popovers, tooltips:** scale from 0.96 on the popover spring, from the Radix transform origin (the trigger's side), with a 150 ms fade. There is no rise. BlockNote's own menus keep their floating-ui fade.
-- **Dialogs:** the backdrop fades in to `canvas / 75 %` with a 4 px blur, and the panel scales from 0.96.
+- **Menus, popovers, tooltips:** scale from 0.96 on the popover spring, from the Radix transform origin (the trigger's side), with a 150 ms fade. There is no rise. They close in 120 ms: a fade and a shrink back to 0.96 toward the trigger (`pop-in`, on Radix `data-state="closed"`). BlockNote's own menus keep their floating-ui fade, which also plays on close.
+- **Dialogs and sheets:** the backdrop fades in to `canvas / 75 %` with a 4 px blur, and the panel scales from 0.96. Sheets slide 24 px in from their edge (the right from 640 px, the bottom on phones) on the layout spring. On close everything plays back in 120 ms and ignores the pointer. A close from Escape, the backdrop, × or `DialogClose` reaches the caller after the exit, so dialogs mounted only while open still animate out. Use `DialogClose` for Cancel buttons. The comments panel slides in and out the same way (motion's AnimatePresence).
 - **Hover and highlight:** colour, border, opacity and outline ease over 140 ms (`cubic-bezier(0.2, 0, 0, 1)`), from one base rule plus Tailwind's default transition settings. Press is `press` (scale 0.97).
 - **Sidebar tree:** children open and close with a height and opacity animation on the list spring. They are clipped only while they move. The first paint and mid-drag openings are instant.
 - **Toasts:** rise 64 px on the toast spring and fade out over 150 ms (`toast-in`).
@@ -78,3 +81,34 @@ Reckon's spring tokens stay as they are (`src/lib/motion.ts`, "Motion (from Reck
 - Use transform and opacity only, except for the tree's height animation, which was asked for. `prefers-reduced-motion` turns every movement into a short fade.
 
 Menu and list items that are highlighted (Radix menus, listboxes) get the same 1 px `--line-strong` box as BlockNote's menus. Focus outlines inside tables are ink-3 (3:1 or more), not `--line-strong`.
+
+## Configurable appearance
+
+Settings ▸ Appearance (`ui.*` keys in `src/lib/appearance.ts`, workspace default < person) lands as data attributes on `<html>` (`src/app/layout.tsx`, `toDataAttrs`) plus `--icon-stroke`. Changing one never re-renders React. Every token's default equals today's value, and the rules that reach into components only apply under a non-default value, so the defaults are unchanged pixel for pixel. Options never add shadows or surface fills (the drag shadow stays the only shadow). The CSS is "Configurable appearance" at the end of `globals.css`.
+
+| Key | Values (default first) | What it changes |
+|---|---|---|
+| `ui.theme` | `black` · `graphite` (canvas oklch 0.17, lines +0.04) · `paper` (canvas 0.99, ink 0.2, lighter lines, darker health and danger inks) | `data-theme`; the colour tokens |
+| `ui.density` | `default` · `compact` · `comfortable` | `data-density`; the row tokens below |
+| `ui.dividers` | `hairline` · `faint` · `strong` · `none` | `--row-line`, the line between table rows. Under none, header lines fall back to `--line-faint` |
+| `ui.hairline` | `default` · `fine` | `--hairline`: 0.5 px on 2x screens for the `border` utilities and editor tables |
+| `ui.contrast` | `normal` · `high` | ink-2, ink-3 and lines one step further from the canvas |
+| `ui.accent` | `mono` · `blue` · `teal` · `green` · `amber` · `pink` · `purple` | `--accent-mark`: focus ring, text selection, checkbox and radio tick, link underlines in content, insertion line. Never a surface fill |
+| `ui.hoverFill` | `off` · `on` | ink at 4 % under the hovered table row or menu item. Off keeps the no-fill rule |
+| `ui.iconStroke` / `ui.iconSize` | `1.6` · `1.4` · `2` / `default` · `small` (0.875×) · `large` (1.125×) | `--icon-stroke` and `--icon-scale` on every icon from `icons.tsx`; still one hand-drawn set |
+| `ui.motion` | `full` · `reduced` · `off` | `data-motion`. Reduced: fades only, like `prefers-reduced-motion` (CSS distances go to zero; `useMotionTokens` in `src/lib/motion.ts` reads the attribute). Off: every animation and transition ends at once |
+
+Density tokens (px; `--row-table` is the row's pitch, its hairline included; today's `h-9` row with its border measures 37):
+
+| Token | compact | default | comfortable |
+|---|---|---|---|
+| `--row-sidebar` | 26 | 28 | 32 |
+| `--row-menu` | 28 | 32 | 36 |
+| `--row-table` | 32 | 36 | 44 |
+| `--row-list` | 36 | 44 | 52 |
+| `--cell-x` / `--cell-y` | 8 / 4 | 12 / 8 | 14 / 10 |
+| `--block-rhythm` (editor paragraph and list gaps) | 0.75 | 1 | 1.25 |
+| `--page-top` (from 768 px) | 24 | 40 | 56 |
+
+New components use the tokens directly (`h-(--row-table)`, `border-(--row-line)`, `outline-(--accent-mark)`) instead of fixed sizes and `--line`, so they follow the options without a rule in `globals.css`. A table view's `rowHeight` and `lines` override density and dividers for that view.
+

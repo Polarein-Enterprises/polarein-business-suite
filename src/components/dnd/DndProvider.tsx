@@ -11,7 +11,7 @@
  *   shrinks into the target it was dropped on, or springs back home when cancelled or dropped nowhere.
  * - Every draggable says what it is (DragData.kind); every target says what it takes (DropData.accepts), and
  *   collision detection only ever sees targets that take the active kind.
- * - Lists that reorder (teamspaces, table columns) use @dnd-kit/sortable; the page tree runs its own gap maths
+ * - Lists that reorder (teamspaces, table columns, home widgets) use @dnd-kit/sortable; the page tree runs its own gap maths
  *   (src/lib/dnd.ts) on top of this context. Files dragged in from the desktop stay native (BlockNote, uploads).
  */
 import {
@@ -41,7 +41,7 @@ import { createPortal } from "react-dom";
 import { motionTokens, springs, useMotionTokens } from "@/lib/motion";
 import { cx } from "@/components/ui/cx";
 
-export type DragKind = "page" | "people" | "member" | "teamspace" | "column";
+export type DragKind = "page" | "people" | "member" | "teamspace" | "column" | "widget" | "row";
 
 export type DragData = {
   kind: DragKind;
@@ -81,7 +81,7 @@ const collide: CollisionDetection = (args) => {
   const drag = dragOf(args.active.data);
   const droppableContainers = args.droppableContainers.filter((c) => takes(dropOf(c.data), drag));
   const a = { ...args, droppableContainers };
-  if (drag?.kind === "teamspace" || drag?.kind === "column") return closestCenter(a);
+  if (drag?.kind === "teamspace" || drag?.kind === "column" || drag?.kind === "widget") return closestCenter(a);
   return args.pointerCoordinates ? pointerWithin(a) : rectIntersection(a);
 };
 

@@ -315,13 +315,13 @@
 
   /* Text selection is the one system highlight we keep: a neutral, not a colour. */
   ::selection {
-    background: color-mix(in oklab, var(--ink) 16%, var(--canvas));
+    background: color-mix(in oklab, var(--accent-mark) 16%, var(--canvas));
     color: var(--ink);
   }
 
-  /* One focus ring everywhere (WCAG 2.4.7, 2.4.13 target): 2px ink, 2px offset. */
+  /* One focus ring everywhere (WCAG 2.4.7, 2.4.13 target): 2px ink (or the ui.accent colour), 2px offset. */
   :focus-visible {
-    outline: 2px solid var(--ink);
+    outline: 2px solid var(--accent-mark);
     outline-offset: 2px;
   }
 
@@ -332,7 +332,7 @@
     text-decoration-line: underline;
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
-    text-decoration-color: var(--line-input);
+    text-decoration-color: var(--link-line);
   }
 
   a.link:hover,
@@ -715,10 +715,10 @@
  * above (32 / 24 / 16 px) than below (4 px), so a heading sits with the text it introduces.
  */
 .pbs-editor .bn-block-content {
-  padding-block: calc(var(--editor-fs) * 0.25);
+  padding-block: calc(var(--editor-fs) * 0.25 * var(--block-rhythm));
 }
 .pbs-editor .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"], [data-content-type="checkListItem"], [data-content-type="toggleListItem"]) {
-  padding-block: calc(var(--editor-fs) * 0.125);
+  padding-block: calc(var(--editor-fs) * 0.125 * var(--block-rhythm));
 }
 .pbs-editor .mantine-Menu-dropdown,
 .pbs-editor .bn-suggestion-menu,
@@ -777,7 +777,7 @@
 }
 .pbs-editor .bn-block-content[data-content-type="checkListItem"] > div > input {
   width: 14px;
-  accent-color: var(--ink);
+  accent-color: var(--accent-mark);
 }
 .pbs-editor .bn-block-content[data-content-type="checkListItem"][data-checked="true"] .bn-inline-content {
   color: var(--ink-3);
@@ -790,7 +790,7 @@
   text-decoration-line: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
-  text-decoration-color: var(--line-input);
+  text-decoration-color: var(--link-line);
 }
 .pbs-editor .bn-editor a:hover {
   text-decoration-color: var(--ink);
@@ -846,6 +846,75 @@
   margin-left: calc(-1 * var(--bn-table-handle-size));
   margin-right: calc(-1 * var(--bn-table-widget-size));
 }
+/*
+ * A wide top-level table breaks out of the text column up to the page's content width (#main is the size
+ * container), like Notion: the scroller spans the page, its padding keeps the table's left edge on the text,
+ * and only a table wider than the column reaches into the margins. Full width and phones have no margin, so
+ * nothing changes there. Nested tables (toggles, columns) stay in their column.
+ */
+#main .pbs-editor .bn-editor > .bn-block-group > .bn-block-outer > .bn-block > [data-content-type="table"] > .tableWrapper {
+  --bleed: max(0px, (100cqw - 100%) / 2);
+  width: calc(100% + 2 * var(--bleed) + var(--bn-table-handle-size) + var(--bn-table-widget-size));
+  margin-left: calc(-1 * (var(--bleed) + var(--bn-table-handle-size)));
+  margin-right: calc(-1 * (var(--bleed) + var(--bn-table-widget-size)));
+  padding-left: calc(var(--bleed) + var(--bn-table-handle-size));
+  padding-right: calc(var(--bleed) + var(--bn-table-widget-size));
+}
+
+/*
+ * Sideways scrollers (editor tables, table views): a 32 px fade on each edge that has more content past it, and
+ * a thin scrollbar whose thumb shows on hover (the 6 px gutter is there whenever it scrolls, so nothing shifts). The fades follow the
+ * scroll with a scroll-driven animation; where that isn't supported, lib/scroll-fade.ts sets the same two
+ * properties from JS. Not motion, so reduced motion keeps it.
+ */
+@property --fade-l {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-r {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes pbs-fade-l {
+  to {
+    --fade-l: 32px;
+  }
+}
+@keyframes pbs-fade-r {
+  from {
+    --fade-r: 32px;
+  }
+}
+:is(.pbs-scroll-fade, .pbs-editor .bn-editor [data-content-type="table"] .tableWrapper) {
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  /* WebKit/Blink: a styled scrollbar is a classic one (macOS overlay bars stay hidden until you scroll), so the thumb can show on hover. */
+  &::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  &::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: transparent;
+  }
+  &:hover::-webkit-scrollbar-thumb {
+    background: var(--ink-3);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    &:hover {
+      scrollbar-color: var(--ink-3) transparent;
+    }
+  }
+  @supports (animation-timeline: scroll()) {
+    animation: pbs-fade-l linear both, pbs-fade-r linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 32px, calc(100% - 32px) 100%;
+    animation-duration: auto !important;
+  }
+}
 .pbs-editor .bn-editor [data-content-type="table"] table {
   width: 100% !important;
   /* BlockNote's inline 120 px floor per column; short columns ("Done") may be narrower. */
@@ -861,8 +930,8 @@
 }
 .pbs-editor .bn-editor [data-content-type="table"] :is(th, td) {
   border: 0;
-  border-bottom: 1px solid var(--line);
-  padding: 8px 12px;
+  border-bottom: var(--hairline) solid var(--row-line);
+  padding: var(--cell-y) var(--cell-x);
   vertical-align: top;
   color: var(--ink-2);
   transition: color 150ms ease-out;
@@ -1113,35 +1182,132 @@
 .pbs-editor .pbs-callout-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
 .pbs-editor .pbs-callout-text { flex: 1; min-width: 0; }
 
-/* Columns (WS-4): BlockNote core layout blocks. The column list is a grid; each column holds blocks. */
+/* Columns (WS-4, 4A): BlockNote core layout blocks, 2 to 5 in a row. Each column's flex-grow is its saved
+   width ratio (columns.tsx); the hairline between two columns is the drag handle that resizes them. */
 .pbs-editor .pbs-columns {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  display: flex;
   gap: 24px;
   width: 100%;
   margin: 4px 0;
 }
-.pbs-editor .pbs-column { min-width: 0; }
-.pbs-editor .pbs-column + .pbs-column { position: relative; }
-.pbs-editor .pbs-column + .pbs-column::before {
+.pbs-editor .pbs-column { position: relative; flex: 1 1 0; min-width: 0; }
+.pbs-editor .pbs-column-slot { min-width: 0; }
+.pbs-editor .pbs-column-resize { display: none; }
+.pbs-editor .pbs-column + .pbs-column > .pbs-column-resize {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  inset-block: 4px;
+  left: -16px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pbs-editor .pbs-column + .pbs-column > .pbs-column-resize::before {
   content: "";
   position: absolute;
-  inset-block: 4px;
-  left: -12px;
+  inset-block: 0;
+  left: 3.5px;
   border-left: 1px solid var(--line);
-  pointer-events: none;
 }
+.pbs-editor .pbs-column-resize:hover::before,
+.pbs-editor .pbs-columns-resizing .pbs-column-resize::before { border-left-color: var(--ink-3); }
+.pbs-editor .pbs-columns-resizing { cursor: col-resize; user-select: none; }
 @media (max-width: 639px) {
-  .pbs-editor .pbs-columns { grid-auto-flow: row; }
-  .pbs-editor .pbs-column + .pbs-column::before { display: none; }
+  .pbs-editor .pbs-columns { flex-direction: column; }
+  .pbs-editor .pbs-column + .pbs-column > .pbs-column-resize { display: none; }
 }
+
+/* Equations, link to page and breadcrumb blocks (4A). KaTeX keeps its own font; colour follows the ink. */
+.pbs-editor .pbs-equation { color: var(--ink); }
+.pbs-editor div.pbs-equation { padding: 4px 0; overflow-x: auto; }
+.pbs-editor div.pbs-equation .katex-display { margin: 0; }
+.pbs-editor .pbs-link-to-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  color: var(--ink) !important;
+  font-weight: 500;
+  text-decoration: underline !important;
+  text-decoration-color: var(--line-strong) !important;
+  text-underline-offset: 3px;
+  border-radius: 4px;
+}
+.pbs-editor a.pbs-link-to-page:hover { outline: 1px solid var(--line-strong); }
+.pbs-editor .pbs-page-picker { display: flex; flex-direction: column; gap: 4px; width: min(100%, 360px); padding: 4px; border: 1px solid var(--line); border-radius: 6px; }
+.pbs-editor .pbs-page-picker input { height: 30px; padding: 0 8px; background: transparent; border: 1px solid var(--line-input); border-radius: 4px; color: var(--ink); font-size: 13px; }
+.pbs-editor .pbs-page-picker ul { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; max-height: 240px; overflow-y: auto; }
+.pbs-editor .pbs-page-picker li { margin: 0; padding: 0; font-size: 13px; }
+.pbs-editor .pbs-page-picker li.text-ink-3 { padding: 6px 8px; }
+.pbs-editor .pbs-page-picker button { width: 100%; height: 30px; padding: 0 8px; text-align: left; font-size: 13px; color: var(--ink-2); border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pbs-editor .pbs-page-picker button:hover,
+.pbs-editor .pbs-page-picker button:focus-visible { color: var(--ink); outline: 1px solid var(--line-strong); outline-offset: -1px; }
+.pbs-editor .pbs-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 14px; color: var(--ink-2); }
+.pbs-editor .pbs-breadcrumb a { display: inline-flex; align-items: center; gap: 4px; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit !important; text-decoration: none !important; }
+.pbs-editor .pbs-breadcrumb a:hover { color: var(--ink) !important; }
+.pbs-editor .pbs-breadcrumb [aria-current] { color: var(--ink); }
 
 /* Embeds and bookmark cards (WS-14). */
 .pbs-editor .pbs-embed { width: 100%; display: flex; flex-direction: column; gap: 6px; margin: 4px 0; }
 .pbs-editor .pbs-embed iframe { width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); }
 .pbs-editor .pbs-embed-source { align-self: flex-start; font-size: 12px; color: var(--ink-3) !important; text-decoration: none !important; }
 .pbs-editor .pbs-embed-source:hover { color: var(--ink) !important; }
+
+/*
+ * Video previews (YouTube, Vimeo, Loom embeds and uploads): a 16:9 stage with the poster, a play button, title and
+ * length; the player replaces it on click. The scrims and the round button sit on user pictures (DESIGN.md exceptions).
+ */
+.pbs-video { width: 100%; display: flex; flex-direction: column; gap: 6px; margin: 4px 0; }
+.pbs-video[data-size="s"] { width: 40%; }
+.pbs-video[data-size="m"] { width: 60%; }
+.pbs-video[data-size="l"] { width: 80%; }
+.pbs-video[data-align="center"] { margin-inline: auto; }
+.pbs-video[data-align="right"] { margin-left: auto; }
+@media (max-width: 639px) { .pbs-video[data-size] { width: 100%; } }
+.pbs-video-stage { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border: 1px solid var(--line); border-radius: 6px; outline: none; }
+.pbs-video-stage:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.pbs-video-stage iframe, .pbs-video-stage video { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+.pbs-video-poster { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; height: 100%; cursor: pointer; }
+.pbs-video-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pbs-video-play {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  padding-left: 3px;
+  color: #fff;
+  background: oklch(0 0 0 / 0.6);
+  border: 1px solid oklch(1 0 0 / 0.5);
+  border-radius: 50%;
+}
+.pbs-video-play svg { fill: currentColor; }
+.pbs-video-poster:hover .pbs-video-play, .pbs-video-poster:focus-visible .pbs-video-play { background: oklch(0 0 0 / 0.8); border-color: #fff; }
+.pbs-video-poster:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.pbs-video-title {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 12px 88px 28px 14px;
+  overflow: hidden;
+  font-weight: 560;
+  color: #fff;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: linear-gradient(oklch(0 0 0 / 0.7), transparent);
+}
+.pbs-video-duration { position: absolute; right: 8px; bottom: 8px; padding: 0 6px; font-size: 12px; line-height: 20px; color: #fff; background: oklch(0 0 0 / 0.75); border-radius: 4px; }
+.pbs-video-tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; opacity: 0; }
+.pbs-video-stage:hover .pbs-video-tools, .pbs-video-tools:focus-within, .pbs-video-tools:has([data-state="open"]) { opacity: 1; }
+@media (pointer: coarse) { .pbs-video-tools { opacity: 1; } }
+.pbs-video-tool { display: grid; place-items: center; width: 28px; height: 28px; color: #fff; background: oklch(0 0 0 / 0.6); border: 1px solid oklch(1 0 0 / 0.3); border-radius: 4px; }
+.pbs-video-tool:hover { border-color: #fff; }
+.pbs-video figcaption { font-size: 13px; color: var(--ink-2); }
+.pbs-video[data-align="center"] figcaption { text-align: center; }
+.pbs-video[data-align="right"] figcaption { text-align: right; }
+.pbs-video .pbs-embed-source { align-self: flex-start; font-size: 12px; color: var(--ink-3) !important; text-decoration: none !important; }
+.pbs-video .pbs-embed-source:hover { color: var(--ink) !important; }
 .pbs-editor .pbs-embed-empty { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
 .pbs-editor .pbs-embed-empty input {
   flex: 1;
@@ -1189,6 +1355,9 @@
   border-radius: 6px;
 }
 .pbs-editor .pbs-paste-menu button { height: 30px; padding: 0 10px; text-align: left; font-size: 13px; color: var(--ink-2); border-radius: 4px; }
+.pbs-editor .pbs-paste-menu button.pbs-paste-video { display: flex; align-items: center; gap: 10px; height: auto; max-width: 320px; padding: 6px 10px 6px 6px; }
+.pbs-editor .pbs-paste-thumb { flex-shrink: 0; width: 96px; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border: 1px solid var(--line); border-radius: 4px; }
+.pbs-editor .pbs-paste-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .pbs-editor .pbs-paste-menu button:hover,
 .pbs-editor .pbs-paste-menu button:focus-visible { color: var(--ink); outline: 1px solid var(--line-strong); outline-offset: -1px; }
 
@@ -1424,13 +1593,13 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
 /* ================================================================== */
 /*
  * Reckon (apps/web/src/lib/motion.ts, MOTION_SPEC.md) plays every motion on a damped spring.
- * PBS's src/lib/motion.ts is a byte-for-byte copy, used by Dialog, Popover and Tooltip through
- * motion/react. These are the same springs as CSS `linear()` easings, sampled from the closed form
- * every 10 ms from rest (how Motion hands a spring to WAAPI), for surfaces that animate in CSS.
+ * PBS's src/lib/motion.ts is a byte-for-byte copy, used through motion/react for rows, the tree and
+ * the comments panel. These are the same springs as CSS `linear()` easings, sampled from the closed form
+ * every 10 ms from rest (how Motion hands a spring to WAAPI), for surfaces that animate in CSS: menus,
+ * popovers, tooltips, dialogs and sheets (Radix keeps them mounted until a data-state="closed" animation ends).
  * Already above: --ease-spring-micro / --duration-spring-micro (press), --ease-spring-stagger /
  * --duration-spring-stagger (`enter`), the reckon-rise and reckon-fade-in keyframes and the global
- * reduced-motion reset. Enter only: like Reckon, menus, popovers and dialogs unmount at once on close;
- * only toasts fade out (150 ms).
+ * reduced-motion reset. PBS adds exits (Reckon has none): the entry in reverse, 120 ms, ease-out.
  */
 :root {
   /* popover: k 500, c 40 (ζ 0.89). Popover, tooltip, menu, dialog: scale 0.96 → 1 from the trigger. Measured in Reckon: 200 ms. */
@@ -1450,6 +1619,8 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
   --duration-spring-dial: 550ms;
   /* Opacity never rides a spring: a 150 ms ease-out tween (Reckon fades.base), 120 ms for micro, 200 ms for page entry. */
   --duration-fade: 150ms;
+  /* Exits mirror the entry, shorter: fade plus a slight scale or slide, so a closing surface gets out of the way. */
+  --duration-exit: 120ms;
 }
 
 /* The page area sets a 4 px rise (RouteEnter); non-inheriting, so rows inside keep their own 8 px. */
@@ -1462,12 +1633,12 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
 /* Scale only: with the trigger as transform origin it grows out of the trigger on every side. */
 @keyframes reckon-pop {
   from {
-    transform: scale(0.96);
+    transform: scale(var(--pop-scale));
   }
 }
 @keyframes reckon-toast-rise {
   from {
-    transform: translate3d(0, 64px, 0);
+    transform: translate3d(0, var(--toast-rise), 0);
   }
 }
 @keyframes reckon-fade-out {
@@ -1475,18 +1646,84 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
     opacity: 0;
   }
 }
+@keyframes reckon-pop-out {
+  to {
+    opacity: 0;
+    transform: scale(var(--pop-scale));
+  }
+}
+@keyframes reckon-sheet-in {
+  from {
+    transform: translate3d(var(--sheet-x, 0), var(--sheet-y, 24px), 0);
+  }
+}
+@keyframes reckon-sheet-out {
+  to {
+    opacity: 0;
+    transform: translate3d(var(--sheet-x, 0), var(--sheet-y, 24px), 0);
+  }
+}
 
 /*
- * Popover, menu and picker entrance (Reckon presets.popover): scale 0.96 → 1 on the popover spring from the
- * Radix transform origin (the trigger's side), opacity over 150 ms ease-out. Reduced motion: the fade alone.
+ * Popover, menu, tooltip, picker and dialog (Reckon presets.popover): scale 0.96 → 1 on the popover spring from
+ * the Radix transform origin (the trigger's side; centre for dialogs), opacity over 150 ms ease-out. On a Radix
+ * data-state="closed" it shrinks back toward the trigger and fades in 120 ms, ignoring the pointer, and Radix
+ * unmounts it when that ends. Reduced motion: the fades alone.
  */
 @utility pop-in {
   transform-origin: var(--radix-popper-transform-origin, center);
   animation:
     reckon-pop var(--duration-spring-popover) var(--ease-spring-popover) backwards,
     reckon-fade-in var(--duration-fade) ease-out backwards;
+  &[data-state="closed"] {
+    animation: reckon-pop-out var(--duration-exit) ease-out forwards;
+    /* !important: Radix puts pointer-events: auto inline on modal layers. */
+    pointer-events: none !important;
+  }
   @media (prefers-reduced-motion: reduce) {
     animation: reckon-fade-in var(--duration-fade) ease-out backwards !important;
+    &[data-state="closed"] {
+      animation: reckon-fade-out var(--duration-exit) ease-out forwards !important;
+    }
+  }
+}
+
+/* Dialog backdrop: fades in over 150 ms and out over 120 ms; a closing backdrop never catches clicks. */
+@utility backdrop-fade {
+  animation: reckon-fade-in var(--duration-fade) ease-out backwards;
+  &[data-state="closed"] {
+    animation: reckon-fade-out var(--duration-exit) ease-out forwards;
+    pointer-events: none !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: reckon-fade-in var(--duration-fade) ease-out backwards !important;
+    &[data-state="closed"] {
+      animation: reckon-fade-out var(--duration-exit) ease-out forwards !important;
+    }
+  }
+}
+
+/*
+ * Sheet: slides 24 px in from its edge on the layout spring (up on phones, in from the right from 640 px) with a
+ * 150 ms fade, and slides back out in 120 ms. Reduced motion: the fades alone.
+ */
+@utility sheet-slide {
+  animation:
+    reckon-sheet-in var(--duration-spring-layout) var(--ease-spring-layout) backwards,
+    reckon-fade-in var(--duration-fade) ease-out backwards;
+  @media (width >= 40rem) {
+    --sheet-x: 24px;
+    --sheet-y: 0;
+  }
+  &[data-state="closed"] {
+    animation: reckon-sheet-out var(--duration-exit) ease-out forwards;
+    pointer-events: none !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: reckon-fade-in var(--duration-fade) ease-out backwards !important;
+    &[data-state="closed"] {
+      animation: reckon-fade-out var(--duration-exit) ease-out forwards !important;
+    }
   }
 }
 
@@ -1610,7 +1847,7 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
   right: 4px;
   top: -1px;
   height: 2px;
-  background: var(--ink);
+  background: var(--accent-mark);
   border-radius: 1px;
   pointer-events: none;
   transition:
@@ -1624,7 +1861,7 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    border: 2px solid var(--ink);
+    border: 2px solid var(--accent-mark);
     background: var(--canvas);
   }
 }
@@ -1650,4 +1887,292 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
 :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[data-highlighted] {
   outline: 1px solid var(--line-strong);
   outline-offset: -1px;
+}
+
+/* ================================================================== */
+/* Configurable appearance (DESIGN.md "Configurable appearance", D5)    */
+/* ================================================================== */
+/*
+ * Settings ▸ Appearance (ui.* in src/lib/appearance.ts) lands as data attributes on <html> (src/app/layout.tsx,
+ * toDataAttrs) plus --icon-stroke from toCssVars. Reckon's look is the default: every token below equals
+ * today's value, and the rules that reach into components only apply under a non-default value, so the
+ * defaults are unchanged pixel for pixel. Options never add shadows or surface fills.
+ * New components should use the tokens directly: h-(--row-table), border-(--row-line), outline-(--accent-mark).
+ */
+:root {
+  /* Lines (§4.3). --row-line is the separator between rows; ui.dividers swaps it. */
+  --line-faint: oklch(0.22 0 0);
+  --row-line: var(--line);
+  --hairline: 1px;
+  /* Density (§4.4): default column. */
+  --row-sidebar: 28px;
+  --row-menu: 32px;
+  --row-table: 36px;
+  --row-list: 44px;
+  --cell-x: 12px;
+  --cell-y: 8px;
+  --block-rhythm: 1;
+  --page-top: 40px;
+  /* Accent: focus ring, selection, checkbox tick, links in content, insertion line. Never a surface fill. */
+  --accent-mark: var(--ink);
+  --link-line: var(--line-input);
+  /* Icons (src/components/ui/icons.tsx). */
+  --icon-stroke: 1.6;
+  --icon-scale: 1;
+  /* Motion distances that ui.motion = reduced sets to nothing. */
+  --pop-scale: 0.96;
+  --toast-rise: 64px;
+}
+
+/* ui.theme. Black is :root above. */
+html[data-theme="graphite"] {
+  --canvas: oklch(0.17 0 0);
+  --line: oklch(0.32 0 0);
+  --line-faint: oklch(0.26 0 0);
+  --line-strong: oklch(0.41 0 0);
+  --line-input: oklch(0.56 0 0);
+}
+/* Paper: light. Ink 0.2 on 0.99 is about 17:1, ink-3 about 6:1; health and danger inks darken to keep 4.5:1. */
+html[data-theme="paper"] {
+  color-scheme: light;
+  --canvas: oklch(0.99 0 0);
+  --ink: oklch(0.2 0 0);
+  --ink-2: oklch(0.38 0 0);
+  --ink-3: oklch(0.48 0 0);
+  --line: oklch(0.88 0 0);
+  --line-faint: oklch(0.93 0 0);
+  --line-strong: oklch(0.8 0 0);
+  --line-input: oklch(0.6 0 0);
+  --danger: oklch(0.52 0.19 28);
+  --danger-hover: oklch(0.46 0.19 28);
+  --health-on-track: oklch(0.6 0.12 172);
+  --health-on-track-ink: oklch(0.48 0.1 172);
+  --health-at-risk: oklch(0.66 0.14 75);
+  --health-at-risk-ink: oklch(0.5 0.11 70);
+  --health-off-track: oklch(0.58 0.17 32);
+  --health-off-track-ink: oklch(0.5 0.17 32);
+  --health-stale: oklch(0.58 0.11 295);
+  --health-stale-ink: oklch(0.48 0.12 295);
+  --health-none: oklch(0.6 0 0);
+  --health-none-ink: oklch(0.45 0 0);
+  --shadow-drag: 0 24px 48px -16px oklch(0 0 0 / 0.25), 0 0 0 1px var(--line-strong);
+}
+
+/* ui.contrast = high: secondary text and lines one step further from the canvas. */
+html[data-contrast="high"] {
+  --ink-2: oklch(0.85 0 0);
+  --ink-3: oklch(0.77 0 0);
+  --line: oklch(0.37 0 0);
+  --line-faint: oklch(0.28 0 0);
+  --line-strong: oklch(0.46 0 0);
+}
+html[data-theme="graphite"][data-contrast="high"] {
+  --line: oklch(0.41 0 0);
+  --line-faint: oklch(0.32 0 0);
+  --line-strong: oklch(0.5 0 0);
+}
+html[data-theme="paper"][data-contrast="high"] {
+  --ink-2: oklch(0.3 0 0);
+  --ink-3: oklch(0.38 0 0);
+  --line: oklch(0.8 0 0);
+  --line-faint: oklch(0.88 0 0);
+  --line-strong: oklch(0.7 0 0);
+}
+
+/* ui.accent: the series and health colours. */
+html[data-accent="blue"] { --accent-mark: var(--series-1); }
+html[data-accent="teal"] { --accent-mark: var(--series-4); }
+html[data-accent="green"] { --accent-mark: var(--health-on-track); }
+html[data-accent="amber"] { --accent-mark: var(--health-at-risk); }
+html[data-accent="pink"] { --accent-mark: var(--series-2); }
+html[data-accent="purple"] { --accent-mark: var(--health-stale); }
+html[data-accent]:not([data-accent="mono"]) { --link-line: var(--accent-mark); }
+/* Native checkboxes, radios and ranges: components set accent-[var(--ink)]; this one rule follows the accent. */
+input:is([type="checkbox"], [type="radio"], [type="range"]) {
+  accent-color: var(--accent-mark);
+}
+
+/* ui.density (§4.4). */
+html[data-density="compact"] {
+  --row-sidebar: 26px;
+  --row-menu: 28px;
+  --row-table: 32px;
+  --row-list: 36px;
+  --cell-x: 8px;
+  --cell-y: 4px;
+  --block-rhythm: 0.75;
+  --page-top: 24px;
+}
+html[data-density="comfortable"] {
+  --row-sidebar: 32px;
+  --row-menu: 36px;
+  --row-table: 44px;
+  --row-list: 52px;
+  --cell-x: 14px;
+  --cell-y: 10px;
+  --block-rhythm: 1.25;
+  --page-top: 56px;
+}
+/*
+ * Components that still hard-code today's sizes (h-7 sidebar rows, h-8 menu items, h-9 table rows, pt-10) follow the
+ * tokens. --row-table is the row's pitch, its hairline included (an h-9 row with its border measures 37 today). Only
+ * h-9 rows: a table view with its own rowHeight (h-8, h-12) keeps it, as §4.4 says a view's row height wins.
+ */
+html:is([data-density="compact"], [data-density="comfortable"]) {
+  & main table tbody :is(.h-9, tr.h-9 > td) {
+    height: calc(var(--row-table) - var(--hairline));
+  }
+  & aside[aria-label="Primary"] .h-7 {
+    height: var(--row-sidebar);
+  }
+  & :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]).h-8 {
+    height: var(--row-menu);
+  }
+  @media (min-width: 768px) {
+    & #main {
+      padding-top: var(--page-top);
+    }
+  }
+}
+
+/* ui.dividers (§4.3). Editor tables use --row-line directly; table views follow it here. */
+html[data-dividers="faint"] { --row-line: var(--line-faint); }
+html[data-dividers="strong"] { --row-line: var(--line-strong); }
+html[data-dividers="none"] { --row-line: transparent; }
+html:is([data-dividers="faint"], [data-dividers="strong"], [data-dividers="none"]) main table tbody tr {
+  border-bottom-color: var(--row-line);
+}
+/* None: header lines fall back to faint. */
+html[data-dividers="none"] :is(main table thead tr, .pbs-editor [data-content-type="table"] th) {
+  border-bottom-color: var(--line-faint);
+}
+
+/* ui.hairline = fine: half-pixel lines on 2x screens, for the border utilities and editor tables. */
+@media (min-resolution: 2dppx) {
+  html[data-hairline="fine"] {
+    --hairline: 0.5px;
+    & .border { border-width: var(--hairline); }
+    & .border-x { border-inline-width: var(--hairline); }
+    & .border-y { border-block-width: var(--hairline); }
+    & .border-t { border-top-width: var(--hairline); }
+    & .border-b { border-bottom-width: var(--hairline); }
+    & .border-l { border-left-width: var(--hairline); }
+    & .border-r { border-right-width: var(--hairline); }
+  }
+}
+
+/* ui.hoverFill = on: ink at 4 % under the hovered row or menu item. Off (default) keeps Reckon's no-fill rule. */
+html[data-hover-fill="on"] :is(main table tbody tr, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]):hover {
+  background-color: color-mix(in oklch, var(--ink) 4%, transparent);
+}
+
+/*
+ * Icons: stroke from --icon-stroke (ui.iconStroke); size scaled by ui.iconSize from the icon's own size
+ * (--icon-px, set inline by icons.tsx). In the base layer, so a size or stroke utility on an icon still wins.
+ */
+html[data-icon-size="small"] { --icon-scale: 0.875; }
+html[data-icon-size="large"] { --icon-scale: 1.125; }
+@layer base {
+  svg[data-icon] {
+    stroke-width: var(--icon-stroke);
+  }
+  html:is([data-icon-size="small"], [data-icon-size="large"]) svg[data-icon] {
+    width: calc(var(--icon-px) * var(--icon-scale));
+    height: calc(var(--icon-px) * var(--icon-scale));
+  }
+}
+
+/*
+ * ui.motion. Reduced: fades only, like prefers-reduced-motion (the keyframes' distances go to nothing; motion/react
+ * reads the attribute in src/lib/motion.ts). Off: every animation and transition ends at once (0.01 ms, as the
+ * reduced-motion reset above, so animationend still fires and Radix exits still unmount). The scroll fades are
+ * not motion and stay.
+ */
+html[data-motion="reduced"] {
+  --pop-scale: 1;
+  --toast-rise: 0px;
+  & * {
+    --enter-rise: 0px !important;
+    --sheet-x: 0px !important;
+    --sheet-y: 0px !important;
+    --press-scale: 1 !important;
+  }
+  & :is(.app-frame, #app-sidebar) {
+    transition: none !important;
+  }
+}
+html[data-motion="off"] *:not(.pbs-scroll-fade, .tableWrapper),
+html[data-motion="off"] ::before,
+html[data-motion="off"] ::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+
+/* ================================================================== */
+/* Skeleton (src/components/ui/Skeleton.tsx)                            */
+/* ================================================================== */
+/*
+ * Placeholders shaped like the content: ink at 7 % (the one fill outside selection and drop states, DESIGN.md) with a
+ * 1.6 s linear shimmer, transform only. Each bar fades in after 150 ms, so a fast load never flashes a skeleton; the
+ * delay holds under ui.motion "off" too (it isn't motion). Reduced motion or "off": the shimmer stops, bars are static.
+ * In the components layer, so utilities on a bar (rounded-full, h-10) still win.
+ */
+@layer components {
+  .pbs-skel {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklch, var(--ink) 7%, transparent);
+    animation: reckon-fade-in 200ms ease-out 150ms backwards;
+  }
+  .pbs-skel::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, color-mix(in oklch, var(--ink) 6%, transparent), transparent);
+    transform: translateX(100%);
+    animation: pbs-skel-shimmer 1.6s linear infinite;
+  }
+  @keyframes pbs-skel-shimmer {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+  /* A text line: 1lh tall (the text's own line height), the bar about its x-height. */
+  .pbs-skel-line {
+    display: flex;
+    height: 1lh;
+    align-items: center;
+    & > .pbs-skel {
+      height: 0.6em;
+    }
+  }
+  html[data-motion="off"] .pbs-skel.pbs-skel {
+    animation-delay: 150ms !important;
+  }
+  html:is([data-motion="off"], [data-motion="reduced"]) .pbs-skel::after {
+    display: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pbs-skel::after {
+      display: none;
+    }
+  }
+}
+/*
+ * A route's loading.tsx sits right inside RouteEnter. While it shows, the page area holds its `enter`; when the page
+ * replaces it the animation is set again, so the real content plays the usual enter fade. In the utilities layer so
+ * it outranks the reduced-motion `enter` (a layered !important).
+ */
+@layer utilities {
+  .enter:has(> .pbs-skel-group) {
+    animation: none !important;
+  }
 }

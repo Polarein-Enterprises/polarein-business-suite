@@ -1,64 +1,87 @@
 "use client";
 
 /*
- * 7.2 database page: header like a page (breadcrumbs, icon, title), then the table view.
- * Cell and column edits are optimistic (useOptimistic); each goes through one server action.
- * Sort and filters live in the URL (?sort=…&filter=…).
- * ponytail: one unsaved view per URL; saved views per database (TB-4) come later in 7.2.
+ * 7.2 database page: header like a page (breadcrumbs, icon, title), then the view tabs, the toolbar and the
+ * active view. Saved views (TB-4) live in database_views; the server runs the active one over every row
+ * (src/server/views.ts) and sends the first rows per group. The URL holds which tab (?v=), the search (?q=)
+ * and "Load more" counts (?more=<n>:<group>). Cell, column and view edits are optimistic (useOptimistic);
+ * each goes through one server action, whose refresh brings the re-run view.
+ * The table itself (columns, column menu, cells) is views/TableView.tsx; other view types plug into VIEW_COMPONENTS.
  */
 import { DropdownMenu as DM, Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from "react";
-import { useDndMonitor } from "@dnd-kit/core";
-import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
-import { sortDrop } from "@/lib/dnd";
-import { setFavorite, trashPage, updatePageMeta } from "@/server/actions";
-import { addProp, addRow, changePropType, deleteProp, moveProp, saveDbTemplate, setCell, updateProp } from "@/server/database-actions";
-import { Button, IconButton } from "@/components/ui/Button";
-import { Dialog } from "@/components/ui/Dialog";
-import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
-import { Field, Input, fieldClass } from "@/components/ui/Input";
-import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconCheck, IconClose, IconFilter, IconMore, IconPlus, IconSort, IconStar, IconStarFilled, IconTable, IconTrash } from "@/components/ui/icons";
-import {
-  applyView,
-  convertColumn,
-  formatFilter,
-  formatSort,
-  hasOptions,
-  OP_LABEL,
-  opsFor,
-  parseFilter,
-  parseSort,
-  PROP_TYPES,
-  TYPE_LABEL,
-  type Filter,
-  type FilterOp,
-  type Prop,
-  type PropOption,
-  type PropType,
-  type Row,
-} from "@/lib/db-props";
+import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition, type ComponentType, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import type { ComponentType } from "react";
+import { setFavorite, trashPage, updatePageMeta } from "@/server/actions";
+import { addRow, saveDbTemplate } from "@/server/database-actions";
+import { createView, deleteView, duplicateView, moveView, setViewPersonal, updateView } from "@/server/view-actions";
+import type { TableRow, ViewData, ViewTab } from "@/server/views";
+import { Button, IconButton } from "@/components/ui/Button";
+import { Dialog, DialogClose } from "@/components/ui/Dialog";
+import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
+import { Field, Input } from "@/components/ui/Input";
+import { cx } from "@/components/ui/cx";
+import { IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import type { Prop } from "@/lib/props/types";
+import type { ViewSpec, ViewType } from "@/lib/views/spec";
 import { CommentsButton } from "@/components/editor/CommentsButton";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
+import { SendButton } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
 import { itemClass, menuClass } from "./AddMenu";
-import { Cell, TitleInput, TYPE_ICON, type Person } from "./cells";
+import { NewRowButton } from "./BulkAddDialog";
+import type { Person } from "./cells";
+import { FilterEditor } from "./toolbar/FilterEditor";
+import { GroupEditor } from "./toolbar/GroupEditor";
+import { PropertiesMenu } from "./toolbar/PropertiesMenu";
+import { SortEditor } from "./toolbar/SortEditor";
+import { ViewSettings } from "./toolbar/ViewSettings";
+import { checkClass, dragList, moveItem, popClass, typeItem } from "./toolbar/styles";
+import { TableView } from "./views/TableView";
+import { BoardView } from "./views/BoardView";
+import { GalleryView } from "./views/GalleryView";
+import { ListView } from "./views/ListView";
 
 // The table page's own comments (page-level threads in its doc): the editor in comments-only mode.
 const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level; commentsOnly?: boolean }>;
 
 type Crumb = { id: string; title: string; iconEmoji: string | null };
-type State = { props: Prop[]; rows: Row[] };
-type Res = { ok: true } | { ok: false; error: string };
+type Res = { ok: true } | { ok: false; error: string } | { ok: true; data: unknown };
 
-const WIDTH: Partial<Record<PropType, number>> = { title: 280, number: 120, checkbox: 96, date: 150 };
-const widthOf = (p: Prop) => WIDTH[p.type] ?? 180;
+/** What the shell holds optimistically: the table's columns and the active view's (cut) result. */
+export type ViewState = { props: Prop[]; data: ViewData };
+/** What every view component gets (VIEW_COMPONENTS). */
+export type ViewProps = {
+  databaseId: string;
+  spec: ViewSpec;
+  /** Changes the active view (saved unless the viewer can't). */
+  setSpec: (patch: Partial<ViewSpec>) => void;
+  state: ViewState;
+  /** Optimistic change plus its server action; a failure rolls back and says why. */
+  act: (f: (s: ViewState) => ViewState, call: () => Promise<Res>) => Promise<void>;
+  mapRow: (id: string, f: (r: TableRow) => TableRow) => (s: ViewState) => ViewState;
+  mapProp: (id: string, f: (p: Prop) => Prop) => (s: ViewState) => ViewState;
+  people: Person[];
+  /** Below Can edit: rows and columns are read-only. */
+  readOnly: boolean;
+  /** The view can't be saved by this viewer (a shared view below Can edit). */
+  specReadOnly: boolean;
+  commentCounts: Record<string, number>;
+  newRow: () => void;
+  adding: boolean;
+  /** "Load more" for a group path (groupPath in src/lib/views/apply.ts) that shows `have` rows. */
+  loadMore: (path: string, have: number) => void;
+};
+
+/** View types with a component. The rest show as a table, with a note, until Phase 3 adds them. */
+const VIEW_COMPONENTS: Partial<Record<ViewType, ComponentType<ViewProps>>> = {
+  table: TableView,
+  board: BoardView,
+  list: ListView,
+  gallery: GalleryView,
+};
+const TYPE_NAME: Record<ViewType, string> = { table: "Table", board: "Board", list: "List", gallery: "Gallery", calendar: "Calendar", timeline: "Timeline", chart: "Chart" };
 const EMOJIS = "📄 📝 📌 📁 🗂️ 📊 📈 📅 🗓️ ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🧭 📦 🚚 📣".split(" ");
 
 export function DatabaseView({
@@ -67,8 +90,12 @@ export function DatabaseView({
   crumbs,
   isFavorite,
   props,
-  rows,
   people,
+  views,
+  activeId,
+  data,
+  search = "",
+  note = null,
   level = "edit",
   publicLink = null,
   userName = "",
@@ -79,8 +106,16 @@ export function DatabaseView({
   crumbs: Crumb[];
   isFavorite: boolean;
   props: Prop[];
-  rows: Row[];
   people: Person[];
+  /** The table's tabs (shared plus my personal ones); never empty. */
+  views: ViewTab[];
+  /** The tab shown; null is the unsaved default tab. */
+  activeId: string | null;
+  /** The active view run on the server. */
+  data: ViewData;
+  search?: string;
+  /** A template's callout above the table (the salary template's privacy line). */
+  note?: string | null;
   /** My access (7.6): below edit the table is read-only; rows still open and take comments. */
   level?: Level;
   publicLink?: "view" | "comment" | null;
@@ -89,17 +124,18 @@ export function DatabaseView({
   commentCounts?: Record<string, number>;
 }) {
   const router = useRouter();
-  const ro = !atLeast(level, "edit");
   const pathname = usePathname();
   const params = useSearchParams();
-  const server = useMemo<State>(() => ({ props, rows }), [props, rows]);
-  const [state, update] = useOptimistic(server, (s: State, f: (s: State) => State) => f(s));
+  const ro = !atLeast(level, "edit");
+  const active = views.find((v) => v.id === activeId) ?? views[0];
+  const specReadOnly = ro && !active.personal;
+  const [state, update] = useOptimistic<ViewState, (s: ViewState) => ViewState>({ props, data }, (s, f) => f(s));
+  const [spec, patchSpec] = useOptimistic<ViewSpec, Partial<ViewSpec>>(active.spec, (s, p) => ({ ...s, ...p }));
   const [, start] = useTransition();
   const [adding, startAdd] = useTransition();
   const [focusRow, setFocusRow] = useState<string | null>(null);
 
-  /** Optimistic change plus its server action; a failure rolls back and says why. */
-  const act = (f: (s: State) => State, call: () => Promise<Res | { ok: true; data: unknown }>) =>
+  const act: ViewProps["act"] = (f, call) =>
     new Promise<void>((resolve) =>
       start(async () => {
         update(f);
@@ -108,19 +144,33 @@ export function DatabaseView({
         resolve();
       }),
     );
-  const mapRow = (id: string, f: (r: Row) => Row) => (s: State) => ({ ...s, rows: s.rows.map((r) => (r.id === id ? f(r) : r)) });
-  const mapProp = (id: string, f: (p: Prop) => Prop) => (s: State) => ({ ...s, props: s.props.map((p) => (p.id === id ? f(p) : p)) });
+  const mapRow: ViewProps["mapRow"] = (id, f) => (s) => {
+    const fix = (rows: TableRow[]) => rows.map((r) => (r.id === id ? f(r) : r));
+    return { ...s, data: { ...s.data, groups: s.data.groups.map((g) => ({ ...g, rows: fix(g.rows), sub: g.sub?.map((x) => ({ ...x, rows: fix(x.rows) })) })) } };
+  };
+  const mapProp: ViewProps["mapProp"] = (id, f) => (s) => ({ ...s, props: s.props.map((p) => (p.id === id ? f(p) : p)) });
 
-  const sort = parseSort(params.get("sort"));
-  const filters = params.getAll("filter").map(parseFilter).filter((f): f is Filter => Boolean(f));
   const setParams = (fn: (q: URLSearchParams) => void) => {
     const q = new URLSearchParams(params);
     fn(q);
     const s = q.toString();
     router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
   };
-  const visible = applyView(state.rows, state.props, { sort, filters });
-  const titleProp = state.props.find((p) => p.type === "title");
+  const setSpec = (patch: Partial<ViewSpec>) => {
+    if (specReadOnly) return;
+    const next = { ...spec, ...patch };
+    start(async () => {
+      patchSpec(patch);
+      const r = await updateView(page.id, active.id, { spec: next });
+      if (!r.ok) alert(r.error);
+    });
+  };
+  const loadMore = (path: string, have: number) =>
+    setParams((q) => {
+      const rest = q.getAll("more").filter((m) => m.slice(m.indexOf(":") + 1) !== path);
+      q.delete("more");
+      [...rest, `${have + spec.loadLimit}:${path}`].forEach((m) => q.append("more", m));
+    });
 
   useEffect(() => {
     if (!focusRow) return;
@@ -129,7 +179,7 @@ export function DatabaseView({
       el.focus();
       setFocusRow(null);
     }
-  }, [focusRow, state.rows]);
+  }, [focusRow, state.data]);
 
   const newRow = () =>
     startAdd(async () => {
@@ -138,35 +188,7 @@ export function DatabaseView({
       else alert(r.error);
     });
 
-  const setOptions = (propId: string) => (options: PropOption[]) => act(mapProp(propId, (p) => ({ ...p, options })), () => updateProp(propId, { options }));
-
-  /*
-   * Column drag (@dnd-kit/sortable): headers slide aside on the list spring, and the body cells follow through a
-   * CSS variable per column that the header writes, so no row re-renders while the pointer moves.
-   */
-  const table = useRef<HTMLTableElement>(null);
-  const [colDrag, setColDrag] = useState<string | null>(null);
-  const mine = (d: unknown): d is DragData => (d as DragData | undefined)?.kind === "column" && (d as DragData).scope === page.id;
-  useDndMonitor({
-    onDragStart: ({ active }) => mine(active.data.current) && setColDrag(active.data.current.id ?? null),
-    onDragCancel: () => setColDrag(null),
-    onDragEnd: ({ active, over }) => {
-      setColDrag(null);
-      const a = active.data.current;
-      const o = over?.data.current as DragData | undefined;
-      if (!mine(a) || !a.id || !o?.id) return;
-      const ids = state.props.map((p) => p.id);
-      const to = sortDrop(ids, a.id, o.id);
-      if (!to) return;
-      const from = ids.indexOf(a.id);
-      const into = ids.indexOf(o.id);
-      void act((s) => ({ ...s, props: arrayMove(s.props, from, into) }), () => moveProp(a.id!, to.beforeId, to.afterId));
-    },
-  });
-  const cellStyle = (p: Prop): React.CSSProperties | undefined =>
-    colDrag ? { transform: `translateX(var(--dx-${p.id}, 0px))`, opacity: p.id === colDrag ? 0.4 : undefined, transition: "transform var(--duration-spring-list) var(--ease-spring-list)" } : undefined;
-
-  const tableWidth = state.props.reduce((n, p) => n + widthOf(p), 0) + 48;
+  const View = VIEW_COMPONENTS[spec.type] ?? TableView;
 
   return (
     <article className="flex flex-col gap-6">
@@ -180,195 +202,212 @@ export function DatabaseView({
           <>
             {ro ? <span className="mr-1 text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span> : null}
             <ShareButton pageId={page.id} />
+            <SendButton pageId={page.id} />
             <CommentsButton />
           </>
         }
       />
       <PublicBanner level={publicLink} />
       <Editor pageId={page.id} userName={userName} level={level} commentsOnly />
+      {note ? <p className="rounded-sm border border-line px-3 py-2 text-sm text-ink-2">{note}</p> : null}
 
       <div className="flex flex-col">
-        <div className="flex h-10 items-center gap-1 border-b border-line">
-          <span className="-mb-px flex h-10 items-center gap-2 border-b-2 border-ink pr-1 text-base font-semibold text-ink">
-            <IconTable size={15} /> Table
-          </span>
-          <span className="ml-auto flex items-center gap-1">
-            <FilterButton props={state.props} people={people} onAdd={(f) => setParams((q) => q.append("filter", formatFilter(f)))} />
-            <SortButton props={state.props} sort={sort} onSort={(s) => setParams((q) => (s ? q.set("sort", formatSort(s)) : q.delete("sort")))} />
-            {ro ? null : (
-              <Button size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={newRow} disabled={adding} className="ml-1">
-                New
-              </Button>
-            )}
+        <div className="flex min-h-10 flex-wrap items-center gap-x-1 border-b border-line">
+          <ViewTabs
+            views={views}
+            active={active}
+            canEdit={!ro}
+            onPick={(id) =>
+              setParams((q) => {
+                q.delete("more");
+                if (id) q.set("v", id);
+                else q.delete("v");
+              })
+            }
+            onMove={(list, id, to) => {
+              if (!id) return;
+              const before = list[to - 1]?.id ?? null;
+              const after = list[to + 1]?.id ?? null;
+              start(async () => void (await moveView(id, before, after)));
+            }}
+            onCreate={(type, personal) =>
+              start(async () => {
+                const r = await createView(page.id, { name: TYPE_NAME[type], type, personal });
+                if (!r.ok) return alert(r.error);
+                setParams((q) => (q.delete("more"), q.set("v", r.data)));
+              })
+            }
+          />
+          <span className="ml-auto flex flex-wrap items-center gap-1 py-1">
+            <SearchBox initial={search} onSearch={(s) => setParams((q) => (q.delete("more"), s ? q.set("q", s) : q.delete("q")))} />
+            <FilterEditor props={state.props} people={people} filter={spec.filter} onChange={(filter) => setSpec({ filter })} disabled={specReadOnly} />
+            <SortEditor props={state.props} sorts={spec.sorts} onChange={(sorts) => setSpec({ sorts })} disabled={specReadOnly} />
+            <GroupEditor props={state.props} group={spec.group} subGroup={spec.subGroup} onChange={(group, subGroup) => setSpec({ group, subGroup })} disabled={specReadOnly} />
+            <PropertiesMenu props={state.props} value={spec.props} onChange={(p) => setSpec({ props: p })} disabled={specReadOnly} />
+            <ViewSettings
+              key={active.id ?? "default"}
+              name={active.name}
+              spec={spec}
+              personal={active.personal}
+              saved={active.id !== null}
+              canShare={!ro}
+              disabled={specReadOnly}
+              onRename={(name) => start(async () => void (await updateView(page.id, active.id, { name }).then((r) => !r.ok && alert(r.error))))}
+              onSpec={setSpec}
+              onPersonal={(personal) => active.id && start(async () => void (await setViewPersonal(active.id!, personal).then((r) => !r.ok && alert(r.error))))}
+              onDuplicate={() =>
+                active.id &&
+                start(async () => {
+                  const r = await duplicateView(active.id!);
+                  if (!r.ok) return alert(r.error);
+                  setParams((q) => (q.delete("more"), q.set("v", r.data)));
+                })
+              }
+              onDelete={() =>
+                active.id &&
+                start(async () => {
+                  const r = await deleteView(active.id!);
+                  if (!r.ok) return alert(r.error);
+                  setParams((q) => (q.delete("more"), q.delete("v")));
+                })
+              }
+            />
+            {ro ? null : <NewRowButton databaseId={page.id} onNew={newRow} disabled={adding} />}
           </span>
         </div>
+        {VIEW_COMPONENTS[spec.type] ? null : <p className="border-b border-line py-2 text-sm text-ink-3">{TYPE_NAME[spec.type]} views aren&apos;t built yet, so this view shows as a table.</p>}
 
-        {sort || filters.length ? (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-line py-2">
-            {sort && state.props.find((p) => p.id === sort.propId) ? (
-              <ViewChip onRemove={() => setParams((q) => q.delete("sort"))} label="Remove sort">
-                <IconSort size={13} /> {state.props.find((p) => p.id === sort.propId)!.name} {sort.dir === "asc" ? "↑" : "↓"}
-              </ViewChip>
-            ) : null}
-            {filters.map((f, i) => {
-              const p = state.props.find((x) => x.id === f.propId);
-              if (!p) return null;
-              return (
-                <ViewChip
-                  key={i}
-                  label="Remove filter"
-                  onRemove={() =>
-                    setParams((q) => {
-                      const all = q.getAll("filter");
-                      q.delete("filter");
-                      all.forEach((x, j) => j !== i && q.append("filter", x));
-                    })
-                  }
-                >
-                  <IconFilter size={13} /> {p.name} {OP_LABEL[f.op]} {f.op === "equals" || f.op === "contains" ? <span className="text-ink">{filterValueLabel(p, f.value, people)}</span> : null}
-                </ViewChip>
-              );
-            })}
-          </div>
-        ) : null}
-
-        <div className="max-h-[calc(100dvh-320px)] min-h-48 overflow-auto">
-          <table ref={table} className="num table-fixed border-collapse text-base" style={{ width: tableWidth }}>
-            <colgroup>
-              {state.props.map((p) => (
-                <col key={p.id} style={{ width: widthOf(p) }} />
-              ))}
-              <col style={{ width: 48 }} />
-            </colgroup>
-            <thead className="sticky top-0 z-10 bg-canvas" inert={ro || undefined}>
-              <tr className="border-b border-line">
-                <SortableContext items={state.props.map((p) => `col:${p.id}`)} strategy={horizontalListSortingStrategy}>
-                {state.props.map((p) => (
-                  <SortableTh key={p.id} prop={p} scope={page.id} table={table}>
-                    <ColumnMenu
-                      prop={p}
-                      sort={sort}
-                      onRename={(name) => act(mapProp(p.id, (x) => ({ ...x, name })), () => updateProp(p.id, { name }))}
-                      onType={(type) =>
-                        act(
-                          (s) => {
-                            const out = convertColumn(p, type, s.rows.map((r) => r.props[p.id] ?? null));
-                            return {
-                              props: s.props.map((x) => (x.id === p.id ? { ...x, type, options: out.options } : x)),
-                              rows: s.rows.map((r, i) => ({ ...r, props: { ...r.props, [p.id]: out.values[i] } })),
-                            };
-                          },
-                          () => changePropType(p.id, type),
-                        )
-                      }
-                      onDelete={() => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id))}
-                      onSort={(dir) => setParams((q) => q.set("sort", formatSort({ propId: p.id, dir })))}
-                    />
-                  </SortableTh>
-                ))}
-                </SortableContext>
-                <th scope="col" className="h-8 p-0">
-                  <AddColumn
-                    onAdd={(name, type) =>
-                      act((s) => ({ ...s, props: [...s.props, { id: `new-${Date.now()}`, name, type, options: [] }] }), () => addProp(page.id, { name, type }))
-                    }
-                    count={state.props.length}
-                  />
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((r, i) => (
-                <tr key={r.id} style={{ "--i": i } as React.CSSProperties} className="enter group h-9 border-b border-line hover:text-ink">
-                  {state.props.map((p) => (
-                    <td key={p.id} style={cellStyle(p)} className="h-9 overflow-hidden p-0 align-middle">
-                      {p.type === "title" ? (
-                        <span className="flex items-center">
-                          <TitleInput
-                            readOnly={ro}
-                            data-row-title={r.id}
-                            aria-label={`${titleProp?.name ?? "Name"} of row`}
-                            value={r.title}
-                            onCommit={(title) => act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }))}
-                            className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3"
-                          />
-                          <Link
-                            href={`/p/${r.id}`}
-                            className="mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs border border-line-strong px-1.5 text-xs text-ink-2 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
-                          >
-                            <IconArrowUpRight size={12} /> Open
-                          </Link>
-                          <Link
-                            href={`/p/${r.id}?comments=1`}
-                            aria-label={commentCounts[r.id] ? `${commentCounts[r.id]} comment${commentCounts[r.id] === 1 ? "" : "s"} on ${r.title || "Untitled"}` : `Comment on ${r.title || "Untitled"}`}
-                            className={cx(
-                              "num mr-1 flex h-6 shrink-0 items-center gap-1 px-1 text-xs text-ink-3 hover:text-ink focus-visible:opacity-100",
-                              commentCounts[r.id] ? null : "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
-                            )}
-                          >
-                            <svg width={13} height={13} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                              <path d="M3.6 4.4h12.8v9H9.2l-3.6 2.8v-2.8h-2z" />
-                            </svg>
-                            {commentCounts[r.id] || null}
-                          </Link>
-                        </span>
-                      ) : (
-                        <div inert={ro || undefined} className="contents">
-                          <Cell
-                            prop={p}
-                            value={r.props[p.id] ?? null}
-                            people={people}
-                            label={`${p.name} of ${r.title || "Untitled"}`}
-                            onChange={(v) => act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v))}
-                            onOptions={setOptions(p.id)}
-                          />
-                        </div>
-                      )}
-                    </td>
-                  ))}
-                  <td />
-                </tr>
-              ))}
-              <tr hidden={ro}>
-                <td colSpan={state.props.length + 1} className="p-0">
-                  <button type="button" onClick={newRow} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-base text-ink-3 hover:text-ink disabled:opacity-45">
-                    <IconPlus size={14} /> New
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <View
+          databaseId={page.id}
+          spec={spec}
+          setSpec={setSpec}
+          state={state}
+          act={act}
+          mapRow={mapRow}
+          mapProp={mapProp}
+          people={people}
+          readOnly={ro}
+          specReadOnly={specReadOnly}
+          commentCounts={commentCounts}
+          newRow={newRow}
+          adding={adding}
+          loadMore={loadMore}
+        />
         <p className="num border-t border-line pt-2 text-sm text-ink-3">
-          {visible.length === state.rows.length ? `${state.rows.length} ${state.rows.length === 1 ? "row" : "rows"}` : `${visible.length} of ${state.rows.length} rows`}
+          {state.data.total === state.data.all ? `${state.data.all} ${state.data.all === 1 ? "row" : "rows"}` : `${state.data.total} of ${state.data.all} rows`}
         </p>
       </div>
     </article>
   );
 }
 
-function filterValueLabel(p: Prop, v: string, people: Person[]) {
-  if (hasOptions(p.type)) return p.options.find((o) => o.id === v)?.name ?? v;
-  if (p.type === "person") return people.find((x) => x.id === v)?.name ?? v;
-  return v;
-}
+/* ---------- view tabs: pick, drag to reorder, add (table, board…; shared or personal) ---------- */
 
-function ViewChip({ children, onRemove, label }: { children: ReactNode; onRemove: () => void; label: string }) {
+function ViewTabs({
+  views,
+  active,
+  canEdit,
+  onPick,
+  onMove,
+  onCreate,
+}: {
+  views: ViewTab[];
+  active: ViewTab;
+  canEdit: boolean;
+  onPick: (id: string | null) => void;
+  onMove: (list: ViewTab[], id: string | null, to: number) => void;
+  onCreate: (type: ViewType, personal: boolean) => void;
+}) {
+  const [list, setList] = useState(views);
+  useEffect(() => setList(views), [views]);
+  const [personal, setPersonal] = useState(!canEdit);
   return (
-    <span className="inline-flex h-6 items-center gap-1.5 rounded-xs border border-line-strong pr-0.5 pl-2 text-sm text-ink-2">
-      {children}
-      <button type="button" onClick={onRemove} aria-label={label} className="inline-flex size-6 items-center justify-center rounded-xs text-ink-3 hover:text-ink">
-        <IconClose size={12} />
-      </button>
-    </span>
+    <div role="tablist" aria-label="Views" className="flex min-w-0 flex-wrap items-center gap-1">
+      {list.map((v, i) => {
+        const d = dragList(i, list.length, (from, to) => {
+          const next = moveItem(list, from, to);
+          setList(next);
+          onMove(next, list[from].id, to);
+        });
+        const on = v.id === active.id;
+        return (
+          <button
+            key={v.id ?? "default"}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            data-drag-row
+            onClick={() => onPick(v.id)}
+            {...(v.id && (canEdit || v.personal) ? { ...d.row, draggable: true, onDragStart: d.grip.onDragStart } : {})}
+            className={cx(
+              "-mb-px flex h-10 items-center gap-1.5 border-b-2 px-1 text-base",
+              on ? "border-ink font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink",
+            )}
+          >
+            <IconTable size={15} />
+            <span className="max-w-40 truncate">{v.name}</span>
+            {v.personal ? <IconLock size={12} aria-label="Personal view" /> : null}
+          </button>
+        );
+      })}
+      <RP.Root>
+        <RP.Trigger asChild>
+          <IconButton label="Add a view" icon={<IconPlus size={14} />} size="sm" />
+        </RP.Trigger>
+        <RP.Portal>
+          <RP.Content align="start" sideOffset={4} collisionPadding={12} className={popClass}>
+            <div className="grid grid-cols-2">
+              {(Object.keys(TYPE_NAME) as ViewType[]).map((t) => (
+                <RP.Close key={t} asChild>
+                  <button type="button" className={typeItem} onClick={() => onCreate(t, personal || !canEdit)}>
+                    <IconTable size={14} /> {TYPE_NAME[t]}
+                  </button>
+                </RP.Close>
+              ))}
+            </div>
+            <label className="flex items-center gap-2 border-t border-line pt-2 text-sm text-ink-2">
+              <input type="checkbox" checked={personal || !canEdit} disabled={!canEdit} onChange={(e) => setPersonal(e.target.checked)} className={checkClass} />
+              Personal view <span className="text-ink-3">(only you see it)</span>
+            </label>
+          </RP.Content>
+        </RP.Portal>
+      </RP.Root>
+    </div>
   );
 }
 
-const popClass = "pop-in z-50 flex w-72 flex-col gap-3 rounded-md border border-line bg-canvas p-3 text-base";
-const selectClass = cx(fieldClass, "border-line-input h-8 px-2 text-base [color-scheme:dark]");
-const itemBase = "flex h-8 w-full items-center gap-2 rounded-xs px-2 text-left text-base focus-visible:outline-1 focus-visible:outline-ink-3 disabled:opacity-45";
-const typeItem = `${itemBase} text-ink-2 hover:text-ink focus-visible:text-ink`;
-const dangerItem = `${itemBase} text-danger hover:text-danger-hover`;
+/** Search inside the table: updates the URL after a short pause, so the server re-runs the view. */
+function SearchBox({ initial, onSearch }: { initial: string; onSearch: (s: string) => void }) {
+  const [value, setValue] = useState(initial);
+  const [open, setOpen] = useState(Boolean(initial));
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  if (!open) return <IconButton label="Search this table" icon={<IconSearch size={15} />} size="sm" onClick={() => setOpen(true)} />;
+  return (
+    <Input
+      type="search"
+      autoFocus
+      value={value}
+      placeholder="Search…"
+      aria-label="Search this table"
+      onChange={(e) => {
+        const v = e.target.value;
+        setValue(v);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => onSearch(v.trim()), 300);
+      }}
+      onBlur={() => !value && setOpen(false)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          setValue("");
+          onSearch("");
+          setOpen(false);
+        }
+      }}
+      className="h-7 w-44"
+    />
+  );
+}
 
 /* ---------- header: breadcrumbs, favourite, menu, icon and title (the minimal bits of PageView's header) ---------- */
 
@@ -439,6 +478,19 @@ function Header({
             </DM.Trigger>
             <DM.Portal>
               <DM.Content align="end" sideOffset={4} className={menuClass}>
+                {/* 1D: CSV of the open view (?v=), raw values or as shown. */}
+                {(["raw", "formatted"] as const).map((values) => (
+                  <DM.Item
+                    key={values}
+                    className={itemClass}
+                    onSelect={() => {
+                      const view = new URLSearchParams(window.location.search).get("v");
+                      window.location.assign(`/api/databases/${page.id}/export?${new URLSearchParams({ ...(view ? { view } : {}), values })}`);
+                    }}
+                  >
+                    <IconUpload size={15} /> {values === "raw" ? "Export CSV" : "Export CSV as shown"}
+                  </DM.Item>
+                ))}
                 <DM.Item className={itemClass} onSelect={() => setSaving(true)}>
                   <IconTable size={15} /> Save as template…
                 </DM.Item>
@@ -530,9 +582,9 @@ function SaveTemplate({ databaseId, defaultName, onClose }: { databaseId: string
       description="Anyone in the workspace can then make a table like this from the + menu, in any teamspace."
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
           <Button variant="primary" onClick={save} disabled={pending}>
             Save template
           </Button>
@@ -556,312 +608,3 @@ function SaveTemplate({ databaseId, defaultName, onClose }: { databaseId: string
   );
 }
 
-/* ---------- column header menu: rename, type, sort, delete ---------- */
-
-/**
- * A column header that drags to reorder: grab it anywhere (4 px of travel, so a click still opens the menu), or
- * focus it and press Space. It writes its slide to `--dx-<id>` on the table, which the column's cells follow.
- */
-function SortableTh({ prop, scope, table, children }: { prop: Prop; scope: string; table: RefObject<HTMLTableElement | null>; children: ReactNode }) {
-  const Icon = TYPE_ICON[prop.type];
-  const s = useSortable({
-    id: `col:${prop.id}`,
-    transition: { duration: 400, easing: "var(--ease-spring-list)" },
-    attributes: { role: "columnheader", roleDescription: "sortable column" },
-    data: {
-      kind: "column",
-      id: prop.id,
-      label: prop.name,
-      scope,
-      accepts: ["column"],
-      overlay: () => (
-        <DragCard className="gap-1.5 px-2 text-sm text-ink-2">
-          <Icon size={14} />
-          <span className="truncate">{prop.name}</span>
-        </DragCard>
-      ),
-    } satisfies DragData & { accepts: DragData["kind"][] },
-  });
-  const x = s.transform?.x ?? 0;
-  useLayoutEffect(() => {
-    table.current?.style.setProperty(`--dx-${prop.id}`, `${x}px`);
-  }, [table, prop.id, x]);
-  return (
-    <th
-      ref={s.setNodeRef}
-      scope="col"
-      {...s.attributes}
-      {...s.listeners}
-      {...noNativeDrag}
-      style={{ transform: CSS.Translate.toString(s.transform), transition: s.transition }}
-      className={cx("relative h-8 touch-manipulation p-0 text-left font-normal outline-offset-[-2px]", s.isDragging && "opacity-40")}
-    >
-      {children}
-    </th>
-  );
-}
-
-function ColumnMenu({
-  prop,
-  sort,
-  onRename,
-  onType,
-  onDelete,
-  onSort,
-}: {
-  prop: Prop;
-  sort: { propId: string; dir: "asc" | "desc" } | null;
-  onRename: (name: string) => void;
-  onType: (t: PropType) => void;
-  onDelete: () => void;
-  onSort: (dir: "asc" | "desc") => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState(prop.name);
-  const [confirm, setConfirm] = useState(false);
-  const Icon = TYPE_ICON[prop.type];
-  const commit = () => {
-    const n = name.trim();
-    if (n && n !== prop.name) onRename(n);
-    else setName(prop.name);
-  };
-  return (
-    <RP.Root
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        setConfirm(false);
-        if (o) setName(prop.name);
-        else commit();
-      }}
-    >
-      <RP.Trigger className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3">
-        <Icon size={14} className="shrink-0" />
-        <span className="truncate">{prop.name}</span>
-        {sort?.propId === prop.id ? <span aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
-      </RP.Trigger>
-      <RP.Portal>
-        <RP.Content align="start" sideOffset={2} collisionPadding={12} className={popClass}>
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                commit();
-                setOpen(false);
-              }
-            }}
-            maxLength={100}
-            aria-label="Column name"
-            autoFocus
-          />
-          <div className="flex flex-col">
-            <p className="px-2 pb-1 text-xs text-ink-3">Type</p>
-            {prop.type === "title" ? (
-              <p className="px-2 text-sm text-ink-3">The title column is each row&apos;s page name.</p>
-            ) : (
-              <div className="grid grid-cols-2">
-                {PROP_TYPES.filter((t) => t !== "title").map((t) => {
-                  const TI = TYPE_ICON[t];
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      aria-pressed={t === prop.type}
-                      className={cx(typeItem, t === prop.type && "font-semibold text-ink")}
-                      onClick={() => {
-                        if (t !== prop.type) onType(t);
-                        setOpen(false);
-                      }}
-                    >
-                      <TI size={14} /> {TYPE_LABEL[t]}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-          <div className="flex flex-col border-t border-line pt-2">
-            <button type="button" className={typeItem} onClick={() => (onSort("asc"), setOpen(false))}>
-              <IconSort size={14} /> Sort ascending
-            </button>
-            <button type="button" className={typeItem} onClick={() => (onSort("desc"), setOpen(false))}>
-              <IconSort size={14} /> Sort descending
-            </button>
-            {prop.type !== "title" ? (
-              confirm ? (
-                <span className="flex items-center gap-2 px-2 pt-1">
-                  <span className="flex-1 text-sm text-ink-2">Delete it and its values?</span>
-                  <Button size="sm" variant="danger" onClick={() => (onDelete(), setOpen(false))}>
-                    Delete
-                  </Button>
-                </span>
-              ) : (
-                <button type="button" className={dangerItem} onClick={() => setConfirm(true)}>
-                  <IconTrash size={14} /> Delete column
-                </button>
-              )
-            ) : null}
-          </div>
-        </RP.Content>
-      </RP.Portal>
-    </RP.Root>
-  );
-}
-
-function AddColumn({ onAdd, count }: { onAdd: (name: string, type: PropType) => void; count: number }) {
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  return (
-    <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setName(""))}>
-      <RP.Trigger aria-label="Add a column" className="grid h-8 w-full place-items-center text-ink-3 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-ink-3">
-        <IconPlus size={14} />
-      </RP.Trigger>
-      <RP.Portal>
-        <RP.Content align="end" sideOffset={2} collisionPadding={12} className={popClass}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder={`Column ${count}`} aria-label="New column name" autoFocus />
-          <div className="flex flex-col">
-            <p className="px-2 pb-1 text-xs text-ink-3">Pick a type to add it</p>
-            <div className="grid grid-cols-2">
-              {PROP_TYPES.filter((t) => t !== "title").map((t) => {
-                const TI = TYPE_ICON[t];
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    className={typeItem}
-                    onClick={() => {
-                      onAdd(name.trim() || TYPE_LABEL[t], t);
-                      setOpen(false);
-                    }}
-                  >
-                    <TI size={14} /> {TYPE_LABEL[t]}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </RP.Content>
-      </RP.Portal>
-    </RP.Root>
-  );
-}
-
-/* ---------- sort and filter controls ---------- */
-
-function SortButton({ props, sort, onSort }: { props: Prop[]; sort: { propId: string; dir: "asc" | "desc" } | null; onSort: (s: { propId: string; dir: "asc" | "desc" } | null) => void }) {
-  const [open, setOpen] = useState(false);
-  const [propId, setPropId] = useState(sort?.propId ?? props[0]?.id ?? "");
-  const [dir, setDir] = useState<"asc" | "desc">(sort?.dir ?? "asc");
-  return (
-    <RP.Root open={open} onOpenChange={setOpen}>
-      <RP.Trigger asChild>
-        <Button size="sm" variant="ghost" icon={<IconSort size={14} />} className={cx(sort && "text-ink")}>
-          Sort
-        </Button>
-      </RP.Trigger>
-      <RP.Portal>
-        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass}>
-          <div className="grid grid-cols-[1fr_auto] gap-2">
-            <select aria-label="Sort by" value={propId} onChange={(e) => setPropId(e.target.value)} className={selectClass}>
-              {props.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <select aria-label="Direction" value={dir} onChange={(e) => setDir(e.target.value as "asc" | "desc")} className={selectClass}>
-              <option value="asc">Ascending</option>
-              <option value="desc">Descending</option>
-            </select>
-          </div>
-          <div className="flex justify-end gap-2">
-            {sort ? (
-              <Button size="sm" variant="ghost" onClick={() => (onSort(null), setOpen(false))}>
-                Clear
-              </Button>
-            ) : null}
-            <Button size="sm" variant="primary" icon={<IconCheck size={14} />} onClick={() => (onSort({ propId, dir }), setOpen(false))}>
-              Apply
-            </Button>
-          </div>
-        </RP.Content>
-      </RP.Portal>
-    </RP.Root>
-  );
-}
-
-function FilterButton({ props, people, onAdd }: { props: Prop[]; people: Person[]; onAdd: (f: Filter) => void }) {
-  const [open, setOpen] = useState(false);
-  const [propId, setPropId] = useState(props[0]?.id ?? "");
-  const prop = props.find((p) => p.id === propId) ?? props[0];
-  const ops = prop ? opsFor(prop.type) : [];
-  const [op, setOp] = useState<FilterOp>(ops[0] ?? "equals");
-  const [value, setValue] = useState("");
-  const realOp = ops.includes(op) ? op : ops[0];
-  const needsValue = realOp === "equals" || realOp === "contains";
-  const choices = prop && hasOptions(prop.type) ? prop.options.map((o) => ({ id: o.id, name: o.name })) : prop?.type === "person" ? people : null;
-  return (
-    <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setValue(""))}>
-      <RP.Trigger asChild>
-        <Button size="sm" variant="ghost" icon={<IconFilter size={14} />}>
-          Filter
-        </Button>
-      </RP.Trigger>
-      <RP.Portal>
-        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass}>
-          <div className="grid grid-cols-2 gap-2">
-            <select aria-label="Column" value={prop?.id} onChange={(e) => (setPropId(e.target.value), setValue(""))} className={selectClass}>
-              {props.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <select aria-label="Condition" value={realOp} onChange={(e) => setOp(e.target.value as FilterOp)} className={selectClass}>
-              {ops.map((o) => (
-                <option key={o} value={o}>
-                  {OP_LABEL[o]}
-                </option>
-              ))}
-            </select>
-          </div>
-          {needsValue ? (
-            choices ? (
-              <select aria-label="Value" value={value} onChange={(e) => setValue(e.target.value)} className={selectClass}>
-                <option value="">Choose…</option>
-                {choices.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <Input
-                aria-label="Value"
-                type={prop?.type === "date" ? "date" : prop?.type === "number" ? "number" : "text"}
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                className="[color-scheme:dark]"
-                autoFocus
-              />
-            )
-          ) : null}
-          <div className="flex justify-end">
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!prop || (needsValue && !value)}
-              onClick={() => {
-                onAdd({ propId: prop.id, op: realOp, value: needsValue ? value : "" });
-                setOpen(false);
-              }}
-            >
-              Add filter
-            </Button>
-          </div>
-        </RP.Content>
-      </RP.Portal>
-    </RP.Root>
-  );
-}

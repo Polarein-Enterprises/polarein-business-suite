@@ -14,15 +14,17 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { IconLock, IconStar, IconStarFilled } from "@/components/ui/icons";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
-import { PageCover, randomGalleryCover, type CoverValue } from "@/components/page-tools/Cover";
+import { CoverHero, HeroControls, PageCover, randomGalleryCover, type CoverValue } from "@/components/page-tools/Cover";
 import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButton";
 import { PageMenu, type SetOption } from "@/components/page-tools/PageMenu";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
+import { SendButton } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
+import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 
 // A locked page's body is also made inert below; below Can edit (7.6) the editor is read-only instead, so
 // people at Can comment can still select text and comment.
-const Editor = dynamic(() => import("./Editor"), { ssr: false, loading: () => <div className="h-40" /> }) as ComponentType<{ pageId: string; userName: string; readOnly?: boolean; level?: Level }>;
+const Editor = dynamic(() => import("./Editor"), { ssr: false, loading: () => <SkeletonGroup><EditorSkeleton /></SkeletonGroup> }) as ComponentType<{ pageId: string; userName: string; readOnly?: boolean; level?: Level }>;
 
 type Crumb = { id: string; title: string; iconEmoji: string | null };
 const EMOJIS = "📄 📝 📌 📎 📁 🗂️ 📊 📈 📅 ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🖼️ 🧭 🏭 📦 🚚 🗓️ 📣 👋".split(" ");
@@ -116,6 +118,36 @@ function Backlinks({ links }: { links: { id: string; title: string; iconEmoji: s
   );
 }
 
+/**
+ * Deep links to a block (/p/<id>#<block id>): once the editor has the block, scroll to it and flash an outline.
+ * Waits up to 8 s for the body to sync; runs again when the hash changes on the same page.
+ */
+function useBlockHash() {
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const go = () => {
+      clearInterval(timer);
+      const id = decodeURIComponent(location.hash.slice(1));
+      if (!/^[\w-]{1,64}$/.test(id)) return;
+      let tries = 0;
+      timer = setInterval(() => {
+        const el = document.querySelector<HTMLElement>(`[data-page-body] .bn-block-outer[data-id="${CSS.escape(id)}"] > .bn-block`);
+        if (!el && ++tries < 80) return;
+        clearInterval(timer);
+        if (!el) return;
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.animate([{ outline: "2px solid var(--color-ink)", outlineOffset: "4px", borderRadius: "4px" }, { outline: "2px solid transparent", outlineOffset: "4px", borderRadius: "4px" }], { duration: 2400, easing: "ease-out" });
+      }, 100);
+    };
+    go();
+    window.addEventListener("hashchange", go);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("hashchange", go);
+    };
+  }, []);
+}
+
 /** Font style, small text and full width as the editor's own variables (globals.css `.pbs-editor`). */
 function pageStyle(font: PageOptions["font"], small: boolean | undefined): CSSProperties {
   const style: Record<string, string> = {};
@@ -164,6 +196,7 @@ export function PageView({
   const [fav, setFav] = useState(isFavorite);
   const [raw, setRaw] = useState(initialOptions);
   const [cover, setCover] = useState(initialCover);
+  const [coverSlot, setCoverSlot] = useState<HTMLDivElement | null>(null);
   const [, start] = useTransition();
   const { status, show } = useUndo();
   const titleRef = useRef<HTMLTextAreaElement>(null);
@@ -177,7 +210,7 @@ export function PageView({
       el.style.height = "auto";
       el.style.height = `${el.scrollHeight}px`;
     }
-  }, [title, opts.font, opts.fullWidth]);
+  }, [title, opts.font, opts.width, opts.heroPos, coverSlot]);
 
   const saveTitle = (v: string) => {
     setTitle(v);
@@ -203,6 +236,8 @@ export function PageView({
     setFav(!fav);
     start(async () => void (await setFavorite(page.id, !fav)));
   };
+  useBlockHash();
+
   const addComment = () => {
     if (!opts.showComments && atLeast(level, "edit")) setOption("showComments", true);
     window.dispatchEvent(new Event(COMMENTS_EVENT)); // the editor's comments panel listens for this
@@ -219,7 +254,7 @@ export function PageView({
       </div>
     );
 
-  const width = opts.fullWidth ? "max-w-none" : "max-w-[720px]";
+  const width = { default: "max-w-[720px]", wide: "max-w-[960px]", full: "max-w-none" }[opts.width];
   const canEdit = atLeast(level, "edit");
   const locked = opts.locked || !canEdit;
   return (
@@ -234,6 +269,7 @@ export function PageView({
           ) : null}
           {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
           <ShareButton pageId={page.id} />
+          <SendButton pageId={page.id} notify={show} />
           <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
           {opts.showComments ? <CommentsButton /> : null}
           <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} />
@@ -246,11 +282,18 @@ export function PageView({
       ) : null}
       {cover.url ? (
         <div className="mt-4">
-          <PageCover pageId={page.id} cover={cover} locked={locked} onChange={changeCover} />
+          <PageCover
+            pageId={page.id}
+            cover={cover}
+            locked={locked}
+            onChange={changeCover}
+            slotRef={setCoverSlot}
+            heroControls={opts.heroPos ? <HeroControls pos={opts.heroPos} onChange={(p) => setOption("heroPos", p)} /> : null}
+          />
         </div>
       ) : null}
       <article className={cx("mx-auto flex w-full flex-col gap-6", width)}>
-        <header className={cx("group/header relative flex flex-col gap-3", cover.url ? (icon ? "-mt-16" : "pt-6") : "pt-10")}>
+        <header className={cx("group/header relative flex flex-col gap-3", cover.url ? (icon && !(opts.heroPos && coverSlot) ? "-mt-16" : "pt-6") : "pt-10")}>
           {locked ? (
             atLeast(level, "comment") && !opts.locked ? (
               <div className="-ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
@@ -276,26 +319,33 @@ export function PageView({
               </Button>
             </div>
           )}
-          {icon ? <IconPicker value={icon} disabled={locked} onChange={(v) => (setIcon(v), start(async () => void (await updatePageMeta(page.id, { iconEmoji: v }))))} /> : null}
-          <textarea
-            ref={titleRef}
-            rows={1}
-            value={title}
-            maxLength={500}
-            readOnly={locked}
-            onChange={(e) => saveTitle(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                document.querySelector<HTMLElement>("[data-page-body] .bn-editor")?.focus();
-              }
-            }}
-            placeholder="Untitled"
-            autoFocus={!page.title && !locked}
-            aria-label="Page title"
-            style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
-            className="w-full resize-none overflow-hidden bg-transparent text-page-title font-semibold text-ink outline-none placeholder:text-ink-3"
-          />
+          {/* Icon and title: below the cover, or dragged onto it (by the grip or the icon) like a hero banner. */}
+          <CoverHero slot={coverSlot} cover={cover.url} pos={opts.heroPos} editable={!locked} onChange={(p) => setOption("heroPos", p)} onCoverClassName="w-[min(720px,calc(100%-32px))]">
+            {icon ? (
+              <div data-hero-drag className="w-fit">
+                <IconPicker value={icon} disabled={locked} onChange={(v) => (setIcon(v), start(async () => void (await updatePageMeta(page.id, { iconEmoji: v }))))} />
+              </div>
+            ) : null}
+            <textarea
+              ref={titleRef}
+              rows={1}
+              value={title}
+              maxLength={500}
+              readOnly={locked}
+              onChange={(e) => saveTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  document.querySelector<HTMLElement>("[data-page-body] .bn-editor")?.focus();
+                }
+              }}
+              placeholder="Untitled"
+              autoFocus={!page.title && !locked}
+              aria-label="Page title"
+              style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
+              className="w-full resize-none overflow-hidden bg-transparent text-page-title font-semibold text-ink outline-none placeholder:text-ink-3"
+            />
+          </CoverHero>
           {opts.showBacklinks ? <Backlinks links={backlinks} /> : null}
         </header>
         {properties && opts.showProperties ? properties : null}

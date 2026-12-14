@@ -30,34 +30,59 @@ export const safeLookup: LookupFunction = (hostname, options, callback) => {
   });
 };
 
-function get(url: URL, signal: AbortSignal): Promise<{ status: number; location?: string; type: string; body: string }> {
+type Want = { accept: string; type: RegExp; maxBytes: number };
+type Got = { status: number; location?: string; type: string; body: Buffer; truncated: boolean };
+
+function get(url: URL, signal: AbortSignal, want: Want): Promise<Got> {
   return new Promise((resolve, reject) => {
     const lib = url.protocol === "https:" ? https : http;
-    const req = lib.get(url, { lookup: safeLookup, signal, headers: { "user-agent": "PBS-LinkPreview/1.0", accept: "text/html,application/xhtml+xml", "accept-language": "en" } }, (res) => {
+    const req = lib.get(url, { lookup: safeLookup, signal, headers: { "user-agent": "PBS-LinkPreview/1.0", accept: want.accept, "accept-language": "en" } }, (res) => {
       const status = res.statusCode ?? 0;
       const type = String(res.headers["content-type"] ?? "");
+      const empty = { status, type, body: Buffer.alloc(0), truncated: false };
       if (status >= 300 && status < 400) {
         res.resume();
-        return resolve({ status, location: res.headers.location, type, body: "" });
+        return resolve({ ...empty, location: res.headers.location });
       }
-      if (!/text\/html|application\/xhtml/i.test(type)) {
+      if (!want.type.test(type)) {
         res.destroy();
-        return resolve({ status, type, body: "" });
+        return resolve(empty);
       }
       const chunks: Buffer[] = [];
       let size = 0;
       res.on("data", (c: Buffer) => {
         chunks.push(c);
         size += c.length;
-        if (size >= MAX_BYTES) res.destroy(); // enough for <head>
+        if (size >= want.maxBytes) res.destroy(); // HTML: enough for <head>; images: too big (truncated)
       });
-      const done = () => resolve({ status, type, body: Buffer.concat(chunks).subarray(0, MAX_BYTES).toString("utf8") });
+      const done = () => resolve({ status, type, body: Buffer.concat(chunks).subarray(0, want.maxBytes), truncated: size >= want.maxBytes });
       res.on("end", done);
       res.on("close", done);
       res.on("error", reject);
     });
     req.on("error", reject);
   });
+}
+
+/**
+ * GET with the SSRF guard on every hop (redirects followed by hand). A body whose type doesn't match
+ * want.type comes back empty. `allow` can narrow the hosts further (the thumbnail proxy's allowlist).
+ */
+export async function safeFetch(raw: string, want: Want, allow: (u: URL) => boolean = () => true) {
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  let target = raw;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const checked = checkFetchUrl(target);
+    if (!checked.ok) throw new Error(checked.reason);
+    if (!allow(checked.url)) throw new Error("This host isn't allowed.");
+    const res = await get(checked.url, signal, want);
+    if (res.location && res.status >= 300 && res.status < 400) {
+      target = new URL(res.location, checked.url).href;
+      continue;
+    }
+    return { ...res, url: checked.url };
+  }
+  throw new Error("Too many redirects.");
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
@@ -93,18 +118,7 @@ export function parseHead(html: string, base: URL): Omit<Unfurl, "url"> {
 }
 
 export async function unfurl(raw: string): Promise<Unfurl> {
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
-  let target = raw;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const checked = checkFetchUrl(target);
-    if (!checked.ok) throw new Error(checked.reason);
-    const res = await get(checked.url, signal);
-    if (res.location && res.status >= 300 && res.status < 400) {
-      target = new URL(res.location, checked.url).href;
-      continue;
-    }
-    if (res.status >= 400) throw new Error(`The site answered ${res.status}.`);
-    return { url: checked.url.href, ...(res.body ? parseHead(res.body, checked.url) : { title: "", description: "", icon: "" }) };
-  }
-  throw new Error("Too many redirects.");
+  const res = await safeFetch(raw, { accept: "text/html,application/xhtml+xml", type: /text\/html|application\/xhtml/i, maxBytes: MAX_BYTES });
+  if (res.status >= 400) throw new Error(`The site answered ${res.status}.`);
+  return { url: res.url.href, ...(res.body.length ? parseHead(res.body.toString("utf8"), res.url) : { title: "", description: "", icon: "" }) };
 }

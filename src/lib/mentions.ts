@@ -49,3 +49,37 @@ export function personMentions(doc: Y.Doc): PersonMention[] {
   });
   return [...out.values()];
 }
+
+/* 4C reminder kind ----------------------------------------------------------------------------------- */
+
+export type ReminderMention = { mentionId: string; by: string; at: Date; blockId: string; text: string };
+
+/**
+ * Every "@remind" chip (inline content `reminder`, src/components/editor/blocks/reminder.tsx) in the page body:
+ * its id, who set it (the person reminded), when, its block, and that block's text for the Inbox line.
+ */
+export function reminderMentions(doc: Y.Doc): ReminderMention[] {
+  const out = new Map<string, ReminderMention>();
+  const textOf = (el: Y.XmlElement) =>
+    el
+      .toArray()
+      .map((c) => (c instanceof Y.XmlText ? c.toDelta().map((d: { insert?: unknown }) => (typeof d.insert === "string" ? d.insert : "")).join("") : ""))
+      .join("")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200);
+  const walk = (node: Y.XmlFragment | Y.XmlElement, blockId: string) => {
+    for (const child of node.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      if (child.nodeName === "reminder") {
+        const a = child.getAttributes() as Record<string, unknown>;
+        const at = typeof a.at === "string" ? new Date(a.at) : null;
+        if (at && !Number.isNaN(at.getTime()) && typeof a.by === "string" && UUID.test(a.by) && typeof a.mid === "string" && a.mid && a.mid.length <= 64 && !out.has(a.mid))
+          out.set(a.mid, { mentionId: a.mid, by: a.by, at, blockId, text: node instanceof Y.XmlElement ? textOf(node) : "" });
+      }
+      walk(child, child.nodeName === "blockContainer" ? String(child.getAttribute("id") ?? "") : blockId);
+    }
+  };
+  walk(doc.getXmlFragment("document-store"), "");
+  return [...out.values()];
+}

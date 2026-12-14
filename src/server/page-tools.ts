@@ -209,3 +209,13 @@ export async function restorePageVersion(versionId: string) {
     await db.update(pages).set(touch(user)).where(eq(pages.id, page.id));
   });
 }
+
+/* 5B: page analytics ------------------------------------------------------- */
+
+/** Views, viewers and editors over the last 7, 30 or 90 days; who viewed only for Full access (src/server/analytics.ts). A read. */
+export async function getPageAnalytics(pageId: string, days: number) {
+  return run(async () => {
+    const { pageAnalytics } = await import("./analytics"); // lazily, so this file's import block stays as it was
+    return pageAnalytics(await getCurrentUser(), uuid.parse(pageId), z.union([z.literal(7), z.literal(30), z.literal(90)]).parse(days));
+  }, false);
+}

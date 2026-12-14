@@ -1,0 +1,157 @@
+"use client";
+
+/* Edit property: name, description, the type's options (format, date, limits, prefix, formula) and, for select-like types, the option list with status groups. */
+import { createContext, useContext, useState, useTransition } from "react";
+import { updateProp } from "@/server/database-actions";
+import type { PropConfig, PropOption } from "@/lib/props/types";
+import { COLOR_VAR, groupOf, hasOptions, nextColor, REGISTRY, STATUS_GROUP_LABEL, STATUS_GROUPS, type AnyProp, type AnyRow } from "@/lib/props/registry";
+import { Dialog } from "@/components/ui/Dialog";
+import { Button } from "@/components/ui/Button";
+import { IconClose, IconPencil, IconPlus } from "@/components/ui/icons";
+import { cx } from "@/components/ui/cx";
+import { CELL_REGISTRY, colorOptions, control, Row } from "./cell-registry";
+import { FormulaEditor } from "./FormulaEditor";
+
+/** The table around the column being edited, for the formula editor's suggestions and row preview. Views provide it. */
+export type PropTable = { props: AnyProp[]; rows: AnyRow[]; people: { id: string; name: string; email?: string }[] };
+export const PropTableContext = createContext<PropTable | null>(null);
+
+/**
+ * Edit property dialog. Controlled (`open`, `onOpenChange`) when a menu opens it, so the menu can close first;
+ * otherwise it renders its own "Edit property" item styled by `className`.
+ */
+export function PropEditor({ prop, className, open: openProp, onOpenChange }: { prop: AnyProp; className?: string; open?: boolean; onOpenChange?: (o: boolean) => void }) {
+  const [own, setOwn] = useState(false);
+  const open = openProp ?? own;
+  const setOpen = onOpenChange ?? setOwn;
+  const trigger =
+    openProp === undefined ? (
+      <button type="button" className={className}>
+        <IconPencil size={14} /> Edit property
+      </button>
+    ) : undefined;
+  return (
+    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} title="Edit property" description={`${REGISTRY[prop.type].label} property`}>
+      {open ? <Body prop={prop} close={() => setOpen(false)} /> : null}
+    </Dialog>
+  );
+}
+
+function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
+  const [name, setName] = useState(prop.name);
+  const [description, setDescription] = useState(prop.description ?? "");
+  const [options, setOptions] = useState<PropOption[]>(prop.type === "status" ? prop.options.map((o) => ({ ...o, group: groupOf(prop, o) })) : prop.options);
+  const [config, setConfig] = useState<PropConfig>(prop.config ?? {});
+  const [error, setError] = useState<string | null>(null);
+  const [saving, start] = useTransition();
+  const table = useContext(PropTableContext);
+  const ConfigEditor = CELL_REGISTRY[prop.type].ConfigEditor;
+  const formulaError = prop.type === "formula" && Boolean(config.formula?.error);
+  const save = () =>
+    start(async () => {
+      setError(null);
+      const patch: Parameters<typeof updateProp>[1] = {};
+      if (name.trim() !== prop.name) patch.name = name.trim();
+      if (description.trim() !== (prop.description ?? "")) patch.description = description.trim() || null;
+      if (hasOptions(prop.type) && JSON.stringify(options) !== JSON.stringify(prop.options)) patch.options = options;
+      if (JSON.stringify(config) !== JSON.stringify(prop.config ?? {})) patch.config = config;
+      if (!Object.keys(patch).length) return close();
+      const r = await updateProp(prop.id, patch);
+      if (r.ok) close();
+      else setError(r.error);
+    });
+  return (
+    <form
+      className="flex flex-col gap-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <div className="flex flex-col gap-3">
+        <Row label="Name">{(id) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required className={control} />}</Row>
+        <Row label="Description">
+          {(id) => <input id={id} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} placeholder="Shown when someone hovers the column" className={control} />}
+        </Row>
+      </div>
+      {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} /></div> : null}
+      {prop.type === "formula" ? (
+        <div className="flex flex-col gap-3 border-t border-line pt-4">
+          <FormulaEditor
+            prop={prop}
+            props={(table?.props ?? [prop]) as Parameters<typeof FormulaEditor>[0]["props"]}
+            rows={(table?.rows ?? []) as Parameters<typeof FormulaEditor>[0]["rows"]}
+            people={table?.people}
+            value={config.formula}
+            onChange={(formula) => setConfig((c) => ({ ...c, formula }))}
+          />
+        </div>
+      ) : null}
+      {hasOptions(prop.type) ? (
+        <div className="flex flex-col gap-3 border-t border-line pt-4">
+          {prop.type === "status" ? (
+            STATUS_GROUPS.map((g) => <Options key={g} title={STATUS_GROUP_LABEL[g]} group={g} all={options} onChange={setOptions} />)
+          ) : (
+            <Options title="Options" all={options} onChange={setOptions} />
+          )}
+        </div>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-sm text-off-track-ink">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={close}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" disabled={saving || !name.trim() || formulaError}>
+          {saving ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** One list of options: all of them, or one status group's. Removing an option clears it from every row on save. */
+function Options({ title, group, all, onChange }: { title: string; group?: PropOption["group"]; all: PropOption[]; onChange: (o: PropOption[]) => void }) {
+  const list = all.filter((o) => !group || o.group === group);
+  const put = (id: string, patch: Partial<PropOption>) => onChange(all.map((o) => (o.id === id ? { ...o, ...patch } : o)));
+  const add = () => onChange([...all, { id: crypto.randomUUID().slice(0, 8), name: `Option ${all.length + 1}`, color: nextColor(all), ...(group ? { group } : {}) }]);
+  return (
+    <section aria-label={title} className="flex flex-col gap-1">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-medium text-ink">{title}</h3>
+        <button type="button" onClick={add} aria-label={`Add an option to ${title}`} className="grid size-7 place-items-center rounded-xs text-ink-3 hover:text-ink">
+          <IconPlus size={14} />
+        </button>
+      </div>
+      {list.map((o) => (
+        <div key={o.id} className="flex items-center gap-2">
+          <span aria-hidden className="size-2.5 shrink-0 rounded-full border-[1.5px]" style={{ borderColor: COLOR_VAR[o.color] }} />
+          <input value={o.name} onChange={(e) => put(o.id, { name: e.target.value })} maxLength={100} aria-label="Option name" className={cx(control, "flex-1")} />
+          <select value={o.color} onChange={(e) => put(o.id, { color: e.target.value as PropOption["color"] })} aria-label={`Colour of ${o.name}`} className={cx(control, "max-w-24")}>
+            {colorOptions.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </select>
+          {group ? (
+            <select value={o.group} onChange={(e) => put(o.id, { group: e.target.value as PropOption["group"] })} aria-label={`Group of ${o.name}`} className={cx(control, "max-w-32")}>
+              {STATUS_GROUPS.map((g) => (
+                <option key={g} value={g}>
+                  {STATUS_GROUP_LABEL[g]}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <button type="button" onClick={() => onChange(all.filter((x) => x.id !== o.id))} aria-label={`Delete ${o.name}`} className="grid size-7 shrink-0 place-items-center text-ink-3 hover:text-ink">
+            <IconClose size={14} />
+          </button>
+        </div>
+      ))}
+      {!list.length ? <p className="text-sm text-ink-3">No options.</p> : null}
+    </section>
+  );
+}

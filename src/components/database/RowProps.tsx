@@ -4,11 +4,29 @@
 import Link from "next/link";
 import { useOptimistic, useTransition } from "react";
 import { setCell, updateProp } from "@/server/database-actions";
-import type { Prop, PropOption } from "@/lib/db-props";
+import type { PropOption, RowMeta } from "@/lib/props/types";
+import type { AnyProp as Prop } from "@/lib/props/registry";
 import { IconTable } from "@/components/ui/icons";
 import { Cell, TYPE_ICON, type Person } from "./cells";
 
-export function RowProps({ rowId, database, props, values, people }: { rowId: string; database: { id: string; title: string }; props: Prop[]; values: Record<string, unknown>; people: Person[] }) {
+export function RowProps({
+  rowId,
+  database,
+  props,
+  values,
+  people,
+  computed,
+  meta,
+}: {
+  rowId: string;
+  database: { id: string; title: string };
+  props: Prop[];
+  values: Record<string, unknown>;
+  people: Person[];
+  /** Formula and rollup results, and created/edited/number, for the types that read them (1D passes them through getRowContext). */
+  computed?: Record<string, unknown>;
+  meta?: Partial<RowMeta>;
+}) {
   const [state, update] = useOptimistic({ props, values }, (s, f: (s: { props: Prop[]; values: Record<string, unknown> }) => typeof s) => f(s));
   const [, start] = useTransition();
   const shown = state.props.filter((p) => p.type !== "title");
@@ -31,7 +49,7 @@ export function RowProps({ rowId, database, props, values, people }: { rowId: st
           const Icon = TYPE_ICON[p.type];
           return (
             <div key={p.id} className="grid grid-cols-[160px_minmax(0,1fr)] items-center border-b border-line last:border-b-0">
-              <dt className="flex h-9 items-center gap-2 text-sm text-ink-3">
+              <dt className="flex h-9 items-center gap-2 text-sm text-ink-3" title={p.description ?? undefined}>
                 <Icon size={14} className="shrink-0" />
                 <span className="truncate">{p.name}</span>
               </dt>
@@ -39,6 +57,7 @@ export function RowProps({ rowId, database, props, values, people }: { rowId: st
                 <Cell
                   prop={p}
                   value={state.values[p.id] ?? null}
+                  row={{ id: rowId, title: "", props: state.values, computed, meta }}
                   people={people}
                   label={p.name}
                   onChange={(v) => act((s) => ({ ...s, values: { ...s.values, [p.id]: v } }), () => setCell(rowId, p.id, v))}

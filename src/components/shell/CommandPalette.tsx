@@ -1,0 +1,256 @@
+"use client";
+
+/*
+ * Command palette (workspace-plan §4.7, SN-3 quick search): Cmd/Ctrl+K or +P. Pages by title, recent first,
+ * only those the person can open (src/server/search.ts). ">" switches to commands. Cmd+Enter opens a page in
+ * a new tab. It also owns the app-wide shortcuts from src/lib/shortcuts.ts and mounts the ? sheet.
+ */
+import { Dialog as RD } from "radix-ui";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { createPage } from "@/server/actions";
+import { createDatabase } from "@/server/database-actions";
+import { searchPages } from "@/server/search";
+import { updateSettings } from "@/server/settings-actions";
+import { CHOICES } from "@/lib/appearance";
+import type { SearchHit } from "@/lib/search";
+import { formatKeys, isMac, shortcutFor, SHORTCUTS, SHORTCUTS_EVENT, type ShortcutId } from "@/lib/shortcuts";
+import { openSend } from "@/components/share/SendDialog";
+import { OPEN_SHARE_EVENT } from "@/components/share/SharePopover";
+import { COMMENTS_EVENT } from "@/components/editor/CommentsButton";
+import { SIDEBAR_ID } from "./SidebarCollapse";
+import { ShortcutSheet } from "./ShortcutSheet";
+import { Kbd } from "@/components/ui/Kbd";
+import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
+import { cx } from "@/components/ui/cx";
+import { IconCommand, IconGear, IconInbox, IconLink, IconPage, IconPlay, IconPlus, IconShare, IconSliders, IconSun, IconTable, IconTemplate, IconTrash, IconArrowUpRight, IconQuestion } from "@/components/ui/icons";
+
+type Command = { id: string; label: string; icon: ReactNode; shortcut?: ShortcutId; run: () => void };
+type Item = { kind: "page"; hit: SearchHit } | { kind: "command"; cmd: Command };
+
+const PAGE_RE = /^\/p\/([0-9a-f-]{36})(?:\/|$)/;
+const keysOf = (id: ShortcutId) => SHORTCUTS.find((s) => s.id === id)!.keys;
+const html = () => document.documentElement;
+
+export function CommandPalette() {
+  const router = useRouter();
+  const pageId = PAGE_RE.exec(usePathname())?.[1];
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState<{ q: string; hits: SearchHit[] }>({ q: "\u0000", hits: [] });
+  const [active, setActive] = useState(0);
+  const [queued, setQueued] = useState<{ newTab: boolean } | null>(null);
+  const toast = useUndo(2500);
+  const commandMode = q.startsWith(">");
+
+  const go = (href: string) => router.push(href);
+  const make = async (kind: "page" | "table") => {
+    const r = kind === "page" ? await createPage({}) : await createDatabase({ template: "blank" });
+    if (!r.ok) return toast.show(r.error);
+    go(`/p/${r.data}`);
+  };
+  /** Theme and density, through 2B's settings action; the <html> attribute changes at once, the refresh keeps it. */
+  const setUi = async (key: "ui.theme" | "ui.density", value: string, label: string) => {
+    html().setAttribute(key === "ui.theme" ? "data-theme" : "data-density", value);
+    const r = await updateSettings({ [key]: value });
+    if (!r.ok) return toast.show(r.error);
+    toast.show(`${key === "ui.theme" ? "Theme" : "Density"}: ${label}`);
+    router.refresh();
+  };
+  const nextTheme = () => {
+    const list = CHOICES["ui.theme"];
+    const i = list.findIndex(([v]) => v === (html().dataset.theme ?? list[0][0]));
+    const [v, label] = list[(i + 1) % list.length];
+    void setUi("ui.theme", v, label);
+  };
+  const copyLink = () =>
+    void navigator.clipboard.writeText(location.origin + location.pathname).then(
+      () => toast.show("Link copied"),
+      () => toast.show("Couldn't copy the link"),
+    );
+  const parent = () => {
+    const links = document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Breadcrumb"] a');
+    const href = links[links.length - 1]?.getAttribute("href");
+    if (href) go(href);
+  };
+
+  const commands: Command[] = [
+    { id: "new-page", label: "New page", icon: <IconPlus size={16} />, shortcut: "newPage", run: () => void make("page") },
+    { id: "new-table", label: "New table", icon: <IconTable size={16} />, run: () => void make("table") },
+    ...(pageId
+      ? [
+          { id: "send", label: "Send…", icon: <IconArrowUpRight size={16} />, run: () => openSend() },
+          { id: "share", label: "Share", icon: <IconShare size={16} />, run: () => window.dispatchEvent(new Event(OPEN_SHARE_EVENT)) },
+          { id: "present", label: "Present", icon: <IconPlay size={16} />, shortcut: "present" as const, run: () => go(`/p/${pageId}/present`) },
+          { id: "copy-link", label: "Copy link to the page", icon: <IconLink size={16} />, shortcut: "copyLink" as const, run: copyLink },
+        ]
+      : []),
+    { id: "templates", label: "Go to Templates", icon: <IconTemplate size={16} />, run: () => go("/templates") },
+    { id: "inbox", label: "Go to Inbox", icon: <IconInbox size={16} />, run: () => go("/inbox") },
+    { id: "settings", label: "Go to Settings", icon: <IconGear size={16} />, shortcut: "settings", run: () => go("/settings") },
+    { id: "trash", label: "Go to Trash", icon: <IconTrash size={16} />, run: () => go("/trash") },
+    { id: "sidebar", label: "Show or hide the sidebar", icon: <IconCommand size={16} />, shortcut: "sidebar", run: () => document.getElementById(`${SIDEBAR_ID}-toggle`)?.click() },
+    ...CHOICES["ui.density"].map(([v, label]) => ({ id: `density-${v}`, label: `Density: ${label}`, icon: <IconSliders size={16} />, run: () => void setUi("ui.density", v, label) })),
+    ...CHOICES["ui.theme"].map(([v, label]) => ({ id: `theme-${v}`, label: `Theme: ${label}`, icon: <IconSun size={16} />, run: () => void setUi("ui.theme", v, label) })),
+    { id: "shortcuts", label: "Keyboard shortcuts", icon: <IconQuestion size={16} />, shortcut: "shortcuts", run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
+  ];
+
+  const words = q.slice(1).trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const items: Item[] = commandMode
+    ? commands.filter((c) => words.every((w) => c.label.toLowerCase().includes(w))).map((cmd) => ({ kind: "command", cmd }))
+    : res.hits.map((hit) => ({ kind: "page", hit }));
+
+  // Search as you type; the server filters by access. A late answer for an older query is dropped.
+  useEffect(() => {
+    if (!open || commandMode) return;
+    let live = true;
+    const t = setTimeout(() => void searchPages(q).then((hits) => live && (setRes({ q, hits }), setActive(0))), q ? 120 : 0);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [open, q, commandMode]);
+
+  const close = () => setOpen(false);
+  const choose = (item: Item | undefined, newTab = false) => {
+    if (!item) return;
+    close();
+    if (item.kind === "command") return setTimeout(item.cmd.run, 0); // after the palette lets go of focus
+    if (newTab) window.open(`/p/${item.hit.id}`, "_blank", "noopener");
+    else go(`/p/${item.hit.id}`);
+  };
+  // Enter before the results for what was typed arrive waits for them, so "sal" + Enter opens the salary table.
+  useEffect(() => {
+    if (queued && res.q === q) {
+      setQueued(null);
+      choose(items[0], queued.newTab);
+    }
+  });
+
+  const onShortcut = useEffectEvent((id: ShortcutId): boolean => {
+    switch (id) {
+      case "palette":
+        setOpen((o) => !o);
+        setQ("");
+        return true;
+      case "newPage":
+        void make("page");
+        return true;
+      case "back":
+        router.back();
+        return true;
+      case "forward":
+        router.forward();
+        return true;
+      case "theme":
+        nextTheme();
+        return true;
+      case "parent":
+        if (!pageId) return false;
+        parent();
+        return true;
+      case "copyLink":
+        if (!pageId) return false;
+        copyLink();
+        return true;
+      case "comments":
+        if (!pageId) return false;
+        window.dispatchEvent(new Event(COMMENTS_EVENT));
+        return true;
+      case "present":
+        if (!pageId) return false;
+        go(`/p/${pageId}/present`);
+        return true;
+      default:
+        return false; // ?, Cmd+\ and Cmd+, have their own listeners; editor keys are BlockNote's
+    }
+  });
+  useEffect(() => {
+    const mac = isMac();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat) return; // the editor handled it (BlockNote's own keys win)
+      const id = shortcutFor(e, mac);
+      if (id && onShortcut(id)) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const mac = open && isMac();
+  const optionId = (i: number) => `palette-option-${i}`;
+  return (
+    <>
+      <RD.Root open={open} onOpenChange={setOpen}>
+        <RD.Portal>
+          <RD.Overlay className="backdrop-fade fixed inset-0 z-40 bg-canvas/75 backdrop-blur-xs" />
+          <RD.Content
+            aria-describedby={undefined}
+            onCloseAutoFocus={(e) => e.preventDefault()}
+            className="pop-in fixed inset-x-0 top-[12dvh] z-50 mx-auto flex max-h-[70dvh] w-[calc(100%-2rem)] max-w-xl flex-col overflow-hidden rounded-lg border border-line bg-canvas shadow-3"
+          >
+            <RD.Title className="sr-only">Search and commands</RD.Title>
+            <input
+              autoFocus
+              role="combobox"
+              aria-expanded
+              aria-controls="palette-options"
+              aria-activedescendant={items[active] ? optionId(active) : undefined}
+              aria-label="Search pages, or type > for commands"
+              placeholder="Search pages, or type > for commands"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setActive(0);
+              }}
+              onKeyDown={(e) => {
+                const n = items.length;
+                if (e.key === "ArrowDown" && n) (e.preventDefault(), setActive((active + 1) % n));
+                else if (e.key === "ArrowUp" && n) (e.preventDefault(), setActive((active - 1 + n) % n));
+                else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  const newTab = e.metaKey || e.ctrlKey;
+                  if (!commandMode && res.q !== q) setQueued({ newTab });
+                  else choose(items[active], newTab);
+                }
+              }}
+              className="h-12 shrink-0 border-b border-line bg-transparent px-4 text-md text-ink outline-none placeholder:text-ink-3"
+            />
+            <ul id="palette-options" role="listbox" aria-label={commandMode ? "Commands" : "Pages"} className="flex min-h-0 flex-col overflow-y-auto p-1.5">
+              {items.length === 0 ? (
+                <li className="px-2.5 py-3 text-sm text-ink-3">{commandMode ? "No commands match." : res.q === q ? (q ? "No pages match." : "No pages yet.") : "Searching…"}</li>
+              ) : null}
+              {items.map((item, i) => {
+                const shortcut = item.kind === "command" && item.cmd.shortcut ? formatKeys(keysOf(item.cmd.shortcut), mac) : null;
+                return (
+                  <li
+                    key={item.kind === "page" ? item.hit.id : item.cmd.id}
+                    id={optionId(i)}
+                    role="option"
+                    aria-selected={i === active}
+                    ref={i === active ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+                    onMouseMove={() => i !== active && setActive(i)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => choose(item, e.metaKey || e.ctrlKey)}
+                    className={cx(
+                      "flex h-8 shrink-0 cursor-default items-center gap-2.5 rounded-sm px-2.5 text-base text-ink-2",
+                      i === active && "text-ink outline outline-1 -outline-offset-1 outline-line-strong",
+                    )}
+                  >
+                    <span className="grid w-4 shrink-0 place-items-center text-sm text-ink-3">
+                      {item.kind === "command" ? item.cmd.icon : item.hit.iconEmoji ?? (item.hit.kind === "database" ? <IconTable size={16} /> : <IconPage size={16} />)}
+                    </span>
+                    <span className="truncate">{item.kind === "page" ? item.hit.title || "Untitled" : item.cmd.label}</span>
+                    {item.kind === "page" && item.hit.parent ? <span className="truncate text-sm text-ink-3">{item.hit.parent}</span> : null}
+                    {shortcut ? <Kbd className="ml-auto">{shortcut}</Kbd> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </RD.Content>
+        </RD.Portal>
+      </RD.Root>
+      <ShortcutSheet />
+      <UndoStatus status={toast.status} toast />
+    </>
+  );
+}

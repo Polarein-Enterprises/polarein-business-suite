@@ -1,0 +1,77 @@
+"use client";
+
+/*
+ * Link to page (4A): a block that opens another page, with its live icon and title from the editor's
+ * directory. "/link to page" inserts it with a page search; "[[" opens the "@" picker to link a page inline.
+ * `title` is the name at link time: the fallback for people who can't open the page, and for exports.
+ */
+import { createExtension } from "@blocknote/core";
+import { SuggestionMenu } from "@blocknote/core/extensions";
+import { createReactBlockSpec } from "@blocknote/react";
+import Link from "next/link";
+import { useContext, useState } from "react";
+import { DirectoryContext } from "../blocks";
+
+const linkShortcut = createExtension({
+  key: "pbsLinkShortcut",
+  keyboardShortcuts: {
+    "[": ({ editor }) => {
+      const { selection } = editor.prosemirrorState;
+      const before = selection.$from.nodeBefore;
+      if (!selection.empty || selection.$from.parent.type.spec.code || !before?.isText || !before.text?.endsWith("[")) return false;
+      editor.transact((tr) => tr.delete(selection.from - 1, selection.from));
+      editor.getExtension(SuggestionMenu)?.openSuggestionMenu("@", { deleteTriggerCharacter: true });
+      return true;
+    },
+  },
+});
+
+function PagePicker({ onPick, disabled }: { onPick: (id: string, title: string) => void; disabled: boolean }) {
+  const dir = useContext(DirectoryContext);
+  const [q, setQ] = useState("");
+  const query = q.trim().toLowerCase();
+  const hits = (dir?.pages ?? []).filter((p) => !query || (p.title || "Untitled").toLowerCase().includes(query)).slice(0, 8);
+  if (disabled) return <span className="pbs-link-to-page text-ink-3">Link to a page</span>;
+  return (
+    <div className="pbs-page-picker" contentEditable={false}>
+      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search for a page to link" aria-label="Page to link" />
+      <ul role="listbox" aria-label="Pages">
+        {hits.map((p) => (
+          <li key={p.id}>
+            <button type="button" role="option" aria-selected={false} onClick={() => onPick(p.id, p.title)}>
+              {p.iconEmoji ?? "📄"} {p.title || "Untitled"}
+            </button>
+          </li>
+        ))}
+        {hits.length === 0 ? <li className="text-ink-3">No pages match</li> : null}
+      </ul>
+    </div>
+  );
+}
+
+function LinkToPageView({ pageId, title, editable, onPick }: { pageId: string; title: string; editable: boolean; onPick: (id: string, title: string) => void }) {
+  const dir = useContext(DirectoryContext);
+  if (!pageId) return <PagePicker onPick={onPick} disabled={!editable} />;
+  const page = dir?.pages.find((p) => p.id === pageId);
+  return (
+    <Link href={`/p/${pageId}`} className="pbs-link-to-page" contentEditable={false} draggable={false}>
+      <span aria-hidden>{page?.iconEmoji ?? "📄"}</span>
+      <span>{page ? page.title || "Untitled" : title || "Page you can't open"}</span>
+    </Link>
+  );
+}
+
+export const linkToPageBlock = createReactBlockSpec(
+  { type: "linkToPage", propSchema: { pageId: { default: "" }, title: { default: "" } }, content: "none" },
+  {
+    render: ({ block, editor }) => (
+      <LinkToPageView pageId={block.props.pageId} title={block.props.title} editable={editor.isEditable} onPick={(pageId, title) => editor.updateBlock(block, { props: { pageId, title } })} />
+    ),
+    toExternalHTML: ({ block }) => (
+      <p>
+        <a href={`/p/${block.props.pageId}`}>{block.props.title || "Untitled"}</a>
+      </p>
+    ),
+  },
+  [linkShortcut],
+);

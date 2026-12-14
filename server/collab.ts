@@ -10,13 +10,15 @@
  * 5 minutes per page (the last edits of a burst land when the 5 minutes are up) plus once when everyone
  * has left. Editors are the people (awareness user names) whose connections changed the doc since the last
  * snapshot. Restores come in as ordinary changes from src/server/live-doc.ts.
- * ponytail: versions are kept forever. Prune when page_versions grows (e.g. keep all for a day, then
- * hourly for 30 days, then daily) with a delete on created_at.
+ * Versions older than the workspace's "workspace.historyDays" are deleted at each snapshot (0 keeps all).
+ * ponytail: pruned per page when it is next snapshotted, so an idle page keeps its old versions; a daily
+ * sweep over page_versions if that matters. No thinning (hourly, then daily) yet.
  * ponytail: editors are matched to users by name, because connections carry no user id until sign-in (7.6).
  */
 import { Server, type Connection, type Document } from "@hocuspocus/server";
 import postgres from "postgres";
 import * as Y from "yjs";
+import { readWorkspaceSettings } from "../src/lib/appearance";
 import { verifyCollabToken } from "../src/lib/collab-token";
 import { notifyMentions } from "./notify-mentions";
 
@@ -45,6 +47,10 @@ async function snapshot(name: string) {
   t.lastSnapshot = Date.now();
   const ids = names.length ? (await sql`select id from users where name = any(${names})`).map((r) => r.id as string) : [];
   await sql`insert into page_versions (page_id, state, editor_ids) values (${name}, ${t.state}, ${ids}::uuid[])`;
+  // Retention (5A): Settings ▸ Workspace ▸ Page history, 0 keeps all. Read at every snapshot, so a new value applies at the next one.
+  const [ws] = await sql`select w.settings from workspaces w join pages p on p.workspace_id = w.id where p.id = ${name}`;
+  const days = Number(readWorkspaceSettings(ws?.settings)["workspace.historyDays"] ?? 0);
+  if (days > 0) await sql`delete from page_versions where page_id = ${name} and created_at < now() - make_interval(days => ${days}::int)`;
 }
 
 /** Throttled snapshot: now if 5 minutes have passed since the last one, else once they have. */
@@ -120,3 +126,4 @@ const server = new Server({
 
 await server.listen();
 console.log(`collab listening on ws://127.0.0.1:${server.address.port}`);
+(await import("./reminders")).startReminders(sql); // 4C: @remind and date reminders, every 60 s (server/reminders.ts)

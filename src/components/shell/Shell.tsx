@@ -6,7 +6,7 @@
  */
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useMemo, useOptimistic, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useMemo, useOptimistic, useState, useTransition, type ReactNode } from "react";
 import { useDndMonitor } from "@dnd-kit/core";
 import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { createTeamspace, moveTeamspace } from "@/server/actions";
@@ -36,10 +36,12 @@ import {
   IconWorkspace,
 } from "@/components/ui/icons";
 import { byPosition } from "@/lib/tree";
+import { startScrollFadeFallback } from "@/lib/scroll-fade";
 import { ExpansionProvider, HomeSection, TreeProvider } from "./PageTree";
 import { TrashDrop } from "./TrashDrop";
 import { SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle } from "./SidebarCollapse";
 import { SidebarPeople } from "@/components/people/SidebarPeople";
+import { CommandPalette } from "./CommandPalette";
 
 type NavItem = {
   href: string;
@@ -481,6 +483,7 @@ export function Shell({
   userName: string;
   children: ReactNode;
 }) {
+  useEffect(startScrollFadeFallback, []);
   return (
     <TreeProvider sidebar={sidebar}>
       <DndProvider>
@@ -504,7 +507,7 @@ export function Shell({
           </header>
           <main
             id="main"
-            className="mx-auto w-full max-w-[1244px] px-4 pt-6 pb-[calc(96px+env(safe-area-inset-bottom))] min-[768px]:px-5 min-[768px]:pt-10 min-[768px]:pb-12 min-[1180px]:px-8"
+            className="@container mx-auto w-full max-w-[1244px] px-4 pt-6 pb-[calc(96px+env(safe-area-inset-bottom))] min-[768px]:px-5 min-[768px]:pt-10 min-[768px]:pb-12 min-[1180px]:px-8"
           >
             {children}
           </main>
@@ -512,6 +515,7 @@ export function Shell({
       </div>
       <BottomBar />
       <SidebarControls />
+      <CommandPalette />
       </DndProvider>
     </TreeProvider>
   );

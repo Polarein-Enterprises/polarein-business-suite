@@ -10,8 +10,12 @@ export type IconProps = Omit<SVGProps<SVGSVGElement>, "children"> & {
   label?: string;
 };
 
+/*
+ * Stroke and size follow Settings ▸ Appearance: globals.css sets stroke-width from --icon-stroke (ui.iconStroke)
+ * and, under ui.iconSize, scales --icon-px. A strokeWidth passed here is inline, so it still wins.
+ */
 function make(name: string, paths: React.ReactNode) {
-  function Icon({ size = 16, label, strokeWidth = 1.6, ...rest }: IconProps) {
+  function Icon({ size = 16, label, strokeWidth, style, ...rest }: IconProps) {
     return (
       <svg
         width={size}
@@ -19,13 +23,15 @@ function make(name: string, paths: React.ReactNode) {
         viewBox="0 0 20 20"
         fill="none"
         stroke="currentColor"
-        strokeWidth={strokeWidth}
+        strokeWidth={strokeWidth ?? 1.6}
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden={label ? undefined : true}
         role={label ? "img" : undefined}
         aria-label={label}
         focusable="false"
+        data-icon=""
+        style={{ "--icon-px": `${size}px`, ...(strokeWidth != null && { strokeWidth }), ...style } as React.CSSProperties}
         {...rest}
       >
         {paths}
@@ -426,3 +432,13 @@ export const IconTemplate = make(
     <path d="M3.5 7.8h13M8.2 7.8v8.7" />
   </>,
 );
+
+/* Video player tools: picture-in-picture (a small window in the corner of a screen) and fullscreen (four corners). */
+export const IconPip = make(
+  "IconPip",
+  <>
+    <path d="M16.5 9V5.5a1 1 0 0 0-1-1h-11a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1H8" />
+    <rect x="10.5" y="11.5" width="6" height="4" rx="0.8" />
+  </>,
+);
+export const IconFullscreen = make("IconFullscreen", <path d="M3.5 7.5v-4h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4" />);

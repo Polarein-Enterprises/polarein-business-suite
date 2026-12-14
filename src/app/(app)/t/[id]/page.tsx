@@ -6,8 +6,11 @@ import { TeamspaceIconEditor } from "@/components/teamspace/TeamspaceIconEditor"
 import { TeamspaceCover } from "@/components/page-tools/Cover";
 import { IconPage } from "@/components/ui/icons";
 import { STATUS_LABEL, VISIBILITY_LABEL, formatDateRange } from "@/lib/teamspace";
+import { canEdit } from "@/lib/teamspace-roles";
 import { AppError, getTeamspaceOverview } from "@/server/pages";
 import { getReckonSync } from "@/server/reckon";
+import { getTableProgress } from "@/server/teamspace-progress";
+import { TableSummary } from "@/components/teamspace/TableProgress";
 import { getCurrentUser } from "@/server/session";
 
 const load = async (id: string) => {
@@ -23,7 +26,11 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
   const me = await getCurrentUser();
   const { teamspace: ts, members, pages, stats, recent, resources, candidates } = data;
   const dates = formatDateRange(ts.startDate, ts.targetDate);
-  const reckon = ts.reckonProject ? await getReckonSync(ts.reckonProject) : null;
+  const editable = canEdit(members.find((m) => m.userId === me.id)?.role);
+  // Progress source: a table in this teamspace, else Reckon, else the hand-entered % (src/server/teamspace-progress.ts).
+  const table = ts.progressTable ? await getTableProgress(ts.progressTable) : null;
+  const reckon = !table && ts.reckonProject ? await getReckonSync(ts.reckonProject) : null;
+  const modules = table?.ok ? table.progress.modules : reckon?.ok ? reckon.progress.milestones : null;
   const details: [string, string | null][] = [
     ["Project", ts.project],
     ["Client", ts.client],
@@ -42,10 +49,12 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
           {ts.name}
         </span>
       </nav>
-      <TeamspaceCover teamspaceId={ts.id} url={ts.coverUrl} position={ts.coverPosition}>
-      <header className="flex items-start gap-4">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <TeamspaceIconEditor teamspaceId={ts.id} emoji={ts.iconEmoji} url={ts.iconUrl} />
+      <TeamspaceCover teamspaceId={ts.id} url={ts.coverUrl} position={ts.coverPosition} titlePos={ts.coverTitlePos} canEdit={editable} actions={<EditDetails ts={ts} tables={pages.filter((p) => p.kind === "database").map((p) => ({ id: p.id, title: p.title }))} />}>
+        <div className="flex w-fit max-w-full min-w-0 items-center gap-3">
+          {/* The logo doubles as a drag handle for putting the header on the cover. */}
+          <div data-hero-drag className="shrink-0">
+            <TeamspaceIconEditor teamspaceId={ts.id} emoji={ts.iconEmoji} url={ts.iconUrl} />
+          </div>
           <div className="flex min-w-0 flex-col gap-0.5">
             <h1 className="truncate text-title font-semibold">{ts.name}</h1>
             <p className="text-sm text-ink-3">
@@ -53,8 +62,6 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
             </p>
           </div>
         </div>
-        <EditDetails ts={ts} />
-      </header>
       </TeamspaceCover>
 
       <div className="grid gap-8 min-[1180px]:grid-cols-[minmax(0,1fr)_300px] min-[1180px]:gap-12">
@@ -71,9 +78,11 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
             </dl>
           </Section>
 
-          <Section title={reckon || ts.showProgress ? "Work progress" : "Activity"}>
-            {/* Linked to Reckon: live task progress. Otherwise the hand-entered %. */}
-            {reckon ? (
+          <Section title={table || reckon || ts.showProgress ? "Work progress" : "Activity"}>
+            {/* From a table or Reckon: live task progress. Otherwise the hand-entered %. */}
+            {table ? (
+              <TableSummary sync={table} statusLabel={STATUS_LABEL[ts.status]} showProgress={ts.showProgress} />
+            ) : reckon ? (
               <ReckonSummary sync={reckon} statusLabel={STATUS_LABEL[ts.status]} showProgress={ts.showProgress} />
             ) : !ts.showProgress ? null : (
               <div className="flex flex-col gap-2">
@@ -112,9 +121,9 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
             ) : null}
           </Section>
 
-          {reckon?.ok ? (
+          {modules?.length ? (
             <Section title="Modules">
-              <ReckonModules milestones={reckon.progress.milestones} showProgress={ts.showProgress} />
+              <ReckonModules milestones={modules} showProgress={ts.showProgress} />
             </Section>
           ) : null}
 

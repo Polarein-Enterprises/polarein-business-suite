@@ -51,3 +51,38 @@ export function collabEditorOptions<O extends Partial<BlockNoteEditorOptions<any
     collaboration: { provider: { awareness }, fragment: doc.getXmlFragment("document-store"), user: { name: userName, color: cursorColor(userName) } },
   });
 }
+
+/**
+ * Opens a page body in the order that keeps it safe (5A offline): this browser's saved copy (y-indexeddb)
+ * loads into the doc first, then the provider connects, and `ready` runs on the server's first sync, the
+ * earliest an editor may mount. Why the saved copy can't wipe the page: everything in it came through this
+ * doc after an earlier server sync (the server's own items plus edits made in an editor that only mounted
+ * after that sync), so it holds the server's blockGroup, never one of its own, and merging it is the same
+ * as a tab that was offline coming back. Offline, the editor still waits for the server; the saved edits
+ * sit in the doc and go up in the first sync. If the saved copy never loads (no IndexedDB, a private
+ * window), the provider connects after `waitMs` anyway: a late load is then one more merge.
+ * `saved` tells connect whether edits will outlive a reload here. Returns a cleanup that is safe to call
+ * before the saved copy has loaded (React's double mount).
+ */
+export function openPageDoc<P extends { on(event: "synced", fn: () => void): unknown; destroy(): void }>(
+  local: { whenSynced: Promise<unknown> },
+  connect: (saved: boolean) => P,
+  ready: (provider: P) => void,
+  waitMs = 1500,
+): () => void {
+  let provider: P | undefined;
+  let closed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const loaded = Promise.race([local.whenSynced.then(() => true, () => false), new Promise<boolean>((r) => (timer = setTimeout(r, waitMs, false)))]);
+  void loaded.then((saved) => {
+    clearTimeout(timer);
+    if (closed) return;
+    const p = (provider = connect(saved));
+    p.on("synced", () => ready(p));
+  });
+  return () => {
+    closed = true;
+    clearTimeout(timer);
+    provider?.destroy();
+  };
+}

@@ -57,3 +57,32 @@ test("instantiatePages drops cycles and keeps orphans top-level", () => {
 test("readZip rejects non-zips", () => {
   assert.throws(() => readZip(new TextEncoder().encode("not a zip at all, not even close.")), /isn't a .zip/);
 });
+
+test("4A: equations export to Markdown as $$…$$ and $…$ (the export worker, server/blocknote-worker.mjs)", async () => {
+  const { Worker } = await import("node:worker_threads");
+  const w = new Worker(new URL("../../server/blocknote-worker.mjs", import.meta.url));
+  let next = 0;
+  const call = (op: string, arg: unknown) =>
+    new Promise<any>((resolve, reject) => {
+      const id = ++next;
+      const on = (m: { id: number; result?: unknown; error?: string }) => {
+        if (m.id !== id) return;
+        w.off("message", on);
+        if (m.error !== undefined) reject(new Error(m.error));
+        else resolve(m.result);
+      };
+      w.on("message", on);
+      w.postMessage({ id, op, arg });
+    });
+  try {
+    const state = await call("blocksToState", [
+      { type: "equation", content: "E=mc^2" },
+      { type: "paragraph", content: ["Area ", { type: "inlineEquation", content: "\\pi r^2" }, " here"] },
+    ]);
+    const md: string = await call("stateToMarkdown", state);
+    assert.match(md, /^\$\$E=mc\^2\$\$$/m);
+    assert.match(md, /Area \$\\pi r\^2\$ here/);
+  } finally {
+    await w.terminate();
+  }
+});

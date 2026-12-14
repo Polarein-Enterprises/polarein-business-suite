@@ -1,9 +1,7 @@
 "use client";
 
 import { Dialog as RD } from "radix-ui";
-import { motion } from "motion/react";
-import type { ReactNode } from "react";
-import { useMotionTokens } from "@/lib/motion";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconClose } from "./icons";
 import { cx } from "./cx";
 import { isDragging } from "@/components/dnd/DndProvider";
@@ -40,44 +38,60 @@ function Header({ title, description }: { title: ReactNode; description?: ReactN
   );
 }
 
-/** The page behind fades toward the canvas colour and softens under a 4 px blur; never a tinted scrim. */
-function Overlay() {
-  const t = useMotionTokens();
-  return (
-    <RD.Overlay asChild>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={t.fade.popover}
-        className="fixed inset-0 z-40 bg-canvas/75 backdrop-blur-xs"
-      />
-    </RD.Overlay>
-  );
+/**
+ * The page behind fades toward the canvas colour and softens under a 4 px blur; never a tinted scrim. An element,
+ * not a component: Radix's Portal reads the ref of each child to keep it mounted through its exit.
+ */
+const overlay = <RD.Overlay className="backdrop-fade fixed inset-0 z-40 bg-canvas/75 backdrop-blur-xs" />;
+
+/** --duration-exit in globals.css. */
+const EXIT_MS = 120;
+
+/**
+ * A close that Radix asks for (Escape, the backdrop, ×, DialogClose) closes the dialog here at once, so its exit
+ * plays, and reaches the caller when the exit is over. Callers that unmount the dialog on close still see it
+ * animate out. Uncontrolled dialogs need none of this: Radix keeps them mounted through the exit.
+ */
+function useExitThenClose(open: boolean | undefined, onOpenChange?: (open: boolean) => void) {
+  const [closing, setClosing] = useState(false);
+  const latest = useRef(onOpenChange);
+  useEffect(() => {
+    latest.current = onOpenChange;
+  });
+  useEffect(() => {
+    if (!closing) return;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      setClosing(false);
+      latest.current?.(false);
+    };
+    const id = setTimeout(finish, EXIT_MS);
+    // Unmounted mid-exit: tell the caller now.
+    return () => (clearTimeout(id), finish());
+  }, [closing]);
+  if (open === undefined) return { open, onOpenChange };
+  return { open: open && !closing, onOpenChange: (o: boolean) => (o ? onOpenChange?.(true) : setClosing(true)) };
 }
 
 /** Centred dialog for confirmations and short forms: canvas, 1 px hairline, soft shadow in light only. */
 export function Dialog({ open, onOpenChange, trigger, title, description, children, footer, className }: BaseProps & { className?: string }) {
-  const t = useMotionTokens();
   return (
-    <RD.Root open={open} onOpenChange={onOpenChange}>
+    <RD.Root {...useExitThenClose(open, onOpenChange)}>
       {trigger ? <RD.Trigger asChild>{trigger}</RD.Trigger> : null}
       <RD.Portal>
-        <Overlay />
-        <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center p-4">
-          {/* Escape mid-drag cancels the drag, not the dialog. */}
-          <RD.Content asChild onEscapeKeyDown={(e) => isDragging() && e.preventDefault()} {...(description ? {} : { "aria-describedby": undefined })}>
-            <motion.div
-              initial={t.presets.popover.initial}
-              animate={t.presets.popover.animate}
-              transition={t.transition.popover}
-              className={cx("pointer-events-auto flex max-h-[85dvh] w-full max-w-lg flex-col gap-4 overflow-auto rounded-lg border border-line bg-canvas p-5 shadow-3", className)}
-            >
-              <Header title={title} description={description} />
-              {children}
-              {footer ? <div className="flex flex-wrap justify-end gap-2 pt-1">{footer}</div> : null}
-            </motion.div>
-          </RD.Content>
-        </div>
+        {overlay}
+        {/* Centred by inset-0 + m-auto + h-fit: Radix animates and unmounts the Content itself, so no wrapper. Escape mid-drag cancels the drag, not the dialog. */}
+        <RD.Content
+          onEscapeKeyDown={(e) => isDragging() && e.preventDefault()}
+          {...(description ? {} : { "aria-describedby": undefined })}
+          className={cx("pop-in fixed inset-0 z-50 m-auto flex h-fit max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg flex-col gap-4 overflow-auto rounded-lg border border-line bg-canvas p-5 shadow-3", className)}
+        >
+          <Header title={title} description={description} />
+          {children}
+          {footer ? <div className="flex flex-wrap justify-end gap-2 pt-1">{footer}</div> : null}
+        </RD.Content>
       </RD.Portal>
     </RD.Root>
   );
@@ -97,28 +111,23 @@ export function Sheet({
   footer,
   className,
 }: BaseProps & { className?: string }) {
-  const t = useMotionTokens();
   return (
-    <RD.Root open={open} onOpenChange={onOpenChange}>
+    <RD.Root {...useExitThenClose(open, onOpenChange)}>
       {trigger ? <RD.Trigger asChild>{trigger}</RD.Trigger> : null}
       <RD.Portal>
-        <Overlay />
-        <RD.Content asChild {...(description ? {} : { "aria-describedby": undefined })}>
-          <motion.div
-            initial={t.reduced ? { opacity: 0 } : { opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={t.transition.layout}
-            className={cx(
-              "fixed z-50 flex flex-col gap-5 overflow-auto border-line bg-canvas p-5 shadow-3",
-              "inset-x-0 bottom-0 max-h-[90dvh] rounded-t-lg border-t pb-[max(20px,env(safe-area-inset-bottom))]",
-              "sm:inset-y-0 sm:right-0 sm:left-auto sm:max-h-none sm:w-[440px] sm:rounded-none sm:rounded-l-lg sm:border-t-0 sm:border-l sm:p-6",
-              className,
-            )}
-          >
-            <Header title={title} description={description} />
-            <div className="flex-1">{children}</div>
-            {footer ? <div className="flex flex-wrap justify-end gap-2">{footer}</div> : null}
-          </motion.div>
+        {overlay}
+        <RD.Content
+          {...(description ? {} : { "aria-describedby": undefined })}
+          className={cx(
+            "sheet-slide fixed z-50 flex flex-col gap-5 overflow-auto border-line bg-canvas p-5 shadow-3",
+            "inset-x-0 bottom-0 max-h-[90dvh] rounded-t-lg border-t pb-[max(20px,env(safe-area-inset-bottom))]",
+            "sm:inset-y-0 sm:right-0 sm:left-auto sm:max-h-none sm:w-[440px] sm:rounded-none sm:rounded-l-lg sm:border-t-0 sm:border-l sm:p-6",
+            className,
+          )}
+        >
+          <Header title={title} description={description} />
+          <div className="flex-1">{children}</div>
+          {footer ? <div className="flex flex-wrap justify-end gap-2">{footer}</div> : null}
         </RD.Content>
       </RD.Portal>
     </RD.Root>

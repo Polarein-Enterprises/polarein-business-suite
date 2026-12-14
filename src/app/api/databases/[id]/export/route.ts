@@ -1,0 +1,88 @@
+/*
+ * GET /api/databases/<id>/export?view=<viewId>&values=raw|formatted: a table view as CSV (workspace-plan §2.4).
+ * Rows go through the view's filter, search, sort and grouping (all rows, not the load limit); columns are the
+ * view's visible ones in its order. raw (default): plain numbers, ISO dates, option and person names, what
+ * Excel wants. formatted: as the table shows them ("₹1,23,456"). UTF-8 with a BOM. Every export writes an
+ * audit_log row "table.export" (§2.3). No view: the table's first tab.
+ */
+import { z } from "zod";
+import { toCsv } from "@/lib/csv";
+import { REGISTRY, textOf, valueOf, type PropCtx } from "@/lib/props/registry";
+import type { Prop } from "@/lib/props/types";
+import { applyView, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
+import { readViewSpec, visibleProps } from "@/lib/views/spec";
+import { db, schema } from "@/server/db";
+import { getProps, workspacePeople } from "@/server/databases";
+import { AppError, requirePage } from "@/server/pages";
+import { getCurrentUser } from "@/server/session";
+import { withVolatile } from "@/server/table-engine";
+import { listViews, loadRows, requireView, TIME_ZONE, WEEK_START } from "@/server/views";
+
+/** A formula result as a plain value: numbers unformatted, dates ISO, people and pages by name, lists joined. */
+function rawComputed(v: unknown): string | number {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "number" || typeof v === "string") return v;
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (Array.isArray(v)) return v.map(rawComputed).filter((x) => x !== "").join(", ");
+  const o = v as Record<string, unknown>;
+  if (typeof o.error === "string") return "";
+  if (typeof o.start === "string") return o.end ? `${o.start}/${o.end}` : o.start;
+  if (typeof o.name === "string") return o.name;
+  if (typeof o.title === "string") return o.title;
+  if (Array.isArray(o.runs)) return o.runs.map((r) => (r as { text?: string }).text ?? "").join("");
+  return "";
+}
+
+const flat = (groups: ViewGroup[]): ViewGroup["rows"] => groups.flatMap((g) => (g.sub ? flat(g.sub) : g.rows));
+const fileName = (s: string) => (s.trim() || "Untitled").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").slice(0, 120);
+
+export async function GET(request: Request, ctx: RouteContext<"/api/databases/[id]/export">) {
+  const { id } = await ctx.params;
+  const url = new URL(request.url);
+  const viewId = url.searchParams.get("view");
+  const formatted = url.searchParams.get("values") === "formatted";
+  try {
+    if (!z.uuid().safeParse(id).success || (viewId && !z.uuid().safeParse(viewId).success)) throw new AppError("NOT_FOUND", "Not found");
+    const user = await getCurrentUser();
+    const table = await requirePage(user, id, "view");
+    if (table.kind !== "database" || table.deletedAt) throw new AppError("NOT_FOUND", "Not found");
+    const [props, people] = await Promise.all([getProps(table.id) as Promise<Prop[]>, workspacePeople(user)]);
+    let name = table.title || "Untitled";
+    let spec;
+    if (viewId) {
+      const view = await requireView(user, viewId);
+      if (view.databasePageId !== table.id) throw new AppError("NOT_FOUND", "Not found");
+      spec = readViewSpec(view.spec, props);
+      name = `${name} - ${view.name}`;
+    } else spec = (await listViews(user, table.id, props))[0].spec;
+
+    const now = new Date();
+    const peopleMap = new Map(people.map((p) => [p.id, { name: p.name, email: "" }]));
+    const rows = withVolatile(await loadRows(table.id), props, { people: peopleMap, now });
+    const vctx: ViewCtx = { me: user.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now, people: new Map(people.map((p) => [p.id, p.name])) };
+    const shown = flat(applyView(rows, props, spec, vctx).groups);
+    const cols = visibleProps(spec, props);
+    const pctx: PropCtx = { people: peopleMap, now };
+    const cell = (r: (typeof shown)[number], p: Prop): unknown => {
+      const v = valueOf(r, p);
+      if (formatted) return textOf(p, v, pctx);
+      if (p.type === "formula" || p.type === "rollup") return rawComputed(v);
+      return v === null || v === undefined ? "" : REGISTRY[p.type].csvOut(p, v, pctx);
+    };
+    const csv = toCsv([cols.map((p) => p.name), ...shown.map((r) => cols.map((p) => cell(r, p)))]);
+
+    await db.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: table.id, action: "table.export", detail: { view: viewId, values: formatted ? "formatted" : "raw", rows: shown.length, columns: cols.length } });
+    const file = `${fileName(name)}.csv`;
+    return new Response(csv, {
+      headers: {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": `attachment; filename="${file.replace(/[^\x20-\x7e]|"/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file)}`,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  } catch (e) {
+    if (e instanceof AppError) return Response.json({ error: e.code === "NOT_FOUND" ? "This table doesn't exist or you can't open it." : e.message }, { status: e.code === "NOT_FOUND" ? 404 : 403 });
+    throw e;
+  }
+}

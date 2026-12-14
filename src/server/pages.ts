@@ -1,3 +1,4 @@
+import { generateKeyBetween } from "fractional-indexing";
 import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { pageStats } from "@/lib/teamspace";
@@ -298,7 +299,7 @@ export async function listTrash(user: CurrentUser) {
 
 /** Last sibling key in a home and parent, compared byte-wise like the client does. */
 export async function lastSiblingPosition(home: { teamspaceId: string | null; ownerId: string | null }, parentId: string | null) {
-  const [row] = await db
+  const rows = await db
     .select({ position: pages.position })
     .from(pages)
     .where(
@@ -309,6 +310,16 @@ export async function lastSiblingPosition(home: { teamspaceId: string | null; ow
       ),
     )
     .orderBy(sql`${pages.position} collate "C" desc`)
-    .limit(1);
-  return row?.position ?? null;
+    .limit(20);
+  // Skip keys fractional-indexing can't extend (e.g. hand-written "zzzz"), so one bad row can't block new pages.
+  return rows.map((r) => r.position).find(isValidKey) ?? null;
+}
+
+function isValidKey(k: string) {
+  try {
+    generateKeyBetween(k, null);
+    return true;
+  } catch {
+    return false;
+  }
 }

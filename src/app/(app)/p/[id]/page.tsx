@@ -2,13 +2,15 @@ import { notFound } from "next/navigation";
 import { PageView } from "@/components/page/PageView";
 import { DatabaseView } from "@/components/database/DatabaseView";
 import { RowProps } from "@/components/database/RowProps";
-import { getDatabase, getRowContext, rowCommentCounts } from "@/server/databases";
+import { getProps, getRowContext, rowCommentCounts, workspacePeople } from "@/server/databases";
+import { listViews, runView } from "@/server/views";
+import type { Prop } from "@/lib/props/types";
 import { AppError, getPage } from "@/server/pages";
 import { getPageExtras } from "@/server/page-data";
 
 import { getCurrentUser } from "@/server/session";
 
-export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const user = await getCurrentUser();
@@ -19,7 +21,22 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   // writes and collab makes the connection read-only.
   const homeLink = { name: home.name, iconEmoji: home.iconEmoji, iconUrl: home.iconUrl, href: page.teamspaceId ? `/t/${page.teamspaceId}` : "/" };
   if (page.kind === "database" && !page.deletedAt) {
-    const db = await getDatabase(user, page);
+    // Saved views (src/server/views.ts): ?v= picks the tab, ?q= searches, ?more=<n>:<group> is "Load more".
+    const sp = await searchParams;
+    const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+    const [props, people] = await Promise.all([getProps(page.id) as Promise<Prop[]>, workspacePeople(user)]);
+    const views = await listViews(user, page.id, props);
+    const active = views.find((v) => v.id === one(sp.v)) ?? views[0];
+    const search = one(sp.q).slice(0, 200);
+    const shown = Object.fromEntries(
+      [sp.more ?? []].flat().flatMap((m) => {
+        const i = m.indexOf(":");
+        const n = Number(m.slice(0, i));
+        return i > 0 && Number.isInteger(n) && n > 0 ? [[m.slice(i + 1), Math.min(n, 10_000)]] : [];
+      }),
+    );
+    const data = await runView(user, page.id, active.spec, { search, shown }, { props, people });
+    const rowIds = data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((s) => s.rows)]).map((r) => r.id);
     return (
       <DatabaseView
         key={page.id}
@@ -27,11 +44,17 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         home={homeLink}
         crumbs={crumbs}
         isFavorite={isFavorite}
-        {...db}
+        props={props}
+        people={people}
+        views={views}
+        activeId={active.id}
+        data={data}
+        search={search}
+        note={typeof page.props?.note === "string" ? page.props.note : null}
         level={level}
         publicLink={publicLink}
         userName={user.name}
-        commentCounts={await rowCommentCounts(db.rows.map((r) => r.id))}
+        commentCounts={await rowCommentCounts(rowIds)}
       />
     );
   }

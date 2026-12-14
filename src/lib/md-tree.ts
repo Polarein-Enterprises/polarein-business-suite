@@ -13,28 +13,31 @@ export function fileName(title: string): string {
   return !s || /^\.+$/.test(s) ? "Untitled" : s;
 }
 
-/** Zip entries for a tree, root first. Sibling names are made unique with " (2)", " (3)". */
-export function treeToFiles(pages: MdPage[]): { name: string; text: string }[] {
-  const kids = new Map<string | null, MdPage[]>();
+/** Each page with its path in the archive, no extension ("Page", "Page/Child"), root first. Sibling names are made unique with " (2)", " (3)". */
+export function treePaths<T extends { key: string; parent: string | null; title: string }>(pages: T[]): (T & { path: string })[] {
+  const kids = new Map<string | null, T[]>();
   const keys = new Set(pages.map((p) => p.key));
   for (const p of pages) {
     const parent = p.parent && keys.has(p.parent) ? p.parent : null;
     kids.set(parent, [...(kids.get(parent) ?? []), p]);
   }
-  const out: { name: string; text: string }[] = [];
+  const out: (T & { path: string })[] = [];
   const walk = (parent: string | null, dir: string) => {
     const used = new Set<string>();
     for (const p of kids.get(parent) ?? []) {
       let base = fileName(p.title);
       for (let n = 2; used.has(base.toLowerCase()); n++) base = `${fileName(p.title)} (${n})`;
       used.add(base.toLowerCase());
-      out.push({ name: `${dir}${base}.md`, text: pageMarkdown(p.title, p.markdown) });
+      out.push({ ...p, path: `${dir}${base}` });
       walk(p.key, `${dir}${base}/`);
     }
   };
   walk(null, "");
   return out;
 }
+
+/** Zip entries for a tree, root first. */
+export const treeToFiles = (pages: MdPage[]) => treePaths(pages).map((p) => ({ name: `${p.path}.md`, text: pageMarkdown(p.title, p.markdown) }));
 
 export const pageMarkdown = (title: string, body: string) => `# ${title.replace(/\s+/g, " ").trim() || "Untitled"}\n\n${body.trim()}\n`;
 

@@ -28,6 +28,11 @@ const CSS = `
   .pbs-print-body table { border-collapse: collapse; margin: 8px 0; } .pbs-print-body td, .pbs-print-body th { border: 1px solid var(--line-strong); padding: 4px 8px; text-align: left; }
   .pbs-print-body img { max-width: 100%; } .pbs-print-body a { text-decoration: underline; }
   .pbs-print-body hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+  .pbs-print-body figure[data-pbs-video] { margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+  .pbs-print-body figure[data-pbs-video] a { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; }
+  .pbs-print-body figure[data-pbs-video] img { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
+  .pbs-print-body [data-pbs-video-play] { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: grid; place-items: center; width: 56px; height: 56px; padding-left: 3px; font-size: 20px; color: #fff; background: rgb(0 0 0 / 0.6); border: 1px solid rgb(255 255 255 / 0.5); border-radius: 50%; }
+  .pbs-print-body figure[data-pbs-video] figcaption { font-size: 13px; color: var(--ink-2); }
   .pbs-print-toolbar { display: flex; justify-content: flex-end; gap: 8px; }
   @media print {
     @page { margin: 18mm 16mm; }
@@ -38,6 +43,9 @@ const CSS = `
     .pbs-print-hide, .pbs-print-toolbar { display: none !important; }
     .pbs-print-body h1, .pbs-print-body h2, .pbs-print-body h3 { break-after: avoid; }
     .pbs-print-body pre, .pbs-print-body table, .pbs-print-body img, .pbs-print-body blockquote { break-inside: avoid; }
+    .pbs-print-body figure[data-pbs-video] { break-inside: avoid; max-width: 480px; }
+    .pbs-print-body figure[data-pbs-video] a { border-color: #999; }
+    .pbs-print-body figure[data-pbs-video] figcaption { color: #333; }
   }
 `;
 

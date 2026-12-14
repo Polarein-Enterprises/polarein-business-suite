@@ -45,22 +45,11 @@ export function toEmbed(input: string): Embed | null {
   const parts = u.pathname.split("/").filter(Boolean);
   const out = (provider: string, src: string, height: Embed["height"] = "video"): Embed | null => (isAllowedEmbedSrc(src) ? { provider, src, height } : null);
 
-  if (h === "youtube.com" || h === "youtu.be" || h === "youtube-nocookie.com") {
-    const id =
-      h === "youtu.be" ? parts[0] : parts[0] === "watch" ? u.searchParams.get("v") : ["shorts", "embed", "live", "v"].includes(parts[0]) ? parts[1] : null;
-    if (!id || !ID.test(id)) return null;
-    const t = Number.parseInt(u.searchParams.get("t") ?? u.searchParams.get("start") ?? "", 10);
-    return out("YouTube", `https://www.youtube-nocookie.com/embed/${id}${t > 0 ? `?start=${t}` : ""}`);
-  }
-  if (h === "vimeo.com" || h === "player.vimeo.com") {
-    const id = parts.find((p) => /^\d+$/.test(p));
-    return id ? out("Vimeo", `https://player.vimeo.com/video/${id}`) : null;
-  }
+  const video = videoRef(u.href);
+  if (video) return out(video.provider, playerSrc(video));
+  if (["youtube.com", "youtu.be", "youtube-nocookie.com", "vimeo.com", "player.vimeo.com"].includes(h)) return null;
   if (h === "figma.com" && ["file", "design", "proto", "board", "slides"].includes(parts[0]) && parts[1] && ID.test(parts[1])) {
     return out("Figma", `https://embed.figma.com/${parts[0]}/${parts[1]}?embed-host=pbs${u.searchParams.get("node-id") ? `&node-id=${encodeURIComponent(u.searchParams.get("node-id")!)}` : ""}`, 450);
-  }
-  if (h === "loom.com" && (parts[0] === "share" || parts[0] === "embed") && parts[1] && ID.test(parts[1])) {
-    return out("Loom", `https://www.loom.com/embed/${parts[1]}`);
   }
   if ((h === "google.com" || h === "maps.google.com") && (parts[0] === "maps" || h === "maps.google.com")) {
     const rest = h === "maps.google.com" ? parts : parts.slice(1);
@@ -101,4 +90,102 @@ export function bareUrl(text: string): string | null {
   } catch {
     return null;
   }
+}
+
+/* Video embeds (YouTube, Vimeo, Loom): the lite player shows a thumbnail and loads the iframe on click. ---- */
+
+export type VideoProvider = "YouTube" | "Vimeo" | "Loom";
+export type VideoRef = { provider: VideoProvider; id: string; start: number };
+
+/** "90", "1:30", "1:02:03", "1m30s", "2h" as seconds; null when it isn't a time. */
+export function parseTime(input: string): number | null {
+  const t = input.trim().toLowerCase();
+  if (/^\d+$/.test(t)) return Number(t);
+  if (/^\d+(:[0-5]?\d){1,2}$/.test(t)) return t.split(":").reduce((a, p) => a * 60 + Number(p), 0);
+  const m = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+  return m && (m[1] || m[2] || m[3]) ? Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) : null;
+}
+
+/** 75 → "1:15", 3725 → "1:02:05". */
+export function formatTime(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  const mm = String(Math.floor(s / 60) % 60), ss = String(s % 60).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${mm.padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+}
+
+/** The provider, video id and start time (t= / start= / #t=) of a YouTube, Vimeo or Loom link, or null. */
+export function videoRef(input: string): VideoRef | null {
+  let u: URL;
+  try {
+    u = new URL(input.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  const h = host(u);
+  const parts = u.pathname.split("/").filter(Boolean);
+  const hash = new URLSearchParams(u.hash.slice(1));
+  const start = parseTime(u.searchParams.get("t") ?? u.searchParams.get("start") ?? hash.get("t") ?? "") ?? 0;
+  if (h === "youtube.com" || h === "youtu.be" || h === "youtube-nocookie.com") {
+    const id = h === "youtu.be" ? parts[0] : parts[0] === "watch" ? u.searchParams.get("v") : ["shorts", "embed", "live", "v"].includes(parts[0]) ? parts[1] : null;
+    return id && ID.test(id) ? { provider: "YouTube", id, start } : null;
+  }
+  if (h === "vimeo.com" || h === "player.vimeo.com") {
+    const id = parts.find((p) => /^\d+$/.test(p));
+    return id ? { provider: "Vimeo", id, start } : null;
+  }
+  if (h === "loom.com" && (parts[0] === "share" || parts[0] === "embed") && parts[1] && ID.test(parts[1])) return { provider: "Loom", id: parts[1], start };
+  return null;
+}
+
+export type PlayerOptions = { autoplay?: boolean; muted?: boolean; loop?: boolean; controls?: boolean; start?: number };
+
+/** The provider's player URL with our play options as its own query parameters. */
+export function playerSrc(v: VideoRef, o: PlayerOptions = {}): string {
+  const start = Math.floor(o.start || v.start);
+  const q = new URLSearchParams();
+  const flag = (k: string, on?: boolean, val = "1") => on && q.set(k, val);
+  if (v.provider === "YouTube") {
+    if (start > 0) q.set("start", String(start));
+    flag("autoplay", o.autoplay);
+    flag("mute", o.muted);
+    if (o.loop) q.set("loop", "1"), q.set("playlist", v.id); // YouTube loops a single video only as a playlist of one
+    flag("controls", o.controls === false, "0");
+    if (Object.keys(o).length) q.set("enablejsapi", "1"), q.set("playsinline", "1"), q.set("rel", "0"); // jsapi: default speed
+    const qs = q.toString();
+    return `https://www.youtube-nocookie.com/embed/${v.id}${qs ? `?${qs}` : ""}`;
+  }
+  if (v.provider === "Vimeo") {
+    flag("autoplay", o.autoplay);
+    flag("muted", o.muted);
+    flag("loop", o.loop);
+    flag("controls", o.controls === false, "0");
+    const qs = q.toString();
+    return `https://player.vimeo.com/video/${v.id}${qs ? `?${qs}` : ""}${start > 0 ? `#t=${start}s` : ""}`;
+  }
+  flag("autoplay", o.autoplay);
+  flag("muted", o.muted);
+  if (start > 0) q.set("t", String(start));
+  const qs = q.toString();
+  return `https://www.loom.com/embed/${v.id}${qs ? `?${qs}` : ""}`;
+}
+
+/** Hosts the thumbnail proxy (/api/thumb) may fetch from (https only). */
+export const THUMB_HOSTS = new Set(["i.ytimg.com", "i.vimeocdn.com", "cdn.loom.com"]);
+
+export function isThumbSrc(src: string): boolean {
+  try {
+    const u = new URL(src);
+    return u.protocol === "https:" && THUMB_HOSTS.has(u.hostname) && !u.username && !u.password && !u.port;
+  } catch {
+    return false;
+  }
+}
+
+export const youtubeThumb = (id: string) => `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`;
+
+/** What an <img> shows for a stored thumbnail: our own upload as is, an allowed provider image through the proxy, else nothing. */
+export function thumbSrc(stored: string): string {
+  if (/^\/api\/files\/[0-9a-f-]{36}$/.test(stored)) return stored;
+  return isThumbSrc(stored) ? `/api/thumb?u=${encodeURIComponent(stored)}` : "";
 }

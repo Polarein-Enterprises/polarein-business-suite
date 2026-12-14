@@ -1,0 +1,312 @@
+/*
+ * 7.2 view model (workspace-plan §3.4): what a saved view stores. Pure, shared by server and client.
+ * Writes go through validateViewSpec (strict: unknown property ids are refused); reads go through
+ * readViewSpec (lenient: bad or stale parts fall back to defaults, the rest is kept).
+ */
+import { z } from "zod";
+import type { CalcFn, OptionColor, Prop, PropType } from "@/lib/props/types";
+
+export type RelativeDate =
+  | "today" | "tomorrow" | "yesterday" | "this_week" | "last_week" | "next_week"
+  | "this_month" | "last_month" | "next_month" | "this_year" | "past_days" | "next_days";
+
+export type FilterOp =
+  | "is" | "is_not" | "contains" | "not_contains" | "starts_with" | "ends_with" | "empty" | "not_empty"
+  | "eq" | "neq" | "gt" | "lt" | "gte" | "lte"
+  | "group_is"
+  | "before" | "after" | "on_or_before" | "on_or_after" | "between" | "relative"
+  | "checked" | "unchecked";
+
+/** value may be a plain value, {token:"me"}, {relative, n?}, or for "between" a [from, to] pair of those. */
+export type Condition = { propId: string; op: FilterOp; value?: unknown };
+export type FilterGroup = { op: "and" | "or"; children: (Condition | FilterGroup)[] };
+export type Bucket = "day" | "week" | "month" | "quarter" | "year" | "relative" | { size: number };
+export type GroupBy = { propId: string; bucket?: Bucket; hideEmpty: boolean; order: "asc" | "desc" | "manual"; manual?: string[]; collapsed: string[] };
+export type ViewType = "table" | "board" | "list" | "gallery" | "calendar" | "timeline" | "chart";
+export type ViewSort = { propId: string; dir: "asc" | "desc" };
+export type ViewProp = { id: string; visible: boolean; width?: number; wrap?: boolean };
+export type ViewSpec = {
+  type: ViewType;
+  filter: FilterGroup;
+  sorts: ViewSort[];
+  group: GroupBy | null;
+  subGroup: GroupBy | null;
+  props: ViewProp[];
+  calcs: Record<string, CalcFn>;
+  frozen: number;
+  wrapAll: boolean;
+  lines: "rows" | "grid" | "none";
+  rowHeight: "compact" | "default" | "tall";
+  loadLimit: 10 | 25 | 50 | 100 | 500;
+  openIn: "side" | "center" | "full";
+  search: string;
+  card?: { preview: "none" | "cover" | "content" | "files"; filesPropId?: string; size: "s" | "m" | "l"; fit: boolean };
+  calendar?: { datePropId: string; weekends: boolean; start: "monday" | "sunday" };
+  timeline?: { startPropId: string; endPropId?: string; zoom: "day" | "week" | "month" | "quarter" | "year"; showTable: boolean; depPropId?: string };
+  chart?: {
+    kind: "bar" | "hbar" | "line" | "donut" | "number";
+    x?: { propId: string; bucket?: GroupBy["bucket"] };
+    y: { fn: CalcFn; propId?: string };
+    split?: string;
+    cumulative: boolean;
+    omitZero: boolean;
+    height: "s" | "m" | "l" | "xl";
+    labels: boolean;
+    grid: boolean;
+  };
+  colorRules: { filter: FilterGroup; color: OptionColor; target: "row" | string }[];
+};
+
+export const MAX_DEPTH = 3;
+export const MAX_CONDITIONS = 50;
+export const LOAD_LIMITS = [10, 25, 50, 100, 500] as const;
+export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline", "chart"] as const;
+export const RELATIVE_DATES = ["today", "tomorrow", "yesterday", "this_week", "last_week", "next_week", "this_month", "last_month", "next_month", "this_year", "past_days", "next_days"] as const;
+
+export const isGroup = (c: Condition | FilterGroup): c is FilterGroup => "children" in c;
+
+export const defaultSpec = (type: ViewType = "table"): ViewSpec => ({
+  type,
+  filter: { op: "and", children: [] },
+  sorts: [],
+  group: null,
+  subGroup: null,
+  props: [],
+  calcs: {},
+  frozen: 0,
+  wrapAll: false,
+  lines: "rows",
+  rowHeight: "default",
+  loadLimit: 50,
+  openIn: "full",
+  search: "",
+  colorRules: [],
+});
+
+/* ---------- operators and calculations per property type ---------- */
+
+/** How a property's values behave in filters, sorts, groups and calculations. */
+export type Kind = "text" | "number" | "select" | "status" | "list" | "date" | "checkbox" | "none";
+
+const FTYPE_KIND: Record<string, Kind> = { number: "number", text: "text", boolean: "checkbox", date: "date", person: "list", page: "list", list: "list", empty: "none" };
+
+export function kindOf(p: Pick<Prop, "type" | "config">): Kind {
+  switch (p.type as PropType) {
+    case "title": case "text": case "url": case "email": case "phone": return "text";
+    case "number": case "duration": case "unique_id": return "number";
+    case "select": return "select";
+    case "status": return "status";
+    case "multi_select": case "person": case "files": case "relation": case "created_by": case "edited_by": return "list";
+    case "date": case "created_time": case "edited_time": return "date";
+    case "checkbox": return "checkbox";
+    case "formula": return FTYPE_KIND[p.config?.formula?.type ?? "empty"] ?? "none";
+    case "rollup": return "number"; // ponytail: rollups read as numbers until 3C gives them a result type
+    default: return "none";
+  }
+}
+
+export const OPS: Record<Kind, FilterOp[]> = {
+  text: ["is", "is_not", "contains", "not_contains", "starts_with", "ends_with", "empty", "not_empty"],
+  number: ["eq", "neq", "gt", "lt", "gte", "lte", "empty", "not_empty"],
+  select: ["is", "is_not", "empty", "not_empty"],
+  status: ["is", "is_not", "group_is", "empty", "not_empty"],
+  list: ["contains", "not_contains", "empty", "not_empty"],
+  date: ["is", "before", "after", "on_or_before", "on_or_after", "between", "relative", "empty", "not_empty"],
+  checkbox: ["checked", "unchecked"],
+  none: ["empty", "not_empty"],
+};
+export const opsFor = (p: Pick<Prop, "type" | "config">) => OPS[kindOf(p)];
+
+export const OP_LABEL: Record<FilterOp, string> = {
+  is: "is", is_not: "is not", contains: "contains", not_contains: "does not contain", starts_with: "starts with", ends_with: "ends with",
+  empty: "is empty", not_empty: "is not empty",
+  eq: "=", neq: "≠", gt: ">", lt: "<", gte: "≥", lte: "≤",
+  group_is: "group is",
+  before: "is before", after: "is after", on_or_before: "is on or before", on_or_after: "is on or after", between: "is between", relative: "is within",
+  checked: "is checked", unchecked: "is not checked",
+};
+/** Operators that take no value. */
+export const NO_VALUE: FilterOp[] = ["empty", "not_empty", "checked", "unchecked"];
+
+const BASE_CALCS: CalcFn[] = ["count_all", "count_values", "count_unique", "count_empty", "count_not_empty", "percent_empty", "percent_not_empty"];
+export const CALCS: Record<Kind, CalcFn[]> = {
+  text: BASE_CALCS,
+  number: [...BASE_CALCS, "sum", "average", "median", "min", "max", "range"],
+  select: BASE_CALCS,
+  status: BASE_CALCS,
+  list: BASE_CALCS,
+  date: [...BASE_CALCS, "earliest", "latest", "date_range"],
+  checkbox: ["count_all", "checked", "unchecked", "percent_checked", "percent_unchecked"],
+  none: ["count_all"],
+};
+export const calcsFor = (p: Pick<Prop, "type" | "config">) => CALCS[kindOf(p)];
+
+export const CALC_LABEL: Record<CalcFn, string> = {
+  count_all: "Count all", count_values: "Count values", count_unique: "Count unique", count_empty: "Count empty", count_not_empty: "Count not empty",
+  percent_empty: "Percent empty", percent_not_empty: "Percent not empty",
+  sum: "Sum", average: "Average", median: "Median", min: "Min", max: "Max", range: "Range",
+  earliest: "Earliest date", latest: "Latest date", date_range: "Date range",
+  checked: "Checked", unchecked: "Unchecked", percent_checked: "Percent checked", percent_unchecked: "Percent unchecked",
+  show_original: "Show original", show_unique: "Show unique",
+};
+/** Footer label shown before the value ("Sum 1,240"). */
+export const CALC_SHORT: Partial<Record<CalcFn, string>> = {
+  count_all: "Count", count_values: "Values", count_unique: "Unique", count_empty: "Empty", count_not_empty: "Not empty",
+  percent_empty: "Empty", percent_not_empty: "Not empty", earliest: "Earliest", latest: "Latest", date_range: "Range",
+  percent_checked: "Checked", percent_unchecked: "Unchecked",
+};
+
+/* ---------- validation ---------- */
+
+const CALC_FNS = Object.keys(CALC_LABEL) as [CalcFn, ...CalcFn[]];
+const FILTER_OPS = Object.keys(OP_LABEL) as [FilterOp, ...FilterOp[]];
+const COLORS = ["gray", "blue", "pink", "olive", "teal", "green", "amber", "red", "purple"] as const;
+const propId = z.string().min(1).max(64);
+const bucket = z.union([z.enum(["day", "week", "month", "quarter", "year", "relative"]), z.object({ size: z.number().positive().max(1e12) })]);
+
+const condition = z.object({ propId, op: z.enum(FILTER_OPS), value: z.unknown().optional() });
+const filterGroup: z.ZodType<FilterGroup> = z.lazy(() => z.object({ op: z.enum(["and", "or"]), children: z.array(z.union([filterGroup, condition])).max(MAX_CONDITIONS) }));
+
+const groupBy = z.object({
+  propId,
+  bucket: bucket.optional(),
+  hideEmpty: z.boolean().default(false),
+  order: z.enum(["asc", "desc", "manual"]).default("asc"),
+  manual: z.array(z.string().max(200)).max(500).optional(),
+  collapsed: z.array(z.string().max(200)).max(500).default([]),
+});
+
+const FIELDS = {
+  type: z.enum(VIEW_TYPES),
+  filter: filterGroup,
+  sorts: z.array(z.object({ propId, dir: z.enum(["asc", "desc"]) })).max(10, "A view can have at most 10 sorts."),
+  group: groupBy.nullable(),
+  subGroup: groupBy.nullable(),
+  props: z.array(z.object({ id: propId, visible: z.boolean(), width: z.number().int().min(40).max(2000).optional(), wrap: z.boolean().optional() })).max(200),
+  calcs: z.record(z.string(), z.enum(CALC_FNS)),
+  frozen: z.number().int().min(0).max(10),
+  wrapAll: z.boolean(),
+  lines: z.enum(["rows", "grid", "none"]),
+  rowHeight: z.enum(["compact", "default", "tall"]),
+  loadLimit: z.union(LOAD_LIMITS.map((n) => z.literal(n)) as [z.ZodLiteral<10>, z.ZodLiteral<25>, z.ZodLiteral<50>, z.ZodLiteral<100>, z.ZodLiteral<500>]),
+  openIn: z.enum(["side", "center", "full"]),
+  search: z.string().max(200),
+  card: z.object({ preview: z.enum(["none", "cover", "content", "files"]), filesPropId: propId.optional(), size: z.enum(["s", "m", "l"]), fit: z.boolean() }).optional(),
+  calendar: z.object({ datePropId: propId, weekends: z.boolean(), start: z.enum(["monday", "sunday"]) }).optional(),
+  timeline: z
+    .object({ startPropId: propId, endPropId: propId.optional(), zoom: z.enum(["day", "week", "month", "quarter", "year"]), showTable: z.boolean(), depPropId: propId.optional() })
+    .optional(),
+  chart: z
+    .object({
+      kind: z.enum(["bar", "hbar", "line", "donut", "number"]),
+      x: z.object({ propId, bucket: bucket.optional() }).optional(),
+      y: z.object({ fn: z.enum(CALC_FNS), propId: propId.optional() }),
+      split: propId.optional(),
+      cumulative: z.boolean(),
+      omitZero: z.boolean(),
+      height: z.enum(["s", "m", "l", "xl"]),
+      labels: z.boolean(),
+      grid: z.boolean(),
+    })
+    .optional(),
+  colorRules: z.array(z.object({ filter: filterGroup, color: z.enum(COLORS), target: z.string().min(1).max(64) })).max(50),
+};
+
+/** Shape check for a whole spec (no property ids checked; see validateViewSpec). */
+export const viewSpecSchema = z.object(FIELDS);
+
+function depthOf(g: FilterGroup): number {
+  return 1 + Math.max(0, ...g.children.map((c) => (isGroup(c) ? depthOf(c) : 0)));
+}
+function conditionsOf(g: FilterGroup): Condition[] {
+  return g.children.flatMap((c) => (isGroup(c) ? conditionsOf(c) : [c]));
+}
+
+/** Every property id a spec refers to. */
+export function propIdsOf(s: ViewSpec): string[] {
+  const ids = [
+    ...conditionsOf(s.filter).map((c) => c.propId),
+    ...s.sorts.map((x) => x.propId),
+    ...(s.group ? [s.group.propId] : []),
+    ...(s.subGroup ? [s.subGroup.propId] : []),
+    ...s.props.map((p) => p.id),
+    ...Object.keys(s.calcs),
+    ...s.colorRules.flatMap((r) => [...conditionsOf(r.filter).map((c) => c.propId), ...(r.target === "row" ? [] : [r.target])]),
+  ];
+  if (s.card?.filesPropId) ids.push(s.card.filesPropId);
+  if (s.calendar) ids.push(s.calendar.datePropId);
+  if (s.timeline) ids.push(...[s.timeline.startPropId, s.timeline.endPropId, s.timeline.depPropId].filter((x): x is string => Boolean(x)));
+  if (s.chart) ids.push(...[s.chart.x?.propId, s.chart.y.propId, s.chart.split].filter((x): x is string => Boolean(x)));
+  return ids;
+}
+
+/**
+ * Strict check for a write: shape, filter depth ≤ 3, ≤ 50 conditions, and every property id must exist.
+ * Throws a ZodError with a plain-English message.
+ */
+export function validateViewSpec(raw: unknown, props: Pick<Prop, "id">[]): ViewSpec {
+  const known = new Set(props.map((p) => p.id));
+  return viewSpecSchema
+    .superRefine((s, ctx) => {
+      if (depthOf(s.filter) > MAX_DEPTH) ctx.addIssue({ code: "custom", message: `Filter groups can nest at most ${MAX_DEPTH} levels deep.` });
+      if (conditionsOf(s.filter).length > MAX_CONDITIONS) ctx.addIssue({ code: "custom", message: `A view can have at most ${MAX_CONDITIONS} filter conditions.` });
+      const unknown = propIdsOf(s as ViewSpec).find((id) => !known.has(id));
+      if (unknown) ctx.addIssue({ code: "custom", message: "This view refers to a property that no longer exists." });
+    })
+    .parse(raw) as ViewSpec;
+}
+
+/** Keeps the parts of a filter tree that are valid and refer to known properties; trims depth and count. */
+function cleanFilter(raw: unknown, known: Set<string>, depth = 1, budget = { n: MAX_CONDITIONS }): FilterGroup {
+  const g = raw as { op?: unknown; children?: unknown } | null;
+  const out: FilterGroup = { op: g?.op === "or" ? "or" : "and", children: [] };
+  if (!g || !Array.isArray(g.children)) return out;
+  for (const c of g.children) {
+    if (c && typeof c === "object" && "children" in c) {
+      if (depth < MAX_DEPTH) out.children.push(cleanFilter(c, known, depth + 1, budget));
+    } else {
+      const r = condition.safeParse(c);
+      if (r.success && known.has(r.data.propId) && budget.n-- > 0) out.children.push(r.data);
+    }
+  }
+  return out;
+}
+
+/**
+ * Lenient read of a stored spec: each field that fails its check falls back to the default, references to
+ * deleted properties are dropped, and properties missing from `props` are appended (new columns show up).
+ */
+export function readViewSpec(raw: unknown, props: Pick<Prop, "id">[]): ViewSpec {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const known = new Set(props.map((p) => p.id));
+  const out = defaultSpec();
+  for (const key of Object.keys(FIELDS) as (keyof typeof FIELDS)[]) {
+    if (r[key] === undefined) continue;
+    const p = FIELDS[key].safeParse(r[key]);
+    if (p.success) (out as Record<string, unknown>)[key] = p.data;
+  }
+  out.filter = cleanFilter(r.filter, known);
+  out.sorts = out.sorts.filter((s) => known.has(s.propId));
+  if (out.group && !known.has(out.group.propId)) out.group = null;
+  if (out.subGroup && (!out.group || !known.has(out.subGroup.propId))) out.subGroup = null;
+  out.calcs = Object.fromEntries(Object.entries(out.calcs).filter(([id]) => known.has(id)));
+  out.colorRules = out.colorRules
+    .filter((c) => c.target === "row" || known.has(c.target))
+    .map((c) => ({ ...c, filter: cleanFilter(c.filter, known) }));
+  const seen = new Set<string>();
+  out.props = out.props.filter((p) => known.has(p.id) && !seen.has(p.id) && seen.add(p.id));
+  for (const p of props) if (!seen.has(p.id)) out.props.push({ id: p.id, visible: true });
+  if (out.card?.filesPropId && !known.has(out.card.filesPropId)) out.card = { ...out.card, filesPropId: undefined };
+  if (out.calendar && !known.has(out.calendar.datePropId)) delete out.calendar;
+  if (out.timeline && !known.has(out.timeline.startPropId)) delete out.timeline;
+  if (out.chart && [out.chart.x?.propId, out.chart.y.propId, out.chart.split].some((id) => id && !known.has(id))) delete out.chart;
+  return out;
+}
+
+/** Columns in view order: visible ones only, title always first-class (never hidden). */
+export function visibleProps<P extends Pick<Prop, "id" | "type">>(spec: ViewSpec, props: P[]): P[] {
+  const byId = new Map(props.map((p) => [p.id, p]));
+  const ordered = spec.props.map((v) => ({ v, p: byId.get(v.id) })).filter((x): x is { v: ViewProp; p: P } => Boolean(x.p));
+  for (const p of props) if (!spec.props.some((v) => v.id === p.id)) ordered.push({ v: { id: p.id, visible: true }, p });
+  return ordered.filter((x) => x.v.visible || x.p.type === "title").map((x) => x.p);
+}

@@ -7,6 +7,7 @@
 import type { Metadata } from "next";
 import { galleryCover } from "@/lib/page-options";
 import { PublicBody } from "@/components/share/PublicPage";
+import { HeroBox } from "@/components/page-tools/Cover";
 import { loadPublicPage } from "@/server/public-share";
 
 const ROBOTS = { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } };
@@ -29,6 +30,14 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
     );
   const { page } = data;
   const gallery = galleryCover(page.coverUrl);
+  // The icon and title, as the editor placed them: on the cover, or below it.
+  const hero = page.coverUrl ? page.heroPos : null;
+  const identity = (
+    <>
+      {page.iconEmoji ? <div className="text-[44px] leading-none">{page.iconEmoji}</div> : null}
+      <h1 className="text-[32px] leading-tight font-semibold tracking-[-0.01em]">{page.title || "Untitled"}</h1>
+    </>
+  );
   return (
     <div className="min-h-dvh">
       <div className="flex h-10 items-center justify-between border-b border-line px-4 text-sm text-ink-3">
@@ -37,15 +46,18 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
       </div>
       {page.coverUrl ? (
         <div
-          className="h-[30vh] max-h-72 w-full bg-cover"
+          className="relative h-[30vh] max-h-72 w-full overflow-hidden bg-cover"
           style={gallery ? { background: gallery.css } : { backgroundImage: `url(${page.coverUrl})`, backgroundPosition: `center ${page.coverPosition}%` }}
-        />
+        >
+          {hero ? (
+            <HeroBox pos={hero} cover={page.coverUrl} className="w-[min(720px,calc(100%-32px))] gap-3">
+              {identity}
+            </HeroBox>
+          ) : null}
+        </div>
       ) : null}
       <main className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 pt-10 pb-24">
-        <header className={page.coverUrl && page.iconEmoji ? "-mt-20 flex flex-col gap-3" : "flex flex-col gap-3"}>
-          {page.iconEmoji ? <div className="text-[44px] leading-none">{page.iconEmoji}</div> : null}
-          <h1 className="text-[32px] leading-tight font-semibold tracking-[-0.01em]">{page.title || "Untitled"}</h1>
-        </header>
+        {hero ? null : <header className={page.coverUrl && page.iconEmoji ? "-mt-20 flex flex-col gap-3" : "flex flex-col gap-3"}>{identity}</header>}
         {data.table ? (
           <div className="overflow-x-auto">
             <table className="num w-full border-collapse text-base">

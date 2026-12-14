@@ -29,6 +29,12 @@ const CSS = `
   .pbs-public-body img { max-width: 100%; border-radius: 4px; } .pbs-public-body a[href] { text-decoration: underline; }
   .pbs-public-body a[data-unshared] { color: var(--ink-2); }
   .pbs-public-body hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+  .pbs-public-body figure[data-pbs-video] { margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+  .pbs-public-body figure[data-pbs-video] a { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; }
+  .pbs-public-body figure[data-pbs-video] img { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
+  .pbs-public-body [data-pbs-video-play] { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: grid; place-items: center; width: 56px; height: 56px; padding-left: 3px; font-size: 20px; color: #fff; background: rgb(0 0 0 / 0.6); border: 1px solid rgb(255 255 255 / 0.5); border-radius: 50%; }
+  .pbs-public-body figure[data-pbs-video] figcaption { font-size: 13px; color: var(--ink-2); }
+  .pbs-public-body [data-pbs-component] { border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; margin: 6px 0; color: var(--ink-3); font-size: 13px; }
 `;
 
 function ThreadView({ thread }: { thread: Thread }) {
@@ -123,7 +129,8 @@ export function PublicBody({ token, level, blocks, threads: initial }: { token: 
         {blocks.map((b) => {
           const own = canComment ? threads.filter((t) => t.blockId === b.id) : [];
           return (
-            <div key={b.id} data-block-id={b.id} className="group/block relative">
+            // id: links sent for one block (/s/<token>#<block id>) scroll to it, and :target outlines it.
+            <div key={b.id} id={b.id} data-block-id={b.id} className="group/block relative scroll-mt-24 rounded-xs target:outline-2 target:outline-offset-4 target:outline-ink">
               <div dangerouslySetInnerHTML={{ __html: b.html }} />
               {canComment ? (
                 <button

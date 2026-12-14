@@ -1,25 +1,43 @@
 "use client";
 
-/* Cell editors, one per property type. Shared by the table view and a row page's property list. */
+/* Cell editors and displays, one per property type. Shared by the table view, a row page's property list and component blocks. */
 import { Popover as RP } from "radix-ui";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { COLOR_VAR, nextColor, type Prop, type PropOption, type PropType } from "@/lib/db-props";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { PropOption, PropType } from "@/lib/props/types";
+import { COLOR_VAR, dateConfig, nextColor, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
+import { fillOf, formatDuration, formatNumber, parseDuration, parseNumber } from "@/lib/number-format";
+import { uploadFile } from "@/lib/upload-client";
 import {
+  IconArrowUpRight,
   IconCalendar,
   IconCheck,
   IconCheckbox,
+  IconClock,
+  IconClose,
+  IconDocument,
+  IconFlag,
+  IconInbox,
   IconLink,
+  IconMeetings,
   IconMultiSelect,
   IconNumber,
+  IconPlay,
+  IconSearch,
   IconSelect,
+  IconSliders,
   IconStatus,
   IconText,
+  IconUpload,
   IconUser,
+  IconUsers,
   type IconProps,
 } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { DatePicker } from "@/components/ui/DatePicker";
+import { DateReminder } from "./DateReminder"; // 4C
 
 export type Person = { id: string; name: string };
+type Prop = AnyProp;
 
 export const TYPE_ICON: Record<PropType, (p: IconProps) => ReactNode> = {
   title: IconText,
@@ -32,6 +50,19 @@ export const TYPE_ICON: Record<PropType, (p: IconProps) => ReactNode> = {
   date: IconCalendar,
   checkbox: IconCheckbox,
   url: IconLink,
+  email: IconInbox,
+  phone: IconMeetings,
+  files: IconDocument,
+  duration: IconClock,
+  formula: IconSliders,
+  relation: IconArrowUpRight,
+  rollup: IconSearch,
+  button: IconPlay,
+  created_time: IconClock,
+  edited_time: IconClock,
+  created_by: IconUser,
+  edited_by: IconUsers,
+  unique_id: IconFlag,
 };
 
 const inputClass = "h-9 w-full min-w-0 bg-transparent px-2 text-ink-2 outline-none placeholder:text-ink-3 focus:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink-3";
@@ -47,7 +78,13 @@ export function OptionChip({ option }: { option: PropOption }) {
 }
 
 /** Text-like input that keeps its own draft and saves on blur or Enter. Escape puts the saved value back. */
-function DraftInput({ value, onCommit, parse, ...rest }: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+function DraftInput({
+  value,
+  onCommit,
+  parse,
+  onDone,
+  ...rest
+}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; onDone?: () => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
   const ref = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(value);
   useEffect(() => {
@@ -63,7 +100,7 @@ function DraftInput({ value, onCommit, parse, ...rest }: { value: string; onComm
       ref={ref}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
+      onBlur={() => (commit(), onDone?.())}
       onKeyDown={(e) => {
         if (e.key === "Enter") ref.current?.blur();
         if (e.key === "Escape") {
@@ -81,6 +118,73 @@ export function TitleInput({ value, onCommit, ...rest }: { value: string; onComm
   return <DraftInput value={value} onCommit={onCommit} placeholder="Untitled" maxLength={500} {...rest} />;
 }
 
+/** A link-like text cell (URL, email, phone): the input, plus a button that opens the link. */
+function LinkCell({ value, href, label, onChange, open, ...rest }: { value: unknown; href: (v: string) => string; label: string; onChange: (v: unknown) => void; open: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+  const v = typeof value === "string" ? value : "";
+  return (
+    <span className="flex items-center">
+      <DraftInput aria-label={label} value={v} onCommit={(x) => onChange(x.trim() || null)} {...rest} />
+      {v ? (
+        <a href={href(v)} target="_blank" rel="noreferrer" aria-label={`${open} ${v}`} className="grid size-7 shrink-0 place-items-center text-ink-3 hover:text-ink">
+          <IconLink size={14} />
+        </a>
+      ) : null}
+    </span>
+  );
+}
+
+/** Number display: the formatted value, as a bar or ring when the column asks for one. */
+export function NumberDisplay({ prop, value }: { prop: Prop; value: unknown }) {
+  if (typeof value !== "number") return null;
+  const fmt = prop.config?.number;
+  const text = formatNumber(value, fmt);
+  if (!fmt?.display || fmt.display === "number") return <span className="num truncate">{text}</span>;
+  const fill = fillOf(value, fmt);
+  const stroke = COLOR_VAR[fmt.color ?? "blue"];
+  return (
+    <span className="flex w-full min-w-0 items-center gap-2">
+      <span className="num shrink-0">{text}</span>
+      {fmt.display === "bar" ? (
+        <span aria-hidden className="h-1 min-w-6 flex-1 overflow-hidden rounded-full bg-line">
+          <span className="block h-full rounded-full" style={{ width: `${fill * 100}%`, background: stroke }} />
+        </span>
+      ) : (
+        <svg aria-hidden width="16" height="16" viewBox="0 0 16 16" className="shrink-0 -rotate-90">
+          <circle cx="8" cy="8" r="6" fill="none" stroke="var(--line)" strokeWidth="2" />
+          <circle cx="8" cy="8" r="6" fill="none" stroke={stroke} strokeWidth="2" strokeDasharray={`${fill * 37.7} 37.7`} strokeLinecap="round" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
+/** Number or duration: shows the formatted value, edits the raw one. */
+function NumberCell({ prop, value, label, onChange }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void }) {
+  const [edit, setEdit] = useState(false);
+  const duration = prop.type === "duration";
+  const n = typeof value === "number" ? value : null;
+  if (edit)
+    return (
+      <DraftInput
+        autoFocus
+        onFocus={(e) => e.currentTarget.select()}
+        aria-label={label}
+        inputMode={duration ? "text" : "decimal"}
+        placeholder={duration ? "hh:mm" : undefined}
+        className={cx(inputClass, "num text-right")}
+        value={n === null ? "" : duration ? formatDuration(n) : String(n)}
+        parse={(v) => !v.trim() || (duration ? parseDuration(v) : parseNumber(v)) !== null}
+        onCommit={(v) => onChange(v.trim() ? (duration ? parseDuration(v) : parseNumber(v)) : null)}
+        onDone={() => setEdit(false)}
+      />
+    );
+  return (
+    <button type="button" aria-label={label} onClick={() => setEdit(true)} onFocus={() => setEdit(true)} className={cx(inputClass, "flex items-center justify-end text-right")}>
+      {duration ? n !== null ? <span className="num">{formatDuration(n)}</span> : null : <NumberDisplay prop={prop} value={value} />}
+    </button>
+  );
+}
+
 export function Cell({
   prop,
   value,
@@ -88,6 +192,7 @@ export function Cell({
   onChange,
   onOptions,
   label,
+  row,
 }: {
   prop: Prop;
   value: unknown;
@@ -97,6 +202,8 @@ export function Cell({
   onOptions: (options: PropOption[]) => Promise<unknown>;
   /** Accessible name, e.g. "Status of Fix login". */
   label: string;
+  /** The row, for types that read it rather than a stored cell (created time, unique ID, formula). */
+  row?: AnyRow;
 }) {
   switch (prop.type) {
     case "title":
@@ -104,29 +211,16 @@ export function Cell({
     case "text":
       return <DraftInput aria-label={label} value={(value as string) ?? ""} onCommit={(v) => onChange(v || null)} />;
     case "url":
-      return (
-        <span className="group/url flex items-center">
-          <DraftInput aria-label={label} value={(value as string) ?? ""} onCommit={(v) => onChange(v.trim() || null)} />
-          {value ? (
-            <a href={/^[a-z]+:/i.test(String(value)) ? String(value) : String(value).includes("@") ? `mailto:${value}` : `https://${value}`} target="_blank" rel="noreferrer" aria-label={`Open ${value}`} className="grid size-7 shrink-0 place-items-center text-ink-3 hover:text-ink">
-              <IconLink size={14} />
-            </a>
-          ) : null}
-        </span>
-      );
+      return <LinkCell value={value} label={label} onChange={onChange} open="Open" href={(v) => (/^[a-z]+:/i.test(v) ? v : v.includes("@") ? `mailto:${v}` : `https://${v}`)} />;
+    case "email":
+      return <LinkCell value={value} label={label} onChange={onChange} open="Email" type="email" href={(v) => `mailto:${v}`} />;
+    case "phone":
+      return <LinkCell value={value} label={label} onChange={onChange} open="Call" type="tel" href={(v) => `tel:${v.replace(/[^\d+]/g, "")}`} />;
     case "number":
-      return (
-        <DraftInput
-          aria-label={label}
-          inputMode="decimal"
-          className={cx(inputClass, "num text-right")}
-          value={value === null || value === undefined ? "" : String(value)}
-          parse={(v) => !v.trim() || Number.isFinite(Number(v))}
-          onCommit={(v) => onChange(v.trim() ? Number(v) : null)}
-        />
-      );
+    case "duration":
+      return <NumberCell prop={prop} value={value} label={label} onChange={onChange} />;
     case "date":
-      return <input type="date" aria-label={label} value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value || null)} className={cx(inputClass, "num [color-scheme:dark]", !value && "[&:not(:hover,:focus)]:text-transparent [&:not(:hover,:focus)::-webkit-calendar-picker-indicator]:opacity-0")} />;
+      return <DateCell prop={prop} value={value} label={label} onChange={onChange} rowId={row?.id} />;
     case "checkbox":
       return (
         <span className="flex h-9 items-center px-2">
@@ -138,8 +232,29 @@ export function Cell({
     case "multi_select":
       return <OptionPicker prop={prop} value={value} onChange={onChange} onOptions={onOptions} label={label} />;
     case "person":
-      return <PersonPicker people={people} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} label={label} />;
+      return <PersonPicker people={people} single={prop.config?.person?.limit === 1} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} label={label} />;
+    case "files":
+      return <FilesCell prop={prop} value={value} label={label} onChange={onChange} rowId={row?.id} />;
+    default:
+      return <CellDisplay prop={prop} value={row ? valueOf(row, prop) : value} people={people} />;
   }
+}
+
+/** A value shown read-only: computed and automatic types, and any type where editing isn't allowed. */
+export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
+  const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
+  const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
+  if (err) return <span className="flex h-9 items-center px-2 text-sm text-off-track" title={err}>Error</span>;
+  if (prop.type === "number") return <span className="flex h-9 items-center justify-end px-2"><NumberDisplay prop={prop} value={value} /></span>;
+  if (prop.type === "formula" && typeof value === "boolean")
+    return (
+      <span className="flex h-9 items-center px-2">
+        <input type="checkbox" disabled checked={value} aria-label={prop.name} className="size-4 accent-[var(--ink)]" />
+      </span>
+    );
+  const text = REGISTRY[prop.type] ? textOf(prop, value, { people: map }) : "";
+  const numeric = typeof value === "number" || prop.type === "unique_id";
+  return <span className={cx("flex h-9 min-w-0 items-center px-2 text-ink-2", numeric && "num justify-end")}><span className="truncate">{text}</span></span>;
 }
 
 function Picker({ label, display, children, open, setOpen }: { label: string; display: ReactNode; children: ReactNode; open: boolean; setOpen: (o: boolean) => void }) {
@@ -159,6 +274,64 @@ function Picker({ label, display, children, open, setOpen }: { label: string; di
 
 const pickItem = "flex min-h-8 w-full items-center gap-2 rounded-xs px-2 text-left text-base text-ink-2 outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-ink-3";
 
+function DateCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
+  const [open, setOpen] = useState(false);
+  const cfg = dateConfig(prop);
+  return (
+    <Picker label={label} open={open} setOpen={setOpen} display={<span className="num truncate text-ink-2">{textOf(prop, value)}</span>}>
+      <div className="p-1">
+        <DatePicker value={typeof value === "string" ? value : null} onChange={onChange} time={cfg.time !== "none"} range={cfg.range} onDone={() => setOpen(false)} />
+        {rowId ? <DateReminder rowId={rowId} propId={prop.id} timed={cfg.time !== "none"} hasDate={typeof value === "string" && value !== ""} /> /* 4C */ : null}
+      </div>
+    </Picker>
+  );
+}
+
+function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const files = Array.isArray(value) ? (value as FileValue[]) : [];
+  const max = prop.config?.files?.max ?? 100;
+  const add = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const added: FileValue[] = [];
+      for (const f of [...list].slice(0, Math.max(0, max - files.length))) added.push({ name: f.name.slice(0, 255), url: await uploadFile(f, rowId) });
+      onChange(max === 1 ? added.slice(-1) : [...files, ...added]);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  };
+  return (
+    <Picker label={label} open={open} setOpen={setOpen} display={<span className="truncate text-ink-2">{files.map((f) => f.name).join(", ")}</span>}>
+      <div className="flex max-h-64 flex-col overflow-y-auto">
+        {files.map((f, i) => (
+          <span key={f.url + i} className="flex min-h-8 items-center gap-2 px-2">
+            <a href={f.url} target="_blank" rel="noreferrer" className="flex-1 truncate text-base text-ink-2 hover:text-ink">
+              {f.name}
+            </a>
+            <button type="button" aria-label={`Remove ${f.name}`} onClick={() => onChange(files.filter((_, j) => j !== i))} className="grid size-6 place-items-center text-ink-3 hover:text-ink">
+              <IconClose size={14} />
+            </button>
+          </span>
+        ))}
+      </div>
+      <input ref={input} type="file" multiple={max > 1} hidden onChange={(e) => void add(e.target.files)} />
+      <button type="button" className={pickItem} disabled={busy || (max > 1 && files.length >= max)} onClick={() => input.current?.click()}>
+        <IconUpload size={14} /> {busy ? "Uploading…" : files.length && max === 1 ? "Replace file" : "Upload a file"}
+      </button>
+      {error ? <p role="alert" className="px-2 py-1 text-sm text-off-track">{error}</p> : null}
+    </Picker>
+  );
+}
+
 function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop; value: unknown; onChange: (v: unknown) => void; onOptions: (o: PropOption[]) => Promise<unknown>; label: string }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -177,7 +350,7 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
   const create = async () => {
     const name = q.trim();
     if (!name) return;
-    const option: PropOption = { id: crypto.randomUUID().slice(0, 8), name, color: nextColor(prop.options) };
+    const option: PropOption = { id: crypto.randomUUID().slice(0, 8), name, color: nextColor(prop.options), ...(prop.type === "status" ? { group: "todo" as const } : {}) };
     setQ("");
     await onOptions([...prop.options, option]);
     if (multi) onChange([...selected, option.id]);
@@ -228,7 +401,7 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
   );
 }
 
-function PersonPicker({ people, value, onChange, label }: { people: Person[]; value: string[]; onChange: (v: unknown) => void; label: string }) {
+function PersonPicker({ people, value, onChange, label, single }: { people: Person[]; value: string[]; onChange: (v: unknown) => void; label: string; single?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const names = value.map((id) => people.find((p) => p.id === id)?.name ?? "Former member");
@@ -247,7 +420,18 @@ function PersonPicker({ people, value, onChange, label }: { people: Person[]; va
         {shown.map((p) => {
           const on = value.includes(p.id);
           return (
-            <button key={p.id} type="button" className={pickItem} aria-pressed={on} onClick={() => onChange(on ? value.filter((x) => x !== p.id) : [...value, p.id])}>
+            <button
+              key={p.id}
+              type="button"
+              className={pickItem}
+              aria-pressed={on}
+              onClick={() => {
+                if (single) {
+                  onChange(on ? null : [p.id]);
+                  setOpen(false);
+                } else onChange(on ? value.filter((x) => x !== p.id) : [...value, p.id]);
+              }}
+            >
               <span className="flex-1 truncate">{p.name}</span>
               {on ? <IconCheck size={14} className="text-ink" /> : null}
             </button>

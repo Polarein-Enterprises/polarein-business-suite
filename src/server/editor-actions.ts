@@ -7,7 +7,7 @@ import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "./db";
-import { getSidebar } from "./pages";
+import { getPage, getSidebar } from "./pages";
 import { getCurrentUser } from "./session";
 
 /**
@@ -38,7 +38,7 @@ export async function listNotifications() {
   const user = await getCurrentUser();
   const n = schema.notifications;
   return db
-    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: n.pageId, pageTitle: schema.pages.title, pageIcon: schema.pages.iconEmoji, actorName: schema.users.name })
+    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: n.pageId, pageTitle: schema.pages.title, pageIcon: schema.pages.iconEmoji, actorName: schema.users.name, detail: n.detail })
     .from(n)
     .innerJoin(schema.pages, eq(schema.pages.id, n.pageId))
     .leftJoin(schema.users, eq(schema.users.id, n.actorId))
@@ -57,4 +57,10 @@ export async function setNotificationsRead(ids: string[] | null, read: boolean) 
     .set({ readAt: read ? new Date() : null })
     .where(and(eq(n.userId, user.id), v ? inArray(n.id, v) : undefined));
   revalidatePath("/inbox");
+}
+
+/** The breadcrumb block (4A): the page's home, its ancestors and its title, as the page header shows them. */
+export async function getPageCrumbs(pageId: string) {
+  const { page, home, crumbs } = await getPage(await getCurrentUser(), z.uuid().parse(pageId));
+  return { home: { name: home.name, iconEmoji: home.iconEmoji, iconUrl: home.iconUrl, href: page.teamspaceId ? `/t/${page.teamspaceId}` : "/" }, crumbs, title: page.title };
 }

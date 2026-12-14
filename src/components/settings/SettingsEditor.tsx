@@ -2,8 +2,9 @@
 
 /*
  * Settings, VS Code style: categories at the left, a search box, one row per setting with a
- * "Modified" marker and Reset, and a JSON view like settings.json. Changes preview at once by
- * setting the CSS variables on <html>, and save after a short pause.
+ * "Modified" marker and Reset, and a JSON view like settings.json. Two layers: "For me" (users.settings)
+ * and "Workspace defaults" (workspaces.settings), which everyone inherits until they pick their own.
+ * Changes preview at once by setting the CSS variables and data attributes on <html>, and save after a short pause.
  */
 import { useEffect, useId, useRef, useState } from "react";
 import {
@@ -12,19 +13,24 @@ import {
   FAMILIES,
   LH_MAX,
   LH_MIN,
-  SETTINGS,
+  PERSON_DEFS,
   SIZE_MAX,
   SIZE_MIN,
+  WORKSPACE_DEFS,
+  allSettingsSchema,
   isFamilyId,
   normalize,
   parseSettingsJson,
+  resolveSettings,
   settingsSchema,
   toCssVars,
+  toDataAttrs,
   type SettingDef,
   type SettingKey,
   type Settings,
 } from "@/lib/appearance";
-import { saveSettings } from "@/server/settings-actions";
+import { workspaceSettingsSchema } from "@/lib/workspace-settings";
+import { saveSettings, saveWorkspaceSettings } from "@/server/settings-actions";
 import { Button } from "@/components/ui/Button";
 import { Input, Textarea, fieldClass } from "@/components/ui/Input";
 import { Kbd } from "@/components/ui/Kbd";
@@ -33,45 +39,73 @@ import { cx } from "@/components/ui/cx";
 
 const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace';
 
-/** Live preview: set every variable on <html>; "initial" makes an unset section fall back to the global value. */
-function applyVars(s: Settings) {
+/** Live preview: set every variable and data attribute on <html>; "initial" makes an unset section fall back to the global value. */
+function applyPreview(s: Settings) {
   const vars = toCssVars(s);
   for (const k of ALL_VARS) document.documentElement.style.setProperty(k, vars[k] ?? "initial");
+  for (const [attr, v] of Object.entries(toDataAttrs(s))) document.documentElement.setAttribute(attr, v);
 }
 
 const familyLabel = (v: string) => (isFamilyId(v) ? FAMILIES[v].label : v);
 type SetFn = (key: SettingKey, value: string | number | boolean | undefined) => void;
+type Scope = "me" | "workspace";
 
-export function SettingsEditor({ initial }: { initial: Settings }) {
-  const [settings, setSettings] = useState(initial);
+/** Groups in display order: [section ids, anchor, heading, intro]. */
+const GROUPS: [SettingDef["section"][], string, string, string][] = [
+  [["global"], "global", "Global", ""],
+  [["sidebar", "editor", "tables", "headings", "code", "ui"], "sections", "Sections", "Each section inherits the global setting until you change it."],
+  [["theme"], "theme", "Theme and layout", "Reckon's look is the default. A view or page can still pick its own where noted."],
+  [["pages"], "pages", "Pages", "Defaults for every page. A page’s own choice in its ⋯ menu wins."],
+  [["formats"], "formats", "Dates and numbers", "How tables show dates, times and amounts."],
+  [["notifications"], "notifications", "Notifications", "When people send you things or show you a page, and what the Send dialog starts with."],
+  [["workspace"], "workspace-only", "Workspace only", "Time zone, history and embeds for the whole workspace."],
+];
+
+export function SettingsEditor({ initial, workspace: initialWorkspace }: { initial: Settings; workspace: Settings }) {
+  const [scope, setScope] = useState<Scope>("me");
+  const [mine, setMine] = useState(initial);
+  const [workspace, setWorkspace] = useState(initialWorkspace);
   const [query, setQuery] = useState("");
   const [json, setJson] = useState<string | null>(null);
   const [jsonErrors, setJsonErrors] = useState<string[]>([]);
   const [status, setStatus] = useState<string>("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+  // What a value falls back to when unset: built-in for the workspace, built-in + workspace for a person.
+  const inherited = resolveSettings(DEFAULTS, workspace, null);
+  const base = scope === "me" ? inherited : DEFAULTS;
+  const settings = scope === "me" ? mine : workspace;
+
   const commit = (raw: Settings, delay = 400) => {
-    const next = normalize(raw);
-    setSettings(next);
-    applyVars(next);
+    const next = normalize(raw, base);
+    if (scope === "me") setMine(next);
+    else setWorkspace(next);
+    applyPreview(scope === "me" ? resolveSettings(DEFAULTS, workspace, next) : resolveSettings(DEFAULTS, next, mine));
     setStatus("Saving…");
     clearTimeout(timer.current);
+    const save = scope === "me" ? saveSettings : saveWorkspaceSettings;
     timer.current = setTimeout(async () => {
-      const r = await saveSettings(next);
+      const r = await save(next);
       setStatus(r.ok ? "Saved" : r.error);
     }, delay);
   };
   const set: SetFn = (key, value) => commit({ ...settings, [key]: value });
 
+  const switchScope = (s: Scope) => {
+    clearTimeout(timer.current);
+    setScope(s);
+    setJson(null);
+    setJsonErrors([]);
+    setStatus("");
+  };
+
   const q = query.trim().toLowerCase();
-  const visible = SETTINGS.filter((d) => !q || `${d.title} ${d.key} ${d.description}`.toLowerCase().includes(q));
-  const global = visible.filter((d) => d.section === "global");
-  const sections = visible.filter((d) => d.section !== "global" && d.section !== "pages");
-  const pageDefs = visible.filter((d) => d.section === "pages");
+  const visible = (scope === "me" ? PERSON_DEFS : WORKSPACE_DEFS).filter((d) => !q || `${d.title} ${d.key} ${d.description}`.toLowerCase().includes(q));
+  const groups = GROUPS.map(([ids, anchor, heading, intro]) => ({ anchor, heading, intro, defs: visible.filter((d) => ids.includes(d.section)) })).filter((g) => g.defs.length);
   const modifiedCount = Object.keys(settings).length;
 
   const saveJson = () => {
-    const r = parseSettingsJson(json ?? "");
+    const r = parseSettingsJson(json ?? "", scope === "me" ? settingsSchema : workspaceSettingsSchema, base);
     if (!r.ok) return setJsonErrors(r.errors);
     setJsonErrors([]);
     setJson(JSON.stringify(r.settings, null, 2));
@@ -89,23 +123,52 @@ export function SettingsEditor({ initial }: { initial: Settings }) {
       <div className="grid gap-8 min-[900px]:grid-cols-[148px_minmax(0,1fr)]">
         <nav aria-label="Settings categories" className="flex flex-col gap-0.5 text-base min-[900px]:sticky min-[900px]:top-10 min-[900px]:self-start">
           <a href="#appearance" aria-current="true" className="flex h-8 items-center font-semibold text-ink">
-            Appearance
+            {scope === "me" ? "For me" : "Workspace defaults"}
+          </a>
+          {groups.map((g) => (
+            <a key={g.anchor} href={`#${g.anchor}`} className="flex h-8 items-center pl-3 text-ink-2 hover:text-ink">
+              {g.heading}
+            </a>
+          ))}
+          <a href="#preview" className="flex h-8 items-center pl-3 text-ink-2 hover:text-ink">
+            Preview
+          </a>
+          <a href="#workspace" className="mt-2 flex h-8 items-center font-semibold text-ink-2 hover:text-ink">
+            Workspace
           </a>
           {[
-            ["#global", "Global"],
-            ["#sections", "Sections"],
-            ["#preview", "Preview"],
+            ["#email", "Email"],
+            ["#sent-mail", "Sent mail"],
           ].map(([href, label]) => (
             <a key={href} href={href} className="flex h-8 items-center pl-3 text-ink-2 hover:text-ink">
               {label}
             </a>
           ))}
-          <a href="#pages" className="mt-2 flex h-8 items-center font-semibold text-ink-2 hover:text-ink">
-            Pages
-          </a>
         </nav>
 
         <div id="appearance" className="flex min-w-0 flex-col gap-6">
+          <div role="tablist" aria-label="Which settings" className="flex gap-4 border-b border-line">
+            {(
+              [
+                ["me", "For me"],
+                ["workspace", "Workspace defaults"],
+              ] as const
+            ).map(([s, label]) => (
+              <button
+                key={s}
+                type="button"
+                role="tab"
+                aria-selected={scope === s}
+                onClick={() => switchScope(s)}
+                className={cx("-mb-px h-9 border-b text-base", scope === s ? "border-ink font-semibold text-ink" : "border-transparent text-ink-2 hover:text-ink")}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {scope === "workspace" ? (
+            <p className="-mt-3 text-sm text-ink-2">Everyone in the workspace starts with these. A person’s own setting wins over them, and a page or view’s own choice wins over both.</p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <Input
               type="search"
@@ -139,7 +202,7 @@ export function SettingsEditor({ initial }: { initial: Settings }) {
             </Button>
           </div>
           <p aria-live="polite" className="-mt-4 min-h-[18px] text-sm text-ink-3">
-            {status || (modifiedCount ? `${modifiedCount} modified` : "All defaults")}
+            {status || (modifiedCount ? `${modifiedCount} modified` : scope === "me" ? "No settings of your own" : "All built-in defaults")}
           </p>
 
           {json !== null ? (
@@ -188,39 +251,18 @@ export function SettingsEditor({ initial }: { initial: Settings }) {
             </section>
           ) : (
             <>
-              {global.length ? (
-                <section id="global" aria-labelledby="settings-global" className="flex flex-col">
-                  <h2 id="settings-global" className="pb-1 text-md font-semibold">
-                    Global
+              {groups.map((g) => (
+                <section key={`${scope}-${g.anchor}`} id={g.anchor} aria-labelledby={`settings-${g.anchor}`} className="flex flex-col">
+                  <h2 id={`settings-${g.anchor}`} className={cx("text-md font-semibold", !g.intro && "pb-1")}>
+                    {g.heading}
                   </h2>
-                  {global.map((d) => (
-                    <Row key={d.key} def={d} settings={settings} set={set} />
+                  {g.intro ? <p className="pb-1 text-sm text-ink-3">{g.intro}</p> : null}
+                  {g.defs.map((d) => (
+                    <Row key={`${scope}-${d.key}`} def={d} settings={settings} base={base} fromWorkspace={scope === "me" && inherited[d.key] !== DEFAULTS[d.key as keyof typeof DEFAULTS]} set={set} />
                   ))}
                 </section>
-              ) : null}
-              {sections.length ? (
-                <section id="sections" aria-labelledby="settings-sections" className="flex flex-col">
-                  <h2 id="settings-sections" className="text-md font-semibold">
-                    Sections
-                  </h2>
-                  <p className="pb-1 text-sm text-ink-3">Each section inherits the global setting until you change it.</p>
-                  {sections.map((d) => (
-                    <Row key={d.key} def={d} settings={settings} set={set} />
-                  ))}
-                </section>
-              ) : null}
-              {pageDefs.length ? (
-                <section id="pages" aria-labelledby="settings-pages" className="flex flex-col">
-                  <h2 id="settings-pages" className="text-md font-semibold">
-                    Pages
-                  </h2>
-                  <p className="pb-1 text-sm text-ink-3">Defaults for every page. A page’s own choice in its ⋯ menu wins.</p>
-                  {pageDefs.map((d) => (
-                    <Row key={d.key} def={d} settings={settings} set={set} />
-                  ))}
-                </section>
-              ) : null}
-              {!global.length && !sections.length && !pageDefs.length ? <p className="text-base text-ink-3">No settings match “{query}”.</p> : null}
+              ))}
+              {!groups.length ? <p className="text-base text-ink-3">No settings match “{query}”.</p> : null}
             </>
           )}
 
@@ -231,12 +273,14 @@ export function SettingsEditor({ initial }: { initial: Settings }) {
   );
 }
 
-function Row({ def, settings, set }: { def: SettingDef; settings: Settings; set: SetFn }) {
+function Row({ def, settings, base, fromWorkspace, set }: { def: SettingDef; settings: Settings; base: Settings; fromWorkspace: boolean; set: SetFn }) {
   const id = useId();
   const value = settings[def.key];
   const modified = value !== undefined;
   const [prefix, name] = def.title.includes(": ") ? def.title.split(": ") : ["", def.title];
-  const control = { id, def, value, set, describedBy: `${id}-desc` };
+  const fallback = base[def.key];
+  const control = { id, def, value, fallback, set, describedBy: `${id}-desc` };
+  const shownFallback = def.choices?.find(([v]) => v === fallback)?.[1] ?? (typeof fallback === "boolean" ? (fallback ? "On" : "Off") : String(fallback));
   return (
     <div className={cx("flex flex-col gap-1 border-l py-3 pl-4", modified ? "border-ink" : "border-transparent")}>
       <div className="flex flex-wrap items-baseline gap-x-2">
@@ -259,6 +303,7 @@ function Row({ def, settings, set }: { def: SettingDef; settings: Settings; set:
       </div>
       <p id={`${id}-desc`} className="text-sm text-ink-2">
         {def.description}
+        {fromWorkspace ? <span className="text-ink-3"> Workspace default: {shownFallback}.</span> : null}
       </p>
       <div className="mt-1">
         {def.kind === "family" ? (
@@ -267,6 +312,8 @@ function Row({ def, settings, set }: { def: SettingDef; settings: Settings; set:
           <ChoiceControl {...control} />
         ) : def.kind === "toggle" ? (
           <ToggleControl {...control} />
+        ) : def.kind === "text" ? (
+          <TextControl {...control} />
         ) : (
           <NumberControl {...control} />
         )}
@@ -275,15 +322,15 @@ function Row({ def, settings, set }: { def: SettingDef; settings: Settings; set:
   );
 }
 
-type ControlProps = { id: string; def: SettingDef; value: string | number | boolean | undefined; set: SetFn; describedBy: string };
-const fallbackOf = (def: SettingDef) => (DEFAULTS as Record<string, string | number | boolean>)[def.key];
+type Value = string | number | boolean | undefined;
+type ControlProps = { id: string; def: SettingDef; value: Value; fallback: Value; set: SetFn; describedBy: string };
 
-function ChoiceControl({ id, def, value, set, describedBy }: ControlProps) {
+function ChoiceControl({ id, def, value, fallback, set, describedBy }: ControlProps) {
   return (
     <select
       id={id}
       aria-describedby={describedBy}
-      value={String(value ?? fallbackOf(def))}
+      value={String(value ?? fallback)}
       onChange={(e) => set(def.key, e.target.value)}
       className={cx(fieldClass, "h-8 max-w-64 border-line-input px-2 text-base")}
     >
@@ -296,8 +343,8 @@ function ChoiceControl({ id, def, value, set, describedBy }: ControlProps) {
   );
 }
 
-function ToggleControl({ id, def, value, set, describedBy }: ControlProps) {
-  const on = typeof value === "boolean" ? value : Boolean(fallbackOf(def));
+function ToggleControl({ id, def, value, fallback, set, describedBy }: ControlProps) {
+  const on = typeof value === "boolean" ? value : Boolean(fallback);
   return (
     <label className="flex w-fit items-center gap-2 text-base text-ink-2">
       <input id={id} type="checkbox" aria-describedby={describedBy} checked={on} onChange={(e) => set(def.key, e.target.checked)} className="size-4 accent-[var(--color-ink)]" />
@@ -348,7 +395,7 @@ function FamilyControl({ id, def, value, set, describedBy, global }: ControlProp
             onChange={(e) => {
               const v = e.target.value;
               setText(v);
-              const ok = settingsSchema.shape[def.key].safeParse(v.trim()).success;
+              const ok = allSettingsSchema.shape[def.key].safeParse(v.trim()).success;
               setError(ok || !v.trim() ? "" : "Use only letters, digits, spaces, hyphens, commas and quotes.");
               if (ok) set(def.key, v.trim());
             }}
@@ -365,16 +412,16 @@ function FamilyControl({ id, def, value, set, describedBy, global }: ControlProp
   );
 }
 
-function NumberControl({ id, def, value, set, describedBy }: ControlProps) {
+function NumberControl({ id, def, value, fallback: fb, set, describedBy }: ControlProps) {
   const lh = def.kind === "lineHeight";
-  const fallback = def.key === "global.fontSize" ? DEFAULTS["global.fontSize"] : lh ? DEFAULTS["editor.lineHeight"] : undefined;
+  const fallback = typeof fb === "number" ? fb : undefined;
   const shown = typeof value === "number" ? value : fallback;
   const [draft, setDraft] = useState(shown?.toString() ?? "");
   // Follow outside changes (Reset, JSON), but not while the draft already says the same number.
   useEffect(() => {
     setDraft((d) => (d !== "" && Number(d) === shown ? d : (shown?.toString() ?? "")));
   }, [shown]);
-  const [min, max, step] = lh ? [LH_MIN, LH_MAX, 0.1] : [SIZE_MIN, SIZE_MAX, 1];
+  const [min, max, step] = lh ? [LH_MIN, LH_MAX, 0.1] : def.kind === "number" ? [def.min ?? 0, def.max ?? 9999, 1] : [SIZE_MIN, SIZE_MAX, 1];
   const valid = (n: number) => Number.isFinite(n) && n >= min && n <= max && (lh || Number.isInteger(n));
   return (
     <div className="flex items-center gap-3">
@@ -400,9 +447,37 @@ function NumberControl({ id, def, value, set, describedBy }: ControlProps) {
         className="num max-w-28"
       />
       <span className="text-sm text-ink-3">
-        {lh ? `${min} to ${max}` : `px, ${min} to ${max}`}
+        {lh ? `${min} to ${max}` : `${def.unit ?? "px"}, ${min} to ${max}`}
         {fallback === undefined && value === undefined ? " · inherited" : ""}
       </span>
+    </div>
+  );
+}
+
+/** Free text, checked against the setting's schema; saved once valid, cleared when emptied. */
+function TextControl({ id, def, value, fallback, set, describedBy }: ControlProps) {
+  const [draft, setDraft] = useState(typeof value === "string" ? value : "");
+  const [error, setError] = useState("");
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Input
+        id={id}
+        value={draft}
+        placeholder={String(fallback ?? "") || "None"}
+        aria-describedby={describedBy}
+        aria-invalid={error ? true : undefined}
+        spellCheck={false}
+        onChange={(e) => {
+          const v = e.target.value;
+          setDraft(v);
+          if (!v.trim()) return setError(""), set(def.key, undefined);
+          const r = allSettingsSchema.shape[def.key].safeParse(v.trim());
+          setError(r.success ? "" : (r.error.issues[0]?.message ?? "Check the value."));
+          if (r.success) set(def.key, v.trim());
+        }}
+        className="max-w-md"
+      />
+      {error ? <p className="text-sm text-off-track-ink">{error}</p> : null}
     </div>
   );
 }

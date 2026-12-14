@@ -1,7 +1,7 @@
 "use client";
 
 /*
- * /templates: page and table templates, saved ones first, then built-ins. Search, filter (All / Pages /
+ * /templates: page and table templates, saved ones first, then built-ins, then saved page components. Search, filter (All / Pages /
  * Tables, Mine), and per template Preview (side sheet), Use (pick a destination, then open it), and for
  * your own saved ones Rename, Edit description and Delete. Actions reuse page-tools.ts and database-actions.ts.
  */
@@ -11,26 +11,30 @@ import { useEffect, useState, useTransition } from "react";
 import { createDatabase, deleteDbTemplate, renameDbTemplate } from "@/server/database-actions";
 import { createPageFromTemplate, deletePageTemplate, renamePageTemplate } from "@/server/page-tools";
 import { previewTemplate, setTemplateDescription, type TemplatePreview, type TemplateRow } from "@/server/templates";
+import { deleteSavedComponent, renameSavedComponent } from "@/server/component-actions";
 import { Destinations } from "@/components/page-tools/Destinations";
 import { frame } from "@/components/page-tools/HistoryPanel";
 import { menuClass, itemClass } from "@/components/database/AddMenu";
 import { Button, IconButton } from "@/components/ui/Button";
-import { Dialog, Sheet } from "@/components/ui/Dialog";
+import { Dialog, DialogClose, Sheet } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
-import { IconMore, IconPage, IconSearch, IconTable } from "@/components/ui/icons";
+import { IconMore, IconPage, IconSearch, IconTable, IconTemplate } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { SkeletonGroup, SkeletonText } from "@/components/ui/Skeleton";
 
-type Kind = "page" | "table";
+type Kind = TemplateRow["kind"];
 type Open = { what: "use" | "rename" | "describe" | "delete" | "preview"; row: TemplateRow } | null;
 
 const SECTIONS: [Kind, string][] = [
   ["page", "Page templates"],
   ["table", "Table templates"],
+  ["component", "Components"],
 ];
 const FILTERS: [Kind | "all", string][] = [
   ["all", "All"],
   ["page", "Pages"],
   ["table", "Tables"],
+  ["component", "Components"],
 ];
 const tabClass = "h-8 border-b-2 border-transparent px-1 text-sm text-ink-2 hover:text-ink aria-pressed:border-ink aria-pressed:font-semibold aria-pressed:text-ink";
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { dateStyle: "medium" });
@@ -83,7 +87,17 @@ export function TemplatesView({ rows }: { rows: TemplateRow[] }) {
                 ))}
               </ul>
             ) : (
-              <p className="border-b border-line py-3 text-sm text-ink-3">{query ? `No ${kind} templates match “${q}”.` : mine ? `You haven't saved a ${kind} template. Save one from its ⋯ menu.` : "None yet."}</p>
+              <p className="border-b border-line py-3 text-sm text-ink-3">
+                {kind === "component"
+                  ? query
+                    ? `No components match “${q}”.`
+                    : "None saved yet. On a page, select blocks and use + Component ▸ Save selection, or a block's ⋮⋮ menu ▸ Save as component."
+                  : query
+                    ? `No ${kind} templates match “${q}”.`
+                    : mine
+                      ? `You haven't saved a ${kind} template. Save one from its ⋯ menu.`
+                      : "None yet."}
+              </p>
             )}
           </section>
         );
@@ -99,7 +113,7 @@ export function TemplatesView({ rows }: { rows: TemplateRow[] }) {
 }
 
 function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpen: (what: NonNullable<Open>["what"]) => void }) {
-  const Fallback = r.kind === "page" ? IconPage : IconTable;
+  const Fallback = r.kind === "page" ? IconPage : r.kind === "table" ? IconTable : IconTemplate;
   const meta = [r.creator ?? (r.builtin ? null : "Someone"), r.createdAt ? day(r.createdAt) : null, r.subpages ? `${r.subpages} subpage${r.subpages === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ");
   return (
     <li style={{ "--i": index } as React.CSSProperties} className="enter flex items-start gap-3 border-b border-line py-3">
@@ -119,9 +133,11 @@ function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpe
         <Button size="sm" variant="ghost" onClick={() => onOpen("preview")}>
           Preview
         </Button>
-        <Button size="sm" onClick={() => onOpen("use")}>
-          Use
-        </Button>
+        {r.kind === "component" ? null : (
+          <Button size="sm" onClick={() => onOpen("use")}>
+            Use
+          </Button>
+        )}
         {r.mine ? (
           <DM.Root modal={false}>
             <DM.Trigger asChild>
@@ -194,15 +210,52 @@ function PreviewSheet({ row, onClose, onUse }: { row: TemplateRow; onClose: () =
       description={row.description ?? (row.builtin ? "Built-in template" : undefined)}
       className="sm:w-[560px]"
       footer={
-        <Button variant="primary" onClick={onUse}>
-          Use template
-        </Button>
+        row.kind === "component" ? (
+          <p className="text-sm text-ink-3">Insert it on any page from + Component ▸ My components.</p>
+        ) : (
+          <Button variant="primary" onClick={onUse}>
+            Use template
+          </Button>
+        )
       }
     >
-      {preview === undefined ? <p className="text-sm text-ink-3">Loading preview…</p> : null}
+      {/* The preview's own shape per kind: the page frame, block rows, or the table with its row count under it. */}
+      {preview === undefined ? (
+        <SkeletonGroup label="Loading preview…">
+          {row.kind === "page" ? (
+            <div className="h-[min(560px,60dvh)] w-full rounded-md border border-line p-4">
+              <SkeletonText lines={6} className="text-base" gap="8px" />
+            </div>
+          ) : row.kind === "component" ? (
+            <div className="flex flex-col">
+              {[0, 1, 2].map((i) => (
+                <SkeletonText key={i} lines={1} className="border-b border-line py-2 text-base" />
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col rounded-md border border-line">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <SkeletonText key={i} lines={1} className={cx("border-b border-line px-3 text-sm last:border-b-0", i ? "py-1.5" : "py-2")} />
+                ))}
+              </div>
+              <SkeletonText lines={1} className="w-32 text-sm" />
+            </div>
+          )}
+        </SkeletonGroup>
+      ) : null}
       {preview === null ? <p className="text-sm text-ink-3">This template no longer exists.</p> : null}
       {preview && "html" in preview ? (
         <iframe title={`Preview of ${row.name}`} sandbox="" srcDoc={frame(preview.html || "<p style='color:#888'>This template is empty.</p>")} className="h-[min(560px,60dvh)] w-full rounded-md border border-line" />
+      ) : null}
+      {preview && "blocks" in preview ? (
+        <ol className="flex flex-col">
+          {preview.blocks.map((b, i) => (
+            <li key={i} className="border-b border-line py-2 text-base text-ink-2">
+              {b}
+            </li>
+          ))}
+        </ol>
       ) : null}
       {preview && "columns" in preview ? (
         <div className="flex flex-col gap-4">
@@ -249,7 +302,9 @@ function TextDialog({ row, field, onClose }: { row: TemplateRow; field: "name" |
           ? await setTemplateDescription(row.kind, row.id, value)
           : row.kind === "page"
             ? await renamePageTemplate(row.id, value)
-            : await renameDbTemplate(row.id, value);
+            : row.kind === "table"
+              ? await renameDbTemplate(row.id, value)
+              : await renameSavedComponent(row.id, value);
       if (!r.ok) return setError(r.error);
       onClose();
       router.refresh();
@@ -261,9 +316,9 @@ function TextDialog({ row, field, onClose }: { row: TemplateRow; field: "name" |
       title={field === "name" ? "Rename template" : "Edit description"}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
           <Button variant="primary" disabled={pending || (field === "name" && !value.trim())} onClick={save}>
             Save
           </Button>
@@ -298,15 +353,15 @@ function DeleteDialog({ row, onClose }: { row: TemplateRow; onClose: () => void 
       description={`“${row.name}” will be deleted for everyone. Pages and tables made from it stay. This can't be undone.`}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
           <Button
             variant="danger"
             disabled={pending}
             onClick={() =>
               start(async () => {
-                const r = row.kind === "page" ? await deletePageTemplate(row.id) : await deleteDbTemplate(row.id);
+                const r = row.kind === "page" ? await deletePageTemplate(row.id) : row.kind === "table" ? await deleteDbTemplate(row.id) : await deleteSavedComponent(row.id);
                 if (!r.ok) return setError(r.error);
                 onClose();
                 router.refresh();

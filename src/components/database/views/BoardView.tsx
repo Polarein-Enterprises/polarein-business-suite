@@ -1,0 +1,251 @@
+"use client";
+
+/*
+ * 7.2 board view (TB-3, PBS-7.2.3): one column per group of the view's group property (status, select,
+ * multi-select, person or checkbox), cards in each. Dragging a card to another column writes the group property
+ * (boardMove, src/lib/views/board.ts) through the shell's optimistic `act`: the card lands in its new column at
+ * once and the server's refresh confirms it. Drag is the app's @dnd-kit context: grab a card anywhere, or focus
+ * its grip and press Space (arrows pick a column, Space drops, Escape cancels).
+ * ponytail: no reordering inside a column, no column drag (manual group order) and no swimlanes; a sub-group's
+ * rows show flat in their column. Add them with a position-per-view store.
+ */
+import { useEffect, useState } from "react";
+import { useDndMonitor, useDraggable } from "@dnd-kit/core";
+import { DragCard, handles, noNativeDrag, useDropTarget, type DragData } from "@/components/dnd/DndProvider";
+import { addRow, setCell } from "@/server/database-actions";
+import type { TableRow } from "@/server/views";
+import type { Prop } from "@/lib/props/types";
+import { ALL, EMPTY } from "@/lib/views/apply";
+import { boardGroupable, boardMove } from "@/lib/views/board";
+import { visibleProps } from "@/lib/views/spec";
+import { IconChevronDown, IconGrip, IconPlus } from "@/components/ui/icons";
+import { cx } from "@/components/ui/cx";
+import { OptionChip } from "../cells";
+import type { ViewProps, ViewState } from "../DatabaseView";
+import { CardFields, CardPreview, cardOf, LayoutMenu, RowLink, useRowOpen, ViewBar, type Card } from "./cards";
+
+type Group = ViewState["data"]["groups"][number];
+const COL_W = { s: "w-56", m: "w-64", l: "w-80" } as const;
+const rowsOf = (g: Group) => (g.sub ? g.sub.flatMap((s) => s.rows) : g.rows);
+
+export function BoardView(v: ViewProps) {
+  const { databaseId, spec, setSpec, state, act, people, readOnly: ro, specReadOnly, loadMore } = v;
+  const groupProp = spec.group ? state.props.find((p) => p.id === spec.group!.propId) : undefined;
+  const candidate = state.props.find((p) => p.type === "status") ?? state.props.find(boardGroupable);
+
+  // A new board has no group yet: group it by the first status (else select, person…) property.
+  useEffect(() => {
+    if (!spec.group && candidate && !specReadOnly) setSpec({ group: { propId: candidate.id, hideEmpty: false, order: "asc", collapsed: [] } });
+  }, [spec.group, candidate?.id, specReadOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const { link, peek } = useRowOpen(v);
+  const card = cardOf(spec);
+  const fields = visibleProps(spec, state.props).filter((p) => p.type !== "title");
+  const writable = Boolean(groupProp && boardGroupable(groupProp) && !ro);
+  const [dragging, setDragging] = useState<string | null>(null);
+
+  /** Moves a row between columns in the shown result, so the card lands before the server confirms. */
+  const moveCard = (row: TableRow, from: string, to: string, value: unknown) => (s: ViewState): ViewState => {
+    const moved = { ...row, props: { ...row.props, [groupProp!.id]: value } };
+    const groups = s.data.groups.map((g) => {
+      if (g.key === from) return { ...g, count: g.count - 1, rows: g.rows.filter((r) => r.id !== row.id), sub: g.sub?.map((x) => ({ ...x, rows: x.rows.filter((r) => r.id !== row.id) })) };
+      if (g.key === to) return g.sub ? { ...g, count: g.count + 1, sub: g.sub.map((x, i) => (i ? x : { ...x, rows: [moved, ...x.rows] })) } : { ...g, count: g.count + 1, rows: [moved, ...g.rows] };
+      return g;
+    });
+    return { ...s, data: { ...s.data, groups } };
+  };
+
+  useDndMonitor({
+    onDragStart: ({ active }) => {
+      const d = active.data.current as (DragData & { from?: string }) | undefined;
+      if (d?.kind === "row" && d.scope === databaseId) setDragging(d.id ?? null);
+    },
+    onDragCancel: () => setDragging(null),
+    onDragEnd: ({ active, over }) => {
+      setDragging(null);
+      const d = active.data.current as (DragData & { from: string }) | undefined;
+      const to = (over?.data.current as { group?: string } | undefined)?.group;
+      if (d?.kind !== "row" || d.scope !== databaseId || to === undefined || !groupProp || !d.id) return;
+      const row = state.data.groups.flatMap(rowsOf).find((r) => r.id === d.id);
+      const move = row && boardMove(groupProp, row.props[groupProp.id] ?? null, d.from, to);
+      if (!row || !move) return;
+      void act(moveCard(row, d.from, to, move.value), () => setCell(row.id, groupProp.id, move.value));
+    },
+  });
+
+  const newIn = (key: string) => {
+    void act(
+      (s) => s,
+      async () => {
+        const r = await addRow(databaseId);
+        if (!r.ok || !groupProp) return r;
+        const move = boardMove(groupProp, null, EMPTY, key);
+        return move ? setCell(r.data, groupProp.id, move.value) : r;
+      },
+    );
+  };
+
+  const bar = (
+    <ViewBar>
+      <LayoutMenu spec={spec} setSpec={setSpec} props={state.props} disabled={specReadOnly} cards />
+    </ViewBar>
+  );
+  if (!groupProp || state.data.groups[0]?.key === ALL) {
+    return (
+      <div className="flex flex-col">
+        {bar}
+        <p className="border-y border-line py-3 text-sm text-ink-3">
+          {candidate ? "Grouping this board…" : "A board needs a status, select, multi-select, person or checkbox property to make its columns. Add one, then group by it."}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col">
+      {bar}
+      <div className="pbs-scroll-fade flex min-h-48 gap-3 overflow-x-auto pb-3">
+        {state.data.groups.map((g) => (
+          <Column
+            key={g.key}
+            group={g}
+            prop={groupProp}
+            scope={databaseId}
+            accepts={writable}
+            width={COL_W[card.size]}
+            onNew={writable && (g.key === EMPTY || boardMove(groupProp, null, EMPTY, g.key)) ? () => newIn(g.key) : undefined}
+            onMore={g.sub ? undefined : () => loadMore(g.key, g.rows.length)}
+          >
+            {rowsOf(g).map((r, i) => (
+              <BoardCard key={r.id} row={r} i={i} from={g.key} scope={databaseId} card={card} fields={fields} people={people} link={link(r)} draggable={writable} dimmed={dragging === r.id} props={state.props} />
+            ))}
+          </Column>
+        ))}
+      </div>
+      {peek}
+    </div>
+  );
+}
+
+function Column({
+  group: g,
+  prop,
+  scope,
+  accepts,
+  width,
+  onNew,
+  onMore,
+  children,
+}: {
+  group: Group;
+  prop: Prop;
+  scope: string;
+  accepts: boolean;
+  width: string;
+  onNew?: () => void;
+  onMore?: () => void;
+  children: React.ReactNode;
+}) {
+  const label = g.label || "No value";
+  // `group` rides along on the target's data: the board's drag monitor reads it to know where the card landed.
+  const target = { accepts: ["row" as const], scope, label, disabled: !accepts, group: g.key };
+  const { setNodeRef, isOver } = useDropTarget(target);
+  const option = prop.options.find((o) => o.id === g.key);
+  const shown = rowsOf(g).length;
+  return (
+    <section ref={setNodeRef} aria-label={label} data-over={isOver || undefined} className={cx("drop-target flex shrink-0 flex-col gap-2 rounded-md p-1", width)}>
+      <header className="flex h-8 items-center gap-2 px-1">
+        {option ? <OptionChip option={option} /> : <span className="truncate text-sm font-semibold text-ink">{label}</span>}
+        <span className="num text-sm text-ink-3">{g.count}</span>
+      </header>
+      {children}
+      {onMore && g.count > shown ? (
+        <button type="button" onClick={onMore} className="num flex h-8 items-center gap-2 px-1 text-left text-sm text-ink-3 hover:text-ink">
+          <IconChevronDown size={14} /> Load more <span>({g.count - shown} more)</span>
+        </button>
+      ) : null}
+      {onNew ? (
+        <button type="button" onClick={onNew} className="flex h-8 items-center gap-2 px-1 text-left text-sm text-ink-3 hover:text-ink">
+          <IconPlus size={14} /> New
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+function BoardCard({
+  row,
+  i,
+  from,
+  scope,
+  card,
+  fields,
+  props,
+  people,
+  link,
+  draggable,
+  dimmed,
+}: {
+  row: TableRow;
+  i: number;
+  from: string;
+  scope: string;
+  card: Card;
+  fields: Prop[];
+  props: Prop[];
+  people: ViewProps["people"];
+  link: ReturnType<ReturnType<typeof useRowOpen>["link"]>;
+  draggable: boolean;
+  dimmed: boolean;
+}) {
+  const label = row.title || "Untitled";
+  const body = (
+    <>
+      <CardPreview row={row} card={card} props={props} />
+      <div className="flex flex-col gap-1.5 px-2.5 py-2">
+        <RowLink row={row} link={link} className="text-base font-medium" />
+        <CardFields row={row} props={fields} people={people} />
+      </div>
+    </>
+  );
+  const d = useDraggable({
+    id: `row:${row.id}`,
+    disabled: !draggable,
+    attributes: { roleDescription: "draggable card" },
+    data: {
+      kind: "row",
+      id: row.id,
+      label,
+      scope,
+      from,
+      page: { id: row.id, title: label },
+      overlay: () => <DragCard className="flex-col items-stretch gap-0 overflow-hidden border border-line-strong p-0">{body}</DragCard>,
+    } satisfies DragData & { from: string },
+  });
+  const h = handles(d.listeners);
+  return (
+    <div
+      ref={d.setNodeRef}
+      style={{ "--i": i } as React.CSSProperties}
+      {...(draggable ? h.pointer : {})}
+      {...noNativeDrag}
+      className={cx(
+        "enter group relative flex touch-manipulation flex-col overflow-hidden rounded-sm border border-line bg-canvas hover:border-line-strong",
+        dimmed && "opacity-40",
+      )}
+    >
+      {body}
+      {draggable ? (
+        <button
+          type="button"
+          {...d.attributes}
+          {...h.keys}
+          aria-label={`Move ${label}`}
+          className="absolute top-1 right-1 z-10 grid size-6 place-items-center rounded-xs text-ink-3 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:outline-1 focus-visible:outline-ink-3 pointer-coarse:opacity-100"
+        >
+          <IconGrip size={14} />
+        </button>
+      ) : null}
+    </div>
+  );
+}

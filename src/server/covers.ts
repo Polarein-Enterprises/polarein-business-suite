@@ -10,7 +10,7 @@ import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { cleanName, MAX_UPLOAD_BYTES, sniffMime } from "@/lib/files";
-import { isCoverValue } from "@/lib/page-options";
+import { heroPosSchema, isCoverValue, type HeroPos } from "@/lib/page-options";
 import { checkCoverLink } from "@/lib/ssrf";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
@@ -84,12 +84,15 @@ export async function coverFromLink(link: string, pageId?: string | null): Promi
   }
 }
 
-/** Teamspace header cover: same values and rules as a page cover; null removes it. Members who can edit only. */
-export async function setTeamspaceCover(teamspaceId: string, input: { coverUrl?: string | null; coverPosition?: number }): Promise<Result<null>> {
+/**
+ * Teamspace header cover: same values and rules as a page cover; null removes it. `titlePos` places the logo,
+ * name and meta line on the cover (null: below it). Members who can edit only.
+ */
+export async function setTeamspaceCover(teamspaceId: string, input: { coverUrl?: string | null; coverPosition?: number; titlePos?: HeroPos | null }): Promise<Result<null>> {
   try {
     const user = await getCurrentUser();
     const v = z
-      .object({ id: z.uuid(), coverUrl: z.string().refine(isCoverValue, "Pick a cover from the gallery or upload an image.").nullable().optional(), coverPosition: z.number().min(0).max(100).optional() })
+      .object({ id: z.uuid(), coverUrl: z.string().refine(isCoverValue, "Pick a cover from the gallery or upload an image.").nullable().optional(), coverPosition: z.number().min(0).max(100).optional(), titlePos: heroPosSchema.nullable().optional() })
       .parse({ id: teamspaceId, ...input });
     await requireTeamspace(user, v.id);
     if (v.coverUrl && isFileUrl(v.coverUrl)) {
@@ -98,7 +101,7 @@ export async function setTeamspaceCover(teamspaceId: string, input: { coverUrl?:
     }
     await db
       .update(schema.teamspaces)
-      .set({ ...(v.coverUrl !== undefined ? { coverUrl: v.coverUrl, coverPosition: 50 } : {}), ...(v.coverPosition !== undefined ? { coverPosition: Math.round(v.coverPosition) } : {}), updatedAt: new Date() })
+      .set({ ...(v.coverUrl !== undefined ? { coverUrl: v.coverUrl, coverPosition: 50 } : {}), ...(v.coverPosition !== undefined ? { coverPosition: Math.round(v.coverPosition) } : {}), ...(v.titlePos !== undefined ? { coverTitlePos: v.titlePos } : {}), updatedAt: new Date() })
       .where(eq(schema.teamspaces.id, v.id));
     revalidatePath(`/t/${v.id}`);
     return { ok: true, data: null };

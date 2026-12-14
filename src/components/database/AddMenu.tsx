@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, useTransition, type PointerEvent, type Rea
 import { createDatabase, deleteDbTemplate, listDbTemplates, renameDbTemplate } from "@/server/database-actions";
 import { createPage, setTeamspaceShowProgress } from "@/server/actions";
 import { Button } from "@/components/ui/Button";
-import { Dialog } from "@/components/ui/Dialog";
+import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
 import { IconCheck, IconChevronRight, IconPage, IconPencil, IconTable, IconTrash } from "@/components/ui/icons";
 import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
@@ -274,9 +274,9 @@ function RenameTemplate({ template, onDone }: { template: AnySaved; onDone: () =
       title="Rename template"
       footer={
         <>
-          <Button variant="ghost" onClick={onDone}>
-            Cancel
-          </Button>
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
           <Button variant="primary" onClick={save} disabled={pending}>
             Save
           </Button>

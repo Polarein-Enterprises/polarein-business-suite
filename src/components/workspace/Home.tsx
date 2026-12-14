@@ -1,0 +1,304 @@
+"use client";
+
+/*
+ * The Workspace home (/): widgets on a 12-column grid (src/lib/home-layout.ts). "Customize" turns on edit mode:
+ * drag a widget by its handle (or Space on the handle, arrows, Space) to reorder, pick ⅓ ⅔ or full width, hide or
+ * show it, change its settings, add widgets, reset, or save the layout as the workspace default. Every change saves
+ * on its own (debounced); "Done" leaves edit mode.
+ */
+import { useDndMonitor } from "@dnd-kit/core";
+import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { saveHomeLayout, saveWorkspaceHomeLayout } from "@/server/home-actions";
+import { DragCard, type DragData } from "@/components/dnd/DndProvider";
+import { Segmented } from "@/components/editor/components/Settings";
+import { Button, IconButton } from "@/components/ui/Button";
+import { Popover } from "@/components/ui/Popover";
+import { cx } from "@/components/ui/cx";
+import { IconClose, IconEye, IconEyeOff, IconGear, IconGrip, IconPlus, IconSliders } from "@/components/ui/icons";
+import { CATALOGUE } from "@/lib/components";
+import { BUILTIN, DEFAULT_LAYOUT, HOME_KINDS, MAX_WIDGETS, SIZE_LABEL, SIZES, newWidget, type Layout, type Size, type Widget, type WidgetType } from "@/lib/home-layout";
+import { useMotionPref } from "@/lib/motion";
+import type { Kind } from "@/lib/components";
+import { FrameCtx, Section, WidgetBody, widgetSettings, widgetTitle, type HomeData } from "./widgets";
+
+/** Width on the grid; below a 720 px column every widget is full width (container query on the grid). */
+const SPAN: Record<Size, string> = { 4: "@min-[720px]:col-span-4", 8: "@min-[720px]:col-span-8", 12: "" };
+const LIST_SPRING = { duration: 400, easing: "var(--ease-spring-list)" };
+const SAVE_DELAY = 500;
+type From = "person" | "workspace" | "default";
+
+export function Home({ initial, from: initialFrom, workspaceLayout, data }: { initial: Layout; from: From; workspaceLayout: Layout | null; data: HomeData }) {
+  const router = useRouter();
+  const motion = useMotionPref();
+  const [layout, setLayout] = useState(initial);
+  const [from, setFrom] = useState(initialFrom);
+  const [wsLayout, setWsLayout] = useState(workspaceLayout);
+  const [editing, setEditing] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pending = useRef<Layout | null>(null);
+
+  /** Layout changes that aren't a drag (width, hide, add, remove, reset) morph with a view transition on the list spring. */
+  const morph = (fn: () => void) => {
+    const vt = (document as Document & { startViewTransition?: (cb: () => void) => unknown }).startViewTransition;
+    if (motion !== "full" || !vt) return fn();
+    vt.call(document, () => flushSync(fn));
+  };
+
+  const flush = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const next = pending.current;
+    if (!next) return;
+    pending.current = null;
+    setStatus("Saving…");
+    void saveHomeLayout(next).then((r) => {
+      setStatus(r.ok ? "Saved" : r.error);
+      // Shared with me is only loaded when it's showing; fetch it once it's switched on.
+      if (r.ok && data.shared === null && next.widgets.some((w) => w.type === "shared" && !w.hidden)) router.refresh();
+    });
+  };
+  // Leaving the page (or a hot reload) mid-debounce still saves.
+  useEffect(() => {
+    const away = () => flush();
+    window.addEventListener("pagehide", away);
+    return () => (window.removeEventListener("pagehide", away), flush());
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const change = (next: Layout, animate = true) => {
+    const apply = () => {
+      setLayout(next);
+      setFrom("person");
+    };
+    if (animate) morph(apply);
+    else apply();
+    pending.current = next;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(flush, SAVE_DELAY);
+  };
+  const update = (id: string, patch: Partial<Widget>, animate = true) => change({ widgets: layout.widgets.map((w) => (w.id === id ? ({ ...w, ...patch } as Widget) : w)) }, animate);
+
+  useDndMonitor({
+    onDragEnd: ({ active, over }) => {
+      const a = active.data.current as DragData | undefined;
+      const o = over?.data.current as DragData | undefined;
+      if (a?.kind !== "widget" || a.scope !== "home" || !o?.id || a.id === o.id) return;
+      const ids = layout.widgets.map((w) => w.id);
+      change({ widgets: arrayMove(layout.widgets, ids.indexOf(a.id!), ids.indexOf(o.id)) }, false);
+    },
+  });
+
+  const add = (type: WidgetType, kind?: Kind) => {
+    const hidden = type !== "component" ? layout.widgets.find((w) => w.type === type && w.hidden) : undefined;
+    const w = hidden ? { ...hidden, hidden: false } : newWidget(type, crypto.randomUUID().slice(0, 8), kind);
+    change({ widgets: hidden ? layout.widgets.map((x) => (x.id === w.id ? w : x)) : [...layout.widgets, w] });
+    requestAnimationFrame(() => document.getElementById(`widget-${w.id}`)?.scrollIntoView({ block: "nearest", behavior: motion === "full" ? "smooth" : "auto" }));
+  };
+
+  const reset = () => {
+    if (!confirm(`Reset the home to the ${wsLayout ? "workspace default" : "default layout"}? Your own layout is removed.`)) return;
+    if (timer.current) clearTimeout(timer.current);
+    pending.current = null;
+    morph(() => {
+      setLayout(wsLayout ?? DEFAULT_LAYOUT);
+      setFrom(wsLayout ? "workspace" : "default");
+    });
+    setStatus("Saving…");
+    void saveHomeLayout(null).then((r) => setStatus(r.ok ? "Reset" : r.error));
+  };
+  const saveAsDefault = () => {
+    setStatus("Saving…");
+    void saveWorkspaceHomeLayout(layout).then((r) => {
+      if (r.ok) setWsLayout(layout);
+      setStatus(r.ok ? "Saved as the workspace default" : r.error);
+    });
+  };
+  const clearDefault = () => {
+    if (!confirm("Clear the workspace default? People without their own layout get the built-in one.")) return;
+    setStatus("Saving…");
+    void saveWorkspaceHomeLayout(null).then((r) => {
+      if (!r.ok) return setStatus(r.error);
+      setWsLayout(null);
+      if (from === "workspace") morph(() => (setLayout(DEFAULT_LAYOUT), setFrom("default")));
+      setStatus("Workspace default cleared");
+    });
+  };
+  const done = () => {
+    flush();
+    setEditing(false);
+  };
+
+  const shown = editing ? layout.widgets : layout.widgets.filter((w) => !w.hidden);
+  const customize = (
+    <Button size="sm" variant="ghost" icon={<IconSliders size={14} />} onClick={() => (setStatus(null), setEditing(true))} className="-mr-2.5">
+      Customize
+    </Button>
+  );
+  const greetingFirst = shown[0]?.type === "greeting";
+
+  return (
+    <div className="flex max-w-[1040px] flex-col gap-10 min-[1440px]:max-w-none">
+      {/* Each widget morphs (view transitions) on the list spring: Reckon's motion tokens. */}
+      <style>{`::view-transition-group(.home-widget){animation-duration:var(--duration-spring-list);animation-timing-function:var(--ease-spring-list)}`}</style>
+      {editing ? (
+        <div className="sticky top-0 z-20 -mx-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-canvas px-2 py-2">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="text-md font-semibold text-ink">Customize home</span>
+            <span role="status" className="truncate text-sm text-ink-3">
+              {status ?? (from === "person" ? "Your own layout" : from === "workspace" ? "The workspace default; changes make it yours" : "The default layout; changes make it yours")}
+            </span>
+          </span>
+          <AddWidget onAdd={add} full={layout.widgets.length >= MAX_WIDGETS} />
+          <Button size="sm" variant="ghost" onClick={reset} disabled={from !== "person"}>
+            Reset to default
+          </Button>
+          <Button size="sm" variant="ghost" onClick={saveAsDefault}>
+            Save as workspace default
+          </Button>
+          {wsLayout ? (
+            <Button size="sm" variant="ghost" onClick={clearDefault}>
+              Clear workspace default
+            </Button>
+          ) : null}
+          <Button size="sm" variant="primary" onClick={done}>
+            Done
+          </Button>
+        </div>
+      ) : greetingFirst ? null : (
+        <div className="-mb-8 flex justify-end">{customize}</div>
+      )}
+
+      <div className="@container">
+        <SortableContext items={shown.map((w) => `widget:${w.id}`)} strategy={rectSortingStrategy}>
+          <div className="grid grid-cols-12 items-start gap-x-10 gap-y-10">
+            {shown.map((w, i) => (
+              <Frame key={w.id} w={w} editing={editing} data={data} onChange={(patch, animate) => update(w.id, patch, animate)} onRemove={() => change({ widgets: layout.widgets.filter((x) => x.id !== w.id) })}>
+                <WidgetBody w={w} data={data} toolbar={i === 0 && !editing ? customize : undefined} />
+              </Frame>
+            ))}
+          </div>
+        </SortableContext>
+        {!shown.length ? (
+          <p className="border-t border-line py-3 text-sm text-ink-3">
+            Nothing on your home. {editing ? "Add a widget above." : "Customize to add widgets."}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** One widget on the grid. In edit mode: a dashed hairline, the drag handle and the widget's controls. */
+function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; editing: boolean; data: HomeData; onChange: (patch: Partial<Widget>, animate?: boolean) => void; onRemove: () => void; children: ReactNode }) {
+  const title = widgetTitle(w);
+  const s = useSortable({
+    id: `widget:${w.id}`,
+    disabled: !editing,
+    transition: LIST_SPRING,
+    data: {
+      kind: "widget",
+      id: w.id,
+      label: title,
+      scope: "home",
+      accepts: ["widget"],
+      overlay: () => <DragCard className="items-start rounded-md border border-dashed border-line-strong p-3 font-semibold">{title}</DragCard>,
+    } satisfies DragData & { accepts: DragData["kind"][] },
+  });
+  const settings = editing ? widgetSettings(w, data, (patch) => onChange({ settings: { ...w.settings, ...patch } } as Partial<Widget>, false)) : null;
+  const frame = editing
+    ? {
+        grip: (
+          <button
+            type="button"
+            ref={s.setActivatorNodeRef}
+            {...s.attributes}
+            {...s.listeners}
+            aria-label={`Move ${title}`}
+            aria-roledescription="draggable widget"
+            className="-ml-1 grid size-6 shrink-0 cursor-grab touch-none place-items-center rounded-xs text-ink-3 hover:text-ink active:cursor-grabbing"
+          >
+            <IconGrip size={14} />
+          </button>
+        ),
+        controls: (
+          <span className="flex shrink-0 items-center gap-1">
+            <span className="hidden @min-[260px]:block">
+              <Segmented label={`Width of ${title}`} value={String(w.size)} onChange={(v) => onChange({ size: Number(v) as Size })} options={SIZES.map((n) => [String(n), SIZE_LABEL[n]])} />
+            </span>
+            <IconButton size="sm" label={w.hidden ? `Show ${title}` : `Hide ${title}`} icon={w.hidden ? <IconEyeOff size={15} /> : <IconEye size={15} />} onClick={() => onChange({ hidden: !w.hidden })} aria-pressed={w.hidden} />
+            {settings && "own" in settings ? settings.own : null}
+            {settings && "form" in settings ? (
+              <Popover align="end" className="flex max-h-(--radix-popover-content-available-height) w-80 flex-col gap-3 overflow-y-auto overscroll-contain p-3" trigger={<IconButton size="sm" label={`${title} settings`} icon={<IconGear size={15} />} />}>
+                {settings.form}
+              </Popover>
+            ) : null}
+            <IconButton size="sm" label={`Remove ${title}`} icon={<IconClose size={15} />} onClick={onRemove} />
+          </span>
+        ),
+      }
+    : null;
+  return (
+    <div
+      id={`widget-${w.id}`}
+      ref={s.setNodeRef}
+      style={{ transform: CSS.Translate.toString(s.transform), transition: s.transition, viewTransitionName: `home-${w.id}`, viewTransitionClass: "home-widget" } as React.CSSProperties}
+      className={cx(
+        "group/component @container col-span-12 min-w-0",
+        SPAN[w.size],
+        editing && "rounded-md outline-dashed outline-[length:var(--hairline)] outline-offset-8 outline-line-strong",
+        s.isDragging && "opacity-40",
+      )}
+    >
+      <FrameCtx.Provider value={frame}>
+        {editing && w.hidden ? (
+          <div className="opacity-60">
+            <Section title={title}>
+              <p className="border-t border-line py-3 text-sm text-ink-3">Hidden. Only you see it here, while customizing.</p>
+            </Section>
+          </div>
+        ) : (
+          children
+        )}
+      </FrameCtx.Provider>
+    </div>
+  );
+}
+
+function AddWidget({ onAdd, full }: { onAdd: (type: WidgetType, kind?: Kind) => void; full: boolean }) {
+  const [open, setOpen] = useState(false);
+  const pick = (type: WidgetType, kind?: Kind) => (onAdd(type, kind), setOpen(false));
+  const item = (key: string, name: string, description: string, onClick: () => void) => (
+    <li key={key}>
+      <button type="button" onClick={onClick} className="group flex w-full flex-col items-start rounded-xs px-2 py-1.5 text-left">
+        <span className="text-base text-ink-2 group-hover:text-ink group-focus-visible:text-ink">{name}</span>
+        <span className="text-sm text-ink-3">{description}</span>
+      </button>
+    </li>
+  );
+  const components = CATALOGUE.filter((c) => c.kind && c.kind !== "mytasks" && (HOME_KINDS as string[]).includes(c.kind));
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      align="end"
+      className="max-h-(--radix-popover-content-available-height) w-80 overflow-y-auto overscroll-contain p-2"
+      trigger={
+        <Button size="sm" variant="secondary" icon={<IconPlus size={14} />} disabled={full}>
+          Add widget
+        </Button>
+      }
+    >
+      <p className="px-2 pt-1 pb-1 text-sm text-ink-3">Home</p>
+      <ul className="flex flex-col">
+        {BUILTIN.map((b) => item(b.type, b.name, b.description, () => pick(b.type)))}
+        {item("mytasks", "My tasks", "Open rows assigned to you, across every table", () => pick("component", "mytasks"))}
+      </ul>
+      <p className="px-2 pt-3 pb-1 text-sm text-ink-3">Page components</p>
+      <ul className="flex flex-col">{components.map((c) => item(c.key, c.name, c.description, () => pick("component", c.kind!)))}</ul>
+    </Popover>
+  );
+}

@@ -35,8 +35,12 @@ export function Section({ title, action, children }: { title: string; action?: R
 const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8");
 const optional = <span className="text-xs font-normal text-ink-3">Optional</span>;
 
-export function EditDetails({ ts }: { ts: Ts }) {
+/** `tables`: this teamspace's tables, for Progress source "From a table". */
+export function EditDetails({ ts, tables = [] }: { ts: Ts; tables?: { id: string; title: string }[] }) {
   const [open, setOpen] = useState(false);
+  const [source, setSource] = useState(ts.progressTable ?? "");
+  // Progress is typed by hand only when it comes from neither a table nor Reckon.
+  const derived = source ? "From the table" : ts.reckonProject ? "From Reckon" : null;
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
   const formId = useId();
@@ -52,9 +56,10 @@ export function EditDetails({ ts }: { ts: Ts }) {
         client: s("client"),
         scope: s("scope"),
         status: s("status") as Ts["status"],
-        // Linked to Reckon: the field is disabled (not submitted), so leave the stored value alone.
-        progress: ts.reckonProject ? undefined : s("progress").trim() === "" ? null : Number(s("progress")),
+        // From a table or Reckon: the field is disabled (not submitted), so leave the stored value alone.
+        progress: derived ? undefined : s("progress").trim() === "" ? null : Number(s("progress")),
         reckonProject: s("reckonProject"),
+        progressTable: source || null,
         startDate: s("startDate") || null,
         targetDate: s("targetDate") || null,
         visibility: s("visibility") as Ts["visibility"],
@@ -70,6 +75,7 @@ export function EditDetails({ ts }: { ts: Ts }) {
       onOpenChange={(o) => {
         setOpen(o);
         setError(undefined);
+        setSource(ts.progressTable ?? "");
       }}
       trigger={<Button size="sm">Edit details</Button>}
       title="Edit details"
@@ -95,7 +101,19 @@ export function EditDetails({ ts }: { ts: Ts }) {
           <Field label={<>Client {optional}</>}>{(p) => <Input {...p} name="client" defaultValue={ts.client ?? ""} maxLength={200} />}</Field>
         </div>
         <Field label={<>Scope {optional}</>}>{(p) => <Textarea {...p} name="scope" defaultValue={ts.scope ?? ""} maxLength={4000} />}</Field>
-        <Field label={<>Reckon project {optional}</>} hint="Project id or link. When set, progress comes live from Reckon.">
+        <Field label="Progress source" hint={source ? "Done rows (status in the Complete group, cancelled left out) over all rows." : "Manual: type the % below."}>
+          {(p) => (
+            <select {...p} value={source} onChange={(e) => setSource(e.target.value)} className={selectClass}>
+              <option value="">Manual</option>
+              {tables.map((t) => (
+                <option key={t.id} value={t.id}>
+                  From a table: {t.title || "Untitled"}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label={<>Reckon project {optional}</>} hint="Project id or link. When set (and no table is chosen), progress comes live from Reckon.">
           {(p) => <Input {...p} name="reckonProject" defaultValue={ts.reckonProject ?? ""} maxLength={300} />}
         </Field>
         <div className="grid gap-3 min-[480px]:grid-cols-2">
@@ -110,8 +128,8 @@ export function EditDetails({ ts }: { ts: Ts }) {
               </select>
             )}
           </Field>
-          <Field label={<>Progress, % {ts.reckonProject ? <span className="text-xs font-normal text-ink-3">From Reckon</span> : optional}</>}>
-            {(p) => <Input {...p} name="progress" type="number" inputMode="numeric" min={0} max={100} step={1} defaultValue={ts.reckonProject ? "" : (ts.progress ?? "")} disabled={Boolean(ts.reckonProject)} placeholder={ts.reckonProject ? "From Reckon" : undefined} />}
+          <Field label={<>Progress, % {derived ? <span className="text-xs font-normal text-ink-3">{derived}</span> : optional}</>}>
+            {(p) => <Input {...p} key={derived ?? "manual"} name="progress" type="number" inputMode="numeric" min={0} max={100} step={1} defaultValue={derived ? "" : (ts.progress ?? "")} disabled={Boolean(derived)} placeholder={derived ?? undefined} />}
           </Field>
           <Field label={<>Start date {optional}</>}>{(p) => <Input {...p} name="startDate" type="date" defaultValue={ts.startDate ?? ""} />}</Field>
           <Field label={<>Target date {optional}</>}>{(p) => <Input {...p} name="targetDate" type="date" defaultValue={ts.targetDate ?? ""} />}</Field>

@@ -27,14 +27,17 @@ import {
   useExtensionState,
   useThreads,
 } from "@blocknote/react";
+import { motion } from "motion/react";
 import { useContext, useRef, useState, type ComponentProps } from "react";
 import type * as Y from "yjs";
+import { useMotionTokens } from "@/lib/motion";
 import { uploadFile } from "@/lib/upload-client";
 import { visitorName } from "@/lib/threads";
 import type { EditorDirectory } from "@/server/editor-actions";
 import { commentOp, type CommentOp } from "@/server/share-actions";
 import { commentSchema, DirectoryContext } from "./blocks";
 import { mentionItems } from "./menus";
+import { openSend } from "@/components/share/SendDialog";
 
 /** A monochrome initials avatar as a data URL (BlockNote's comment cards want an image). */
 export function avatarFor(name: string) {
@@ -230,7 +233,17 @@ function PanelThread({ thread, threadStore, pageId, referenceText, selected, onS
       }}
     >
       <Thread thread={thread} selected={selected} referenceText={referenceText} newCommentEditor={reply} tabIndex={0} />
-      {selected ? <AttachButton editor={reply} pageId={pageId} /> : null}
+      {selected ? (
+        <div className="flex items-center">
+          <AttachButton editor={reply} pageId={pageId} />
+          {/* Same look as the attach button; opens the Send dialog for this thread. */}
+          <div className="pbs-comment-attach ml-auto">
+            <button type="button" onClick={(e) => (e.stopPropagation(), openSend({ threadId: thread.id }))}>
+              Send this comment…
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -246,8 +259,19 @@ export function CommentsPanel({ pageId, onClose, target = null, onClearTarget = 
   const all = [...threads.values()].filter((t) => !t.deletedAt);
   const list = all.filter((t) => t.resolved === (tab === "resolved")).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const count = (resolved: boolean) => all.filter((t) => t.resolved === resolved).length;
+  const m = useMotionTokens();
+  // Slides 24 px in from the right on the layout spring and back out in 120 ms (Editor wraps it in AnimatePresence).
+  // Reduced motion: fades only. A closing panel ignores the pointer.
+  const away = m.reduced ? { opacity: 0 } : { opacity: 0, x: 24 };
   return (
-    <aside className="pbs-comments" aria-label="Comments">
+    <motion.aside
+      className="pbs-comments"
+      aria-label="Comments"
+      initial={away}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ ...away, pointerEvents: "none", transition: { duration: 0.12, ease: "easeOut" } }}
+      transition={m.transition.layout}
+    >
       <header>
         <h2>Comments</h2>
         <div role="tablist" aria-label="Show">
@@ -279,7 +303,7 @@ export function CommentsPanel({ pageId, onClose, target = null, onClearTarget = 
           return <PanelThread key={t.id} thread={t} threadStore={comments.threadStore} pageId={pageId} referenceText={ref} selected={selected === t.id} onSelect={() => setSelected(t.id)} />;
         })}
       </div>
-    </aside>
+    </motion.aside>
   );
 }
 

@@ -516,33 +516,50 @@ export function motionTokens(reduced: boolean): MotionTokens {
 
 const REDUCED_QUERY = "(prefers-reduced-motion: reduce)";
 
-function subscribeReduced(onChange: () => void): () => void {
+/** Settings ▸ Appearance ▸ Motion (ui.motion), on <html> as data-motion (src/app/layout.tsx). */
+export type MotionPref = "full" | "reduced" | "off";
+
+function subscribeMotion(onChange: () => void): () => void {
   const mql = window.matchMedia(REDUCED_QUERY);
   mql.addEventListener("change", onChange);
-  return () => mql.removeEventListener("change", onChange);
+  // The setting can change without a reload (Settings live preview, the command palette).
+  const mo = new MutationObserver(onChange);
+  mo.observe(document.documentElement, { attributeFilter: ["data-motion"] });
+  return () => {
+    mql.removeEventListener("change", onChange);
+    mo.disconnect();
+  };
+}
+
+function readMotion(): MotionPref {
+  const set = document.documentElement.dataset.motion;
+  if (set === "off") return "off";
+  return set === "reduced" || window.matchMedia(REDUCED_QUERY).matches ? "reduced" : "full";
 }
 
 /**
- * prefers-reduced-motion as a live, hydration-safe boolean. Motion's own
- * `useReducedMotion` reads the media query once into useState, so it never
- * updates and, when markup depends on it, mismatches the server render
- * (seen in the motion lab). useSyncExternalStore renders the server value
- * (false) while hydrating, then the real one.
+ * The motion level in effect: ui.motion, with the OS's prefers-reduced-motion turning "full" into
+ * "reduced". Live and hydration-safe: Motion's own `useReducedMotion` reads the media query once into
+ * useState, so it never updates and, when markup depends on it, mismatches the server render (seen in
+ * the motion lab). useSyncExternalStore renders the server value ("full") while hydrating, then the real one.
  */
+export function useMotionPref(): MotionPref {
+  return useSyncExternalStore(subscribeMotion, readMotion, () => "full");
+}
+
+/** True when movement should become a fade: the OS asks for it, or ui.motion is reduced or off. */
 export function usePrefersReducedMotion(): boolean {
-  return useSyncExternalStore(
-    subscribeReduced,
-    () => window.matchMedia(REDUCED_QUERY).matches,
-    () => false,
-  );
+  return useMotionPref() !== "full";
 }
 
 /**
- * Tokens that respect prefers-reduced-motion. Pair with
- * `<MotionConfig reducedMotion="user">` at the root: during the first client
- * render this hook still reports the server value, and MotionConfig makes any
- * transform or layout animation that starts in that window instant.
+ * Tokens that respect prefers-reduced-motion and ui.motion. "off" also makes the fades instant. Pair with
+ * `<MotionConfig reducedMotion="user">` at the root: during the first client render this hook still
+ * reports the server value, and MotionConfig makes any transform or layout animation that starts in that
+ * window instant.
  */
 export function useMotionTokens(): MotionTokens {
-  return motionTokens(usePrefersReducedMotion());
+  const pref = useMotionPref();
+  const t = motionTokens(pref !== "full");
+  return pref === "off" ? { ...t, fade: t.move, transition: t.move } : t;
 }

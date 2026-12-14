@@ -24,7 +24,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { PropOption, PropType } from "@/lib/db-props";
 import type { Definition } from "@/lib/db-templates";
-import type { PageOptions } from "@/lib/page-options";
+import type { HeroPos, PageOptions } from "@/lib/page-options";
 import type { TemplatePage } from "@/lib/page-templates";
 
 const bytea = customType<{ data: Uint8Array }>({ dataType: () => "bytea" });
@@ -39,6 +39,8 @@ export const workspaces = pgTable("workspaces", {
   id: id(),
   name: text("name").notNull(),
   createdAt: createdAt(),
+  /** Workspace settings, flat keys (Settings ▸ Workspace). "email": delivery setup (src/server/mailer.ts), its SMTP password encrypted. */
+  settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
 });
 
 export const users = pgTable("users", {
@@ -84,11 +86,15 @@ export const teamspaces = pgTable("teamspaces", {
   /** Header cover, same values as pages.cover_url (src/lib/page-options.ts). */
   coverUrl: text("cover_url"),
   coverPosition: integer("cover_position").notNull().default(50),
+  /** The logo, name and meta line placed on the cover (HeroPos in src/lib/page-options.ts); null: below it. */
+  coverTitlePos: jsonb("cover_title_pos").$type<HeroPos | null>(),
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   /** Uploaded icon, "/api/files/<uuid>". Wins over icon_emoji (src/lib/teamspace-icon.ts). */
   iconUrl: text("icon_url"),
+  /** Progress source "From a table": a table (pages.kind 'database') in this teamspace. Wins over reckon_project and progress (src/server/teamspace-progress.ts). */
+  progressTable: uuid("progress_table").references((): AnyPgColumn => pages.id, { onDelete: "set null" }),
 }, (t) => [check("teamspaces_progress", sql`${t.progress} between 0 and 100`)]);
 
 /** Links a teamspace keeps on its overview (specs, drives, boards). */
@@ -156,6 +162,16 @@ export const pages = pgTable(
     coverPosition: integer("cover_position").notNull().default(50),
     /** 7.6 "stop inheriting": parent shares and the teamspace role stop applying here (src/lib/access.ts). */
     accessRestricted: boolean("access_restricted").notNull().default(false),
+    /* 1D: table engine (workspace-plan §3.7) */
+    /** A row's stored formula/rollup results keyed by database_props.id (src/server/table-engine.ts). Volatile formulas are not stored. */
+    computed: jsonb("computed").$type<Record<string, unknown>>(),
+    /** A row's number within its table (unique ID property, "PAY-7"); assigned on insert. */
+    rowNumber: integer("row_number"),
+    /* end 1D */
+    /* 4C: page verification (src/components/page-tools/Verify.tsx); verified_until null means no expiry */
+    verifiedBy: uuid("verified_by").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    verifiedUntil: timestamp("verified_until", { withTimezone: true }),
+    /* end 4C */
   },
   (t) => [
     check("pages_home", sql`${t.teamspaceId} is not null or ${t.ownerId} is not null`),
@@ -163,6 +179,10 @@ export const pages = pgTable(
     index("pages_siblings").on(t.teamspaceId, t.ownerId, t.parentId, t.position),
     index("pages_parent").on(t.parentId),
     index("pages_trash_root").on(t.trashRootId),
+    /* 1D: table engine */
+    uniqueIndex("pages_row_number").on(t.parentId, t.rowNumber),
+    index("pages_rows").on(t.parentId, t.position).where(sql`${t.deletedAt} is null`),
+    /* end 1D */
   ],
 );
 
@@ -214,9 +234,39 @@ export const databaseProps = pgTable(
     options: jsonb("options").$type<PropOption[]>().notNull().default([]),
     position: sortKey("position"),
     createdAt: createdAt(),
+    /* 1D: table engine (workspace-plan §3.7) */
+    /** Per-type settings (PropConfig in src/lib/props/types.ts): number format, date format, formula text/ast/deps… */
+    config: jsonb("config").$type<Record<string, unknown>>().notNull().default({}),
+    description: text("description"),
+    /* end 1D */
   },
   (t) => [index("database_props_order").on(t.databasePageId, t.position)],
 );
+
+/* 1D: saved views (workspace-plan §3.4, §3.7) */
+/**
+ * A table's saved views. host_page_id null: a tab on the table's own page; set: a linked view placed on
+ * another page (host_block_id). owner_id set: a personal view, visible only to that person (TB-4).
+ * spec: ViewSpec (src/lib/views/spec.ts), validated on write, read leniently.
+ */
+export const databaseViews = pgTable(
+  "database_views",
+  {
+    id: id(),
+    databasePageId: uuid("database_page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    hostPageId: uuid("host_page_id").references(() => pages.id, { onDelete: "cascade" }),
+    hostBlockId: text("host_block_id"),
+    ownerId: uuid("owner_id").references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    spec: jsonb("spec").$type<Record<string, unknown>>().notNull().default({}),
+    position: sortKey("position"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("database_views_order").on(t.databasePageId, t.position), index("database_views_host").on(t.hostPageId)],
+);
+/* end 1D */
 
 /** Tables saved as templates, usable in any teamspace of the workspace. */
 export const dbTemplates = pgTable("db_templates", {
@@ -275,10 +325,13 @@ export const notifications = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
     pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
-    kind: text("kind").notNull().$type<"mention" | "comment_mention">(),
+    /** sent_to_you: someone sent this page, block, row or comment (Send dialog); show: "Show to…", which also toasts. */
+    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder">(),
     sourceId: text("source_id").notNull(),
     createdAt: createdAt(),
     readAt: timestamp("read_at", { withTimezone: true }),
+    /** For sent_to_you and show: what was sent (src/lib/send.ts NotificationDetail). */
+    detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string }>(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.sourceId] }), index("notifications_inbox").on(t.userId, t.createdAt)],
 );
@@ -407,3 +460,129 @@ export const auditLog = pgTable(
   },
   (t) => [index("audit_log_page").on(t.pageId, t.createdAt), index("audit_log_workspace").on(t.workspaceId, t.createdAt)],
 );
+
+/*
+ * Email sent by PBS (Send dialog, test emails): one row per recipient, for auditing and Settings ▸ Sent mail.
+ * status: sent (SMTP accepted it), logged ("Log only" delivery, nothing left the server), failed (error says why).
+ * item_ref says what was sent: page:<id>, block:<pageId>#<blockId>, row:<id>, comment:<pageId>/<threadId> or test.
+ */
+export const outbox = pgTable(
+  "outbox",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    senderId: uuid("sender_id").references(() => users.id, { onDelete: "set null" }),
+    to: text("to").notNull(),
+    subject: text("subject").notNull(),
+    html: text("html").notNull(),
+    text: text("text").notNull(),
+    status: text("status").notNull().$type<"sent" | "logged" | "failed">(),
+    error: text("error"),
+    pageId: uuid("page_id").references(() => pages.id, { onDelete: "set null" }),
+    itemRef: text("item_ref"),
+    createdAt: createdAt(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+  },
+  (t) => [index("outbox_sender").on(t.senderId, t.createdAt), index("outbox_workspace").on(t.workspaceId, t.createdAt)],
+);
+
+/*
+ * "My components" (docs/components-catalogue.md): blocks a person saved from a page, inserted again from the
+ * + Component gallery and listed on /templates. blocks: BlockNote blocks without ids (src/lib/components.ts stripIds).
+ */
+export const savedComponents = pgTable(
+  "saved_components",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    name: text("name").notNull(),
+    description: text("description"),
+    blocks: jsonb("blocks").$type<Record<string, unknown>[]>().notNull(),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("saved_components_workspace").on(t.workspaceId, t.createdAt)],
+);
+
+/* 5B: page analytics (workspace-plan §3.7) */
+/** One row per person per page per day; count is how many times they opened it that day (src/server/analytics.ts). */
+export const pageViews = pgTable(
+  "page_views",
+  {
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    day: date("day").notNull(),
+    count: integer("count").notNull().default(1),
+  },
+  (t) => [primaryKey({ columns: [t.pageId, t.userId, t.day] }), index("page_views_page_day").on(t.pageId, t.day)],
+);
+/* end 5B */
+
+/* 4C: reminders (workspace-plan §3.7) */
+/**
+ * One reminder for one person, fired once into the Inbox (and email if set up) by server/reminders.ts.
+ * source_id: an "@remind" chip's id (synced from the page body), or "prop:<database_props.id>" for a date
+ * property reminder on row page_id, which fires offset_minutes before the cell's date (src/lib/reminders.ts).
+ * sent_at set: already fired (or set too far in the past to fire); moving the time clears it.
+ */
+export const reminders = pgTable(
+  "reminders",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    sourceId: text("source_id").notNull(),
+    remindAt: timestamp("remind_at", { withTimezone: true }).notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    offsetMinutes: integer("offset_minutes"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("reminders_source").on(t.userId, t.pageId, t.sourceId), index("reminders_due").on(t.remindAt).where(sql`${t.sentAt} is null`)],
+);
+/* end 4C */
+
+/* 3D: row templates (workspace-plan §3.7, TB-9) */
+/**
+ * A table's row templates: `defaults` maps property ids to values, or to {token:"me"} / {token:"today"}
+ * (src/lib/row-templates.ts). content_page_id: a page whose body a new row copies. is_default: used by the
+ * plain "New" button, for view_id's tab only, or (view_id null) for every tab without its own default.
+ */
+export const rowTemplates = pgTable(
+  "row_templates",
+  {
+    id: id(),
+    databasePageId: uuid("database_page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    defaults: jsonb("defaults").$type<Record<string, unknown>>().notNull().default({}),
+    contentPageId: uuid("content_page_id").references(() => pages.id, { onDelete: "set null" }),
+    isDefault: boolean("is_default").notNull().default(false),
+    viewId: uuid("view_id").references(() => databaseViews.id, { onDelete: "set null" }),
+    position: sortKey("position"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("row_templates_order").on(t.databasePageId, t.position)],
+);
+/* end 3D */
+
+/* 3C: relations (workspace-plan §3.6) */
+/**
+ * One link of a relation property: from_row_id links to to_row_id (a row of the table the relation points at).
+ * A two-way relation writes a second row for the paired property, in the same transaction. Relation values are
+ * never kept in pages.props; reads join this table (src/server/relations.ts).
+ */
+export const rowLinks = pgTable(
+  "row_links",
+  {
+    id: id(),
+    propId: uuid("prop_id").notNull().references(() => databaseProps.id, { onDelete: "cascade" }),
+    fromRowId: uuid("from_row_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    toRowId: uuid("to_row_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    position: sortKey("position"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("row_links_unique").on(t.propId, t.fromRowId, t.toRowId), index("row_links_to").on(t.propId, t.toRowId)],
+);
+/* end 3C */
