@@ -14,7 +14,8 @@ PBS looks and navigates like Reckon (Aman, 14 Dec 2026). Reckon's `DESIGN.md` is
 
 ## PBS navigation, in Reckon's shell
 
-- **Sidebar top:** Workspace, Meetings, Calendar, Inbox. These are the three main views from the PBS review meeting on 14 Dec, plus the inbox.
+- **Sidebar top:** Workspace, Meetings and Calendar side by side in one row, icon over label, Notion-style. These are the three main views from the PBS review meeting on 14 Dec. The active app is ink and weight 600, with no underline. My day and Inbox follow as normal rows. In the rail the three apps stack as icons.
+- **Sidebar edge:** unlike Reckon, the sidebar ends in a 1 px `--line` vertical rule on its right side (asked for on 14 Dec).
 - **Sidebar below:** teamspaces and their nested pages, then My pages and Favorites (WS-2). The sidebar collapses to the rail.
 - **Top of each view:** breadcrumbs (the "module path"), Reckon style: `Workspace / Teamspace / Page`.
 - **Phone bottom bar:** My day, Workspace, Meetings, More.

@@ -1,0 +1,121 @@
+/*
+ * 7.1 Workspace and pages: the first slice of the data model (v2 spec, 7.1.md).
+ * Tenancy is deferred (PBS review meeting, 14 Dec), so there is one seeded workspace and no RLS yet,
+ * but every workspace-owned table already carries workspace_id so 7.0 can add RLS without a rewrite.
+ * Not yet here: blocks (derived copy for search), versions, tags, comments, mentions, files, templates.
+ */
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  customType,
+  index,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+  type AnyPgColumn,
+} from "drizzle-orm/pg-core";
+
+const bytea = customType<{ data: Uint8Array }>({ dataType: () => "bytea" });
+/** Fractional sort key (fractional-indexing); compared byte-wise so keys sort the same everywhere. */
+const sortKey = (name: string) => text(name).notNull().$type<string>();
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
+
+export const workspaces = pgTable("workspaces", {
+  id: id(),
+  name: text("name").notNull(),
+  createdAt: createdAt(),
+});
+
+export const users = pgTable("users", {
+  id: id(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+  email: text("email").notNull().unique(),
+  name: text("name").notNull(),
+  createdAt: createdAt(),
+});
+
+export const teamspaceVisibility = pgEnum("teamspace_visibility", ["open", "closed", "private"]);
+export const teamspaceRole = pgEnum("teamspace_role", ["owner", "member"]);
+
+export const teamspaces = pgTable("teamspaces", {
+  id: id(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+  name: text("name").notNull(),
+  iconEmoji: text("icon_emoji"),
+  visibility: teamspaceVisibility("visibility").notNull().default("open"),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const teamspaceMembers = pgTable(
+  "teamspace_members",
+  {
+    teamspaceId: uuid("teamspace_id").notNull().references(() => teamspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    role: teamspaceRole("role").notNull().default("member"),
+    sidebarPosition: sortKey("sidebar_position"),
+    isCollapsed: boolean("is_collapsed").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.teamspaceId, t.userId] })],
+);
+
+/**
+ * A page lives in a teamspace, or in one person's My pages (teamspace_id null, owner_id set).
+ * Trash: deleted_at on the page and every live descendant, all pointing at the same trash_root_id.
+ */
+export const pages = pgTable(
+  "pages",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    teamspaceId: uuid("teamspace_id").references(() => teamspaces.id),
+    ownerId: uuid("owner_id").references(() => users.id),
+    parentId: uuid("parent_id").references((): AnyPgColumn => pages.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default(""),
+    iconEmoji: text("icon_emoji"),
+    position: sortKey("position"),
+    lastEditedBy: uuid("last_edited_by").references(() => users.id),
+    lastEditedAt: timestamp("last_edited_at", { withTimezone: true }),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    deletedBy: uuid("deleted_by").references(() => users.id),
+    trashRootId: uuid("trash_root_id"),
+  },
+  (t) => [
+    check("pages_home", sql`${t.teamspaceId} is not null or ${t.ownerId} is not null`),
+    check("pages_not_own_parent", sql`${t.parentId} is distinct from ${t.id}`),
+    index("pages_siblings").on(t.teamspaceId, t.ownerId, t.parentId, t.position),
+    index("pages_parent").on(t.parentId),
+    index("pages_trash_root").on(t.trashRootId),
+  ],
+);
+
+/** Page body: one Yjs document per page, the source of truth (v2 spec, DR-3). Written by server/collab.ts. */
+export const pageDocs = pgTable("page_docs", {
+  pageId: uuid("page_id").primaryKey().references(() => pages.id, { onDelete: "cascade" }),
+  state: bytea("state").notNull(),
+  updatedAt: updatedAt(),
+});
+
+export const favorites = pgTable(
+  "favorites",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    position: sortKey("position"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.pageId] })],
+);

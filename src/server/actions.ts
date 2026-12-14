@@ -1,0 +1,219 @@
+"use server";
+/*
+ * Server actions for 7.1. Each one: who is asking, validate with zod, check access, change in one
+ * transaction, refresh the app shell. Errors come back as { error } with a plain message.
+ */
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { generateKeyBetween } from "fractional-indexing";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { isSelfOrDescendant } from "@/lib/tree";
+import { db, schema } from "./db";
+import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
+import { getCurrentUser } from "./session";
+
+const { pages, pageDocs, teamspaces, teamspaceMembers, favorites } = schema;
+type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
+
+async function run<T>(fn: () => Promise<T>): Promise<Result<T>> {
+  try {
+    const data = await fn();
+    revalidatePath("/", "layout");
+    return { ok: true, data };
+  } catch (e) {
+    if (e instanceof AppError) return { ok: false, error: e.message };
+    if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? "Check the values and try again." };
+    throw e;
+  }
+}
+
+const uuid = z.uuid();
+const emoji = z.string().max(16).nullable();
+
+export async function createTeamspace(input: { name: string; iconEmoji?: string | null; visibility?: "open" | "closed" | "private" }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z
+      .object({ name: z.string().trim().min(1, "Give the teamspace a name.").max(60), iconEmoji: emoji.optional(), visibility: z.enum(["open", "closed", "private"]).default("open") })
+      .parse(input);
+    return db.transaction(async (tx) => {
+      const taken = await tx.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), sql`lower(${teamspaces.name}) = lower(${v.name})`));
+      if (taken.length) throw new AppError("CONFLICT", "A teamspace with this name already exists.");
+      const [last] = await tx.select({ p: teamspaceMembers.sidebarPosition }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, user.id)).orderBy(sql`${teamspaceMembers.sidebarPosition} collate "C" desc`).limit(1);
+      const [ts] = await tx.insert(teamspaces).values({ workspaceId: user.workspaceId, name: v.name, iconEmoji: v.iconEmoji ?? null, visibility: v.visibility, createdBy: user.id }).returning();
+      await tx.insert(teamspaceMembers).values({ teamspaceId: ts.id, userId: user.id, role: "owner", sidebarPosition: generateKeyBetween(last?.p ?? null, null) });
+      return ts.id;
+    });
+  });
+}
+
+/** New page at the end of its siblings: in a teamspace, in My pages (teamspaceId null), or under a parent. */
+export async function createPage(input: { teamspaceId?: string | null; parentId?: string | null; title?: string }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ teamspaceId: uuid.nullish(), parentId: uuid.nullish(), title: z.string().max(500).default("") }).parse(input);
+    let home: { teamspaceId: string | null; ownerId: string | null };
+    if (v.parentId) {
+      const parent = await requirePage(user, v.parentId);
+      if (parent.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
+      home = { teamspaceId: parent.teamspaceId, ownerId: parent.ownerId };
+    } else if (v.teamspaceId) {
+      await requireTeamspace(user, v.teamspaceId);
+      home = { teamspaceId: v.teamspaceId, ownerId: null };
+    } else home = { teamspaceId: null, ownerId: user.id };
+    const position = generateKeyBetween(await lastSiblingPosition(home, v.parentId ?? null), null);
+    const [page] = await db
+      .insert(pages)
+      .values({ workspaceId: user.workspaceId, ...home, parentId: v.parentId ?? null, title: v.title, position, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
+      .returning({ id: pages.id });
+    return page.id;
+  });
+}
+
+export async function updatePageMeta(pageId: string, patch: { title?: string; iconEmoji?: string | null }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ title: z.string().max(500).optional(), iconEmoji: emoji.optional() }).parse(patch);
+    const page = await requirePage(user, uuid.parse(pageId));
+    if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to edit it.");
+    await db.update(pages).set({ ...v, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, page.id));
+  });
+}
+
+/**
+ * Moves a page under another page, or to the top level of a teamspace or My pages, between two
+ * siblings (beforeId/afterId are the neighbours it lands between; both null means "at the end").
+ * Every descendant follows it into the new home.
+ */
+export async function movePage(input: { pageId: string; parentId: string | null; teamspaceId: string | null; beforeId?: string | null; afterId?: string | null }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ pageId: uuid, parentId: uuid.nullable(), teamspaceId: uuid.nullable(), beforeId: uuid.nullish(), afterId: uuid.nullish() }).parse(input);
+    const page = await requirePage(user, v.pageId);
+    let home: { teamspaceId: string | null; ownerId: string | null };
+    if (v.parentId) {
+      const parent = await requirePage(user, v.parentId);
+      if (parent.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
+      home = { teamspaceId: parent.teamspaceId, ownerId: parent.ownerId };
+      const rows = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(eq(pages.workspaceId, user.workspaceId));
+      if (isSelfOrDescendant(new Map(rows.map((r) => [r.id, r.parentId])), page.id, v.parentId)) throw new AppError("VALIDATION", "A page can't move inside itself.");
+    } else if (v.teamspaceId) {
+      await requireTeamspace(user, v.teamspaceId);
+      home = { teamspaceId: v.teamspaceId, ownerId: null };
+    } else home = { teamspaceId: null, ownerId: user.id };
+
+    const neighbour = async (id: string | null | undefined) => (id ? (await db.select({ p: pages.position }).from(pages).where(eq(pages.id, id)))[0]?.p ?? null : null);
+    const before = await neighbour(v.beforeId);
+    const after = await neighbour(v.afterId);
+    const position = before || after ? generateKeyBetween(before, after) : generateKeyBetween(await lastSiblingPosition(home, v.parentId), null);
+
+    await db.transaction(async (tx) => {
+      await tx.update(pages).set({ parentId: v.parentId, position, updatedAt: new Date() }).where(eq(pages.id, page.id));
+      await tx.execute(sql`
+        with recursive sub as (select id from pages where id = ${page.id} union all select p.id from pages p join sub on p.parent_id = sub.id)
+        update pages set teamspace_id = ${home.teamspaceId}, owner_id = ${home.ownerId} where id in (select id from sub)`);
+    });
+  });
+}
+
+/** Sends the page and its live subpages to Trash, all tied to this page so they come back together. */
+export async function trashPage(pageId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const page = await requirePage(user, uuid.parse(pageId));
+    if (page.deletedAt) return;
+    await db.execute(sql`
+      with recursive sub as (
+        select id from pages where id = ${page.id}
+        union all select p.id from pages p join sub on p.parent_id = sub.id where p.deleted_at is null
+      ) update pages set deleted_at = now(), deleted_by = ${user.id}, trash_root_id = ${page.id} where id in (select id from sub)`);
+  });
+}
+
+/** Brings a Trash root back with its subpages. If its parent is gone, it lands at the top of its home. */
+export async function restorePage(pageId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const page = await requirePage(user, uuid.parse(pageId));
+    if (!page.deletedAt) return;
+    await db.transaction(async (tx) => {
+      if (page.parentId) {
+        const [parent] = await tx.select({ deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, page.parentId));
+        if (!parent || parent.deletedAt) {
+          const position = generateKeyBetween(await lastSiblingPosition(page, null), null);
+          await tx.update(pages).set({ parentId: null, position }).where(eq(pages.id, page.id));
+        }
+      }
+      await tx.update(pages).set({ deletedAt: null, deletedBy: null, trashRootId: null }).where(eq(pages.trashRootId, page.id));
+    });
+  });
+}
+
+export async function deletePageForever(pageId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const page = await requirePage(user, uuid.parse(pageId));
+    if (!page.deletedAt) throw new AppError("CONFLICT", "Move the page to Trash first.");
+    await db.delete(pages).where(eq(pages.id, page.id)); // subpages and page_docs cascade
+  });
+}
+
+/** Copies the page and its live subpages (titles, icons, bodies) right after the original. */
+export async function duplicatePage(pageId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const root = await requirePage(user, uuid.parse(pageId));
+    if (root.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
+    return db.transaction(async (tx) => {
+      const tree = await tx.execute<{ id: string }>(sql`
+        with recursive sub as (select id, 0 as d from pages where id = ${root.id}
+          union all select p.id, sub.d + 1 from pages p join sub on p.parent_id = sub.id where p.deleted_at is null)
+        select id from sub order by d`);
+      const ids = [...tree].map((r) => r.id);
+      const src = await tx.select().from(pages).where(inArray(pages.id, ids));
+      const docs = await tx.select().from(pageDocs).where(inArray(pageDocs.pageId, ids));
+      const newId = new Map(ids.map((id) => [id, crypto.randomUUID()]));
+      const [next] = await tx
+        .select({ p: pages.position })
+        .from(pages)
+        .where(and(root.parentId ? eq(pages.parentId, root.parentId) : isNull(pages.parentId), root.teamspaceId ? eq(pages.teamspaceId, root.teamspaceId) : eq(pages.ownerId, root.ownerId!), isNull(pages.deletedAt), sql`${pages.position} collate "C" > ${root.position} collate "C"`))
+        .orderBy(sql`${pages.position} collate "C"`)
+        .limit(1);
+      const now = new Date();
+      await tx.insert(pages).values(
+        ids.map((id) => {
+          const s = src.find((p) => p.id === id)!;
+          const isRoot = id === root.id;
+          return {
+            id: newId.get(id)!,
+            workspaceId: s.workspaceId,
+            teamspaceId: s.teamspaceId,
+            ownerId: s.ownerId,
+            parentId: isRoot ? s.parentId : newId.get(s.parentId!)!,
+            title: isRoot ? `${s.title || "Untitled"} (copy)` : s.title,
+            iconEmoji: s.iconEmoji,
+            position: isRoot ? generateKeyBetween(root.position, next?.p ?? null) : s.position,
+            createdBy: user.id,
+            lastEditedBy: user.id,
+            lastEditedAt: now,
+          };
+        }),
+      );
+      if (docs.length) await tx.insert(pageDocs).values(docs.map((d) => ({ pageId: newId.get(d.pageId)!, state: d.state })));
+      return newId.get(root.id)!;
+    });
+  });
+}
+
+export async function setFavorite(pageId: string, on: boolean) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const page = await requirePage(user, uuid.parse(pageId));
+    if (!on) {
+      await db.delete(favorites).where(and(eq(favorites.userId, user.id), eq(favorites.pageId, page.id)));
+      return;
+    }
+    const [last] = await db.select({ p: favorites.position }).from(favorites).where(eq(favorites.userId, user.id)).orderBy(sql`${favorites.position} collate "C" desc`).limit(1);
+    await db.insert(favorites).values({ userId: user.id, pageId: page.id, position: generateKeyBetween(last?.p ?? null, null) }).onConflictDoNothing();
+  });
+}
