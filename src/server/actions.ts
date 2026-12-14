@@ -10,6 +10,7 @@ import { z } from "zod";
 import { isSelfOrDescendant } from "@/lib/tree";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
+import { parseReckonProject } from "./reckon";
 import { getCurrentUser } from "./session";
 
 const { pages, pageDocs, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
@@ -69,6 +70,8 @@ export async function updateTeamspace(
     startDate?: string | null;
     targetDate?: string | null;
     visibility?: "open" | "closed" | "private";
+    /** Reckon project id or link; "" or null unlinks. */
+    reckonProject?: string | null;
   },
 ) {
   return run(async () => {
@@ -87,6 +90,9 @@ export async function updateTeamspace(
         startDate: day,
         targetDate: day,
         visibility: z.enum(["open", "closed", "private"]).optional(),
+        reckonProject: optText(300)
+          .refine((s) => !s || parseReckonProject(s), "Paste the Reckon project's id or link.")
+          .transform((s) => (s ? parseReckonProject(s) : s)),
       })
       .parse(patch);
     await requireTeamspace(user, id);

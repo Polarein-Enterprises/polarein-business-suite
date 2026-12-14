@@ -67,6 +67,8 @@ export const teamspaces = pgTable("teamspaces", {
   progress: integer("progress"),
   startDate: date("start_date"),
   targetDate: date("target_date"),
+  /** Reckon project id. When set, progress comes live from Reckon (src/server/reckon.ts) and `progress` is ignored. */
+  reckonProject: text("reckon_project"),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),

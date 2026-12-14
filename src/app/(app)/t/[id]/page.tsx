@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ProgressBar, ReckonModules, ReckonSummary } from "@/components/teamspace/ReckonProgress";
 import { EditDetails, Resources, Section, TeamMembers, TeamspacePages } from "@/components/teamspace/TeamspaceView";
 import { IconPage } from "@/components/ui/icons";
 import { STATUS_LABEL, VISIBILITY_LABEL, formatDateRange } from "@/lib/teamspace";
 import { AppError, getTeamspaceOverview } from "@/server/pages";
+import { getReckonSync } from "@/server/reckon";
 import { getCurrentUser } from "@/server/session";
 
 const load = async (id: string) => {
@@ -19,6 +21,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
   const me = await getCurrentUser();
   const { teamspace: ts, members, pages, stats, recent, resources, candidates } = data;
   const dates = formatDateRange(ts.startDate, ts.targetDate);
+  const reckon = ts.reckonProject ? await getReckonSync(ts.reckonProject) : null;
   const details: [string, string | null][] = [
     ["Project", ts.project],
     ["Client", ts.client],
@@ -65,23 +68,18 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
           </Section>
 
           <Section title="Work progress">
-            {/* ponytail: progress is typed in by hand; it becomes task-driven (done / total) when databases (7.2) land. */}
-            <div className="flex flex-col gap-2">
-              <div className="flex items-baseline justify-between gap-3 text-base">
-                <span className={ts.progress === null ? "text-ink-3" : "num font-semibold text-ink"}>{ts.progress === null ? "Progress not set" : `${ts.progress}% done`}</span>
-                <span className="text-ink-2">{STATUS_LABEL[ts.status]}</span>
+            {/* Linked to Reckon: live task progress. Otherwise the hand-entered %. */}
+            {reckon ? (
+              <ReckonSummary sync={reckon} statusLabel={STATUS_LABEL[ts.status]} />
+            ) : (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-baseline justify-between gap-3 text-base">
+                  <span className={ts.progress === null ? "text-ink-3" : "num font-semibold text-ink"}>{ts.progress === null ? "Progress not set" : `${ts.progress}% done`}</span>
+                  <span className="text-ink-2">{STATUS_LABEL[ts.status]}</span>
+                </div>
+                <ProgressBar percent={ts.progress} label="Work progress" />
               </div>
-              <div
-                role="progressbar"
-                aria-label="Work progress"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={ts.progress ?? undefined}
-                className="h-2 rounded-xs border border-ink-3"
-              >
-                <div className="h-full bg-ink" style={{ width: `${ts.progress ?? 0}%` }} />
-              </div>
-            </div>
+            )}
             <dl className="grid grid-cols-3 gap-4 pt-2">
               <div className="flex flex-col gap-0.5">
                 <dt className="text-sm text-ink-3">Pages</dt>
@@ -109,6 +107,12 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
               </div>
             ) : null}
           </Section>
+
+          {reckon?.ok ? (
+            <Section title="Modules">
+              <ReckonModules milestones={reckon.progress.milestones} />
+            </Section>
+          ) : null}
 
           <Section title="Pages">
             <div className="-mx-2.5">

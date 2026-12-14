@@ -1,3 +1,4 @@
+import { teamspaceProgress } from "@/server/reckon";
 import "server-only";
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, max, or, sql } from "drizzle-orm";
 import { db, schema } from "./db";
@@ -27,6 +28,7 @@ export async function getWorkspaceHome(user: CurrentUser) {
             description: teamspaces.description,
             status: teamspaces.status,
             progress: teamspaces.progress,
+            reckonProject: teamspaces.reckonProject,
             position: teamspaceMembers.sidebarPosition,
           })
           .from(teamspaces)
@@ -74,12 +76,13 @@ export async function getWorkspaceHome(user: CurrentUser) {
   return {
     workspaceName: ws?.name ?? "",
     counts: { teamspaces: tsRows.length, pages: pageTotal.n, people: people.length },
-    teamspaces: tsRows.map((t) => ({
+    teamspaces: await Promise.all(tsRows.map(async ({ reckonProject, ...t }) => ({
       ...t,
+      progress: await teamspaceProgress({ progress: t.progress, reckonProject }),
       memberCount: members.get(t.id) ?? 0,
       pageCount: agg.get(t.id)?.n ?? 0,
       lastEditedAt: agg.get(t.id)?.lastEditedAt ?? null,
-    })),
+    }))),
     recent,
     myPages,
     favorites: favs,

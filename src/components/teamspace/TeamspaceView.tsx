@@ -54,7 +54,9 @@ export function EditDetails({ ts }: { ts: Ts }) {
         client: s("client"),
         scope: s("scope"),
         status: s("status") as Ts["status"],
-        progress: s("progress").trim() === "" ? null : Number(s("progress")),
+        // Linked to Reckon: the field is disabled (not submitted), so leave the stored value alone.
+        progress: ts.reckonProject ? undefined : s("progress").trim() === "" ? null : Number(s("progress")),
+        reckonProject: s("reckonProject"),
         startDate: s("startDate") || null,
         targetDate: s("targetDate") || null,
         visibility: s("visibility") as Ts["visibility"],
@@ -94,6 +96,9 @@ export function EditDetails({ ts }: { ts: Ts }) {
           <Field label={<>Client {optional}</>}>{(p) => <Input {...p} name="client" defaultValue={ts.client ?? ""} maxLength={200} />}</Field>
         </div>
         <Field label={<>Scope {optional}</>}>{(p) => <Textarea {...p} name="scope" defaultValue={ts.scope ?? ""} maxLength={4000} />}</Field>
+        <Field label={<>Reckon project {optional}</>} hint="Project id or link. When set, progress comes live from Reckon.">
+          {(p) => <Input {...p} name="reckonProject" defaultValue={ts.reckonProject ?? ""} maxLength={300} />}
+        </Field>
         <div className="grid gap-3 min-[480px]:grid-cols-2">
           <Field label="Status">
             {(p) => (
@@ -106,8 +111,8 @@ export function EditDetails({ ts }: { ts: Ts }) {
               </select>
             )}
           </Field>
-          <Field label={<>Progress, % {optional}</>}>
-            {(p) => <Input {...p} name="progress" type="number" inputMode="numeric" min={0} max={100} step={1} defaultValue={ts.progress ?? ""} />}
+          <Field label={<>Progress, % {ts.reckonProject ? <span className="text-xs font-normal text-ink-3">From Reckon</span> : optional}</>}>
+            {(p) => <Input {...p} name="progress" type="number" inputMode="numeric" min={0} max={100} step={1} defaultValue={ts.reckonProject ? "" : (ts.progress ?? "")} disabled={Boolean(ts.reckonProject)} placeholder={ts.reckonProject ? "From Reckon" : undefined} />}
           </Field>
           <Field label={<>Start date {optional}</>}>{(p) => <Input {...p} name="startDate" type="date" defaultValue={ts.startDate ?? ""} />}</Field>
           <Field label={<>Target date {optional}</>}>{(p) => <Input {...p} name="targetDate" type="date" defaultValue={ts.targetDate ?? ""} />}</Field>
