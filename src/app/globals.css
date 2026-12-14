@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./effects.css";
 
 /*
  * PBS design tokens (DESIGN.md "PBS UI system", owner decision 15 Dec 2026). One place for every colour, surface,
@@ -1911,7 +1912,7 @@ html[data-sidebar-resizing] {
     min-width: 0;
     height: var(--sb-row);
     padding-left: calc(var(--sb-lead) + var(--sb-chev) + var(--sb-depth, 0) * var(--sb-step));
-    padding-right: 4px;
+    padding-right: 8px;
     border-radius: var(--radius-sm);
     color: var(--ink-2);
     font-size: var(--text-base);
@@ -1982,8 +1983,8 @@ html[data-sidebar-resizing] {
     margin-left: var(--sb-gap);
     overflow: hidden;
     white-space: nowrap;
-    /* A long title fades out instead of an ellipsis; short ones never reach the fade. */
-    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+    /* Long titles end in an ellipsis inside the row (owner, 15 Dec: names ran into the sidebar edge). */
+    text-overflow: ellipsis;
   }
   /* Current page: accent-tinted, ink text, accent icon. The fill is .sb-pill, which glides between rows. */
   .sb-row:is([aria-current="page"], [data-active]) {
