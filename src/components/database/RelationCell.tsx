@@ -150,6 +150,19 @@ export function RelationCell({
             autoFocus
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            // Same close rules as the other pickers (cells.tsx PickSearch): Enter on empty or Tab closes, Backspace on empty unlinks the last row.
+            onKeyDown={(e) => {
+              const last = current[current.length - 1];
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (!q.trim()) setOpen(false);
+                else if (options[0]) toggle(options[0]);
+                setQ("");
+              } else if (e.key === "Backspace" && !q && last) {
+                e.preventDefault();
+                toggle({ id: last.id, title: last.title, iconEmoji: null });
+              } else if (e.key === "Tab") setOpen(false);
+            }}
             placeholder="Search rows…"
             aria-label="Search related rows"
             className="mb-1 h-8 w-full border-b border-line bg-transparent px-2 text-base text-ink outline-none placeholder:text-ink-4"

@@ -9,7 +9,7 @@
  * ponytail: no reordering inside a column, no column drag (manual group order) and no swimlanes; a sub-group's
  * rows show flat in their column. Add them with a position-per-view store.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useDndMonitor, useDraggable } from "@dnd-kit/core";
 import { DragCard, handles, noNativeDrag, useDropTarget, type DragData } from "@/components/dnd/DndProvider";
 import { addRow, setCell } from "@/server/database-actions";
@@ -23,6 +23,7 @@ import { cx } from "@/components/ui/cx";
 import { OptionChip } from "../cells";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { CardFields, CardPreview, cardOf, LayoutMenu, RowLink, useRowOpen, ViewBar, type Card } from "./cards";
+import { BulkBar, selectOnClick, useRowSelection } from "./BulkBar";
 
 type Group = ViewState["data"]["groups"][number];
 const COL_W = { s: "w-56", m: "w-64", l: "w-80" } as const;
@@ -39,6 +40,8 @@ export function BoardView(v: ViewProps) {
   }, [spec.group, candidate?.id, specReadOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { link, peek } = useRowOpen(v);
+  const rowOrder = useMemo(() => state.data.groups.flatMap(rowsOf).map((r) => r.id), [state.data.groups]);
+  const rowSel = useRowSelection(rowOrder);
   const card = cardOf(spec);
   const fields = visibleProps(spec, state.props).filter((p) => p.type !== "title");
   const writable = Boolean(groupProp && boardGroupable(groupProp) && !ro);
@@ -117,12 +120,13 @@ export function BoardView(v: ViewProps) {
             onMore={g.sub ? undefined : () => loadMore(g.key, g.rows.length)}
           >
             {rowsOf(g).map((r, i) => (
-              <BoardCard key={r.id} row={r} i={i} from={g.key} scope={databaseId} card={card} fields={fields} people={people} link={link(r)} draggable={writable} dimmed={dragging === r.id} props={state.props} />
+              <BoardCard key={r.id} row={r} i={i} from={g.key} scope={databaseId} card={card} fields={fields} people={people} link={link(r)} draggable={writable} dimmed={dragging === r.id} props={state.props} selected={rowSel.has(r.id)} select={selectOnClick(rowSel, r.id, !ro)} />
             ))}
           </Column>
         ))}
       </div>
       {peek}
+      <BulkBar v={v} sel={rowSel} />
     </div>
   );
 }
@@ -185,7 +189,12 @@ function BoardCard({
   link,
   draggable,
   dimmed,
+  selected,
+  select,
 }: {
+  selected: boolean;
+  /** Cmd/Shift-click selection (selectOnClick in BulkBar.tsx). */
+  select: ReturnType<typeof selectOnClick>;
   row: TableRow;
   i: number;
   from: string;
@@ -229,9 +238,11 @@ function BoardCard({
       style={{ "--i": i } as React.CSSProperties}
       {...(draggable ? h.pointer : {})}
       {...noNativeDrag}
+      {...select}
       className={cx(
         "enter group relative flex touch-manipulation flex-col overflow-hidden rounded-md border border-line bg-surface-raised shadow-xs transition-[box-shadow,border-color] hover:border-line-strong hover:shadow-sm",
         dimmed && "opacity-40",
+        selected && "border-(--accent-mark) bg-accent-soft outline-1 outline-(--accent-mark) hover:border-(--accent-mark)",
       )}
     >
       {body}

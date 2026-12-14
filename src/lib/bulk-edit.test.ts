@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { bulkValues, canAdd, nextSelection } from "./bulk-edit";
+
+const rows = [
+  { id: "r1", value: ["ana"] },
+  { id: "r2", value: null },
+  { id: "r3", value: ["bo", "ana"] },
+];
+
+test("replace gives every row the same value", () => {
+  assert.deepEqual(bulkValues(rows, ["cy"], "replace"), [
+    { rowId: "r1", value: ["cy"] },
+    { rowId: "r2", value: ["cy"] },
+    { rowId: "r3", value: ["cy"] },
+  ]);
+  assert.deepEqual(bulkValues(rows, null, "replace").map((x) => x.value), [null, null, null]);
+});
+
+test("add keeps each row's items and appends only new ones", () => {
+  assert.deepEqual(bulkValues(rows, ["ana", "cy"], "add").map((x) => x.value), [["ana", "cy"], ["ana", "cy"], ["bo", "ana", "cy"]]);
+  assert.deepEqual(bulkValues(rows, [], "add").map((x) => x.value), [["ana"], null, ["bo", "ana"]], "adding nothing changes nothing");
+  assert.deepEqual(bulkValues(rows, null, "add").map((x) => x.value), [["ana"], null, ["bo", "ana"]], "removing the last added chip puts rows back");
+});
+
+test("add matches relation links by id", () => {
+  const out = bulkValues([{ id: "r1", value: [{ id: "t1", title: "A" }] }], [{ id: "t1", title: "A" }, { id: "t2", title: "B" }], "add");
+  assert.deepEqual(out[0].value, [{ id: "t1", title: "A" }, { id: "t2", title: "B" }]);
+});
+
+test("add on a non-list value replaces", () => {
+  assert.deepEqual(bulkValues(rows, "opt1", "add").map((x) => x.value), ["opt1", "opt1", "opt1"]);
+});
+
+test("canAdd: list types only, not when limited to one", () => {
+  assert.equal(canAdd("person"), true);
+  assert.equal(canAdd("person", true), false);
+  assert.equal(canAdd("multi_select"), true);
+  assert.equal(canAdd("select"), false);
+});
+
+test("row selection: only, toggle, range", () => {
+  const order = ["a", "b", "c", "d", "e"];
+  assert.deepEqual(nextSelection(order, ["a", "b"], "a", "c", "only"), ["c"]);
+  assert.deepEqual(nextSelection(order, ["a"], "a", "c", "toggle"), ["a", "c"]);
+  assert.deepEqual(nextSelection(order, ["a", "c"], "a", "c", "toggle"), ["a"]);
+  assert.deepEqual(nextSelection(order, ["b"], "b", "d", "range"), ["b", "c", "d"]);
+  assert.deepEqual(nextSelection(order, ["e"], "d", "b", "range"), ["e", "b", "c", "d"], "range runs backwards too");
+  assert.deepEqual(nextSelection(order, [], null, "c", "range"), ["c"], "no anchor: just the clicked row");
+});

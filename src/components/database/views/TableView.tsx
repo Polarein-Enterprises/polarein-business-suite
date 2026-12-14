@@ -20,7 +20,8 @@ import { addProp, changePropType, deleteProp, inspectPropImpact, setCell, update
 import { Dialog } from "@/components/ui/Dialog";
 import { impactSummaryLines, type PropImpact } from "@/lib/prop-impact";
 import { setRelationLinks } from "@/server/relation-actions";
-import { addRowFrom, setCells } from "@/server/template-actions";
+import { addRowFrom } from "@/server/template-actions";
+import { applyToRows, BulkBar, useRowSelection, writeCells } from "./BulkBar";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
@@ -47,6 +48,9 @@ const WIDTH: Partial<Record<PropType, number>> = { title: 280, number: 120, chec
 const ROW_H = { compact: "h-8", default: "h-(--row-table)", tall: "h-12" } as const;
 const iconOf = (t: PropType) => TYPE_ICON[t as keyof typeof TYPE_ICON] ?? IconText;
 type Coord = { r: number; c: number };
+/** The row-select checkbox column on the left; it stays put when the table scrolls sideways. */
+const GUTTER = 28;
+const GUTTER_STYLE: React.CSSProperties = { position: "sticky", left: 0, zIndex: 1, background: "var(--row-bg, var(--canvas))", width: GUTTER };
 
 /** Nests rows under their parent row when a table has a Parent item self-relation and subItems != "flat". */
 function orderSubItems(rows: TableRow[], parentPropId: string | undefined, mode: ViewSpec["subItems"], collapsed: Set<string>): { row: TableRow; depth: number; hasChildren: boolean }[] {
@@ -90,7 +94,8 @@ function orderSubItems(rows: TableRow[], parentPropId: string | undefined, mode:
   return out;
 }
 
-export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, newRow, adding, loadMore }: ViewProps) {
+export function TableView(view: ViewProps) {
+  const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, newRow, adding, loadMore } = view;
   const router = useRouter();
   const cols = visibleProps(spec, state.props);
   const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro });
@@ -108,7 +113,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
 
   // Frozen columns stick to the left edge; their offsets add up the widths before them.
   const frozenLeft = new Map<string, number>();
-  cols.slice(0, spec.frozen).reduce((x, p) => (frozenLeft.set(p.id, x), x + widthOf(p)), 0);
+  cols.slice(0, spec.frozen).reduce((x, p) => (frozenLeft.set(p.id, x), x + widthOf(p)), GUTTER);
   const setOptions = (propId: string) => (options: PropOption[]) => act(mapProp(propId, (p) => ({ ...p, options })), () => updateProp(propId, { options }));
   const calcFor = (propId: string) => (fn: ViewSpec["calcs"][string] | null) => {
     const calcs = { ...spec.calcs };
@@ -163,7 +168,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
   const frozenEdge = (p: Prop) => spec.frozen > 0 && cols[spec.frozen - 1]?.id === p.id && "border-r border-line";
   const gridBorder = spec.lines === "grid" ? "border-r border-line-faint" : undefined;
   const rowBorder = spec.lines === "none" ? "" : "border-b border-(--row-line)";
-  const tableWidth = cols.reduce((n, p) => n + widthOf(p), 0) + 48;
+  const tableWidth = cols.reduce((n, p) => n + widthOf(p), 0) + 48 + GUTTER;
 
   /* Ordered flat list of displayed rows (respecting groups & sub-items) so grid coordinates stay exact. */
   const flatRows = useMemo(() => {
@@ -204,27 +209,16 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
     }
   };
 
-  const applyBatch = (cells: { rowId: string; propId: string; value: unknown }[], titles: { rowId: string; title: string }[]) => {
-    if (!cells.length && !titles.length) return;
-    const cellMap = new Map<string, Record<string, unknown>>();
-    for (const c of cells) cellMap.set(c.rowId, { ...(cellMap.get(c.rowId) ?? {}), [c.propId]: c.value });
-    const titleMap = new Map(titles.map((t) => [t.rowId, t.title]));
-    void act(
-      (s) => {
-        const fix = (r: TableRow) => {
-          const cp = cellMap.get(r.id);
-          const nt = titleMap.get(r.id);
-          return cp || nt !== undefined ? { ...r, ...(nt !== undefined ? { title: nt } : {}), ...(cp ? { props: { ...r.props, ...cp } } : {}) } : r;
-        };
-        return { ...s, data: { ...s.data, groups: s.data.groups.map((g) => ({ ...g, rows: g.rows.map(fix), sub: g.sub?.map((x) => ({ ...x, rows: x.rows.map(fix) })) })) } };
-      },
-      async () => {
-        const r = await setCells(databaseId, { cells, titles });
-        if (!r.ok) return r;
-        if (r.data.rejected.length) alert(`${r.data.rejected.length} cell${r.data.rejected.length === 1 ? "" : "s"} couldn't be pasted: ${r.data.rejected[0].error}`);
-        return r;
-      },
-    );
+  const applyBatch = (cells: { rowId: string; propId: string; value: unknown }[], titles: { rowId: string; title: string }[]) => void writeCells(act, databaseId, cells, titles);
+
+  /* 7.2.8 row selection (gutter checkboxes) and bulk edit: an edit in a selected row, or in a one-column cell range, goes to every row in it. */
+  const rowOrder = useMemo(() => flatRows.map((r) => r.id), [flatRows]);
+  const rowSel = useRowSelection(rowOrder);
+  const bulkRows = (rowId: string, cIdx: number): TableRow[] | null => {
+    if (rowSel.selected.length > 1 && rowSel.has(rowId)) return flatRows.filter((x) => rowSel.has(x.id));
+    const i = rowIdx.get(rowId);
+    if (sel && sel.r1 > sel.r0 && sel.c0 === cIdx && sel.c1 === cIdx && i !== undefined && i >= sel.r0 && i <= sel.r1) return flatRows.slice(sel.r0, sel.r1 + 1);
+    return null;
   };
 
   const peopleMap = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
@@ -339,6 +333,12 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
     } else if ((e.key === "Delete" || e.key === "Backspace") && !target.matches("button")) {
       e.preventDefault();
       clearSelection();
+    } else if (e.key.length === 1 && !mod && !e.altKey) {
+      // Typing starts editing the focused cell (text replaces it; a picker opens with the key in its search).
+      const cell = wrapRef.current?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"]`);
+      const ctrl = cell?.querySelector<HTMLElement>("input:not([type=checkbox])") ?? cell?.querySelector<HTMLElement>("button");
+      if (ctrl instanceof HTMLInputElement) (ctrl.focus(), ctrl.select());
+      else if (ctrl) (ctrl.focus(), ctrl.click());
     }
   };
 
@@ -381,8 +381,22 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
             "enter group transition-colors hover:bg-hover hover:[--row-bg:color-mix(in_oklch,var(--ink)_4%,var(--canvas))]",
             rowBorder,
             spec.wrapAll ? "min-h-(--row-table)" : rowH,
+            rowSel.has(r.id) && "bg-accent-soft",
           )}
         >
+          <td style={GUTTER_STYLE} className="p-0 align-middle">
+            {!ro ? (
+              <span className="grid h-full place-items-center">
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${r.title || "Untitled"}`}
+                  checked={rowSel.has(r.id)}
+                  onChange={(e) => rowSel.pick(r.id, (e.nativeEvent as MouseEvent).shiftKey ? "range" : "toggle")}
+                  className={cx("size-3.5 accent-(--accent) group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100", rowSel.selected.length ? "opacity-100" : "opacity-0")}
+                />
+              </span>
+            ) : null}
+          </td>
           {cols.map((p, cIdx) => {
             const cc = cellColor(r, p.id);
             const selected = inSel(rIdx, cIdx);
@@ -392,7 +406,8 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
               <td
                 key={p.id}
                 data-grid-cell={`${rIdx}:${cIdx}`}
-                onMouseDown={(e) => selectAt(rIdx, cIdx, e.shiftKey)}
+                // A click inside a one-column range keeps it, so the editor that opens sets every cell in it.
+                onMouseDown={(e) => (!e.shiftKey && sel && sel.r1 > sel.r0 && sel.c0 === cIdx && sel.c1 === cIdx && selected ? undefined : selectAt(rIdx, cIdx, e.shiftKey))}
                 style={{ ...cellStyle(p), ...(cc ? { color: cc } : {}) }}
                 className={cx(
                   "overflow-hidden p-0 align-middle",
@@ -477,14 +492,20 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                       row={r}
                       people={people}
                       label={`${p.name} of ${r.title || "Untitled"}`}
-                      onChange={(v) => act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v))}
-                      onLinks={(items) =>
-                        act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: items } })), async () => {
+                      onChange={(v) => {
+                        const many = bulkRows(r.id, cIdx);
+                        if (many) return void applyToRows(act, databaseId, many, p, v);
+                        return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v));
+                      }}
+                      onLinks={async (items) => {
+                        const many = bulkRows(r.id, cIdx);
+                        if (many) return void (await applyToRows(act, databaseId, many, p, items));
+                        return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: items } })), async () => {
                           const res = await setRelationLinks(r.id, p.id, items.map((i) => i.id));
                           if (res.ok) for (const id of new Set([databaseId, p.config?.relation?.databaseId])) if (id) tableChanged(id);
                           return res;
-                        })
-                      }
+                        });
+                      }}
                       onOptions={setOptions(p.id)}
                     />
                   </div>
@@ -500,7 +521,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
   const more = (g: ViewGroup, path: string) =>
     g.count > g.rows.length ? (
       <tr>
-        <td colSpan={cols.length + 1} className="p-0">
+        <td colSpan={cols.length + 2} className="p-0">
           <button type="button" onClick={() => loadMore(path, g.rows.length)} className="num flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
             <IconChevronDown size={14} /> Load more <span>({g.count - g.rows.length} more)</span>
           </button>
@@ -511,6 +532,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
   const calcRow = (calcs: Record<string, unknown>, key: string) =>
     cols.some((p) => spec.calcs[p.id]) || !specReadOnly ? (
       <tr key={key} className="group/calc border-b border-(--row-line)">
+        <td style={GUTTER_STYLE} />
         {cols.map((p) => (
           <td key={p.id} style={cellStyle(p)} className={cx("p-0", frozenEdge(p), gridBorder)}>
             <CalcCell prop={p} fn={spec.calcs[p.id]} value={calcs[p.id] as never} onChange={calcFor(p.id)} readOnly={specReadOnly} />
@@ -539,7 +561,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
     const open = !(which === "group" ? collapsedTop.has(g.key) : by.collapsed.includes(g.key));
     return (
       <tr className="border-b border-(--row-line)">
-        <td colSpan={cols.length + 1} className="p-0 pt-2">
+        <td colSpan={cols.length + 2} className="p-0 pt-2">
           <button
             type="button"
             aria-expanded={open}
@@ -577,6 +599,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
       >
         <table ref={table} className="pbs-table num table-fixed border-collapse text-base" style={{ width: tableWidth }}>
           <colgroup>
+            <col style={{ width: GUTTER }} />
             {cols.map((p) => (
               <col key={p.id} style={{ width: widthOf(p) }} />
             ))}
@@ -584,6 +607,20 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
           </colgroup>
           <thead className="sticky top-0 z-10 bg-canvas" inert={ro || undefined}>
             <tr className="border-b border-(--row-line)">
+              <th scope="col" style={{ ...GUTTER_STYLE, zIndex: 2 }} className="h-8 p-0">
+                {!ro && flatRows.length ? (
+                  <span className="grid h-full place-items-center">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all rows"
+                      checked={rowSel.selected.length === flatRows.length}
+                      ref={(el) => void (el && (el.indeterminate = rowSel.selected.length > 0 && rowSel.selected.length < flatRows.length))}
+                      onChange={(e) => rowSel.setAll(e.target.checked)}
+                      className={cx("size-3.5 accent-(--accent) hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100", rowSel.selected.length ? "opacity-100" : "opacity-0")}
+                    />
+                  </span>
+                ) : null}
+              </th>
               <PropTableContext.Provider value={{ props: state.props, rows: state.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]), people }}>
                 <SortableContext items={cols.map((p) => `col:${p.id}`)} strategy={horizontalListSortingStrategy}>
                   {cols.map((p) => (
@@ -679,7 +716,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
                   </>
                 )}
             <tr hidden={ro}>
-              <td colSpan={cols.length + 1} className="p-0">
+              <td colSpan={cols.length + 2} className="p-0">
                 <button type="button" onClick={() => newRow()} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-45">
                   <IconPlus size={14} /> New
                 </button>
@@ -690,6 +727,7 @@ export function TableView({ databaseId, spec, setSpec, state, act, mapRow, mapPr
         </table>
       </div>
       {peek}
+      <BulkBar v={view} sel={rowSel} />
     </div>
   );
 }

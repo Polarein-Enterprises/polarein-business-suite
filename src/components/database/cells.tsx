@@ -307,6 +307,49 @@ function Picker({ label, display, children, open, setOpen }: { label: string; di
   );
 }
 
+/**
+ * A picker's search box. Multi pickers show what's picked in it as removable chips (as Notion does).
+ * Enter on an empty search, Tab or Escape (Radix) closes; Backspace on an empty search removes the last chip.
+ */
+function PickSearch({ q, setQ, chips, onEnter, onRemoveLast, close, label, placeholder }: { q: string; setQ: (q: string) => void; chips?: ReactNode; onEnter: () => void; onRemoveLast?: () => void; close: () => void; label: string; placeholder: string }) {
+  return (
+    <div className="mb-1 flex min-h-8 flex-wrap items-center gap-1 border-b border-line px-2 py-1">
+      {chips}
+      <input
+        autoFocus
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            if (q.trim()) onEnter();
+            else close();
+          } else if (e.key === "Backspace" && !q && onRemoveLast) {
+            e.preventDefault();
+            onRemoveLast();
+          } else if (e.key === "Tab") close();
+        }}
+        placeholder={chips ? undefined : placeholder}
+        maxLength={100}
+        aria-label={label}
+        className="h-6 min-w-16 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-3"
+      />
+    </div>
+  );
+}
+
+/** A picked value inside PickSearch, with its remove button. */
+function PickChip({ name, onRemove, children }: { name: string; onRemove: () => void; children: ReactNode }) {
+  return (
+    <span className="inline-flex max-w-full min-w-0 items-center gap-0.5">
+      {children}
+      <button type="button" aria-label={`Remove ${name}`} onClick={onRemove} className="grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+        <IconClose size={11} />
+      </button>
+    </span>
+  );
+}
+
 const pickItem = "flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-base text-ink-2 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-(--accent-mark) disabled:opacity-45";
 
 function DateCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
@@ -315,7 +358,8 @@ function DateCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: 
   return (
     <Picker label={label} open={open} setOpen={setOpen} display={<span className="num truncate text-ink-2">{textOf(prop, value)}</span>}>
       <div className="p-1">
-        <DatePicker value={typeof value === "string" ? value : null} onChange={onChange} time={cfg.time !== "none"} range={cfg.range} onDone={() => setOpen(false)} />
+        {/* A picked day closes it, unless a time is still to set; a range closes once its end is picked. */}
+        <DatePicker value={typeof value === "string" ? value : null} onChange={onChange} time={cfg.time !== "none"} range={cfg.range} onDone={() => cfg.time === "none" && setOpen(false)} />
         {rowId ? <DateReminder rowId={rowId} propId={prop.id} timed={cfg.time !== "none"} hasDate={typeof value === "string" && value !== ""} /> /* 4C */ : null}
       </div>
     </Picker>
@@ -401,20 +445,23 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
       setOpen={(o) => (setOpen(o), setQ(""))}
       display={selected.map((id) => prop.options.find((o) => o.id === id)).filter((o): o is PropOption => Boolean(o)).map((o) => <OptionChip key={o.id} option={o} />)}
     >
-      <input
-        autoFocus
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key !== "Enter") return;
-          e.preventDefault();
-          if (exact) pick(exact.id);
-          else if (q.trim()) void create();
-        }}
+      <PickSearch
+        q={q}
+        setQ={setQ}
+        close={() => (setOpen(false), setQ(""))}
+        onEnter={() => (exact ? pick(exact.id) : void create())}
+        onRemoveLast={multi && selected.length ? () => onChange(selected.slice(0, -1)) : undefined}
+        chips={
+          multi && selected.length
+            ? selected.map((id) => prop.options.find((o) => o.id === id)).filter((o): o is PropOption => Boolean(o)).map((o) => (
+                <PickChip key={o.id} name={o.name} onRemove={() => onChange(selected.filter((x) => x !== o.id))}>
+                  <OptionChip option={o} />
+                </PickChip>
+              ))
+            : undefined
+        }
         placeholder={prop.options.length ? "Search or create an option" : "Type to create an option"}
-        maxLength={100}
-        aria-label="Search or create an option"
-        className="mb-1 h-8 w-full border-b border-line bg-transparent px-2 text-base text-ink outline-none placeholder:text-ink-3"
+        label="Search or create an option"
       />
       <div className="flex max-h-64 flex-col overflow-y-auto">
         {shown.map((o) => (
@@ -441,6 +488,15 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
   const [q, setQ] = useState("");
   const names = value.map((id) => people.find((p) => p.id === id)?.name ?? "Former member");
   const shown = people.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()));
+  // Limit to one: a pick sets it and closes. Otherwise a pick adds a chip and the picker stays open for more.
+  const pick = (id: string) => {
+    const on = value.includes(id);
+    if (single) {
+      onChange(on ? null : [id]);
+      setOpen(false);
+    } else onChange(on ? (value.length > 1 ? value.filter((x) => x !== id) : null) : [...value, id]);
+    setQ("");
+  };
   return (
     <Picker
       label={label}
@@ -457,30 +513,32 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
         </span>
       }
     >
-      <input
-        autoFocus
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
+      <PickSearch
+        q={q}
+        setQ={setQ}
+        close={() => (setOpen(false), setQ(""))}
+        onEnter={() => shown[0] && pick(shown[0].id)}
+        onRemoveLast={!single && value.length ? () => onChange(value.length > 1 ? value.slice(0, -1) : null) : undefined}
+        chips={
+          !single && value.length
+            ? value.map((id, i) => (
+                <PickChip key={id} name={names[i]} onRemove={() => onChange(value.length > 1 ? value.filter((x) => x !== id) : null)}>
+                  <span className="inline-flex h-6 min-w-0 items-center gap-1.5 rounded-xs bg-hover pr-1.5 pl-0.5 text-sm text-ink">
+                    <Avatar id={id} name={names[i]} />
+                    <span className="truncate">{names[i]}</span>
+                  </span>
+                </PickChip>
+              ))
+            : undefined
+        }
         placeholder="Search people"
-        aria-label="Search people"
-        className="mb-1 h-8 w-full border-b border-line bg-transparent px-2 text-base text-ink outline-none placeholder:text-ink-3"
+        label="Search people"
       />
       <div className="flex max-h-64 flex-col overflow-y-auto">
         {shown.map((p) => {
           const on = value.includes(p.id);
           return (
-            <button
-              key={p.id}
-              type="button"
-              className={pickItem}
-              aria-pressed={on}
-              onClick={() => {
-                if (single) {
-                  onChange(on ? null : [p.id]);
-                  setOpen(false);
-                } else onChange(on ? value.filter((x) => x !== p.id) : [...value, p.id]);
-              }}
-            >
+            <button key={p.id} type="button" className={pickItem} aria-pressed={on} onClick={() => pick(p.id)}>
               <Avatar id={p.id} name={p.name} />
               <span className="flex-1 truncate">{p.name}</span>
               {on ? <IconCheck size={14} className="text-accent" /> : null}

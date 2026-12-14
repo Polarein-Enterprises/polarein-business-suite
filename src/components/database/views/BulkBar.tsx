@@ -1,0 +1,284 @@
+"use client";
+
+/*
+ * PBS-7.2.8: Notion-style bulk editing for table, board and list views. Rows are selected (table: gutter
+ * checkboxes; board/list: Cmd-click toggles, Shift-click selects a range), and a floating bar sets one property
+ * on all of them (Add or Replace for list types), duplicates them or moves them to Trash. Cell writes go through
+ * setCells (one call, one optimistic step); relations through setRelationLinks.
+ */
+import { Popover as RP } from "radix-ui";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { duplicatePage, trashPage } from "@/server/actions";
+import { updateProp } from "@/server/database-actions";
+import { setRelationLinks } from "@/server/relation-actions";
+import { setCells } from "@/server/template-actions";
+import type { TableRow } from "@/server/views";
+import { REGISTRY } from "@/lib/props/registry";
+import type { Prop, PropOption } from "@/lib/props/types";
+import { bulkValues, canAdd, nextSelection, type BulkMode } from "@/lib/bulk-edit";
+import { tableChanged } from "@/components/editor/components/data";
+import { Button } from "@/components/ui/Button";
+import { IconChevronDown, IconChevronLeft, IconClose, IconCopy, IconPencil, IconText, IconTrash } from "@/components/ui/icons";
+import { cx } from "@/components/ui/cx";
+import { Cell, TYPE_ICON } from "../cells";
+import { typeItem } from "../toolbar/styles";
+import type { ViewProps, ViewState } from "../DatabaseView";
+
+type CellWrite = { rowId: string; propId: string; value: unknown };
+type Act = ViewProps["act"];
+type CellProp = Parameters<typeof Cell>[0]["prop"];
+
+const fixRows = (s: ViewState, fix: (r: TableRow) => TableRow): ViewState => ({
+  ...s,
+  data: { ...s.data, groups: s.data.groups.map((g) => ({ ...g, rows: g.rows.map(fix), sub: g.sub?.map((x) => ({ ...x, rows: x.rows.map(fix) })) })) },
+});
+
+/** Many cells and titles of one table: one optimistic step, one setCells call. */
+export function writeCells(act: Act, databaseId: string, cells: CellWrite[], titles: { rowId: string; title: string }[] = []) {
+  if (!cells.length && !titles.length) return;
+  const cellMap = new Map<string, Record<string, unknown>>();
+  for (const c of cells) cellMap.set(c.rowId, { ...(cellMap.get(c.rowId) ?? {}), [c.propId]: c.value });
+  const titleMap = new Map(titles.map((t) => [t.rowId, t.title]));
+  return act(
+    (s) =>
+      fixRows(s, (r) => {
+        const cp = cellMap.get(r.id);
+        const nt = titleMap.get(r.id);
+        return cp || nt !== undefined ? { ...r, ...(nt !== undefined ? { title: nt } : {}), ...(cp ? { props: { ...r.props, ...cp } } : {}) } : r;
+      }),
+    async () => {
+      const r = await setCells(databaseId, { cells, titles });
+      if (!r.ok) return r;
+      if (r.data.rejected.length) alert(`${r.data.rejected.length} cell${r.data.rejected.length === 1 ? "" : "s"} couldn't be changed: ${r.data.rejected[0].error}`);
+      return r;
+    },
+  );
+}
+
+const linkId = (x: unknown) => (typeof x === "string" ? x : String((x as { id: unknown }).id));
+
+/** Sets `prop` to `value` on every row. List types can Add (each row keeps its own items) or Replace. */
+export function applyToRows(act: Act, databaseId: string, rows: Pick<TableRow, "id" | "props">[], prop: Prop, value: unknown, mode: BulkMode = "replace") {
+  const out = bulkValues(rows.map((r) => ({ id: r.id, value: r.props[prop.id] ?? null })), value, mode);
+  if (prop.type !== "relation") return writeCells(act, databaseId, out.map((x) => ({ rowId: x.rowId, propId: prop.id, value: x.value })));
+  const by = new Map(out.map((x) => [x.rowId, x.value]));
+  return act(
+    (s) => fixRows(s, (r) => (by.has(r.id) ? { ...r, props: { ...r.props, [prop.id]: by.get(r.id) ?? [] } } : r)),
+    async () => {
+      // ponytail: links live in row_links, not setCells, so one setRelationLinks per row; add a batch action if bulk link edits get large.
+      let last: Awaited<ReturnType<typeof setRelationLinks>> | null = null;
+      for (const [rowId, v] of by) {
+        last = await setRelationLinks(rowId, prop.id, (Array.isArray(v) ? v : []).map(linkId));
+        if (!last.ok) return last;
+      }
+      for (const id of new Set([databaseId, prop.config?.relation?.databaseId])) if (id) tableChanged(id);
+      return last ?? { ok: true as const };
+    },
+  );
+}
+
+/** Selected row ids, kept in display order and dropped when a row leaves the view. Escape clears (outside popovers). */
+export function useRowSelection(order: string[]) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const anchor = useRef<string | null>(null);
+  const selected = useMemo(() => {
+    const p = new Set(picked);
+    return order.filter((id) => p.has(id));
+  }, [order, picked]);
+  const set = useMemo(() => new Set(selected), [selected]);
+  const any = selected.length > 0;
+  useEffect(() => {
+    if (!any) return;
+    const k = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !(e.target as Element | null)?.closest?.("[role=dialog], [role=menu], [data-radix-popper-content-wrapper]")) setPicked([]);
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [any]);
+  return {
+    selected,
+    has: (id: string) => set.has(id),
+    pick: (id: string, how: "only" | "toggle" | "range") => {
+      setPicked(nextSelection(order, selected, anchor.current, id, how));
+      if (how !== "range") anchor.current = id;
+    },
+    setAll: (on: boolean) => setPicked(on ? order : []),
+    clear: () => setPicked([]),
+  };
+}
+export type RowSelection = ReturnType<typeof useRowSelection>;
+
+/** Board and list cards: Cmd/Ctrl-click toggles a card, Shift-click selects a range; a plain click opens the row as before. */
+export const selectOnClick = (sel: RowSelection, id: string, enabled: boolean) =>
+  enabled
+    ? {
+        onClickCapture: (e: React.MouseEvent) => {
+          if (!(e.metaKey || e.ctrlKey || e.shiftKey) || e.button !== 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          sel.pick(id, e.shiftKey ? "range" : "toggle");
+        },
+      }
+    : {};
+
+const bulkEditable = (p: Prop) => p.type !== "title" && (REGISTRY[p.type]?.editable || (p.type === "relation" && Boolean(p.config?.relation?.databaseId)));
+
+/** The floating bar for 2+ selected rows. Hidden for read-only viewers. */
+export function BulkBar({ v, sel }: { v: ViewProps; sel: RowSelection }) {
+  const rows = useMemo(() => {
+    const all = new Map(v.state.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]).map((r) => [r.id, r]));
+    return sel.selected.map((id) => all.get(id)).filter((r): r is TableRow => Boolean(r));
+  }, [v.state.data.groups, sel.selected]);
+  if (v.readOnly || rows.length < 2) return null;
+  const ids = rows.map((r) => r.id);
+  const duplicate = () =>
+    v.act(
+      (s) => s,
+      async () => {
+        for (const id of ids) {
+          const r = await duplicatePage(id);
+          if (!r.ok) return r;
+        }
+        tableChanged(v.databaseId);
+        return { ok: true as const };
+      },
+    );
+  const trash = () => {
+    const gone = new Set(ids);
+    sel.clear();
+    void v.act(
+      (s) => ({
+        ...s,
+        data: { ...s.data, groups: s.data.groups.map((g) => ({ ...g, count: g.count - g.rows.filter((r) => gone.has(r.id)).length, rows: g.rows.filter((r) => !gone.has(r.id)), sub: g.sub?.map((x) => ({ ...x, rows: x.rows.filter((r) => !gone.has(r.id)) })) })) },
+      }),
+      async () => {
+        for (const id of ids) {
+          const r = await trashPage(id);
+          if (!r.ok) return r;
+        }
+        tableChanged(v.databaseId);
+        return { ok: true as const };
+      },
+    );
+  };
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-20 z-40 flex justify-center px-3 md:bottom-6">
+      <div role="toolbar" aria-label={`${rows.length} rows selected`} className="pop-in pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-overlay p-1 shadow-lg">
+        <span className="num px-2 text-sm font-medium whitespace-nowrap text-ink">{rows.length} selected</span>
+        <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" />
+        <EditProperty v={v} rows={rows} />
+        <Button variant="ghost" size="sm" onClick={() => void duplicate()}>
+          <IconCopy size={14} /> Duplicate
+        </Button>
+        <Button variant="ghost" size="sm" onClick={trash} className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink">
+          <IconTrash size={14} /> Move to trash
+        </Button>
+        <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" />
+        <Button variant="ghost" size="sm" onClick={sel.clear} aria-label="Clear selection" title="Clear selection (Esc)">
+          <IconClose size={14} /> Clear
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function EditProperty({ v, rows }: { v: ViewProps; rows: TableRow[] }) {
+  const [open, setOpen] = useState(false);
+  const [propId, setPropId] = useState<string | null>(null);
+  const [mode, setMode] = useState<BulkMode>("add");
+  const [draft, setDraft] = useState<unknown>(null);
+  // The rows as they were when the property was picked, so Add is always "theirs + mine" (removing a chip undoes it).
+  const [base, setBase] = useState<Pick<TableRow, "id" | "props">[]>([]);
+  const box = useRef<HTMLDivElement>(null);
+  const prop = v.state.props.find((p) => p.id === propId) ?? null;
+  const addable = prop ? canAdd(prop.type, prop.type === "person" ? prop.config?.person?.limit === 1 : prop.type === "relation" && prop.config?.relation?.limit === 1) : false;
+
+  // Open the column's own editor straight away.
+  useEffect(() => {
+    if (!propId) return;
+    const t = requestAnimationFrame(() => {
+      const ctrl = box.current?.querySelector<HTMLElement>("input:not([type=checkbox]), button, input");
+      ctrl?.focus();
+      if (ctrl?.tagName === "BUTTON") ctrl.click();
+    });
+    return () => cancelAnimationFrame(t);
+  }, [propId]);
+
+  const apply = (value: unknown, m = mode) => {
+    setDraft(value);
+    if (prop) return applyToRows(v.act, v.databaseId, base, prop, value, addable ? m : "replace");
+  };
+  const choose = (p: Prop) => {
+    setPropId(p.id);
+    setDraft(null);
+    setMode("add");
+    setBase(rows.map((r) => ({ id: r.id, props: r.props })));
+  };
+
+  return (
+    <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setPropId(null))}>
+      <RP.Trigger asChild>
+        <Button variant="ghost" size="sm">
+          <IconPencil size={14} /> Edit property <IconChevronDown size={12} />
+        </Button>
+      </RP.Trigger>
+      <RP.Portal>
+        <RP.Content side="top" align="start" sideOffset={8} collisionPadding={12} className="pop-in z-50 flex w-72 flex-col gap-1 rounded-md bg-overlay p-1 text-base">
+          {!prop ? (
+            <div className="flex max-h-72 flex-col overflow-y-auto">
+              <p className="px-2 pt-1 pb-1 text-xs font-medium text-ink-3">Set a property on {rows.length} rows</p>
+              {v.state.props.filter(bulkEditable).map((p) => {
+                const Icon = TYPE_ICON[p.type as keyof typeof TYPE_ICON] ?? IconText;
+                return (
+                  <button key={p.id} type="button" className={typeItem} onClick={() => choose(p)}>
+                    <Icon size={14} className="text-ink-3" /> <span className="truncate">{p.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-1">
+                <button type="button" aria-label="Back to properties" onClick={() => setPropId(null)} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+                  <IconChevronLeft size={14} />
+                </button>
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{prop.name}</span>
+                {addable ? (
+                  <span role="radiogroup" aria-label="How to apply" className="flex rounded-sm bg-hover p-0.5">
+                    {(["add", "replace"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        role="radio"
+                        aria-checked={mode === m}
+                        onClick={() => (setMode(m), draft !== null && void apply(draft, m))}
+                        className={cx("h-6 rounded-xs px-2 text-xs font-medium transition-colors", mode === m ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}
+                      >
+                        {m === "add" ? "Add" : "Replace"}
+                      </button>
+                    ))}
+                  </span>
+                ) : null}
+              </div>
+              <div ref={box} className="rounded-sm border border-line-input">
+                <Cell
+                  prop={prop as CellProp}
+                  value={draft}
+                  people={v.people}
+                  label={`${prop.name} of ${rows.length} rows`}
+                  row={prop.type === "relation" ? rows[0] : undefined}
+                  onChange={(val) => void apply(val)}
+                  onLinks={async (items) => void (await apply(items))}
+                  onOptions={(options: PropOption[]) => v.act(v.mapProp(prop.id, (p) => ({ ...p, options })), () => updateProp(prop.id, { options }))}
+                />
+              </div>
+              <p className="px-1 text-xs text-ink-3">
+                {addable && mode === "add" ? `Adds to what each of the ${rows.length} rows already has.` : `Sets the value on all ${rows.length} rows.`}
+              </p>
+            </>
+          )}
+        </RP.Content>
+      </RP.Portal>
+    </RP.Root>
+  );
+}

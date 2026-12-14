@@ -5,7 +5,7 @@
  * it, at the list row height (--row-list). Groups show as headers with their counts and collapse; each group
  * shows the view's load limit with "Load more". A row opens per the view's "open in" (cards.tsx).
  */
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import type { TableRow } from "@/server/views";
 import { ALL, groupPath } from "@/lib/views/apply";
 import { visibleProps, type GroupBy } from "@/lib/views/spec";
@@ -14,6 +14,7 @@ import { cx } from "@/components/ui/cx";
 import { OptionChip } from "../cells";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { CardFields, LayoutMenu, RowLink, useRowOpen, ViewBar } from "./cards";
+import { BulkBar, selectOnClick, useRowSelection } from "./BulkBar";
 
 type Group = ViewState["data"]["groups"][number];
 
@@ -23,9 +24,16 @@ export function ListView(v: ViewProps) {
   const fields = visibleProps(spec, state.props).filter((p) => p.type !== "title");
   const groups = state.data.groups;
   const grouped = !(groups.length === 1 && groups[0].key === ALL);
+  const rowOrder = useMemo(() => groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]).map((r) => r.id), [groups]);
+  const rowSel = useRowSelection(rowOrder);
 
   const rowEl = (r: TableRow, i: number) => (
-    <li key={r.id} style={{ "--i": i } as React.CSSProperties} className="enter relative flex min-h-(--row-list) items-center gap-4 border-b border-(--row-line) px-2 transition-colors hover:bg-hover">
+    <li
+      key={r.id}
+      style={{ "--i": i } as React.CSSProperties}
+      {...selectOnClick(rowSel, r.id, !ro)}
+      className={cx("enter relative flex min-h-(--row-list) items-center gap-4 border-b border-(--row-line) px-2 transition-colors hover:bg-hover", rowSel.has(r.id) && "bg-accent-soft")}
+    >
       <RowLink row={r} link={link(r)} className="shrink-0 truncate text-base font-medium sm:max-w-[50%]" />
       <span className="ml-auto flex min-w-0 justify-end">
         <CardFields row={r} props={fields} people={people} inline />
@@ -106,6 +114,7 @@ export function ListView(v: ViewProps) {
         )}
       </ul>
       {peek}
+      <BulkBar v={v} sel={rowSel} />
     </div>
   );
 }
