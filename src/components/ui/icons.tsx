@@ -442,3 +442,13 @@ export const IconPip = make(
   </>,
 );
 export const IconFullscreen = make("IconFullscreen", <path d="M3.5 7.5v-4h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4" />);
+
+export const IconDashboard = make(
+  "IconDashboard",
+  <>
+    <rect x="3" y="3" width="6" height="6" rx="1" />
+    <rect x="11" y="3" width="6" height="6" rx="1" />
+    <rect x="3" y="11" width="6" height="6" rx="1" />
+    <rect x="11" y="11" width="6" height="6" rx="1" />
+  </>,
+);

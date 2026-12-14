@@ -13,7 +13,8 @@ import { createPage, setTeamspaceShowProgress } from "@/server/actions";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
-import { IconCheck, IconChevronRight, IconPage, IconPencil, IconTable, IconTrash } from "@/components/ui/icons";
+import { IconCheck, IconChevronRight, IconDashboard, IconPage, IconPencil, IconTable, IconTrash } from "@/components/ui/icons";
+import { createDashboard } from "@/server/dashboard-actions";
 import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
 import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { createPageFromTemplate, deletePageTemplate, listPageTemplates, renamePageTemplate } from "@/server/page-tools";
@@ -157,6 +158,20 @@ export function AddMenu({
                 </DM.SubContent>
               </DM.Portal>
             </DM.Sub>
+            <DM.Item
+              className={itemClass}
+              onSelect={() =>
+                start(async () => {
+                  const r = await createDashboard({ teamspaceId, parentId });
+                  if (r.ok) {
+                    onCreated?.();
+                    router.push(`/p/${r.data}`);
+                  }
+                })
+              }
+            >
+              <IconDashboard size={15} /> Dashboard
+            </DM.Item>
             <DM.Item className={itemClass} onSelect={() => setImporting(true)}>
               <IconTable size={15} /> Import CSV / Excel…
             </DM.Item>
@@ -211,6 +226,20 @@ export function AddMenu({
                 </DM.SubContent>
               </DM.Portal>
             </DM.Sub>
+            <DM.Item
+              className={itemClass}
+              onSelect={() =>
+                start(async () => {
+                  const r = await createDashboard({ teamspaceId, parentId });
+                  if (r.ok) {
+                    onCreated?.();
+                    router.push(`/p/${r.data}`);
+                  }
+                })
+              }
+            >
+              <IconDashboard size={15} /> Dashboard
+            </DM.Item>
             <DM.Item className={itemClass} onSelect={() => setImporting(true)}>
               <IconTable size={15} /> Import CSV / Excel…
             </DM.Item>

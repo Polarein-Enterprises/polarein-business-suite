@@ -11,7 +11,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { createPage, duplicatePage, movePage, setFavorite, trashPage } from "@/server/actions";
 import { clearOfflineDoc } from "@/lib/offline-cleanup";
 import { IconButton } from "@/components/ui/Button";
-import { IconChevronRight, IconCopy, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
+import { IconChevronRight, IconCopy, IconDashboard, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
 import { AddMenu } from "@/components/database/AddMenu";
 import { cx } from "@/components/ui/cx";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
@@ -461,7 +461,16 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
 /* ---------- one page row ---------- */
 
 const PageGlyph = ({ node }: { node: TreeNode }) => (
-  <span className="w-4 shrink-0 text-center text-sm">{node.iconEmoji ?? (node.kind === "database" ? <IconTable size={15} className="inline text-ink-3" /> : <IconPage size={15} className="inline text-ink-3" />)}</span>
+  <span className="w-4 shrink-0 text-center text-sm">
+    {node.iconEmoji ??
+      (node.kind === "database" ? (
+        <IconTable size={15} className="inline text-ink-3" />
+      ) : node.kind === "dashboard" ? (
+        <IconDashboard size={15} className="inline text-ink-3" />
+      ) : (
+        <IconPage size={15} className="inline text-ink-3" />
+      ))}
+  </span>
 );
 
 /**
@@ -514,6 +523,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         <DragCard style={{ paddingLeft: pad + 28 }}>
           <PageGlyph node={node} />
           <span className="truncate">{title}</span>
+          {node.kind === "dashboard" ? <span className="shrink-0 text-xs text-ink-3">Dashboard</span> : null}
         </DragCard>
       ),
     } satisfies DragData,
@@ -558,6 +568,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         >
           <PageGlyph node={node} />
           <span className="truncate">{title}</span>
+          {node.kind === "dashboard" ? <span className="shrink-0 text-xs text-ink-3">Dashboard</span> : null}
         </Link>
         <span {...stop} data-row-actions className={ACTIONS}>
           <RowMenu node={node} />

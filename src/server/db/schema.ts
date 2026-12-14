@@ -151,7 +151,7 @@ export const pages = pgTable(
     deletedBy: uuid("deleted_by").references(() => users.id),
     trashRootId: uuid("trash_root_id"),
     /** 7.2: a database is a page whose children are its rows (database_props holds its columns); synced holds shared synced blocks. */
-    kind: text("kind").notNull().default("page").$type<"page" | "database" | "synced">(),
+    kind: text("kind").notNull().default("page").$type<"page" | "database" | "synced" | "dashboard">(),
     /** 7.2: a row's cell values keyed by database_props.id (see src/lib/db-props.ts for each type's shape). */
     props: jsonb("props").$type<Record<string, unknown>>(),
     /** Notion-style page options, sparse (src/lib/page-options.ts): unset keys fall back to the person's defaults in Settings. */

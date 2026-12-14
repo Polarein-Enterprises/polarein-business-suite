@@ -1,7 +1,9 @@
 import { notFound } from "next/navigation";
 import { PageView } from "@/components/page/PageView";
 import { DatabaseView } from "@/components/database/DatabaseView";
+import { DashboardPageView } from "@/components/dashboard/DashboardPageView";
 import { RowProps } from "@/components/database/RowProps";
+import { parseDashboardWidgets } from "@/lib/dashboards";
 import { getProps, getRowContext, rowCommentCounts, workspacePeople } from "@/server/databases";
 import { listViews, runView } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
@@ -20,6 +22,20 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   // 7.6: below Can edit the views are read-only (the editor, the table's cells); requirePage refuses the
   // writes and collab makes the connection read-only.
   const homeLink = { name: home.name, iconEmoji: home.iconEmoji, iconUrl: home.iconUrl, href: page.teamspaceId ? `/t/${page.teamspaceId}` : "/" };
+  if (page.kind === "dashboard" && !page.deletedAt) {
+    return (
+      <DashboardPageView
+        key={page.id}
+        page={{ id: page.id, title: page.title, iconEmoji: page.iconEmoji }}
+        home={homeLink}
+        crumbs={crumbs}
+        isFavorite={isFavorite}
+        initialWidgets={parseDashboardWidgets(page.props)}
+        level={level}
+        publicLink={publicLink}
+      />
+    );
+  }
   if (page.kind === "database" && !page.deletedAt) {
     // Saved views (src/server/views.ts): ?v= picks the tab, ?q= searches, ?more=<n>:<group> is "Load more".
     const sp = await searchParams;
