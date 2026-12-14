@@ -104,7 +104,7 @@ function AppTabs() {
   );
 }
 
-function NewTeamspace() {
+export function NewTeamspace({ trigger }: { trigger?: ReactNode }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -135,11 +135,13 @@ function NewTeamspace() {
         setError(undefined);
       }}
       trigger={
-        <IconButton
-          label="New teamspace"
-          icon={<IconPlus size={14} />}
-          size="sm"
-        />
+        trigger ?? (
+          <IconButton
+            label="New teamspace"
+            icon={<IconPlus size={14} />}
+            size="sm"
+          />
+        )
       }
       title="New teamspace"
       footer={

@@ -112,6 +112,36 @@ export async function addTeamspaceMember(teamspaceId: string, userId: string) {
   });
 }
 
+/**
+ * Adds several people at once (drag from a people list, or its "Add to teamspace" menu). Each lands at
+ * the end of their own sidebar. Returns how many were actually added; existing members are skipped.
+ * ponytail: any member can add people until roles land (7.6), same as addTeamspaceMember.
+ */
+export async function addTeamspaceMembers(teamspaceId: string, userIds: string[]) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ teamspaceId: uuid, userIds: z.array(uuid).min(1, "Pick at least one person.").max(500) }).parse({ teamspaceId, userIds });
+    await requireTeamspace(user, v.teamspaceId);
+    const ids = [...new Set(v.userIds)];
+    return db.transaction(async (tx) => {
+      const people = await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.active, true)));
+      if (people.length !== ids.length) throw new AppError("NOT_FOUND", "Some of those people aren't active in this workspace.");
+      const last = await tx
+        .select({ userId: teamspaceMembers.userId, p: sql<string>`max(${teamspaceMembers.sidebarPosition} collate "C")` })
+        .from(teamspaceMembers)
+        .where(inArray(teamspaceMembers.userId, ids))
+        .groupBy(teamspaceMembers.userId);
+      const lastOf = new Map(last.map((r) => [r.userId, r.p]));
+      const added = await tx
+        .insert(teamspaceMembers)
+        .values(ids.map((id) => ({ teamspaceId: v.teamspaceId, userId: id, sidebarPosition: generateKeyBetween(lastOf.get(id) ?? null, null) })))
+        .onConflictDoNothing()
+        .returning({ userId: teamspaceMembers.userId });
+      return added.length;
+    });
+  });
+}
+
 /** Removes someone from the teamspace. The last owner can't be removed. */
 export async function removeTeamspaceMember(teamspaceId: string, userId: string) {
   return run(async () => {

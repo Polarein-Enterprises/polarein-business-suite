@@ -118,7 +118,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
         </div>
 
         <div className="flex min-w-0 flex-col gap-8">
-          <TeamMembers teamspaceId={ts.id} meId={me.id} members={members} candidates={candidates} />
+          <TeamMembers teamspaceId={ts.id} teamspaceName={ts.name} meId={me.id} members={members} candidates={candidates} />
           <Resources teamspaceId={ts.id} resources={resources} />
         </div>
       </div>

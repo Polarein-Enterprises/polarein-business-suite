@@ -24,3 +24,13 @@ export function pageStats(rows: { lastEditedAt: Date | null }[], now = Date.now(
   }
   return { total: rows.length, editedThisWeek: thisWeek, lastEditedAt: last ? new Date(last) : null };
 }
+
+const RELATIVE_UNITS = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]] as const;
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "always" });
+
+/** "3 hours ago", "2 weeks ago"; under a minute is "Just now". */
+export function timeAgo(d: Date, now = Date.now()): string {
+  const s = Math.round((d.getTime() - now) / 1000);
+  for (const [unit, size] of RELATIVE_UNITS) if (Math.abs(s) >= size) return relative.format(Math.trunc(s / size), unit);
+  return "Just now";
+}

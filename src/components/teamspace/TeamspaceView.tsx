@@ -11,6 +11,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
 import { IconClose, IconLink, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
 import { buildTrees } from "@/lib/tree";
 import { STATUS_LABEL, VISIBILITY_LABEL } from "@/lib/teamspace";
 
@@ -132,11 +133,13 @@ export function EditDetails({ ts }: { ts: Ts }) {
 
 export function TeamMembers({
   teamspaceId,
+  teamspaceName,
   meId,
   members,
   candidates,
 }: {
   teamspaceId: string;
+  teamspaceName: string;
   meId: string;
   members: TeamspaceOverview["members"];
   candidates: TeamspaceOverview["candidates"];
@@ -151,72 +154,75 @@ export function TeamMembers({
       setError(r.ok ? undefined : r.error);
       if (r.ok && userId === meId) router.push("/");
     });
+  // Drop people dragged from a MemberList here to add them.
   return (
-    <Section
-      title="Team"
-      action={
-        <Dialog
-          open={open}
-          onOpenChange={setOpen}
-          trigger={
-            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />}>
-              Add people
-            </Button>
-          }
-          title="Add people"
-          description="People in the workspace who aren't in this teamspace yet."
-        >
-          {candidates.length ? (
-            <ul className="flex flex-col">
-              {candidates.map((p) => (
-                <li key={p.id} className="flex items-center gap-3 border-b border-line py-2.5">
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-base text-ink">{p.name}</span>
-                    <span className="truncate text-sm text-ink-3">{p.jobTitle ?? p.email}</span>
-                  </span>
-                  <Button
-                    size="sm"
-                    aria-label={`Add ${p.name}`}
-                    disabled={pending}
-                    onClick={() =>
-                      start(async () => {
-                        const r = await addTeamspaceMember(teamspaceId, p.id);
-                        setError(r.ok ? undefined : r.error);
-                      })
-                    }
-                  >
-                    Add
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-base text-ink-3">Everyone in the workspace is already here.</p>
-          )}
-        </Dialog>
-      }
-    >
-      <ul className="flex flex-col">
-        {members.map((m) => (
-          <li key={m.userId} className="flex items-center gap-3 border-b border-line py-2.5">
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-base text-ink">
-                {m.name}
-                {m.userId === meId ? <span className="ml-2 text-sm text-ink-3">You</span> : null}
+    <TeamspaceDropTarget teamspaceId={teamspaceId} name={teamspaceName}>
+      <Section
+        title="Team"
+        action={
+          <Dialog
+            open={open}
+            onOpenChange={setOpen}
+            trigger={
+              <Button size="sm" variant="ghost" icon={<IconPlus size={14} />}>
+                Add people
+              </Button>
+            }
+            title="Add people"
+            description="People in the workspace who aren't in this teamspace yet."
+          >
+            {candidates.length ? (
+              <ul className="flex flex-col">
+                {candidates.map((p) => (
+                  <li key={p.id} className="flex items-center gap-3 border-b border-line py-2.5">
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-base text-ink">{p.name}</span>
+                      <span className="truncate text-sm text-ink-3">{p.jobTitle ?? p.email}</span>
+                    </span>
+                    <Button
+                      size="sm"
+                      aria-label={`Add ${p.name}`}
+                      disabled={pending}
+                      onClick={() =>
+                        start(async () => {
+                          const r = await addTeamspaceMember(teamspaceId, p.id);
+                          setError(r.ok ? undefined : r.error);
+                        })
+                      }
+                    >
+                      Add
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-base text-ink-3">Everyone in the workspace is already here.</p>
+            )}
+          </Dialog>
+        }
+      >
+        <ul className="flex flex-col">
+          {members.map((m) => (
+            <li key={m.userId} className="flex items-center gap-3 border-b border-line py-2.5">
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-base text-ink">
+                  {m.name}
+                  {m.userId === meId ? <span className="ml-2 text-sm text-ink-3">You</span> : null}
+                </span>
+                <span className="truncate text-sm text-ink-2">{[m.jobTitle, m.role === "owner" ? "Owner" : null].filter(Boolean).join(" · ") || "Member"}</span>
+                <span className="truncate text-xs text-ink-3">{m.email}</span>
               </span>
-              <span className="truncate text-sm text-ink-2">{[m.jobTitle, m.role === "owner" ? "Owner" : null].filter(Boolean).join(" · ") || "Member"}</span>
-              <span className="truncate text-xs text-ink-3">{m.email}</span>
-            </span>
-            <IconButton label={`Remove ${m.name}`} icon={<IconClose size={14} />} size="sm" disabled={pending} onClick={() => remove(m.userId)} />
-          </li>
-        ))}
-      </ul>
-      {error ? (
-        <p role="alert" className="text-sm text-off-track-ink">
-          {error}
-        </p>
-      ) : null}
-    </Section>
+              <IconButton label={`Remove ${m.name}`} icon={<IconClose size={14} />} size="sm" disabled={pending} onClick={() => remove(m.userId)} />
+            </li>
+          ))}
+        </ul>
+        {error ? (
+          <p role="alert" className="text-sm text-off-track-ink">
+            {error}
+          </p>
+        ) : null}
+      </Section>
+    </TeamspaceDropTarget>
   );
 }
 

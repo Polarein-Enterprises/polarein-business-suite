@@ -8,6 +8,7 @@ import { createPage, duplicatePage, movePage, setFavorite, trashPage } from "@/s
 import { IconButton } from "@/components/ui/Button";
 import { IconChevronDown, IconChevronRight, IconCopy, IconMore, IconPage, IconPlus, IconStar, IconTrash } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
 import { buildTrees, type TreeNode } from "@/lib/tree";
 import type { Sidebar } from "@/server/pages";
 
@@ -122,27 +123,29 @@ export function HomeSection({ label, icon, href, teamspaceId, roots }: { label: 
   };
   return (
     <div className="flex flex-col">
-      <div
-        onDragOver={(e) => {
-          if (dragId) {
-            e.preventDefault();
-            setOver(true);
-          }
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={onDrop}
-        className={cx("group flex h-8 items-center gap-2 px-2.5 text-sm text-ink-3", over && "text-ink underline decoration-1 underline-offset-4")}
-      >
-        {icon ? <span className="w-4 text-center text-sm">{icon}</span> : null}
-        {href ? (
-          <Link href={href} aria-current={active ? "page" : undefined} className={cx("flex-1 truncate hover:text-ink", active && "font-semibold text-ink")}>
-            {label}
-          </Link>
-        ) : (
-          <span className="flex-1 truncate">{label}</span>
-        )}
-        <IconButton label={`New page in ${label}`} icon={<IconPlus size={14} />} size="sm" onClick={add} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />
-      </div>
+      <TeamspaceDropTarget teamspaceId={teamspaceId} name={label}>
+        <div
+          onDragOver={(e) => {
+            if (dragId) {
+              e.preventDefault();
+              setOver(true);
+            }
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={onDrop}
+          className={cx("group flex h-8 items-center gap-2 px-2.5 text-sm text-ink-3", over && "text-ink underline decoration-1 underline-offset-4")}
+        >
+          {icon ? <span className="w-4 text-center text-sm">{icon}</span> : null}
+          {href ? (
+            <Link href={href} aria-current={active ? "page" : undefined} className={cx("flex-1 truncate hover:text-ink", active && "font-semibold text-ink")}>
+              {label}
+            </Link>
+          ) : (
+            <span className="flex-1 truncate">{label}</span>
+          )}
+          <IconButton label={`New page in ${label}`} icon={<IconPlus size={14} />} size="sm" onClick={add} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />
+        </div>
+      </TeamspaceDropTarget>
       {roots.length ? roots.map((n) => <Row key={n.id} node={n} depth={0} />) : <p className="px-2.5 py-1 pl-8 text-sm text-ink-3">No pages</p>}
     </div>
   );
