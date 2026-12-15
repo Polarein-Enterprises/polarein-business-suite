@@ -8,7 +8,7 @@ export type PageNode = {
   iconEmoji: string | null;
   position: string;
   /** 7.2: "database" draws the table icon, "dashboard" draws dashboard icon; "synced" is hidden. */
-  kind?: "page" | "database" | "synced" | "dashboard";
+  kind?: "page" | "database" | "synced" | "dashboard" | "meeting";
 };
 export type TreeNode = PageNode & { children: TreeNode[] };
 

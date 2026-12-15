@@ -30,7 +30,7 @@ export async function searchPages(q: unknown): Promise<SearchHit[]> {
       with recursive hits as (
         select p.id from pages p
         where p.workspace_id = ${user.workspaceId} and p.deleted_at is null and p.title ilike ${pattern}
-          and p.kind <> 'synced'
+          and p.kind not in ('synced', 'meeting')
           and not (p.kind = 'database' and coalesce(p.props->>'inline', '') = 'true')
           and not exists (select 1 from pages d where d.id = p.parent_id and d.kind = 'database')
         order by p.last_edited_at desc nulls last, p.id

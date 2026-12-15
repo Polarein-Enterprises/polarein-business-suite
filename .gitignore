@@ -13,3 +13,6 @@ docs/.claude-run-*.log
 docs/.claude-run-*.log
 
 .notion-export/
+
+# 7.3 meeting audio (data/meetings/ws/{workspace_id}/{recording_id}/)
+/data/

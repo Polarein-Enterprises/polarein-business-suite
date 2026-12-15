@@ -6,7 +6,10 @@
  */
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
+  real,
+  smallint,
   check,
   customType,
   date,
@@ -162,7 +165,7 @@ export const pages = pgTable(
     deletedBy: uuid("deleted_by").references(() => users.id),
     trashRootId: uuid("trash_root_id"),
     /** 7.2: a database is a page whose children are its rows (database_props holds its columns); synced holds shared synced blocks. */
-    kind: text("kind").notNull().default("page").$type<"page" | "database" | "synced" | "dashboard">(),
+    kind: text("kind").notNull().default("page").$type<"page" | "database" | "synced" | "dashboard" | "meeting">(),
     /** 7.2: a row's cell values keyed by database_props.id (see src/lib/db-props.ts for each type's shape). */
     props: jsonb("props").$type<Record<string, unknown>>(),
     /** Notion-style page options, sparse (src/lib/page-options.ts): unset keys fall back to the person's defaults in Settings. */
@@ -338,7 +341,7 @@ export const notifications = pgTable(
     actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
     pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
     /** sent_to_you: someone sent this page, block, row or comment (Send dialog); show: "Show to…", which also toasts. */
-    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder">(),
+    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting">(),
     sourceId: text("source_id").notNull(),
     createdAt: createdAt(),
     readAt: timestamp("read_at", { withTimezone: true }),
@@ -720,3 +723,398 @@ export const teamMembers = pgTable(
   },
   (t) => [primaryKey({ columns: [t.teamId, t.userId] }), index("team_members_user").on(t.userId)],
 );
+
+/* 7.3 Meetings (docs/spec/7.3.md, docs/meetings.md) ------------------------------------------------------------- */
+/*
+ * A meeting is a page of kind "meeting" in its owner's My pages (meetings.id = pages.id), so sharing (page_shares),
+ * Trash, favourites and links come from the page model. Attendees with an account get a Can edit share.
+ * Firm-wide meeting rules live in workspaces.settings "meetings" (src/lib/meetings/settings.ts).
+ * Fixed value lists are text with a CHECK (not pg enums), like pages.kind.
+ */
+const inList = (col: unknown, values: readonly string[]) => sql`${col} in (${sql.raw(values.map((v) => `'${v}'`).join(", "))})`;
+export const MEETING_LANGUAGES = ["en", "hi", "hinglish"] as const;
+export const MEETING_MODES = ["in_person", "online", "upload", "phone_call", "notes_only"] as const;
+export const MEETING_STATUSES = ["recording", "paused", "processing", "ready", "failed"] as const;
+export const JOB_STATUSES = ["none", "queued", "running", "ready", "failed"] as const;
+export type MeetingLanguage = (typeof MEETING_LANGUAGES)[number];
+export type MeetingMode = (typeof MEETING_MODES)[number];
+export type MeetingStatus = (typeof MEETING_STATUSES)[number];
+export type JobStatus = (typeof JOB_STATUSES)[number];
+export type TemplateSection = { id: string; title: string; hint?: string; kind: "text" | "list" | "decisions" | "action_items" };
+export type TemplateSnapshot = { name?: string; sections?: TemplateSection[]; summaryInstructions?: string | null; iconEmoji?: string | null };
+export type SummaryPoint = { id: string; text: string; segment_ids: string[] };
+
+export const meetingTemplates = pgTable(
+  "meeting_templates",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    name: text("name").notNull(),
+    description: text("description"),
+    iconEmoji: text("icon_emoji"),
+    sections: jsonb("sections").$type<TemplateSection[]>().notNull(),
+    summaryInstructions: text("summary_instructions"),
+    titlePattern: text("title_pattern").notNull().default("{template}, {date}"),
+    defaultMode: text("default_mode").$type<"in_person" | "online" | null>(),
+    defaultLanguage: text("default_language").$type<MeetingLanguage | null>(),
+    defaultAttendeeIds: uuid("default_attendee_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    defaultTaskTargetId: uuid("default_task_target_id").references((): AnyPgColumn => meetingTaskTargets.id, { onDelete: "set null" }),
+    position: sortKey("position"),
+    useCount: integer("use_count").notNull().default(0),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    updatedBy: uuid("updated_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("meeting_templates_name").on(t.workspaceId, sql`lower(${t.name})`).where(sql`${t.deletedAt} is null`),
+    index("meeting_templates_order").on(t.workspaceId, t.position).where(sql`${t.deletedAt} is null`),
+    check("meeting_templates_name_len", sql`char_length(${t.name}) between 1 and 60`),
+  ],
+);
+
+export const meetings = pgTable(
+  "meetings",
+  {
+    /** Same as the meeting's page id. */
+    id: uuid("id").primaryKey().references(() => pages.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    templateId: uuid("template_id").references(() => meetingTemplates.id, { onDelete: "set null" }),
+    templateSnapshot: jsonb("template_snapshot").$type<TemplateSnapshot>().notNull().default({}),
+    mode: text("mode").notNull().$type<MeetingMode>(),
+    language: text("language").notNull().$type<MeetingLanguage>(),
+    status: text("status").notNull().default("recording").$type<MeetingStatus>(),
+    stoppedReason: text("stopped_reason").$type<"user" | "auto_stale" | "limit_reached" | "error" | null>(),
+    ownerUserId: uuid("owner_user_id").notNull().references(() => users.id),
+    linkedPageId: uuid("linked_page_id").references(() => pages.id, { onDelete: "set null" }),
+    heldAt: timestamp("held_at", { withTimezone: true }).notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    recordedMs: bigint("recorded_ms", { mode: "number" }).notNull().default(0),
+    lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true }),
+    consentAckBy: uuid("consent_ack_by").notNull().references(() => users.id),
+    consentAckAt: timestamp("consent_ack_at", { withTimezone: true }).notNull(),
+    consentVersion: integer("consent_version").notNull(),
+    consentText: text("consent_text").notNull(),
+    summaryStatus: text("summary_status").notNull().default("none").$type<JobStatus>(),
+    transcriptEditedSinceSummary: boolean("transcript_edited_since_summary").notNull().default(false),
+    actionItemsTotal: smallint("action_items_total").notNull().default(0),
+    actionItemsSent: smallint("action_items_sent").notNull().default(0),
+    /** MT-18 (Later): unused in v1. */
+    calendarEventId: uuid("calendar_event_id"),
+    /** MT-22: the other party's number for a phone call. */
+    phoneNumber: text("phone_number"),
+    failureReason: text("failure_reason"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("meetings_list").on(t.workspaceId, t.heldAt, t.id),
+    index("meetings_status").on(t.workspaceId, t.status),
+    index("meetings_linked").on(t.linkedPageId, t.heldAt),
+    index("meetings_heartbeat").on(t.status, t.lastHeartbeatAt).where(sql`${t.status} in ('recording', 'paused')`),
+    check("meetings_mode", inList(t.mode, MEETING_MODES)),
+    check("meetings_language", inList(t.language, MEETING_LANGUAGES)),
+    check("meetings_status_v", inList(t.status, MEETING_STATUSES)),
+    check("meetings_summary_status", inList(t.summaryStatus, JOB_STATUSES)),
+  ],
+);
+
+export const meetingAttendees = pgTable(
+  "meeting_attendees",
+  {
+    id: id(),
+    meetingId: uuid("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id),
+    displayName: text("display_name").notNull(),
+    email: text("email"),
+    isExternal: boolean("is_external").notNull().default(false),
+    speakerLabel: text("speaker_label"),
+    addedBy: uuid("added_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("meeting_attendees_user").on(t.meetingId, t.userId).where(sql`${t.userId} is not null`),
+    uniqueIndex("meeting_attendees_speaker").on(t.meetingId, t.speakerLabel).where(sql`${t.speakerLabel} is not null`),
+    check("meeting_attendees_external", sql`not ${t.isExternal} or ${t.userId} is null`),
+    check("meeting_attendees_name", sql`char_length(${t.displayName}) between 1 and 80`),
+  ],
+);
+
+export const meetingNotes = pgTable(
+  "meeting_notes",
+  {
+    id: id(),
+    meetingId: uuid("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    /** BlockNote blocks (each with an id). */
+    content: jsonb("content").$type<Record<string, unknown>[]>().notNull().default([]),
+    plainText: text("plain_text").notNull().default(""),
+    version: integer("version").notNull().default(1),
+    enhanceStatus: text("enhance_status").notNull().default("none").$type<JobStatus>(),
+    /** The person's blocks unchanged plus AI blocks (src/lib/meetings/enhance.ts). */
+    enhancedContent: jsonb("enhanced_content").$type<Record<string, unknown>[] | null>(),
+    enhancedFromVersion: integer("enhanced_from_version"),
+    enhancedAt: timestamp("enhanced_at", { withTimezone: true }),
+    enhanceError: text("enhance_error"),
+    viewMode: text("view_mode").notNull().default("enhanced").$type<"enhanced" | "original">(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("meeting_notes_user").on(t.meetingId, t.userId)],
+);
+
+export type RecordingChannel = "mic" | "tab" | "upload";
+export type FinalFile = { storage_key: string; mime: string; size_bytes: number };
+export const recordings = pgTable(
+  "recordings",
+  {
+    id: id(),
+    meetingId: uuid("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().$type<"live_mic" | "live_tab_and_mic" | "upload">(),
+    status: text("status").notNull().default("open").$type<"open" | "finalizing" | "ready" | "failed">(),
+    channels: text("channels").array().notNull().$type<RecordingChannel[]>(),
+    pauses: jsonb("pauses").$type<{ at_ms: number; wall_start: string; wall_end?: string }[]>().notNull().default([]),
+    durationMs: bigint("duration_ms", { mode: "number" }),
+    finalFiles: jsonb("final_files").$type<Partial<Record<RecordingChannel, FinalFile>>>().notNull().default({}),
+    totalBytes: bigint("total_bytes", { mode: "number" }).notNull().default(0),
+    sourceName: text("source_name"),
+    declaredBytes: bigint("declared_bytes", { mode: "number" }),
+    clientInfo: jsonb("client_info").$type<Record<string, unknown>>().notNull().default({}),
+    deleteAfter: date("delete_after", { mode: "string" }),
+    deleteStatus: text("delete_status").notNull().default("kept").$type<"kept" | "due" | "deleted">(),
+    lastRemindedAt: timestamp("last_reminded_at", { withTimezone: true }),
+    deletionConfirmedBy: uuid("deletion_confirmed_by").references(() => users.id),
+    audioDeletedAt: timestamp("audio_deleted_at", { withTimezone: true }),
+    deleteError: text("delete_error"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("recordings_meeting").on(t.meetingId), index("recordings_delete").on(t.deleteStatus, t.deleteAfter)],
+);
+
+export const recordingChunks = pgTable(
+  "recording_chunks",
+  {
+    id: id(),
+    recordingId: uuid("recording_id").notNull().references(() => recordings.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull().$type<RecordingChannel>(),
+    seq: integer("seq").notNull(),
+    startMs: bigint("start_ms", { mode: "number" }).notNull(),
+    durationMs: integer("duration_ms").notNull(),
+    mime: text("mime").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    storageKey: text("storage_key").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("recording_chunks_seq").on(t.recordingId, t.channel, t.seq), check("recording_chunks_size", sql`${t.sizeBytes} <= 67108864`)],
+);
+
+export const recordingGaps = pgTable(
+  "recording_gaps",
+  {
+    id: id(),
+    recordingId: uuid("recording_id").notNull().references(() => recordings.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull().$type<RecordingChannel>(),
+    startMs: bigint("start_ms", { mode: "number" }).notNull(),
+    endMs: bigint("end_ms", { mode: "number" }).notNull(),
+    reason: text("reason").notNull().$type<"network" | "mic_lost" | "tab_ended" | "browser_closed" | "server_restart" | "unknown">(),
+    status: text("status").notNull().default("open").$type<"open" | "repairing" | "repaired" | "unrecoverable">(),
+    repairedAt: timestamp("repaired_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("recording_gaps_status").on(t.recordingId, t.status), check("recording_gaps_range", sql`${t.endMs} > ${t.startMs}`)],
+);
+
+export const transcripts = pgTable("transcripts", {
+  id: id(),
+  meetingId: uuid("meeting_id").notNull().unique().references(() => meetings.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(),
+  providerModel: text("provider_model"),
+  language: text("language").notNull().$type<MeetingLanguage>(),
+  status: text("status").notNull().default("live").$type<"live" | "finalizing" | "ready" | "failed">(),
+  segmentCount: integer("segment_count").notNull().default(0),
+  wordCount: integer("word_count").notNull().default(0),
+  editedSegmentCount: integer("edited_segment_count").notNull().default(0),
+  metrics: jsonb("metrics").$type<{ p50?: number; p95?: number; samples?: number[]; reconnects?: number; gaps?: number }>().notNull().default({}),
+  error: text("error"),
+  finalizedAt: timestamp("finalized_at", { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const transcriptSegments = pgTable(
+  "transcript_segments",
+  {
+    id: id(),
+    transcriptId: uuid("transcript_id").notNull().references(() => transcripts.id, { onDelete: "cascade" }),
+    recordingId: uuid("recording_id").notNull().references(() => recordings.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull().$type<RecordingChannel>(),
+    speakerLabel: text("speaker_label").notNull(),
+    startMs: bigint("start_ms", { mode: "number" }).notNull(),
+    endMs: bigint("end_ms", { mode: "number" }).notNull(),
+    text: text("text").notNull(),
+    originalText: text("original_text"),
+    detectedLanguage: text("detected_language"),
+    confidence: real("confidence"),
+    source: text("source").notNull().default("live").$type<"live" | "repair" | "upload">(),
+    isSuppressed: boolean("is_suppressed").notNull().default(false),
+    editedBy: uuid("edited_by").references(() => users.id),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("transcript_segments_order").on(t.transcriptId, t.startMs, t.id),
+    uniqueIndex("transcript_segments_once").on(t.recordingId, t.channel, t.startMs),
+    index("transcript_segments_trgm").using("gin", sql`${t.text} gin_trgm_ops`),
+    check("transcript_segments_range", sql`${t.endMs} >= ${t.startMs}`),
+    check("transcript_segments_len", sql`char_length(${t.text}) <= 4000`),
+  ],
+);
+
+export const meetingSummaries = pgTable(
+  "meeting_summaries",
+  {
+    id: id(),
+    meetingId: uuid("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    versionNo: integer("version_no").notNull(),
+    isCurrent: boolean("is_current").notNull().default(false),
+    status: text("status").notNull().default("queued").$type<"queued" | "running" | "ready" | "failed">(),
+    trigger: text("trigger").notNull().$type<"stop" | "upload" | "regenerate" | "retry">(),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    language: text("language").notNull(),
+    overview: text("overview"),
+    keyPoints: jsonb("key_points").$type<SummaryPoint[]>().notNull().default([]),
+    decisions: jsonb("decisions").$type<SummaryPoint[]>().notNull().default([]),
+    inputHash: text("input_hash").notNull(),
+    edited: boolean("edited").notNull().default(false),
+    editedBy: uuid("edited_by").references(() => users.id),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cachedTokens: integer("cached_tokens"),
+    attempt: smallint("attempt").notNull().default(0),
+    error: text("error"),
+    requestedBy: uuid("requested_by").references(() => users.id),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("meeting_summaries_version").on(t.meetingId, t.versionNo), uniqueIndex("meeting_summaries_current").on(t.meetingId).where(sql`${t.isCurrent}`)],
+);
+
+export type TaskFieldMap = { title: string; owner?: string; due?: string; detail?: string; meeting_link?: string; fixed?: { field_id: string; value: unknown }[] };
+export const meetingTaskTargets = pgTable(
+  "meeting_task_targets",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    name: text("name").notNull(),
+    /** The table (pages.kind 'database') that receives rows. */
+    tableId: uuid("table_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    /** database_props ids per value. */
+    fieldMap: jsonb("field_map").$type<TaskFieldMap>().notNull(),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("meeting_task_targets_name").on(t.workspaceId, sql`lower(${t.name})`).where(sql`${t.deletedAt} is null`),
+    uniqueIndex("meeting_task_targets_default").on(t.workspaceId).where(sql`${t.isDefault} and ${t.deletedAt} is null`),
+  ],
+);
+
+export const meetingActionItems = pgTable(
+  "meeting_action_items",
+  {
+    id: id(),
+    meetingId: uuid("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    summaryId: uuid("summary_id").references(() => meetingSummaries.id, { onDelete: "set null" }),
+    source: text("source").notNull().$type<"ai" | "person">(),
+    text: text("text").notNull(),
+    detail: text("detail"),
+    ownerUserId: uuid("owner_user_id").references(() => users.id),
+    ownerName: text("owner_name"),
+    dueDate: date("due_date", { mode: "string" }),
+    dueText: text("due_text"),
+    sourceSegmentIds: uuid("source_segment_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    status: text("status").notNull().default("proposed").$type<"proposed" | "sent" | "dismissed">(),
+    taskTargetId: uuid("task_target_id").references(() => meetingTaskTargets.id, { onDelete: "set null" }),
+    taskRowId: uuid("task_row_id").references(() => pages.id, { onDelete: "set null" }),
+    sentBy: uuid("sent_by").references(() => users.id),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    sendError: text("send_error"),
+    position: sortKey("position"),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("meeting_action_items_meeting").on(t.meetingId, t.status), check("meeting_action_items_text", sql`char_length(${t.text}) between 1 and 300`)],
+);
+
+/** Which parts of a meeting a page share shows (page_shares on the meeting's page). No row: the member defaults (src/lib/meetings/scope.ts). */
+export const meetingShareScopes = pgTable("meeting_share_scopes", {
+  id: id(),
+  meetingId: uuid("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+  shareId: uuid("share_id").notNull().unique().references(() => pageShares.id, { onDelete: "cascade" }),
+  includeActionItems: boolean("include_action_items").notNull().default(true),
+  includeNotes: boolean("include_notes").notNull().default(false),
+  includeTranscript: boolean("include_transcript").notNull().default(true),
+  includeAudio: boolean("include_audio").notNull().default(false),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/**
+ * Background jobs for meetings (PBS has no job queue): run by server/meetings-worker.ts inside the collab process.
+ * dedupe_key: at most one queued or running job per key (e.g. "summarize:<meetingId>").
+ */
+export const meetingJobs = pgTable(
+  "meeting_jobs",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    dedupeKey: text("dedupe_key"),
+    status: text("status").notNull().default("queued").$type<"queued" | "running" | "done" | "failed">(),
+    runAt: timestamp("run_at", { withTimezone: true }).notNull().defaultNow(),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("meeting_jobs_due").on(t.status, t.runAt), uniqueIndex("meeting_jobs_dedupe").on(t.dedupeKey).where(sql`${t.status} in ('queued', 'running')`)],
+);
+
+/** MT-21 voice profiles: one per person (users row = membership), the embedding encrypted with APP_SECRET (src/server/secret-box.ts). */
+export const voiceProfiles = pgTable("voice_profiles", {
+  id: id(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+  userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  /** Encrypted embedding (JSON number[]); null while the sample waits for the embedding service. */
+  embedding: text("embedding"),
+  modelVersion: text("model_version"),
+  /** The enrolment sample on disk, deleted once the embedding is made. */
+  sampleKey: text("sample_key"),
+  status: text("status").notNull().default("pending").$type<"pending" | "ready" | "failed">(),
+  error: text("error"),
+  consentedAt: timestamp("consented_at", { withTimezone: true }).notNull(),
+  consentText: text("consent_text").notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+/* end 7.3 */

@@ -1,4 +1,6 @@
-import { notFound } from "next/navigation";
+import { and, eq } from "drizzle-orm";
+import { notFound, redirect } from "next/navigation";
+import { db, schema } from "@/server/db";
 import { after } from "next/server";
 import { maybeSweepOrphans } from "@/server/orphans";
 import { PageView } from "@/components/page/PageView";
@@ -27,6 +29,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const user = await getCurrentUser();
+  // 7.3: a meeting is a page of kind "meeting"; it opens in Meetings, which checks access (attendees too).
+  const [kind] = await db.select({ kind: schema.pages.kind }).from(schema.pages).where(and(eq(schema.pages.id, id), eq(schema.pages.workspaceId, user.workspaceId)));
+  if (kind?.kind === "meeting") redirect(`/meetings/${id}`);
   after(() => maybeSweepOrphans(user.workspaceId)); // M2/M3: hourly, after the response
   const data = await getPage(user, id).catch((e) => (e instanceof AppError ? null : Promise.reject(e)));
   if (!data) notFound();

@@ -164,8 +164,8 @@ export const emailFor = (user: CurrentUser) => (user.role === "guest" ? sql<stri
 
 /** SQL condition: the page isn't a database row (rows show inside their table, not in page trees). */
 const notARow = sql`not exists (select 1 from pages db where db.id = ${pages.parentId} and db.kind = 'database')`;
-/** SQL condition: omit synced-block hidden pages and inline tables embedded inside another page. */
-const notHiddenKind = sql`${pages.kind} <> 'synced' and not (${pages.kind} = 'database' and coalesce(${pages.props}->>'inline', '') = 'true')`;
+/** SQL condition: omit synced-block hidden pages, meetings (they live in Meetings, 7.3) and inline tables embedded inside another page. */
+const notHiddenKind = sql`${pages.kind} not in ('synced', 'meeting') and not (${pages.kind} = 'database' and coalesce(${pages.props}->>'inline', '') = 'true')`;
 
 export async function getSidebar(user: CurrentUser) {
   const tsIds = await myTeamspaceIds(user);
