@@ -47,7 +47,7 @@ import {
 } from "@/components/ui/icons";
 import { byPosition } from "@/lib/tree";
 import { startScrollFadeFallback } from "@/lib/scroll-fade";
-import { ExpansionProvider, HomeSection, SidebarPill, TreeProvider } from "./PageTree";
+import { ExpansionProvider, HomeSection, SectionLabel, SidebarPill, TreeProvider } from "./PageTree";
 import { TrashDrop } from "./TrashDrop";
 import { AccountMenu } from "./AccountMenu";
 import { MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
@@ -338,45 +338,36 @@ function PageLinkRow({ page }: { page: { id: string; title: string; iconEmoji?: 
 /** The page trees: Favorites, every teamspace, then My pages (the sidebar). */
 export function WorkspaceTree({
   sidebar,
+  workspaceId,
   inSidebar = false,
 }: {
   sidebar: Sidebar;
+  workspaceId: string;
   inSidebar?: boolean;
 }) {
-  const storageKey = inSidebar ? "pbs.sidebar.expanded" : "pbs.workspace.expanded";
+  // Per organisation: open rows and closed sections are remembered for each workspace on its own.
+  const storageKey = `${inSidebar ? "pbs.sidebar.expanded" : "pbs.workspace.expanded"}:${workspaceId}`;
   return (
     <ExpansionProvider storageKey={storageKey} followActive={inSidebar}>
       <div className="flex flex-col gap-3">
         {sidebar.favorites.length ? (
-          <div className="flex flex-col">
-            <p className="sb-section">
-              <span>Favorites</span>
-            </p>
+          <SectionLabel id="favorites" label="Favorites">
             {[...sidebar.favorites].sort(byPosition).map((f) => (
               <PageLinkRow key={f.id} page={f} />
             ))}
-          </div>
+          </SectionLabel>
         ) : null}
-        <div className="flex flex-col">
-          <div className="sb-section">
-            <span>Teamspaces</span>
-            <span className="sb-section-actions">
-              <NewTeamspace />
-            </span>
-          </div>
+        <SectionLabel id="teamspaces" label="Teamspaces" actions={<NewTeamspace />}>
           <TeamspaceSections teamspaces={sidebar.teamspaces} scope={storageKey} sortable={inSidebar} />
-        </div>
+        </SectionLabel>
         <HomeSection label="My pages" teamspaceId={null} />
         {/* 7.6: pages shared with me from teamspaces I'm not in, or from someone's My pages. */}
         {sidebar.shared.length ? (
-          <div className="flex flex-col">
-            <p className="sb-section">
-              <span>Shared with me</span>
-            </p>
+          <SectionLabel id="shared" label="Shared with me">
             {[...sidebar.shared].sort((a, b) => a.title.localeCompare(b.title)).map((p) => (
               <PageLinkRow key={p.id} page={p} />
             ))}
-          </div>
+          </SectionLabel>
         ) : null}
       </div>
     </ExpansionProvider>
@@ -468,7 +459,7 @@ function SidebarPanel({
       </nav>
       {/* layoutScroll: the gliding current-page fill measures rows correctly while the tree is scrolled. */}
       <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-y-auto px-(--sb-x) sb-full:block">
-        <WorkspaceTree sidebar={sidebar} inSidebar />
+        <WorkspaceTree sidebar={sidebar} workspaceId={account.currentId} inSidebar />
         <div className="mt-3">
           <SidebarPeople people={sidebar.people} teamspaces={[...sidebar.teamspaces].sort(byPosition)} />
         </div>

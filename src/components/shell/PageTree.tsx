@@ -461,7 +461,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           )}
         >
           {active ? <ActiveFill /> : null}
-          <button type="button" tabIndex={-1} aria-hidden onClick={() => toggle(closedKey)} className="sb-chev">
+          <button type="button" tabIndex={-1} aria-hidden onClick={() => toggle(closedKey)} className={cx("sb-chev", !teamspaceId && SECTION_CHEV)}>
             <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
           </button>
           {teamspaceId ? <span className="sb-ico">{icon}</span> : null}
@@ -499,6 +499,33 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           <span className="sb-label">No pages</span>
         </p>
       )}
+    </div>
+  );
+}
+
+/** A section label's chevron shows on hover or focus (Notion); always on touch. */
+const SECTION_CHEV = "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100";
+
+/**
+ * A sidebar section label (Favorites, Teamspaces, Shared with me) that opens and closes its group like Notion:
+ * click the label or its hover chevron. Closed sections are `closed:section:<id>` in the tree's expansion set.
+ */
+export function SectionLabel({ id, label, actions, children }: { id: string; label: string; actions?: ReactNode; children: ReactNode }) {
+  const { expanded, toggle } = useExpansion();
+  const key = `closed:section:${id}`;
+  const open = !expanded.has(key);
+  return (
+    <div className="flex flex-col">
+      <div className="sb-section group">
+        <button type="button" tabIndex={-1} aria-hidden onClick={() => toggle(key)} className={cx("sb-chev", SECTION_CHEV)}>
+          <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
+        </button>
+        <button type="button" aria-expanded={open} onClick={() => toggle(key)} className="min-w-0 cursor-pointer truncate rounded-xs text-left">
+          {label}
+        </button>
+        {actions ? <span className="sb-section-actions">{actions}</span> : null}
+      </div>
+      {open ? children : null}
     </div>
   );
 }
