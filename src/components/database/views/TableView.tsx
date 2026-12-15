@@ -8,6 +8,7 @@
  *   Cmd+Z / Shift+Cmd+Z undo and redo cell edits.
  * - Grid lines (rows/grid/none), conditional colour rules, database lock (`dbLocked`), and nested sub-items.
  */
+import { usePageMode } from "@/components/page/PageMode";
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -103,6 +104,12 @@ function orderSubItems(rows: TableRow[], parentPropId: string | undefined, mode:
   return out;
 }
 
+/** Present mode: a cell's inputs and buttons must not take focus (Tab); only its links work. */
+function blurEditable(e: React.FocusEvent) {
+  const t = e.target as HTMLElement;
+  if (!t.closest("a")) t.blur();
+}
+
 export function TableView(view: ViewProps) {
   const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, newRow, adding, loadMore } = view;
   // The primary column names the rows (src/lib/title.ts). A table view may hide it or pin it first; the Open button sits on the chosen or first visible column.
@@ -116,6 +123,10 @@ export function TableView(view: ViewProps) {
   const [titleDialog, setTitleDialog] = useState(false);
   const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro, databaseId, dbLocked });
   const schemaLocked = ro || dbLocked;
+  // Present (PageMode.tsx): cells can't be edited but their links still open, and the layout keeps its space.
+  const pm = usePageMode();
+  const present = pm.canEdit && !pm.editing;
+  const cellRo = !ro ? {} : present ? { "data-cell-ro": "", onFocusCapture: blurEditable } : { inert: true };
   const localToast = useUndo(6000);
   const say = view.toast ?? localToast.show;
   /** A failed cell write names the column and says what was wrong (the view's act shows it). */
@@ -586,7 +597,7 @@ export function TableView(view: ViewProps) {
                       className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)"
                     />
                     ) : (
-                      <div inert={ro || undefined} className="min-w-0 flex-1">
+                      <div {...cellRo} className="min-w-0 flex-1">
                         {cellEl}
                       </div>
                     )}
@@ -644,7 +655,7 @@ export function TableView(view: ViewProps) {
                     ) : null}
                   </span>
                 ) : (
-                  <div inert={ro || undefined} className="contents">
+                  <div {...cellRo} className="contents">
                     {cellEl}
                   </div>
                 )}
@@ -852,7 +863,11 @@ export function TableView(view: ViewProps) {
 
   return (
     <div className="flex flex-col">
-      <TableActionBar scope={bar.scope} actions={bar.actions} />
+      <div className="pbs-collapse" inert={present || undefined}>
+        <div className="min-h-0 overflow-hidden">
+          <TableActionBar scope={bar.scope} actions={bar.actions} />
+        </div>
+      </div>
       <div
         ref={wrapRef}
         data-grid
@@ -980,7 +995,7 @@ export function TableView(view: ViewProps) {
                     {more(data.groups[0], ALL)}
                   </>
                 )}
-            <tr hidden={ro}>
+            <tr hidden={ro && !present} data-edit-only>
               <td colSpan={cols.length + 2} className="p-0">
                 <button type="button" onClick={() => newRow()} disabled={adding} style={{ paddingLeft: GUTTER + 8 }} className="flex h-9 w-full items-center gap-2 pr-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-45">
                   <IconPlus size={14} /> New

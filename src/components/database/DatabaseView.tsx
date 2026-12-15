@@ -37,6 +37,7 @@ import { CommentsButton } from "@/components/editor/CommentsButton";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendButton } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
+import { PageModeProvider, PageModeToggle, usePageMode } from "@/components/page/PageMode";
 import { itemClass, menuClass } from "./AddMenu";
 import { NewRowButton } from "./BulkAddDialog";
 import { FormsDialog } from "./FormBuilderDialog";
@@ -124,7 +125,7 @@ const VIEW_COMPONENTS: Partial<Record<ViewType, ComponentType<ViewProps>>> = {
 const TYPE_NAME: Record<ViewType, string> = { table: "Table", board: "Board", list: "List", gallery: "Gallery", calendar: "Calendar", timeline: "Timeline", chart: "Chart", number: "Number", workload: "Workload" };
 const EMOJIS = "📄 📝 📌 📁 🗂️ 📊 📈 📅 🗓️ ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🧭 📦 🚚 📣".split(" ");
 
-export function DatabaseView({
+function DatabaseViewInner({
   page,
   home,
   crumbs,
@@ -173,10 +174,13 @@ export function DatabaseView({
   useTableStream(page.id, router.refresh); // 7.2.15: a change on any screen re-runs this view
   const pathname = usePathname();
   const params = useSearchParams();
-  const ro = !atLeast(level, "edit");
+  const { editing } = usePageMode();
+  const lvlRo = !atLeast(level, "edit");
+  const ro = lvlRo || !editing; // Present is read-only like a view-only share (PageMode.tsx)
   const [locked, setLocked] = useState(dbLocked);
   const active = views.find((v) => v.id === activeId) ?? views[0];
-  const specReadOnly = (ro || locked) && !active.personal;
+  // In Present nothing is saved: Filter, Sort and the like change a temporary view (the Reset chip clears it).
+  const specReadOnly = !editing || ((lvlRo || locked) && !active.personal);
   const tabKey = `${active.id ?? "default"}:${views.indexOf(active)}`;
   // M9: a viewer's temporary view keeps only its spec; its rows are re-run (below) whenever the server data, the search,
   // Load more or the calendar window change, so they never go stale.
@@ -303,7 +307,8 @@ export function DatabaseView({
         actions={
           <>
             {locked ? <span className="mr-1 flex items-center gap-1 text-sm text-ink-3"><IconLock size={13} /> Locked</span> : null}
-            {ro ? <span className="mr-1 text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span> : null}
+            {lvlRo ? <span className="mr-1 text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span> : null}
+            <PageModeToggle />
             <ShareButton pageId={page.id} />
             <SendButton pageId={page.id} />
             <CommentsButton />
@@ -374,6 +379,7 @@ export function DatabaseView({
             <SortEditor props={state.props} sorts={spec.sorts} onChange={(sorts) => setSpec({ sorts })} />
             <GroupEditor props={state.props} group={spec.group} subGroup={spec.subGroup} onChange={(group, subGroup) => setSpec({ group, subGroup })} />
             <PropertiesMenu props={state.props} value={spec.props} onChange={(p) => setSpec({ props: p })} disabled={specReadOnly} />
+            <span data-edit-only className="inline-flex">
             <ViewSettings
               key={active.id ?? "default"}
               name={active.name}
@@ -404,9 +410,10 @@ export function DatabaseView({
                 })
               }
             />
-            {ro ? null : <FormsDialog databaseId={page.id} props={state.props} readOnly={ro} />}
+            </span>
+            {lvlRo ? null : <span data-edit-only className="inline-flex"><FormsDialog databaseId={page.id} props={state.props} readOnly={ro} /></span>}
           </span>
-            {ro ? null : <NewRowButton databaseId={page.id} viewId={active.id} viewDefaultId={spec.defaultTemplateId ?? null} onNew={newRow} disabled={adding} canManageTemplates={!locked} />}
+            {lvlRo ? null : <span data-edit-only className="inline-flex"><NewRowButton databaseId={page.id} viewId={active.id} viewDefaultId={spec.defaultTemplateId ?? null} onNew={newRow} disabled={adding} canManageTemplates={!locked} /></span>}
           </span>
         </div>
         {VIEW_COMPONENTS[spec.type] ? null : <p className="border-b border-line py-2 text-sm text-ink-3">{TYPE_NAME[spec.type]} views aren&apos;t built yet, so this view shows as a table.</p>}
@@ -480,7 +487,7 @@ export function ViewTabs({
   const [renaming, setRenaming] = useState<string | null>(null);
   const menu = Boolean(onRename || onDuplicate || onDelete) && canEdit;
   useEffect(() => setList(views), [views]);
-  const [personal, setPersonal] = useState(!canEdit);
+  const [personal, setPersonal] = useState(false); // view-only people always make personal views (below)
   const group = useId();
   const { move } = useMotionTokens();
   return (
@@ -577,9 +584,11 @@ export function ViewTabs({
         );
       })}
       <RP.Root>
+        <span data-edit-only className="inline-flex">
         <RP.Trigger asChild>
           <IconButton label="Add a view" icon={<IconPlus size={14} />} size="sm" />
         </RP.Trigger>
+        </span>
         <RP.Portal>
           <RP.Content align="start" sideOffset={4} collisionPadding={12} className={popClass}>
             <div className="grid grid-cols-2">
@@ -891,3 +900,11 @@ function SaveTemplate({ databaseId, defaultName, onClose }: { databaseId: string
   );
 }
 
+
+export function DatabaseView(props: Parameters<typeof DatabaseViewInner>[0]) {
+  return (
+    <PageModeProvider canEdit={atLeast(props.level ?? "edit", "edit")}>
+      <DatabaseViewInner {...props} />
+    </PageModeProvider>
+  );
+}

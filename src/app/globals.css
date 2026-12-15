@@ -2944,3 +2944,41 @@ body {
     color: var(--ink);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Present / Edit (components/page/PageMode.tsx): the provider's wrapper
+   carries data-mode. Elements marked data-edit-only fade out and keep
+   their space; the table action bar folds its height away. */
+/* ------------------------------------------------------------------ */
+[data-edit-only] {
+  transition:
+    opacity 0.22s var(--ease-out, ease),
+    visibility 0.22s;
+}
+[data-mode="present"] [data-edit-only] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.pbs-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 0.26s var(--ease-out, ease),
+    opacity 0.2s var(--ease-out, ease);
+}
+[data-mode="present"] .pbs-collapse {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+[data-mode="present"] :is(.bn-side-menu, .bn-formatting-toolbar) {
+  display: none;
+}
+/* Present: a cell is not editable, but its links still open. */
+[data-mode="present"] [data-cell-ro] * {
+  pointer-events: none;
+}
+[data-mode="present"] [data-cell-ro] a {
+  pointer-events: auto;
+}

@@ -24,6 +24,7 @@ import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendButton } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
+import { PageModeProvider, PageModeToggle, usePageMode } from "./PageMode";
 
 // A locked page's body is also made inert below; below Can edit (7.6) the editor is read-only instead, so
 // people at Can comment can still select text and comment.
@@ -163,7 +164,7 @@ function pageStyle(font: PageOptions["font"], small: boolean | undefined): CSSPr
   return style as CSSProperties;
 }
 
-export function PageView({
+function PageViewInner({
   page,
   home,
   crumbs,
@@ -210,6 +211,7 @@ export function PageView({
   const [cover, setCover] = useState(initialCover);
   const [coverSlot, setCoverSlot] = useState<HTMLDivElement | null>(null);
   const [, start] = useTransition();
+  const { editing } = usePageMode();
   const { status, show } = useUndo();
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -270,7 +272,7 @@ export function PageView({
 
   const width = { default: "max-w-[720px]", wide: "max-w-[960px]", full: "max-w-none" }[opts.width];
   const canEdit = atLeast(level, "edit");
-  const locked = opts.locked || !canEdit;
+  const locked = opts.locked || !canEdit || !editing; // Present is read-only too (PageMode.tsx)
   return (
     <div className="flex flex-col" style={pageStyle(opts.font, opts.smallText)} data-page-font={opts.font}>
       <div className={cx("mx-auto flex w-full items-center gap-2", width)}>
@@ -282,6 +284,7 @@ export function PageView({
             </Button>
           ) : null}
           {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
+          <PageModeToggle />
           <ShareButton pageId={page.id} />
           {/* Phones: Send and Favorites live in the ⋯ menu, so the row keeps to one line. */}
           <PagePresence pageId={page.id} />
@@ -368,12 +371,12 @@ export function PageView({
           {canEdit ? <PageStats pageId={page.id} /> : null}
           {opts.showBacklinks ? <Backlinks links={backlinks} /> : null}
         </header>
-        {properties && opts.showProperties ? properties : null}
+        {properties && opts.showProperties ? <div inert={!editing || undefined}>{properties}</div> : null}
         <div
           data-page-body
           inert={opts.locked || undefined}
           className={cx(
-            opts.locked && "[&_.bn-side-menu]:hidden [&_.bn-formatting-toolbar]:hidden",
+            (opts.locked || !editing) && "[&_.bn-side-menu]:hidden [&_.bn-formatting-toolbar]:hidden",
             !opts.showInlineComments && "[&_.bn-thread-mark]:!bg-transparent [&_.bn-thread-mark]:!border-transparent",
           )}
         >
@@ -382,5 +385,14 @@ export function PageView({
       </article>
       <UndoStatus status={status} toast />
     </div>
+  );
+}
+
+/** A new, untitled page opens in Edit (there is nothing to present yet); every other page opens in Present. */
+export function PageView(props: Parameters<typeof PageViewInner>[0]) {
+  return (
+    <PageModeProvider canEdit={atLeast(props.level ?? "edit", "edit")} initial={props.page.title || props.page.inTrash ? "present" : "edit"}>
+      <PageViewInner {...props} />
+    </PageModeProvider>
   );
 }

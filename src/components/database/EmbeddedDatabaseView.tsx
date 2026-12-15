@@ -19,6 +19,7 @@ import { IconArrowUpRight, IconMore, IconTable } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
 import { atLeast } from "@/lib/access";
+import { usePageMode } from "@/components/page/PageMode";
 import { type ViewSpec, type ViewType } from "@/lib/views/spec";
 import { mergeComputed, ViewTabs, type ViewProps, type ViewState } from "./DatabaseView";
 import { popClass } from "./toolbar/styles";
@@ -85,6 +86,7 @@ export function EmbeddedDatabaseView({
   claim?: { hostPageId: string; blockId: string; onClaimed: (viewId: string) => void };
 }) {
   const [viewId, setViewId] = useState(shownId);
+  const { editing } = usePageMode();
   useEffect(() => setViewId(shownId), [shownId]);
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1000);
@@ -186,8 +188,9 @@ export function EmbeddedDatabaseView({
     return <p className="py-2 text-sm text-danger-ink">{error ?? "Unable to show this view."}</p>;
   }
 
-  const ro = !atLeast(payload.tableLevel, "edit");
-  const specReadOnly = !payload.canSaveView || payload.database.dbLocked;
+  const lvlRo = !atLeast(payload.tableLevel, "edit");
+  const ro = lvlRo || !editing; // Present: read-only, and Filter/Sort stay temporary (PageMode.tsx)
+  const specReadOnly = !editing || !payload.canSaveView || payload.database.dbLocked;
   const Active = VIEW_COMPONENTS[spec.type] ?? TableView;
   refresh.current = () => void reload(specReadOnly ? spec : undefined, shown, search);
 
@@ -281,6 +284,7 @@ export function EmbeddedDatabaseView({
         aria-label="Filter rows"
         className={cx(fieldClass.replace("w-full ", ""), "h-7 w-32 border-line-input px-2 text-sm")}
       />
+      <span data-edit-only className="inline-flex">
       <ViewSettings
         key={viewId}
         name={viewState && payload.viewName}
@@ -296,10 +300,12 @@ export function EmbeddedDatabaseView({
         onDuplicate={() => viewCall(duplicateBlockView(viewId), switchTo)}
         onDelete={() => viewCall(deleteBlockView(viewId), switchTo)}
       />
-      {!ro ? <FormsDialog databaseId={payload.database.id} props={viewState.props} readOnly={ro} /> : null}
+      </span>
+      {!lvlRo ? <span data-edit-only className="inline-flex"><FormsDialog databaseId={payload.database.id} props={viewState.props} readOnly={ro} /></span> : null}
     </>
   );
-  const newButton = !ro ? (
+  const newButton = !lvlRo ? (
+    <span data-edit-only className="inline-flex">
     <NewRowButton
       databaseId={payload.database.id}
       viewId={viewId}
@@ -309,6 +315,7 @@ export function EmbeddedDatabaseView({
       canManageTemplates={!payload.database.dbLocked}
       onAdded={() => void reload(specReadOnly ? spec : undefined, shown, search)}
     />
+    </span>
   ) : null;
   const narrow = width < FOLD;
   const stacked = width < STACK;

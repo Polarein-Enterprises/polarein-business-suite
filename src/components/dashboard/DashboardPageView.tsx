@@ -5,6 +5,7 @@
  * figures from several tables in a 2-column grid. Each change saves one widget by id (dashboard-actions.ts),
  * so co-editors don't overwrite each other and the other widgets keep their data.
  */
+import { PageModeProvider, PageModeToggle, usePageMode } from "@/components/page/PageMode";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -40,7 +41,7 @@ type Patch = Partial<Omit<DashboardWidget, "id" | "kind" | "denied">>;
 const KIND_LABEL: Record<DashboardWidget["kind"], string> = { view: "Linked view", chart: "Chart", kpi: "Number" };
 const NO_ACCESS = <p className="py-2 text-sm text-ink-3">No access</p>;
 
-export function DashboardPageView({
+function DashboardPageViewInner({
   page,
   home,
   crumbs,
@@ -60,7 +61,9 @@ export function DashboardPageView({
   publicLink?: "view" | "comment" | null;
 }) {
   const router = useRouter();
-  const canEdit = atLeast(level, "edit");
+  const { editing } = usePageMode();
+  const mayEdit = atLeast(level, "edit");
+  const canEdit = mayEdit && editing; // Present hides the widget editing (PageMode.tsx)
   const [title, setTitle] = useState(page.title);
   const [fav, setFav] = useState(isFavorite);
   const [widgets, setWidgets] = useState<DashboardWidget[]>(initialWidgets);
@@ -169,7 +172,8 @@ export function DashboardPageView({
           </span>
         </nav>
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
+          {mayEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
+          <PageModeToggle />
           <ShareButton pageId={page.id} />
           <SendButton pageId={page.id} notify={show} />
           <IconButton
@@ -356,5 +360,13 @@ export function DashboardPageView({
       ) : null}
       <UndoStatus status={status} toast />
     </article>
+  );
+}
+
+export function DashboardPageView(props: Parameters<typeof DashboardPageViewInner>[0]) {
+  return (
+    <PageModeProvider canEdit={atLeast(props.level ?? "edit", "edit")}>
+      <DashboardPageViewInner {...props} />
+    </PageModeProvider>
   );
 }
