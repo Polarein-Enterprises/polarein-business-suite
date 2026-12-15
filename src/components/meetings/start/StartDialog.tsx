@@ -7,7 +7,7 @@
  * with each open.
  */
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, fieldClass } from "@/components/ui/Input";
@@ -91,8 +91,10 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noMic, setNoMic] = useState(false);
+  const [micFailed, setMicFailed] = useState(false); // refused, missing or silent mic: offer notes only
   const [busy, setBusy] = useState<"start" | "notes" | null>(null);
   const [copied, setCopied] = useState(false);
+  const skipped = useRef(false); // "Notes only" chosen while the microphone prompt was still open
 
   useEffect(() => void hasMicrophone().then((has) => !has && setNoMic(true)), []);
 
@@ -115,11 +117,14 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
     try {
       handle = await acquireCapture(mode);
     } catch (err) {
+      if (skipped.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === NO_MIC) setNoMic(true);
+      setMicFailed(true);
       setError(msg);
       return setBusy(null);
     }
+    if (skipped.current) return handle.stop();
     const r = await startMeeting({ ...input(mode), clientInfo: { userAgent: navigator.userAgent } });
     if (!r.ok) {
       handle.stop();
@@ -131,10 +136,12 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
   };
 
   const notesOnly = async () => {
+    if (busy === "notes") return;
+    skipped.current = true;
     setBusy("notes");
     setError(null);
     const r = await startMeeting(input("notes_only"));
-    if (!r.ok) return (setError(r.error), setBusy(null));
+    if (!r.ok) return (setError(r.error), setBusy(null), void (skipped.current = false));
     router.push(`/meetings/${r.data.meetingId}`);
   };
 
@@ -191,7 +198,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
           <IconAtRisk size={16} className="mt-px shrink-0" />
           <div className="flex flex-col items-start gap-2">
             <span>{error ?? NO_MIC}</span>
-            {noMic ? (
+            {noMic || micFailed ? (
               <Button size="sm" onClick={() => void notesOnly()} disabled={Boolean(busy)}>
                 Take notes without recording
               </Button>
@@ -201,7 +208,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        <button type="button" onClick={() => void notesOnly()} disabled={Boolean(busy)} className="text-sm font-medium text-ink-2 underline-offset-4 hover:text-ink hover:underline disabled:opacity-50">
+        <button type="button" onClick={() => void notesOnly()} disabled={busy === "notes"} className="text-sm font-medium text-ink-2 underline-offset-4 hover:text-ink hover:underline disabled:opacity-50">
           {busy === "notes" ? "Opening…" : "Notes only"}
         </button>
         <span className="flex-1" />
@@ -212,6 +219,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
           {busy === "start" ? "Starting…" : "Start meeting"}
         </Button>
       </div>
+      {busy === "start" ? <p className="text-sm text-ink-3">Waiting for the microphone. Allow it in the browser prompt, or choose Notes only.</p> : null}
     </form>
   );
 }

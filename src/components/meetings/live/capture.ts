@@ -10,6 +10,7 @@ export type CaptureHandle = { mode: CaptureMode; mic: MediaStream; tab: MediaStr
 
 export const BLOCKED_MIC = "The browser blocked the microphone. Click the lock icon in the address bar, allow the microphone, then try again.";
 export const NO_MIC = "No microphone found.";
+export const MIC_TIMEOUT = "The microphone didn't respond. Allow it in the browser prompt (or the lock icon in the address bar) and try again, or take notes without recording.";
 export const TAB_NO_AUDIO = "The tab was shared without sound. Pick the meeting tab and tick 'Also share tab audio'.";
 export const ONLINE_NEEDS_CHROME = "Recording online calls needs desktop Chrome. You can record the call another way and upload it.";
 
@@ -35,9 +36,15 @@ export async function acquireCapture(mode: CaptureMode, deviceId?: string): Prom
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser can't record audio. Try Chrome, Edge or Safari.");
   let mic: MediaStream;
   try {
-    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) } });
+    // A permission prompt nobody answers never settles; give up after 20 s so the dialog doesn't sit on "Starting…".
+    const ask = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) } });
+    let late = false;
+    const timeout = new Promise<never>((_, no) => setTimeout(() => ((late = true), no(Object.assign(new Error(MIC_TIMEOUT), { name: "MicTimeout" }))), 20_000));
+    ask.then((s) => late && s.getTracks().forEach((t) => t.stop()), () => {});
+    mic = await Promise.race([ask, timeout]);
   } catch (e) {
     const name = (e as DOMException)?.name;
+    if (name === "MicTimeout") throw new Error(MIC_TIMEOUT);
     throw new Error(name === "NotFoundError" || name === "OverconstrainedError" ? NO_MIC : BLOCKED_MIC);
   }
   let tab: MediaStream | null = null;
