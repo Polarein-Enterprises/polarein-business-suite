@@ -257,6 +257,8 @@ export function TimelineView(v: ViewProps) {
                 const to = span ? Math.min(totalDays, daysBetween(axisStart, span.end) + shift + 1) : 0;
                 const left = from * pxDay;
                 const width = span ? Math.max(24, (to - from) * pxDay) : 0;
+                // ponytail: ~6.5 px per 12 px character; a title that won't fit goes after the bar, as in Notion.
+                const inside = width - 16 >= (r.title || "Untitled").length * 6.5;
                 return (
                   <div key={r.id} className="relative h-9 border-b border-(--row-line) last:border-b-0" style={{ top: 0 }}>
                     {span ? (
@@ -279,9 +281,15 @@ export function TimelineView(v: ViewProps) {
                           drag?.rowId === r.id && "opacity-75",
                         )}
                       >
-                        <RowLink row={r} link={link(r)} className="truncate text-xs font-medium" />
+                        {inside ? <RowLink row={r} link={link(r)} className="truncate text-xs font-medium" /> : null}
                       </div>
-                    ) : (
+                    ) : null}
+                    {span && !inside ? (
+                      <span className="absolute top-1.5 flex h-6 items-center text-xs font-medium whitespace-nowrap text-ink" style={{ left: left + width + 6 }}>
+                        <RowLink row={r} link={link(r)} className="text-xs font-medium" />
+                      </span>
+                    ) : null}
+                    {span ? null : (
                       <span className="flex h-full items-center px-3 text-xs text-ink-3" style={{ marginLeft: Math.max(0, todayX - 40) }}>
                         {i === 0 || !tl.showTable ? `${r.title || "Untitled"} (no date)` : "No date"}
                       </span>
