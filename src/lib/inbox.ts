@@ -1,0 +1,62 @@
+/*
+ * Inbox rows (docs/inbox-design.md), shared by the Inbox page (InboxList) and the Home widget: where a notification
+ * opens, what it says, which filter tab it belongs to and which day group it sits in.
+ */
+
+export type InboxDetail = { subject?: string; message?: string; blockId?: string; label?: string } | null;
+export type InboxNote = { kind: string; pageId: string; pageTitle: string; actorName: string | null; detail?: InboxDetail };
+
+/** The page at the mentioned or sent block (/p/<id>#<block>), or the meeting. */
+export const inboxHref = (n: InboxNote) => (n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}${n.detail?.blockId ? `#${n.detail.blockId}` : ""}`);
+
+const VERB: Record<string, string> = { mention: "mentioned you in", comment_mention: "commented and mentioned you in", sent_to_you: "sent you", show: "wants to show you", reminder: "Reminder on" };
+
+/**
+ * The row's sentence in three parts: who (bold), what they did, and whether the page follows (not when the sentence is whole, as
+ * meeting alerts carry their own: "added you to the meeting Morning scrum").
+ */
+export function inboxSentence(n: InboxNote): { actor: string | null; verb: string; page: boolean } {
+  if (n.kind === "meeting") return { actor: n.actorName, verb: n.detail?.subject ?? n.pageTitle ?? "Meeting", page: false };
+  if (n.kind === "reminder") return { actor: null, verb: VERB.reminder, page: true };
+  // No sender: a public form's submission ("Form submission on ‘PBS Bugs’: <the new row>").
+  if (n.kind === "sent_to_you" && !n.actorName && n.detail?.label) return { actor: null, verb: `${n.detail.label}:`, page: true };
+  // "sent you the row <page>" — the label names what was sent when it is more than the page itself.
+  const what = n.kind === "sent_to_you" && n.detail?.label && !n.detail.label.startsWith("‘") ? ` ${n.detail.label.replace(/ ‘.*$/, "")}` : "";
+  return { actor: n.actorName ?? "Someone", verb: `${VERB[n.kind] ?? "mentioned you in"}${what}`, page: true };
+}
+
+export const INBOX_TABS = [
+  { id: "all", label: "All" },
+  { id: "unread", label: "Unread" },
+  { id: "mentions", label: "Mentions" },
+  { id: "sent", label: "Sent to you" },
+  { id: "archived", label: "Archived" },
+] as const;
+export type InboxTab = (typeof INBOX_TABS)[number]["id"];
+
+export function inTab(n: { kind: string; readAt: string | null; archivedAt: string | null }, tab: InboxTab): boolean {
+  if (tab === "archived") return !!n.archivedAt;
+  if (n.archivedAt) return false;
+  if (tab === "unread") return !n.readAt;
+  if (tab === "mentions") return n.kind === "mention" || n.kind === "comment_mention";
+  if (tab === "sent") return n.kind === "sent_to_you" || n.kind === "show";
+  return true;
+}
+
+/** Today, Yesterday, Last 7 days, Older — calendar days in `timeZone`, in list order (the list is newest first). */
+export function dayGroups<T extends { createdAt: string }>(items: T[], timeZone: string, now = new Date()): { label: string; items: T[] }[] {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  const index = (d: Date) => Date.parse(day.format(d)) / 86_400_000; // whole days since 1970 in that zone
+  const today = index(now);
+  const label = (iso: string) => {
+    const ago = today - index(new Date(iso));
+    return ago <= 0 ? "Today" : ago === 1 ? "Yesterday" : ago < 7 ? "Last 7 days" : "Older";
+  };
+  const out: { label: string; items: T[] }[] = [];
+  for (const i of items) {
+    const l = label(i.createdAt);
+    if (out.at(-1)?.label === l) out.at(-1)!.items.push(i);
+    else out.push({ label: l, items: [i] });
+  }
+  return out;
+}

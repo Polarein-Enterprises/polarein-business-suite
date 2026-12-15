@@ -15,6 +15,7 @@ test("finds person mentions in the body and in comments, once per mention id", (
   const doc = new Y.Doc();
   const frag = doc.getXmlFragment("document-store");
   const group = new Y.XmlElement("blockGroup"), container = new Y.XmlElement("blockContainer"), para = new Y.XmlElement("paragraph");
+  container.setAttribute("id", "b1");
   frag.insert(0, [group]);
   group.insert(0, [container]);
   container.insert(0, [para]);
@@ -30,17 +31,18 @@ test("finds person mentions in the body and in comments, once per mention id", (
   const threads = doc.getMap("threads");
   const thread = new Y.Map(), comments = new Y.Array(), c1 = new Y.Map(), c2 = new Y.Map();
   threads.set("t1", thread);
+  thread.set("metadata", { blockId: "b1", quote: "hi" });
   thread.set("comments", comments);
   comments.push([c1, c2]);
   c1.set("userId", ME);
-  c1.set("body", [{ type: "paragraph", content: [{ type: "text", text: "ping " }, { type: "mention", props: { kind: "user", id: B, mid: "c1" } }], children: [] }]);
+  c1.set("body", [{ type: "paragraph", content: [{ type: "text", text: "ping " }, { type: "mention", props: { kind: "user", id: B, label: "Bea", mid: "c1" } }], children: [] }]);
   c2.set("userId", ME);
   c2.set("deletedAt", 1);
   c2.set("body", [{ type: "paragraph", content: [{ type: "mention", props: { kind: "user", id: A, mid: "gone" } }] }]);
 
   assert.deepEqual(personMentions(doc), [
-    { userId: A, mentionId: "m1", by: ME, inComment: false },
-    { userId: B, mentionId: "c1", by: ME, inComment: true },
+    { userId: A, mentionId: "m1", by: ME, inComment: false, blockId: "b1", text: "hi @Ann@Ann@Spec@x" },
+    { userId: B, mentionId: "c1", by: ME, inComment: true, blockId: "b1", text: "ping @Bea" },
   ]);
 });
 

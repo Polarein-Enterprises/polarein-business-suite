@@ -3,7 +3,7 @@
  * Data the page editor needs from the server: who I am, who can be @mentioned, which pages, and
  * the inbox's read/unread switches (WS-7).
  */
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "./db";
@@ -34,11 +34,12 @@ export async function getPageTitles(ids: string[]) {
   return Object.fromEntries(pages.filter((p) => want.has(p.id)).map((p) => [p.id, { title: p.title, iconEmoji: p.iconEmoji }]));
 }
 
+/** My Inbox, newest first, archived ones included (the Archived tab); notifications on deleted pages drop out. */
 export async function listNotifications() {
   const user = await getCurrentUser();
   const n = schema.notifications;
   return db
-    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: n.pageId, pageTitle: schema.pages.title, pageIcon: schema.pages.iconEmoji, actorName: schema.users.name, detail: n.detail })
+    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: n.pageId, pageTitle: schema.pages.title, pageIcon: schema.pages.iconEmoji, actorId: n.actorId, actorName: schema.users.name, detail: n.detail })
     .from(n)
     .innerJoin(schema.pages, eq(schema.pages.id, n.pageId))
     .leftJoin(schema.users, eq(schema.users.id, n.actorId))
@@ -47,15 +48,29 @@ export async function listNotifications() {
     .limit(200);
 }
 
+const ids = z.array(z.uuid()).max(500);
+
 /** Marks my notifications read or unread; no ids means all of them. */
-export async function setNotificationsRead(ids: string[] | null, read: boolean) {
+export async function setNotificationsRead(list: string[] | null, read: boolean) {
   const user = await getCurrentUser();
   const n = schema.notifications;
-  const v = ids === null ? null : z.array(z.uuid()).max(500).parse(ids);
+  const v = list === null ? null : ids.parse(list);
   await db
     .update(n)
     .set({ readAt: read ? new Date() : null })
-    .where(and(eq(n.userId, user.id), v ? inArray(n.id, v) : undefined));
+    .where(and(eq(n.userId, user.id), v ? inArray(n.id, v) : undefined, read ? isNull(n.readAt) : undefined));
+  revalidatePath("/inbox");
+}
+
+/** Archives my notifications (and marks them read), or moves them back to the Inbox. Only ever my own rows. */
+export async function setNotificationsArchived(list: string[], archived: boolean) {
+  const user = await getCurrentUser();
+  const n = schema.notifications;
+  const v = ids.min(1).parse(list);
+  await db
+    .update(n)
+    .set(archived ? { archivedAt: sql`now()`, readAt: sql`coalesce(${n.readAt}, now())` } : { archivedAt: null })
+    .where(and(eq(n.userId, user.id), inArray(n.id, v)));
   revalidatePath("/inbox");
 }
 

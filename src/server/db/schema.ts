@@ -345,6 +345,8 @@ export const notifications = pgTable(
     sourceId: text("source_id").notNull(),
     createdAt: createdAt(),
     readAt: timestamp("read_at", { withTimezone: true }),
+    /** Archived (done) in the Inbox: out of All and Unread, kept under Archived. Archiving also marks it read. */
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     /** For sent_to_you and show: what was sent (src/lib/send.ts NotificationDetail). */
     detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string }>(),
   },

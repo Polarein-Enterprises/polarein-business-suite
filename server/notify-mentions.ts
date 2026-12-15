@@ -15,11 +15,12 @@ import { personMentions } from "../src/lib/mentions";
 export async function notifyMentions(sql: postgres.Sql, pageId: string, doc: Y.Doc) {
   const found = personMentions(doc);
   if (!found.length) return 0;
-  const rows = found.map((m) => ({ uid: m.userId, mid: m.mentionId, by: m.by, kind: m.inComment ? "comment_mention" : "mention" }));
+  // detail: the block to open at and the line around the mention (the Inbox snippet).
+  const rows = found.map((m) => ({ uid: m.userId, mid: m.mentionId, by: m.by, kind: m.inComment ? "comment_mention" : "mention", detail: { ...(m.blockId ? { blockId: m.blockId } : {}), ...(m.text ? { message: m.text } : {}) } }));
   const res = await sql`
-    insert into notifications (workspace_id, user_id, actor_id, page_id, kind, source_id)
-    select p.workspace_id, u.id, a.id, p.id, m.kind, m.mid
-    from jsonb_to_recordset(${sql.json(rows)}) as m(uid text, mid text, by text, kind text)
+    insert into notifications (workspace_id, user_id, actor_id, page_id, kind, source_id, detail)
+    select p.workspace_id, u.id, a.id, p.id, m.kind, m.mid, m.detail
+    from jsonb_to_recordset(${sql.json(rows)}) as m(uid text, mid text, by text, kind text, detail jsonb)
     join pages p on p.id = ${pageId} and p.deleted_at is null
     join users u on u.id::text = m.uid and u.workspace_id = p.workspace_id and u.active
     left join users a on a.id::text = m.by and a.workspace_id = p.workspace_id

@@ -136,11 +136,11 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean }
       : [],
     db.select({ n: count() }).from(n).innerJoin(pages, eq(pages.id, n.pageId)).where(and(eq(n.userId, user.id), isNull(n.readAt), isNull(pages.deletedAt))),
     db
-      .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: n.pageId, pageTitle: pages.title, pageIcon: pages.iconEmoji, actorName: users.name })
+      .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: n.pageId, pageTitle: pages.title, pageIcon: pages.iconEmoji, actorName: users.name, detail: n.detail })
       .from(n)
       .innerJoin(pages, eq(pages.id, n.pageId))
       .leftJoin(users, eq(users.id, n.actorId))
-      .where(and(eq(n.userId, user.id), isNull(pages.deletedAt)))
+      .where(and(eq(n.userId, user.id), isNull(n.archivedAt), isNull(pages.deletedAt)))
       .orderBy(desc(n.createdAt))
       .limit(5),
     db.select({ id: t.id, name: t.name, icon: sql<string | null>`${t.content} -> 0 ->> 'iconEmoji'` }).from(t).where(eq(t.workspaceId, user.workspaceId)).orderBy(asc(t.name)),

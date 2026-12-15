@@ -26,6 +26,7 @@ import { NewPage } from "./NewPage";
 import { PageLink } from "./PageLink";
 import { CATALOGUE, parseConfig, stringifyConfig } from "@/lib/components";
 import { MEMBER_SORTS, RECENT_KINDS, TS_META, TS_SORTS, TS_STATUSES, TS_VIEWS, BUILTIN, type Widget, type WidgetSettings } from "@/lib/home-layout";
+import { inboxHref, inboxSentence } from "@/lib/inbox";
 import { STATUS_LABEL, timeAgo } from "@/lib/teamspace";
 
 export type TsRow = HomeExtras["teamspaces"][number];
@@ -494,7 +495,17 @@ export const Shared = ({ data }: { data: HomeData }) => (
 
 /* Inbox --------------------------------------------------------------------------------------------------- */
 
-const SAID: Record<string, string> = { mention: "mentioned you in", comment_mention: "mentioned you in a comment on", sent_to_you: "sent you", show: "showed you" };
+/** The Inbox page's sentence (src/lib/inbox.ts), on one line. */
+function InboxLine({ n }: { n: HomeData["inbox"]["latest"][number] }) {
+  const s = inboxSentence(n);
+  return (
+    <>
+      {s.actor ? <span className="font-medium text-ink">{s.actor} </span> : null}
+      {s.verb}
+      {s.page ? <span className="font-medium text-ink"> {n.pageTitle || "Untitled"}</span> : null}
+    </>
+  );
+}
 
 export function Inbox({ data }: { data: HomeData }) {
   const { unread, latest } = data.inbox;
@@ -516,11 +527,11 @@ export function Inbox({ data }: { data: HomeData }) {
           <ul className="border-t border-line">
             {latest.map((n) => (
               <li key={n.id} className="border-b border-line">
-                <Link href={n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}`} className={cx("group flex min-h-(--row-list) items-center gap-3 py-2", ROW_HOVER)}>
+                <Link href={inboxHref(n)} className={cx("group flex min-h-(--row-list) items-center gap-3 py-2", ROW_HOVER)}>
                   <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", n.readAt ? "bg-transparent" : "bg-accent")} />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm text-ink-2">
-                      {n.kind === "meeting" ? "Meeting" : `${n.actorName ?? "Someone"} ${SAID[n.kind] ?? "on"}`} <span className="font-medium text-ink">{n.pageTitle || "Untitled"}</span>
+                      <InboxLine n={n} />
                     </span>
                     <span className="num text-xs text-ink-3" suppressHydrationWarning>
                       {timeAgo(n.createdAt)}

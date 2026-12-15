@@ -1,62 +1,249 @@
 "use client";
 
+/*
+ * The Inbox (docs/inbox-design.md): filter tabs, day groups and rich rows — who, what, which page, the line they wrote,
+ * when — with an unread dot, hover actions (read / unread, archive) and keyboard triage (j / k, e, u, Enter).
+ */
+import { motion } from "motion/react";
 import Link from "next/link";
-import { useOptimistic, useTransition } from "react";
-import { Button } from "@/components/ui/Button";
-import { setNotificationsRead } from "@/server/editor-actions";
+import { useEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { Button, IconButton } from "@/components/ui/Button";
+import { cx } from "@/components/ui/cx";
+import { IconArchive, IconCheck, IconClock, IconDocument, IconEye, IconMeetings, IconMessage, IconShare, IconUndo, IconUnread } from "@/components/ui/icons";
+import { Kbd } from "@/components/ui/Kbd";
+import { dayGroups, INBOX_TABS, inboxHref, inboxSentence, inTab, type InboxDetail, type InboxTab } from "@/lib/inbox";
+import { useMotionTokens } from "@/lib/motion";
+import { timeAgo } from "@/lib/teamspace";
+import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-actions";
 
-type Item = { id: string; kind: string; createdAt: string; readAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorName: string | null; detail?: { subject?: string; message?: string; blockId?: string; label?: string } | null };
+type Item = { id: string; kind: string; createdAt: string; readAt: string | null; archivedAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorId: string | null; actorName: string | null; detail?: InboxDetail };
+type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
 
-const VERB: Record<string, string> = { mention: "mentioned you on", comment_mention: "mentioned you in a comment on", sent_to_you: "sent you", show: "wants to show you" };
+// The server renders (and hydrates) day groups in the team's zone, then the browser's own takes over.
+const noop = () => () => {};
+const useTimeZone = () => useSyncExternalStore(noop, () => Intl.DateTimeFormat().resolvedOptions().timeZone, () => "Asia/Kolkata");
 
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const EMPTY: Record<InboxTab, [string, string]> = {
+  all: ["Nothing in your Inbox", "Mentions, comments, pages sent to you and reminders land here."],
+  unread: ["You're all caught up", "No unread notifications."],
+  mentions: ["No mentions", "When someone @mentions you on a page or in a comment, it shows up here."],
+  sent: ["Nothing sent to you", "Pages, rows and comments people send or show you land here."],
+  archived: ["Nothing archived", "Archive a notification (E) to clear it from your Inbox."],
+};
 
 export function InboxList({ items }: { items: Item[] }) {
   const [, start] = useTransition();
-  const [list, setRead] = useOptimistic(items, (cur, { ids, read }: { ids: string[] | null; read: boolean }) =>
-    cur.map((i) => (ids === null || ids.includes(i.id) ? { ...i, readAt: read ? new Date().toISOString() : null } : i)),
+  const [list, apply] = useOptimistic(items, (cur, c: Change) =>
+    cur.map((i) => {
+      if (c.ids && !c.ids.includes(i.id)) return i;
+      const now = new Date().toISOString();
+      if (c.archived !== undefined) return { ...i, archivedAt: c.archived ? now : null, readAt: c.archived ? (i.readAt ?? now) : i.readAt };
+      return { ...i, readAt: c.read ? (i.readAt ?? now) : null };
+    }),
   );
-  const mark = (ids: string[] | null, read: boolean) =>
+  const change = (c: Change) =>
     start(async () => {
-      setRead({ ids, read });
-      await setNotificationsRead(ids, read);
+      apply(c);
+      if (c.archived !== undefined) await setNotificationsArchived(c.ids ?? [], c.archived);
+      else await setNotificationsRead(c.ids, !!c.read);
     });
-  const unread = list.filter((i) => !i.readAt).length;
 
-  if (!list.length) return <p className="text-base text-ink-3">No notifications. Mentions, pages sent to you and show requests land here.</p>;
+  const [tab, setTab] = useState<InboxTab>("all");
+  const tz = useTimeZone();
+  const shown = useMemo(() => list.filter((i) => inTab(i, tab)), [list, tab]);
+  const groups = useMemo(() => dayGroups(shown, tz), [shown, tz]);
+  const unread = list.filter((i) => !i.readAt && !i.archivedAt).length;
+
+  /* Keyboard triage: the focused row is the active one. */
+  const rows = useRef(new Map<string, HTMLAnchorElement>());
+  const [active, setActive] = useState<string | null>(null);
+  const refocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (refocus.current) rows.current.get(refocus.current)?.focus();
+    refocus.current = null;
+  }, [shown]);
+
+  const toggleRead = (i: Item) => change({ ids: [i.id], read: !i.readAt });
+  const archive = (i: Item) => {
+    // Keep the keyboard place: the next row (or the one before) takes focus when this one leaves the list.
+    const n = shown.findIndex((x) => x.id === i.id);
+    if (active === i.id) refocus.current = (shown[n + 1] ?? shown[n - 1])?.id ?? null;
+    change({ ids: [i.id], archived: !i.archivedAt });
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
+      const inList = !!t?.closest("[data-inbox-list]");
+      const at = shown.findIndex((i) => i.id === active && inList);
+      const move = (d: number) => {
+        const next = shown[at < 0 ? (d > 0 ? 0 : shown.length - 1) : Math.min(shown.length - 1, Math.max(0, at + d))];
+        if (next) rows.current.get(next.id)?.focus();
+      };
+      const k = e.key;
+      if (k === "j" || (k === "ArrowDown" && inList)) move(1);
+      else if (k === "k" || (k === "ArrowUp" && inList)) move(-1);
+      else if (k === "e" && at >= 0) archive(shown[at]);
+      else if ((k === "u" || k === "U") && at >= 0) toggleRead(shown[at]);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const { move } = useMotionTokens();
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex h-7 items-center gap-3 text-sm text-ink-3">
-        <span className="num">{unread ? `${unread} unread` : "All read"}</span>
-        {unread ? (
-          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => mark(null, true)}>
-            Mark all read
-          </Button>
-        ) : null}
+    <div className="flex flex-col">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-3">
+        <h1 className="text-title font-semibold">Inbox</h1>
+        <Button variant="ghost" size="sm" icon={<IconCheck size={14} />} disabled={!unread} onClick={() => change({ ids: null, read: true })}>
+          Mark all as read
+        </Button>
+      </header>
+
+      <div role="tablist" aria-label="Show" className="-mx-1 flex items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-line [scrollbar-width:none]">
+        {INBOX_TABS.map((t) => {
+          const on = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => setTab(t.id)}
+              className={cx(
+                "group/tab relative -mb-px flex h-10 shrink-0 items-center text-sm outline-none max-sm:h-11 focus-visible:[&>span]:outline-1 focus-visible:[&>span]:outline-(--accent-mark)",
+                on ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
+              )}
+            >
+              <span className="flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover">
+                {t.label}
+                {t.id === "unread" && unread ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent">{unread}</span> : null}
+              </span>
+              {on ? <motion.span layoutId="inbox-tab" transition={move.layout} aria-hidden className="absolute inset-x-0 -bottom-px h-0.5 bg-accent" /> : null}
+            </button>
+          );
+        })}
       </div>
-      <ul className="-mx-2 flex flex-col">
-        {list.map((i, n) => (
-          <li key={i.id} style={{ "--i": n } as React.CSSProperties} className="enter group flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm px-2 py-3 transition-colors hover:bg-hover">
-            <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${i.readAt ? "" : "bg-accent"}`} />
-            <Link href={`/p/${i.pageId}${i.detail?.blockId ? `#${i.detail.blockId}` : ""}`} onClick={() => !i.readAt && mark([i.id], true)} className={`flex min-w-0 flex-1 flex-col text-base max-[639px]:basis-[calc(100%-18px)] ${i.readAt ? "text-ink-2" : "font-medium text-ink"}`}>
-              <span>
-                {i.kind === "reminder" ? "Reminder on " /* 4C */ : `${i.actorName ?? "Someone"} ${VERB[i.kind] ?? "mentioned you on"} `}
-                {i.kind === "sent_to_you" && i.detail?.label && !i.detail.label.startsWith("‘") ? `${i.detail.label.replace(/ ‘.*$/, "")} ` : ""}
-                <span className="underline decoration-line-strong underline-offset-4 group-hover:decoration-ink-3">
-                  {i.pageIcon ? `${i.pageIcon} ` : ""}
+
+      {!shown.length ? (
+        <div className="flex flex-col items-start gap-1 py-12">
+          <p className="text-md font-medium text-ink">{EMPTY[!list.length ? "all" : tab][0]}</p>
+          <p className="text-sm text-ink-3">{EMPTY[!list.length ? "all" : tab][1]}</p>
+          {tab !== "all" && list.some((i) => !i.archivedAt) ? (
+            <Button variant="secondary" size="sm" className="mt-3" onClick={() => setTab("all")}>
+              Show all notifications
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <div data-inbox-list className="-mx-2 flex flex-col pb-6">
+          {groups.map((g) => (
+            <section key={g.label} aria-label={g.label}>
+              <h2 className="px-4 pt-5 pb-1 text-xs font-medium text-ink-3">{g.label}</h2>
+              <ul className="flex flex-col">
+                {g.items.map((i, n) => (
+                  <Row
+                    key={i.id}
+                    i={i}
+                    n={n}
+                    rowRef={(el) => void (el ? rows.current.set(i.id, el) : rows.current.delete(i.id))}
+                    onFocus={() => setActive(i.id)}
+                    onOpen={() => !i.readAt && change({ ids: [i.id], read: true })}
+                    onRead={() => toggleRead(i)}
+                    onArchive={() => archive(i)}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))}
+          <p className="flex items-center gap-1.5 px-4 pt-6 text-xs text-ink-3 max-md:hidden pointer-coarse:hidden">
+            <Kbd>J</Kbd>
+            <Kbd>K</Kbd> to move <span className="px-1">·</span> <Kbd>↵</Kbd> to open <span className="px-1">·</span> <Kbd>E</Kbd> to archive <span className="px-1">·</span> <Kbd>U</Kbd> read or unread
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n: number; rowRef: (el: HTMLAnchorElement | null) => void; onFocus: () => void; onOpen: () => void; onRead: () => void; onArchive: () => void }) {
+  const s = inboxSentence(i);
+  const unread = !i.readAt;
+  const ago = <span suppressHydrationWarning>{/* relative to the reader's clock */}{timeAgo(new Date(i.createdAt))}</span>;
+  return (
+    <li style={{ "--i": Math.min(n, 8) } as React.CSSProperties} className="enter group relative flex items-start">
+      <Link
+        ref={rowRef}
+        href={inboxHref(i)}
+        onClick={onOpen}
+        onFocus={onFocus}
+        className="flex min-w-0 flex-1 items-start gap-3 rounded-md py-3 pr-3 pl-4 outline-none transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_1px_var(--accent-mark)] pointer-coarse:pr-0"
+      >
+        <span aria-hidden className={cx("absolute top-[26px] left-1.5 size-2 rounded-full transition-opacity", unread ? "bg-accent" : "opacity-0")} />
+        <Avatar i={i} />
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className={cx("text-base", unread ? "text-ink" : "text-ink-2")}>
+            {s.actor ? <span className={cx(unread ? "font-semibold" : "font-medium", "text-ink")}>{s.actor} </span> : null}
+            {s.verb}
+            {s.page ? (
+              <>
+                {" "}
+                <span className={cx("text-ink", unread ? "font-semibold" : "font-medium")}>
+                  {i.pageIcon ? <span className="mr-1">{i.pageIcon}</span> : null}
                   {i.pageTitle || "Untitled"}
                 </span>
-              </span>
-              {i.detail?.message ? <span className="line-clamp-2 text-sm font-normal text-ink-2">{i.detail.message}</span> : null}
-            </Link>
-            <span className="num shrink-0 text-sm text-ink-3 max-[639px]:ml-4.5" suppressHydrationWarning>{/* local time; the server render may differ */}{when(i.createdAt)}</span>
-            <Button variant="ghost" size="sm" className="max-[639px]:ml-auto" onClick={() => mark([i.id], !i.readAt)}>
-              {i.readAt ? "Mark unread" : "Mark read"}
-            </Button>
-            <span className="sr-only">{i.readAt ? "Read" : "Unread"}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
+              </>
+            ) : null}
+            <span className="num ml-2 text-xs whitespace-nowrap text-ink-3 sm:hidden">{ago}</span>
+          </span>
+          {i.detail?.message && i.detail.message !== i.pageTitle ? <span className="line-clamp-2 border-l-2 border-line-strong pl-2.5 text-sm text-ink-2">{i.detail.message}</span> : null}
+        </span>
+        <span className="num shrink-0 pt-0.5 text-xs whitespace-nowrap text-ink-3 transition-opacity max-sm:hidden pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:opacity-0">{ago}</span>
+        <span className="sr-only">{unread ? "Unread" : "Read"}</span>
+      </Link>
+      {/* Hover actions: a small floating toolbar on desktop; always there on touch screens. */}
+      <div className="flex shrink-0 items-center gap-0.5 pointer-coarse:self-center pointer-fine:absolute pointer-fine:top-2 pointer-fine:right-2 pointer-fine:rounded-md pointer-fine:border pointer-fine:border-line pointer-fine:bg-surface-raised pointer-fine:p-0.5 pointer-fine:opacity-0 pointer-fine:shadow-xs pointer-fine:transition-opacity pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100">
+        <IconButton size="sm" label={unread ? "Mark as read" : "Mark as unread"} shortcut="U" icon={unread ? <IconCheck size={14} /> : <IconUnread size={14} />} onClick={onRead} />
+        <IconButton size="sm" label={i.archivedAt ? "Move to Inbox" : "Archive"} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
+      </div>
+    </li>
+  );
+}
+
+/* Who: the actor's initials on a tint picked from their id; a small badge says what kind of notification it is. */
+const TINTS = [
+  ["--avatar-1", "--tag-blue-ink"],
+  ["--avatar-2", "--tag-green-ink"],
+  ["--avatar-3", "--tag-amber-ink"],
+  ["--avatar-4", "--tag-purple-ink"],
+];
+const BADGE: Record<string, React.ReactNode> = {
+  mention: <span className="text-[10px] leading-none font-semibold">@</span>,
+  comment_mention: <IconMessage size={10} />,
+  sent_to_you: <IconShare size={10} />,
+  show: <IconEye size={10} />,
+  meeting: <IconMeetings size={10} />,
+};
+
+function Avatar({ i }: { i: Item }) {
+  if (!i.actorName) {
+    return (
+      <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-hover text-ink-2">
+        {i.kind === "meeting" ? <IconMeetings size={16} /> : i.kind === "reminder" ? <IconClock size={16} /> : <IconDocument size={16} />}
+      </span>
+    );
+  }
+  const seed = i.actorId ?? i.actorName;
+  const [bg, ink] = TINTS[[...seed].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % TINTS.length];
+  const initials = i.actorName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+  return (
+    <span aria-hidden className="relative grid size-8 shrink-0 place-items-center rounded-full text-xs font-semibold" style={{ background: `var(${bg})`, color: `var(${ink})` }}>
+      {initials}
+      {BADGE[i.kind] ? <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-canvas text-ink-2 ring-2 ring-canvas">{BADGE[i.kind]}</span> : null}
+    </span>
   );
 }

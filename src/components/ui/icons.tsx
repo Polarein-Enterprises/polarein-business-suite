@@ -487,3 +487,19 @@ export const IconMessage = make(
   "IconMessage",
   <path d="M3.5 5a1.5 1.5 0 011.5-1.5h10A1.5 1.5 0 0116.5 5v7a1.5 1.5 0 01-1.5 1.5H8.5l-3.5 3v-3a1.5 1.5 0 01-1.5-1.5z" />,
 );
+/** Inbox: archive a notification (a box with its lid). */
+export const IconArchive = make(
+  "IconArchive",
+  <>
+    <rect x="2.75" y="3.5" width="14.5" height="3.75" rx="1" />
+    <path d="M4 7.25v8a1.25 1.25 0 001.25 1.25h9.5A1.25 1.25 0 0016 15.25v-8M8 10.5h4" />
+  </>,
+);
+/** Inbox: mark as unread (a ring with its dot). */
+export const IconUnread = make(
+  "IconUnread",
+  <>
+    <circle cx="10" cy="10" r="6.5" />
+    <circle cx="10" cy="10" r="2.25" fill="currentColor" stroke="none" />
+  </>,
+);

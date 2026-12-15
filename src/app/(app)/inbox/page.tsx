@@ -3,13 +3,12 @@ import { listNotifications } from "@/server/editor-actions";
 
 export const metadata = { title: "Inbox" };
 
-/** 7.7 Inbox, first slice: mention notifications (WS-7) with read and unread. */
+/** 7.7 Inbox (docs/inbox-design.md): mentions, comments, things sent to me, reminders and meeting alerts. */
 export default async function InboxPage() {
   const items = await listNotifications();
   return (
-    <div className="flex max-w-2xl flex-col gap-6">
-      <h1 className="text-title font-semibold">Inbox</h1>
-      <InboxList items={items.map((i) => ({ ...i, createdAt: i.createdAt.toISOString(), readAt: i.readAt?.toISOString() ?? null }))} />
+    <div className="max-w-3xl">
+      <InboxList items={items.map((i) => ({ ...i, createdAt: i.createdAt.toISOString(), readAt: i.readAt?.toISOString() ?? null, archivedAt: i.archivedAt?.toISOString() ?? null }))} />
     </div>
   );
 }
