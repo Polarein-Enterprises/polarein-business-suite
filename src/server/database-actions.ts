@@ -78,6 +78,13 @@ function compiledConfig(type: Prop["type"], config: PropConfig | undefined, prop
     // The editor won't save a broken formula; refuse one sent anyway (this is also where cycles are refused).
     if (c.formula.error) throw new AppError("VALIDATION", c.formula.error);
   }
+  if (type === "rollup" && c.rollup) {
+    // The target column's type, from the relation's related columns (loadProps), so a duration rollup shows hh:mm.
+    // ponytail: set on save only; retyping the target leaves it stale until the rollup is saved again.
+    const { targetType: _, ...r } = c.rollup;
+    const t = (props as { id: string; related?: Prop[] }[]).find((p) => p.id === r.relationPropId)?.related?.find((p) => p.id === r.targetPropId)?.type;
+    c.rollup = t ? { ...r, targetType: t } : r;
+  }
   return parseConfig(type, c);
 }
 

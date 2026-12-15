@@ -274,6 +274,11 @@ function RollupEditor({ prop, config, set, props = [] }: ConfigEditorProps) {
   useEffect(() => {
     if (selectedRel && targetProps.length && !validTarget) put({ relationPropId: selectedRel.id, targetPropId: targetProps[0].id });
   }, [selectedRel?.id, targetProps.length, validTarget]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A rollup saved before targetType (or whose target was retyped) gets it on the next Save; the server sets it too.
+  const targetType = targetProps.find((p) => p.id === curTargetId)?.type;
+  useEffect(() => {
+    if (validTarget && targetType && r?.targetType !== targetType) put({ targetType });
+  }, [validTarget, targetType]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!relProps.length) return <p className="text-sm text-ink-3">Add a Relation column to this table first.</p>;
   const dateTargets = targetProps.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time");

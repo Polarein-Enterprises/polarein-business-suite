@@ -16,7 +16,7 @@ export type PropConfig = {
   formula?: { text: string; ast: unknown; deps: string[]; type: FType; volatile: boolean; error: string|null; format?: NumberFormat };
   /** `parentItem` / `blockedBy` (L1): the "Parent item" side of sub-items, the "Blocked by" side of dependencies. */
   relation?: { databaseId: string; pairedPropId: string|null; limit: 1|null; parentItem?: boolean; blockedBy?: boolean; /** Name for the column a new two-way relation ("auto") adds on the target table; not stored. */ pairedName?: string }; // Phase 3
-  rollup?: { relationPropId: string; targetPropId: string; fn: CalcFn; filter?: FilterGroup; format?: NumberFormat }; // Phase 3
+  rollup?: { relationPropId: string; targetPropId: string; fn: CalcFn; filter?: FilterGroup; format?: NumberFormat; /** The target column's type, set on save (a duration target shows hh:mm). */ targetType?: PropType }; // Phase 3
   button?: { label: string; actions: unknown[] };                                         // Phase 4
 };
 export type Prop = { id: string; name: string; type: PropType; options: PropOption[]; config: PropConfig; description: string|null };

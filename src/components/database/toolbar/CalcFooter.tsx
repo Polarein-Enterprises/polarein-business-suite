@@ -5,6 +5,7 @@ import { DropdownMenu as DM } from "radix-ui";
 import { cx } from "@/components/ui/cx";
 import { NumberTicker } from "@/components/ui/NumberTicker";
 import { formatDuration, formatNumber } from "@/lib/number-format";
+import { isDurationValued } from "@/lib/props/registry";
 import type { CalcFn, Prop } from "@/lib/props/types";
 import type { CalcValue } from "@/lib/views/apply";
 import { CALC_LABEL, CALC_SHORT, calcsFor } from "@/lib/views/spec";
@@ -21,7 +22,7 @@ export function formatCalc(fn: CalcFn, v: CalcValue, prop: Prop): string {
   if (PERCENT.includes(fn)) return `${Math.round(v * 10) / 10}%`;
   if (fn === "date_range") return `${v} ${v === 1 ? "day" : "days"}`;
   if (NUMERIC.includes(fn)) {
-    if (prop.type === "duration") return formatDuration(Math.round(v));
+    if (isDurationValued(prop)) return formatDuration(Math.round(v));
     return formatNumber(v, prop.config?.number ?? prop.config?.formula?.format);
   }
   return v.toLocaleString("en-IN");

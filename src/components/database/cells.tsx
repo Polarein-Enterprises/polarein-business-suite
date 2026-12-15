@@ -4,7 +4,7 @@
 import { Popover as RP } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PropOption, PropType } from "@/lib/props/types";
-import { COLOR_VAR, dateConfig, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
+import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
 import { fillOf, formatDuration, formatNumber, parseDuration, parseNumber } from "@/lib/number-format";
 import { uploadFile } from "@/lib/upload-client";
 import {
@@ -154,7 +154,7 @@ function LinkCell({ value, href, label, onChange, open, ...rest }: { value: unkn
 export function NumberDisplay({ prop, value }: { prop: Prop; value: unknown }) {
   if (typeof value !== "number") return null;
   const fmt = numberFormatOf(prop);
-  const text = formatNumber(value, fmt);
+  const text = isDurationValued(prop) ? formatDuration(value) : formatNumber(value, fmt);
   if (!fmt?.display || fmt.display === "number") return <span className="num truncate">{text}</span>;
   const fill = fillOf(value, fmt);
   const stroke = COLOR_VAR[fmt.color ?? "blue"];

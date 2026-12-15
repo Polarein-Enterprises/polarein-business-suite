@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALL_TYPES, convert, formatDate, groupOf, parseConfig, parseDate, REGISTRY, remapIds, statusDefaults, textOf, valueOf, type AnyProp, type AnyRow } from "./registry";
+import { ALL_TYPES, convert, formatDate, groupOf, isDurationValued, parseConfig, parseDate, REGISTRY, remapIds, statusDefaults, textOf, valueOf, type AnyProp, type AnyRow } from "./registry";
 import type { PropConfig, PropType } from "./types";
 
 const prop = (type: PropType, extra: Partial<AnyProp> = {}): AnyProp => ({ id: "p", name: "Col", type, options: [], ...extra });
@@ -122,6 +122,17 @@ test("convert to new types", () => {
   assert.deepEqual(convert(prop("text"), "duration", ["07:30", "x"]).values, [450, null]);
   assert.deepEqual(convert(prop("duration"), "text", [450]).values, ["07:30"]);
   assert.deepEqual(convert(prop("number"), "created_time", [1]).values, [null]);
+});
+
+test("a rollup of a duration shows hh:mm for sums, not for counts", () => {
+  const rollup = (fn: string, targetType?: string) => ({ ...prop("rollup"), config: { rollup: { relationPropId: "r", targetPropId: "t", fn, targetType } } }) as AnyProp;
+  assert.equal(isDurationValued(rollup("sum", "duration")), true);
+  assert.equal(isDurationValued(rollup("count_all", "duration")), false);
+  assert.equal(isDurationValued(rollup("sum", "number")), false);
+  assert.equal(isDurationValued(rollup("sum")), false);
+  assert.equal(textOf(rollup("sum", "duration"), 450), "07:30");
+  assert.equal(textOf(rollup("count_all", "duration"), 3), "3");
+  assert.equal(textOf(rollup("show_original", "duration"), [90, 30]), "01:30, 00:30");
 });
 
 test("relation config keeps the name for a new two-way partner (trimmed) so the server can use it", () => {

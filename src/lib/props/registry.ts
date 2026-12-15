@@ -464,7 +464,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     group: "advanced",
     editable: false,
     configSchema: z.object({
-      rollup: z.object({ relationPropId: z.string().max(64), targetPropId: z.string().max(64), fn: z.enum(CALC_FNS), filter: z.unknown().optional(), format: numberFormatSchema.optional() }).optional(),
+      rollup: z.object({ relationPropId: z.string().max(64), targetPropId: z.string().max(64), fn: z.enum(CALC_FNS), filter: z.unknown().optional(), format: numberFormatSchema.optional(), targetType: z.enum(ALL_TYPES).optional() }).optional(),
     }) as z.ZodType<PropConfig>,
     valueSchema: z.unknown(),
     read: (row, prop) => row.computed?.[prop.id] ?? null,
@@ -556,10 +556,16 @@ function cleanOption(p: AnyProp, v: unknown) {
   return v;
 }
 
+/** Rollup functions whose result is in the target's unit (counts and percentages aren't). */
+const SAME_UNIT = new Set<CalcFn>(["sum", "average", "median", "min", "max", "range", "show_original", "show_unique"]);
+/** Whether a column's numbers are minutes to show as hh:mm: a duration, or a rollup of one that keeps its unit. */
+export const isDurationValued = (p: Pick<AnyProp, "type" | "config">): boolean =>
+  p.type === "duration" || (p.type === "rollup" && p.config?.rollup?.targetType === "duration" && SAME_UNIT.has(p.config.rollup.fn));
+
 /** A formula or rollup result as text: numbers in the column's format, dates in the date format, lists joined. */
 function computedText(p: AnyProp, v: unknown, ctx?: PropCtx): string {
   if (v === null || v === undefined) return "";
-  if (typeof v === "number") return formatNumber(v, numberFormatOf(p));
+  if (typeof v === "number") return isDurationValued(p) ? formatDuration(v) : formatNumber(v, numberFormatOf(p));
   if (typeof v === "boolean") return v ? "true" : "false";
   if (typeof v === "string") return v;
   if (Array.isArray(v)) return v.map((x) => computedText(p, x, ctx)).filter(Boolean).join(", ");
