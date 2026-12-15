@@ -1,4 +1,4 @@
-import { newFromMeetingsToday, rowOrigin } from "@/server/meetings/tasks";
+import { newFromMeetingsToday, rowOrigin, rowOrigins } from "@/server/meetings/tasks";
 import Link from "next/link";
 import { and, eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
@@ -18,6 +18,10 @@ import { recordViewFor } from "@/server/analytics";
 import { PageStats } from "@/components/page-tools/PageStats";
 import { atLeast, type Level } from "@/lib/access";
 import { getPageExtras } from "@/server/page-data";
+import { MeetingList } from "@/components/meetings/list/MeetingList";
+import { listPageMeetings } from "@/server/meeting-actions";
+import { workspaceMeta } from "@/server/meetings/core";
+import { listMeetings } from "@/server/meetings/service";
 import { exportAllowed } from "@/server/org-security";
 
 import { getCurrentUser, type CurrentUser } from "@/server/session";
@@ -114,6 +118,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         showDescription={page.pageOptions?.showDescription !== false}
         commentCounts={await rowCommentCounts(rowIds)}
         exportOff={exportOff}
+        meetingOrigins={await rowOrigins(rowIds)}
         meetingStrip={await newFromMeetingsToday(user.workspaceId, page.id)}
       />
       </>
@@ -123,6 +128,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const dbAccess = row ? await pageAccess(user, row.database.id) : null;
   const schemaEditable = Boolean(dbAccess?.level && atLeast(dbAccess.level, "edit") && atLeast(level, "edit") && !dbAccess.page.pageOptions?.dbLocked);
   const origin = row ? await rowOrigin(page.id) : null;
+  const rowMeetings = row ? { ...(await listMeetings(user, { linkedPageId: page.id, limit: 10 })), timeZone: (await workspaceMeta(user.workspaceId)).timeZone } : { items: [], nextCursor: null, timeZone: "UTC" };
   return (
     <PageView
       titleLock={row?.titleLock ?? undefined}
@@ -134,7 +140,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       userName={user.name}
       {...extras}
       titleAdornment={row ? <RepeatMenu rowId={page.id} /> : undefined}
-      properties={row ? <div className="flex flex-col gap-2">{origin ? <Link href={`/meetings/${origin.meetingId}`} className="inline-flex h-6 w-fit max-w-full items-center gap-1 truncate rounded-full bg-surface-sunken px-2.5 text-xs text-ink-2 hover:text-ink">From meeting{origin.title ? `: ${origin.title}` : ""}</Link> : null}<div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} canEditSchema={schemaEditable} /></div></div> : null}
+      properties={row ? <div className="flex flex-col gap-2">{origin ? <Link href={`/meetings/${origin.meetingId}`} className="inline-flex h-6 w-fit max-w-full items-center gap-1 truncate rounded-full bg-surface-sunken px-2.5 text-xs text-ink-2 hover:text-ink">From meeting{origin.title ? `: ${origin.title}` : ""}</Link> : null}<div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} canEditSchema={schemaEditable} /></div>{rowMeetings.items.length ? <section aria-label="Meetings" className="flex flex-col gap-1"><h2 className="text-md font-semibold text-ink">Meetings</h2><div className="-mx-2"><MeetingList initial={rowMeetings} timeZone={rowMeetings.timeZone} load={(c) => listPageMeetings(page.id, c)} empty="" showContext={false} /></div></section> : null}</div> : null}
       level={level}
       publicLink={publicLink}
       exportOff={exportOff}

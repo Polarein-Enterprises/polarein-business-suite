@@ -824,6 +824,11 @@ export const listFilterSchema = z.object({
   status: z.enum(MEETING_STATUSES).optional(),
   /** Planned and not yet held (status scheduled, start in the future). */
   upcoming: z.boolean().optional(),
+  /** Held or finished: everything but planned and in-progress meetings (the home's Recent section). */
+  past: z.boolean().optional(),
+  /** Recording or paused (the home's Live now section). */
+  live: z.boolean().optional(),
+  platform: z.enum(PLATFORM_IDS).optional(),
   contextType: z.enum(MEETING_CONTEXT_TYPES).optional(),
   contextId: z.uuid().optional(),
   teamspaceId: z.uuid().optional(),
@@ -858,6 +863,11 @@ export type MeetingListItem = {
   attendeeCount: number;
   overview: string | null;
   failureReason: string | null;
+  platform: string;
+  /** The call link, only when the person may see it (the meeting page applies the same rule). */
+  joinUrl: string | null;
+  /** Name of the teamspace or page the meeting lives in; null for personal or when the person can't open it. */
+  contextName: string | null;
 };
 
 /** Newest first, 30 at a time, cursor on (held_at, id) so equal times keep a stable order (spec List logic 1-3). */
@@ -872,7 +882,7 @@ export async function listMeetings(user: User, raw: unknown = {}) {
   }
   const rows = await db.execute<{
     id: string; title: string; icon_emoji: string | null; held_at: Date; status: string; mode: string; type_name: string | null; owner_user_id: string; recorded_ms: number; summary_status: string;
-    action_items_total: number; action_items_sent: number; linked_page_id: string | null; context_type: string; context_id: string | null; context_access: string; teamspace_id: string | null; scheduled_end: Date | null; show_attendees: boolean; attendees: { userId: string | null; name: string }[]; attendee_count: number; overview: string | null; failure_reason: string | null;
+    action_items_total: number; action_items_sent: number; linked_page_id: string | null; context_type: string; context_id: string | null; context_access: string; teamspace_id: string | null; scheduled_end: Date | null; show_attendees: boolean; attendees: { userId: string | null; name: string }[]; attendee_count: number; overview: string | null; failure_reason: string | null; platform: string; join_url: string | null; show_link: boolean; ts_name: string | null;
   }>(sql`
     select m.id, p.title, p.icon_emoji, m.held_at, m.status, m.mode, m.template_snapshot->>'name' as type_name, m.owner_user_id, m.recorded_ms, m.summary_status,
       m.action_items_total, m.action_items_sent, m.linked_page_id, m.failure_reason, m.context_type, m.context_id, m.context_access, m.teamspace_id, m.scheduled_end,
@@ -881,7 +891,12 @@ export async function listMeetings(user: User, raw: unknown = {}) {
       (m.owner_user_id = ${user.id}
         ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
         or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${vis.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${sql.join(vis.tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}) and coalesce(sc.include_attendees, true) and (sc.expires_at is null or sc.expires_at > now()))) as show_attendees,
-      (select s.overview from meeting_summaries s where s.meeting_id = m.id and s.is_current) as overview
+      (select s.overview from meeting_summaries s where s.meeting_id = m.id and s.is_current) as overview,
+      m.platform, m.join_url,
+      ((${user.role === "guest" ? sql`m.status in ('scheduled', 'recording', 'paused')` : sql`true`}) and m.platform_status = 'ready' and m.join_url is not null and (m.owner_user_id = ${user.id}
+        ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
+        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${vis.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${sql.join(vis.tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}) and coalesce(sc.include_join_link, true) and (sc.expires_at is null or sc.expires_at > now())))) as show_link,
+      (select t.name from teamspaces t join teamspace_members tm on tm.teamspace_id = t.id and tm.user_id = ${user.id} where t.id = m.teamspace_id) as ts_name
     from meetings m join pages p on p.id = m.id
     where m.workspace_id = ${user.workspaceId} and ${f.trash ? sql`p.deleted_at is not null and m.owner_user_id = ${user.id}` : sql`p.deleted_at is null`}
       and ${visibleSql(user, vis)}
@@ -890,6 +905,9 @@ export async function listMeetings(user: User, raw: unknown = {}) {
       ${f.linkedPageId ? sql`and m.linked_page_id = ${f.linkedPageId}` : sql``}
       ${f.status ? sql`and m.status = ${f.status}` : sql``}
       ${f.upcoming ? sql`and m.status = 'scheduled' and m.held_at >= now()` : sql``}
+      ${f.past ? sql`and m.status not in ('scheduled', 'recording', 'paused')` : sql``}
+      ${f.live ? sql`and m.status in ('recording', 'paused')` : sql``}
+      ${f.platform ? sql`and m.platform = ${f.platform}` : sql``}
       ${f.contextType ? sql`and m.context_type = ${f.contextType}` : sql``}
       ${f.contextId ? sql`and m.context_id = ${f.contextId}` : sql``}
       ${f.teamspaceId ? sql`and m.teamspace_id = ${f.teamspaceId}` : sql``}
@@ -901,7 +919,11 @@ export async function listMeetings(user: User, raw: unknown = {}) {
     limit ${f.limit + 1}`);
   const list = [...rows];
   const more = list.length > f.limit;
-  const items: MeetingListItem[] = list.slice(0, f.limit).map((r) => ({
+  const shown = list.slice(0, f.limit);
+  // Page and client contexts show the page's title when the person can open it (ponytail: one lookup per distinct page).
+  const pageIds = [...new Set(shown.filter((r) => (r.context_type === "page" || r.context_type === "client") && r.context_id).map((r) => r.context_id!))];
+  const pageNames = new Map(await Promise.all(pageIds.map(async (id) => { const p = await pageLevel(user, id); return [id, p?.level && !p.deleted && !p.restricted ? p.title : null] as const; })));
+  const items: MeetingListItem[] = shown.map((r) => ({
     id: r.id,
     title: r.title,
     iconEmoji: r.icon_emoji,
@@ -924,6 +946,9 @@ export async function listMeetings(user: User, raw: unknown = {}) {
     attendeeCount: r.show_attendees ? r.attendee_count : 0,
     overview: r.overview,
     failureReason: r.failure_reason,
+    platform: r.show_link ? r.platform : "none",
+    joinUrl: r.show_link ? r.join_url : null,
+    contextName: r.context_type === "teamspace" ? r.ts_name : r.context_id ? (pageNames.get(r.context_id) ?? null) : null,
   }));
   const last = items.at(-1);
   return { items, nextCursor: more && last ? `${last.heldAt}_${last.id}` : null };

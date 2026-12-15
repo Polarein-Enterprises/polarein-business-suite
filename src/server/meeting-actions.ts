@@ -10,7 +10,7 @@ import { signStreamToken, type RtRole } from "@/lib/meetings/rt-token";
 import type { MeetingSettings } from "@/lib/meetings/settings";
 import * as admin from "./meetings/admin";
 import * as ctxs from "./meetings/context";
-import { MeetingError } from "./meetings/core";
+import { MeetingError, workspaceMeta } from "./meetings/core";
 import * as link from "./meetings/link";
 import * as people from "./meetings/people";
 import * as sharing from "./meetings/sharing";
@@ -52,6 +52,9 @@ export async function streamToken(meetingId: string, role: RtRole) {
 /* Meetings ------------------------------------------------------------------------------------------------- */
 
 export const listMeetings = async (filter: unknown) => run((u) => svc.listMeetings(u, filter));
+/** The meetings linked to a page or row, 10 at a time, for its Meetings list and the meeting_list block (visibility is the list's own rule). */
+export const listPageMeetings = async (pageId: string, cursor?: string) => run(async (u) => ({ ...(await svc.listMeetings(u, { linkedPageId: pageId, limit: 10, cursor })), timeZone: (await workspaceMeta(u.workspaceId)).timeZone }));
+export const listTeamspaceMeetings = async (teamspaceId: string, cursor?: string) => run((u) => svc.listMeetings(u, { teamspaceId, limit: 10, cursor }));
 export const searchMeetings = async (q: string) => run((u) => svc.searchMeetings(u, q));
 export const getMeeting = async (id: string) => run((u) => svc.getMeeting(u, id));
 export const startMeeting = async (input: unknown) => run((u) => svc.startMeeting(u, input), "/meetings");
