@@ -2,7 +2,7 @@
  * GET /api/organisation/export (spec gap 27): Export all content, owners and admins only. A .zip with one folder
  * per teamspace, each page as Markdown (Page.md, Page/Child.md …) and each table as CSV (its first view, raw
  * values, through /api/databases/<id>/export so the same rules and audit apply). Only pages the exporter can
- * open; private My pages stay out. One audit_log row "org.export".
+ * open; private My pages and restricted pages stay out. One audit_log row "org.export".
  */
 import { and, asc, eq, inArray, isNull, isNotNull, sql } from "drizzle-orm";
 import { canManageOrg } from "@/lib/org";
@@ -33,8 +33,9 @@ export async function GET(request: Request) {
   const live = new Set(spaces.map((s) => s.id));
   const byId = new Map(rows.map((r) => [r.id, r]));
   // A page or table the exporter can view, in a live teamspace, whose parents are all exported too (rows' subpages stay out).
+  // Restricted pages (salary tables and the like) and everything under them stay out of the bulk export.
   const ok = (r: (typeof rows)[number]): boolean =>
-    (r.kind === "page" || r.kind === "database") && live.has(r.teamspaceId!) && atLeast(levels.get(r.id), "view") && (!r.parentId || (byId.has(r.parentId) && ok(byId.get(r.parentId)!)));
+    (r.kind === "page" || r.kind === "database") && !r.accessRestricted && live.has(r.teamspaceId!) && atLeast(levels.get(r.id), "view") && (!r.parentId || (byId.has(r.parentId) && ok(byId.get(r.parentId)!)));
   const chosen = rows.filter(ok);
 
   const tree = treePaths([
