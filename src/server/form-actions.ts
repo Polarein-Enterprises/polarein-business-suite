@@ -6,7 +6,7 @@
  * so a restricted table can't be opened to the public by an editor, and writes an audit_log row.
  */
 import { randomBytes } from "node:crypto";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast } from "@/lib/access";
@@ -14,10 +14,11 @@ import { formUpdateSchema, isFormEligibleProp, type FormFieldConfig } from "@/li
 import type { Prop } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
+import { FORMS_OFF, liveForm, orgSecurity } from "./org-security";
 import { AppError, pageAccess, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 
-const { auditLog, databaseForms, pages } = schema;
+const { auditLog, databaseForms } = schema;
 const uuid = z.uuid();
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -36,6 +37,10 @@ async function run<T>(fn: () => Promise<T>, refresh = true): Promise<Result<T>> 
 
 const audit = (user: CurrentUser, pageId: string, action: string, detail: Record<string, unknown>) =>
   db.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId, action, detail });
+
+const requirePublicForms = async (user: CurrentUser) => {
+  if (!(await orgSecurity(user.workspaceId)).publicForms) throw new AppError("FORBIDDEN", FORMS_OFF);
+};
 
 const newToken = () => randomBytes(24).toString("base64url");
 
@@ -95,6 +100,7 @@ export async function createDatabaseForm(databaseId: string, title?: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const page = await requireFormTable(user, uuid.parse(databaseId));
+    await requirePublicForms(user);
     const props = await getProps(page.id);
     const defaultFields: FormFieldConfig[] = props.filter(isFormEligibleProp).map((p) => ({ propId: p.id, required: p.type === "title" }));
     const [row] = await db
@@ -112,6 +118,7 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
     const user = await getCurrentUser();
     const parsed = formUpdateSchema.parse(patch);
     const form = await requireForm(user, formId);
+    if (parsed.enabled && !form.enabled) await requirePublicForms(user);
     await db
       .update(databaseForms)
       .set({
@@ -158,17 +165,9 @@ export async function deleteDatabaseForm(formId: string) {
 /** Unauthenticated loader for `/f/[token]`: exposes only enabled form metadata & visible configured fields. */
 export async function loadPublicForm(token: string) {
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) return null;
-  const [row] = await db
-    .select({
-      form: databaseForms,
-      tableDeleted: pages.deletedAt,
-      tableKind: pages.kind,
-      tableTitle: pages.title,
-    })
-    .from(databaseForms)
-    .innerJoin(pages, eq(pages.id, databaseForms.databasePageId))
-    .where(and(eq(databaseForms.token, token), eq(databaseForms.enabled, true), isNull(pages.deletedAt)));
-  if (!row || row.tableKind !== "database") return null;
+  // Also null while Settings ▸ Security "Allow public forms" is off (not deleted; on again restores them).
+  const row = await liveForm(token);
+  if (!row) return null;
   // Same rule as the submit route: rows go in as the form's creator, so the form closes when they can't edit.
   const [creator] = await db.select().from(schema.users).where(eq(schema.users.id, row.form.createdBy));
   if (!creator?.active || !atLeast((await pageAccess(creator, row.form.databasePageId))?.level ?? null, "edit")) return null;
@@ -184,7 +183,7 @@ export async function loadPublicForm(token: string) {
     title: row.form.title,
     description: row.form.description,
     thankYou: row.form.thankYou,
-    tableTitle: row.tableTitle,
+    tableTitle: row.table.title,
     fields,
   };
 }

@@ -26,11 +26,12 @@ import { db, schema } from "@/server/db";
 import { getProps } from "@/server/databases";
 import { deleteFiles, saveFileBytes, sweepFormUploads } from "@/server/files";
 import { normalizeImage } from "@/server/heic";
+import { liveForm } from "@/server/org-security";
 import { pageAccess } from "@/server/pages";
 import { rowWritten } from "@/server/table-engine";
 import { hit } from "@/server/rate-limit";
 
-const { auditLog, databaseForms, files, formRateLimits, notifications, pageShares, pages, teamspaceMembers, users } = schema;
+const { auditLog, files, formRateLimits, notifications, pageShares, pages, teamspaceMembers, users } = schema;
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 const MAX_BODY = MAX_UPLOAD_BYTES + 256 * 1024;
@@ -46,12 +47,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) return fail(404, "This form link isn't valid.");
   if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, `Submission exceeds ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
 
-  const [row] = await db
-    .select({ form: databaseForms, table: pages })
-    .from(databaseForms)
-    .innerJoin(pages, eq(pages.id, databaseForms.databasePageId))
-    .where(and(eq(databaseForms.token, token), eq(databaseForms.enabled, true), isNull(pages.deletedAt)));
-  if (!row || row.table.kind !== "database") return fail(404, "This form is closed or no longer exists.");
+  const row = await liveForm(token); // null too while Settings ▸ Security "Allow public forms" is off
+  if (!row) return fail(404, "This form is closed or no longer exists.");
   // Rows are added as the form's creator: once they can no longer edit the table, the form is closed.
   const [creator] = await db.select().from(users).where(eq(users.id, row.form.createdBy));
   if (!creator?.active || !atLeast((await pageAccess(creator, row.table.id))?.level ?? null, "edit")) return fail(404, "This form is closed or no longer exists.");

@@ -9,6 +9,7 @@ import { fileName, treeToFiles } from "@/lib/md-tree";
 import { makeZip } from "@/lib/zip";
 import { stateToHTML, stateToMarkdown } from "@/server/blocknote";
 import { openFile, requireFile } from "@/server/files";
+import { EXPORT_OFF, exportAllowed } from "@/server/org-security";
 import { pageSubtree } from "@/server/page-data";
 import { AppError, requirePage } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
@@ -26,6 +27,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   try {
     const user = await getCurrentUser();
     const page = await requirePage(user, id, "view");
+    if (!(await exportAllowed(user))) return Response.json({ error: EXPORT_OFF }, { status: 403 });
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to export it.");
     const tree = await pageSubtree(page.id);
     if (new URL(request.url).searchParams.get("format") === "html") {

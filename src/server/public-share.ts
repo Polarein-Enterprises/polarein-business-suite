@@ -3,27 +3,19 @@ import "server-only";
  * 7.6.8 public links: what /s/[token] shows. No signed-in person here: the token is the only key, so every
  * read checks the link is live (not revoked, not expired) and the page is not in Trash.
  */
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { textOf } from "@/lib/db-props";
 import { readPageOptions } from "@/lib/page-options";
 import { threadsOf, visitorName } from "@/lib/threads";
 import { stateToBlocksHTML } from "./blocknote";
 import { getProps } from "./databases";
 import { db, schema } from "./db";
+import { live, liveLink } from "./org-security";
 
 const { shareLinks, pages, pageDocs, users } = schema;
-const live = () => and(isNull(shareLinks.revokedAt), or(isNull(shareLinks.expiresAt), sql`${shareLinks.expiresAt} > now()`));
 
-/** The live link of a page, or the live link with this token (and a live page). */
-export async function liveLink(pageId: string | null, token?: string) {
-  const [link] = await db
-    .select({ id: shareLinks.id, token: shareLinks.token, pageId: shareLinks.pageId, level: shareLinks.level, expiresAt: shareLinks.expiresAt, workspaceId: pages.workspaceId })
-    .from(shareLinks)
-    .innerJoin(pages, eq(pages.id, shareLinks.pageId))
-    .where(and(pageId ? eq(shareLinks.pageId, pageId) : eq(shareLinks.token, token ?? ""), live(), isNull(pages.deletedAt)))
-    .limit(1);
-  return link ?? null;
-}
+/** By token it resolves only while Settings ▸ Security "Allow public share links" is on (src/server/org-security.ts). */
+export { liveLink };
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 

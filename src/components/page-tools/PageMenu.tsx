@@ -105,6 +105,7 @@ export function PageMenu({
   toggleFav,
   lastEdited,
   notify,
+  exportOff = false,
 }: {
   page: { id: string; title: string };
   homeHref: string;
@@ -114,6 +115,8 @@ export function PageMenu({
   toggleFav: () => void;
   lastEdited: { name: string | null; at: string } | null;
   notify: Notify;
+  /** Settings ▸ Security "Allow page export" is off and I'm not an owner or admin. */
+  exportOff?: boolean;
 }) {
   const router = useRouter();
   const [dialog, setDialog] = useState<null | "move" | "import" | "template" | "customize" | "history">(null);
@@ -218,8 +221,10 @@ export function PageMenu({
             {item(<IconUpload size={15} />, "Import", () => setDialog("import"), { disabled: opts.locked })}
             {item(<IconUpload size={15} />, "Import from Notion", openNotionImport, { disabled: opts.locked }) /* 5B */}
             <DM.Sub>
-              <DM.SubTrigger className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
-                <IconDocument size={15} /> <span className="flex-1">Export</span> <IconChevronRight size={14} className="text-ink-3" />
+              {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
+              <DM.SubTrigger disabled={exportOff} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
+                <IconDocument size={15} /> <span className="flex-1">Export</span>
+                {exportOff ? <span className="text-xs text-ink-3">Owners and admins only</span> : <IconChevronRight size={14} className="text-ink-3" />}
               </DM.SubTrigger>
               <DM.Portal>
                 <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-64`}>

@@ -141,6 +141,7 @@ export function DatabaseView({
   userName = "",
   dbLocked = false,
   commentCounts = {},
+  exportOff = false,
 }: {
   page: { id: string; title: string; iconEmoji: string | null };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -164,6 +165,8 @@ export function DatabaseView({
   dbLocked?: boolean;
   /** Open comment threads per row (rows are pages; their comments live in the row's doc). */
   commentCounts?: Record<string, number>;
+  /** Export is limited to owners and admins (Settings ▸ Security) and I'm neither. */
+  exportOff?: boolean;
 }) {
   const router = useRouter();
   const toast = useUndo(6000);
@@ -283,6 +286,7 @@ export function DatabaseView({
         locked={locked}
         hasSubItems={hasSubItems}
         hasDeps={hasDeps}
+        exportOff={exportOff}
         onToggleLock={() => {
           const next = !locked;
           setLocked(next);
@@ -556,6 +560,7 @@ function Header({
   locked = false,
   hasSubItems = false,
   hasDeps = false,
+  exportOff = false,
   onToggleLock,
   onEnableSubItems,
   onEnableDeps,
@@ -570,6 +575,7 @@ function Header({
   locked?: boolean;
   hasSubItems?: boolean;
   hasDeps?: boolean;
+  exportOff?: boolean;
   onToggleLock?: () => void;
   onEnableSubItems?: () => void;
   onEnableDeps?: () => void;
@@ -628,8 +634,14 @@ function Header({
             </DM.Trigger>
             <DM.Portal>
               <DM.Content align="end" sideOffset={4} className={menuClass}>
+                {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
+                {exportOff ? (
+                  <DM.Item className={itemClass} disabled>
+                    <IconUpload size={15} /> <span className="flex-1">Export</span> <span className="text-xs text-ink-3">Owners and admins only</span>
+                  </DM.Item>
+                ) : null}
                 {/* 1D: CSV of the open view (?v=), raw values or as shown. */}
-                {(["raw", "formatted"] as const).map((values) => (
+                {exportOff ? null : (["raw", "formatted"] as const).map((values) => (
                   <DM.Item
                     key={values}
                     className={itemClass}
@@ -641,15 +653,17 @@ function Header({
                     <IconUpload size={15} /> {values === "raw" ? "Export CSV" : "Export CSV as shown"}
                   </DM.Item>
                 ))}
-                <DM.Item
-                  className={itemClass}
-                  onSelect={() => {
-                    const view = new URLSearchParams(window.location.search).get("v");
-                    window.location.assign(`/api/databases/${page.id}/export?${new URLSearchParams({ ...(view ? { view } : {}), format: "xlsx" })}`);
-                  }}
-                >
-                  <IconUpload size={15} /> Export Excel (.xlsx)
-                </DM.Item>
+                {exportOff ? null : (
+                  <DM.Item
+                    className={itemClass}
+                    onSelect={() => {
+                      const view = new URLSearchParams(window.location.search).get("v");
+                      window.location.assign(`/api/databases/${page.id}/export?${new URLSearchParams({ ...(view ? { view } : {}), format: "xlsx" })}`);
+                    }}
+                  >
+                    <IconUpload size={15} /> Export Excel (.xlsx)
+                  </DM.Item>
+                )}
                 {!readOnly ? (
                   <DM.Item className={itemClass} onSelect={() => setImporting(true)}>
                     <IconTable size={15} /> Import CSV / Excel…

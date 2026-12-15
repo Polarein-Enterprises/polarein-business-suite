@@ -17,6 +17,7 @@ import type { TokenReply } from "@/lib/offline-cleanup";
 import { db, schema } from "./db";
 import { changeLiveDoc } from "./live-doc";
 import { AppError, chainOf, pageAccess, requirePage, toNodes } from "./pages";
+import { LINKS_OFF, orgSecurity } from "./org-security";
 import { liveLink } from "./public-share";
 import { getCurrentUser, type CurrentUser } from "./session";
 
@@ -193,6 +194,7 @@ export async function setGeneralAccess(pageId: string, input: { level: "view" | 
     const page = await requirePage(user, uuid.parse(pageId), "full");
     const v = z.object({ level: z.enum(LINK_LEVELS), expiresOn: z.iso.date("Use a valid date.").nullable() }).nullable().parse(input);
     const live = await liveLink(page.id);
+    if (v && !(await orgSecurity(user.workspaceId)).publicLinks) throw new AppError("FORBIDDEN", LINKS_OFF);
     if (!v) {
       if (!live) return null;
       await db.update(shareLinks).set({ revokedAt: new Date() }).where(and(eq(shareLinks.pageId, page.id), isNull(shareLinks.revokedAt)));

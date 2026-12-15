@@ -15,6 +15,7 @@ import { db, schema } from "@/server/db";
 import { getProps, workspacePeople } from "@/server/databases";
 import { attachLinks, withReadValues, type LinkItem } from "@/server/relations";
 import { AppError, requirePage } from "@/server/pages";
+import { EXPORT_OFF, exportAllowed } from "@/server/org-security";
 import { getCurrentUser } from "@/server/session";
 import { buildXlsxBuffer, xlsxDate, type XlsxCell } from "@/server/spreadsheet";
 import { listViews, loadRows, requireView, TIME_ZONE, WEEK_START } from "@/server/views";
@@ -52,6 +53,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/databases/[i
     const user = await getCurrentUser();
     const table = await requirePage(user, id, "view");
     if (table.kind !== "database" || table.deletedAt) throw new AppError("NOT_FOUND", "Not found");
+    if (!(await exportAllowed(user))) throw new AppError("FORBIDDEN", EXPORT_OFF);
     const [props, people] = await Promise.all([getProps(table.id) as Promise<Prop[]>, workspacePeople(user)]);
     let name = table.title || "Untitled";
     let spec;

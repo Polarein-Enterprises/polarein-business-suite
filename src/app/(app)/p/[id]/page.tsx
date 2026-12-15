@@ -11,6 +11,7 @@ import { listViews, runView } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import { AppError, getPage, pageAccess } from "@/server/pages";
 import { getPageExtras } from "@/server/page-data";
+import { exportAllowed } from "@/server/org-security";
 
 import { getCurrentUser, type CurrentUser } from "@/server/session";
 
@@ -30,6 +31,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const data = await getPage(user, id).catch((e) => (e instanceof AppError ? null : Promise.reject(e)));
   if (!data) notFound();
   const { page, home, crumbs, isFavorite, level, publicLink } = data;
+  const exportOff = !(await exportAllowed(user)); // Settings ▸ Security "Allow page export"
   // 7.6: below Can edit the views are read-only (the editor, the table's cells); requirePage refuses the
   // writes and collab makes the connection read-only.
   const homeLink = { name: home.name, iconEmoji: home.iconEmoji, iconUrl: home.iconUrl, href: page.teamspaceId ? `/t/${page.teamspaceId}` : "/" };
@@ -86,6 +88,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         userName={user.name}
         dbLocked={Boolean(page.pageOptions?.dbLocked)}
         commentCounts={await rowCommentCounts(rowIds)}
+        exportOff={exportOff}
       />
     );
   }
@@ -102,6 +105,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       properties={row ? <div className="flex flex-col gap-2"><span className="-mt-4 -ml-1.5 flex"><RepeatMenu rowId={page.id} /></span><div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} /></div></div> : null}
       level={level}
       publicLink={publicLink}
+      exportOff={exportOff}
     />
   );
 }

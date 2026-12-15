@@ -174,6 +174,7 @@ export function PageView({
   properties,
   level = "edit",
   publicLink = null,
+  exportOff = false,
 }: {
   page: { id: string; title: string; iconEmoji: string | null; inTrash: boolean };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -192,6 +193,8 @@ export function PageView({
   level?: Level;
   /** The live public link's level, for the "anyone with the link" banner (7.6.12). */
   publicLink?: "view" | "comment" | null;
+  /** Export is limited to owners and admins (Settings ▸ Security) and I'm neither. */
+  exportOff?: boolean;
 }) {
   const router = useRouter();
   const [title, setTitle] = useState(page.title);
@@ -278,7 +281,7 @@ export function PageView({
             <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
           </span>
           {opts.showComments ? <CommentsButton /> : null}
-          <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} />
+          <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} exportOff={exportOff} />
         </span>
       </div>
       {publicLink ? (
