@@ -5,7 +5,8 @@
 import { isMore, moreFormula } from "../props/more";
 import type { Row as FullRow, RowMeta } from "../props/types";
 import type { Prop } from "./check";
-import { cmp, eq, FRuntime, FUNCS, fail, isText, joinText, mkDate, ms, num, tzOffset, LIST_CAP, type Cx, type FPage, type FPerson, type FResult, type FValue } from "./functions";
+import { FUNCS } from "./funcs";
+import { cmp, eq, FRuntime, fail, isText, joinText, mkDate, ms, num, tzOffset, LIST_CAP, type Cx, type FPage, type FPerson, type FResult, type FValue } from "./functions";
 import type { Node } from "./parser";
 
 /** Any row shape with these fields works; computed and meta are read when present. */
@@ -21,6 +22,10 @@ export type EvalCtx = {
   relatedProps?: (relationPropId: string) => Prop[];
   /** Epoch ms or a Date; defaults to Date.now(). */
   now?: number | Date;
+  /** Bare names the formula can read (the graph's x). */
+  vars?: Record<string, FValue>;
+  /** Page calculations: table columns the viewer may read. */
+  tables?: Cx["tables"];
   /** IANA zone that dates are shown in; defaults to Asia/Kolkata. */
   tz?: string;
 };
@@ -121,7 +126,8 @@ type Scope = Record<string, FValue>;
 export function evaluate(ast: unknown, ctx: EvalCtx): FResult {
   const props = mapOf(ctx.props);
   const now = ctx.now === undefined ? Date.now() : typeof ctx.now === "number" ? ctx.now : ctx.now.getTime();
-  const cx: Cx = { now, tz: ctx.tz ?? DEFAULT_TZ, rowId: ctx.row.id };
+  // A run may spend 300,000 lambda calls or 1.5 s: integrate inside integrate inside map can't hang a page.
+  const cx: Cx = { now, tz: ctx.tz ?? DEFAULT_TZ, rowId: ctx.row.id, budget: { left: 300_000, until: Date.now() + 1500 }, tables: ctx.tables };
 
   const run = (n: Node, scope: Scope): FValue => {
     switch (n.k) {
@@ -158,6 +164,8 @@ export function evaluate(ast: unknown, ctx: EvalCtx): FResult {
           const p = fn.params[Math.min(i, fn.params.length - 1)];
           if (p?.lambda)
             return (current: FValue, index: number) => {
+              const b = cx.budget!;
+              if (--b.left < 0 || (b.left % 512 === 0 && Date.now() > b.until)) fail("This calculation is too heavy: it took too many steps. Use fewer steps or a smaller range.");
               const inner: Scope = Object.create(scope);
               inner.current = current;
               inner.index = index;
@@ -202,7 +210,7 @@ export function evaluate(ast: unknown, ctx: EvalCtx): FResult {
   };
 
   try {
-    const v = run(ast as Node, Object.create(null));
+    const v = run(ast as Node, Object.assign(Object.create(null), ctx.vars));
     if (typeof v === "number" && !Number.isFinite(v)) return { error: Number.isNaN(v) ? "The result isn't a number." : "The result is too large." };
     return v;
   } catch (e) {

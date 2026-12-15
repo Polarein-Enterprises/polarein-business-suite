@@ -40,5 +40,6 @@ export function formulaConfig(c: Compiled, format?: NumberFormat): NonNullable<P
 export { evaluate, isError, propValue, DEFAULT_TZ, type EvalCtx, type Row as FormulaRow } from "./eval";
 export { render } from "./render";
 export { findCycle, cycleMessage, propType, type FormulaIssue, type CheckOpts, type Prop as FormulaProp } from "./check";
-export { FUNCS, KEYWORDS, toText, type FValue, type FResult, type FDate, type FRich, type Run, type FPerson, type FPage } from "./functions";
+export { FUNCS } from "./funcs";
+export { KEYWORDS, toText, type FValue, type FResult, type FDate, type FRich, type Run, type FPerson, type FPage } from "./functions";
 export type { Node as FormulaAst } from "./parser";

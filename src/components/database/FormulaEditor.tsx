@@ -34,7 +34,7 @@ export type FormulaEditorProps = {
 type Item = { label: string; help: string; insert: string; kind: "property" | "function" };
 const MAX_ITEMS = 8;
 const FN_ITEMS: Item[] = [
-  ...Object.entries(FUNCS).map(([name, f]): Item => ({ label: name, help: f.help, insert: `${name}(`, kind: "function" })),
+  ...Object.entries(FUNCS).filter(([, f]) => !f.pageOnly).map(([name, f]): Item => ({ label: name, help: f.help, insert: `${name}(`, kind: "function" })),
   ...["let", "lets"].map((name): Item => ({ label: name, help: KEYWORDS[name], insert: `${name}(`, kind: "function" })),
   ...["current", "index"].map((name): Item => ({ label: name, help: KEYWORDS[name], insert: name, kind: "function" })),
 ];

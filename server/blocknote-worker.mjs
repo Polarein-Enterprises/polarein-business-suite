@@ -155,10 +155,30 @@ const linkToPageHTML = (block) => {
 };
 const linkToPage = createBlockSpec({ type: "linkToPage", propSchema: { pageId: { default: "" }, title: { default: "" } }, content: "none" }, { render: linkToPageHTML, toExternalHTML: linkToPageHTML });
 /* end 4A */
+/* Page calculations and graphs (src/lib/calc): export as one line of text, from the last result kept in the block. */
+const calcText = (block) => {
+  let c = {};
+  try {
+    c = JSON.parse(block.props.config);
+  } catch {}
+  const v = c.mode === "formula" ? c.last : c.value;
+  const shown = v && typeof v === "object" && !Array.isArray(v) ? "" : Array.isArray(v) ? `[${v.slice(0, 6).join(", ")}]` : String(v ?? "");
+  return { dom: el("p", { "data-pbs-calc": "" }, `${c.label || c.name || "Calculation"}: ${shown}${typeof v === "number" && c.unit ? ` ${c.unit}` : ""}`) };
+};
+const calc = createBlockSpec({ type: "calc", propSchema: { config: { default: "{}" } }, content: "none" }, { render: calcText, toExternalHTML: calcText });
+const graphText = (block) => {
+  let c = {};
+  try {
+    c = JSON.parse(block.props.config);
+  } catch {}
+  return { dom: el("p", { "data-pbs-graph": "" }, `Graph${c.title ? `: ${c.title}` : ""}`) };
+};
+const graph = createBlockSpec({ type: "graph", propSchema: { config: { default: "{}" } }, content: "none" }, { render: graphText, toExternalHTML: graphText });
+/* end calc */
 const editor = ServerBlockNoteEditor.create(
   {
     schema: BlockNoteSchema.create({
-      blockSpecs: { ...defaultBlockSpecs, video: video(), embed: embed(), component: component(), callout: callout(), columnList: columnList(), column: column(), board: board(), equation: equation(), linkToPage: linkToPage() },
+      blockSpecs: { ...defaultBlockSpecs, video: video(), embed: embed(), component: component(), callout: callout(), columnList: columnList(), column: column(), board: board(), equation: equation(), linkToPage: linkToPage(), calc: calc(), graph: graph() },
       inlineContentSpecs: { ...defaultInlineContentSpecs, mention, inlineEquation },
     }),
   },

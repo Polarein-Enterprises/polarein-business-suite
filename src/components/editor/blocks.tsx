@@ -25,6 +25,8 @@ import { linkMentionSpec } from "./blocks/linkMention"; // 4C
 import { reminderSpec } from "./blocks/reminder"; // 4C
 import { buttonBlock } from "./blocks/button"; // 4B
 import { syncedBlock } from "./blocks/synced"; // 4B
+import { calcBlock } from "./calc/CalcBlock";
+import { graphBlock } from "./calc/GraphBlock";
 import { inlineTableBlock, linkedViewBlock } from "./blocks/tableBlock"; // 4B
 
 /* Directory: people and pages for mention chips, provided by the Editor ---------------------------- */
@@ -251,6 +253,9 @@ export const pageSchema = BlockNoteSchema.create({
     button: buttonBlock(),
     inlineTable: inlineTableBlock(),
     linkedView: linkedViewBlock(),
+    // Page calculations and graphs (src/lib/calc): named values that chain, and plots of them.
+    calc: calcBlock(),
+    graph: graphBlock(),
   },
   inlineContentSpecs: { ...defaultInlineContentSpecs, mention: mentionSpec, inlineEquation: inlineEquationSpec, reminder: reminderSpec, linkMention: linkMentionSpec },
 });

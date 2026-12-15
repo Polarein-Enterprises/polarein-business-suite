@@ -40,6 +40,9 @@ import type { EditorDirectory } from "@/server/editor-actions";
 import { dateLabel, todayISO, type PageEditor } from "./blocks";
 import { reminderItems } from "./blocks/reminder"; // 4C
 import { insertColumns } from "./columns";
+import { DEFAULT_CALC, nextName, stringifyCalc } from "@/lib/calc";
+import { DEFAULT_GRAPH } from "@/lib/calc/graph";
+import { calcBlocksOf } from "./calc/store";
 import { tableSeed, type SimpleTableContent } from "@/lib/simple-table";
 
 /* Icons, drawn on Reckon's 20 × 20 grid with a 1.6 stroke ------------------------------------------- */
@@ -352,6 +355,20 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     icon: icons4B.button,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "button" }),
   });
+  add("Basic blocks", {
+    title: "Calculation",
+    subtext: "A named number, slider or formula that other blocks can use, so changing one updates the rest",
+    aliases: ["calc", "math", "formula", "calculation", "calculate", "variable", "input", "slider", "number"],
+    icon: icons4A.calc,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "calc", props: { config: stringifyCalc({ ...DEFAULT_CALC, name: nextName(calcBlocksOf(editor).map((b) => b.cfg.name)) }) } }),
+  });
+  add("Basic blocks", {
+    title: "Graph",
+    subtext: "Plot a formula of x, a list from a calculation, or a table column",
+    aliases: ["graph", "plot", "chart", "function", "line chart", "bar chart", "scatter"],
+    icon: icons4A.graph,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "graph", props: { config: JSON.stringify(DEFAULT_GRAPH) } }),
+  });
   add("Database", {
     title: "Linked view of database",
     subtext: "Embed an existing table with its own filters, sorts and layout",
@@ -367,6 +384,18 @@ const icons4A = {
   equation: (
     <Svg>
       <path d="M13.8 4.2H6.2l4.4 5.8-4.4 5.8h7.6" />
+    </Svg>
+  ),
+  calc: (
+    <Svg>
+      <rect x="4" y="3.2" width="12" height="13.6" rx="2" />
+      <path d="M7 6.8h6M7.2 10.2h.01M10 10.2h.01M12.8 10.2h.01M7.2 13h.01M10 13h.01M12.8 13h.01" />
+    </Svg>
+  ),
+  graph: (
+    <Svg>
+      <path d="M3.5 3.5v13h13" />
+      <path d="M6 13l3-4 2.5 2 4-5.5" />
     </Svg>
   ),
   breadcrumb: (
