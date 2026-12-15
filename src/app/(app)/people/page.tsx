@@ -1,4 +1,5 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
+import { notFound } from "next/navigation";
 import { MemberList } from "@/components/people/MemberList";
 import { db, schema } from "@/server/db";
 import { getOrgPeople } from "@/server/org";
@@ -9,6 +10,8 @@ export const metadata = { title: "People" };
 /** Everyone in the organisation. Select people and drag them onto a teamspace to add them. Invites and roles arrive with 7.6. */
 export default async function PeoplePage() {
   const me = await getCurrentUser();
+  // Organisation guests don't get the people directory (docs/org-settings-spec.md §2.2).
+  if (me.role === "guest") notFound();
   const [{ people }, teamspaces] = await Promise.all([
     // Removed people are hidden; each person carries their teams.
     getOrgPeople(me),

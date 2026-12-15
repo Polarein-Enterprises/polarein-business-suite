@@ -4,7 +4,11 @@ import { PersonDetails } from "@/components/people/PersonPanel";
 import { getPersonProfile } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
 
-const load = async (id: string) => (/^[0-9a-f-]{36}$/.test(id) ? getPersonProfile(await getCurrentUser(), id) : null);
+/** Guests don't get People pages (spec §2.2); the person card in a teamspace still opens for them, without emails. */
+const load = async (id: string) => {
+  const me = await getCurrentUser();
+  return /^[0-9a-f-]{36}$/.test(id) && me.role !== "guest" ? getPersonProfile(me, id) : null;
+};
 
 /** One person's profile: the same card as PersonPanel, full width. Roles are edited from a teamspace. */
 export default async function PersonPage({ params }: { params: Promise<{ id: string }> }) {

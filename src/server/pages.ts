@@ -5,7 +5,9 @@ import { cache } from "react";
 import { pageStats } from "@/lib/teamspace";
 import { atLeast, effectiveAccess, roleLevel, type ChainNode, type Level } from "@/lib/access";
 import { canEdit, type TeamspaceRole } from "@/lib/teamspace-roles";
+import { canManageTeamspace } from "@/lib/access";
 import { db, schema } from "./db";
+import { createTeamspaceError, manageTeamspaceError, teamsForTeamspace } from "./teamspace-access";
 import type { CurrentUser } from "./session";
 
 const { pages, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
@@ -151,6 +153,15 @@ export async function requireTeamspace(user: CurrentUser, teamspaceId: string, n
   if (need === "edit" && !canEdit(await myRole(user, teamspaceId))) throw new AppError("FORBIDDEN", READ_ONLY);
 }
 
+/** Settings and people of a teamspace: its owners and organisation owners/admins only (src/server/teamspace-access.ts). */
+export async function requireTeamspaceManager(user: CurrentUser, teamspaceId: string) {
+  const err = await manageTeamspaceError(user, teamspaceId);
+  if (err) throw new AppError("FORBIDDEN", err);
+}
+
+/** Guests see other people's names but not their emails (spec item 13); their own stays. */
+export const emailFor = (user: CurrentUser) => (user.role === "guest" ? sql<string>`case when ${users.id} = ${user.id} then ${users.email} else '' end` : users.email);
+
 /** SQL condition: the page isn't a database row (rows show inside their table, not in page trees). */
 const notARow = sql`not exists (select 1 from pages db where db.id = ${pages.parentId} and db.kind = 'database')`;
 /** SQL condition: omit synced-block hidden pages and inline tables embedded inside another page. */
@@ -158,7 +169,7 @@ const notHiddenKind = sql`${pages.kind} <> 'synced' and not (${pages.kind} = 'da
 
 export async function getSidebar(user: CurrentUser) {
   const tsIds = await myTeamspaceIds(user);
-  const [tsRows, pageRows, favRows, people] = await Promise.all([
+  const [tsRows, pageRows, favRows, people, cantCreate] = await Promise.all([
     tsIds.length
       ? db
           .select({ id: teamspaces.id, name: teamspaces.name, iconEmoji: teamspaces.iconEmoji, iconUrl: teamspaces.iconUrl, position: teamspaceMembers.sidebarPosition, showProgress: teamspaces.showProgress })
@@ -177,12 +188,13 @@ export async function getSidebar(user: CurrentUser) {
       .from(favorites)
       .innerJoin(pages, eq(pages.id, favorites.pageId))
       .where(and(eq(favorites.userId, user.id), isNull(pages.deletedAt), visibleTo(user, tsIds))),
-    // The sidebar People group: drag them onto a teamspace from any page.
+    // The sidebar People group: drag them onto a teamspace from any page. Also the @mention list (names only for guests).
     db
-      .select({ id: users.id, name: users.name, jobTitle: users.jobTitle, email: users.email })
+      .select({ id: users.id, name: users.name, jobTitle: users.jobTitle, email: emailFor(user) })
       .from(users)
       .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true)))
       .orderBy(asc(users.name)),
+    createTeamspaceError(user),
   ]);
   // 7.6: keep pages I can open. A page whose parent I can't open shows at the top of its home; one whose home
   // isn't in my sidebar (shared from a teamspace I'm not in, or someone's My pages) goes under Shared.
@@ -192,17 +204,27 @@ export async function getSidebar(user: CurrentUser) {
   const inSidebar = (p: (typeof open)[number]) => (p.teamspaceId ? tsIds.includes(p.teamspaceId) : p.ownerId === user.id);
   const list = open.filter(inSidebar).map(({ ownerId: _o, accessRestricted: _r, ...p }) => ({ ...p, parentId: p.parentId && openIds.has(p.parentId) ? p.parentId : null }));
   const shared = open.filter((p) => !inSidebar(p) && !(p.parentId && openIds.has(p.parentId))).map((p) => ({ id: p.id, title: p.title, iconEmoji: p.iconEmoji, position: p.position, kind: p.kind }));
-  return { teamspaces: tsRows, pages: list, shared, favorites: favRows, people };
+  return {
+    teamspaces: tsRows,
+    pages: list,
+    shared,
+    favorites: favRows,
+    people,
+    /** Why "+ New teamspace" is off for me (Security ▸ Who can create teamspaces), or null. */
+    cantCreateTeamspace: cantCreate,
+    /** Organisation guests don't get the People page. */
+    guest: user.role === "guest",
+  };
 }
 export type Sidebar = Awaited<ReturnType<typeof getSidebar>>;
 
 /** Everything the teamspace overview (/t/[id]) shows, plus the workspace people who could join. */
 export async function getTeamspaceOverview(user: CurrentUser, teamspaceId: string) {
   await requireTeamspace(user, teamspaceId, "view");
-  const [[teamspace], members, pageRows, resources, people] = await Promise.all([
+  const [[teamspace], members, pageRows, resources, people, teams] = await Promise.all([
     db.select().from(teamspaces).where(eq(teamspaces.id, teamspaceId)),
     db
-      .select({ userId: users.id, teamspaceId: teamspaceMembers.teamspaceId, name: users.name, email: users.email, jobTitle: users.jobTitle, role: teamspaceMembers.role, title: teamspaceMembers.title })
+      .select({ userId: users.id, teamspaceId: teamspaceMembers.teamspaceId, name: users.name, email: emailFor(user), jobTitle: users.jobTitle, role: teamspaceMembers.role, title: teamspaceMembers.title })
       .from(teamspaceMembers)
       .innerJoin(users, eq(users.id, teamspaceMembers.userId))
       .where(eq(teamspaceMembers.teamspaceId, teamspaceId))
@@ -217,14 +239,19 @@ export async function getTeamspaceOverview(user: CurrentUser, teamspaceId: strin
       .where(eq(teamspaceResources.teamspaceId, teamspaceId))
       .orderBy(sql`${teamspaceResources.position} collate "C"`),
     db
-      .select({ id: users.id, name: users.name, email: users.email, jobTitle: users.jobTitle })
+      .select({ id: users.id, name: users.name, email: emailFor(user), jobTitle: users.jobTitle })
       .from(users)
       .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true)))
       .orderBy(asc(users.name)),
+    teamsForTeamspace(user, teamspaceId),
   ]);
   const memberIds = new Set(members.map((m) => m.userId));
   return {
     teamspace,
+    /** I may change its name, icon, access and people (teamspace owner, or organisation owner/admin). */
+    canManage: canManageTeamspace(user.role, members.find((m) => m.userId === user.id)?.role),
+    /** The organisation's teams, for "Add a team" in Add people. */
+    teams,
     members,
     pages: pageRows,
     stats: pageStats(pageRows),
@@ -274,7 +301,7 @@ export const getPage = cache(async function getPage(user: CurrentUser, pageId: s
  */
 export async function getPersonProfile(user: CurrentUser, personId: string) {
   const [person] = await db
-    .select({ id: users.id, name: users.name, email: users.email, jobTitle: users.jobTitle, employeeId: users.employeeId, active: users.active })
+    .select({ id: users.id, name: users.name, email: emailFor(user), jobTitle: users.jobTitle, employeeId: users.employeeId, active: users.active })
     .from(users)
     .where(and(eq(users.id, personId), eq(users.workspaceId, user.workspaceId)));
   if (!person) return null;

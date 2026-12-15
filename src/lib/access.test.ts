@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atLeast, effectiveAccess, roleLevel, type ChainNode, type Level } from "./access";
+import { atLeast, canManageTeamspace, effectiveAccess, roleLevel, seesTeamspace, type ChainNode, type Level } from "./access";
+
+test("guests see only teamspaces they're in; others also see open ones", () => {
+  assert.equal(seesTeamspace("guest", { isMember: false, visibility: "open" }), false);
+  assert.equal(seesTeamspace("guest", { isMember: true, visibility: "private" }), true);
+  assert.equal(seesTeamspace("member", { isMember: false, visibility: "open" }), true);
+  assert.equal(seesTeamspace("member", { isMember: false, visibility: "closed" }), false);
+});
+
+test("teamspace owners and organisation owners/admins manage a teamspace; members and guests don't", () => {
+  assert.equal(canManageTeamspace("member", "owner"), true);
+  assert.equal(canManageTeamspace("admin", null), true);
+  assert.equal(canManageTeamspace("owner", "member"), true);
+  for (const r of ["member", "viewer", "guest", null] as const) assert.equal(canManageTeamspace("member", r), false);
+  assert.equal(canManageTeamspace("guest", "member"), false);
+});
 
 const node = (id: string, shares: [string, Level][] = [], o: Partial<ChainNode> = {}): ChainNode => ({ id, restricted: false, isRow: false, shares: shares.map(([principal, level]) => ({ principal, level })), ...o });
 const access = (chain: ChainNode[], base: Level | null = null, keepsBase = false) => effectiveAccess({ chain, base, keepsBase });

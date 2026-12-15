@@ -8,6 +8,7 @@
  * My pages owner keep full, so a page can't be locked out). A row (a page in a table) follows its table: it can't
  * stop inheriting, and its own shares only ever add (max with the table's), never take away.
  */
+import { canManageOrg, type OrgRole } from "./org";
 import type { TeamspaceRole } from "./teamspace-roles";
 
 export const LEVELS = ["view", "comment", "edit", "full"] as const;
@@ -72,3 +73,12 @@ export function effectiveAccess(input: { chain: ChainNode[]; base: Level | null;
   }
   return best;
 }
+
+/*
+ * Organisation roles on teamspaces (docs/org-settings-spec.md §2.2, items 13 and 21). Guests see only the
+ * teamspaces they're in; everyone else also sees open ones. Teamspace owners and organisation owners/admins
+ * manage a teamspace's settings and people; members keep editing its content.
+ */
+export const seesTeamspace = (orgRole: OrgRole, t: { isMember: boolean; visibility: "open" | "closed" | "private" }) => t.isMember || (orgRole !== "guest" && t.visibility === "open");
+export const canManageTeamspace = (orgRole: OrgRole, tsRole: TeamspaceRole | null | undefined) => canManageOrg(orgRole) || tsRole === "owner";
+export const MANAGE_TEAMSPACE_ONLY = "Only teamspace owners and organisation admins can change this teamspace's settings and people.";

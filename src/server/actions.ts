@@ -13,7 +13,9 @@ import { isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
 import { checkIconFile } from "./files";
 import { db, schema } from "./db";
 import { copyPageTree } from "./duplicate";
-import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
+import { AppError, lastSiblingPosition, requirePage, requireTeamspace, requireTeamspaceManager } from "./pages";
+import { createTeamspaceError, teamJoiners } from "./teamspace-access";
+import { canManageOrg } from "@/lib/org";
 import { parseReckonProject } from "./reckon";
 import { rowsChanged, rowWritten, tableNotify } from "./table-engine";
 import { getCurrentUser } from "./session";
@@ -45,6 +47,8 @@ export async function createTeamspace(input: { name: string; iconEmoji?: string 
     const v = z
       .object({ name: z.string().trim().min(1, "Give the teamspace a name.").max(60), iconEmoji: tsIcon.optional(), iconUrl: tsIconUrl.optional(), visibility: z.enum(["open", "closed", "private"]).default("open") })
       .parse(input);
+    const cant = await createTeamspaceError(user);
+    if (cant) throw new AppError("FORBIDDEN", cant);
     await checkIconFile(user.workspaceId, v.iconUrl);
     return db.transaction(async (tx) => {
       const taken = await tx.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), sql`lower(${teamspaces.name}) = lower(${v.name})`));
@@ -63,7 +67,8 @@ const day = z.iso.date("Use a valid date.").nullable().optional();
 
 /**
  * Edits a teamspace's name, icon, access and overview details. Fields left out stay as they are.
- * ponytail: any member can edit the teamspace and its people; owner-only rights come with roles (7.6).
+ * Name, icon and access are its settings: teamspace owners and organisation owners/admins only. Members edit the
+ * overview details (description, dates, status, progress) like any other content.
  */
 export async function updateTeamspace(
   teamspaceId: string,
@@ -113,6 +118,7 @@ export async function updateTeamspace(
       })
       .parse(patch);
     await requireTeamspace(user, id);
+    if (v.name !== undefined || v.iconEmoji !== undefined || v.iconUrl !== undefined || v.visibility !== undefined) await requireTeamspaceManager(user, id);
     await checkIconFile(user.workspaceId, v.iconUrl);
     if (v.progressTable) {
       const [t] = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.id, v.progressTable), eq(pages.teamspaceId, id), eq(pages.kind, "database"), isNull(pages.deletedAt)));
@@ -137,12 +143,12 @@ export async function setTeamspaceShowProgress(teamspaceId: string, show: boolea
   });
 }
 
-/** Adds someone from the workspace to the teamspace as a member, at the end of their sidebar. */
+/** Adds someone from the workspace to the teamspace as a member, at the end of their sidebar. Owners and organisation admins only. */
 export async function addTeamspaceMember(teamspaceId: string, userId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, userId: uuid }).parse({ teamspaceId, userId });
-    await requireTeamspace(user, v.teamspaceId);
+    await requireTeamspaceManager(user, v.teamspaceId);
     const [person] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, v.userId), eq(users.workspaceId, user.workspaceId), eq(users.active, true)));
     if (!person) throw new AppError("NOT_FOUND", "That person isn't in this workspace.");
     const [last] = await db.select({ p: teamspaceMembers.sidebarPosition }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, person.id)).orderBy(sql`${teamspaceMembers.sidebarPosition} collate "C" desc`).limit(1);
@@ -153,44 +159,67 @@ export async function addTeamspaceMember(teamspaceId: string, userId: string) {
 /**
  * Adds several people at once (drag from a people list, or its "Add to teamspace" menu). Each lands at
  * the end of their own sidebar. Returns how many were actually added; existing members are skipped.
- * ponytail: any member can add people until roles land (7.6), same as addTeamspaceMember.
+ * Owners and organisation admins only, same as addTeamspaceMember.
  */
 export async function addTeamspaceMembers(teamspaceId: string, userIds: string[]) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, userIds: z.array(uuid).min(1, "Pick at least one person.").max(500) }).parse({ teamspaceId, userIds });
-    await requireTeamspace(user, v.teamspaceId);
+    await requireTeamspaceManager(user, v.teamspaceId);
     const ids = [...new Set(v.userIds)];
     return db.transaction(async (tx) => {
       const people = await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.active, true)));
       if (people.length !== ids.length) throw new AppError("NOT_FOUND", "Some of those people aren't active in this workspace.");
-      const last = await tx
-        .select({ userId: teamspaceMembers.userId, p: sql<string>`max(${teamspaceMembers.sidebarPosition} collate "C")` })
-        .from(teamspaceMembers)
-        .where(inArray(teamspaceMembers.userId, ids))
-        .groupBy(teamspaceMembers.userId);
-      const lastOf = new Map(last.map((r) => [r.userId, r.p]));
-      const added = await tx
-        .insert(teamspaceMembers)
-        .values(ids.map((id) => ({ teamspaceId: v.teamspaceId, userId: id, sidebarPosition: generateKeyBetween(lastOf.get(id) ?? null, null) })))
-        .onConflictDoNothing()
-        .returning({ userId: teamspaceMembers.userId });
-      return added.length;
+      return insertMembers(tx, v.teamspaceId, ids);
     });
   });
 }
 
-/** Removes someone from the teamspace (rules in removeMemberError: anyone may leave, the last owner stays). */
+/** Adds a whole team's active people (not guests) as members (spec item 22). Returns how many were added. */
+export async function addTeamToTeamspace(teamspaceId: string, teamId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ teamspaceId: uuid, teamId: uuid }).parse({ teamspaceId, teamId });
+    await requireTeamspaceManager(user, v.teamspaceId);
+    return db.transaction(async (tx) => {
+      const ids = await teamJoiners(user, v.teamspaceId, v.teamId, tx);
+      if (!ids) throw new AppError("NOT_FOUND", "That team isn't in this organisation.");
+      return ids.length ? insertMembers(tx, v.teamspaceId, ids) : 0;
+    });
+  });
+}
+
+/** Inserts members at the end of each one's own sidebar, skipping people already in; returns how many were added. */
+async function insertMembers(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], teamspaceId: string, ids: string[]) {
+  const last = await tx
+    .select({ userId: teamspaceMembers.userId, p: sql<string>`max(${teamspaceMembers.sidebarPosition} collate "C")` })
+    .from(teamspaceMembers)
+    .where(inArray(teamspaceMembers.userId, ids))
+    .groupBy(teamspaceMembers.userId);
+  const lastOf = new Map(last.map((r) => [r.userId, r.p]));
+  const added = await tx
+    .insert(teamspaceMembers)
+    .values(ids.map((id) => ({ teamspaceId, userId: id, sidebarPosition: generateKeyBetween(lastOf.get(id) ?? null, null) })))
+    .onConflictDoNothing()
+    .returning({ userId: teamspaceMembers.userId });
+  return added.length;
+}
+
+/**
+ * Removes someone from the teamspace (rules in removeMemberError: anyone may leave, the last owner stays, only
+ * teamspace owners and organisation owners/admins remove others).
+ */
 export async function removeTeamspaceMember(teamspaceId: string, userId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, userId: uuid }).parse({ teamspaceId, userId });
-    await requireTeamspace(user, v.teamspaceId, "view");
+    if (v.userId === user.id) await requireTeamspace(user, v.teamspaceId, "view");
+    else await requireTeamspaceManager(user, v.teamspaceId);
     await db.transaction(async (tx) => {
       // Lock the teamspace's rows so two removals at once can't leave it without an owner.
       const rows = await tx.select({ userId: teamspaceMembers.userId, role: teamspaceMembers.role }).from(teamspaceMembers).where(eq(teamspaceMembers.teamspaceId, v.teamspaceId)).for("update");
       const roleOf = (id: string) => rows.find((r) => r.userId === id)?.role ?? null;
-      const err = removeMemberError({ actor: roleOf(user.id), target: roleOf(v.userId), self: v.userId === user.id, ownerCount: rows.filter((r) => r.role === "owner").length });
+      const err = removeMemberError({ actor: canManageOrg(user.role) ? "owner" : roleOf(user.id), target: roleOf(v.userId), self: v.userId === user.id, ownerCount: rows.filter((r) => r.role === "owner").length });
       if (err) throw new AppError("FORBIDDEN", err);
       await tx.delete(teamspaceMembers).where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.userId, v.userId)));
     });

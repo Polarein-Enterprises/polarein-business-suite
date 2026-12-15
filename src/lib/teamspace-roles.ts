@@ -33,13 +33,15 @@ export function memberChangeError(c: { actor: TeamspaceRole | null; target: Team
   return null;
 }
 
-/** Why removing someone is refused, or null. Anyone may leave; editors remove others; only owners remove owners. */
+/**
+ * Why removing someone is refused, or null. Anyone may leave; only owners remove others (the server passes
+ * organisation owners and admins as "owner").
+ */
 export function removeMemberError(c: { actor: TeamspaceRole | null; target: TeamspaceRole | null; self: boolean; ownerCount: number }): string | null {
   if (!c.actor) return "You're not in this teamspace.";
   if (!c.target) return null;
   if (c.target === "owner" && c.ownerCount <= 1) return "A teamspace needs at least one owner.";
   if (c.self) return null;
-  if (!canEdit(c.actor)) return "Viewers can't remove people.";
-  if (c.target === "owner" && c.actor !== "owner") return "Only owners can remove an owner.";
+  if (c.actor !== "owner") return "Only teamspace owners and organisation admins can remove people.";
   return null;
 }

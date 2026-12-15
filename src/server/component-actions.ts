@@ -12,7 +12,7 @@ import { cleanValue, type Prop, type Row } from "@/lib/db-props";
 import { myTasks, resolveToken, type TaskTable } from "@/lib/components";
 import { db, schema } from "./db";
 import { getDatabase } from "./databases";
-import { AppError, chainOf, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels, requirePage, requireTeamspace } from "./pages";
+import { AppError, chainOf, emailFor, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels, requirePage, requireTeamspace } from "./pages";
 import { touch } from "./page-data";
 import { getReckonSync, parseReckonProject } from "./reckon";
 import { getTableProgress } from "./teamspace-progress";
@@ -102,14 +102,14 @@ export async function loadPeople(teamspaceId: string | null) {
   return run(async () => {
     const user = await getCurrentUser();
     if (!teamspaceId) {
-      const people = await db.select({ id: users.id, name: users.name, email: users.email, jobTitle: users.jobTitle }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true))).orderBy(asc(users.name));
+      const people = await db.select({ id: users.id, name: users.name, email: emailFor(user), jobTitle: users.jobTitle }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true))).orderBy(asc(users.name));
       return { name: "Everyone", people: people.map((p) => ({ ...p, role: null as string | null, title: null as string | null })) };
     }
     await requireTeamspace(user, uuid.parse(teamspaceId), "view");
     const [[ts], people] = await Promise.all([
       db.select({ name: teamspaces.name }).from(teamspaces).where(eq(teamspaces.id, teamspaceId)),
       db
-        .select({ id: users.id, name: users.name, email: users.email, jobTitle: users.jobTitle, role: teamspaceMembers.role, title: teamspaceMembers.title })
+        .select({ id: users.id, name: users.name, email: emailFor(user), jobTitle: users.jobTitle, role: teamspaceMembers.role, title: teamspaceMembers.title })
         .from(teamspaceMembers)
         .innerJoin(users, eq(users.id, teamspaceMembers.userId))
         .where(and(eq(teamspaceMembers.teamspaceId, teamspaceId), eq(users.active, true)))

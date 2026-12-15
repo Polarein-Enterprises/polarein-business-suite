@@ -3,7 +3,8 @@ import "server-only";
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, max, notInArray, or, sql } from "drizzle-orm";
 import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { db, schema } from "./db";
-import { getSidebar, myTeamspaceIds } from "./pages";
+import { emailFor, getSidebar, myTeamspaceIds } from "./pages";
+import { createTeamspaceError, listsTeamspace } from "./teamspace-access";
 import { notARow, realPage } from "./page-filters";
 import type { CurrentUser } from "./session";
 
@@ -54,7 +55,7 @@ export async function getWorkspaceHome(user: CurrentUser) {
     // Real pages only: table rows (a 10k-row table would be 10k "pages") and Trash don't count.
     db.select({ n: count() }).from(pages).where(and(live, notARow)),
     db
-      .select({ id: users.id, name: users.name, jobTitle: users.jobTitle, email: users.email })
+      .select({ id: users.id, name: users.name, jobTitle: users.jobTitle, email: emailFor(user) })
       .from(users)
       .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true)))
       .orderBy(asc(users.name)),
@@ -110,7 +111,7 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean }
   const n = schema.notifications;
   const t = schema.pageTemplates;
   const member = sql<boolean>`exists (select 1 from teamspace_members m where m.teamspace_id = ${teamspaces.id} and m.user_id = ${user.id})`;
-  const [extra, memberships, [unread], latest, saved, shared] = await Promise.all([
+  const [extra, memberships, [unread], latest, saved, shared, cantCreateTeamspace] = await Promise.all([
     db
       .select({
         id: teamspaces.id,
@@ -127,7 +128,8 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean }
         isMember: member,
       })
       .from(teamspaces)
-      .where(and(eq(teamspaces.workspaceId, user.workspaceId), tsIds.length ? notInArray(teamspaces.id, tsIds) : undefined, or(eq(teamspaces.visibility, "open"), member)))
+      // Guests: only teamspaces they're in (listsTeamspace), so no open ones they haven't joined.
+      .where(and(eq(teamspaces.workspaceId, user.workspaceId), tsIds.length ? notInArray(teamspaces.id, tsIds) : undefined, listsTeamspace(user)))
       .orderBy(asc(teamspaces.name)),
     tsIds.length
       ? db.select({ teamspaceId: teamspaceMembers.teamspaceId, userId: teamspaceMembers.userId, role: teamspaceMembers.role, title: teamspaceMembers.title }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds))
@@ -143,6 +145,7 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean }
       .limit(5),
     db.select({ id: t.id, name: t.name, icon: sql<string | null>`${t.content} -> 0 ->> 'iconEmoji'` }).from(t).where(eq(t.workspaceId, user.workspaceId)).orderBy(asc(t.name)),
     need.shared ? getSidebar(user).then((s) => s.shared) : [],
+    createTeamspaceError(user),
   ]);
   const ids = extra.map((x) => x.id);
   const [memberCounts, pageAgg] = ids.length
@@ -167,6 +170,8 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean }
     inbox: { unread: unread?.n ?? 0, latest },
     templates: [...saved, ...BUILTIN_PAGE_TEMPLATES.map((b) => ({ id: b.key, name: b.name, icon: b.icon }))],
     shared: [...shared].sort((a, b) => a.title.localeCompare(b.title)),
+    /** Why "New teamspace" is off for me, or null. */
+    cantCreateTeamspace,
   };
 }
 export type HomeExtras = Awaited<ReturnType<typeof getHomeExtras>>;

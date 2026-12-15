@@ -1,15 +1,15 @@
 "use server";
 /*
  * Teamspace member roles and project titles, and the person card. Same shape as actions.ts.
- * ponytail: full 7.6 permissions (page shares, guests limited to shared pages, workspace roles) come later;
- * today roles gate role changes (owners), removals and edits (viewers read only).
+ * Role changes: teamspace owners and organisation owners/admins. Project titles: editors (viewers only their own).
  */
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { memberChangeError, PROJECT_TITLE_MAX, TEAMSPACE_ROLES } from "@/lib/teamspace-roles";
 import { db, schema } from "./db";
-import { AppError, getPersonProfile, requireTeamspace } from "./pages";
+import { AppError, getPersonProfile, requireTeamspace, requireTeamspaceManager } from "./pages";
+import { canManageOrg } from "@/lib/org";
 import { getCurrentUser } from "./session";
 
 const { teamspaceMembers } = schema;
@@ -30,12 +30,14 @@ export async function setTeamspaceMember(teamspaceId: string, userId: string, pa
     const user = await getCurrentUser();
     const v = input.parse({ teamspaceId, userId, patch });
     await requireTeamspace(user, v.teamspaceId, "view");
+    // Roles are the teamspace's people settings: its owners and organisation owners/admins (passed on as "owner").
+    if (v.patch.role !== undefined) await requireTeamspaceManager(user, v.teamspaceId);
     await db.transaction(async (tx) => {
       // Lock the teamspace's rows so two demotions at once can't leave it without an owner.
       const rows = await tx.select({ userId: teamspaceMembers.userId, role: teamspaceMembers.role }).from(teamspaceMembers).where(eq(teamspaceMembers.teamspaceId, v.teamspaceId)).for("update");
       const roleOf = (id: string) => rows.find((r) => r.userId === id)?.role ?? null;
       const err = memberChangeError({
-        actor: roleOf(user.id),
+        actor: canManageOrg(user.role) ? "owner" : roleOf(user.id),
         target: roleOf(v.userId),
         self: v.userId === user.id,
         role: v.patch.role,
