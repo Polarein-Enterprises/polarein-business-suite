@@ -4,7 +4,8 @@
  * 7.2 table view (TB-3, TB-4, TB-8, TB-17, workspace-plan §4.7, 3C, 3D):
  * - Columns follow view order, visibility, width (drag to resize) and wrap; first N columns can freeze.
  * - Grid keyboard: arrows move, Enter edits, Esc leaves, Tab advances, Shift+click/arrows selects range,
- *   Cmd+C/V copies/pastes TSV (src/lib/grid-clipboard.ts), Cmd+D fills down, Delete clears, Space peeks, Cmd+Enter opens full.
+ *   Cmd+C/V copies/pastes TSV (src/lib/grid-clipboard.ts), Cmd+D fills down, Delete clears, Space peeks, Cmd+Enter opens full,
+ *   Cmd+Z / Shift+Cmd+Z undo and redo cell edits.
  * - Grid lines (rows/grid/none), conditional colour rules, database lock (`dbLocked`), and nested sub-items.
  */
 import { Popover as RP } from "radix-ui";
@@ -22,6 +23,8 @@ import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/pr
 import { pasteRelationLinks, setRelationLinks } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
 import { applyToRows, BulkBar, useRowSelection, writeCells } from "./BulkBar";
+import { moveStep, pushStep, snapshot, type CellSnap, type History } from "@/lib/bulk-edit";
+import { normalizeLinks } from "../RelationCell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
@@ -237,7 +240,53 @@ export function TableView(view: ViewProps) {
     }
   };
 
-  const applyBatch = (cells: { rowId: string; propId: string; value: unknown }[], titles: { rowId: string; title: string }[]) => void writeCells(act, databaseId, cells, titles);
+  /*
+   * PBS-7.2.1 undo: each cell edit, bulk edit, fill, clear and paste is one step (what the cells held before, what
+   * it wrote). Cmd/Ctrl+Z on the grid undoes, Shift+Cmd/Ctrl+Z (or Ctrl+Y) redoes; a focused text input keeps its
+   * own undo. Steps rewrite cells through the same server actions, so locks and access apply as for any edit.
+   */
+  type Step = { before: CellSnap; after: CellSnap; links?: LinkWrite[] };
+  const history = useRef<History<Step>>({ past: [], future: [] });
+  const rowById = useMemo(() => new Map(flatRows.map((r) => [r.id, r])), [flatRows]);
+  const record = (before: CellSnap, after: CellSnap, links?: LinkWrite[]) => {
+    if (ro) return;
+    history.current = pushStep(history.current, { before, after, links });
+    const n = after.cells.length + after.titles.length + (links?.length ?? 0);
+    if (n > 1) say(`Changed ${n} cells`, () => undoRedo("undo"));
+  };
+  const writeSnap = (s: CellSnap) => {
+    const rel = new Map(state.props.filter((p) => p.type === "relation").map((p) => [p.id, p.config?.relation?.databaseId]));
+    void writeCells(act, databaseId, s.cells.filter((c) => !rel.has(c.propId)), s.titles);
+    for (const c of s.cells) {
+      if (!rel.has(c.propId)) continue;
+      const items = normalizeLinks(c.value);
+      void act(mapRow(c.rowId, (x) => ({ ...x, props: { ...x.props, [c.propId]: items } })), async () => {
+        const res = await setRelationLinks(c.rowId, c.propId, items.map((i) => i.id));
+        if (res.ok) for (const id of new Set([databaseId, rel.get(c.propId)])) if (id) tableChanged(id);
+        return res;
+      });
+    }
+  };
+  const undoRedo = (dir: "undo" | "redo") => {
+    if (ro) return;
+    const { h, step } = moveStep(history.current, dir);
+    if (!step) return;
+    history.current = h;
+    if (dir === "undo") return writeSnap(step.before);
+    writeSnap(step.after);
+    if (step.links) pasteLinks(step.links);
+  };
+
+  /** One value set on one or more rows (a cell edit, or a bulk edit through a selection). */
+  const recordSet = (rows: { id: string }[], propId: string, value: unknown) =>
+    record(snapshot(rowById, rows.map((x) => ({ rowId: x.id, propId }))), { cells: rows.map((x) => ({ rowId: x.id, propId, value })), titles: [] });
+
+  const applyBatch = (cells: { rowId: string; propId: string; value: unknown }[], titles: { rowId: string; title: string }[], links: LinkWrite[] = []) => {
+    if (!cells.length && !titles.length && !links.length) return;
+    record(snapshot(rowById, [...cells, ...links], titles), { cells, titles }, links.length ? links : undefined);
+    void writeCells(act, databaseId, cells, titles);
+    pasteLinks(links);
+  };
 
   /* 7.2.8 row selection (gutter checkboxes) and bulk edit: an edit in a selected row, or in a one-column cell range, goes to every row in it. */
   const rowOrder = useMemo(() => flatRows.map((r) => r.id), [flatRows]);
@@ -315,6 +364,8 @@ export function TableView(view: ViewProps) {
         e.preventDefault();
         target.blur();
         wrapRef.current?.focus();
+      } else if (e.key === "Enter" && document.activeElement !== target) {
+        wrapRef.current?.focus(); // the input saved and let go of focus; keep it on the grid (arrows, Cmd+Z)
       } else if (e.key === "Tab" && focus) {
         e.preventDefault();
         const nextC = e.shiftKey ? focus.c - 1 : focus.c + 1;
@@ -325,8 +376,12 @@ export function TableView(view: ViewProps) {
       }
       return;
     }
-    if (!focus) return;
     const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.altKey && (e.key.toLowerCase() === "z" || (e.ctrlKey && e.key.toLowerCase() === "y"))) {
+      e.preventDefault();
+      return undoRedo(e.shiftKey || e.key.toLowerCase() === "y" ? "redo" : "undo");
+    }
+    if (!focus) return;
     if (e.key === "ArrowUp") { e.preventDefault(); selectAt(focus.r - 1, focus.c, e.shiftKey); }
     else if (e.key === "ArrowDown") { e.preventDefault(); selectAt(focus.r + 1, focus.c, e.shiftKey); }
     else if (e.key === "ArrowLeft") { e.preventDefault(); selectAt(focus.r, focus.c - 1, e.shiftKey); }
@@ -384,9 +439,8 @@ export function TableView(view: ViewProps) {
     e.preventDefault();
     const { cells, titles, links, rejected } = planPaste(block, { row: sel.r0, col: sel.c0 }, flatRows.map((r) => r.id), cols, { people }, { rows: sel.r1 - sel.r0 + 1, cols: sel.c1 - sel.c0 + 1 });
     if (rejected.length && !cells.length && !titles.length && !links.length) return say(`Nothing pasted: ${rejected[0].error}`);
+    applyBatch(cells, titles, links);
     if (rejected.length) say(`${rejected.length} cell${rejected.length === 1 ? "" : "s"} skipped: ${rejected[0].error}`);
-    applyBatch(cells, titles);
-    pasteLinks(links);
   };
 
   /** Relation cells: the server matches the pasted titles against rows this user can view; misses come back as a toast. */
@@ -479,7 +533,7 @@ export function TableView(view: ViewProps) {
                       data-row-title={r.id}
                       aria-label={`${titleProp?.name ?? "Name"} of row`}
                       value={r.title}
-                      onCommit={(title) => act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }).then(named(titleProp?.name ?? "Name")))}
+                      onCommit={(title) => (record(snapshot(rowById, [], [{ rowId: r.id }]), { cells: [], titles: [{ rowId: r.id, title }] }), act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }).then(named(titleProp?.name ?? "Name"))))}
                       className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)"
                     />
                     {r.repeat !== undefined ? (
@@ -541,11 +595,13 @@ export function TableView(view: ViewProps) {
                       label={`${p.name} of ${r.title || "Untitled"}`}
                       onChange={(v) => {
                         const many = bulkRows(r.id, cIdx);
+                        recordSet(many ?? [r], p.id, v);
                         if (many) return void applyToRows(act, databaseId, many, p, v);
                         return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v).then(named(p.name)));
                       }}
                       onLinks={async (items) => {
                         const many = bulkRows(r.id, cIdx);
+                        recordSet(many ?? [r], p.id, items);
                         if (many) return void (await applyToRows(act, databaseId, many, p, items));
                         return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: items } })), async () => {
                           const res = named(p.name)(await setRelationLinks(r.id, p.id, items.map((i) => i.id)));
@@ -776,7 +832,7 @@ export function TableView(view: ViewProps) {
         </table>
       </div>
       {peek}
-      <BulkBar v={view} sel={rowSel} />
+      <BulkBar v={view} sel={rowSel} onStep={record} />
       {view.toast ? null : <UndoStatus status={localToast.status} toast />}
     </div>
   );

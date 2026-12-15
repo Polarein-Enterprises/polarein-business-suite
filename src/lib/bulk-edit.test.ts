@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bulkValues, canAdd, nextSelection } from "./bulk-edit";
+import { bulkValues, canAdd, moveStep, nextSelection, pushStep, snapshot, type History } from "./bulk-edit";
 
 const rows = [
   { id: "r1", value: ["ana"] },
@@ -47,4 +47,30 @@ test("row selection: only, toggle, range", () => {
   assert.deepEqual(nextSelection(order, ["b"], "b", "d", "range"), ["b", "c", "d"]);
   assert.deepEqual(nextSelection(order, ["e"], "d", "b", "range"), ["e", "b", "c", "d"], "range runs backwards too");
   assert.deepEqual(nextSelection(order, [], null, "c", "range"), ["c"], "no anchor: just the clicked row");
+});
+
+test("grid undo: snapshot, push, undo and redo", () => {
+  const byId = new Map([["r1", { title: "Asha", props: { n: 5 } as Record<string, unknown> }]]);
+  assert.deepEqual(snapshot(byId, [{ rowId: "r1", propId: "n" }, { rowId: "r1", propId: "x" }, { rowId: "gone", propId: "n" }], [{ rowId: "r1" }]), {
+    cells: [
+      { rowId: "r1", propId: "n", value: 5 },
+      { rowId: "r1", propId: "x", value: null },
+      { rowId: "gone", propId: "n", value: null },
+    ],
+    titles: [{ rowId: "r1", title: "Asha" }],
+  });
+  let h: History<string> = { past: [], future: [] };
+  h = pushStep(h, "a");
+  h = pushStep(h, "b");
+  let m = moveStep(h, "undo");
+  assert.equal(m.step, "b");
+  m = moveStep(m.h, "undo");
+  assert.equal(m.step, "a");
+  assert.equal(moveStep(m.h, "undo").step, null);
+  m = moveStep(m.h, "redo");
+  assert.equal(m.step, "a");
+  assert.deepEqual(m.h, { past: ["a"], future: ["b"] });
+  // A new edit drops what could be redone; the list keeps the last `cap`.
+  assert.deepEqual(pushStep(m.h, "c"), { past: ["a", "c"], future: [] });
+  assert.deepEqual(pushStep({ past: ["1", "2"], future: [] }, "3", 2).past, ["2", "3"]);
 });

@@ -15,7 +15,7 @@ import { setCells } from "@/server/template-actions";
 import type { TableRow } from "@/server/views";
 import { REGISTRY } from "@/lib/props/registry";
 import type { Prop, PropOption } from "@/lib/props/types";
-import { bulkValues, canAdd, nextSelection, type BulkMode } from "@/lib/bulk-edit";
+import { bulkValues, canAdd, nextSelection, type BulkMode, type CellSnap } from "@/lib/bulk-edit";
 import { tableChanged } from "@/components/editor/components/data";
 import { Button } from "@/components/ui/Button";
 import { IconChevronDown, IconChevronLeft, IconClose, IconCopy, IconPencil, IconText, IconTrash } from "@/components/ui/icons";
@@ -126,8 +126,11 @@ export const selectOnClick = (sel: RowSelection, id: string, enabled: boolean) =
 const plural = (n: number) => `${n} row${n === 1 ? "" : "s"}`;
 const bulkEditable = (p: Prop) => p.type !== "title" && (REGISTRY[p.type]?.editable || (p.type === "relation" && Boolean(p.config?.relation?.databaseId)));
 
+/** Hands each Edit property change to the table's undo (TableView); before and after values of every row. */
+type OnStep = (before: CellSnap, after: CellSnap) => void;
+
 /** The floating bar for 1+ selected rows (as Notion). Hidden for read-only viewers. */
-export function BulkBar({ v, sel }: { v: ViewProps; sel: RowSelection }) {
+export function BulkBar({ v, sel, onStep }: { v: ViewProps; sel: RowSelection; onStep?: OnStep }) {
   const rows = useMemo(() => {
     const all = new Map(v.state.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]).map((r) => [r.id, r]));
     return sel.selected.map((id) => all.get(id)).filter((r): r is TableRow => Boolean(r));
@@ -169,7 +172,7 @@ export function BulkBar({ v, sel }: { v: ViewProps; sel: RowSelection }) {
       <div role="toolbar" aria-label={`${plural(rows.length)} selected`} className="pop-in pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-overlay p-1 shadow-lg">
         <span className="num px-2 text-sm font-medium whitespace-nowrap text-ink">{rows.length} selected</span>
         <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" />
-        <EditProperty v={v} rows={rows} />
+        <EditProperty v={v} rows={rows} onStep={onStep} />
         <Button variant="ghost" size="sm" onClick={() => void duplicate()}>
           <IconCopy size={14} /> Duplicate
         </Button>
@@ -185,7 +188,7 @@ export function BulkBar({ v, sel }: { v: ViewProps; sel: RowSelection }) {
   );
 }
 
-function EditProperty({ v, rows }: { v: ViewProps; rows: TableRow[] }) {
+function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onStep?: OnStep }) {
   const [open, setOpen] = useState(false);
   const [propId, setPropId] = useState<string | null>(null);
   const [mode, setMode] = useState<BulkMode>("add");
@@ -209,7 +212,11 @@ function EditProperty({ v, rows }: { v: ViewProps; rows: TableRow[] }) {
 
   const apply = (value: unknown, m = mode) => {
     setDraft(value);
-    if (prop) return applyToRows(v.act, v.databaseId, base, prop, value, addable ? m : "replace");
+    if (!prop) return;
+    const how = addable ? m : "replace";
+    const after = bulkValues(base.map((r) => ({ id: r.id, value: r.props[prop.id] ?? null })), value, how);
+    onStep?.({ cells: rows.map((r) => ({ rowId: r.id, propId: prop.id, value: r.props[prop.id] ?? null })), titles: [] }, { cells: after.map((x) => ({ rowId: x.rowId, propId: prop.id, value: x.value })), titles: [] });
+    return applyToRows(v.act, v.databaseId, base, prop, value, how);
   };
   const choose = (p: Prop) => {
     setPropId(p.id);
