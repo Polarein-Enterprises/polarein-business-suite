@@ -287,6 +287,8 @@ export function TableView(view: ViewProps) {
 
   const onGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
+    // Keys inside a cell's picker (a portal) bubble here through React; the picker handles them (Esc: useGridReturn).
+    if (!wrapRef.current?.contains(target)) return;
     const editing = target.matches("input, textarea, select") && target.getAttribute("type") !== "checkbox";
     if (editing) {
       if (e.key === "Escape") {
@@ -351,7 +353,7 @@ export function TableView(view: ViewProps) {
   };
 
   const onGridPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    if (ro || !sel) return;
+    if (ro || !sel || !wrapRef.current?.contains(e.target as Node)) return;
     const text = e.clipboardData.getData("text/plain");
     if (!text) return;
     const block = parseTSV(text);
@@ -601,6 +603,7 @@ export function TableView(view: ViewProps) {
     <div className="flex flex-col">
       <div
         ref={wrapRef}
+        data-grid
         tabIndex={0}
         onKeyDown={onGridKeyDown}
         onPaste={onGridPaste}

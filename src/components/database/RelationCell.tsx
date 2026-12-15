@@ -7,7 +7,7 @@
  */
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { searchRelationTargets, setRelationLinks } from "@/server/relation-actions";
 import type { LinkItem } from "@/server/relations";
 import type { AnyProp } from "@/lib/props/registry";
@@ -29,6 +29,23 @@ export function normalizeLinks(value: unknown): LinkItem[] {
       return null;
     })
     .filter((x): x is LinkItem => Boolean(x));
+}
+
+/** Esc from a cell picker inside a table grid puts focus back on the grid, so the arrow keys keep moving the cell. */
+export function useGridReturn() {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const escaped = useRef(false);
+  return {
+    trigger,
+    onEscapeKeyDown: () => void (escaped.current = true),
+    onCloseAutoFocus: (e: Event) => {
+      const grid = escaped.current ? trigger.current?.closest<HTMLElement>("[data-grid]") : null;
+      escaped.current = false;
+      if (!grid) return;
+      e.preventDefault();
+      grid.focus({ preventScroll: true });
+    },
+  };
 }
 
 export function RelationDisplay({ value }: { value: unknown }) {
@@ -79,6 +96,7 @@ export function RelationCell({
   const [draft, setDraft] = useState<LinkItem[] | null>(null);
   const [, start] = useTransition();
   const toast = useUndo(6000);
+  const back = useGridReturn();
 
   useEffect(() => setDraft(null), [value]);
   const current = draft ?? normalizeLinks(value);
@@ -135,6 +153,7 @@ export function RelationCell({
   return (
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setQ(""))}>
       <RP.Trigger
+        ref={back.trigger}
         aria-label={label}
         className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:rounded-sm data-[state=open]:outline-1 data-[state=open]:-outline-offset-1 data-[state=open]:outline-(--accent-mark)"
       >
@@ -147,7 +166,7 @@ export function RelationCell({
         )}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 flex w-64 flex-col rounded-md bg-overlay p-1">
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} onEscapeKeyDown={back.onEscapeKeyDown} onCloseAutoFocus={back.onCloseAutoFocus} className="pop-in z-50 flex w-64 flex-col rounded-md bg-overlay p-1">
           <input
             autoFocus
             value={q}

@@ -35,7 +35,7 @@ import {
 import { cx } from "@/components/ui/cx";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { DateReminder } from "./DateReminder"; // 4C
-import { RelationCell, RelationDisplay } from "./RelationCell"; // 3C
+import { RelationCell, RelationDisplay, useGridReturn } from "./RelationCell"; // 3C
 import type { LinkItem } from "@/server/relations";
 import { RunActionButton } from "./ButtonConfig"; // 4B
 import { buttonActionsListSchema } from "@/lib/buttons";
@@ -290,16 +290,18 @@ export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknow
 }
 
 function Picker({ label, display, children, open, setOpen }: { label: string; display: ReactNode; children: ReactNode; open: boolean; setOpen: (o: boolean) => void }) {
+  const back = useGridReturn();
   return (
     <RP.Root open={open} onOpenChange={setOpen}>
       <RP.Trigger
+        ref={back.trigger}
         aria-label={label}
         className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:rounded-sm data-[state=open]:outline-1 data-[state=open]:-outline-offset-1 data-[state=open]:outline-(--accent-mark)"
       >
         {display}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 flex w-64 flex-col rounded-md bg-overlay p-1">
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} onEscapeKeyDown={back.onEscapeKeyDown} onCloseAutoFocus={back.onCloseAutoFocus} className="pop-in z-50 flex w-64 flex-col rounded-md bg-overlay p-1">
           {children}
         </RP.Content>
       </RP.Portal>
