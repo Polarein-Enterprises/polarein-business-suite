@@ -89,7 +89,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
           {(id) => <input id={id} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} placeholder="Shown when someone hovers the column" className={control} />}
         </Row>
       </div>
-      {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} props={table?.props} /></div> : null}
+      {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} props={table?.props} people={table?.people} /></div> : null}
       {prop.type === "formula" ? (
         <div className="flex flex-col gap-3 border-t border-line pt-4">
           {/* Mounted once the related tables' columns are in, so the first compile already sees them. */}

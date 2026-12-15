@@ -132,6 +132,14 @@ test("rollup with filter 'this month' sums only matching related rows", () => {
   assert.equal(rollupValue(rollupProp, linked, targetProps, ctx), 400);
 });
 
+test("rollup with a filter from the view filter builder (nested and/or, select and number)", () => {
+  const targetProps: Prop[] = [p("s", "Stage", "select", { options: [{ id: "won", name: "Won", color: "green" }, { id: "lost", name: "Lost", color: "red" }] }), p("amt", "Amount", "number")];
+  const filter = { op: "and", children: [{ op: "or", children: [{ propId: "s", op: "is", value: "won" }, { propId: "amt", op: "gt", value: 500 }] }, { propId: "amt", op: "not_empty" }] };
+  const rollupProp = p("r", "Won total", "rollup", { config: { rollup: { relationPropId: "rel", targetPropId: "amt", fn: "sum", filter } as never } });
+  const linked = [row("1", "a", { s: "won", amt: 100 }), row("2", "b", { s: "lost", amt: 50 }), row("3", "c", { s: "lost", amt: 900 }), row("4", "d", { s: "won" })];
+  assert.equal(rollupValue(rollupProp, linked, targetProps, ctx), 1000);
+});
+
 test("rollup fan-out over 500 linked rows finishes in 500 ms or less", () => {
   const childProps: Prop[] = [p("amt", "Amount", "number")];
   const parentProps: Prop[] = [

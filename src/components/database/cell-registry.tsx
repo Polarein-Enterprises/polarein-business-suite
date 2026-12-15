@@ -5,18 +5,19 @@
  * the property editor. A new type is one entry here and one in src/lib/props/registry.ts.
  */
 import { useEffect, useId, useState, type ReactNode } from "react";
-import type { CalcFn, NumberFormat, PropConfig, PropType } from "@/lib/props/types";
+import type { CalcFn, NumberFormat, Prop, PropConfig, PropType } from "@/lib/props/types";
 import { ALL_TYPES, CALC_FNS, DATE_DEFAULT, OPTION_COLORS, type AnyProp } from "@/lib/props/registry";
 import { CALC_LABEL, type FilterGroup } from "@/lib/views/spec";
 import { CURRENCIES, currencyName, formatNumber } from "@/lib/number-format";
 import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation-actions";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { Cell, CellDisplay } from "./cells";
+import { Cell, CellDisplay, type Person } from "./cells";
+import { FilterEditor } from "./toolbar/FilterEditor";
 import { ButtonActionListEditor } from "./ButtonConfig";
 import { buttonStepErrors, type ButtonAction } from "@/lib/buttons";
 
-export type ConfigEditorProps = { prop: AnyProp; config: PropConfig; set: (c: PropConfig) => void; props?: AnyProp[] };
+export type ConfigEditorProps = { prop: AnyProp; config: PropConfig; set: (c: PropConfig) => void; props?: AnyProp[]; people?: Person[] };
 type CellUI = { Display: typeof CellDisplay; Editor: typeof Cell; ConfigEditor: ((p: ConfigEditorProps) => ReactNode) | null };
 
 export const control = cx(fieldClass, "border-line-input h-8 px-2 text-base");
@@ -246,7 +247,7 @@ function RelationEditor({ config, set }: ConfigEditorProps) {
 
 const NUMERIC_CALC = new Set<CalcFn>(["count_all", "count_values", "count_unique", "count_empty", "count_not_empty", "percent_empty", "percent_not_empty", "sum", "average", "median", "min", "max", "range", "date_range", "checked", "unchecked", "percent_checked", "percent_unchecked"]);
 
-function RollupEditor({ prop, config, set, props = [] }: ConfigEditorProps) {
+function RollupEditor({ prop, config, set, props = [], people = [] }: ConfigEditorProps) {
   const relProps = props.filter((p) => p.type === "relation" && p.config?.relation?.databaseId);
   const r = config.rollup;
   const selectedRel = relProps.find((p) => p.id === r?.relationPropId) ?? relProps[0];
@@ -281,14 +282,12 @@ function RollupEditor({ prop, config, set, props = [] }: ConfigEditorProps) {
   }, [validTarget, targetType]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!relProps.length) return <p className="text-sm text-ink-3">Add a Relation column to this table first.</p>;
-  const dateTargets = targetProps.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time");
-  const hasMonthFilter = Boolean((r?.filter as FilterGroup | undefined)?.children?.length);
 
   return (
     <>
       <Row label="Relation">
         {(id) => (
-          <Select id={id} value={curRelId} onChange={(relationPropId) => put({ relationPropId, targetPropId: "" })} options={relProps.map((p): [string, string] => [p.id, p.name])} />
+          <Select id={id} value={curRelId} onChange={(relationPropId) => put({ relationPropId, targetPropId: "", filter: undefined })} options={relProps.map((p): [string, string] => [p.id, p.name])} />
         )}
       </Row>
       <Row label="Property">
@@ -306,19 +305,18 @@ function RollupEditor({ prop, config, set, props = [] }: ConfigEditorProps) {
           <Select id={id} value={curFn} onChange={(fn) => put({ fn: fn as CalcFn })} options={CALC_FNS.map((fn): [CalcFn, string] => [fn, CALC_LABEL[fn]])} />
         )}
       </Row>
-      {dateTargets.length ? (
-        <div className="pl-[132px]">
-          <Check
-            label={`Only "${dateTargets[0].name}" in this month`}
-            checked={hasMonthFilter}
-            onChange={(on) =>
-              put({
-                filter: on
-                  ? ({ op: "and", children: [{ propId: dateTargets[0].id, op: "relative", value: { relative: "this_month" } }] } satisfies FilterGroup)
-                  : undefined,
-              })
-            }
-          />
+      {targetProps.length ? (
+        // Which related rows count: the view filter builder over the related table's columns (evaluated by compileFilter).
+        <div className="grid grid-cols-[120px_minmax(0,1fr)] items-center gap-3">
+          <span className="text-sm text-ink-3">Filter</span>
+          <span>
+            <FilterEditor
+              props={targetProps as Prop[]}
+              people={people}
+              filter={(r?.filter as FilterGroup | undefined) ?? { op: "and", children: [] }}
+              onChange={(f) => put({ filter: f.children.length ? f : undefined })}
+            />
+          </span>
         </div>
       ) : null}
       {NUMERIC_CALC.has(curFn) ? <NumberFormatEditor value={r?.format} onChange={(format) => put({ format })} /> : null}
