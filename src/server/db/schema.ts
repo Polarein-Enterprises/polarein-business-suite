@@ -41,6 +41,8 @@ export const workspaces = pgTable("workspaces", {
   createdAt: createdAt(),
   /** Workspace settings, flat keys (Settings ▸ Workspace). "email": delivery setup (src/server/mailer.ts), its SMTP password encrypted. */
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
+  /** Set by Delete organisation (an owner): hidden from members at once, cancellable by an owner for 7 days, then purged by scripts/purge-workspaces.ts. */
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
 });
 
 /** Organisation (workspace) roles, Settings ▸ Organisation (src/lib/org.ts). Owners and admins manage the organisation. */
@@ -102,6 +104,8 @@ export const teamspaces = pgTable("teamspaces", {
   iconUrl: text("icon_url"),
   /** Progress source "From a table": a table (pages.kind 'database') in this teamspace. Wins over reckon_project and progress (src/server/teamspace-progress.ts). */
   progressTable: uuid("progress_table").references((): AnyPgColumn => pages.id, { onDelete: "set null" }),
+  /** Default teamspace (Settings ▸ Organisation ▸ Teamspaces): new and reactivated members join it. Always open. */
+  isDefault: boolean("is_default").notNull().default(false),
 }, (t) => [check("teamspaces_progress", sql`${t.progress} between 0 and 100`)]);
 
 /** Links a teamspace keeps on its overview (specs, drives, boards). */

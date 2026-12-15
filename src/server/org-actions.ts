@@ -4,40 +4,19 @@
  * validate with zod, change the current workspace only, refresh the app shell. Errors come back as { ok: false, error }.
  */
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
-import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { allSettingsSchema } from "@/lib/appearance";
 import { normalizeEmail } from "@/lib/auth";
-import { billingSchema, canManageOrg, CURRENCIES, ORG_ROLES, orgDetailsSchema, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org";
+import { billingSchema, CURRENCIES, ORG_ROLES, orgDetailsSchema, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org";
 import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { requestEmailLink } from "./auth-actions";
 import { db, schema } from "./db";
 import { checkIconFile } from "./files";
+import { audit, requireAdmin, run } from "./org-run";
 import { AppError } from "./pages";
-import { getCurrentUser, type CurrentUser } from "./session";
 
 const { users, workspaces, teams, teamMembers, teamspaces, auditLog } = schema;
-export type OrgResult = { ok: true; message?: string } | { ok: false; error: string };
-
-async function run(fn: () => Promise<string | void>): Promise<OrgResult> {
-  try {
-    const message = await fn();
-    revalidatePath("/", "layout");
-    return message ? { ok: true, message } : { ok: true };
-  } catch (e) {
-    if (e instanceof AppError) return { ok: false, error: e.message };
-    if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? "Check the values and try again." };
-    throw e;
-  }
-}
-
-async function requireAdmin(): Promise<CurrentUser> {
-  const user = await getCurrentUser();
-  if (!canManageOrg(user.role)) throw new AppError("FORBIDDEN", "Only organisation owners and admins can change this.");
-  return user;
-}
-
-const audit = (user: CurrentUser, action: string, detail: Record<string, unknown>) => db.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action, detail });
+export type { OrgResult } from "./org-run";
 
 const generalSchema = z.object({
   name: z.string().trim().min(1, "Give the organisation a name.").max(80, "Keep the name to 80 characters."),
