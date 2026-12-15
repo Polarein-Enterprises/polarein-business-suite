@@ -40,6 +40,8 @@ export const pageOptionsSchema = z
     heroPos: heroPosSchema.nullable().optional(),
     /** 3D: a table page's database lock (columns and views can't change; rows still can). */
     dbLocked: z.boolean().optional(),
+    /** A table's description under its title (the body of a full page, one line on an inline table); the gear toggles it. */
+    showDescription: z.boolean().optional(),
   })
   .strict();
 export type PageOptions = z.infer<typeof pageOptionsSchema>;
@@ -58,6 +60,7 @@ export const PAGE_OPTION_DEFAULTS: ResolvedPageOptions = {
   showProperties: true,
   heroPos: null,
   dbLocked: false,
+  showDescription: true,
 };
 
 /** The page options a person can default in Settings ▸ Pages, and the settings key for each. Lock and the rest are per page only. */

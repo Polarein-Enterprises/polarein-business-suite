@@ -766,3 +766,14 @@ export async function deleteDbTemplate(templateId: string) {
     await db.delete(dbTemplates).where(eq(dbTemplates.id, uuid.parse(templateId)));
   });
 }
+
+/** The one-line description under an inline table's title (stored in pages.props.description; a full page uses its body instead). */
+export async function setDatabaseDescription(databaseId: string, text: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const database = await requireDatabase(user, databaseId);
+    const description = z.string().max(300, "Keep the description under 300 characters.").parse(text).replace(/\s+/g, " ").trim();
+    const { description: _old, ...rest } = (database.props ?? {}) as Record<string, unknown>;
+    await db.update(pages).set({ props: description ? { ...rest, description } : rest, ...touch(user) }).where(eq(pages.id, database.id));
+  });
+}

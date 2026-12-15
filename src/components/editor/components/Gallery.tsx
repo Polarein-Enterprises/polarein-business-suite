@@ -27,6 +27,7 @@ export type GalleryEditor = {
   getSelection: () => { blocks: AnyBlock[] } | undefined;
   insertBlocks: (blocks: unknown[], ref: string, placement: "before" | "after") => AnyBlock[];
   onSelectionChange: (cb: () => void) => (() => void) | void;
+  onChange?: (cb: () => void) => (() => void) | void;
 };
 type Saved = Extract<Awaited<ReturnType<typeof listSavedComponents>>, { ok: true }>["data"][number];
 

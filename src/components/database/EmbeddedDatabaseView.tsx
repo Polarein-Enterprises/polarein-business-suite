@@ -10,6 +10,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition, type ComponentType } from "react";
 import { addBlockView, claimEmbeddedView, deleteBlockView, duplicateBlockView, loadLinkedView, updateLinkedView, type LinkedViewPayload } from "@/server/linked-view-actions";
 import { moveView } from "@/server/view-actions";
+import { setDatabaseDescription } from "@/server/database-actions";
+import { updatePageOptions } from "@/server/page-tools";
 import { Popover as RP } from "radix-ui";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { addRowFrom } from "@/server/template-actions";
@@ -98,6 +100,8 @@ export function EmbeddedDatabaseView({
   const [spec, setSpecState] = useState<ViewSpec | null>(null);
   const [shown, setShown] = useState<Record<string, number>>({});
   const [search, setSearch] = useState("");
+  const [descDraft, setDescDraft] = useState<string | null>(null);
+  const [showDescOverride, setShowDescOverride] = useState<boolean | null>(null);
   const [adding, startAdd] = useTransition();
   const toast = useUndo(4000);
   const fail = (msg: string) => toast.show(msg);
@@ -184,6 +188,7 @@ export function EmbeddedDatabaseView({
   if (status === "loading") return <p className="py-2 text-sm text-ink-3">Loading view…</p>;
   if (status === "denied") return <p className="py-2 text-sm text-ink-3">No access</p>;
   if (status === "missing") return <p className="py-2 text-sm text-ink-3">This linked view no longer exists.</p>;
+  const showDesc = showDescOverride ?? payload?.database.showDescription ?? true;
   if (status === "error" || !payload || !viewState || !spec) {
     return <p className="py-2 text-sm text-danger-ink">{error ?? "Unable to show this view."}</p>;
   }
@@ -294,6 +299,15 @@ export function EmbeddedDatabaseView({
         canShare={false}
         props={viewState.props}
         disabled={specReadOnly}
+        showDescription={showDesc}
+        onShowDescription={
+          lvlRo || payload.linked
+            ? undefined
+            : (on) => {
+                setShowDescOverride(on);
+                void updatePageOptions(payload.database.id, { showDescription: on }).then((r) => !r.ok && (setShowDescOverride(null), fail(r.error)));
+              }
+        }
         onRename={(name) => void updateLinkedView(viewId, { name }).then((r) => (r.ok ? reload(undefined, shown, search) : fail(r.error)))}
         onSpec={applySpecPatch}
         onPersonal={() => {}}
@@ -317,6 +331,29 @@ export function EmbeddedDatabaseView({
     />
     </span>
   ) : null;
+  const canDescribe = !lvlRo && !payload.linked && editing;
+  const description = descDraft ?? payload.database.description;
+  // One line under the title; Present shows it only when there is one. The gear's "Show description" hides it.
+  const descriptionLine =
+    showDesc && (canDescribe || description) ? (
+      canDescribe ? (
+        <input
+          value={description}
+          maxLength={300}
+          onChange={(e) => setDescDraft(e.target.value)}
+          onBlur={() => {
+            if (descDraft === null || descDraft.trim() === payload.database.description) return setDescDraft(null);
+            void setDatabaseDescription(payload.database.id, descDraft).then((r) => (r.ok ? reload(undefined, shown, search) : fail(r.error))).finally(() => setDescDraft(null));
+          }}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          placeholder="Add a description…"
+          aria-label="Table description"
+          className="w-full bg-transparent text-sm text-ink-2 outline-none placeholder:text-ink-4"
+        />
+      ) : (
+        <p className="text-sm text-ink-2">{description}</p>
+      )
+    ) : null;
   const narrow = width < FOLD;
   const stacked = width < STACK;
   const tabs = payload.tabs;
@@ -344,6 +381,7 @@ export function EmbeddedDatabaseView({
           {payload.linked ? "Open source" : payload.database.isInline ? "Open as page" : "Open"} <IconArrowUpRight size={12} />
         </Link>
       </div>
+      {descriptionLine}
 
       {/* One header row, like the full page: view tabs left, tools right. Narrow: tabs on top, the rarer tools in ⋯. */}
       <div className={cx("flex min-w-0 border-b border-line", stacked ? "flex-col" : "items-center gap-x-2")}>

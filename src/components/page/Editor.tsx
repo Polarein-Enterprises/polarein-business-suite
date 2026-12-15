@@ -161,8 +161,9 @@ const LABEL: Record<Status, string> = {
 /**
  * `level` is my access (src/lib/access.ts): below edit the editor is read-only, and at comment my comments go
  * through the server (ServerThreadStore). `commentsOnly` hosts just the comments panel (a table's comments).
+ * `description` is a database page's body under its title: no status line, and no way to insert another database.
  */
-export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly = false, embedded = false, onEditor }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean; embedded?: boolean; onEditor?: (editor: GalleryEditor | null) => void }) {
+export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly = false, embedded = false, description = false, onEditor }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean; embedded?: boolean; description?: boolean; onEditor?: (editor: GalleryEditor | null) => void }) {
   const { conn, status } = useProvider(pageId);
   useEffect(() => (embedded || commentsOnly || !conn ? undefined : registerLivePage(pageId, conn.provider)), [conn, pageId, embedded, commentsOnly]);
   const dir = useDirectory();
@@ -214,6 +215,7 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
             readOnly={readOnly || !atLeast(level, "edit")}
             level={level}
             commentsOnly={commentsOnly}
+            description={description}
             commentsOpen={commentsOpen}
             onCloseComments={() => setCommentsOpen(false)}
             target={target}
@@ -242,7 +244,7 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
             Comment
           </button>
         ) : null}
-        <p className={commentsOnly || embedded ? "hidden" : "flex items-center gap-2 text-xs text-ink-3"}>
+        <p className={commentsOnly || embedded || description ? "hidden" : "flex items-center gap-2 text-xs text-ink-3"}>
           <span role="status" aria-live="polite">
             {status === "saved" && !atLeast(level, "edit") ? (level === "comment" ? "You can comment" : "View only") : LABEL[status]}
           </span>
@@ -266,6 +268,7 @@ function CollabEditor({
   readOnly,
   level,
   commentsOnly,
+  description,
   commentsOpen,
   onCloseComments,
   target,
@@ -277,6 +280,7 @@ function CollabEditor({
   readOnly: boolean;
   level: Level;
   commentsOnly: boolean;
+  description: boolean;
   embedded?: boolean;
   target: BlockTarget | null;
   onClearTarget: () => void;
@@ -319,7 +323,7 @@ function CollabEditor({
         const grids = new Set<string>();
         editor.forEachBlock((b) => (b.type === "table" && grids.add(b.id), true));
         const handled = defaultPasteHandler();
-        setTimeout(() => {
+        if (!description) setTimeout(() => {
           const fresh: { id: string; content?: unknown }[] = [];
           editor.forEachBlock((b) => (b.type === "table" && !grids.has(b.id) && fresh.push(b), true));
           for (const b of fresh) turnIntoDatabase(editor as unknown as PageEditor, b);
@@ -356,7 +360,7 @@ function CollabEditor({
     >
       <BlockThreadMarks />
       <PlainGridBars />
-      <SuggestionMenuController triggerCharacter="/" getItems={async (query) => filterSuggestionItems(slashItems(editor), query)} />
+      <SuggestionMenuController triggerCharacter="/" getItems={async (query) => filterSuggestionItems(slashItems(editor, { noDatabase: description }), query)} />
       <SuggestionMenuController triggerCharacter="@" getItems={async (query) => mentionItems(editor, dirRef.current, query)} />
       <SideMenuController sideMenu={(props) => <SideMenu {...props} dragHandleMenu={PbsDragHandleMenu} />} />
       <FormattingToolbarController formattingToolbar={() => <FormattingToolbar>

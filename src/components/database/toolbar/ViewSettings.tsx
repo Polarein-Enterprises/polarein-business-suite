@@ -26,6 +26,8 @@ export function ViewSettings({
   props = [],
   hasSubItems = false,
   disabled,
+  showDescription,
+  onShowDescription,
 }: {
   name: string;
   spec: ViewSpec;
@@ -42,6 +44,9 @@ export function ViewSettings({
   props?: Prop[];
   hasSubItems?: boolean;
   disabled?: boolean;
+  /** The table's description under its title: a database-wide setting, shown here for convenience. */
+  showDescription?: boolean;
+  onShowDescription?: (on: boolean) => void;
 }) {
   const [draft, setDraft] = useState(name);
   const [confirm, setConfirm] = useState(false);
@@ -111,6 +116,12 @@ export function ViewSettings({
               <input id="view-wrap" type="checkbox" checked={spec.wrapAll} onChange={(e) => onSpec({ wrapAll: e.target.checked })} className={checkClass} />
               Wrap all cells
             </label>
+            {onShowDescription ? (
+              <label htmlFor="view-description" className="col-span-2 flex items-center gap-2">
+                <input id="view-description" type="checkbox" checked={showDescription ?? true} onChange={(e) => onShowDescription(e.target.checked)} className={checkClass} />
+                Show description
+              </label>
+            ) : null}
             {hasSubItems ? (
               <>
                 <label htmlFor="view-subitems">Sub-items</label>

@@ -109,6 +109,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         publicLink={publicLink}
         userName={user.name}
         dbLocked={Boolean(page.pageOptions?.dbLocked)}
+        showDescription={page.pageOptions?.showDescription !== false}
         commentCounts={await rowCommentCounts(rowIds)}
         exportOff={exportOff}
       />

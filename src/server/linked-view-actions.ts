@@ -326,6 +326,9 @@ export async function loadLinkedView(input: { viewId?: string; databaseId?: stri
         title: tableAccess.page.title,
         iconEmoji: tableAccess.page.iconEmoji,
         dbLocked: Boolean(tableAccess.page.pageOptions?.dbLocked),
+        /** The one-line description under an inline table's title, and whether the gear shows it. */
+        description: String((tableAccess.page.props as Record<string, unknown> | null)?.description ?? ""),
+        showDescription: tableAccess.page.pageOptions?.showDescription !== false,
         isInline: Boolean((tableAccess.page.props as Record<string, unknown> | null)?.inline),
         /** The block that made this inline database; a block with another id is a copy (see claimInlineDatabase). */
         block: ((tableAccess.page.props as Record<string, unknown> | null)?.block as string | undefined) ?? null,

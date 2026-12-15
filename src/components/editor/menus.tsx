@@ -197,7 +197,8 @@ export const pbsShortcuts = createExtension(({ editor }) => ({
 
 /* "/" menu -------------------------------------------------------------------------------------------- */
 
-export function slashItems(editor: PageEditor): DefaultReactSuggestionItem[] {
+/** `noDatabase`: a database's own description can't hold a new database (it would be its child); linked views are fine. */
+export function slashItems(editor: PageEditor, { noDatabase = false } = {}): DefaultReactSuggestionItem[] {
   const items = getDefaultReactSlashMenuItems(editor);
   // Every table is a database table (typed columns, views, rows as pages): BlockNote's plain text grid is not offered.
   const at = items.findIndex((i) => (i as { key?: string }).key === "table");
@@ -213,7 +214,7 @@ export function slashItems(editor: PageEditor): DefaultReactSuggestionItem[] {
     },
   ];
   const adv = items.findIndex((i) => i.group === "Advanced");
-  items.splice(adv < 0 ? items.length : adv, 0, ...tables);
+  if (!noDatabase) items.splice(adv < 0 ? items.length : adv, 0, ...tables);
   const add = (group: string, item: DefaultReactSuggestionItem) => {
     const at = items.findLastIndex((i) => i.group === group);
     items.splice(at < 0 ? items.length : at + 1, 0, { ...item, group });

@@ -27,6 +27,7 @@ import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { Field, Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
+import type { GalleryEditor } from "@/components/editor/components/Gallery";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
 import { useMotionTokens } from "@/lib/motion";
@@ -61,7 +62,7 @@ import { TimelineView } from "./views/TimelineView";
 import { WorkloadView } from "./views/WorkloadView";
 
 // The table page's own comments (page-level threads in its doc): the editor in comments-only mode.
-const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level; commentsOnly?: boolean }>;
+const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level; commentsOnly?: boolean; readOnly?: boolean; description?: boolean; onEditor?: (editor: GalleryEditor | null) => void }>;
 
 type Crumb = { id: string; title: string; iconEmoji: string | null };
 type Res = { ok: true } | { ok: false; error: string } | { ok: true; data: unknown };
@@ -84,6 +85,8 @@ export type ViewProps = {
   readOnly: boolean;
   /** Database lock (pageOptions.dbLocked): columns and shared views can't change; rows still can. */
   dbLocked?: boolean;
+  /** Pages ▸ options.showDescription: the body under the title (default on). */
+  showDescription?: boolean;
   /** The view can't be saved by this viewer (a shared view below Can edit, or database locked). */
   specReadOnly: boolean;
   commentCounts: Record<string, number>;
@@ -141,6 +144,7 @@ function DatabaseViewInner({
   publicLink = null,
   userName = "",
   dbLocked = false,
+  showDescription = true,
   commentCounts = {},
   exportOff = false,
 }: {
@@ -164,6 +168,7 @@ function DatabaseViewInner({
   publicLink?: "view" | "comment" | null;
   userName?: string;
   dbLocked?: boolean;
+  showDescription?: boolean;
   /** Open comment threads per row (rows are pages; their comments live in the row's doc). */
   commentCounts?: Record<string, number>;
   /** Export is limited to owners and admins (Settings ▸ Security) and I'm neither. */
@@ -178,6 +183,18 @@ function DatabaseViewInner({
   const lvlRo = !atLeast(level, "edit");
   const ro = lvlRo || !editing; // Present is read-only like a view-only share (PageMode.tsx)
   const [locked, setLocked] = useState(dbLocked);
+  // The description is the page's own body (its Yjs doc) under the title: shown in Edit (with a placeholder when empty), and in
+  // Present only when it has something in it. `descEmpty` stays null until the doc has synced, so Present never flashes a gap.
+  const [showDesc, setShowDesc] = useState(showDescription);
+  const [descEditor, setDescEditor] = useState<GalleryEditor | null>(null);
+  const [descEmpty, setDescEmpty] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!descEditor) return setDescEmpty(null);
+    const check = () => setDescEmpty(descEditor.document.every((b) => b.type === "paragraph" && !(Array.isArray(b.content) && b.content.length) && !b.children?.length));
+    check();
+    return descEditor.onChange?.(check) ?? undefined;
+  }, [descEditor]);
+  const descVisible = showDesc && (ro ? descEmpty === false : descEmpty !== null);
   const active = views.find((v) => v.id === activeId) ?? views[0];
   // In Present nothing is saved: Filter, Sort and the like change a temporary view (the Reset chip clears it).
   const specReadOnly = !editing || ((lvlRo || locked) && !active.personal);
@@ -316,7 +333,11 @@ function DatabaseViewInner({
         }
       />
       <PublicBanner level={publicLink} />
-      <Editor pageId={page.id} userName={userName} level={level} commentsOnly />
+      {/* BlockNote's own empty-line hint is hidden while the description is empty: the placeholder below replaces it. */}
+      <div data-empty={descEmpty || undefined} className={cx("pbs-desc relative [&[data-empty]_.bn-block-content::after]:![content:none]", descVisible && "-mt-3")}>
+        <Editor pageId={page.id} userName={userName} level={level} readOnly={ro} commentsOnly={!descVisible} description onEditor={setDescEditor} />
+        {!ro && descEmpty ? <span aria-hidden className="pointer-events-none absolute top-[3px] left-0 text-ink-4" style={{ fontSize: "var(--editor-fs)", lineHeight: "var(--lh-editor, 1.625)" }}>Add a description…</span> : null}
+      </div>
       {note ? <p className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{note}</p> : null}
 
       <div className="flex flex-col">
@@ -390,6 +411,17 @@ function DatabaseViewInner({
               props={state.props}
               hasSubItems={hasSubItems}
               disabled={specReadOnly}
+              showDescription={showDesc}
+              onShowDescription={(on) => {
+                setShowDesc(on);
+                start(async () => {
+                  const r = await updatePageOptions(page.id, { showDescription: on });
+                  if (!r.ok) {
+                    setShowDesc(!on);
+                    toast.show(r.error);
+                  }
+                });
+              }}
               onRename={(name) => start(async () => void (await updateView(page.id, active.id, { name }).then((r) => !r.ok && toast.show(r.error))))}
               onSpec={setSpec}
               onPersonal={(personal) => active.id && start(async () => void (await setViewPersonal(active.id!, personal).then((r) => !r.ok && toast.show(r.error))))}
