@@ -90,6 +90,14 @@ export const orgDetailsSchema = z
     address: address.optional(),
     taxId: optMatch(20, "the GSTIN / tax ID", /^[A-Za-z0-9-]+$/, "GSTIN / tax ID uses letters, digits and hyphens."),
     cin: optMatch(25, "the CIN", /^[A-Za-z0-9-]+$/, "CIN uses letters and digits."),
+    // Company page keys (companySchema validates on save); loose here so odd stored data still reads.
+    tradeName: z.string().optional(),
+    entityType: z.string().optional(),
+    pan: z.string().optional(),
+    tan: z.string().optional(),
+    llpin: z.string().optional(),
+    udyam: z.string().optional(),
+    incorporatedOn: z.string().optional(),
     foundedYear: z
       .number()
       .int("Founded year is a whole year.")
@@ -110,8 +118,208 @@ export type OrgDetails = z.infer<typeof orgDetailsSchema>;
 
 export const ORG_DEFAULTS = { fyStartMonth: 4, workingDays: ["mon", "tue", "wed", "thu", "fri"] as Weekday[], workStart: "09:30", workEnd: "18:30" };
 
+/* ---- Company details for an Indian company (docs/org-settings-spec.md §4) ---- */
+
+/** The 36 states and union territories with their GST state codes. */
+export const INDIAN_STATES = [
+  ["01", "Jammu and Kashmir"],
+  ["02", "Himachal Pradesh"],
+  ["03", "Punjab"],
+  ["04", "Chandigarh"],
+  ["05", "Uttarakhand"],
+  ["06", "Haryana"],
+  ["07", "Delhi"],
+  ["08", "Rajasthan"],
+  ["09", "Uttar Pradesh"],
+  ["10", "Bihar"],
+  ["11", "Sikkim"],
+  ["12", "Arunachal Pradesh"],
+  ["13", "Nagaland"],
+  ["14", "Manipur"],
+  ["15", "Mizoram"],
+  ["16", "Tripura"],
+  ["17", "Meghalaya"],
+  ["18", "Assam"],
+  ["19", "West Bengal"],
+  ["20", "Jharkhand"],
+  ["21", "Odisha"],
+  ["22", "Chhattisgarh"],
+  ["23", "Madhya Pradesh"],
+  ["24", "Gujarat"],
+  ["26", "Dadra and Nagar Haveli and Daman and Diu"],
+  ["27", "Maharashtra"],
+  ["29", "Karnataka"],
+  ["30", "Goa"],
+  ["31", "Lakshadweep"],
+  ["32", "Kerala"],
+  ["33", "Tamil Nadu"],
+  ["34", "Puducherry"],
+  ["35", "Andaman and Nicobar Islands"],
+  ["36", "Telangana"],
+  ["37", "Andhra Pradesh"],
+  ["38", "Ladakh"],
+] as const;
+const STATE_BY_CODE = new Map<string, string>(INDIAN_STATES);
+/** GSTIN state codes: the states plus 97 (Other Territory). */
+const GST_CODES = new Set<string>([...STATE_BY_CODE.keys(), "97"]);
+
+export const ENTITY_TYPES = [
+  ["private_limited", "Private Limited"],
+  ["public_limited", "Public Limited"],
+  ["opc", "One Person Company"],
+  ["llp", "LLP"],
+  ["partnership", "Partnership firm"],
+  ["sole_proprietorship", "Sole proprietorship"],
+  ["other", "Other"],
+] as const;
+export type EntityType = (typeof ENTITY_TYPES)[number][0];
+/** Companies have a CIN. */
+export const isCompanyEntity = (t: string | null | undefined) => t === "private_limited" || t === "public_limited" || t === "opc";
+export const isLlp = (t: string | null | undefined) => t === "llp";
+
+/** Uppercase with whitespace stripped, as identifiers are stored and checked. */
+export const normId = (v: string | null | undefined) => (v ?? "").replace(/\s+/g, "").toUpperCase();
+const isIndia = (country: string | null | undefined) => !country?.trim() || country.trim().toLowerCase() === "india";
+
+const B36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/** The GSTIN check character for its first 14 characters (mod-36, weights 1,2,1,2…). */
+export function gstinCheckChar(first14: string): string {
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const p = B36.indexOf(first14[i]) * (i % 2 ? 2 : 1);
+    sum += Math.floor(p / 36) + (p % 36);
+  }
+  return B36[(36 - (sum % 36)) % 36];
+}
+
+const fmt = (re: RegExp, msg: string) => (v: string | null | undefined) => {
+  const s = normId(v);
+  return !s || re.test(s) ? null : msg;
+};
+export function gstinError(v: string | null | undefined): string | null {
+  const s = normId(v);
+  if (!s) return null;
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(s)) return "A GSTIN is 15 characters, like 29ABCDE1234F1Z5.";
+  if (!GST_CODES.has(s.slice(0, 2))) return `${s.slice(0, 2)} isn't a GST state code.`;
+  if (gstinCheckChar(s) !== s[14]) return "This GSTIN's last character doesn't match. Check for a typo.";
+  return null;
+}
+export const panError = fmt(/^[A-Z]{5}[0-9]{4}[A-Z]$/, "A PAN is 10 characters, like ABCDE1234F.");
+export const tanError = fmt(/^[A-Z]{4}[0-9]{5}[A-Z]$/, "A TAN is 10 characters, like BLRA12345B.");
+export const cinError = fmt(/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}(PLC|PTC|OPC|FLC|FTC|GOI|SGC|NPL|ULL|ULT|GAP|GAT)[0-9]{6}$/, "A CIN is 21 characters, like U72900KA2019PTC123456.");
+export const llpinError = fmt(/^[A-Z]{3}-[0-9]{4}$/, "An LLPIN looks like AAB-1234.");
+export const udyamError = fmt(/^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/, "A Udyam number looks like UDYAM-KA-03-0012345.");
+/** PIN codes are checked only for India (country blank or "India"). */
+export const pinError = (v: string | null | undefined, country?: string | null) =>
+  !isIndia(country) ? null : fmt(/^[1-9][0-9]{5}$/, "A PIN code is 6 digits and doesn't start with 0.")(v);
+/** ISO yyyy-mm-dd, a real date, not in the future. */
+export function incorporatedOnError(v: string | null | undefined): string | null {
+  if (!v) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(+d) || d.toISOString().slice(0, 10) !== v) return "Use a date like 2019-04-01.";
+  // ponytail: "future" means past today anywhere on earth (UTC+14), so a server in UTC never refuses today in India.
+  return v > new Date(Date.now() + 14 * 3600e3).toISOString().slice(0, 10) ? "The date of incorporation can't be in the future." : null;
+}
+
+const PAN_HOLDER: Partial<Record<EntityType, [string, string]>> = {
+  private_limited: ["C", "a company"],
+  public_limited: ["C", "a company"],
+  opc: ["C", "a company"],
+  llp: ["F", "an LLP or firm"],
+  partnership: ["F", "an LLP or firm"],
+  sole_proprietorship: ["P", "a person"],
+};
+type CompanyLike = { taxId?: string | null; pan?: string | null; entityType?: string | null; address?: { state?: string | null; country?: string | null } | null };
+/** Cross-checks between fields. Errors block saving; warnings are shown but don't. */
+export function companyIssues(d: CompanyLike): { errors: Record<string, string>; warnings: Record<string, string> } {
+  const errors: Record<string, string> = {};
+  const warnings: Record<string, string> = {};
+  const gstin = normId(d.taxId);
+  const pan = normId(d.pan);
+  const gstOk = gstin && !gstinError(gstin);
+  if (gstOk && pan && !panError(pan) && gstin.slice(2, 12) !== pan) errors.taxId = "GSTIN doesn't contain this PAN.";
+  const state = d.address?.state?.trim();
+  const gstState = gstOk ? STATE_BY_CODE.get(gstin.slice(0, 2)) : undefined;
+  if (gstState && state && isIndia(d.address?.country) && state !== gstState) warnings["address.state"] = `This GSTIN is registered in ${gstState} (${gstin.slice(0, 2)}), not ${state}.`;
+  const holder = PAN_HOLDER[d.entityType as EntityType];
+  if (holder && pan && !panError(pan) && pan[3] !== holder[0]) warnings.pan = `The 4th character of a PAN for ${holder[1]} is usually ${holder[0]}.`;
+  return { errors, warnings };
+}
+
+/** An optional identifier: spaces stripped, uppercased, blank → undefined, checked by `check`. */
+const idField = (check: (v: string) => string | null) =>
+  z
+    .string()
+    .transform((s) => normId(s) || undefined)
+    .superRefine((s, ctx) => {
+      const e = s && check(s);
+      if (e) ctx.addIssue({ code: "custom", message: e });
+    })
+    .optional();
+const stateNames = new Set<string>(INDIAN_STATES.map((s) => s[1]));
+const companyAddress = z
+  .object({
+    line1: opt(200, "the address line"),
+    line2: opt(200, "the address line"),
+    city: opt(100, "the city"),
+    state: opt(100, "the state"),
+    postalCode: opt(20, "the postal code"),
+    country: opt(100, "the country").transform((c) => c ?? "India"),
+  })
+  .strict()
+  .transform((a) => (isIndia(a.country) && a.postalCode ? { ...a, postalCode: a.postalCode.replace(/\s+/g, "") } : a))
+  .superRefine((a, ctx) => {
+    if (isIndia(a.country)) {
+      if (a.state && !stateNames.has(a.state)) ctx.addIssue({ code: "custom", message: "Pick a state or union territory from the list.", path: ["state"] });
+      const e = pinError(a.postalCode, a.country);
+      if (e) ctx.addIssue({ code: "custom", message: e, path: ["postalCode"] });
+    } else if (a.postalCode && !/^[A-Za-z0-9 -]+$/.test(a.postalCode)) {
+      ctx.addIssue({ code: "custom", message: "Postal codes use letters, digits, spaces and hyphens.", path: ["postalCode"] });
+    }
+  });
+
+/** Settings ▸ Organisation ▸ Company details. Blocking errors only; show companyIssues(...).warnings beside the fields. */
+export const companySchema = z
+  .object({
+    legalName: opt(200, "the legal name"),
+    tradeName: opt(200, "the trade name"),
+    entityType: z
+      .enum(ENTITY_TYPES.map((e) => e[0]) as [EntityType, ...EntityType[]])
+      .or(z.literal("").transform(() => undefined))
+      .optional(),
+    taxId: idField(gstinError),
+    pan: idField(panError),
+    tan: idField(tanError),
+    cin: idField(cinError),
+    llpin: idField(llpinError),
+    udyam: idField(udyamError),
+    incorporatedOn: z
+      .string()
+      .trim()
+      .transform((s) => s || undefined)
+      .superRefine((s, ctx) => {
+        const e = incorporatedOnError(s);
+        if (e) ctx.addIssue({ code: "custom", message: e });
+      })
+      .optional(),
+    address: companyAddress.optional(),
+  })
+  .strict()
+  .superRefine((o, ctx) => {
+    for (const [k, message] of Object.entries(companyIssues(o).errors)) ctx.addIssue({ code: "custom", message, path: [k] });
+  });
+export type CompanyDetails = z.infer<typeof companySchema>;
+/** The keys of settings.org owned by the Company page (foundedYear is the old key incorporatedOn replaces). */
+export const COMPANY_KEYS = ["legalName", "tradeName", "entityType", "taxId", "pan", "tan", "cin", "llpin", "udyam", "incorporatedOn", "address", "foundedYear"] as const;
+
+/** "FY 2026–27" for the financial year containing `date` (calendar year when it starts in January). */
+export function fyLabel(date: Date, fyStartMonth = 4): string {
+  const y = date.getFullYear() - (date.getMonth() + 1 < fyStartMonth ? 1 : 0);
+  return fyStartMonth === 1 ? `FY ${y}` : `FY ${y}–${String(y + 1).slice(2)}`;
+}
+
 export const billingSchema = z
-  .object({ name: opt(200, "the billing name"), email, address: address.optional(), taxId: optMatch(20, "the tax ID", /^[A-Za-z0-9-]+$/, "Tax ID uses letters, digits and hyphens.") })
+  .object({ name: opt(200, "the billing name"), email, address: address.optional(), taxId: idField(gstinError) })
   .strict();
 export type Billing = z.infer<typeof billingSchema>;
 
