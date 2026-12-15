@@ -1,0 +1,17 @@
+{
+  "request_id": "20261215_d8d2c0e6-1eb6-4982-8045-b267d5165c44",
+  "transcript": "Priya, can you fix the login bug by tomorrow? हाँ, मैं कल तक fix कर दूँगी. We decided to ship v2 on Monday.",
+  "timestamps": {
+    "chunks": ["Priya, can you fix the login bug by tomorrow?", "हाँ, मैं कल तक fix कर दूँगी.", "We decided to ship v2 on Monday."],
+    "start_time_seconds": [0.32, 3.6, 6.5],
+    "end_time_seconds": [3.1, 6.05, 9.4]
+  },
+  "diarized_transcript": {
+    "entries": [
+      { "transcript": "Priya, can you fix the login bug by tomorrow?", "start_time_seconds": 0.32, "end_time_seconds": 3.1, "speaker_id": "0" },
+      { "transcript": "हाँ, मैं कल तक fix कर दूँगी.", "start_time_seconds": 3.6, "end_time_seconds": 6.05, "speaker_id": "1" },
+      { "transcript": "We decided to ship v2 on Monday.", "start_time_seconds": 6.5, "end_time_seconds": 9.4, "speaker_id": "0" }
+    ]
+  },
+  "language_code": "hi-IN"
+}

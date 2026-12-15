@@ -1,0 +1,68 @@
+{
+  "metadata": {
+    "request_id": "0e9b7f3a-0000-4000-8000-000000000002",
+    "sha256": "x",
+    "created": "2026-12-15T04:30:00.000Z",
+    "duration": 9.5,
+    "channels": 1,
+    "models": ["m"],
+    "model_info": { "m": { "name": "general-nova-3", "version": "2026-11-01", "arch": "nova-3" } }
+  },
+  "results": {
+    "channels": [
+      {
+        "alternatives": [
+          {
+            "transcript": "Priya, can you fix the login bug by tomorrow? हाँ, मैं कल तक fix कर दूँगी.",
+            "confidence": 0.94,
+            "words": []
+          }
+        ]
+      }
+    ],
+    "utterances": [
+      {
+        "start": 0.32,
+        "end": 3.1,
+        "confidence": 0.96,
+        "channel": 0,
+        "transcript": "Priya, can you fix the login bug by tomorrow?",
+        "words": [
+          { "word": "priya", "start": 0.32, "end": 0.7, "confidence": 0.97, "speaker": 0, "language": "en", "punctuated_word": "Priya," },
+          { "word": "can", "start": 0.75, "end": 0.9, "confidence": 0.99, "speaker": 0, "language": "en", "punctuated_word": "can" },
+          { "word": "tomorrow", "start": 2.6, "end": 3.1, "confidence": 0.98, "speaker": 0, "language": "en", "punctuated_word": "tomorrow?" }
+        ],
+        "speaker": 0,
+        "id": "a1"
+      },
+      {
+        "start": 3.6,
+        "end": 6.05,
+        "confidence": 0.9,
+        "channel": 0,
+        "transcript": "हाँ, मैं कल तक fix कर दूँगी.",
+        "words": [
+          { "word": "हाँ", "start": 3.6, "end": 3.9, "confidence": 0.9, "speaker": 1, "language": "hi", "punctuated_word": "हाँ," },
+          { "word": "मैं", "start": 3.95, "end": 4.2, "confidence": 0.9, "speaker": 1, "language": "hi", "punctuated_word": "मैं" },
+          { "word": "fix", "start": 4.9, "end": 5.2, "confidence": 0.95, "speaker": 1, "language": "en", "punctuated_word": "fix" },
+          { "word": "दूँगी", "start": 5.6, "end": 6.05, "confidence": 0.88, "speaker": 1, "language": "hi", "punctuated_word": "दूँगी." }
+        ],
+        "speaker": 1,
+        "id": "a2"
+      },
+      {
+        "start": 6.5,
+        "end": 9.4,
+        "confidence": 0.95,
+        "channel": 0,
+        "transcript": "We decided to ship v2 on Monday.",
+        "words": [
+          { "word": "we", "start": 6.5, "end": 6.7, "confidence": 0.99, "speaker": 0, "language": "en", "punctuated_word": "We" },
+          { "word": "monday", "start": 8.9, "end": 9.4, "confidence": 0.97, "speaker": 0, "language": "en", "punctuated_word": "Monday." }
+        ],
+        "speaker": 0,
+        "id": "a3"
+      }
+    ]
+  }
+}
