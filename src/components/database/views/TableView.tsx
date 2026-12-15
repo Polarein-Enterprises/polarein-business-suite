@@ -16,7 +16,7 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dn
 import { CSS } from "@dnd-kit/utilities";
 import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
 import { updatePageMeta } from "@/server/actions";
-import { addProp, changePropType, deleteProp, inspectPropImpact, setCell, updateProp } from "@/server/database-actions";
+import { addProp, changePropType, deleteProp, inspectPropImpact, restoreTitleColumn, setCell, setTitleColumn, updateProp } from "@/server/database-actions";
 import { Dialog } from "@/components/ui/Dialog";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { pasteRelationLinks, setRelationLinks } from "@/server/relation-actions";
@@ -37,6 +37,7 @@ import { COLOR_VAR, REGISTRY, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropOption, PropType } from "@/lib/props/types";
 import { ALL, collapsedGroupSet, compileFilter, groupPath, parentItemProp, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
 import { visibleProps, type GroupBy, type ViewSpec } from "@/lib/views/spec";
+import { canBeTitle, convertPreview, isDerived, primaryOf } from "@/lib/title";
 import { openSend } from "@/components/share/SendDialog";
 import type { TableRow } from "@/server/views";
 import { Cell, OptionChip, TitleInput, TYPE_ICON } from "../cells";
@@ -45,9 +46,10 @@ import { PropEditor, PropTableContext } from "../PropEditor";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { tableChanged } from "@/components/editor/components/data";
-import { useRowOpen } from "./cards";
+import { allRows as allRowsOf, useRowOpen } from "./cards";
 import { isTypingTarget } from "@/lib/typing-target";
 import { AddColumn, addPropRow, TypeGrid, TYPE_LIST } from "../AddPropertyPopup";
+import { TitleSettings } from "../TitleSettings";
 import { fitWidth, MAX_COL, MIN_COL, startColumnResize } from "./useColumnResize";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
@@ -103,7 +105,15 @@ function orderSubItems(rows: TableRow[], parentPropId: string | undefined, mode:
 
 export function TableView(view: ViewProps) {
   const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, newRow, adding, loadMore } = view;
-  const cols = visibleProps(spec, state.props);
+  // The primary column names the rows (src/lib/title.ts). A table view may hide it or pin it first; the Open button sits on the chosen or first visible column.
+  const primary = primaryOf(state.props);
+  const derived = isDerived(primary);
+  const baseCols = visibleProps(spec, state.props);
+  const pinned = Boolean(spec.titleView?.pin && primary);
+  const cols = pinned ? [primary!, ...baseCols.filter((c) => c.id !== primary!.id)] : baseCols;
+  const frozenN = pinned ? Math.max(spec.frozen, 1) : spec.frozen;
+  const openColId = (spec.titleView?.openPropId && cols.some((c) => c.id === spec.titleView!.openPropId) ? spec.titleView.openPropId : (cols.find((c) => c.id === primary?.id) ?? cols[0])?.id) ?? null;
+  const [titleDialog, setTitleDialog] = useState(false);
   const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro, databaseId, dbLocked });
   const schemaLocked = ro || dbLocked;
   const localToast = useUndo(6000);
@@ -113,9 +123,9 @@ export function TableView(view: ViewProps) {
     (what: string) =>
     <R extends { ok: boolean }>(r: R): R =>
       r.ok ? r : ({ ...r, error: `Couldn't change ${what}: ${explainError((r as unknown as { error: string }).error)}` } as R);
-  const widthOf = (p: Prop) => (spec.props.find((v) => v.id === p.id)?.width ?? WIDTH[p.type] ?? 180);
+  const widthOf = (p: Prop) => (spec.props.find((v) => v.id === p.id)?.width ?? (p.id === primary?.id || p.id === openColId ? WIDTH.title : WIDTH[p.type]) ?? 180);
   const wrapOf = (p: Prop) => Boolean(spec.wrapAll || spec.props.find((v) => v.id === p.id)?.wrap);
-  const titleProp = state.props.find((p) => p.type === "title");
+  const titleProp = primary;
   const rowH = ROW_H[spec.rowHeight];
   const { data } = state;
   const grouped = !!spec.group && !(data.groups.length === 1 && data.groups[0].key === ALL);
@@ -125,7 +135,7 @@ export function TableView(view: ViewProps) {
 
   // Frozen columns stick to the left edge; their offsets add up the widths before them.
   const frozenLeft = new Map<string, number>();
-  cols.slice(0, spec.frozen).reduce((x, p) => (frozenLeft.set(p.id, x), x + widthOf(p)), GUTTER);
+  cols.slice(0, frozenN).reduce((x, p) => (frozenLeft.set(p.id, x), x + widthOf(p)), GUTTER);
   const setOptions = (propId: string) => (options: PropOption[]) => act(mapProp(propId, (p) => ({ ...p, options })), () => updateProp(propId, { options }));
   const calcFor = (propId: string) => (fn: ViewSpec["calcs"][string] | null) => {
     const calcs = { ...spec.calcs };
@@ -177,7 +187,7 @@ export function TableView(view: ViewProps) {
     if (!colDrag) return frozen;
     return { ...frozen, transform: `translateX(var(--dx-${p.id}, 0px))`, opacity: p.id === colDrag ? 0.4 : undefined, transition: "transform var(--duration-spring-list) var(--ease-spring-list)" };
   };
-  const frozenEdge = (p: Prop) => spec.frozen > 0 && cols[spec.frozen - 1]?.id === p.id && "border-r border-line";
+  const frozenEdge = (p: Prop) => frozenN > 0 && cols[frozenN - 1]?.id === p.id && "border-r border-line";
   // Grid (the default): every row and column boxed in line-strong, so the lines read in light and dark themes.
   const gridBorder = spec.lines === "grid" ? "border-r border-line-strong" : undefined;
   const rowBorder = spec.lines === "none" ? "" : spec.lines === "grid" ? "border-b border-line-strong" : "border-b border-(--row-line)";
@@ -212,7 +222,7 @@ export function TableView(view: ViewProps) {
     return { r0: Math.min(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), r1: Math.max(anchor.r, focus.r), c1: Math.max(anchor.c, focus.c) };
   }, [anchor, focus]);
   // The active cell scrolls into view on both axes, clear of the sticky header, calc footer, gutter and frozen columns.
-  const frozenWidth = cols.slice(0, spec.frozen).reduce((x, p) => x + widthOf(p), GUTTER);
+  const frozenWidth = cols.slice(0, frozenN).reduce((x, p) => x + widthOf(p), GUTTER);
   useLayoutEffect(() => {
     const w = wrapRef.current;
     const cell = focus && w?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"]`);
@@ -225,12 +235,12 @@ export function TableView(view: ViewProps) {
     const bottom = box.top + w.clientTop + w.clientHeight - foot;
     if (c.top < top) w.scrollTop -= top - c.top;
     else if (c.bottom > bottom) w.scrollTop += Math.min(c.bottom - bottom, c.top - top);
-    if (focus.c < spec.frozen) return; // a frozen cell never scrolls sideways
+    if (focus.c < frozenN) return; // a frozen cell never scrolls sideways
     const left = box.left + w.clientLeft + frozenWidth;
     const right = box.left + w.clientLeft + w.clientWidth;
     if (c.left < left) w.scrollLeft -= left - c.left;
     else if (c.right > right) w.scrollLeft += Math.min(c.right - right, c.left - left);
-  }, [focus, frozenWidth, spec.frozen]);
+  }, [focus, frozenWidth, frozenN]);
   const inSel = (r: number, c: number) => Boolean(sel && r >= sel.r0 && r <= sel.r1 && c >= sel.c0 && c <= sel.c1);
   const isFocusCell = (r: number, c: number) => Boolean(focus && focus.r === r && focus.c === c);
 
@@ -335,7 +345,7 @@ export function TableView(view: ViewProps) {
       for (let c = sel.c0; c <= sel.c1; c++) {
         const p = cols[c];
         if (!p) continue;
-        if (p.type === "title") titles.push({ rowId: dst.id, title: src.title });
+        if (p.type === "title") derived || titles.push({ rowId: dst.id, title: src.title });
         else if (REGISTRY[p.type].editable) cells.push({ rowId: dst.id, propId: p.id, value: src.props[p.id] ?? null });
       }
     }
@@ -352,7 +362,7 @@ export function TableView(view: ViewProps) {
       for (let c = sel.c0; c <= sel.c1; c++) {
         const p = cols[c];
         if (!p) continue;
-        if (p.type === "title") titles.push({ rowId: dst.id, title: "" });
+        if (p.type === "title") derived || titles.push({ rowId: dst.id, title: "" });
         else if (REGISTRY[p.type].editable) cells.push({ rowId: dst.id, propId: p.id, value: null });
       }
     }
@@ -447,7 +457,7 @@ export function TableView(view: ViewProps) {
     const multi = block.length > 1 || (block[0]?.length ?? 0) > 1 || sel.r1 > sel.r0 || sel.c1 > sel.c0;
     if (inText && !multi) return;
     e.preventDefault();
-    const { cells, titles, links, rejected } = planPaste(block, { row: sel.r0, col: sel.c0 }, flatRows.map((r) => r.id), cols, { people }, { rows: sel.r1 - sel.r0 + 1, cols: sel.c1 - sel.c0 + 1 });
+    const { cells, titles, links, rejected } = planPaste(block, { row: sel.r0, col: sel.c0 }, flatRows.map((r) => r.id), derived ? cols.map((c) => (c.type === "title" ? ({ ...c, type: "created_time" } as Prop) : c)) : cols, { people }, { rows: sel.r1 - sel.r0 + 1, cols: sel.c1 - sel.c0 + 1 });
     if (rejected.length && !cells.length && !titles.length && !links.length) return say(`Nothing pasted: ${rejected[0].error}`);
     applyBatch(cells, titles, links);
     if (rejected.length) say(`${rejected.length} cell${rejected.length === 1 ? "" : "s"} skipped: ${rejected[0].error}`);
@@ -513,6 +523,33 @@ export function TableView(view: ViewProps) {
             const selected = inSel(rIdx, cIdx);
             const focused = isFocusCell(rIdx, cIdx);
             const wrap = wrapOf(p);
+            const cellEl = (
+<Cell
+                      prop={p as CellProp}
+                      value={r.props[p.id] ?? null}
+                      row={r}
+                      people={people}
+                      label={`${p.name} of ${r.title || "Untitled"}`}
+                      onChange={(v) => {
+                        const many = bulkRows(r.id, cIdx);
+                        recordSet(many ?? [r], p.id, v);
+                        if (many) return void applyToRows(act, databaseId, many, p, v);
+                        return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v).then(named(p.name)));
+                      }}
+                      onLinks={async (items) => {
+                        const many = bulkRows(r.id, cIdx);
+                        recordSet(many ?? [r], p.id, items);
+                        if (many) return void (await applyToRows(act, databaseId, many, p, items));
+                        return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: items } })), async () => {
+                          const res = named(p.name)(await setRelationLinks(r.id, p.id, items.map((i) => i.id)));
+                          if (res.ok) for (const id of new Set([databaseId, p.config?.relation?.databaseId])) if (id) tableChanged(id);
+                          return res;
+                        });
+                      }}
+                      onOptions={setOptions(p.id)}
+                    />
+            );
+            const isOpenCol = p.id === openColId;
             return (
               <td
                 key={p.id}
@@ -529,23 +566,32 @@ export function TableView(view: ViewProps) {
                   focused && "outline-1 -outline-offset-1 outline-(--accent-mark)",
                 )}
               >
-                {p.type === "title" ? (
-                  <span className="flex items-center" style={depth ? { paddingLeft: depth * 18 } : undefined}>
-                    {hasChildren ? (
+                {p.type === "title" || isOpenCol ? (
+                  <span className="flex items-center" style={depth && isOpenCol ? { paddingLeft: depth * 18 } : undefined}>
+                    {!isOpenCol ? null : hasChildren ? (
                       <button type="button" aria-label={collapsedSubs.has(r.id) ? "Expand sub-items" : "Collapse sub-items"} onClick={() => toggleSub(r.id)} className="ml-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
                         {collapsedSubs.has(r.id) ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}
                       </button>
                     ) : depth ? (
                       <span className="ml-1 w-5 shrink-0" />
                     ) : null}
+                    {p.type === "title" ? (
                     <TitleInput
-                      readOnly={ro}
+                      readOnly={ro || derived}
                       data-row-title={r.id}
-                      aria-label={`${titleProp?.name ?? "Name"} of row`}
+                      aria-label={`${p.name} of row`}
+                      title={derived ? "This title is derived from the table's title settings" : undefined}
                       value={r.title}
                       onCommit={(title) => (record(snapshot(rowById, [], [{ rowId: r.id }]), { cells: [], titles: [{ rowId: r.id, title }] }), act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }).then(named(titleProp?.name ?? "Name"))))}
                       className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)"
                     />
+                    ) : (
+                      <div inert={ro || undefined} className="min-w-0 flex-1">
+                        {cellEl}
+                      </div>
+                    )}
+                    {isOpenCol ? (
+                      <>
                     {r.repeat !== undefined ? (
                       <span
                         role="img"
@@ -594,33 +640,12 @@ export function TableView(view: ViewProps) {
                       </svg>
                       {commentCounts[r.id] || null}
                     </Link>
+                      </>
+                    ) : null}
                   </span>
                 ) : (
                   <div inert={ro || undefined} className="contents">
-                    <Cell
-                      prop={p as CellProp}
-                      value={r.props[p.id] ?? null}
-                      row={r}
-                      people={people}
-                      label={`${p.name} of ${r.title || "Untitled"}`}
-                      onChange={(v) => {
-                        const many = bulkRows(r.id, cIdx);
-                        recordSet(many ?? [r], p.id, v);
-                        if (many) return void applyToRows(act, databaseId, many, p, v);
-                        return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v).then(named(p.name)));
-                      }}
-                      onLinks={async (items) => {
-                        const many = bulkRows(r.id, cIdx);
-                        recordSet(many ?? [r], p.id, items);
-                        if (many) return void (await applyToRows(act, databaseId, many, p, items));
-                        return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: items } })), async () => {
-                          const res = named(p.name)(await setRelationLinks(r.id, p.id, items.map((i) => i.id)));
-                          if (res.ok) for (const id of new Set([databaseId, p.config?.relation?.databaseId])) if (id) tableChanged(id);
-                          return res;
-                        });
-                      }}
-                      onOptions={setOptions(p.id)}
-                    />
+                    {cellEl}
                   </div>
                 )}
               </td>
@@ -736,6 +761,26 @@ export function TableView(view: ViewProps) {
     );
   };
   const clickIn = (sel: string) => wrapRef.current?.querySelector<HTMLElement>(sel)?.click();
+  const setTitleCol = (p: Prop) =>
+    void act((s) => s, async () => {
+      const r = await setTitleColumn(p.id);
+      if (r.ok) say(`${p.name} is now the title column`);
+      return r;
+    });
+  /** The title column's type changes in place; the toast undoes it from the snapshot the server returned. */
+  const retypeTitle = async (p: Prop, t: PropType, confirmed?: boolean) => {
+    const r = await changePropType(p.id, t as never, confirmed === true);
+    if (!r.ok) return say(r.error);
+    const undo = (r.data as { undo?: Parameters<typeof restoreTitleColumn>[1] } | undefined)?.undo;
+    say(`The title column is now ${t === "text" ? "Text" : TYPE_LABEL[t]}`, undo ? () => void restoreTitleColumn(p.id, undo).then((x) => !x.ok && say(x.error)) : undefined);
+  };
+  const titleRows = () => allRowsOf(state).map((r) => ({ title: r.title, value: primary ? (r.props[primary.id] ?? null) : null }));
+  // The gear's "Title settings" asks the table to open its dialog.
+  useEffect(() => {
+    const h = () => setTitleDialog(true);
+    window.addEventListener("pbs:title-settings", h);
+    return () => window.removeEventListener("pbs:title-settings", h);
+  }, []);
   const colAction = (propId: string, action: "type" | "delete") => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action } }));
 
   /* The action bar: what the selection (rows, else a column, else a cell, else nothing) can do. Handlers are the menus' own. */
@@ -759,20 +804,22 @@ export function TableView(view: ViewProps) {
     }
     if (selProp) {
       const sort = spec.sorts.find((x) => x.propId === selProp.id);
-      const title = selProp.type === "title";
+      const title = selProp.id === primary?.id;
       return {
         scope: selProp.name,
         actions: [
           A("asc", "Sort ascending", <IconSort size={14} />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "asc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "asc" }),
           A("desc", "Sort descending", <IconSort size={14} className="rotate-180" />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "desc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "desc" }),
           ...(specReadOnly ? [] : [A("filter", "Filter by this column", <IconFilter size={14} />, () => (setSpec({ filter: spec.filter.op === "and" ? { ...spec.filter, children: [...spec.filter.children, { propId: selProp.id, op: "not_empty" }] } : { op: "and", children: [spec.filter, { propId: selProp.id, op: "not_empty" }] } }), say(`Filtering: ${selProp.name} is not empty. Edit it in Filter.`)))]),
-          ...(schemaLocked || title ? [] : [A("type", "Change type", <IconText size={14} />, () => colAction(selProp.id, "type"))]),
+          ...(schemaLocked ? [] : [A("type", "Change type", <IconText size={14} />, () => colAction(selProp.id, "type"))]),
+          ...(schemaLocked || title || !canBeTitle(selProp.type) ? [] : [A("settitle", "Set as title", <IconPencil size={14} />, () => setTitleCol(selProp))]),
+          ...(schemaLocked || !title ? [] : [A("titlesettings", "Title settings", <IconPencil size={14} />, () => setTitleDialog(true))]),
           ...(schemaLocked ? [] : [A("left", "Insert left", <IconPlus size={14} />, () => insertColumn(selProp.id, "left")), A("right", "Insert right", <IconPlus size={14} />, () => insertColumn(selProp.id, "right"))]),
           ...(schemaLocked || title ? [] : [A("dupcol", "Duplicate", <IconCopy size={14} />, () => duplicateColumn(selProp))]),
-          ...(specReadOnly || title ? [] : [A("hide", "Hide", <IconEyeOff size={14} />, () => setSpec({ props: spec.props.map((v) => (v.id === selProp.id ? { ...v, visible: false } : v)) }))]),
+          ...(specReadOnly ? [] : [A("hide", "Hide", <IconEyeOff size={14} />, () => setSpec({ props: spec.props.map((v) => (v.id === selProp.id ? { ...v, visible: false } : v)) }))]),
           ...(specReadOnly ? [] : [A("freeze", "Freeze up to here", <IconLock size={14} />, () => setSpec({ frozen: spec.frozen === selIdx + 1 ? 0 : selIdx + 1 }), { on: spec.frozen === selIdx + 1 }), A("wrap", wrapOf(selProp) ? "Unwrap text" : "Wrap text", <IconText size={14} />, () => toggleColWrap(selProp.id), { on: wrapOf(selProp) })]),
           ...(specReadOnly ? [] : [A("calc", "Calculate", <IconNumber size={14} />, () => clickIn(`tfoot tr td:nth-child(${selIdx + 2}) button`))]),
-          ...(schemaLocked || title ? [] : [A("delcol", "Delete", <IconTrash size={14} />, () => colAction(selProp.id, "delete"), { danger: true })]),
+          ...(schemaLocked ? [] : [A("delcol", "Delete", <IconTrash size={14} />, () => colAction(selProp.id, "delete"), { danger: true })]),
         ],
       };
     }
@@ -877,6 +924,12 @@ export function TableView(view: ViewProps) {
                           )
                         }
                         onDelete={(confirmed) => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id, confirmed === true))}
+                        primary={p.id === primary?.id}
+                        titleCandidates={state.props.filter((x) => x.id !== primary?.id && canBeTitle(x.type))}
+                        rowsFor={titleRows}
+                        onSetTitle={setTitleCol}
+                        onRetypeTitle={(t, confirmed) => void retypeTitle(p, t, confirmed)}
+                        onTitleSettings={() => setTitleDialog(true)}
                         onSort={(dir) => setSpec({ sorts: [{ propId: p.id, dir }, ...spec.sorts.filter((s) => s.propId !== p.id)].slice(0, 10) })}
                         onWrap={specReadOnly ? undefined : () => toggleColWrap(p.id)}
                         onHide={specReadOnly ? undefined : () => setSpec({ props: spec.props.map((v) => (v.id === p.id ? { ...v, visible: false } : v)) })}
@@ -939,6 +992,7 @@ export function TableView(view: ViewProps) {
         </table>
       </div>
       {peek}
+      {titleDialog && primary ? <TitleSettings databaseId={databaseId} props={state.props} rows={allRowsOf(state)} people={people} spec={spec} setSpec={setSpec} specReadOnly={specReadOnly} onSetTitle={setTitleCol} onClose={() => setTitleDialog(false)} say={(t) => say(t)} /> : null}
       <BulkBar v={view} sel={rowSel} onStep={record} />
       {view.toast ? null : <UndoStatus status={localToast.status} toast />}
     </div>
@@ -1058,8 +1112,21 @@ function ColumnMenu({
   onHide,
   onInsert,
   say,
+  primary,
+  titleCandidates,
+  rowsFor,
+  onSetTitle,
+  onRetypeTitle,
+  onTitleSettings,
 }: {
   say: (text: string) => void;
+  /** This is the table's title column (src/lib/title.ts): its type converts in place, it can't be deleted, another column can replace it. */
+  primary: boolean;
+  titleCandidates: Prop[];
+  rowsFor: () => { title: string; value: unknown }[];
+  onSetTitle: (p: Prop) => void;
+  onRetypeTitle: (t: PropType, confirmed?: boolean) => void;
+  onTitleSettings: () => void;
   /** Insert a new text column left or right of this one (this view's order). */
   onInsert?: (side: "left" | "right") => void;
   prop: Prop;
@@ -1077,6 +1144,8 @@ function ColumnMenu({
   const [name, setName] = useState(prop.name);
   const [confirm, setConfirm] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [pickTitle, setPickTitle] = useState(false);
+  const [retype, setRetype] = useState<PropType | null>(null);
   const [impactPrompt, setImpactPrompt] = useState<{ actionLabel: string; description: string; impact: PropImpact; run: () => void } | null>(null);
   const Icon = iconOf(prop.type);
   const withImpactCheck = (actionLabel: string, description: string, fn: (confirmed?: boolean) => void, action?: "rename") => {
@@ -1150,8 +1219,15 @@ function ColumnMenu({
               />
               <div className="flex flex-col">
                 <p className="px-2 pb-1 text-xs font-medium text-ink-3">Type</p>
-                {prop.type === "title" ? (
-                  <p className="px-2 text-sm text-ink-3">The title column is each row&apos;s page name.</p>
+                {primary ? (
+                  <TypeGrid
+                    list={TYPE_LIST.filter((t) => canBeTitle(t))}
+                    current={prop.type === "title" ? "text" : prop.type}
+                    onPick={(t) => {
+                      if (t !== (prop.type === "title" ? "text" : prop.type)) setRetype(t);
+                      setOpen(false);
+                    }}
+                  />
                 ) : (
                   <TypeGrid
                     list={TYPE_LIST}
@@ -1171,6 +1247,16 @@ function ColumnMenu({
             {!schemaLocked && prop.type !== "title" ? (
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
                 <IconPencil size={14} /> Edit property
+              </button>
+            ) : null}
+            {!schemaLocked && primary ? (
+              <button type="button" className={typeItem} onClick={() => (setOpen(false), onTitleSettings())}>
+                <IconPencil size={14} /> Title settings
+              </button>
+            ) : null}
+            {!schemaLocked && !primary && canBeTitle(prop.type) ? (
+              <button type="button" className={typeItem} onClick={() => (setOpen(false), onSetTitle(prop))}>
+                <IconPencil size={14} /> Set as title column
               </button>
             ) : null}
             {onInsert && !schemaLocked ? (
@@ -1194,12 +1280,37 @@ function ColumnMenu({
                 <IconText size={14} /> {wrap ? "Unwrap text" : "Wrap text"}
               </button>
             ) : null}
-            {onHide && prop.type !== "title" ? (
+            {onHide ? (
               <button type="button" className={typeItem} onClick={() => (onHide(), setOpen(false))}>
                 <IconEyeOff size={14} /> Hide in view
               </button>
             ) : null}
-            {!schemaLocked && prop.type !== "title" ? (
+            {!schemaLocked && primary ? (
+              <>
+                <button type="button" disabled title="Every row needs a title column, so this one can't be deleted. Set another column as the title first." className={cx(dangerItem, "cursor-not-allowed opacity-50 hover:bg-transparent")}>
+                  <IconTrash size={14} /> Delete column
+                </button>
+                <p className="px-2 pb-1 text-xs text-ink-3">Every row needs a title column.</p>
+                <button type="button" className={typeItem} aria-expanded={pickTitle} onClick={() => setPickTitle((x) => !x)}>
+                  <IconPencil size={14} /> Set another column as title
+                </button>
+                {pickTitle ? (
+                  <div className="flex max-h-48 flex-col overflow-y-auto pl-4">
+                    {titleCandidates.length ? (
+                      titleCandidates.map((c) => (
+                        <button key={c.id} type="button" className={typeItem} onClick={() => (setOpen(false), onSetTitle(c))}>
+                          <span className="truncate">{c.name}</span>
+                          <span className="ml-auto text-xs text-ink-3">{TYPE_LABEL[c.type]}</span>
+                        </button>
+                      ))
+                    ) : (
+                      <p className="px-2 py-1 text-sm text-ink-3">No other column can be the title yet. Add a Text or Number column first.</p>
+                    )}
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+            {!schemaLocked && !primary ? (
               confirm ? (
                 <span className="flex items-center gap-2 px-2 pt-1">
                   <span className="flex-1 text-sm text-ink-2">Delete it and its values?</span>
@@ -1221,6 +1332,7 @@ function ColumnMenu({
         </RP.Content>
       </RP.Portal>
       {editing ? <PropEditor prop={prop} open onOpenChange={setEditing} /> : null}
+      {retype ? <RetypeTitleDialog prop={prop} to={retype} rows={rowsFor()} onClose={() => setRetype(null)} onConfirm={() => (onRetypeTitle(retype), setRetype(null))} /> : null}
       <Dialog
         open={Boolean(impactPrompt)}
         onOpenChange={(o) => !o && setImpactPrompt(null)}
@@ -1252,5 +1364,41 @@ function ColumnMenu({
         ) : null}
       </Dialog>
     </RP.Root>
+  );
+}
+
+/** Preview before the title column converts: a few names before and after, and how many would be lost. */
+function RetypeTitleDialog({ prop, to, rows, onClose, onConfirm }: { prop: Prop; to: PropType; rows: { title: string; value: unknown }[]; onClose: () => void; onConfirm: () => void }) {
+  const pv = convertPreview(prop, to, rows);
+  const label = to === "text" ? "Text" : TYPE_LABEL[to];
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Change the title column to ${label}`} description="Every row keeps a title: it is built from this column's values.">
+      <div className="flex flex-col gap-3">
+        {pv.auto ? (
+          <p className="text-sm text-ink-2">{label} fills itself in, so the current values are replaced.</p>
+        ) : pv.samples.length ? (
+          <ul className="flex flex-col gap-1 text-sm">
+            {pv.samples.map((x, i) => (
+              <li key={i} className="flex items-center gap-2">
+                <span className="max-w-[45%] truncate text-ink-2">{x.before}</span>
+                <span className="text-ink-4">→</span>
+                <span className={cx("max-w-[45%] truncate", x.after ? "text-ink" : "text-ink-3")}>{x.after || "empty"}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-ink-3">No values yet.</p>
+        )}
+        {pv.lost ? <p className="text-sm text-danger">{pv.lost} of {pv.total} value{pv.total === 1 ? "" : "s"} can&apos;t convert and will be empty (shown as the fallback title). You can undo right after.</p> : null}
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={onConfirm}>
+            Change to {label}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }

@@ -6,7 +6,27 @@ export type PropOption = { id: string; name: string; color: OptionColor; group?:
 export type NumberFormat = { kind: "number"|"commas"|"percent"|"currency"; currency?: string /* ISO 4217 */; decimals?: number|null /* null = auto */;
   grouping?: "indian"|"international"|"none"; display?: "number"|"bar"|"ring"; divideBy?: number; color?: OptionColor };
 export type FType = "number"|"text"|"boolean"|"date"|"person"|"page"|"list"|"empty";
+/**
+ * The table's title settings, kept on its primary column (the one that carries `title`, else the type "title" one).
+ * A table without it behaves exactly as before: the title column is the row page's own name, editable.
+ */
+export type TitleConfig = {
+  /** "{<propId>} – {<propId>}": column ids in braces; backslash escapes a brace or backslash. Set: the title is derived from it. */
+  template?: string;
+  /** Shown when every part is empty. Default "Untitled". */
+  fallback?: string;
+  prefix?: string;
+  suffix?: string;
+  date?: "full"|"dmy"|"mdy"|"ymd"|"relative"|"month";
+  number?: NumberFormat;
+  person?: "name"|"initials";
+  /** Derive titles for new rows too (default true). False: only when a source column is edited. */
+  autoFill?: boolean;
+  /** The row page heading: the derived title, or the unformatted values (default "title"). */
+  heading?: "title"|"raw";
+};
 export type PropConfig = {
+  title?: TitleConfig;
   number?: NumberFormat;
   date?: { format: "full"|"dmy"|"mdy"|"ymd"|"relative"|"month"; time: "none"|"12h"|"24h"; range: boolean };
   person?: { limit: 1|null };

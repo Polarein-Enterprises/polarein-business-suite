@@ -20,6 +20,8 @@ import { parseReckonProject } from "./reckon";
 import { rowsChanged, rowWritten, tableNotify } from "./table-engine";
 import { logEvent, recordRename } from "./analytics";
 import { getCurrentUser } from "./session";
+import { getProps } from "./databases";
+import { isDerived, primaryOf } from "@/lib/title";
 
 const { pages, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -304,6 +306,10 @@ export async function updatePageMeta(pageId: string, patch: { title?: string; ic
     const v = z.object({ title: z.string().max(500).optional(), iconEmoji: emoji.optional() }).parse(patch);
     const page = await requirePage(user, uuid.parse(pageId));
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to edit it.");
+    if (v.title !== undefined && v.title !== page.title && page.parentId) {
+      const [parent] = await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, page.parentId));
+      if (parent?.kind === "database" && isDerived(primaryOf(await getProps(page.parentId)))) throw new AppError("VALIDATION", "This row's title comes from the table's title column. Edit that column instead.");
+    }
     await db.update(pages).set({ ...v, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, page.id));
     if (v.title !== undefined && v.title !== page.title) recordRename(user.id, page.id, page.title, v.title);
     if (v.title !== undefined && page.parentId) await rowWritten(db, page.id); // 1D: formulas can read a row's title

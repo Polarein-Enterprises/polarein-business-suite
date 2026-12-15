@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Prop, Row } from "@/lib/props/types";
 import { threadsOf } from "@/lib/threads";
 import { db, schema } from "./db";
+import { deriveTitle, isDerived, primaryOf } from "@/lib/title";
 import { attachLinks, withReadValues } from "./relations";
 import type { CurrentUser } from "./session";
 
@@ -90,7 +91,11 @@ export async function getRowContext(user: CurrentUser, page: { id: string; paren
   await attachLinks(user, props, [{ id: page.id, props: values }]);
   const meta = row && { createdAt: row.createdAt.toISOString(), createdBy: row.createdBy, editedAt: row.editedAt?.toISOString() ?? null, editedBy: row.editedBy, number: row.number };
   const [fresh] = await withReadValues(user, parent.id, [{ id: page.id, title: "", props: values, computed: row?.computed ?? {}, meta: meta! }], props, people);
-  return { database: { id: parent.id, title: parent.title }, props, values, computed: fresh?.computed ?? row?.computed ?? {}, meta, people };
+  // A derived title (a non-text title column or a template) is read-only on the row page; its heading can show the raw values.
+  const primary = primaryOf(props);
+  const ctx = { people: new Map(people.map((p) => [p.id, { name: p.name }])) };
+  const titleLock = isDerived(primary) ? { from: primary!.config?.title?.template ? "the table's title template" : `the ${primary!.name} column`, raw: primary!.config?.title?.heading === "raw" ? deriveTitle({ id: page.id, title: "", props: values, computed: fresh?.computed ?? row?.computed ?? {}, meta }, props, ctx, { raw: true }) : null } : null;
+  return { database: { id: parent.id, title: parent.title }, props, values, computed: fresh?.computed ?? row?.computed ?? {}, meta, people, titleLock };
 }
 
 /** Saved table templates in my workspace, newest first. */

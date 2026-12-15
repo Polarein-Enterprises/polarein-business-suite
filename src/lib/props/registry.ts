@@ -607,7 +607,7 @@ export const calcsOf = (p: AnyProp) => REGISTRY[p.type === "formula" || p.type =
 export function remapIds(config: PropConfig, idMap: Map<string, string> | Record<string, string>): PropConfig {
   const get = (s: string) => (idMap instanceof Map ? idMap.get(s) : Object.hasOwn(idMap, s) ? idMap[s] : undefined);
   const walk = (v: unknown): unknown => {
-    if (typeof v === "string") return get(v) ?? v;
+    if (typeof v === "string") return get(v) ?? v.replace(/\{([0-9a-f-]{36})\}/g, (m, id: string) => (get(id) ? `{${get(id)}}` : m)); // title templates hold ids in braces
     if (Array.isArray(v)) return v.map(walk);
     if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "text" ? x : walk(x)]));
     return v;

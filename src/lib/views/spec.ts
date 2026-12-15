@@ -57,6 +57,8 @@ export type ViewSpec = {
   colorRules: { filter: FilterGroup; color: OptionColor; target: "row" | string }[];
   subItems?: "nested" | "flat" | "top";
   defaultTemplateId?: string | null;
+  /** Table view's title column: which column carries the row Open button (default the first visible), and whether the primary column is pinned first. */
+  titleView?: { openPropId?: string | null; pin?: boolean };
   /** 7.2.19 workload: missing or stale property ids fall back to defaults in src/lib/views/workload.ts. capacity is per person per day;
    * weekCapacity overrides a person's week (default 5 × the day); weekends false hides Sat/Sun and keeps work off them. */
   workload?: {
@@ -237,6 +239,7 @@ const FIELDS = {
   colorRules: z.array(z.object({ filter: filterGroup, color: z.enum(COLORS), target: z.string().min(1).max(64) })).max(50),
   subItems: z.enum(["nested", "flat", "top"]).optional(),
   defaultTemplateId: z.string().uuid().nullable().optional(),
+  titleView: z.object({ openPropId: propId.nullable().optional(), pin: z.boolean().optional() }).optional(),
   workload: z
     .object({
       personPropId: propId.optional(),
@@ -337,16 +340,17 @@ export function readViewSpec(raw: unknown, props: Pick<Prop, "id">[]): ViewSpec 
   out.props = out.props.filter((p) => known.has(p.id) && !seen.has(p.id) && seen.add(p.id));
   for (const p of props) if (!seen.has(p.id)) out.props.push({ id: p.id, visible: true });
   if (out.card?.filesPropId && !known.has(out.card.filesPropId)) out.card = { ...out.card, filesPropId: undefined };
+  if (out.titleView?.openPropId && !known.has(out.titleView.openPropId)) out.titleView = { ...out.titleView, openPropId: null };
   if (out.calendar && !known.has(out.calendar.datePropId)) delete out.calendar;
   if (out.timeline && !known.has(out.timeline.startPropId)) delete out.timeline;
   if (out.chart && [out.chart.x?.propId, out.chart.y.propId, out.chart.split].some((id) => id && !known.has(id))) delete out.chart;
   return out;
 }
 
-/** Columns in view order: visible ones only, title always first-class (never hidden). */
+/** Columns in view order: visible ones only. The title column can't be hidden except in a table view. */
 export function visibleProps<P extends Pick<Prop, "id" | "type">>(spec: ViewSpec, props: P[]): P[] {
   const byId = new Map(props.map((p) => [p.id, p]));
   const ordered = spec.props.map((v) => ({ v, p: byId.get(v.id) })).filter((x): x is { v: ViewProp; p: P } => Boolean(x.p));
   for (const p of props) if (!spec.props.some((v) => v.id === p.id)) ordered.push({ v: { id: p.id, visible: true }, p });
-  return ordered.filter((x) => x.v.visible || x.p.type === "title").map((x) => x.p);
+  return ordered.filter((x) => x.v.visible || (x.p.type === "title" && spec.type !== "table")).map((x) => x.p);
 }

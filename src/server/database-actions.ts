@@ -16,6 +16,7 @@ import { BUILTIN_TEMPLATES, instantiate, type DefConfig, type Definition } from 
 import { defaultOptions, descriptionSchema, parseConfig } from "@/lib/props/registry";
 import type { PropConfig } from "@/lib/props/types";
 import { PAYROLL_MONTHS_META } from "@/lib/templates/salary";
+import { canBeTemplatePart, canBeTitle, parseTemplate, planSwap, primaryOf, swapColumns, swapRow, titleConfigSchema, type TitleConfig } from "@/lib/title";
 import { defaultSpec, readViewSpec } from "@/lib/views/spec";
 import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
@@ -24,7 +25,7 @@ import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeam
 import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
 import { linkPayrollMonthRows, onlyViewable } from "./relations";
 import { getCurrentUser, type CurrentUser } from "./session";
-import { compileAll, compileFormula, crossCycleMessage, crossRels, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute, tableNotify } from "./table-engine";
+import { compileAll, compileFormula, crossCycleMessage, crossRels, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute, syncTitles, tableNotify } from "./table-engine";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -387,6 +388,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
           const partner = await syncRelationPartner(tx, user, database, prop.id, (prop.config as PropConfig)?.relation, nextCfg.relation);
           nextCfg = partner ? { ...nextCfg, relation: partner } : nextCfg;
         }
+        if (prop.config?.title) nextCfg = { ...nextCfg, title: prop.config.title }; // the property editor doesn't carry the title settings
         const candidate = { ...prop, name: v.name ?? prop.name, config: nextCfg } as Parameters<typeof findCrossCycle>[1]["prop"];
         await requireCrossTargets(user, candidate, all);
         await assertNoCrossCycle(tx, database.id, candidate);
@@ -421,11 +423,13 @@ export async function updateProp(propId: string, patch: { name?: string; options
 export async function changePropType(propId: string, type: Prop["type"], confirmed = false) {
   return run(async () => {
     const user = await getCurrentUser();
-    const to = propType.exclude(["title"]).parse(type);
+    const to = propType.parse(type);
     const { prop, database } = await requireProp(user, propId);
     requireUnlockedSchema(database);
-    if (prop.type === "title") throw new AppError("VALIDATION", "The title column can't change type.");
     if (prop.type === to) return;
+    const primary = primaryOf(await getProps(database.id));
+    if (primary?.id === prop.id) return changePrimaryType(user, prop, database, to === "title" ? "text" : to, confirmed === true);
+    if (to === "title") throw new AppError("VALIDATION", "Use Set as title column to make this column the title.");
     requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed === true);
     await db.transaction(async (tx) => {
       const rows = await tx.select({ id: pages.id, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
@@ -447,13 +451,138 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
   });
 }
 
+type TitleSnapshot = { type: Prop["type"]; options: Prop["options"]; config: PropConfig; rows: { id: string; title: string; value: unknown }[] };
+
+/** Changes the title column's type in place (src/lib/title.ts): the names convert like any column's values; a Text target makes it the plain title column. Returns what undoes it. */
+async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropConfig }, database: Awaited<ReturnType<typeof requireDatabase>>, to: Prop["type"], confirmed: boolean) {
+  if (!canBeTitle(to)) throw new AppError("VALIDATION", "The title column can be Text, Number, Date, Select, Email, URL, Phone, ID, Formula, Created time or Person.");
+  if (prop.type !== "title") requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed);
+  return db.transaction(async (tx) => {
+    const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
+    const undo: TitleSnapshot = { type: prop.type, options: prop.options, config: prop.config, rows: rows.map((r) => ({ id: r.id, title: r.title, value: prop.type === "title" ? null : (r.props?.[prop.id] ?? null) })) };
+    const settings = prop.config?.title ?? {};
+    let type: Prop["type"] = to;
+    let out: { options: Prop["options"]; values: unknown[] };
+    if (to === "text") {
+      type = "title"; // a Text title is the page's own name
+      out = { options: [], values: rows.map(() => null) };
+    } else out = convertColumn(prop.type === "title" ? ({ ...prop, type: "text" } as never) : prop, to, rows.map((r) => (prop.type === "title" ? r.title || null : (r.props?.[prop.id] ?? null))));
+    const config: PropConfig = type === "title" ? (Object.keys(settings).length ? { title: settings } : {}) : { title: settings };
+    await tx.update(databaseProps).set({ type, options: out.options, config }).where(eq(databaseProps.id, prop.id));
+    for (const [i, r] of rows.entries()) {
+      const props = { ...r.props };
+      if (out.values[i] === null || out.values[i] === undefined) delete props[prop.id];
+      else props[prop.id] = out.values[i];
+      await tx.update(pages).set({ props }).where(eq(pages.id, r.id));
+    }
+    await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
+    await recompute(tx, database, null, [prop.id]);
+    return { undo };
+  });
+}
+
+/** Puts the title column back as a snapshot from changePropType's `undo` left it (names, values, type, settings). */
+export async function restoreTitleColumn(propId: string, snapshot: TitleSnapshot) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z
+      .object({ type: propType, options, config: z.record(z.string(), z.unknown()), rows: z.array(z.object({ id: uuid, title: z.string().max(500), value: z.unknown() })).max(50_000) })
+      .parse(snapshot);
+    const { prop, database } = await requireProp(user, propId);
+    requireUnlockedSchema(database);
+    const settings = z.object({ title: titleConfigSchema.optional() }).parse(v.config).title;
+    const config = { ...parseConfig(v.type, v.config), ...(settings ? { title: settings } : {}) } as PropConfig;
+    await db.transaction(async (tx) => {
+      await tx.update(databaseProps).set({ type: v.type, options: v.options, config }).where(eq(databaseProps.id, prop.id));
+      for (const r of v.rows) {
+        const [row] = await tx.select({ props: pages.props }).from(pages).where(and(eq(pages.id, r.id), eq(pages.parentId, database.id))).for("update");
+        if (!row) continue;
+        const props = { ...row.props };
+        if (r.value === null || r.value === undefined) delete props[prop.id];
+        else props[prop.id] = r.value;
+        await tx.update(pages).set({ title: r.title, props }).where(eq(pages.id, r.id));
+      }
+      await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
+      await recompute(tx, database, null, [prop.id]);
+    });
+  });
+}
+
+/** Makes another column the title column (Airtable's primary field); the old title becomes a normal Text column with its values. */
+export async function setTitleColumn(propId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const { prop, database } = await requireProp(user, propId);
+    requireUnlockedSchema(database);
+    const all = await getProps(database.id);
+    const plan = planSwap(all, prop.id);
+    if ("error" in plan) throw new AppError("VALIDATION", plan.error);
+    const old = all.find((p) => p.id === plan.oldId)!;
+    const next = swapColumns(plan, old, prop);
+    await db.transaction(async (tx) => {
+      const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
+      await tx.update(databaseProps).set({ type: next.old.type, config: next.old.config, options: next.old.type === "text" ? [] : old.options }).where(eq(databaseProps.id, old.id));
+      await tx.update(databaseProps).set({ type: next.target.type, config: next.target.config, options: next.target.type === "title" ? [] : prop.options }).where(eq(databaseProps.id, prop.id));
+      for (const r of rows) {
+        const out = swapRow(plan, { title: r.title, props: r.props ?? {} });
+        await tx.update(pages).set({ title: out.title, props: out.props }).where(eq(pages.id, r.id));
+      }
+      await tx.execute(sql`update pages set computed = computed - ${old.id}::text - ${prop.id}::text where parent_id = ${database.id}`);
+      await recompute(tx, database, null, [old.id, prop.id]);
+    });
+  });
+}
+
+const titleSettingsInput = z.object({ template: z.string().max(500).nullable(), settings: titleConfigSchema.omit({ template: true }) });
+
+/**
+ * Saves the table's title settings (src/lib/title.ts) on its primary column and rewrites every row's title.
+ * `template` holds column ids in braces (null: the title comes from the primary column alone). Starting a template
+ * on a plain title column keeps the typed names in a new Text column first.
+ */
+export async function updateTitleSettings(databaseId: string, input: { template: string | null; settings: Omit<TitleConfig, "template"> }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = titleSettingsInput.parse(input);
+    const database = await requireDatabase(user, databaseId);
+    requireUnlockedSchema(database);
+    const all = await getProps(database.id);
+    const primary = primaryOf(all);
+    if (!primary) throw new AppError("VALIDATION", "This table has no title column.");
+    const template = v.template?.trim() ? v.template : null;
+    if (template) {
+      for (const x of parseTemplate(template)) {
+        const p = "ref" in x ? all.find((a) => a.id === x.ref) : null;
+        if ("ref" in x && (!p || !canBeTemplatePart(p.type))) throw new AppError("VALIDATION", "The template uses a column that can't be part of a title.");
+      }
+    }
+    const clean = Object.fromEntries(Object.entries({ ...v.settings, ...(template ? { template } : {}) }).filter(([, x]) => x !== undefined && x !== "")) as TitleConfig;
+    await db.transaction(async (tx) => {
+      if (template && primary.type === "title" && !primary.config?.title?.template) {
+        const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt)));
+        if (rows.some((r) => r.title)) {
+          const id = crypto.randomUUID();
+          const last = (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p;
+          await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: `${primary.name} (before template)`.slice(0, 100), type: "text", options: [], config: {}, description: null, position: generateKeyBetween(last ?? null, null) });
+          for (const r of rows) if (r.title) await tx.update(pages).set({ props: { ...(r.props ?? {}), [id]: r.title } }).where(eq(pages.id, r.id));
+        }
+      }
+      const { title: _was, ...rest } = primary.config ?? {};
+      const config: PropConfig = Object.keys(clean).length || primary.type !== "title" ? { ...rest, title: clean } : rest;
+      await tx.update(databaseProps).set({ config }).where(eq(databaseProps.id, primary.id));
+      await syncTitles(tx, database, await loadProps(tx, database.id), null, null, true);
+      await tableNotify(tx, database.id);
+    });
+  });
+}
+
 /** Deletes a column and its values. The title column stays. Formulas that read it show an error until edited. Dependents (TB-13) need `confirmed`. */
 export async function deleteProp(propId: string, confirmed = false) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
     requireUnlockedSchema(database);
-    if (prop.type === "title") throw new AppError("VALIDATION", "The title column can't be deleted.");
+    if (prop.type === "title" || prop.config?.title) throw new AppError("VALIDATION", "Every row needs a title column. Set another column as the title first, then delete this one.");
     requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed === true);
     await db.transaction(async (tx) => {
       const pairedId = prop.type === "relation" ? (prop.config as PropConfig)?.relation?.pairedPropId : null;

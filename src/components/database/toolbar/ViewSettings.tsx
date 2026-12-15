@@ -122,6 +122,11 @@ export function ViewSettings({
               </>
             ) : null}
           </div>
+          {spec.type === "table" && !disabled ? (
+            <button type="button" className={typeItem} onClick={() => window.dispatchEvent(new Event("pbs:title-settings"))}>
+              <IconGear size={14} /> Title settings
+            </button>
+          ) : null}
           {props.length ? <ColorRulesSection props={props} rules={spec.colorRules} onChange={(colorRules) => onSpec({ colorRules })} /> : null}
           {saved ? (
             <div className="flex flex-col border-t border-line pt-2">

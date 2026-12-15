@@ -118,6 +118,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const [row, extras] = page.deletedAt ? [null, null] : await Promise.all([getRowContext(user, page), getPageExtras(user, page)]);
   return (
     <PageView
+      titleLock={row?.titleLock ?? undefined}
       key={page.id}
       page={{ id: page.id, title: page.title, iconEmoji: page.iconEmoji, inTrash: Boolean(page.deletedAt) }}
       home={homeLink}

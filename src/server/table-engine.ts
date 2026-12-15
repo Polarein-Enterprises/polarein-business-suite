@@ -19,6 +19,7 @@ import { compile, evaluate, formulaConfig } from "@/lib/formula";
 import type { DefConfig } from "@/lib/db-templates";
 import { REGISTRY, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropConfig, Row } from "@/lib/props/types";
+import { deriveTitle, isDerived, parseTemplate, primaryOf } from "@/lib/title";
 import { calculate, compileFilter, type ViewCtx } from "@/lib/views/apply";
 import type { FilterGroup } from "@/lib/views/spec";
 import type { db as Db } from "./db";
@@ -243,6 +244,7 @@ export async function recompute(tx: Tx, database: { id: string; workspaceId: str
     }
     out = rows.map(({ id, computed }) => ({ id, computed }));
   }
+  await syncTitles(tx, database, props, rowIds, changed);
   await tableNotify(tx, database.id); // 7.2.15: every write path ends here; dependents notify in their own recursion
   if (hops >= MAX_HOPS) return out;
   for (const dep of await dependents(tx, database.id, dirty)) {
@@ -253,6 +255,34 @@ export async function recompute(tx: Tx, database: { id: string; workspaceId: str
     if (from.length) out = out.concat(await recompute(tx, { id: dep.tableId, workspaceId: database.workspaceId }, from.map((r) => r.id), dep.propIds, hops + 1));
   }
   return out;
+}
+
+/**
+ * Keeps pages.title in step with the table's title settings (src/lib/title.ts): a derived title (a non-text title
+ * column, or a template) is recomputed for the rows touched. `changed` is the columns written (null: a new or
+ * backfilled row); a write that touches no source column skips it, and autoFill false skips rows nobody edited.
+ */
+export async function syncTitles(tx: Tx, database: { id: string; workspaceId: string }, props: Prop[], rowIds: string[] | null, changed: string[] | null, force = false) {
+  const primary = primaryOf(props);
+  if (!primary || !isDerived(primary)) return;
+  const cfg = primary.config?.title ?? {};
+  if (!force) {
+    if (cfg.autoFill === false && !changed) return;
+    if (changed) {
+      const sources = new Set([primary.id, ...(cfg.template ? parseTemplate(cfg.template).flatMap((x) => ("ref" in x ? [x.ref] : [])) : [])]);
+      const dirty = downstream(props, changed);
+      if (![...sources].some((id) => dirty.has(id))) return;
+    }
+  }
+  const [ctx, recs] = await Promise.all([
+    engineCtx(tx, database.workspaceId),
+    tx.select(rowCols).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt), rowIds ? inArray(pages.id, rowIds) : undefined)),
+  ]);
+  const write = recs.map((r) => ({ id: r.id, title: deriveTitle(toRow(r), props, ctx), was: r.title })).filter((r): r is { id: string; title: string; was: string } => r.title !== null && r.title !== r.was);
+  for (let i = 0; i < write.length; i += CHUNK) {
+    const values = sql.join(write.slice(i, i + CHUNK).map((r) => sql`(${r.id}::uuid, ${r.title})`), sql`, `);
+    await tx.execute(sql`update pages set title = v.t from (values ${values}) as v(id, t) where pages.id = v.id`);
+  }
 }
 
 /** ponytail: a change reaches at most 10 tables deep; cycles are refused on save (findCrossCycle), this is the backstop. */

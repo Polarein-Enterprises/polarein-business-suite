@@ -178,6 +178,7 @@ export function PageView({
   level = "edit",
   publicLink = null,
   exportOff = false,
+  titleLock,
 }: {
   page: { id: string; title: string; iconEmoji: string | null; inTrash: boolean };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -192,6 +193,8 @@ export function PageView({
   lastEdited?: { name: string | null; at: string } | null;
   /** A table row's property bar, shown under the title unless the page hides it. */
   properties?: ReactNode;
+  /** The row's title is derived from the table's title column or template: read-only here; `raw` is the unformatted values to show instead. */
+  titleLock?: { from: string; raw: string | null };
   /** My access (7.6): below edit the page is read-only; comment keeps commenting. */
   level?: Level;
   /** The live public link's level, for the "anyone with the link" banner (7.6.12). */
@@ -344,9 +347,9 @@ export function PageView({
             <textarea
               ref={titleRef}
               rows={1}
-              value={title}
+              value={titleLock?.raw ?? title}
               maxLength={500}
-              readOnly={locked}
+              readOnly={locked || Boolean(titleLock)}
               onChange={(e) => saveTitle(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -355,12 +358,13 @@ export function PageView({
                 }
               }}
               placeholder="Untitled"
-              autoFocus={!page.title && !locked}
+              autoFocus={!page.title && !locked && !titleLock}
               aria-label="Page title"
               style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
               className="w-full resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
             />
           </CoverHero>
+          {titleLock ? <p className="text-sm text-ink-3">This title comes from {titleLock.from}. {titleLock.raw ? "Showing the unformatted values. " : ""}Edit it there.</p> : null}
           {canEdit ? <PageStats pageId={page.id} /> : null}
           {opts.showBacklinks ? <Backlinks links={backlinks} /> : null}
         </header>

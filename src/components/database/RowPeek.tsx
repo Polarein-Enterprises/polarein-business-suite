@@ -18,6 +18,7 @@ import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconChevronDown, IconChevronUp } from "@/components/ui/icons";
 import { RepeatMenu } from "./RepeatMenu";
 import { RowProps } from "./RowProps";
+import { titleEditable } from "@/lib/title";
 import { TitleInput, type Person } from "./cells";
 
 const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level }>;
@@ -135,11 +136,11 @@ export function RowPeek({
           {row.iconEmoji ? <span className="text-3xl leading-none">{row.iconEmoji}</span> : null}
           <TitleInput
             value={row.title}
-            readOnly={readOnly}
+            readOnly={readOnly || !titleEditable(props)}
             onCommit={onTitle}
             aria-label="Row title"
             // A long title ends in an ellipsis; hovering shows all of it.
-            title={row.title || undefined}
+            title={titleEditable(props) ? row.title || undefined : `${row.title} (comes from the table's title column or template)`}
             className="h-11 w-full min-w-0 truncate bg-transparent text-2xl font-bold text-ink outline-none placeholder:text-ink-4 min-[640px]:text-3xl"
           />
           <RepeatMenu key={row.id} rowId={row.id} />
