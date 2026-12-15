@@ -15,6 +15,10 @@ export const securitySchema = z
     publicForms: z.boolean().default(true),
     /** Off: only owners and admins can export pages and tables. */
     pageExport: z.boolean().default(true),
+    /** The highest level any guest (client) can be given on a page or meeting (7.6 client_max_level). */
+    clientMaxLevel: z.enum(["view", "comment", "edit"]).default("comment"),
+    /** Off: only owners and admins can share with a guest (7.6 members_can_share_with_clients). */
+    membersShareWithClients: z.boolean().default(true),
   })
   .strict();
 export type Security = z.infer<typeof securitySchema>;
@@ -31,3 +35,6 @@ const byRule = (rule: "admins" | "members", role: OrgRole) => canManageOrg(role)
 export const canInvite = (s: Security, role: OrgRole) => byRule(s.invite, role);
 export const canCreateTeamspace = (s: Security, role: OrgRole) => byRule(s.createTeamspaces, role);
 export const canExport = (s: Security, role: OrgRole) => s.pageExport || canManageOrg(role);
+
+/** May this person share with a guest (client)? Owners and admins always; members when the organisation allows it. Guests never. */
+export const canShareWithClients = (s: Security, role: OrgRole) => s.allowGuests && role !== "guest" && (canManageOrg(role) || s.membersShareWithClients);

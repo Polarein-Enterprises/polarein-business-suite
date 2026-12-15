@@ -15,6 +15,7 @@ import { dayGroups, INBOX_TABS, inboxHref, inboxSentence, inTab, type InboxDetai
 import { useMotionTokens } from "@/lib/motion";
 import { timeAgo } from "@/lib/teamspace";
 import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-actions";
+import { respondRsvp } from "@/server/meeting-actions";
 
 type Item = { id: string; kind: string; createdAt: string; readAt: string | null; archivedAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorId: string | null; actorName: string | null; detail?: InboxDetail };
 type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
@@ -175,7 +176,7 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
   const unread = !i.readAt;
   const ago = <span suppressHydrationWarning>{/* relative to the reader's clock */}{timeAgo(new Date(i.createdAt))}</span>;
   return (
-    <li style={{ "--i": Math.min(n, 8) } as React.CSSProperties} className="enter group relative flex items-start">
+    <li style={{ "--i": Math.min(n, 8) } as React.CSSProperties} className="enter group relative flex flex-wrap items-start">
       <Link
         ref={rowRef}
         href={inboxHref(i)}
@@ -210,7 +211,34 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
         <IconButton size="sm" label={unread ? "Mark as read" : "Mark as unread"} shortcut="U" icon={unread ? <IconCheck size={14} /> : <IconUnread size={14} />} onClick={onRead} />
         <IconButton size="sm" label={i.archivedAt ? "Move to Inbox" : "Archive"} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
       </div>
+      {i.kind === "meeting" && i.detail?.invite && !i.archivedAt ? <InviteReply meetingId={i.pageId} /> : null}
     </li>
+  );
+}
+
+/** An invitation's reply (RSVP): Yes, Maybe or No, next to the row (a meeting page has the same buttons). */
+function InviteReply({ meetingId }: { meetingId: string }) {
+  const [state, setState] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reply = async (v: "accepted" | "tentative" | "declined", label: string) => {
+    setError(null);
+    const r = await respondRsvp(meetingId, v);
+    if (r.ok) setState(label);
+    else setError(r.error);
+  };
+  return (
+    <div role="group" aria-label="Reply to the invitation" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+      {state ? (
+        <span role="status" className="text-sm text-ink-3">You replied {state}.</span>
+      ) : (
+        <>
+          <Button size="sm" variant="secondary" onClick={() => void reply("accepted", "Yes")}>Yes</Button>
+          <Button size="sm" variant="secondary" onClick={() => void reply("tentative", "Maybe")}>Maybe</Button>
+          <Button size="sm" variant="ghost" onClick={() => void reply("declined", "No")}>No</Button>
+        </>
+      )}
+      {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
+    </div>
   );
 }
 

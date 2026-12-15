@@ -31,7 +31,7 @@ export function OrgSecurity({ initial, canEdit }: { initial: Security; canEdit: 
         ))}
       </select>
     ));
-  const toggle = (k: "allowGuests" | "publicLinks" | "publicForms" | "pageExport", label: string, on: string, off: string) =>
+  const toggle = (k: "allowGuests" | "publicLinks" | "publicForms" | "pageExport" | "membersShareWithClients", label: string, on: string, off: string) =>
     row(k, label, v[k] ? on : off, (id, d) => <Switch id={id} aria-describedby={d} checked={v[k]} onChange={(x) => put(k, x)} />);
 
   return (
@@ -46,6 +46,14 @@ export function OrgSecurity({ initial, canEdit }: { initial: Security; canEdit: 
         <Section title="Sharing outside the organisation">
           {toggle("publicLinks", "Allow public share links", "Anyone with the link can open pages shared to the web.", "New links are refused and existing links stop working. They aren't deleted: turning this back on restores them.")}
           {toggle("publicForms", "Allow public forms", "Table forms can take responses from anyone with the link.", "Forms stop taking responses and new ones can't be opened. Turning this back on restores them.")}
+          {toggle("membersShareWithClients", "Members can share with guests", "Anyone with Full access to a page or meeting can share it with a guest (client).", "Only owners and admins can share pages and meetings with guests.")}
+          {row("clientMaxLevel", "Highest access for guests", "No guest can be given more than this on a page or meeting.", (id, d) => (
+            <select id={id} aria-describedby={d} value={v.clientMaxLevel} onChange={(e) => put("clientMaxLevel", e.target.value as Security["clientMaxLevel"])} className={`${selectClass} w-auto`}>
+              <option value="view">Can view</option>
+              <option value="comment">Can comment</option>
+              <option value="edit">Can edit</option>
+            </select>
+          ))}
           {toggle("pageExport", "Allow page export", "Everyone who can open a page or table can export it.", "Only owners and admins can export pages and tables.")}
         </Section>
       </fieldset>

@@ -2,7 +2,7 @@
  * 7.3 MT-13/MT-14: what a person may see of a meeting, and audio retention dates. Pure.
  * Levels come from the meeting's page (src/server/meetings/access.ts): owner full, attendees edit, shares as given.
  */
-import { maxLevel, roleLevel, type Level } from "../access";
+import { atLeast, maxLevel, roleLevel, type Level } from "../access";
 import type { TeamspaceRole } from "../teamspace-roles";
 
 export type Scope = { summary: boolean; action_items: boolean; notes: boolean; transcript: boolean; audio: boolean };
@@ -17,6 +17,34 @@ export const CONTEXT_VIEW: Scope = { summary: true, action_items: true, notes: f
 
 export type ScopeRow = { includeActionItems: boolean; includeNotes: boolean; includeTranscript: boolean; includeAudio: boolean };
 export const scopeOf = (r: ScopeRow): Scope => ({ summary: true, action_items: r.includeActionItems, notes: r.includeNotes, transcript: r.includeTranscript, audio: r.includeAudio });
+
+/** Parts a share row switches beyond Scope: the agenda, the join link and the attendee names. Everyone but a scoped share sees them. */
+export type Reveal = { agenda: boolean; join_link: boolean; attendees: boolean };
+export const REVEAL_ALL: Reveal = { agenda: true, join_link: true, attendees: true };
+export const revealOf = (r: { includeAgenda: boolean; includeJoinLink: boolean; includeAttendees: boolean }): Reveal => ({ agenda: r.includeAgenda, join_link: r.includeJoinLink, attendees: r.includeAttendees });
+/** Owner and attendees see all; a share shows what its row switches on (no row: all); context grants show all. */
+export function meetingReveal(input: { isOwner: boolean; isAttendee: boolean; shares: (Reveal | null)[]; context?: boolean }): Reveal {
+  if (input.isOwner || input.isAttendee || input.context) return REVEAL_ALL;
+  const rows = input.shares.map((r) => r ?? REVEAL_ALL);
+  return { agenda: rows.some((r) => r.agenda), join_link: rows.some((r) => r.join_link), attendees: rows.some((r) => r.attendees) };
+}
+
+/** The highest level an organisation lets a client (guest) have; a guest's level is clipped to it. */
+export const capLevel = (l: Level | null, max: Level): Level | null => (l && !atLeast(max, l) ? max : l);
+
+/** Parts of a meeting a client sees with this scope: for the "View as client" preview. */
+export function clientParts(scope: Scope, reveal: Reveal) {
+  return [
+    { id: "summary", label: "Summary", on: scope.summary },
+    { id: "action_items", label: "Action items", on: scope.action_items },
+    { id: "agenda", label: "Agenda", on: reveal.agenda },
+    { id: "join_link", label: "Join link", on: reveal.join_link },
+    { id: "attendees", label: "Attendee names", on: reveal.attendees },
+    { id: "notes", label: "Enhanced notes", on: scope.notes },
+    { id: "transcript", label: "Transcript", on: scope.transcript },
+    { id: "audio", label: "Audio", on: scope.audio },
+  ] as const;
+}
 
 /**
  * The parts a person sees. Owner and attendees see everything (their own notepad only — "notes" here means the

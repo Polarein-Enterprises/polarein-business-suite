@@ -3,13 +3,16 @@
  * or failed provider never loses the meeting; the result is ready, needs_connection (add a key or connect) or failed
  * (plain message, retry). Share to attendees is an in-app notification only; nothing is sent outside.
  */
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { PLATFORM_LABEL, type PlatformId } from "../../lib/integrations";
 import { db, schema } from "../db";
-import { MeetingError, meetingAudit, notify, requireMeeting, workspaceMeta, type User } from "./core";
+import { z } from "zod";
+import { MeetingError, meetingAccess, meetingAudit, notify, requireMeeting, workspaceMeta, type User } from "./core";
+import { addAttendees } from "./people";
 import { PLATFORMS, type LinkResult } from "./platforms";
 
 const { meetings, meetingAttendees, pages, users } = schema;
+const uuid = z.uuid();
 type Fetch = typeof fetch;
 
 /** Creates the link on `platform` for a saved meeting and stores the outcome. Never throws. */
@@ -63,4 +66,56 @@ export async function notifyLinkTo(user: User, meetingId: string, title: string,
   await notify(db, { workspaceId: user.workspaceId, userIds: to, actorId: user.id, meetingId, sourceId: `meeting-link:${meetingId}:${Date.now()}`, subject: `shared the join link for ${title}` });
   await meetingAudit(db, user, meetingId, "link_shared", { count: to.length });
   return { notified: to.length };
+}
+
+/**
+ * Drop the join link on a person, or "Share link to…" with several: each gets an in-app note and nothing else. Someone
+ * who isn't on the meeting can't open the link, so they are listed in `needsAdd` and nothing happens until the caller
+ * asks again with addMissing (after the person confirms): then they're added as attendees (and invited) first. A client
+ * whose share hides the join link is refused with the reason.
+ */
+export async function shareLinkTo(user: User, meetingId: string, rawIds: unknown, opts: { addMissing?: boolean } = {}) {
+  const a = await requireMeeting(user, meetingId, "edit");
+  if (!a.meeting.joinUrl || a.meeting.platformStatus !== "ready") throw new MeetingError("CONFLICT", "This meeting has no link to share yet.");
+  const ids = [...new Set(z.array(uuid).min(1, "Pick someone to send the link to.").max(50).parse(rawIds))].filter((i) => i !== user.id);
+  const people = await db.select({ u: users }).from(users).where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt)));
+  if (people.length !== ids.length) throw new MeetingError("VALIDATION", "Someone you picked isn't in this organisation.");
+  const access = await Promise.all(people.map(async ({ u }) => ({ u, a: await meetingAccess(u, meetingId) })));
+  const missing = access.filter((x) => !x.a).map((x) => ({ id: x.u.id, name: x.u.name, guest: x.u.role === "guest" }));
+  const blocked = access.filter((x) => x.a && !x.a.reveal.join_link);
+  if (blocked.length) throw new MeetingError("VALIDATION", `${blocked.map((b) => b.u.name).join(", ")} can't see the join link. Turn it on in Share first.`);
+  if (missing.length && !opts.addMissing) return { notified: 0, added: 0, needsAdd: missing };
+  if (missing.length) await addAttendees(user, meetingId, { userIds: missing.map((m) => m.id) });
+  const r = await notifyLinkTo(user, meetingId, a.title || "a meeting", ids);
+  return { ...r, added: missing.length, needsAdd: [] as typeof missing };
+}
+
+export type EmailDeps = { ready: boolean; mode: string; baseUrl: string; send: (mails: { to: string; subject: string; html: string; text: string }[], meta: { workspaceId: string; senderId: string; pageId: string; itemRef: string }) => Promise<{ to: string; status: string; error: string | null }[]> };
+
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+/**
+ * "Email the link": an opt-in, per click send to people who already have access, only when email is set up (smtp, or the
+ * log-only mode that writes to the outbox). Never automatic and never to anyone without an account on the meeting.
+ * ponytail: 25 recipients per click; the Send dialog's hourly limit isn't applied here.
+ */
+export async function emailLinkTo(user: User, meetingId: string, rawIds: unknown, deps: EmailDeps) {
+  const a = await requireMeeting(user, meetingId, "edit");
+  if (!deps.ready || (deps.mode !== "smtp" && deps.mode !== "log")) throw new MeetingError("CONFLICT", "Email isn't set up. An admin can set it up in Settings, Email.");
+  if (!a.meeting.joinUrl) throw new MeetingError("CONFLICT", "This meeting has no link to send yet.");
+  const ids = [...new Set(z.array(uuid).min(1, "Pick someone to email.").max(25, "Email up to 25 people at a time.").parse(rawIds))].filter((i) => i !== user.id);
+  const people = await db.select({ u: users }).from(users).where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt)));
+  const mails: { to: string; subject: string; html: string; text: string }[] = [];
+  for (const { u } of people) {
+    const acc = await meetingAccess(u, meetingId);
+    if (!acc) continue; // only people who already have access
+    const page = `${deps.baseUrl}/meetings/${meetingId}`;
+    const url = acc.reveal.join_link ? a.meeting.joinUrl : null;
+    const title = a.title || "Meeting";
+    const text = `${user.name} shared ${url ? "the join link for" : ""} "${title}".\n${url ? `Join: ${url}\n` : ""}Meeting page: ${page}\n`;
+    mails.push({ to: u.email, subject: `${title}${url ? ": join link" : ""}`, text, html: `<p>${esc(user.name)} shared ${url ? "the join link for " : ""}<b>${esc(title)}</b>.</p>${url ? `<p><a href="${esc(url)}">Join the call</a></p>` : ""}<p><a href="${esc(page)}">Open the meeting in PBS</a></p>` });
+  }
+  const sent = mails.length ? await deps.send(mails, { workspaceId: user.workspaceId, senderId: user.id, pageId: meetingId, itemRef: `meeting-link:${meetingId}` }) : [];
+  await meetingAudit(db, user, meetingId, "link_emailed", { count: sent.length });
+  return { emailed: sent.filter((x) => x.status !== "failed").length, failed: sent.filter((x) => x.status === "failed").length, skipped: ids.length - mails.length };
 }

@@ -3,7 +3,7 @@
 /*
  * 7.3 phase B: the meeting's video link on its page. Ready: platform, link, Copy, Open, Share to attendees (in-app
  * note), and for editors Regenerate, Change platform, Remove. Not ready: the plain reason and what to do. The chip is
- * draggable (data: the meeting id, never the link) so phase C's drop targets can invite people with it.
+ * draggable (data: the meeting id, never the link) so the attendee chips and the people list can take it as a drop (Attendees.tsx).
  */
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
@@ -14,6 +14,7 @@ import { PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integration
 import { meetingPlatformStates } from "@/server/integration-actions";
 import { regenerateJoinLink, removeJoinLink, shareJoinLink } from "@/server/meeting-actions";
 import { stateText, type PlatformState } from "../start/PlatformPicker";
+import { ShareLinkTo } from "./Attendees";
 import { act, type View } from "./shared";
 
 export const JOIN_LINK_DRAG_TYPE = "application/x-pbs-join-link";
@@ -61,7 +62,8 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
     return (
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <div
-          draggable
+          draggable={canEdit}
+          title={canEdit ? "Drag onto a person to send them the link" : undefined}
           onDragStart={(e) => (e.dataTransfer.setData(JOIN_LINK_DRAG_TYPE, view.id), (e.dataTransfer.effectAllowed = "copy"))}
           className="flex min-w-0 max-w-full cursor-grab items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-sm active:cursor-grabbing"
         >
@@ -82,6 +84,8 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
             Share to attendees
           </Button>
         ) : null}
+        {canEdit ? <ShareLinkTo view={view} fail={fail} onSaid={setShared} /> : null}
+        {canEdit ? <ShareLinkTo view={view} fail={fail} email onSaid={setShared} /> : null}
         {canEdit ? (
           <>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void create()}>
