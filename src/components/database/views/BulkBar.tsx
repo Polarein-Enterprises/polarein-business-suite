@@ -49,7 +49,9 @@ export function writeCells(act: Act, databaseId: string, cells: CellWrite[], tit
     async () => {
       const r = await setCells(databaseId, { cells, titles });
       if (!r.ok) return r;
-      if (r.data.rejected.length) alert(`${r.data.rejected.length} cell${r.data.rejected.length === 1 ? "" : "s"} couldn't be changed: ${r.data.rejected[0].error}`);
+      // The rest were saved (the route refresh brings them in); the view's act shows this as a toast.
+      const n = r.data.rejected.length;
+      if (n) return { ok: false as const, error: `${n} cell${n === 1 ? "" : "s"} couldn't be changed: ${r.data.rejected[0].error}` };
       return r;
     },
   );

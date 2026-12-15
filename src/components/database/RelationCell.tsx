@@ -12,6 +12,7 @@ import { searchRelationTargets, setRelationLinks } from "@/server/relation-actio
 import type { LinkItem } from "@/server/relations";
 import type { AnyProp } from "@/lib/props/registry";
 import { cx } from "@/components/ui/cx";
+import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { IconCheck, IconPlus } from "@/components/ui/icons";
 
 type TargetOption = { id: string; title: string; iconEmoji: string | null };
@@ -77,6 +78,7 @@ export function RelationCell({
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState<LinkItem[] | null>(null);
   const [, start] = useTransition();
+  const toast = useUndo(6000);
 
   useEffect(() => setDraft(null), [value]);
   const current = draft ?? normalizeLinks(value);
@@ -125,7 +127,7 @@ export function RelationCell({
       );
       if (!r.ok) {
         setDraft(null);
-        alert(r.error);
+        toast.show(r.error);
       }
     });
   };
@@ -193,6 +195,7 @@ export function RelationCell({
           </div>
         </RP.Content>
       </RP.Portal>
+      {toast.status ? <UndoStatus status={toast.status} toast /> : null}
     </RP.Root>
   );
 }

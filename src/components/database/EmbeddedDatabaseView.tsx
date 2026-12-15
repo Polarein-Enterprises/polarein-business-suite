@@ -278,6 +278,7 @@ export function EmbeddedDatabaseView({
         mapRow={mapRow}
         mapProp={mapProp}
         people={payload.people}
+        toast={toast.show}
         readOnly={ro}
         dbLocked={payload.database.dbLocked}
         specReadOnly={specReadOnly}

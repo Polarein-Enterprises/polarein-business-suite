@@ -28,7 +28,8 @@ import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconEyeOff, IconPencil, IconPlus, IconRefresh, IconSort, IconText, IconTrash } from "@/components/ui/icons";
 import { formatDay } from "@/lib/recurrence";
 import { convertColumn, PROP_TYPES, TYPE_LABEL } from "@/lib/db-props";
-import { parseTSV, planPaste, toTSV } from "@/lib/grid-clipboard";
+import { explainError, parseTSV, planPaste, toTSV } from "@/lib/grid-clipboard";
+import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { COLOR_VAR, REGISTRY, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropOption, PropType } from "@/lib/props/types";
 import { ALL, collapsedGroupSet, compileFilter, groupPath, parentItemProp, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
@@ -100,6 +101,13 @@ export function TableView(view: ViewProps) {
   const cols = visibleProps(spec, state.props);
   const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro });
   const schemaLocked = ro || dbLocked;
+  const localToast = useUndo(6000);
+  const say = view.toast ?? localToast.show;
+  /** A failed cell write names the column and says what was wrong (the view's act shows it). */
+  const named =
+    (what: string) =>
+    <R extends { ok: boolean }>(r: R): R =>
+      r.ok ? r : ({ ...r, error: `Couldn't change ${what}: ${explainError((r as unknown as { error: string }).error)}` } as R);
   const [resizing, setResizing] = useState<{ id: string; width: number } | null>(null);
   const widthOf = (p: Prop) => (resizing?.id === p.id ? resizing.width : spec.props.find((v) => v.id === p.id)?.width ?? WIDTH[p.type] ?? 180);
   const wrapOf = (p: Prop) => Boolean(spec.wrapAll || spec.props.find((v) => v.id === p.id)?.wrap);
@@ -353,7 +361,8 @@ export function TableView(view: ViewProps) {
     if (inText && !multi) return;
     e.preventDefault();
     const { cells, titles, rejected } = planPaste(block, { row: sel.r0, col: sel.c0 }, flatRows.map((r) => r.id), cols, { people }, { rows: sel.r1 - sel.r0 + 1, cols: sel.c1 - sel.c0 + 1 });
-    if (rejected.length && !cells.length && !titles.length) return alert(rejected[0].error);
+    if (rejected.length && !cells.length && !titles.length) return say(`Nothing pasted: ${rejected[0].error}`);
+    if (rejected.length) say(`${rejected.length} cell${rejected.length === 1 ? "" : "s"} skipped: ${rejected[0].error}`);
     applyBatch(cells, titles);
   };
 
@@ -432,7 +441,7 @@ export function TableView(view: ViewProps) {
                       data-row-title={r.id}
                       aria-label={`${titleProp?.name ?? "Name"} of row`}
                       value={r.title}
-                      onCommit={(title) => act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }))}
+                      onCommit={(title) => act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }).then(named(titleProp?.name ?? "Name")))}
                       className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)"
                     />
                     {r.repeat !== undefined ? (
@@ -495,13 +504,13 @@ export function TableView(view: ViewProps) {
                       onChange={(v) => {
                         const many = bulkRows(r.id, cIdx);
                         if (many) return void applyToRows(act, databaseId, many, p, v);
-                        return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v));
+                        return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v).then(named(p.name)));
                       }}
                       onLinks={async (items) => {
                         const many = bulkRows(r.id, cIdx);
                         if (many) return void (await applyToRows(act, databaseId, many, p, items));
                         return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: items } })), async () => {
-                          const res = await setRelationLinks(r.id, p.id, items.map((i) => i.id));
+                          const res = named(p.name)(await setRelationLinks(r.id, p.id, items.map((i) => i.id)));
                           if (res.ok) for (const id of new Set([databaseId, p.config?.relation?.databaseId])) if (id) tableChanged(id);
                           return res;
                         });
@@ -641,6 +650,7 @@ export function TableView(view: ViewProps) {
                         sort={spec.sorts.find((s) => s.propId === p.id) ?? null}
                         wrap={wrapOf(p)}
                         schemaLocked={schemaLocked}
+                        say={say}
                         onRename={(name) => act(mapProp(p.id, (x) => ({ ...x, name })), () => updateProp(p.id, { name }))}
                         onType={(type, confirmed) =>
                           act(
@@ -728,6 +738,7 @@ export function TableView(view: ViewProps) {
       </div>
       {peek}
       <BulkBar v={view} sel={rowSel} />
+      {view.toast ? null : <UndoStatus status={localToast.status} toast />}
     </div>
   );
 }
@@ -835,7 +846,9 @@ function ColumnMenu({
   onSort,
   onWrap,
   onHide,
+  say,
 }: {
+  say: (text: string) => void;
   prop: Prop;
   sort: { propId: string; dir: "asc" | "desc" } | null;
   wrap: boolean;
@@ -856,11 +869,11 @@ function ColumnMenu({
   const withImpactCheck = (actionLabel: string, description: string, fn: (confirmed?: boolean) => void, action?: "rename") => {
     void inspectPropImpact(prop.id, action)
       .then((r) => {
-        if (!r.ok) return alert(r.error);
+        if (!r.ok) return say(r.error);
         if (r.data.total > 0) setImpactPrompt({ actionLabel, description, impact: r.data, run: () => fn(true) });
         else fn();
       })
-      .catch(() => alert("Couldn't check what uses this column. Try again."));
+      .catch(() => say("Couldn't check what uses this column. Try again."));
   };
   const commit = () => {
     const n = name.trim();
@@ -966,7 +979,7 @@ function ColumnMenu({
                   onClick={() => {
                     void inspectPropImpact(prop.id)
                       .then((r) => {
-                        if (!r.ok) return alert(r.error);
+                        if (!r.ok) return say(r.error);
                         if (r.data.total > 0) {
                           setOpen(false);
                           setImpactPrompt({ actionLabel: "Delete column", description: `Deleting "${prop.name}" affects these dependent items:`, impact: r.data, run: () => onDelete(true) });
@@ -974,7 +987,7 @@ function ColumnMenu({
                           setConfirm(true);
                         }
                       })
-                      .catch(() => alert("Couldn't check what uses this column. Try again."));
+                      .catch(() => say("Couldn't check what uses this column. Try again."));
                   }}
                 >
                   <IconTrash size={14} /> Delete column

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { coerce, parseDateText, parseTSV, planPaste, toTSV } from "./grid-clipboard";
+import { coerce, explainError, parseDateText, parseTSV, planPaste, toTSV } from "./grid-clipboard";
 import type { AnyProp } from "./props/registry";
 
 const num: AnyProp = { id: "n", name: "Basic", type: "number", options: [], config: { number: { kind: "currency", currency: "INR" } } };
@@ -65,6 +65,14 @@ test("paste: titles, extra columns dropped, one cell fills the selection", () =>
   assert.deepEqual(out.cells, [{ rowId: "r1", propId: "s", value: "ka" }]);
   const fill = planPaste([["Karnataka"]], { row: 0, col: 0 }, ["r1", "r2", "r3"], [sel], {}, { rows: 3, cols: 1 });
   assert.equal(fill.cells.length, 3);
+});
+
+test("explainError turns zod's bare messages into what was wrong", () => {
+  assert.equal(explainError("Invalid input: expected number, received string"), "expected a number, got text.");
+  assert.equal(explainError("Invalid input: expected string, received undefined"), "a value is missing.");
+  assert.equal(explainError("Invalid input"), "that value isn't allowed here.");
+  assert.match(explainError("Invalid UUID"), /no longer exists/);
+  assert.equal(explainError("That isn't a valid number value."), "That isn't a valid number value.");
 });
 
 test("typed dates", () => {

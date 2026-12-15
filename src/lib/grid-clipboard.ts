@@ -104,6 +104,16 @@ export function coerce(prop: AnyProp, text: string, ctx: ClipCtx = {}): Coerced 
   }
 }
 
+const KIND: Record<string, string> = { string: "text", number: "a number", boolean: "yes or no", array: "a list", object: "a set of fields", date: "a date" };
+/** A server error in words a person can act on: zod's bare "Invalid input…" messages say what was expected instead. */
+export function explainError(msg: string): string {
+  const m = /^Invalid input: expected (\w+), received (\w+)/.exec(msg);
+  if (m) return m[2] === "undefined" || m[2] === "null" ? "a value is missing." : `expected ${KIND[m[1]] ?? m[1]}, got ${KIND[m[2]] ?? m[2]}.`;
+  if (msg === "Invalid UUID") return "that row or column no longer exists. Reload and try again.";
+  if (/^Invalid input\.?$/.test(msg)) return "that value isn't allowed here.";
+  return msg;
+}
+
 export type CellWrite = { rowId: string; propId: string; value: unknown };
 export type TitleWrite = { rowId: string; title: string };
 export type Rejected = { rowId: string; propId: string; text: string; error: string };

@@ -27,6 +27,7 @@ import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { Field, Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
+import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
 import { useMotionTokens } from "@/lib/motion";
 import type { Prop } from "@/lib/props/types";
@@ -93,6 +94,8 @@ export type ViewProps = {
   setWindow?: (w: DateWindow) => void;
   /** The toolbar search (views that load their own rows, like Workload, apply it themselves). */
   search?: string;
+  /** The page's toast (UndoStatus): a message, with Undo when `undo` is given. Views without one show their own. */
+  toast?: (text: string, undo?: () => void) => void;
 };
 
 /** M6: folds the {id, computed} rows a write returns (setCell, setRelationLinks) into the view's rows. */
@@ -163,6 +166,7 @@ export function DatabaseView({
   commentCounts?: Record<string, number>;
 }) {
   const router = useRouter();
+  const toast = useUndo(6000);
   useTableStream(page.id, router.refresh); // 7.2.15: a change on any screen re-runs this view
   const pathname = usePathname();
   const params = useSearchParams();
@@ -189,7 +193,7 @@ export function DatabaseView({
     void previewView(page.id, temp.spec, { search, shown, window: from && to ? { start: from, end: to } : undefined }).then((r) => {
       if (!live) return;
       if (r.ok) setTempData(r.data);
-      else alert(r.error);
+      else toast.show(r.error);
     });
     return () => {
       live = false;
@@ -206,7 +210,7 @@ export function DatabaseView({
       start(async () => {
         update(f);
         const r = await call();
-        if (!r.ok) alert(r.error);
+        if (!r.ok) toast.show(r.error);
         else update(mergeComputed(r));
         resolve();
       }),
@@ -229,7 +233,7 @@ export function DatabaseView({
     start(async () => {
       patchSpec(patch);
       const r = await updateView(page.id, active.id, { spec: next });
-      if (!r.ok) alert(r.error);
+      if (!r.ok) toast.show(r.error);
     });
   };
   const loadMore = (path: string, have: number) =>
@@ -258,7 +262,7 @@ export function DatabaseView({
     startAdd(async () => {
       const r = await addRowFrom(page.id, { viewId: active.id, templateId });
       if (r.ok) setFocusRow(r.data);
-      else alert(r.error);
+      else toast.show(r.error);
     });
 
   // L1: found by the marker createSelfRelationPair stores; tables from before it fall back to the column name.
@@ -286,12 +290,12 @@ export function DatabaseView({
             const r = await updatePageOptions(page.id, { dbLocked: next });
             if (!r.ok) {
               setLocked(!next);
-              alert(r.error);
+              toast.show(r.error);
             }
           });
         }}
-        onEnableSubItems={() => start(async () => void (await enableSubItems(page.id).then((r) => !r.ok && alert(r.error))))}
-        onEnableDeps={() => start(async () => void (await enableDependencies(page.id).then((r) => !r.ok && alert(r.error))))}
+        onEnableSubItems={() => start(async () => void (await enableSubItems(page.id).then((r) => !r.ok && toast.show(r.error))))}
+        onEnableDeps={() => start(async () => void (await enableDependencies(page.id).then((r) => !r.ok && toast.show(r.error))))}
         actions={
           <>
             {locked ? <span className="mr-1 flex items-center gap-1 text-sm text-ink-3"><IconLock size={13} /> Locked</span> : null}
@@ -328,7 +332,7 @@ export function DatabaseView({
             onCreate={(type, personal) =>
               start(async () => {
                 const r = await createView(page.id, { name: TYPE_NAME[type], type, personal });
-                if (!r.ok) return alert(r.error);
+                if (!r.ok) return toast.show(r.error);
                 setParams((q) => (q.delete("more"), q.set("v", r.data)));
               })
             }
@@ -359,14 +363,14 @@ export function DatabaseView({
               props={state.props}
               hasSubItems={hasSubItems}
               disabled={specReadOnly}
-              onRename={(name) => start(async () => void (await updateView(page.id, active.id, { name }).then((r) => !r.ok && alert(r.error))))}
+              onRename={(name) => start(async () => void (await updateView(page.id, active.id, { name }).then((r) => !r.ok && toast.show(r.error))))}
               onSpec={setSpec}
-              onPersonal={(personal) => active.id && start(async () => void (await setViewPersonal(active.id!, personal).then((r) => !r.ok && alert(r.error))))}
+              onPersonal={(personal) => active.id && start(async () => void (await setViewPersonal(active.id!, personal).then((r) => !r.ok && toast.show(r.error))))}
               onDuplicate={() =>
                 active.id &&
                 start(async () => {
                   const r = await duplicateView(active.id!);
-                  if (!r.ok) return alert(r.error);
+                  if (!r.ok) return toast.show(r.error);
                   setParams((q) => (q.delete("more"), q.set("v", r.data)));
                 })
               }
@@ -374,7 +378,7 @@ export function DatabaseView({
                 active.id &&
                 start(async () => {
                   const r = await deleteView(active.id!);
-                  if (!r.ok) return alert(r.error);
+                  if (!r.ok) return toast.show(r.error);
                   setParams((q) => (q.delete("more"), q.delete("v")));
                 })
               }
@@ -403,6 +407,7 @@ export function DatabaseView({
           loadMore={loadMore}
           setWindow={setWindow}
           search={search}
+          toast={toast.show}
         />
         <p className="num pt-2 text-xs text-ink-3">
           {state.data.total === state.data.all ? `${state.data.all} ${state.data.all === 1 ? "row" : "rows"}` : `${state.data.total} of ${state.data.all} rows`}
@@ -417,6 +422,7 @@ export function DatabaseView({
           viewDefaultId={spec.defaultTemplateId ?? null}
           onViewDefault={specReadOnly ? undefined : (id) => setSpec({ defaultTemplateId: id })}
         />}
+      <UndoStatus status={toast.status} toast />
     </article>
   );
 }
