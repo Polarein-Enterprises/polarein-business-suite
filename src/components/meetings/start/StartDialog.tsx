@@ -13,12 +13,14 @@ import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk, IconCheck, IconCopy } from "@/components/ui/icons";
+import type { PlatformId } from "@/lib/integrations";
 import { LANGUAGE_LABEL, NO_AI_KEY } from "@/lib/meetings/settings";
 import { titleFromPattern } from "@/lib/meetings/templates";
 import { startMeeting } from "@/server/meeting-actions";
 import { acquireCapture, canRecordOnline, hasMicrophone, NO_MIC, ONLINE_NEEDS_CHROME, setPendingCapture, type CaptureMode } from "../live/capture";
 import { AttendeePicker, type Attendee, type Person } from "./AttendeePicker";
 import { PagePicker, type PageRef } from "./PagePicker";
+import { PlatformNote, PlatformSelect, type PlatformChoice, type PlatformState } from "./PlatformPicker";
 
 export type Language = keyof typeof LANGUAGE_LABEL;
 export type TemplateOption = {
@@ -31,7 +33,7 @@ export type TemplateOption = {
   defaultAttendeeIds: string[];
 };
 /** What both dialogs need from the page. Templates come most used first. */
-export type MeetingFormContext = { templates: TemplateOption[]; people: Person[]; defaultLanguage: Language; timeZone: string; aiReady: boolean };
+export type MeetingFormContext = { templates: TemplateOption[]; people: Person[]; defaultLanguage: Language; timeZone: string; aiReady: boolean; platforms: PlatformState[]; defaultPlatform: PlatformId; isAdmin: boolean };
 
 export const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8");
 export const checkboxClass = "mt-0.5 size-4 shrink-0 accent-(--accent)";
@@ -72,15 +74,15 @@ export function LanguageSelect({ value, onChange, id }: { value: Language; onCha
 /** Where "New meeting" was pressed: inside a teamspace or on a page or row. Sent as the meeting's context. */
 export type StartContext = { type: "teamspace" | "page"; id: string; name: string };
 
-export function StartDialog({ open, onOpenChange, consentText, startContext, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (open: boolean) => void; consentText: string; startContext?: StartContext | null }) {
+export function StartDialog({ open, onOpenChange, consentText, startContext, platform, onPlatform, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (open: boolean) => void; consentText: string; startContext?: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Start new meeting" className="max-w-xl">
-      <StartForm {...ctx} consentText={consentText} startContext={startContext ?? null} />
+      <StartForm {...ctx} consentText={consentText} startContext={startContext ?? null} platform={platform} onPlatform={onPlatform} />
     </Dialog>
   );
 }
 
-function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, consentText, startContext }: MeetingFormContext & { consentText: string; startContext: StartContext | null }) {
+function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, platforms, isAdmin, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
   const router = useRouter();
   const ids = useId();
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
@@ -109,7 +111,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
     setAttendees(attendeesFor(next, people));
   };
   const shownTitle = title ?? autoTitle(t, page, new Date(), timeZone);
-  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, linkedPageId: page?.id ?? null, ...(startContext?.type === "teamspace" ? { context: { type: "teamspace", id: startContext.id } } : {}), consent: true });
+  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, linkedPageId: page?.id ?? null, platform: platform === "none" ? null : platform, ...(startContext?.type === "teamspace" ? { context: { type: "teamspace", id: startContext.id } } : {}), consent: true });
 
   const start = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,6 +158,11 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
         <Field label="Language">{(f) => <LanguageSelect {...f} value={language} onChange={setLanguage} />}</Field>
       </div>
       <Field label="Title">{(f) => <Input {...f} value={shownTitle} maxLength={200} onChange={(e) => setTitle(e.target.value)} />}</Field>
+
+      <div className="flex flex-col gap-1.5">
+        <Field label="Video link">{(f) => <PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} />}</Field>
+        <PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} />
+      </div>
 
       <fieldset className="flex flex-col gap-1.5">
         <legend className="mb-1.5 text-sm font-medium text-ink-2">How it&rsquo;s recorded</legend>

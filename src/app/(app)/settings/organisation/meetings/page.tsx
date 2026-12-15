@@ -19,7 +19,7 @@ export default async function OrgMeetingsPage() {
       key={user.workspaceId}
       canManage={canManage}
       settings={settings}
-      server={{ configured: configuredProviders(), fake: fakeAllowed(), ai: aiConfigured() }}
+      server={{ configured: await configuredProviders(user.workspaceId), fake: fakeAllowed(), ai: await aiConfigured(user.workspaceId) }}
       templates={templates.map((t) => ({ id: t.id, name: t.name, description: t.description, iconEmoji: t.iconEmoji, sections: t.sections, summaryInstructions: t.summaryInstructions, titlePattern: t.titlePattern, defaultMode: t.defaultMode, defaultLanguage: t.defaultLanguage, defaultTaskTargetId: t.defaultTaskTargetId, useCount: t.useCount }))}
       targets={targets.map((t) => ({ id: t.id, name: t.name, tableId: t.tableId, tableTitle: t.tableTitle, fieldMap: t.fieldMap, isDefault: t.isDefault, canAdd: t.canAdd, problems: t.problems }))}
       audio={audio && { ...audio, due: audio.due.map((d) => ({ ...d, confirmed: Boolean(d.confirmed), heldAt: d.heldAt ? new Date(d.heldAt).toISOString() : null })) }}

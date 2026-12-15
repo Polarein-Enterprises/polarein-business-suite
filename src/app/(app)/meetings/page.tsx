@@ -9,6 +9,8 @@ import { getOrgPeople } from "@/server/org";
 import { db, schema } from "@/server/db";
 import { pageLevel } from "@/server/meetings/core";
 import { and, eq } from "drizzle-orm";
+import { canManageOrg } from "@/lib/org";
+import { platformStates } from "@/server/meetings/platforms";
 import { getCurrentUser } from "@/server/session";
 
 export const metadata = { title: "Meetings" };
@@ -72,6 +74,7 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
       defaultLanguage: t.defaultLanguage,
       defaultAttendeeIds: t.defaultAttendeeIds,
     }));
+  const platformList = canStart ? await platformStates({ workspaceId: user.workspaceId, userId: user.id, email: user.email }) : [];
   const live = [...(recording.ok ? recording.data.items : []), ...(paused.ok ? paused.data.items : [])];
 
   return (
@@ -84,7 +87,7 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
       error={list.ok ? null : list.error}
       live={live}
       canStart={canStart}
-      blocked={effectiveProvider(settings, configuredProviders()) ? null : NO_PROVIDER}
+      blocked={effectiveProvider(settings, await configuredProviders(user.workspaceId)) ? null : NO_PROVIDER}
       startContext={startContext}
       consentText={consentFor(settings)}
       maxUploadMb={settings.maxUploadMb}
@@ -93,7 +96,10 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
         people: org.people.filter((p) => p.active && p.role !== "guest").map((p) => ({ id: p.id, name: p.name })),
         defaultLanguage: settings.defaultLanguage,
         timeZone,
-        aiReady: aiConfigured(),
+        aiReady: await aiConfigured(user.workspaceId),
+        platforms: platformList,
+        defaultPlatform: settings.defaultPlatform,
+        isAdmin: canManageOrg(user.role),
       }}
     />
   );

@@ -116,7 +116,7 @@ export function Summary({ view, startOf, onJump, onChanged, notify, fail }: { vi
       ) : null}
       {!s && !pending && !failed ? (
         <div className="text-sm text-ink-3">
-          {!view.aiConfigured ? "Summaries need the Claude API key. An Admin can add ANTHROPIC_API_KEY to the server." : "No summary yet."}
+          {!view.aiConfigured ? <>Summaries need an Anthropic key. <a href="/settings/organisation/keys" className="font-medium text-accent underline-offset-4 hover:underline">Add your Anthropic key in Settings ▸ Keys &amp; connections</a> (an admin can).</> : "No summary yet."}
           {view.aiConfigured && canEdit && view.meeting.status === "ready" ? (
             <div className="mt-3">
               <Button size="sm" variant="secondary" disabled={busy} onClick={() => void regenerate("regenerate")}>{view.transcript ? "Write a summary" : "Summarize my notes"}</Button>

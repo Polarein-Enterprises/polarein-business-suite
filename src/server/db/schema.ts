@@ -1213,3 +1213,46 @@ export const voiceProfiles = pgTable("voice_profiles", {
   updatedAt: updatedAt(),
 });
 /* end 7.3 */
+
+/** 7.3 phase B: workspace keys and app credentials, one row per provider. Secret fields are sealed (src/server/secret-box.ts); only non-secret fields and last-4 hints are readable. */
+export const INTEGRATION_PROVIDERS = ["anthropic", "deepgram", "sarvam", "google", "zoom", "microsoft", "email", "voice_embed", "storage", "jitsi"] as const;
+export const integrationCredentials = pgTable(
+  "integration_credentials",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull().$type<(typeof INTEGRATION_PROVIDERS)[number]>(),
+    publicConfig: jsonb("public_config").$type<Record<string, unknown>>().notNull().default({}),
+    secretSealed: text("secret_sealed"),
+    secretHint: text("secret_hint"),
+    status: text("status").notNull().default("empty").$type<"empty" | "saved" | "ok" | "failed">(),
+    lastTestedAt: timestamp("last_tested_at", { withTimezone: true }),
+    lastTestOk: boolean("last_test_ok"),
+    lastTestError: text("last_test_error"),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("integration_credentials_ws_provider").on(t.workspaceId, t.provider), check("integration_credentials_provider", inList(t.provider, INTEGRATION_PROVIDERS)), check("integration_credentials_status", inList(t.status, ["empty", "saved", "ok", "failed"]))],
+);
+
+/** Per-person OAuth grant (Google: Calendar events). Tokens sealed. */
+export const userConnections = pgTable(
+  "user_connections",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull().$type<"google" | "zoom" | "microsoft">(),
+    accountEmail: text("account_email"),
+    scopes: text("scopes").array().notNull().default(sql`'{}'::text[]`),
+    accessSealed: text("access_sealed"),
+    refreshSealed: text("refresh_sealed"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    status: text("status").notNull().default("connected").$type<"connected" | "expired" | "revoked" | "error">(),
+    lastError: text("last_error"),
+    connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("user_connections_user_provider").on(t.userId, t.provider), index("user_connections_ws").on(t.workspaceId, t.provider), check("user_connections_provider", inList(t.provider, ["google", "zoom", "microsoft"])), check("user_connections_status", inList(t.status, ["connected", "expired", "revoked", "error"]))],
+);
