@@ -14,6 +14,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
 import { TYPE_LABEL } from "@/lib/db-props";
+import { defaultTarget, MAPPABLE_TYPES } from "@/lib/import-mapping";
 import {
   IMPORTABLE_TYPES,
   MAX_IMPORT_BYTES,
@@ -23,6 +24,7 @@ import {
   type DuplicateResolution,
   type MergeMode,
   type SheetPreview,
+  type UnmatchedCells,
 } from "@/lib/import-types";
 import type { Prop, PropType } from "@/lib/props/types";
 
@@ -32,11 +34,15 @@ type ImportResult = {
   merged: number;
   skipped: number;
   textColumns: string[];
+  unmatched: UnmatchedCells;
   cellErrors: CellError[];
   cellErrorCount: number;
 };
 
-const selectClass = cx(fieldClass.replace("w-full ", ""), "h-7 border-line-input px-2 text-sm");
+// Fields: 44 px and 16 px text on phones (no iOS zoom), compact from 768 px, as Input.
+const selectClass = cx(fieldClass.replace("w-full ", ""), "h-11 min-w-0 border-line-input px-3 text-base min-[768px]:h-7 min-[768px]:px-2 min-[768px]:text-sm");
+/** Each step's buttons: pinned to the bottom of the scrolling body so they stay reachable on a phone. */
+const actionsClass = "sticky bottom-0 flex justify-end gap-2 bg-overlay pt-3";
 
 function CellErrorList({ errors, total }: { errors: CellError[]; total: number }) {
   if (!total) return null;
@@ -92,8 +98,9 @@ export function ImportSpreadsheetDialog({
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
-  // Formula, rollup, relation, person, file and other read-only columns can't be filled by an import.
-  const targets = (existingProps ?? []).filter((p) => IMPORTABLE_TYPES.includes(p.type));
+  // Formula, rollup, file and other read-only columns can't be filled; Person and Relation fill by name / title.
+  const targets = (existingProps ?? []).filter((p) => MAPPABLE_TYPES.includes(p.type));
+  const matchTargets = targets.filter((p) => IMPORTABLE_TYPES.includes(p.type));
 
   const reset = () => {
     setStep("upload");
@@ -131,8 +138,7 @@ export function ImportSpreadsheetDialog({
   const initMapping = (sheet: SheetPreview) => {
     const next: Record<string, { targetPropId: string; newType: PropType }> = {};
     for (const col of sheet.columns) {
-      const hit = targets.find((p) => p.name.toLowerCase() === col.header.toLowerCase());
-      next[col.header] = { targetPropId: hit ? hit.id : "new", newType: col.type === "title" ? "text" : col.type };
+      next[col.header] = { targetPropId: defaultTarget(col.header, targets) ?? "new", newType: col.type === "title" ? "text" : col.type };
     }
     setMappings(next);
   };
@@ -157,7 +163,7 @@ export function ImportSpreadsheetDialog({
     activeSheet.headers.map((h) => ({ header: h, targetPropId: mappings[h]?.targetPropId ?? "new", newType: mappings[h]?.newType ?? "text" }));
 
   const finish = (r: ImportResult) => {
-    if (r.cellErrorCount || r.textColumns.length) {
+    if (r.cellErrorCount || r.textColumns.length || r.unmatched.length) {
       setResult(r);
       setStep("done");
       router.refresh();
@@ -231,8 +237,10 @@ export function ImportSpreadsheetDialog({
       }}
       title="Import CSV or Excel"
       description="Supports .csv and .xlsx files. Multi-sheet workbooks create one table per sheet."
+      // Phones: a full-screen sheet; the body below scrolls and each step's buttons stay pinned at its foot.
+      className="max-sm:h-dvh max-sm:max-h-none! max-sm:rounded-none max-sm:pt-[max(20px,env(safe-area-inset-top))]"
     >
-      <div className="flex max-h-[70dvh] flex-col gap-3 overflow-y-auto pr-1">
+      <div className="flex max-h-[70dvh] min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pr-1 max-sm:max-h-none">
         {step === "upload" ? (
           <div className="flex flex-col gap-3 py-2">
             {databaseId ? (
@@ -305,7 +313,7 @@ export function ImportSpreadsheetDialog({
               </div>
             ) : null}
 
-            <label className="flex items-center justify-between gap-2 text-xs">
+            <label className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-ink-3">Dates like 01/02/2026 mean</span>
               <select
                 value={dateOrder}
@@ -324,11 +332,11 @@ export function ImportSpreadsheetDialog({
 
             {mode === "existing" && existingProps ? (
               <div className="flex flex-col gap-1.5 text-xs">
-                <div className="mb-1 flex items-center justify-between gap-2">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-ink-3">Duplicate check column:</span>
                   <select value={matchPropId} onChange={(e) => setMatchPropId(e.target.value)} className={selectClass}>
                     <option value="auto">Auto (Email / Phone / Name)</option>
-                    {targets.map((p) => (
+                    {matchTargets.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
                       </option>
@@ -337,20 +345,23 @@ export function ImportSpreadsheetDialog({
                 </div>
                 {activeSheet.columns.map((c) => {
                   const m = mappings[c.header] ?? { targetPropId: "new", newType: c.type };
+                  // A field with this name exists: the import fills it, so no second column of that name is offered.
+                  const sameName = defaultTarget(c.header, targets);
                   return (
-                    <div key={c.header} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 rounded-sm bg-surface px-2 py-1">
-                      <span className="truncate text-ink">{c.header}</span>
+                    <div key={c.header} className="grid grid-cols-2 items-center gap-2 rounded-sm bg-surface px-2 py-1.5 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:py-1">
+                      <span className="col-span-2 truncate text-ink sm:col-span-1">{c.header}</span>
                       <select
                         value={m.targetPropId}
                         aria-label={`Where ${c.header} goes`}
                         onChange={(e) => setMappings((prev) => ({ ...prev, [c.header]: { ...m, targetPropId: e.target.value } }))}
                         className={selectClass}
                       >
-                        <option value="new">+ New column</option>
+                        {sameName ? null : <option value="new">+ New column</option>}
                         <option value="skip">Skip column</option>
                         {targets.map((p) => (
                           <option key={p.id} value={p.id}>
                             → {p.name}
+                            {p.type === "person" ? " (by name or email)" : p.type === "relation" ? " (by row title)" : ""}
                           </option>
                         ))}
                       </select>
@@ -399,7 +410,7 @@ export function ImportSpreadsheetDialog({
               </div>
             )}
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className={actionsClass}>
               <Button variant="ghost" onClick={reset}>
                 Back
               </Button>
@@ -426,7 +437,7 @@ export function ImportSpreadsheetDialog({
                 </select>
               </div>
             </div>
-            <div className="flex max-h-64 flex-col gap-1 overflow-y-auto">
+            <div className="flex flex-col gap-1 sm:max-h-64 sm:overflow-y-auto">
               {matches.map((m) => {
                 const decision = decisions[String(m.incomingIndex)] ?? defaultRes;
                 const changes = (m.changes ?? []).filter((c) => mergeMode === "overwrite" || c.existingEmpty);
@@ -468,7 +479,7 @@ export function ImportSpreadsheetDialog({
               })}
             </div>
             <CellErrorList errors={checkErrors.errors} total={checkErrors.total} />
-            <div className="flex justify-end gap-2 pt-1">
+            <div className={actionsClass}>
               <Button variant="ghost" onClick={() => setStep("configure")}>
                 Back
               </Button>
@@ -489,8 +500,14 @@ export function ImportSpreadsheetDialog({
             {result.textColumns.length ? (
               <p className="text-xs text-ink-2">Too many different values for a select, so these became text columns: {result.textColumns.join(", ")}.</p>
             ) : null}
+            {result.unmatched.length ? (
+              <p className="text-xs text-ink-2">
+                Left empty because no person or row matched:{" "}
+                {result.unmatched.map((u) => `${u.column} (${u.count} ${u.count === 1 ? "value" : "values"})`).join(", ")}.
+              </p>
+            ) : null}
             <CellErrorList errors={result.cellErrors} total={result.cellErrorCount} />
-            <div className="flex justify-end">
+            <div className={actionsClass}>
               <Button
                 variant="primary"
                 onClick={() => {
