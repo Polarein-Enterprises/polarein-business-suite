@@ -1,8 +1,9 @@
 "use client";
 
 /* Edit property: name, description, the type's options (format, date, limits, prefix, formula) and, for select-like types, the option list with status groups. */
-import { createContext, useContext, useState, useTransition } from "react";
+import { createContext, useContext, useEffect, useState, useTransition } from "react";
 import { inspectPropImpact, updateProp } from "@/server/database-actions";
+import { getTargetDatabaseProps } from "@/server/relation-actions";
 import { impactSummaryLines, type PropImpact } from "@/lib/prop-impact";
 import type { PropConfig, PropOption } from "@/lib/props/types";
 import { groupOf, TAG_BG, TAG_INK, hasOptions, nextColor, REGISTRY, STATUS_GROUP_LABEL, STATUS_GROUPS, type AnyProp, type AnyRow } from "@/lib/props/registry";
@@ -49,6 +50,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const table = useContext(PropTableContext);
   const ConfigEditor = CELL_REGISTRY[prop.type].ConfigEditor;
   const formulaError = prop.type === "formula" && Boolean(config.formula?.error);
+  const related = useRelatedProps(prop.type === "formula" ? table?.props : undefined);
   const commitSave = (patch: Parameters<typeof updateProp>[1]) =>
     start(async () => {
       const r = await updateProp(prop.id, patch);
@@ -90,14 +92,20 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} props={table?.props} /></div> : null}
       {prop.type === "formula" ? (
         <div className="flex flex-col gap-3 border-t border-line pt-4">
-          <FormulaEditor
-            prop={prop}
-            props={(table?.props ?? [prop]) as Parameters<typeof FormulaEditor>[0]["props"]}
-            rows={(table?.rows ?? []) as Parameters<typeof FormulaEditor>[0]["rows"]}
-            people={table?.people}
-            value={config.formula}
-            onChange={(formula) => setConfig((c) => ({ ...c, formula }))}
-          />
+          {/* Mounted once the related tables' columns are in, so the first compile already sees them. */}
+          {related ? (
+            <FormulaEditor
+              prop={prop}
+              props={(table?.props ?? [prop]) as Parameters<typeof FormulaEditor>[0]["props"]}
+              rows={(table?.rows ?? []) as Parameters<typeof FormulaEditor>[0]["rows"]}
+              people={table?.people}
+              related={related as Parameters<typeof FormulaEditor>[0]["related"]}
+              value={config.formula}
+              onChange={(formula) => setConfig((c) => ({ ...c, formula }))}
+            />
+          ) : (
+            <p className="text-sm text-ink-3">Loading…</p>
+          )}
         </div>
       ) : null}
       {hasOptions(prop.type) ? (
@@ -142,6 +150,26 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       </div>
     </form>
   );
+}
+
+/**
+ * Relation id → the columns of the table it points at, like the server's relatedOf(loadProps), so the formula editor
+ * accepts current.prop("X") through a relation. Tables the viewer can't open are left out. null while loading.
+ */
+function useRelatedProps(props: AnyProp[] | undefined): Record<string, AnyProp[]> | null {
+  const [related, setRelated] = useState<Record<string, AnyProp[]> | null>(null);
+  const rels = (props ?? []).flatMap((p) => (p.type === "relation" && p.config?.relation?.databaseId ? [[p.id, p.config.relation.databaseId] as const] : []));
+  const key = JSON.stringify(rels);
+  useEffect(() => {
+    let live = true;
+    void Promise.all(rels.map(([id, db]) => getTargetDatabaseProps(db).then((list) => [id, list] as const, () => null))).then(
+      (pairs) => live && setRelated(Object.fromEntries(pairs.filter((x) => x !== null)) as Record<string, AnyProp[]>),
+    );
+    return () => {
+      live = false;
+    };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return related;
 }
 
 /** One list of options: all of them, or one status group's. Removing an option clears it from every row on save. */

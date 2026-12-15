@@ -25,6 +25,8 @@ export type FormulaEditorProps = {
   /** Rows to preview on. */
   rows?: FormulaRow[];
   people?: { id: string; name: string; email?: string }[];
+  /** Relation id → the related table's properties (those the viewer can open), for current.prop("X") through a relation. */
+  related?: Record<string, FormulaProp[]>;
   value: PropConfig["formula"];
   onChange: (formula: Formula) => void;
 };
@@ -85,18 +87,18 @@ function Result({ value, format }: { value: FValue; format?: NumberFormat }): Re
   return toText(value);
 }
 
-export function FormulaEditor({ prop, props, rows = [], people = [], value, onChange }: FormulaEditorProps) {
+export function FormulaEditor({ prop, props, rows = [], people = [], related, value, onChange }: FormulaEditorProps) {
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState(() => (value?.ast ? render(value.ast, props) : (value?.text ?? "")));
+  const [text, setText] = useState(() => (value?.ast ? render(value.ast, props, related) : (value?.text ?? "")));
   const [format, setFormat] = useState<NumberFormat | undefined>(value?.format);
   const [caret, setCaret] = useState<number | null>(null);
   const [active, setActive] = useState(0);
   const [closedAt, setClosedAt] = useState<string | null>(null);
   const [rowId, setRowId] = useState(rows[0]?.id ?? "");
 
-  const compiled = useMemo(() => compile(text, props, { selfId: prop.id }), [text, props, prop.id]);
-  const emit = (t: string, f: NumberFormat | undefined) => onChange(formulaConfig(compile(t, props, { selfId: prop.id }), f));
+  const compiled = useMemo(() => compile(text, props, { selfId: prop.id, related }), [text, props, prop.id, related]);
+  const emit = (t: string, f: NumberFormat | undefined) => onChange(formulaConfig(compile(t, props, { selfId: prop.id, related }), f));
   // Hand the host the compiled config once, so a new formula starts with its error (Save disabled).
   useEffect(() => emit(text, format), []); // eslint-disable-line react-hooks/exhaustive-deps
 
