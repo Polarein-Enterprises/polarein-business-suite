@@ -71,7 +71,7 @@ export function TeamspaceIcon({ emoji, url, size = 16, fallback = null, classNam
   const box = cx("inline-flex shrink-0 items-center justify-center leading-none", className);
   if (v.kind === "image")
     // Fills the circle (object-cover): no border, padding or background. The picker crops to a square on upload.
-    return <img src={v.url} alt="" width={size} height={size} style={{ width: size, height: size }} className={cx("shrink-0 rounded-full object-cover", className)} />;
+    return <img src={v.url} alt="" width={size} height={size} style={{ width: size, height: size }} className={cx("inline-block shrink-0 rounded-full object-cover align-middle", className)} />;
   if (v.kind === "icon") {
     const Glyph = DEFAULT_ICON_GLYPHS[v.name];
     return (

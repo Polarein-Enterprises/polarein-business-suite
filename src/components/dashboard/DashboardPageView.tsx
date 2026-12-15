@@ -153,16 +153,16 @@ function DashboardPageViewInner({
     <article className="flex w-full max-w-[1200px] flex-col gap-6 pb-16">
       <div className="flex items-center gap-2">
         <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-ink-2">
-          <Link href={home.href} className="hover:text-ink">
-            <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} className="mr-1 align-[-2px]" />
-            {home.name}
+          <Link href={home.href} className="inline-flex min-w-0 max-w-48 items-center gap-1 hover:text-ink">
+            <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} />
+            <span className="truncate">{home.name}</span>
           </Link>
           {crumbs.map((c) => (
             <Fragment key={c.id}>
               {sep}
-              <Link href={`/p/${c.id}`} className="max-w-48 truncate hover:text-ink">
-                {c.iconEmoji ? `${c.iconEmoji} ` : ""}
-                {c.title || "Untitled"}
+              <Link href={`/p/${c.id}`} className="inline-flex min-w-0 max-w-48 items-center gap-1 hover:text-ink">
+                {c.iconEmoji ? <span className="shrink-0 leading-none">{c.iconEmoji}</span> : null}
+                <span className="truncate">{c.title || "Untitled"}</span>
               </Link>
             </Fragment>
           ))}

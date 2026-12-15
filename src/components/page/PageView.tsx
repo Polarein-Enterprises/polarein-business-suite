@@ -38,16 +38,16 @@ function Crumbs({ home, crumbs, title }: { home: { name: string; iconEmoji: stri
   // Phones: one line that truncates, without the page's own title (the top bar shows it).
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-0.5 text-sm text-ink-3 min-[768px]:flex-wrap">
-      <Link href={home.href} className="truncate rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
-        <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} className="mr-1 align-[-2px]" />
-        {home.name}
+      <Link href={home.href} className="inline-flex min-w-0 max-w-48 items-center gap-1 rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
+        <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} />
+        <span className="truncate">{home.name}</span>
       </Link>
       {crumbs.map((c) => (
         <Fragment key={c.id}>
           {sep}
-          <Link href={`/p/${c.id}`} className="max-w-48 truncate rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
-            {c.iconEmoji ? `${c.iconEmoji} ` : ""}
-            {c.title || "Untitled"}
+          <Link href={`/p/${c.id}`} className="inline-flex min-w-0 max-w-48 items-center gap-1 rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
+            {c.iconEmoji ? <span className="shrink-0 leading-none">{c.iconEmoji}</span> : null}
+            <span className="truncate">{c.title || "Untitled"}</span>
           </Link>
         </Fragment>
       ))}
@@ -314,10 +314,10 @@ function PageViewInner({
         </div>
       ) : null}
       <article className={cx("mx-auto flex w-full flex-col gap-6", width)}>
-        <header className={cx("group/header relative flex flex-col gap-3 max-[767px]:pointer-coarse:pl-3", cover.url ? (icon && !(opts.heroPos && coverSlot) ? "-mt-16" : "pt-6") : "pt-10")}>
+        <header className={cx("group/header relative flex flex-col gap-3 max-[767px]:pointer-coarse:pl-3", cover.url ? "pt-6" : "pt-10")}>
           {locked ? (
             atLeast(level, "comment") && !opts.locked ? (
-              <div className="-ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:order-last pointer-coarse:opacity-100">
+              <div className="pointer-events-none -ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:pointer-events-auto group-hover/header:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:order-last pointer-coarse:opacity-100">
                 <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
                   Add comment
                 </Button>
@@ -342,8 +342,9 @@ function PageViewInner({
           )}
           {/* Icon and title: below the cover, or dragged onto it (by the grip or the icon) like a hero banner. */}
           <CoverHero slot={coverSlot} cover={cover.url} pos={opts.heroPos} editable={!locked} onChange={(p) => setOption("heroPos", p)} onCoverClassName="w-[min(720px,calc(100%-32px))]">
+            <div className="flex w-full items-start gap-3">
             {icon ? (
-              <div data-hero-drag className="w-fit">
+              <div data-hero-drag className="flex h-[1lh] w-fit shrink-0 items-center text-page-title">
                 <IconPicker value={icon} disabled={locked} onChange={(v) => (setIcon(v), start(async () => void (await updatePageMeta(page.id, { iconEmoji: v }))))} />
               </div>
             ) : null}
@@ -364,8 +365,9 @@ function PageViewInner({
               autoFocus={!page.title && !locked && !titleLock}
               aria-label="Page title"
               style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
-              className="w-full resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
+              className="min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
             />
+            </div>
           </CoverHero>
           {titleLock ? <p className="text-sm text-ink-3">This title comes from {titleLock.from}. {titleLock.raw ? "Showing the unformatted values. " : ""}Edit it there.</p> : null}
           {canEdit ? <PageStats pageId={page.id} /> : null}
