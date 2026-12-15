@@ -13,12 +13,15 @@ import { Avatar } from "@/components/settings/org/TeamChip";
 import { Button } from "@/components/ui/Button";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconAtRisk, IconClose, IconMeetings, IconPlus, IconSearch, IconUpload } from "@/components/ui/icons";
+import { IconAtRisk, IconChevronDown, IconClose, IconMeetings, IconPlus, IconSearch, IconUpload } from "@/components/ui/icons";
 import { Segmented } from "@/components/editor/components/Settings";
 import { dateParts, displayTitle } from "@/lib/meetings/templates";
 import { listMeetings, searchMeetings } from "@/server/meeting-actions";
 import type { MeetingListItem, MeetingSearchHit } from "@/server/meetings/service";
 import { PagePicker } from "../start/PagePicker";
+import { stateText, usePlatformChoice, type PlatformChoice } from "../start/PlatformPicker";
+import { Popover } from "@/components/ui/Popover";
+import { PLATFORM_LABEL } from "@/lib/integrations";
 import { StartDialog, type MeetingFormContext, type StartContext } from "../start/StartDialog";
 import { UploadDialog } from "../start/UploadDialog";
 import { duration, groupLabel } from "./group";
@@ -83,6 +86,7 @@ export function MeetingsHome({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [platform, setPlatform] = usePlatformChoice(ctx.defaultPlatform);
   const [dialog, setDialog] = useState<"start" | "upload" | null>(startContext ? "start" : null);
   const [page, setPage] = useState(initial);
   const [more, setMore] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
@@ -152,9 +156,7 @@ export function MeetingsHome({
             <Button variant="secondary" icon={<IconUpload size={14} />} disabled={Boolean(blocked)} onClick={() => setDialog("upload")}>
               Upload recording
             </Button>
-            <Button variant="primary" icon={<IconPlus size={14} />} disabled={Boolean(blocked)} onClick={() => setDialog("start")}>
-              New meeting
-            </Button>
+            <NewMeetingButton disabled={Boolean(blocked)} platforms={ctx.platforms} platform={platform} onPick={(p) => (setPlatform(p), setDialog("start"))} onStart={() => setDialog("start")} />
           </div>
         ) : null}
         {canStart && blocked ? (
@@ -298,10 +300,47 @@ export function MeetingsHome({
 
       {canStart && !blocked ? (
         <>
-          <StartDialog open={dialog === "start"} onOpenChange={(o) => setDialog(o ? "start" : null)} consentText={consentText} startContext={startContext} {...ctx} />
+          <StartDialog platform={platform} onPlatform={setPlatform} open={dialog === "start"} onOpenChange={(o) => setDialog(o ? "start" : null)} consentText={consentText} startContext={startContext} {...ctx} />
           <UploadDialog open={dialog === "upload"} onOpenChange={(o) => setDialog(o ? "upload" : null)} maxUploadMb={maxUploadMb} {...ctx} />
         </>
       ) : null}
+    </div>
+  );
+}
+
+/** Split button: the main part opens Start with the person's platform, the caret picks another (it remembers the choice). */
+function NewMeetingButton({ disabled, platforms, platform, onPick, onStart }: { disabled: boolean; platforms: MeetingFormContext["platforms"]; platform: PlatformChoice; onPick: (p: PlatformChoice) => void; onStart: () => void }) {
+  const [open, setOpen] = useState(false);
+  const item = "flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm hover:bg-hover focus-visible:bg-hover focus-visible:outline-none";
+  return (
+    <div className="inline-flex">
+      <Button variant="primary" icon={<IconPlus size={14} />} disabled={disabled} onClick={onStart} className="rounded-r-none" title={`New meeting with ${PLATFORM_LABEL[platform]}`}>
+        New meeting
+      </Button>
+      <Popover
+        open={open}
+        onOpenChange={setOpen}
+        align="end"
+        className="w-64 p-1"
+        trigger={
+          <Button variant="primary" aria-label="Choose video platform" disabled={disabled} className="rounded-l-none border-l border-l-accent-ink/30 px-1.5">
+            <IconChevronDown size={14} />
+          </Button>
+        }
+      >
+        <div role="menu" aria-label="Video platform" className="flex flex-col">
+          <p className="px-2.5 pt-1.5 pb-1 text-xs text-ink-3">Create the meeting with</p>
+          {platforms.map((p) => (
+            <button key={p.id} type="button" role="menuitemradio" aria-checked={platform === p.id} className={item} onClick={() => (setOpen(false), onPick(p.id))}>
+              <span className="flex-1">{PLATFORM_LABEL[p.id]}</span>
+              <span className={cx("text-xs", p.state === "ready" ? "text-success-ink" : "text-ink-3")}>{stateText(p)}</span>
+            </button>
+          ))}
+          <button type="button" role="menuitemradio" aria-checked={platform === "none"} className={item} onClick={() => (setOpen(false), onPick("none"))}>
+            <span className="flex-1">No video link (in person)</span>
+          </button>
+        </div>
+      </Popover>
     </div>
   );
 }

@@ -26,6 +26,7 @@ import { LiveMeeting } from "../live/LiveMeeting";
 import { ActionItems } from "./ActionItems";
 import { AudioPlayer, Retention, type AudioHandle } from "./Audio";
 import { Details } from "./Details";
+import { JoinLink } from "./JoinLink";
 import type { NotesHandle } from "./Notes";
 import { Summary } from "./Summary";
 import { Transcript } from "./Transcript";
@@ -106,6 +107,7 @@ function Header({ view, me, fail, onChanged }: { view: View; me: Me; fail: (m: s
         {m.templateSnapshot.name ? ` · ${m.templateSnapshot.name}` : ""}
         {view.attendees.length ? ` · ${view.attendees.length} attendee${view.attendees.length === 1 ? "" : "s"}` : ""}
       </p>
+      <JoinLink view={view} isAdmin={me.isAdmin} onChanged={onChanged} fail={fail} />
       <Dialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}

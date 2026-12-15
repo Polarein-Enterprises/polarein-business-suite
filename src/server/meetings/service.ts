@@ -15,6 +15,8 @@ import { BLANK_SNAPSHOT, titleFromPattern } from "../../lib/meetings/templates";
 import { delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, splitLong, wordCount, type Seg } from "../../lib/meetings/transcript";
 import { db, schema } from "../db";
 import { MEETING_CONTEXT_TYPES, MEETING_STATUSES, type RecordingChannel, type TemplateSnapshot } from "../db/schema";
+import { PLATFORM_IDS } from "../../lib/integrations";
+import { attachLink } from "./link";
 import { configuredProviders } from "./providers";
 import {
   ensureDir,
@@ -71,6 +73,8 @@ export const startSchema = z.object({
   /** Where the meeting lives; without it a linkedPageId makes a page context, else personal. */
   context: contextSchema.optional(),
   contextAccess: accessSchema.optional(),
+  /** Video platform to create a join link on when the meeting is saved (Jitsi, Google Meet, Zoom, Teams). */
+  platform: z.enum(PLATFORM_IDS).nullable().optional(),
   consent: z.literal(true, { error: "Tick the box to confirm everyone knows the meeting is recorded." }),
   clientInfo: z.record(z.string(), z.unknown()).optional(),
 });
@@ -85,7 +89,7 @@ async function templateFor(user: User, templateId: string | null | undefined, q:
 /** The speech service for new meetings, or a LIMIT error with the spec's message. */
 export async function providerFor(workspaceId: string): Promise<SttProviderId> {
   const { settings } = await workspaceMeta(workspaceId);
-  const p = effectiveProvider(settings, configuredProviders());
+  const p = effectiveProvider(settings, await configuredProviders(workspaceId));
   if (!p) throw new MeetingError("LIMIT", NO_PROVIDER);
   return p;
 }
@@ -160,7 +164,8 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
     await meetingAudit(tx, user, page.id, "created", { context: ctx.contextType, status });
     return { meetingId: page.id, recordingId };
   });
-  return out;
+  const link = input.platform && !opts.upload ? await attachLink(user, out.meetingId, input.platform) : null;
+  return { ...out, link: link && (link.ok ? { ok: true as const } : { ok: false as const, message: link.message }) };
 }
 
 /** The recording and its transcript for a meeting that starts capturing now (live) or was uploaded. */
@@ -278,6 +283,7 @@ export const scheduleSchema = z.object({
   attendees: z.array(attendeeInput).max(50, "A meeting has at most 50 attendees.").default([]),
   context: contextSchema.optional(),
   contextAccess: accessSchema.optional(),
+  platform: z.enum(PLATFORM_IDS).nullable().optional(),
   startsAt: z.coerce.date(),
   endsAt: z.coerce.date().nullable().optional(),
   timeZone: z.string().trim().max(60).optional(),
@@ -299,7 +305,7 @@ export async function scheduleMeeting(user: User, raw: unknown) {
   const outsiders = input.attendees.flatMap((a) => ("name" in a ? [a] : []));
   const now = new Date();
   const title = input.title?.trim() || titleFromPattern(template?.titlePattern ?? "{template}, {date}", { template: snapshot.name ?? "Meeting", project: linked?.restricted ? "" : linked?.title, at: input.startsAt, timeZone });
-  return db.transaction(async (tx) => {
+  const out = await db.transaction(async (tx) => {
     const [page] = await tx
       .insert(pages)
       .values({ workspaceId: user.workspaceId, teamspaceId: ctx.pageTeamspaceId, ownerId: user.id, parentId: null, title, iconEmoji: snapshot.iconEmoji ?? null, kind: "meeting", position: generateKeyBetween(null, null), createdBy: user.id, lastEditedBy: user.id, lastEditedAt: now })
@@ -334,6 +340,8 @@ export async function scheduleMeeting(user: User, raw: unknown) {
     await meetingAudit(tx, user, page.id, "scheduled", { context: ctx.contextType, startsAt: input.startsAt.toISOString() });
     return { meetingId: page.id };
   });
+  const link = input.platform ? await attachLink(user, out.meetingId, input.platform) : null;
+  return { ...out, link: link && (link.ok ? { ok: true as const } : { ok: false as const, message: link.message }) };
 }
 
 /** Cancels a planned meeting (owner only); attendees with accounts get an in-app note. The meeting stays in the list, struck through. */
@@ -1037,6 +1045,7 @@ export async function getMeeting(user: User, meetingId: string) {
       platform: m.platform,
       joinUrl: guest ? null : m.joinUrl,
       platformStatus: m.platformStatus,
+      platformError: m.platformError,
     },
     context,
     owner: owner[0] ?? null,
@@ -1063,7 +1072,7 @@ export async function getMeeting(user: User, meetingId: string) {
     latestSummary: latest ?? null,
     notepad: notepad && { version: notepad.version, content: notepad.content, enhancedContent: notepad.enhancedContent, enhanceStatus: notepad.enhanceStatus, enhanceError: notepad.enhanceError, enhancedFromVersion: notepad.enhancedFromVersion, viewMode: notepad.viewMode },
     ownerNotes,
-    aiConfigured: aiConfigured(),
+    aiConfigured: await aiConfigured(user.workspaceId),
     retentionDays: settings.audioRetentionDays,
   };
 }

@@ -11,6 +11,7 @@ import type { MeetingSettings } from "@/lib/meetings/settings";
 import * as admin from "./meetings/admin";
 import * as ctxs from "./meetings/context";
 import { MeetingError } from "./meetings/core";
+import * as link from "./meetings/link";
 import * as svc from "./meetings/service";
 import * as sum from "./meetings/summary";
 import * as tpl from "./meetings/templates";
@@ -51,6 +52,9 @@ export const listMeetings = async (filter: unknown) => run((u) => svc.listMeetin
 export const searchMeetings = async (q: string) => run((u) => svc.searchMeetings(u, q));
 export const getMeeting = async (id: string) => run((u) => svc.getMeeting(u, id));
 export const startMeeting = async (input: unknown) => run((u) => svc.startMeeting(u, input), "/meetings");
+export const regenerateJoinLink = async (id: string, platform?: "jitsi" | "google_meet" | "zoom" | "teams") => run(async (u) => { const r = await link.regenerateLink(u, id, platform); return r.ok ? { ok: true as const } : { ok: false as const, message: r.message }; }, "/meetings");
+export const removeJoinLink = async (id: string) => run((u) => link.removeLink(u, id), "/meetings");
+export const shareJoinLink = async (id: string) => run((u) => link.shareJoinLink(u, id));
 export const startUpload = async (input: unknown) => run((u) => svc.startRecordingUpload(u, input), "/meetings");
 export const completeUpload = async (recordingId: string) => run((u) => svc.completeRecordingUpload(u, recordingId), "/meetings");
 export const uploadProgress = async (recordingId: string) => run((u) => svc.chunkProgress(u, recordingId));

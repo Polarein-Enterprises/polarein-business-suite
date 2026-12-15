@@ -85,7 +85,8 @@ async function contextFor(meetingId: string) {
  */
 export async function requestSummary(user: User | null, meetingId: string, trigger: "stop" | "upload" | "regenerate" | "retry", requestedBy: string | null = user?.id ?? null) {
   if (user) await requireMeeting(user, meetingId, "edit");
-  if (!aiConfigured()) {
+  const [{ ws }] = await db.select({ ws: meetings.workspaceId }).from(meetings).where(eq(meetings.id, meetingId));
+  if (!(await aiConfigured(ws))) {
     await db.update(meetings).set({ summaryStatus: "none" }).where(eq(meetings.id, meetingId));
     return { status: "no_key" as const };
   }
@@ -128,7 +129,7 @@ export async function runSummary(summaryId: string, attempt: number) {
   const ctx = await contextFor(s.meetingId);
   try {
     if (!ctx.segs.length && !ctx.notes.some((x) => x.n.plainText.trim())) throw new ClaudeError("Not enough conversation to summarize.", false);
-    const { input, usage } = await callTool(summaryRequest(s.model, ctx.system, ctx.facts.notesOnly));
+    const { input, usage } = await callTool(ctx.m.workspaceId, summaryRequest(s.model, ctx.system, ctx.facts.notesOnly));
     let parsed: ReturnType<typeof parseSummary>;
     try {
       parsed = parseSummary(input, ctx.refs);
@@ -250,7 +251,8 @@ export async function copySummaryToPage(user: User, meetingId: string, pageId?: 
 /* Enhanced notes -------------------------------------------------------------------------------------------- */
 
 export async function queueEnhance(meetingId: string, userId: string) {
-  if (!aiConfigured()) return { status: "no_key" as const };
+  const [{ ws }] = await db.select({ ws: meetings.workspaceId }).from(meetings).where(eq(meetings.id, meetingId));
+  if (!(await aiConfigured(ws))) return { status: "no_key" as const };
   await db.update(meetingNotes).set({ enhanceStatus: "queued", enhanceError: null }).where(and(eq(meetingNotes.meetingId, meetingId), eq(meetingNotes.userId, userId)));
   await enqueue(db, "enhance", { meetingId, userId, requestedAt: Date.now() }, { dedupe: `enhance:${meetingId}:${userId}` });
   return { status: "queued" as const };
@@ -283,12 +285,12 @@ export async function runEnhance(meetingId: string, userId: string, requestedAt:
   const validSegs = new Set(ctx.segs.map((s) => s.id));
   try {
     const req = enhanceRequest(ctx.settings.summaryModel, ctx.system, person?.name ?? "the attendee", blocks, sections);
-    let plan = parsePlan((await callTool(req)).input, ctx.refs);
+    let plan = parsePlan((await callTool(ctx.m.workspaceId, req)).input, ctx.refs);
     let errs = planErrors(plan, blocks);
     if (errs.length) {
       // One retry with the problems named, then the fallback layout (logic 8).
       const again = { ...req, messages: [{ role: "user" as const, content: `${req.messages[0].content}\n\nYour previous plan had problems: ${errs.slice(0, 10).join(" ")} Fix them.` }] };
-      plan = parsePlan((await callTool(again)).input, ctx.refs);
+      plan = parsePlan((await callTool(ctx.m.workspaceId, again)).input, ctx.refs);
       errs = planErrors(plan, blocks);
     }
     const content = errs.length ? fallbackContent(plan, blocks, validSegs, randomUUID) : planToContent(plan, blocks, validSegs, randomUUID);

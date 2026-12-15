@@ -1,0 +1,130 @@
+"use client";
+
+/*
+ * 7.3 phase B: the meeting's video link on its page. Ready: platform, link, Copy, Open, Share to attendees (in-app
+ * note), and for editors Regenerate, Change platform, Remove. Not ready: the plain reason and what to do. The chip is
+ * draggable (data: the meeting id, never the link) so phase C's drop targets can invite people with it.
+ */
+import { useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { Popover } from "@/components/ui/Popover";
+import { cx } from "@/components/ui/cx";
+import { IconCheck, IconCopy, IconLink } from "@/components/ui/icons";
+import { PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
+import { meetingPlatformStates } from "@/server/integration-actions";
+import { regenerateJoinLink, removeJoinLink, shareJoinLink } from "@/server/meeting-actions";
+import { stateText, type PlatformState } from "../start/PlatformPicker";
+import { act, type View } from "./shared";
+
+export const JOIN_LINK_DRAG_TYPE = "application/x-pbs-join-link";
+
+export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdmin: boolean; onChanged: () => void; fail: (m: string) => void }) {
+  const m = view.meeting;
+  const canEdit = view.level === "edit" || view.level === "full";
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [shared, setShared] = useState<string | null>(null);
+  const [states, setStates] = useState<PlatformState[] | null>(null);
+  const [menu, setMenu] = useState(false);
+  if (m.status === "cancelled" || (m.platform === "none" && !canEdit)) return null;
+  const others = view.attendees.filter((a) => a.userId && a.userId !== view.owner?.id).length;
+  const create = async (p?: PlatformId) => {
+    setBusy(true);
+    setMenu(false);
+    const r = await act(regenerateJoinLink(view.id, p), fail);
+    setBusy(false);
+    if (r && !r.ok) fail(r.message);
+    onChanged();
+  };
+  const loadStates = () => states || void meetingPlatformStates().then((r) => r.ok && setStates(r.data as PlatformState[]));
+  const pick = (
+    <div role="menu" className="flex flex-col" onFocus={loadStates} onMouseEnter={loadStates}>
+      {PLATFORM_IDS.map((p) => {
+        const st = states?.find((s) => s.id === p);
+        return (
+          <button key={p} type="button" role="menuitem" onClick={() => void create(p)} className="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover">
+            <span className="flex-1">{PLATFORM_LABEL[p]}</span>
+            {st ? <span className="text-xs text-ink-3">{stateText(st)}</span> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+  const chooser = (label: string) => (
+    <Popover open={menu} onOpenChange={(o) => (setMenu(o), o && loadStates())} className="w-56 p-1" trigger={<Button size="sm" variant="ghost" disabled={busy}>{label}</Button>}>
+      {pick}
+    </Popover>
+  );
+
+  if (m.platformStatus === "ready" && m.joinUrl) {
+    const url = m.joinUrl;
+    return (
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <div
+          draggable
+          onDragStart={(e) => (e.dataTransfer.setData(JOIN_LINK_DRAG_TYPE, view.id), (e.dataTransfer.effectAllowed = "copy"))}
+          className="flex min-w-0 max-w-full cursor-grab items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-sm active:cursor-grabbing"
+        >
+          <IconLink size={14} className="shrink-0 text-ink-3" />
+          <span className="shrink-0 font-medium text-ink">{PLATFORM_LABEL[m.platform as PlatformId] ?? "Video call"}</span>
+          <a href={url} target="_blank" rel="noopener noreferrer" className="num min-w-0 truncate text-ink-2 hover:underline">
+            {url.replace(/^https:\/\//, "")}
+          </a>
+        </div>
+        <Button size="sm" variant="secondary" icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void navigator.clipboard.writeText(url).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}>
+          {copied ? "Copied" : "Copy link"}
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => window.open(url, "_blank", "noopener,noreferrer")}>
+          Open
+        </Button>
+        {canEdit && others > 0 ? (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(shareJoinLink(view.id), fail).then((r) => r && setShared(`Sent to ${r.notified} ${r.notified === 1 ? "person" : "people"} in PBS.`))}>
+            Share to attendees
+          </Button>
+        ) : null}
+        {canEdit ? (
+          <>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void create()}>
+              Regenerate
+            </Button>
+            {chooser("Change platform")}
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(removeJoinLink(view.id), fail).then((r) => r !== undefined && onChanged())}>
+              Remove
+            </Button>
+          </>
+        ) : null}
+        {shared ? <span role="status" className="text-sm text-ink-3">{shared}</span> : null}
+      </div>
+    );
+  }
+
+  const text =
+    m.platformStatus === "pending" || busy
+      ? "Creating the link…"
+      : m.platformStatus === "needs_connection" || m.platformStatus === "failed"
+        ? (m.platformError ?? "The link couldn't be created.")
+        : "No video link yet.";
+  const needsConnect = m.platformStatus === "needs_connection" && m.platform === "google_meet" && !m.platformError?.includes("Keys & connections");
+  return (
+    <div className={cx("mt-1 flex flex-wrap items-center gap-2 text-sm", m.platformStatus === "failed" ? "text-danger-ink" : "text-ink-3")}>
+      <IconLink size={14} className="shrink-0" />
+      <span>{text}</span>
+      {m.platformStatus === "needs_connection" && !needsConnect && isAdmin ? (
+        <a href="/settings/organisation/keys" className="font-medium text-accent underline-offset-4 hover:underline">
+          Open Keys &amp; connections
+        </a>
+      ) : null}
+      {needsConnect ? (
+        <a href={`/api/connections/google?return=${encodeURIComponent(`/meetings/${view.id}`)}`} className="font-medium text-accent underline-offset-4 hover:underline">
+          Connect Google
+        </a>
+      ) : null}
+      {canEdit && m.platformStatus === "failed" && m.platform !== "none" ? (
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void create()}>
+          Try again
+        </Button>
+      ) : null}
+      {canEdit ? chooser(m.platformStatus === "none" ? "Add a video link" : "Use another platform") : null}
+    </div>
+  );
+}

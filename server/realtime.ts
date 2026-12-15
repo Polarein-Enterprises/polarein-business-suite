@@ -43,7 +43,7 @@ type ChannelState = {
   marks: [number, number][];
   closing: boolean;
 };
-type Room = { meetingId: string; recordingId: string; mode: string; language: "en" | "hi" | "hinglish"; provider: ProviderId; watchers: Set<WebSocket>; capture: WebSocket | null; channels: Partial<Record<Channel, ChannelState>> };
+type Room = { workspaceId: string; meetingId: string; recordingId: string; mode: string; language: "en" | "hi" | "hinglish"; provider: ProviderId; watchers: Set<WebSocket>; capture: WebSocket | null; channels: Partial<Record<Channel, ChannelState>> };
 const rooms = new Map<string, Room>();
 const usedTokens = new Map<string, number>();
 
@@ -58,7 +58,7 @@ async function loadRoom(meetingId: string): Promise<Room | null> {
   const recs = await db.select().from(schema.recordings).where(eq(schema.recordings.meetingId, meetingId));
   const rec = recs.find((r) => r.kind !== "upload");
   if (!m || !t || !rec) return null;
-  const room: Room = { meetingId, recordingId: rec.id, mode: m.mode, language: m.language, provider: t.provider as ProviderId, watchers: new Set(), capture: null, channels: {} };
+  const room: Room = { workspaceId: m.workspaceId, meetingId, recordingId: rec.id, mode: m.mode, language: m.language, provider: t.provider as ProviderId, watchers: new Set(), capture: null, channels: {} };
   rooms.set(meetingId, room);
   return room;
 }
@@ -75,7 +75,7 @@ async function openSession(room: Room, ch: Channel, st: ChannelState) {
       // The language may have changed from the top bar since the last session.
       const [m] = await db.select({ language: schema.meetings.language }).from(schema.meetings).where(eq(schema.meetings.id, room.meetingId));
       if (m) room.language = m.language;
-      const session = await getSpeechProvider(room.provider).openLiveSession({ language: room.language, channel: ch });
+      const session = await (await getSpeechProvider(room.workspaceId, room.provider)).openLiveSession({ language: room.language, channel: ch });
       st.session = session;
       st.sessionBase = st.atMs - st.heldMs;
       st.tries = 0;
