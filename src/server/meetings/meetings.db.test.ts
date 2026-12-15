@@ -114,7 +114,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     await assert.rejects(svc.startMeeting(owner, { mode: "in_person", language: "en", attendees: [], consent: true }), (e: Error) => /already recording/.test(e.message));
     const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
     assert.equal(m.consentVersion, 1);
-    assert.match(m.consentText, /kept for 30 days/);
+    assert.match(m.consentText!, /kept for 30 days/);
     assert.equal(m.templateSnapshot.name, "Morning scrum");
     assert.ok((await db.select().from(notifications).where(and(eq(notifications.userId, member.id), eq(notifications.pageId, meetingId)))).length);
 

@@ -69,15 +69,18 @@ export function LanguageSelect({ value, onChange, id }: { value: Language; onCha
   );
 }
 
-export function StartDialog({ open, onOpenChange, consentText, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (open: boolean) => void; consentText: string }) {
+/** Where "New meeting" was pressed: inside a teamspace or on a page or row. Sent as the meeting's context. */
+export type StartContext = { type: "teamspace" | "page"; id: string; name: string };
+
+export function StartDialog({ open, onOpenChange, consentText, startContext, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (open: boolean) => void; consentText: string; startContext?: StartContext | null }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Start new meeting" className="max-w-xl">
-      <StartForm {...ctx} consentText={consentText} />
+      <StartForm {...ctx} consentText={consentText} startContext={startContext ?? null} />
     </Dialog>
   );
 }
 
-function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, consentText }: MeetingFormContext & { consentText: string }) {
+function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, consentText, startContext }: MeetingFormContext & { consentText: string; startContext: StartContext | null }) {
   const router = useRouter();
   const ids = useId();
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
@@ -86,7 +89,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
   const [mode, setMode] = useState<CaptureMode>(t?.defaultMode === "online" && online ? "online" : "in_person");
   const [language, setLanguage] = useState<Language>(t?.defaultLanguage ?? defaultLanguage);
   const [attendees, setAttendees] = useState<Attendee[]>(() => attendeesFor(t, people));
-  const [page, setPage] = useState<PageRef | null>(null);
+  const [page, setPage] = useState<PageRef | null>(startContext?.type === "page" ? { id: startContext.id, title: startContext.name } : null);
   const [title, setTitle] = useState<string | null>(null); // null: follows the template's pattern
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +109,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
     setAttendees(attendeesFor(next, people));
   };
   const shownTitle = title ?? autoTitle(t, page, new Date(), timeZone);
-  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, linkedPageId: page?.id ?? null, consent: true });
+  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, linkedPageId: page?.id ?? null, ...(startContext?.type === "teamspace" ? { context: { type: "teamspace", id: startContext.id } } : {}), consent: true });
 
   const start = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,6 +150,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
 
   return (
     <form onSubmit={start} className="flex flex-col gap-4">
+      {startContext?.type === "teamspace" ? <p className="text-sm text-ink-3">In {startContext.name}. Everyone in this teamspace can open the meeting.</p> : null}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Type">{(f) => <TemplateSelect {...f} templates={templates} value={templateId} onChange={pickTemplate} />}</Field>
         <Field label="Language">{(f) => <LanguageSelect {...f} value={language} onChange={setLanguage} />}</Field>

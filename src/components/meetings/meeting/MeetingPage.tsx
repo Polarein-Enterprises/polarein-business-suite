@@ -61,7 +61,7 @@ function Header({ view, me, fail, onChanged }: { view: View; me: Me; fail: (m: s
   const canEdit = view.level === "edit" || view.level === "full";
   const saveTitle = () => title.trim() !== view.title && void act(updateMeetingDetails(view.id, { title }), fail).then((r) => r !== undefined && onChanged());
   const m = view.meeting;
-  const badge = { recording: "Recording", paused: "Paused", processing: "Processing", ready: null, failed: "Failed" }[m.status];
+  const badge = { scheduled: "Planned", recording: "Recording", paused: "Paused", processing: "Processing", ready: null, failed: "Failed", cancelled: "Cancelled" }[m.status];
   return (
     <header className="flex flex-col gap-1">
       <div className="flex items-center gap-1">

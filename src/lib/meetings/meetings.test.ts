@@ -1,7 +1,7 @@
 /* 7.3 pure rules: settings, templates, transcript helpers, enhanced notes, prompts, access and retention. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deleteAfterDate, meetingLevel, meetingScope, reminderAction, CLIENT_DEFAULT } from "./access";
+import { contextGrant, CONTEXT_VIEW, defaultContextAccess, deleteAfterDate, MEMBER_DEFAULT, meetingLevel, meetingScope, reminderAction, CLIENT_DEFAULT, FULL_SCOPE } from "./access";
 import { blockText, fallbackContent, keepBlocks, planErrors, planToContent, removeBlocks, EMPTY_NOTES_LINE, type NoteBlock } from "./enhance";
 import { enhanceRequest, matchActionOwner, parsePlan, parseSummary, summaryRequest, systemBlocks, transcriptLines, type MeetingFacts } from "./prompt";
 import { signStreamToken, verifyStreamToken } from "./rt-token";
@@ -174,6 +174,45 @@ test("access: owner full, attendee edit, shares capped at edit with the union of
   assert.deepEqual(meetingScope({ isOwner: false, isAttendee: false, guest: true, shares: [null] }), CLIENT_DEFAULT);
   const u = meetingScope({ isOwner: false, isAttendee: false, guest: false, shares: [{ ...CLIENT_DEFAULT, audio: true }, { ...CLIENT_DEFAULT, transcript: true }] })!;
   assert.equal(u.audio && u.transcript && !u.notes, true);
+});
+
+test("context precedence (plan 4.3): each row of the matrix", () => {
+  const g = (o: Partial<Parameters<typeof contextGrant>[0]>) => contextGrant({ type: "teamspace", access: "follow", guest: false, teamspaceRole: "member", pageLevel: null, ...o });
+  // teamspace follow: owner/member edit, viewer view, member-default scope; teamspace guest role and org guests nothing
+  assert.deepEqual(g({}), { level: "edit", scope: MEMBER_DEFAULT });
+  assert.equal(g({ teamspaceRole: "owner" })?.level, "edit"); // full is the meeting owner's
+  assert.equal(g({ teamspaceRole: "viewer" })?.level, "view");
+  assert.equal(g({ teamspaceRole: "guest" }), null);
+  assert.equal(g({ teamspaceRole: null }), null);
+  assert.equal(g({ guest: true }), null);
+  assert.equal(g({ access: "invitees_only" }), null);
+  // page and client: view, summary and action items; needs page access; never for guests
+  assert.deepEqual(g({ type: "page", pageLevel: "edit" }), { level: "view", scope: CONTEXT_VIEW });
+  assert.deepEqual(g({ type: "client", pageLevel: "view" }), { level: "view", scope: CONTEXT_VIEW });
+  assert.equal(g({ type: "page", pageLevel: null }), null);
+  assert.equal(g({ type: "page", pageLevel: "view", guest: true }), null);
+  assert.equal(g({ type: "page", pageLevel: "view", access: "invitees_only" }), null);
+  assert.equal(g({ type: "personal", pageLevel: "full" }), null);
+  assert.equal(g({ type: "calendar_event", pageLevel: "full" }), null);
+  // combined with the rest: max level, union of scopes, owner and attendees full
+  const ctx = g({ teamspaceRole: "viewer" });
+  assert.equal(meetingLevel({ isOwner: false, isAttendee: false, shareLevel: "edit", contextLevel: ctx?.level }), "edit");
+  assert.equal(meetingLevel({ isOwner: false, isAttendee: false, shareLevel: null, contextLevel: ctx?.level }), "view");
+  assert.equal(meetingLevel({ isOwner: false, isAttendee: false, shareLevel: null, contextLevel: null }), null);
+  assert.equal(meetingLevel({ isOwner: false, isAttendee: true, shareLevel: null, contextLevel: "view" }), "edit");
+  assert.deepEqual(meetingScope({ isOwner: false, isAttendee: false, guest: false, shares: [], context: ctx?.scope }), MEMBER_DEFAULT);
+  assert.deepEqual(meetingScope({ isOwner: false, isAttendee: false, guest: false, shares: [], context: CONTEXT_VIEW }), CONTEXT_VIEW);
+  const both = meetingScope({ isOwner: false, isAttendee: false, guest: false, shares: [{ ...CLIENT_DEFAULT, audio: true }], context: CONTEXT_VIEW })!;
+  assert.equal(both.audio && both.summary && both.action_items && !both.transcript, true);
+  assert.deepEqual(meetingScope({ isOwner: true, isAttendee: false, guest: false, shares: [], context: null }), FULL_SCOPE);
+  assert.equal(meetingScope({ isOwner: false, isAttendee: false, guest: false, shares: [], context: null }), null);
+  // defaults for "Everyone with access can open this meeting"
+  assert.equal(defaultContextAccess({ type: "teamspace" }), "follow");
+  assert.equal(defaultContextAccess({ type: "page" }), "follow");
+  assert.equal(defaultContextAccess({ type: "page", sharedWithGuest: true }), "invitees_only");
+  assert.equal(defaultContextAccess({ type: "page", restricted: true }), "invitees_only");
+  assert.equal(defaultContextAccess({ type: "client" }), "invitees_only");
+  assert.equal(defaultContextAccess({ type: "personal" }), "invitees_only");
 });
 
 test("retention: due date in the workspace time zone; reminders repeat per interval; nothing before the date", () => {

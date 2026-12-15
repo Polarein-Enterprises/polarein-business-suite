@@ -10,7 +10,7 @@ import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { atLeast, effectiveAccess, maxLevel, roleLevel, type ChainNode, type Level } from "../../lib/access";
-import { meetingLevel, meetingScope, scopeOf, type Scope } from "../../lib/meetings/access";
+import { contextGrant, meetingLevel, meetingScope, scopeOf, type Scope } from "../../lib/meetings/access";
 import { readMeetingSettings } from "../../lib/meetings/settings";
 import { db, schema } from "../db";
 
@@ -45,6 +45,28 @@ export async function teamspaceIdsOf(userId: string): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
+/**
+ * What the meeting's context grants this person (plan 4.3): null unless context_access is "follow" and they are not a
+ * guest. Teamspace: their role in it. Page or client: whether they can open that page (a deleted page grants nothing).
+ */
+async function contextGrantFor(user: User, m: Meeting) {
+  if (user.role === "guest" || m.contextAccess !== "follow") return null;
+  let teamspaceRole: (typeof teamspaceMembers.$inferSelect)["role"] | null = null;
+  let pageLvl: Level | null = null;
+  if (m.contextType === "teamspace" && m.teamspaceId) {
+    const [r] = await db
+      .select({ role: teamspaceMembers.role })
+      .from(teamspaceMembers)
+      .innerJoin(teamspaces, eq(teamspaces.id, teamspaceMembers.teamspaceId))
+      .where(and(eq(teamspaceMembers.teamspaceId, m.teamspaceId), eq(teamspaceMembers.userId, user.id), isNull(teamspaces.archivedAt)));
+    teamspaceRole = r?.role ?? null;
+  } else if ((m.contextType === "page" || m.contextType === "client") && m.contextId) {
+    const p = await pageLevel(user, m.contextId);
+    pageLvl = p && !p.deleted ? p.level : null;
+  }
+  return contextGrant({ type: m.contextType, access: m.contextAccess, guest: false, teamspaceRole, pageLevel: pageLvl });
+}
+
 /** The person's level and scope on a meeting (live, or in Trash when `trashed`); null when they can't open it. */
 export async function meetingAccess(user: User, meetingId: string, opts: { trashed?: boolean } = {}) {
   if (!/^[0-9a-f-]{36}$/.test(meetingId)) return null;
@@ -64,9 +86,10 @@ export async function meetingAccess(user: User, meetingId: string, opts: { trash
     .leftJoin(meetingShareScopes, eq(meetingShareScopes.shareId, pageShares.id))
     .where(and(eq(pageShares.pageId, meetingId), tsIds.length ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds)) : eq(pageShares.userId, user.id)));
   const shareLevel = shares.reduce<Level | null>((l, s) => maxLevel(l, s.level), null);
-  const level = meetingLevel({ isOwner, isAttendee, shareLevel });
+  const ctx = isOwner ? null : await contextGrantFor(user, row.meeting);
+  const level = meetingLevel({ isOwner, isAttendee, shareLevel, contextLevel: ctx?.level });
   if (!level) return null;
-  const scope = meetingScope({ isOwner, isAttendee, guest: user.role === "guest", shares: shares.map((s) => (s.scope ? scopeOf(s.scope) : null)) })!;
+  const scope = meetingScope({ isOwner, isAttendee, guest: user.role === "guest", shares: shares.map((s) => (s.scope ? scopeOf(s.scope) : null)), context: ctx?.scope })!;
   return { meeting: row.meeting, title: row.title, deletedAt: row.deletedAt, level, scope, isOwner, isAttendee };
 }
 export type MeetingAccess = NonNullable<Awaited<ReturnType<typeof meetingAccess>>>;
@@ -80,24 +103,54 @@ export async function requireMeeting(user: User, meetingId: string, need: Level 
   return a;
 }
 
+/** What the SQL visibility rule needs: the person's teamspaces, those where a context grant applies, and the pages whose meetings they may follow. */
+export type Visibility = { tsIds: string[]; ctxTsIds: string[]; pageIds: string[] };
+
+/**
+ * Resolves the person's context grants once per request. Page contexts are checked with pageLevel for each distinct
+ * page that has a "follow" meeting (ponytail: one lookup per such page; cache or batch if a firm has thousands).
+ */
+export async function visibilityOf(user: User): Promise<Visibility> {
+  const tsIds = await teamspaceIdsOf(user.id);
+  if (user.role === "guest") return { tsIds, ctxTsIds: [], pageIds: [] };
+  const roles = await db
+    .select({ id: teamspaceMembers.teamspaceId })
+    .from(teamspaceMembers)
+    .innerJoin(teamspaces, eq(teamspaces.id, teamspaceMembers.teamspaceId))
+    .where(and(eq(teamspaceMembers.userId, user.id), isNull(teamspaces.archivedAt), inArray(teamspaceMembers.role, ["owner", "member", "viewer"])));
+  const ctxPages = await db.execute<{ id: string }>(sql`select distinct context_id as id from meetings where workspace_id = ${user.workspaceId} and context_access = 'follow' and context_type in ('page', 'client')`);
+  const checked = await Promise.all([...ctxPages].map(async (r) => {
+    const p = await pageLevel(user, r.id);
+    return p?.level && !p.deleted ? r.id : null;
+  }));
+  return { tsIds, ctxTsIds: roles.map((r) => r.id), pageIds: checked.filter((x): x is string => Boolean(x)) };
+}
+
+const uuidList = (ids: string[]) => sql.join(ids.map((t) => sql`${t}::uuid`), sql`, `);
+
 /**
  * SQL condition on `meetings` (aliased m, joined to its page p): meetings the person can open. Same rule as
  * meetingAccess, so the list, search, counts and the project block never disagree (filterVisibleMeetings).
  */
-export function visibleSql(user: User, tsIds: string[]) {
-  const ts = tsIds.length ? sql`or s.teamspace_id in (${sql.join(tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
+export function visibleSql(user: User, v: Visibility) {
+  const ts = v.tsIds.length ? sql`or s.teamspace_id in (${uuidList(v.tsIds)})` : sql``;
+  const follow = [
+    v.ctxTsIds.length ? sql`(m.context_type = 'teamspace' and m.teamspace_id in (${uuidList(v.ctxTsIds)}))` : null,
+    v.pageIds.length ? sql`(m.context_type in ('page', 'client') and m.context_id in (${uuidList(v.pageIds)}))` : null,
+  ].filter((x) => x !== null);
   return sql`(m.owner_user_id = ${user.id}
     ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id})`}
+    ${follow.length ? sql`or (m.context_access = 'follow' and (${sql.join(follow, sql` or `)}))` : sql``}
     or exists (select 1 from page_shares s where s.page_id = m.id and (s.user_id = ${user.id} ${ts})))`;
 }
 
 /** The ids among `ids` the person can open (live meetings in their workspace). */
 export async function filterVisibleMeetings(user: User, ids: string[]): Promise<string[]> {
   if (!ids.length || !user.active) return [];
-  const tsIds = await teamspaceIdsOf(user.id);
+  const v = await visibilityOf(user);
   const rows = await db.execute<{ id: string }>(sql`
     select m.id from meetings m join pages p on p.id = m.id
-    where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) and ${visibleSql(user, tsIds)}`);
+    where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.id in (${uuidList(ids)}) and ${visibleSql(user, v)}`);
   return [...rows].map((r) => r.id);
 }
 
@@ -196,3 +249,7 @@ export async function notify(q: Q, input: { workspaceId: string; userIds: string
 /** Active owners and admins of a workspace. */
 export const adminIds = async (workspaceId: string) =>
   (await db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, workspaceId), eq(users.active, true), inArray(users.role, ["owner", "admin"])))).map((r) => r.id);
+
+/** One audit_log row about a meeting (action "meeting.*"); pass the transaction to write it inside one. */
+export const meetingAudit = (q: Q, user: Pick<User, "id" | "workspaceId">, meetingId: string, action: string, detail: Record<string, unknown> = {}) =>
+  q.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: meetingId, action: `meeting.${action}`, detail });
