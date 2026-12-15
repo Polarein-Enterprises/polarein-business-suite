@@ -2,7 +2,7 @@
 
 /* Edit property: name, description, the type's options (format, date, limits, prefix, formula) and, for select-like types, the option list with status groups. */
 import { createContext, useContext, useEffect, useState, useTransition } from "react";
-import { inspectPropImpact, updateProp } from "@/server/database-actions";
+import { inspectPropImpact, loadPropTable, updateProp } from "@/server/database-actions";
 import { getTargetDatabaseProps } from "@/server/relation-actions";
 import { renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import type { PropConfig, PropOption } from "@/lib/props/types";
@@ -39,6 +39,24 @@ export function PropEditor({ prop, className, open: openProp, onOpenChange }: { 
   );
 }
 
+/**
+ * The table around the column: from the view's context when there is one, else loaded here (row page, peeks, add-property),
+ * so the formula editor never sees an empty table. undefined while loading.
+ */
+function useTable(propId: string): PropTable | undefined {
+  const ctx = useContext(PropTableContext);
+  const [loaded, setLoaded] = useState<PropTable | undefined>();
+  useEffect(() => {
+    if (ctx) return;
+    let live = true;
+    void loadPropTable(propId).then((r) => live && r.ok && setLoaded(r.data as unknown as PropTable));
+    return () => {
+      live = false;
+    };
+  }, [ctx, propId]);
+  return ctx ?? loaded;
+}
+
 function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const [name, setName] = useState(prop.name);
   const [description, setDescription] = useState(prop.description ?? "");
@@ -47,7 +65,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [saving, start] = useTransition();
   const [impactWarn, setImpactWarn] = useState<{ impact: PropImpact; patch: Parameters<typeof updateProp>[1] } | null>(null);
-  const table = useContext(PropTableContext);
+  const table = useTable(prop.id);
   const ConfigEditor = CELL_REGISTRY[prop.type].ConfigEditor;
   const formulaError = prop.type === "formula" && Boolean(config.formula?.error);
   const related = useRelatedProps(prop.type === "formula" ? table?.props : undefined);
@@ -93,7 +111,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       {prop.type === "formula" ? (
         <div className="flex flex-col gap-3 border-t border-line pt-4">
           {/* Mounted once the related tables' columns are in, so the first compile already sees them. */}
-          {related ? (
+          {related && table ? (
             <FormulaEditor
               prop={prop}
               props={(table?.props ?? [prop]) as Parameters<typeof FormulaEditor>[0]["props"]}

@@ -24,7 +24,7 @@ import { canBeTemplatePart, canBeTitle, parseTemplate, planSwap, primaryOf, swap
 import { defaultSpec, readViewSpec } from "@/lib/views/spec";
 import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
-import { getProps, listTemplates, workspacePeople } from "./databases";
+import { getDatabase, getProps, listTemplates, workspacePeople } from "./databases";
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireUnlockedSchema } from "./pages";
 import { propForCell, propForSchema } from "./prop-access";
 import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
@@ -638,6 +638,16 @@ export async function deleteProp(propId: string, confirmed = false) {
 }
 
 /** 7.2.13 Inspects everything depending on a column before deleting, renaming or retyping it (src/server/prop-impact.ts). */
+/** The table around a column (all columns, rows, people) for the Edit property dialog when no view provided it. */
+export async function loadPropTable(propId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const { database } = await requireProp(user, z.uuid().parse(propId));
+    const { props, rows, people } = await getDatabase(user, database);
+    return { props, rows, people };
+  }, false);
+}
+
 export async function inspectPropImpact(propId: string, action?: "rename") {
   return run(async () => {
     const user = await getCurrentUser();
