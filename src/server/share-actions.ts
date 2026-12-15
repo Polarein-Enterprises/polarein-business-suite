@@ -17,6 +17,7 @@ import type { TokenReply } from "@/lib/offline-cleanup";
 import { db, schema } from "./db";
 import { changeLiveDoc } from "./live-doc";
 import { AppError, chainOf, pageAccess, requirePage, toNodes } from "./pages";
+import { canShareWithClients } from "@/lib/org-security";
 import { LINKS_OFF, orgSecurity } from "./org-security";
 import { liveLink } from "./public-share";
 import { getCurrentUser, type CurrentUser } from "./session";
@@ -69,7 +70,7 @@ export async function getShareState(pageId: string) {
     const [shares, titles, people, spaces, link] = await Promise.all([
       db.select({ id: pageShares.id, pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level }).from(pageShares).where(inArray(pageShares.pageId, ids)),
       db.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, ids)),
-      db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true))).orderBy(asc(users.name)),
+      db.select({ id: users.id, name: users.name, email: users.email, role: users.role }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt))).orderBy(asc(users.name)),
       db
         .select({ id: teamspaces.id, name: teamspaces.name, members: sql<number>`(select count(*)::int from teamspace_members m where m.teamspace_id = ${teamspaces.id})` })
         .from(teamspaces)
@@ -77,6 +78,7 @@ export async function getShareState(pageId: string) {
         .orderBy(asc(teamspaces.name)),
       liveLink(id),
     ]);
+    const clients = canShareWithClients(await orgSecurity(user.workspaceId), user.role);
     const { grants, cut } = principalLevels(toNodes(chain, shares));
     const title = new Map(titles.map((t) => [t.id, t.title || "Untitled"]));
     const person = new Map(people.map((p) => [p.id, p]));
@@ -113,7 +115,8 @@ export async function getShareState(pageId: string) {
       teamspaceId: page.teamspaceId,
       entries,
       link: link ? { token: link.token, level: link.level as "view" | "comment", expiresAt: link.expiresAt?.toISOString() ?? null } : null,
-      people: people.map((p) => ({ id: p.id, name: p.name, email: p.email })),
+      // Guests (clients) are offered only where the organisation lets this person share with them; anyone who already has access stays listed above.
+      people: people.filter((p) => p.role !== "guest" || clients).map((p) => ({ id: p.id, name: p.name, email: p.email, guest: p.role === "guest" })),
       teamspaces: spaces.map((t) => ({ id: t.id, name: t.name, members: t.members })),
     };
   }, false);
