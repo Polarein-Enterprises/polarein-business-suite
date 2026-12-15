@@ -1,0 +1,72 @@
+/*
+ * 7.3 firm-wide meeting rules, kept in workspaces.settings under "meetings" (v2: no meeting_settings table).
+ * Pure: the Settings page, the server and the collab worker read them the same way.
+ */
+import { z } from "zod";
+
+export const RETENTION_DAYS = [7, 14, 30, 60, 90, 180, 365] as const;
+export const DEFAULT_CONSENT =
+  "This meeting will be recorded and turned into a transcript and notes. Please tell everyone who is here or on the call. The audio is kept for {days} days and then deleted once the owner or an Admin confirms. The transcript and notes are kept.";
+export const DEFAULT_MODEL = "claude-sonnet-5-5";
+export const STT_PROVIDERS = ["deepgram", "sarvam", "dev-fake"] as const;
+export type SttProviderId = (typeof STT_PROVIDERS)[number];
+export const LANGUAGE_LABEL = { en: "English", hi: "Hindi", hinglish: "Hindi and English mixed" } as const;
+
+export const meetingSettingsSchema = z.object({
+  sttProvider: z.enum(STT_PROVIDERS).nullable(),
+  defaultLanguage: z.enum(["en", "hi", "hinglish"]),
+  summaryLanguage: z.enum(["english", "spoken"]),
+  summaryModel: z.string().trim().min(3).max(80).regex(/^[a-z0-9.\-_]+$/i, "Use a Claude model id like claude-sonnet-5-5."),
+  audioRetentionDays: z.number().refine((d) => (RETENTION_DAYS as readonly number[]).includes(d), "Pick 7, 14, 30, 60, 90, 180 or 365 days."),
+  audioReminderDays: z.number().int().min(1).max(30),
+  consentText: z.string().trim().min(20, "The notice needs at least 20 characters.").max(1000),
+  consentVersion: z.number().int().min(1),
+  maxMeetingMinutes: z.number().int().min(30).max(360),
+  maxUploadMb: z.number().int().min(50).max(2000),
+});
+export type MeetingSettings = z.infer<typeof meetingSettingsSchema>;
+
+export const MEETING_DEFAULTS: MeetingSettings = {
+  sttProvider: null,
+  defaultLanguage: "en",
+  summaryLanguage: "english",
+  summaryModel: DEFAULT_MODEL,
+  audioRetentionDays: 30,
+  audioReminderDays: 7,
+  consentText: DEFAULT_CONSENT,
+  consentVersion: 1,
+  maxMeetingMinutes: 240,
+  maxUploadMb: 500,
+};
+
+/** The workspace's meeting settings, each bad or missing key falling back to its default. */
+export function readMeetingSettings(wsSettings: unknown): MeetingSettings {
+  const raw = (wsSettings && typeof wsSettings === "object" ? (wsSettings as Record<string, unknown>).meetings : null) ?? {};
+  const out = { ...MEETING_DEFAULTS } as Record<string, unknown>;
+  for (const [k, schema] of Object.entries(meetingSettingsSchema.shape)) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (v !== undefined && schema.safeParse(v).success) out[k] = v;
+  }
+  return out as MeetingSettings;
+}
+
+/** Applies an admin's patch; a changed consent text bumps its version (meetings keep the text they showed). */
+export function patchMeetingSettings(current: MeetingSettings, patch: Partial<MeetingSettings>): MeetingSettings {
+  const next = meetingSettingsSchema.parse({ ...current, ...patch, consentVersion: current.consentVersion });
+  if (next.consentText !== current.consentText) next.consentVersion = current.consentVersion + 1;
+  return next;
+}
+
+/** The notice as shown at Start, with {days} filled in. */
+export const consentFor = (s: Pick<MeetingSettings, "consentText" | "audioRetentionDays">) => s.consentText.replaceAll("{days}", String(s.audioRetentionDays));
+
+/**
+ * The speech service new meetings use: the admin's choice when its key is configured, else the first configured
+ * one (dev-fake only in development with PBS_STT_FAKE=1). null: Start and Upload are off.
+ */
+export function effectiveProvider(s: Pick<MeetingSettings, "sttProvider">, configured: readonly SttProviderId[]): SttProviderId | null {
+  if (s.sttProvider && configured.includes(s.sttProvider)) return s.sttProvider;
+  return configured[0] ?? null;
+}
+export const NO_PROVIDER = "Ask an Admin to choose a speech service";
+export const NO_AI_KEY = "Summaries need an AI key — ask an admin";

@@ -1,0 +1,278 @@
+/*
+ * 7.3 background jobs (run by server/meetings-worker.ts): finalize a live recording, repair gaps from the safety
+ * copy, transcribe an upload, the stale check, voice profiles. Audio work uses ffmpeg/ffprobe on PATH.
+ * Never logs audio or transcript text.
+ */
+import { execFile } from "node:child_process";
+import { appendFile, readFile, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { coverageHoles } from "../../lib/meetings/transcript";
+import { db, schema } from "../db";
+import type { FinalFile, RecordingChannel } from "../db/schema";
+import { seal } from "../secret-box";
+import { enqueue, notify, recordingDir, storageKey, storagePath, workspaceMeta } from "./core";
+import { getSpeechProvider, SttError, type ProviderId, type SttSegment } from "./providers";
+import { appendTranscriptSegments, extFor, finalizeTranscript, queueAfterTranscript, stopMeeting } from "./service";
+import { RetryLater } from "./summary";
+
+const { meetings, recordings, recordingChunks, recordingGaps, transcripts, pages, voiceProfiles, meetingAttendees } = schema;
+const run = promisify(execFile);
+const ffmpeg = (args: string[]) => run(process.env.FFMPEG_PATH ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { maxBuffer: 16 * 1024 * 1024 });
+
+export async function probe(file: string): Promise<{ durationMs: number; hasVideo: boolean }> {
+  const { stdout } = await run(process.env.FFPROBE_PATH ?? "ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", file]);
+  const j = JSON.parse(stdout) as { format?: { duration?: string }; streams?: { codec_type?: string }[] };
+  return { durationMs: Math.round(Number(j.format?.duration ?? 0) * 1000), hasVideo: Boolean(j.streams?.some((s) => s.codec_type === "video")) };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Sends a file to the provider's batch API and polls every 5 s, up to `maxMs`. */
+async function transcribeFileWith(provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000): Promise<SttSegment[]> {
+  const p = getSpeechProvider(provider);
+  const { jobId } = await p.transcribeFile({ filePath, language, diarize: true });
+  const until = Date.now() + maxMs;
+  while (Date.now() < until) {
+    const r = await p.getFileResult(jobId);
+    if (r.state === "done") return r.segments;
+    if (r.state === "failed") throw r.error;
+    await sleep(process.env.PBS_STT_POLL_MS ? Number(process.env.PBS_STT_POLL_MS) : 5000);
+  }
+  throw new SttError("timeout", "The speech service took too long.", true);
+}
+
+/* meetings.finalize ------------------------------------------------------------------------------------------- */
+
+/**
+ * Joins each channel's safety-copy pieces into one file (ffmpeg remux so the player can seek), records holes as
+ * gaps (reason unknown), deletes the pieces, then queues gap repair (spec Stop logic 3, Recording logic 10).
+ */
+export async function finalizeRecording(recordingId: string) {
+  const [row] = await db.select({ rec: recordings, m: meetings }).from(recordings).innerJoin(meetings, eq(meetings.id, recordings.meetingId)).where(eq(recordings.id, recordingId));
+  if (!row || row.rec.status === "ready") return;
+  const { rec, m } = row;
+  const files: Partial<Record<RecordingChannel, FinalFile>> = { ...rec.finalFiles };
+  let total = 0;
+  for (const channel of rec.channels) {
+    const chunks = await db.select().from(recordingChunks).where(and(eq(recordingChunks.recordingId, rec.id), eq(recordingChunks.channel, channel))).orderBy(asc(recordingChunks.seq));
+    const existing = await db.select().from(recordingGaps).where(and(eq(recordingGaps.recordingId, rec.id), eq(recordingGaps.channel, channel)));
+    // Holes in the pieces' coverage that no reported gap explains.
+    for (const h of coverageHoles(chunks, rec.durationMs ?? m.recordedMs)) {
+      if (existing.some((g) => g.startMs <= h.startMs + 2000 && g.endMs >= h.endMs - 2000)) continue;
+      await db.insert(recordingGaps).values({ recordingId: rec.id, channel, startMs: h.startMs, endMs: h.endMs, reason: "unknown" });
+    }
+    if (!chunks.length) continue;
+    const dir = path.join(recordingDir(m.workspaceId, rec.id), channel);
+    const ext = extFor(chunks[0].mime, "webm");
+    const joined = path.join(dir, `joined.${ext}`);
+    const out = path.join(recordingDir(m.workspaceId, rec.id), `${channel}.${ext}`);
+    await writeFile(joined, new Uint8Array());
+    for (const c of chunks) await appendFile(joined, await readFile(storagePath(c.storageKey)));
+    try {
+      await ffmpeg(["-i", joined, "-vn", "-c:a", "copy", out]);
+      await rm(joined, { force: true });
+    } catch {
+      // ponytail: pieces from two browser sessions (a reload mid-meeting) don't remux as one stream; keep the raw join.
+      await rm(out, { force: true });
+      await (await import("node:fs/promises")).rename(joined, out);
+    }
+    const size = (await stat(out)).size;
+    const sum = chunks.reduce((n, c) => n + c.durationMs, 0);
+    const real = await probe(out).catch(() => null);
+    if (real && Math.abs(real.durationMs - sum) > 1000) console.warn(`[meetings] recording ${rec.id} ${channel}: joined length differs from the pieces by ${Math.abs(real.durationMs - sum)} ms`);
+    files[channel] = { storage_key: storageKey(out), mime: chunks[0].mime.split(";")[0], size_bytes: size };
+    total += size;
+    await db.delete(recordingChunks).where(and(eq(recordingChunks.recordingId, rec.id), eq(recordingChunks.channel, channel)));
+    await rm(dir, { recursive: true, force: true });
+  }
+  await db.update(recordings).set({ status: "ready", finalFiles: files, totalBytes: total, updatedAt: new Date() }).where(eq(recordings.id, rec.id));
+  await enqueue(db, "repair_gaps", { recordingId: rec.id }, { dedupe: `repair:${rec.id}` });
+}
+
+/* meetings.repair_gaps ---------------------------------------------------------------------------------------- */
+
+/** Transcribes each open gap from the safety copy (source repair); a gap with no audio becomes unrecoverable. */
+export async function repairGaps(recordingId: string, attempt: number) {
+  const [row] = await db.select({ rec: recordings, m: meetings, t: transcripts }).from(recordings).innerJoin(meetings, eq(meetings.id, recordings.meetingId)).leftJoin(transcripts, eq(transcripts.meetingId, meetings.id)).where(eq(recordings.id, recordingId));
+  if (!row) return;
+  const { rec, m, t } = row;
+  const gaps = await db.select().from(recordingGaps).where(and(eq(recordingGaps.recordingId, rec.id), inArray(recordingGaps.status, ["open", "repairing"])));
+  let added = 0;
+  for (const g of gaps) {
+    const f = rec.finalFiles[g.channel];
+    const covered = f && (rec.durationMs ?? 0) > g.startMs;
+    if (!f || !covered || !t) {
+      await db.update(recordingGaps).set({ status: "unrecoverable", updatedAt: new Date() }).where(eq(recordingGaps.id, g.id));
+      continue;
+    }
+    await db.update(recordingGaps).set({ status: "repairing" }).where(eq(recordingGaps.id, g.id));
+    const cut = path.join(recordingDir(m.workspaceId, rec.id), `gap-${g.id}.flac`);
+    try {
+      await ffmpeg(["-ss", String(g.startMs / 1000), "-to", String(g.endMs / 1000), "-i", storagePath(f.storage_key), "-ac", "1", "-ar", "16000", cut]);
+      const segs = await transcribeFileWith(t.provider as ProviderId, cut, m.language, 30 * 60_000);
+      const saved = await appendTranscriptSegments(m.id, rec.id, g.channel, segs, "repair", { mode: m.mode, offsetMs: g.startMs });
+      added += saved.length;
+      await db.update(recordingGaps).set({ status: "repaired", repairedAt: new Date(), updatedAt: new Date() }).where(eq(recordingGaps.id, g.id));
+    } catch (e) {
+      await db.update(recordingGaps).set({ status: "open" }).where(eq(recordingGaps.id, g.id));
+      if (e instanceof SttError && e.retryable && attempt < 2) throw new RetryLater(60_000);
+      await db.update(recordingGaps).set({ status: "unrecoverable", updatedAt: new Date() }).where(eq(recordingGaps.id, g.id));
+    } finally {
+      await rm(cut, { force: true });
+    }
+  }
+  await finalizeTranscript(m.id);
+  await suggestSpeakers(m.id).catch(() => undefined);
+  // Repairs that land after the summary was written: offer "Regenerate summary" (spec Stop logic 4).
+  if (added && m.summaryStatus === "ready") await db.update(meetings).set({ transcriptEditedSinceSummary: true }).where(eq(meetings.id, m.id));
+}
+
+/* meetings.transcribe_upload (MT-8, MT-22) ------------------------------------------------------------------- */
+
+const SIX_HOURS = 6 * 3600_000;
+const UPLOAD_DELAYS = [60_000, 300_000, 900_000];
+
+async function failMeeting(meetingId: string, recordingId: string, reason: string) {
+  await db.update(meetings).set({ status: "failed", failureReason: reason, summaryStatus: "none", updatedAt: new Date() }).where(eq(meetings.id, meetingId));
+  await db.update(recordings).set({ status: "failed", updatedAt: new Date() }).where(eq(recordings.id, recordingId));
+  await db.update(transcripts).set({ status: "failed", error: reason }).where(eq(transcripts.meetingId, meetingId));
+}
+
+export async function transcribeUploadedRecording(recordingId: string, attempt: number) {
+  const [row] = await db.select({ rec: recordings, m: meetings, t: transcripts }).from(recordings).innerJoin(meetings, eq(meetings.id, recordings.meetingId)).innerJoin(transcripts, eq(transcripts.meetingId, meetings.id)).where(eq(recordings.id, recordingId));
+  if (!row || row.rec.kind !== "upload") return;
+  const { rec, m, t } = row;
+  const dir = recordingDir(m.workspaceId, rec.id);
+  let kept = rec.finalFiles.upload ? storagePath(rec.finalFiles.upload.storage_key) : null;
+  // 1. Join the pieces into the original file (once); a video keeps only its audio track.
+  if (!kept) {
+    const chunks = await db.select().from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id)).orderBy(asc(recordingChunks.seq));
+    if (!chunks.length || chunks.some((c, i) => c.seq !== i)) return failMeeting(m.id, rec.id, "Some pieces of the file are missing. Upload it again.");
+    const ext = (rec.sourceName?.split(".").pop() ?? "bin").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "bin";
+    const original = path.join(dir, `original.${ext}`);
+    await writeFile(original, new Uint8Array());
+    for (const c of chunks) await appendFile(original, await readFile(storagePath(c.storageKey)));
+    const info = await probe(original).catch(() => null);
+    if (!info || info.durationMs <= 0) {
+      await rm(original, { force: true });
+      return failMeeting(m.id, rec.id, "This file isn't audio or video PBS can read.");
+    }
+    kept = original;
+    if (info.hasVideo) {
+      kept = path.join(dir, "audio.m4a");
+      await ffmpeg(["-i", original, "-vn", "-ac", "1", "-c:a", "aac", "-b:a", "96k", kept]);
+      await rm(original, { force: true });
+    }
+    const size = (await stat(kept)).size;
+    const { settings, timeZone } = await workspaceMeta(m.workspaceId);
+    const { deleteAfterDate } = await import("../../lib/meetings/access");
+    await db
+      .update(recordings)
+      .set({ finalFiles: { upload: { storage_key: storageKey(kept), mime: info.hasVideo ? "audio/mp4" : (chunks[0].mime || "application/octet-stream"), size_bytes: size } }, totalBytes: size, durationMs: info.durationMs, endedAt: new Date(), deleteAfter: deleteAfterDate(new Date(), settings.audioRetentionDays, timeZone), updatedAt: new Date() })
+      .where(eq(recordings.id, rec.id));
+    await db.update(meetings).set({ recordedMs: info.durationMs, endedAt: new Date(), startedAt: m.startedAt ?? new Date() }).where(eq(meetings.id, m.id));
+    await db.delete(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
+    await rm(path.join(dir, "upload"), { recursive: true, force: true });
+    if (info.durationMs > SIX_HOURS) return failMeeting(m.id, rec.id, "Recordings longer than 6 hours can't be processed. Split the file and upload the parts.");
+  }
+  // 2. Mono 16 kHz FLAC for the speech service, then its batch API.
+  const flac = path.join(dir, "speech.flac");
+  try {
+    await ffmpeg(["-i", kept, "-vn", "-ac", "1", "-ar", "16000", flac]);
+    const segs = await transcribeFileWith(t.provider as ProviderId, flac, m.language);
+    if (!segs.some((s) => s.text.trim())) return failMeeting(m.id, rec.id, "No speech was found in this file.");
+    await db.delete(schema.transcriptSegments).where(eq(schema.transcriptSegments.transcriptId, t.id)); // a retry starts clean
+    await db.update(transcripts).set({ segmentCount: 0, wordCount: 0 }).where(eq(transcripts.id, t.id));
+    await appendTranscriptSegments(m.id, rec.id, "upload", segs, "upload", { mode: m.mode });
+  } catch (e) {
+    const err = e instanceof SttError ? e : new SttError("unknown", (e as Error).message, false);
+    if (err.retryable && attempt < 3) throw new RetryLater(UPLOAD_DELAYS[attempt] ?? 900_000);
+    return failMeeting(m.id, rec.id, `The speech service couldn't transcribe this file: ${err.message}`);
+  } finally {
+    await rm(flac, { force: true });
+  }
+  await db.update(recordings).set({ status: "ready" }).where(eq(recordings.id, rec.id));
+  await finalizeTranscript(m.id);
+  await suggestSpeakers(m.id).catch(() => undefined);
+  await queueAfterTranscript(m.id, "upload", m.ownerUserId);
+}
+
+/* meetings.stale_check (every minute) ----------------------------------------------------------------------- */
+
+/** Stops meetings with no heartbeat for 10 minutes, paused over 30 minutes, or past the longest recording. */
+export async function staleMeetingCheck(now = new Date()) {
+  const live = await db.select({ m: meetings }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(and(inArray(meetings.status, ["recording", "paused"]), isNull(pages.deletedAt)));
+  let stopped = 0;
+  for (const { m } of live) {
+    const { settings } = await workspaceMeta(m.workspaceId);
+    const [rec] = await db.select({ pauses: recordings.pauses, startedAt: recordings.startedAt }).from(recordings).where(eq(recordings.meetingId, m.id)).limit(1);
+    const open = rec?.pauses.find((p) => !p.wall_end);
+    const silent = !m.lastHeartbeatAt || now.getTime() - m.lastHeartbeatAt.getTime() > 10 * 60_000;
+    const longPause = m.status === "paused" && open && now.getTime() - Date.parse(open.wall_start) > 30 * 60_000;
+    const { recordedMs } = await import("../../lib/meetings/transcript");
+    const tooLong = rec && recordedMs(rec.startedAt, now, rec.pauses) > settings.maxMeetingMinutes * 60_000;
+    if (!silent && !longPause && !tooLong) continue;
+    await stopMeeting(null, m.id, tooLong ? "limit_reached" : "auto_stale");
+    stopped++;
+    if (longPause || tooLong)
+      await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-autostop:${m.id}`, subject: longPause ? "Your paused meeting was stopped after 30 minutes" : "Your meeting reached the longest recording time and was stopped" });
+  }
+  // Uploads abandoned for 7 days: the pieces go (spec Uploading edge cases).
+  const old = await db.select({ id: recordings.id, meetingId: recordings.meetingId }).from(recordings).where(and(eq(recordings.kind, "upload"), eq(recordings.status, "open"), lt(recordings.createdAt, new Date(now.getTime() - 7 * 86_400_000))));
+  for (const r of old) await db.update(pages).set({ deletedAt: now, trashRootId: r.meetingId }).where(and(eq(pages.id, r.meetingId), isNull(pages.deletedAt)));
+  return stopped;
+}
+
+/* Voice profiles (MT-21) --------------------------------------------------------------------------------------- */
+
+/**
+ * Sends the enrolment sample to the embedding service (VOICE_EMBED_URL, docs/meetings.md) and stores the embedding
+ * encrypted; the sample is deleted either way once the service answered.
+ */
+export async function embedVoiceProfile(profileId: string) {
+  const [p] = await db.select().from(voiceProfiles).where(eq(voiceProfiles.id, profileId));
+  if (!p?.sampleKey) return;
+  const url = process.env.VOICE_EMBED_URL;
+  if (!url) return;
+  const bytes = await readFile(storagePath(p.sampleKey));
+  const res = await fetch(`${url.replace(/\/$/, "")}/embed`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes, signal: AbortSignal.timeout(120_000) }).catch(() => null);
+  if (!res) throw new RetryLater(60_000);
+  const j = (await res.json().catch(() => ({}))) as { embedding?: number[]; model_version?: string; error?: string };
+  if (!res.ok || !Array.isArray(j.embedding)) {
+    await db.update(voiceProfiles).set({ status: "failed", error: j.error ?? "The voice service couldn't read this sample. Record it again." }).where(eq(voiceProfiles.id, p.id));
+    return;
+  }
+  await rm(storagePath(p.sampleKey), { force: true });
+  await db.update(voiceProfiles).set({ status: "ready", embedding: seal(JSON.stringify(j.embedding)), modelVersion: j.model_version ?? null, sampleKey: null, error: null, updatedAt: new Date() }).where(eq(voiceProfiles.id, p.id));
+}
+
+/**
+ * After a meeting: asks the voice service which separated speaker matches which invited attendee's profile, and
+ * suggests those names (unassigned labels only; anyone can change them). Outside speakers' embeddings are never kept.
+ */
+export async function suggestSpeakers(meetingId: string) {
+  const url = process.env.VOICE_EMBED_URL;
+  if (!url) return;
+  const atts = await db.select({ a: meetingAttendees, p: voiceProfiles }).from(meetingAttendees).innerJoin(voiceProfiles, eq(voiceProfiles.userId, meetingAttendees.userId)).where(and(eq(meetingAttendees.meetingId, meetingId), eq(voiceProfiles.status, "ready")));
+  const [rec] = await db.select().from(recordings).where(eq(recordings.meetingId, meetingId)).limit(1);
+  const file = rec && (rec.finalFiles.mic ?? rec.finalFiles.upload);
+  if (!atts.length || !file) return;
+  const segs = await db.execute<{ speaker_label: string; start_ms: number; end_ms: number }>(sql`select s.speaker_label, s.start_ms, s.end_ms from transcript_segments s join transcripts t on t.id = s.transcript_id where t.meeting_id = ${meetingId} and s.speaker_label like 'speaker_%'`);
+  if (![...segs].length) return;
+  const { readEmbedding } = await import("./admin");
+  const res = await fetch(`${url.replace(/\/$/, "")}/match`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ audio_path: storagePath(file.storage_key), segments: [...segs], profiles: atts.map((x) => ({ id: x.a.id, embedding: readEmbedding(x.p.embedding!) })), threshold: 0.7 }),
+    signal: AbortSignal.timeout(300_000),
+  }).catch(() => null);
+  const j = (await res?.json().catch(() => null)) as { matches?: { speaker_label: string; profile_id: string }[] } | null;
+  for (const mt of j?.matches ?? []) {
+    const taken = await db.select({ id: meetingAttendees.id }).from(meetingAttendees).where(and(eq(meetingAttendees.meetingId, meetingId), eq(meetingAttendees.speakerLabel, mt.speaker_label)));
+    if (taken.length) continue;
+    await db.update(meetingAttendees).set({ speakerLabel: mt.speaker_label }).where(and(eq(meetingAttendees.id, mt.profile_id), eq(meetingAttendees.meetingId, meetingId), isNull(meetingAttendees.speakerLabel)));
+  }
+}
+

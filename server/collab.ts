@@ -128,3 +128,5 @@ await server.listen();
 console.log(`collab listening on ws://${process.env.COLLAB_HOST ?? "127.0.0.1"}:${server.address.port}`);
 (await import("./reminders")).startReminders(sql); // 4C: @remind and date reminders, every 60 s (server/reminders.ts)
 (await import("./recurrence")).startRecurrence(); // 7.2.18: recurring rows, every 60 s (server/recurrence.ts)
+(await import("./meetings-worker")).startMeetingsWorker(); // 7.3: meeting jobs (summaries, audio, uploads), server/meetings-worker.ts
+(await import("./realtime")).startRealtime(); // 7.3: live meeting audio gateway on REALTIME_PORT (server/realtime.ts)

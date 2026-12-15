@@ -1,0 +1,120 @@
+"use server";
+/*
+ * 7.3 Meetings: server actions over src/server/meetings/* (the services check access; these only add the signed-in
+ * person and turn errors into { ok: false, error }). Binary uploads and audio go through route handlers under
+ * /api/meetings. Every result is { ok: true, data } | { ok: false, error, code }.
+ */
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { signStreamToken, type RtRole } from "@/lib/meetings/rt-token";
+import type { MeetingSettings } from "@/lib/meetings/settings";
+import * as admin from "./meetings/admin";
+import { MeetingError } from "./meetings/core";
+import * as svc from "./meetings/service";
+import * as sum from "./meetings/summary";
+import * as tpl from "./meetings/templates";
+import { getCurrentUser } from "./session";
+
+export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
+
+async function run<T>(fn: (user: Awaited<ReturnType<typeof getCurrentUser>>) => Promise<T>, refresh?: string): Promise<Result<T>> {
+  try {
+    const data = await fn(await getCurrentUser());
+    if (refresh) revalidatePath(refresh);
+    return { ok: true, data };
+  } catch (e) {
+    if (e instanceof MeetingError) return { ok: false, error: e.message, code: e.code };
+    if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? "Check the values and try again.", code: "VALIDATION" };
+    if (e && typeof e === "object" && "digest" in e) throw e; // redirect() / notFound()
+    console.error("[meetings]", e instanceof Error ? e.message : e);
+    return { ok: false, error: "Something went wrong. Try again." };
+  }
+}
+
+/* Gateway tokens -------------------------------------------------------------------------------------------- */
+
+/** A 60-second token for the live socket: capture for the owner while recording, else watch. */
+export async function streamToken(meetingId: string, role: RtRole) {
+  return run(async (user) => {
+    const { meetingAccess } = await import("./meetings/core");
+    const a = await meetingAccess(user, meetingId);
+    if (!a || !a.scope.transcript) throw new MeetingError("NOT_FOUND", "This meeting doesn't exist or you can't open it.");
+    const r: RtRole = role === "capture" && a.isOwner ? "capture" : "watch";
+    return { token: signStreamToken({ userId: user.id, name: user.name, meetingId, level: a.level, role: r }), role: r, url: process.env.NEXT_PUBLIC_REALTIME_URL ?? null };
+  });
+}
+
+/* Meetings ------------------------------------------------------------------------------------------------- */
+
+export const listMeetings = async (filter: unknown) => run((u) => svc.listMeetings(u, filter));
+export const searchMeetings = async (q: string) => run((u) => svc.searchMeetings(u, q));
+export const getMeeting = async (id: string) => run((u) => svc.getMeeting(u, id));
+export const startMeeting = async (input: unknown) => run((u) => svc.startMeeting(u, input), "/meetings");
+export const startUpload = async (input: unknown) => run((u) => svc.startRecordingUpload(u, input), "/meetings");
+export const completeUpload = async (recordingId: string) => run((u) => svc.completeRecordingUpload(u, recordingId), "/meetings");
+export const uploadProgress = async (recordingId: string) => run((u) => svc.chunkProgress(u, recordingId));
+export const pauseMeeting = async (id: string) => run((u) => svc.pauseMeeting(u, id));
+export const resumeMeeting = async (id: string) => run((u) => svc.resumeMeeting(u, id));
+export const stopMeeting = async (id: string) => run((u) => svc.stopMeeting(u, id, "user"), "/meetings");
+export const reportGap = async (recordingId: string, gap: { channel: string; startMs: number; endMs: number; reason: string }) => run((u) => svc.reportCaptureGap(u, recordingId, gap));
+export const updateMeetingDetails = async (id: string, patch: unknown) => run((u) => svc.updateMeetingDetails(u, id, patch), "/meetings");
+export const setMeetingAttendees = async (id: string, list: unknown) => run((u) => svc.setMeetingAttendees(u, id, list));
+export const assignSpeaker = async (id: string, label: string, attendeeId: string | null) => run((u) => svc.assignSpeaker(u, id, label, attendeeId));
+export const deleteMeeting = async (id: string) => run((u) => svc.deleteMeeting(u, id), "/meetings");
+export const restoreMeeting = async (id: string) => run((u) => svc.restoreMeeting(u, id), "/meetings");
+export const takeOverMeeting = async (id: string) => run((u) => svc.takeOverMeeting(u, id));
+
+/* Transcript ----------------------------------------------------------------------------------------------- */
+
+export const getTranscript = async (id: string, opts: { afterMs?: number; hidden?: boolean } = {}) => run((u) => svc.getTranscript(u, id, opts));
+export const editSegment = async (segmentId: string, text: string) => run((u) => svc.editTranscriptSegment(u, segmentId, text));
+export const revertSegment = async (segmentId: string) => run((u) => svc.revertTranscriptSegment(u, segmentId));
+export const findTranscriptHit = async (id: string, q: string) => run((u) => svc.findTranscriptHit(u, id, q));
+
+/* Notes ---------------------------------------------------------------------------------------------------- */
+
+export const saveMyNotes = async (id: string, baseVersion: number, content: unknown) => run((u) => svc.saveMyNotes(u, id, baseVersion, content));
+export const saveEnhancedNotes = async (id: string, content: unknown) => run((u) => svc.saveEnhancedNotes(u, id, content));
+export const keepAiBlocks = async (id: string, ids: string[] | "all") => run((u) => svc.keepAiBlocks(u, id, ids));
+export const removeAiBlocks = async (id: string, ids: string[] | "all") => run((u) => svc.removeAiBlocks(u, id, ids));
+export const setNotesView = async (id: string, view: "enhanced" | "original") => run((u) => svc.setNotesView(u, id, view));
+export const enhanceNotes = async (id: string) => run((u) => sum.requestEnhance(u, id));
+
+/* Summary and action items ----------------------------------------------------------------------------------- */
+
+export const requestSummary = async (id: string, trigger: "regenerate" | "retry") => run((u) => sum.requestSummary(u, id, trigger === "retry" ? "retry" : "regenerate"));
+export const updateSummary = async (summaryId: string, patch: unknown) => run((u) => sum.updateSummary(u, summaryId, patch));
+export const listSummaryVersions = async (id: string) => run((u) => sum.listSummaryVersions(u, id));
+export const setCurrentSummary = async (summaryId: string) => run((u) => sum.setCurrentSummary(u, summaryId));
+export const copySummaryToPage = async (id: string, pageId?: string | null) => run((u) => sum.copySummaryToPage(u, id, pageId));
+export const listActionItems = async (id: string) => run((u) => sum.listActionItems(u, id));
+export const addActionItem = async (id: string, input: unknown) => run((u) => sum.addActionItem(u, id, input));
+export const updateActionItem = async (itemId: string, patch: unknown) => run((u) => sum.updateActionItem(u, itemId, patch));
+export const sendActionItems = async (id: string, itemIds: string[], targetId: string) => run((u) => sum.sendActionItems(u, id, itemIds, targetId));
+export const listTaskTargets = async (meetingId?: string) =>
+  run(async (u) => ({ targets: await sum.listTaskTargets(u), defaultId: meetingId ? await sum.defaultTargetId(meetingId, u.workspaceId) : null }));
+export const tableFields = async (tableId: string) => run((u) => sum.tableFields(u, tableId));
+export const saveTaskTarget = async (input: unknown) => run((u) => sum.saveTaskTarget(u, input));
+export const deleteTaskTarget = async (id: string) => run((u) => sum.deleteTaskTarget(u, id));
+
+/* Templates ----------------------------------------------------------------------------------------------- */
+
+export const listMeetingTemplates = async () => run((u) => tpl.listMeetingTemplates(u));
+export const createMeetingTemplate = async (input: unknown) => run((u) => tpl.createMeetingTemplate(u, input));
+export const updateMeetingTemplate = async (id: string, patch: unknown) => run((u) => tpl.updateMeetingTemplate(u, id, patch));
+export const duplicateMeetingTemplate = async (id: string) => run((u) => tpl.duplicateMeetingTemplate(u, id));
+export const moveMeetingTemplate = async (id: string, beforeId: string | null, afterId: string | null) => run((u) => tpl.moveMeetingTemplate(u, id, beforeId, afterId));
+export const deleteMeetingTemplate = async (id: string) => run((u) => tpl.deleteMeetingTemplate(u, id));
+
+/* Settings, audio, sharing, voice ----------------------------------------------------------------------------- */
+
+export const getMeetingSettings = async () => run((u) => admin.getMeetingSettings(u));
+export const updateMeetingSettings = async (patch: Partial<MeetingSettings>) => run((u) => admin.updateMeetingSettings(u, patch), "/settings/organisation/meetings");
+export const listAudioDue = async () => run((u) => admin.listAudioDue(u));
+export const confirmAudioDeletion = async (recordingIds: string[]) => run((u) => admin.confirmAudioDeletion(u, recordingIds));
+export const extendAudioRetention = async (recordingId: string, days: number) => run((u) => admin.extendAudioRetention(u, recordingId, days));
+export const deleteAudioNow = async (recordingId: string) => run((u) => admin.deleteAudioNow(u, recordingId));
+export const listShareScopes = async (id: string) => run((u) => admin.listShareScopes(u, id));
+export const setShareScope = async (id: string, shareId: string, scope: unknown) => run((u) => admin.setShareScope(u, id, shareId, scope));
+export const getVoiceProfile = async () => run((u) => admin.getVoiceProfile(u));
+export const deleteVoiceProfile = async () => run((u) => admin.deleteVoiceProfile(u));

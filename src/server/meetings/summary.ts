@@ -1,0 +1,515 @@
+/*
+ * 7.3 MT-3/MT-4/MT-11: summaries, enhanced notes, action items, task destinations and Send to tasks.
+ * The Claude calls run in the worker (server/meetings-worker.ts) through runSummary and runEnhance.
+ * Only this meeting's content goes to Claude; a linked page's title is left out when it sits under a restricted
+ * page (the salary tables), and nothing else from the workspace is sent.
+ */
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { generateKeyBetween } from "fractional-indexing";
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { fallbackContent, planErrors, planToContent, type NoteBlock } from "../../lib/meetings/enhance";
+import { enhanceRequest, matchActionOwner, parsePlan, parseSummary, PROMPT_VERSION, summaryRequest, systemBlocks, transcriptLines, type MeetingFacts } from "../../lib/meetings/prompt";
+import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
+import { cleanValue } from "../../lib/props/registry";
+import type { Prop } from "../../lib/props/types";
+import { appendBlocks, type AppendBlock } from "../collab-append";
+import { db, schema } from "../db";
+import { loadProps, nextRowNumbers, recompute } from "../table-engine";
+import { aiConfigured, callTool, ClaudeError } from "./ai";
+import { enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
+
+const { meetings, meetingAttendees, meetingNotes, meetingSummaries, meetingActionItems, meetingTaskTargets, meetingTemplates, transcripts, transcriptSegments, pages, users } = schema;
+const uuid = z.uuid();
+
+/** Thrown by a job that should run again later; `count` false means the wait doesn't use up a try. */
+export class RetryLater extends Error {
+  constructor(
+    public delayMs: number,
+    public count = true,
+  ) {
+    super("retry later");
+  }
+}
+const SUMMARY_DELAYS = [30_000, 120_000, 600_000];
+const WAIT_FOR_REPAIRS_MS = 60_000;
+
+/* Context ---------------------------------------------------------------------------------------------- */
+
+async function contextFor(meetingId: string) {
+  const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
+  if (!m) throw new MeetingError("NOT_FOUND", "This meeting is gone.");
+  const [[page], attendees, [transcript], notes, { settings, timeZone }, [owner]] = await Promise.all([
+    db.select({ title: pages.title }).from(pages).where(eq(pages.id, meetingId)),
+    db.select().from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId)).orderBy(asc(meetingAttendees.createdAt)),
+    db.select().from(transcripts).where(eq(transcripts.meetingId, meetingId)),
+    db.select({ n: meetingNotes, name: users.name }).from(meetingNotes).innerJoin(users, eq(users.id, meetingNotes.userId)).where(eq(meetingNotes.meetingId, meetingId)),
+    workspaceMeta(m.workspaceId),
+    db.select().from(users).where(eq(users.id, m.ownerUserId)),
+  ]);
+  const segs = transcript
+    ? await db
+        .select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, label: transcriptSegments.speakerLabel, text: transcriptSegments.text })
+        .from(transcriptSegments)
+        .where(and(eq(transcriptSegments.transcriptId, transcript.id), eq(transcriptSegments.isSuppressed, false)))
+        .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id))
+    : [];
+  const owners = new Map(attendees.filter((a) => a.speakerLabel).map((a) => [a.speakerLabel!, a.displayName]));
+  const lines = transcriptLines(segs.map((s) => ({ id: s.id, startMs: s.startMs, speaker: speakerName(s.label, owners, m.mode, owner?.name), text: s.text })));
+  // The linked page's title, unless it sits under a restricted page (salary tables) or the owner can't see it.
+  const linked = m.linkedPageId && owner ? await pageLevel(owner, m.linkedPageId) : null;
+  const facts: MeetingFacts = {
+    title: page?.title ?? "",
+    heldAt: m.heldAt,
+    timeZone,
+    type: m.templateSnapshot.name ?? null,
+    linkedTitle: linked?.level && !linked.restricted && !linked.deleted ? linked.title : null,
+    attendees: attendees.map((a) => `${a.displayName}${a.isExternal ? " (outside the firm)" : ""}`),
+    sections: (m.templateSnapshot.sections ?? []).map((s) => ({ title: s.title, kind: s.kind, hint: s.hint })),
+    instructions: m.templateSnapshot.summaryInstructions ?? null,
+    summaryLanguage: settings.summaryLanguage,
+    notesOnly: !transcript,
+  };
+  const noteTexts = notes.map((x) => ({ author: x.name, text: x.n.plainText }));
+  const system = systemBlocks(facts, lines.text, noteTexts);
+  const speechMs = segs.reduce((n, s) => n + (s.endMs - s.startMs), 0);
+  const inputHash = createHash("sha256").update(JSON.stringify([settings.summaryModel, PROMPT_VERSION, system])).digest("hex");
+  return { m, attendees, transcript, segs, refs: lines.refs, notes, facts, system, settings, speechMs, inputHash, title: page?.title ?? "" };
+}
+
+/* Summary ------------------------------------------------------------------------------------------------ */
+
+/**
+ * Queues a summary (spec Summary logic 1): one queued or running job per meeting; a regenerate with nothing changed
+ * returns the current one. Without an AI key nothing is queued (the page says so). `user` null: Stop or upload.
+ */
+export async function requestSummary(user: User | null, meetingId: string, trigger: "stop" | "upload" | "regenerate" | "retry", requestedBy: string | null = user?.id ?? null) {
+  if (user) await requireMeeting(user, meetingId, "edit");
+  if (!aiConfigured()) {
+    await db.update(meetings).set({ summaryStatus: "none" }).where(eq(meetings.id, meetingId));
+    return { status: "no_key" as const };
+  }
+  const [busy] = await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), inArray(meetingSummaries.status, ["queued", "running"])));
+  if (busy) return { status: "queued" as const, summaryId: busy.id };
+  const ctx = await contextFor(meetingId);
+  const [current] = await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true)));
+  if (trigger === "regenerate" && current?.inputHash === ctx.inputHash) return { status: "unchanged" as const, message: "Nothing has changed since this summary." };
+  const [{ n }] = await db.select({ n: sql<number>`coalesce(max(${meetingSummaries.versionNo}), 0)::int` }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId));
+  const short = ctx.transcript && ctx.transcript.status === "ready" && ctx.speechMs < 30_000 && !ctx.notes.some((x) => x.n.plainText.trim());
+  const [row] = await db
+    .insert(meetingSummaries)
+    .values({
+      meetingId,
+      versionNo: n + 1,
+      status: short ? "failed" : "queued",
+      error: short ? "Not enough conversation to summarize." : null,
+      trigger,
+      model: ctx.settings.summaryModel,
+      promptVersion: PROMPT_VERSION,
+      language: ctx.settings.summaryLanguage === "english" ? "en" : ctx.m.language === "en" ? "en" : "hi",
+      inputHash: ctx.inputHash,
+      requestedBy,
+    })
+    .returning();
+  await db.update(meetings).set({ summaryStatus: short ? "failed" : "queued" }).where(eq(meetings.id, meetingId));
+  if (!short) await enqueue(db, "summarize", { summaryId: row.id }, { dedupe: `summarize:${meetingId}` });
+  return { status: short ? ("too_short" as const) : ("queued" as const), summaryId: row.id };
+}
+
+/** Worker job meetings.summarize (spec Summary logic 2-9). */
+export async function runSummary(summaryId: string, attempt: number) {
+  const [s] = await db.select().from(meetingSummaries).where(eq(meetingSummaries.id, summaryId));
+  if (!s || s.status === "ready" || s.status === "failed") return;
+  const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, s.meetingId));
+  // Wait for the transcript (gap repair) up to 60 s after the request, then go with what there is.
+  if (t && t.status !== "ready" && Date.now() - s.createdAt.getTime() < WAIT_FOR_REPAIRS_MS) throw new RetryLater(5000, false);
+  await db.update(meetingSummaries).set({ status: "running", startedAt: s.startedAt ?? new Date(), attempt: attempt + 1 }).where(eq(meetingSummaries.id, s.id));
+  await db.update(meetings).set({ summaryStatus: "running" }).where(eq(meetings.id, s.meetingId));
+  const ctx = await contextFor(s.meetingId);
+  try {
+    if (!ctx.segs.length && !ctx.notes.some((x) => x.n.plainText.trim())) throw new ClaudeError("Not enough conversation to summarize.", false);
+    const { input, usage } = await callTool(summaryRequest(s.model, ctx.system, ctx.facts.notesOnly));
+    let parsed: ReturnType<typeof parseSummary>;
+    try {
+      parsed = parseSummary(input, ctx.refs);
+    } catch (e) {
+      throw new ClaudeError(`The AI answer didn't fit: ${(e as Error).message}`, true);
+    }
+    await saveSummary(s, ctx, parsed, usage);
+  } catch (e) {
+    const err = e instanceof ClaudeError ? e : new ClaudeError("Writing the summary failed.", true);
+    if (err.retryable && attempt + 1 < 3) {
+      await db.update(meetingSummaries).set({ status: "queued", error: err.message }).where(eq(meetingSummaries.id, s.id));
+      await db.update(meetings).set({ summaryStatus: "queued" }).where(eq(meetings.id, s.meetingId));
+      throw new RetryLater(SUMMARY_DELAYS[attempt] ?? 600_000);
+    }
+    await db.update(meetingSummaries).set({ status: "failed", error: err.message, finishedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
+    const [cur] = await db.select({ id: meetingSummaries.id }).from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, s.meetingId), eq(meetingSummaries.isCurrent, true)));
+    await db.update(meetings).set({ summaryStatus: cur ? "ready" : "failed" }).where(eq(meetings.id, s.meetingId));
+    await notify(db, { workspaceId: ctx.m.workspaceId, userIds: [ctx.m.ownerUserId], actorId: null, meetingId: s.meetingId, sourceId: `summary-failed:${s.id}`, subject: `The summary for ${ctx.title || "your meeting"} couldn't be written`, message: err.message });
+  }
+}
+
+async function saveSummary(s: typeof meetingSummaries.$inferSelect, ctx: Awaited<ReturnType<typeof contextFor>>, parsed: ReturnType<typeof parseSummary>, usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number }) {
+  const people = ctx.attendees.map((a) => ({ userId: a.userId, name: a.displayName }));
+  await db.transaction(async (tx) => {
+    await tx.update(meetingSummaries).set({ isCurrent: false }).where(and(eq(meetingSummaries.meetingId, s.meetingId), eq(meetingSummaries.isCurrent, true)));
+    await tx
+      .update(meetingSummaries)
+      .set({ status: "ready", isCurrent: true, overview: parsed.overview, keyPoints: parsed.keyPoints, decisions: parsed.decisions, inputHash: ctx.inputHash, inputTokens: usage.input_tokens ?? null, outputTokens: usage.output_tokens ?? null, cachedTokens: usage.cache_read_input_tokens ?? null, error: null, finishedAt: new Date(), updatedAt: new Date() })
+      .where(eq(meetingSummaries.id, s.id));
+    // Regenerating (logic 8): sent, dismissed and person items stay; older proposed AI items are replaced; a new item
+    // that matches a kept one (same owner or none, 80% of the same words) is skipped.
+    const existing = await tx.select().from(meetingActionItems).where(eq(meetingActionItems.meetingId, s.meetingId)).orderBy(sql`${meetingActionItems.position} collate "C"`);
+    const stale = existing.filter((i) => i.source === "ai" && i.status === "proposed");
+    if (stale.length) await tx.delete(meetingActionItems).where(inArray(meetingActionItems.id, stale.map((i) => i.id)));
+    const kept = existing.filter((i) => !stale.includes(i));
+    let pos = kept.at(-1)?.position ?? null;
+    for (const a of parsed.actionItems) {
+      const owner = matchActionOwner(a.ownerName, people);
+      if (kept.some((k) => (!k.ownerUserId || !owner || k.ownerUserId === owner) && wordOverlap(a.text, k.text) >= 0.8)) continue;
+      pos = generateKeyBetween(pos, null);
+      await tx.insert(meetingActionItems).values({ meetingId: s.meetingId, summaryId: s.id, source: "ai", text: a.text, detail: a.detail, ownerUserId: owner, ownerName: a.ownerName, dueDate: a.dueDate, dueText: a.dueText, sourceSegmentIds: a.segmentIds, position: pos });
+    }
+    await recount(tx, s.meetingId);
+    await tx.update(meetings).set({ summaryStatus: "ready", transcriptEditedSinceSummary: false, updatedAt: new Date() }).where(eq(meetings.id, s.meetingId));
+    const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, s.meetingId), ne(meetingActionItems.status, "dismissed")));
+    await notify(tx, {
+      workspaceId: ctx.m.workspaceId,
+      userIds: ctx.attendees.flatMap((a) => (a.userId ? [a.userId] : [])),
+      actorId: null,
+      meetingId: s.meetingId,
+      sourceId: `summary-ready:${s.id}`,
+      subject: `Summary ready for ${ctx.title || "your meeting"}${total ? `, ${total} action item${total === 1 ? "" : "s"}` : ""}`,
+    });
+  });
+}
+
+async function recount(q: Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db, meetingId: string) {
+  await q
+    .update(meetings)
+    .set({
+      actionItemsTotal: sql`(select count(*) from meeting_action_items i where i.meeting_id = ${meetingId} and i.status <> 'dismissed')`,
+      actionItemsSent: sql`(select count(*) from meeting_action_items i where i.meeting_id = ${meetingId} and i.status = 'sent')`,
+    })
+    .where(eq(meetings.id, meetingId));
+}
+
+export async function updateSummary(user: User, summaryId: string, raw: unknown) {
+  const [s] = await db.select().from(meetingSummaries).where(eq(meetingSummaries.id, uuid.parse(summaryId)));
+  if (!s) throw new MeetingError("NOT_FOUND", "This summary is gone.");
+  await requireMeeting(user, s.meetingId, "edit");
+  const point = z.object({ id: z.string().max(20), text: z.string().trim().min(1).max(500), segment_ids: z.array(z.string()).max(50) });
+  const p = z.object({ overview: z.string().trim().max(1200).optional(), keyPoints: z.array(point).max(15).optional(), decisions: z.array(point).max(15).optional() }).parse(raw);
+  await db.update(meetingSummaries).set({ ...p, edited: true, editedBy: user.id, editedAt: new Date(), updatedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
+}
+
+export async function listSummaryVersions(user: User, meetingId: string) {
+  await requireMeeting(user, meetingId, "view", "summary");
+  return db
+    .select({ id: meetingSummaries.id, versionNo: meetingSummaries.versionNo, isCurrent: meetingSummaries.isCurrent, status: meetingSummaries.status, trigger: meetingSummaries.trigger, edited: meetingSummaries.edited, error: meetingSummaries.error, createdAt: meetingSummaries.createdAt, finishedAt: meetingSummaries.finishedAt, overview: meetingSummaries.overview })
+    .from(meetingSummaries)
+    .where(eq(meetingSummaries.meetingId, meetingId))
+    .orderBy(desc(meetingSummaries.versionNo));
+}
+
+export async function setCurrentSummary(user: User, summaryId: string) {
+  const [s] = await db.select().from(meetingSummaries).where(eq(meetingSummaries.id, uuid.parse(summaryId)));
+  if (!s || s.status !== "ready") throw new MeetingError("NOT_FOUND", "Only a finished summary can be used.");
+  await requireMeeting(user, s.meetingId, "edit");
+  await db.transaction(async (tx) => {
+    await tx.update(meetingSummaries).set({ isCurrent: false }).where(and(eq(meetingSummaries.meetingId, s.meetingId), eq(meetingSummaries.isCurrent, true)));
+    await tx.update(meetingSummaries).set({ isCurrent: true }).where(eq(meetingSummaries.id, s.id));
+  });
+}
+
+/** "Add to project page" (logic 13): heading, overview, key points, decisions, action items as to-dos, link back. */
+export async function copySummaryToPage(user: User, meetingId: string, pageId?: string | null) {
+  const a = await requireMeeting(user, meetingId, "view", "summary");
+  const target = pageId ?? a.meeting.linkedPageId;
+  if (!target) throw new MeetingError("VALIDATION", "Link the meeting to a project or client page first.");
+  const p = await pageLevel(user, uuid.parse(target));
+  if (!p?.level || p.deleted || !["edit", "full"].includes(p.level)) throw new MeetingError("FORBIDDEN", "You can't edit that page.");
+  const [s] = await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true)));
+  if (!s) throw new MeetingError("CONFLICT", "This meeting has no summary yet.");
+  const items = a.scope.action_items ? await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`) : [];
+  const { timeZone } = await workspaceMeta(user.workspaceId);
+  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone }).format(a.meeting.heldAt);
+  const blocks: AppendBlock[] = [
+    { type: "heading", level: 3, text: `${a.title || "Meeting"}, ${date}` },
+    { type: "paragraph", text: "Open the meeting", href: `/meetings/${meetingId}` },
+    ...(s.overview ? [{ type: "paragraph" as const, text: s.overview }] : []),
+    ...(s.keyPoints.length ? [{ type: "paragraph" as const, text: "Key points" }, ...s.keyPoints.map((k) => ({ type: "bulletListItem" as const, text: k.text }))] : []),
+    ...(s.decisions.length ? [{ type: "paragraph" as const, text: "Decisions" }, ...s.decisions.map((k) => ({ type: "bulletListItem" as const, text: k.text }))] : []),
+    ...items.map((i) => ({ type: "checkListItem" as const, text: `${i.text}${i.ownerName ? ` (${i.ownerName})` : ""}`, checked: false })),
+  ];
+  await appendBlocks(target, blocks);
+  return { pageId: target };
+}
+
+/* Enhanced notes -------------------------------------------------------------------------------------------- */
+
+export async function queueEnhance(meetingId: string, userId: string) {
+  if (!aiConfigured()) return { status: "no_key" as const };
+  await db.update(meetingNotes).set({ enhanceStatus: "queued", enhanceError: null }).where(and(eq(meetingNotes.meetingId, meetingId), eq(meetingNotes.userId, userId)));
+  await enqueue(db, "enhance", { meetingId, userId, requestedAt: Date.now() }, { dedupe: `enhance:${meetingId}:${userId}` });
+  return { status: "queued" as const };
+}
+
+/** "Enhance my notes" / "Enhance again" (the person's own notepad). */
+export async function requestEnhance(user: User, meetingId: string) {
+  const a = await requireMeeting(user, meetingId, "view");
+  if (!a.isOwner && !a.isAttendee) throw new MeetingError("FORBIDDEN", "Only attendees have a notepad in this meeting.");
+  if (a.meeting.status === "recording" || a.meeting.status === "paused") throw new MeetingError("CONFLICT", "Notes are enhanced after the meeting stops.");
+  return queueEnhance(meetingId, user.id);
+}
+
+/** Worker job meetings.enhance (spec Stop logic 6-12). */
+export async function runEnhance(meetingId: string, userId: string, requestedAt: number, attempt: number) {
+  const [n] = await db.select().from(meetingNotes).where(and(eq(meetingNotes.meetingId, meetingId), eq(meetingNotes.userId, userId)));
+  if (!n) return;
+  const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, meetingId));
+  if (t && t.status !== "ready" && Date.now() - requestedAt < WAIT_FOR_REPAIRS_MS) throw new RetryLater(5000, false);
+  const ctx = await contextFor(meetingId);
+  const blocks = n.content as NoteBlock[];
+  const hasNotes = blocks.some((b) => JSON.stringify(b.content ?? "").length > 4);
+  if (!ctx.segs.length && !hasNotes) {
+    await db.update(meetingNotes).set({ enhanceStatus: "none" }).where(eq(meetingNotes.id, n.id));
+    return;
+  }
+  await db.update(meetingNotes).set({ enhanceStatus: "running" }).where(eq(meetingNotes.id, n.id));
+  const [person] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId));
+  const sections = (ctx.m.templateSnapshot.sections ?? []).map((s) => ({ title: s.title }));
+  const validSegs = new Set(ctx.segs.map((s) => s.id));
+  try {
+    const req = enhanceRequest(ctx.settings.summaryModel, ctx.system, person?.name ?? "the attendee", blocks, sections);
+    let plan = parsePlan((await callTool(req)).input, ctx.refs);
+    let errs = planErrors(plan, blocks);
+    if (errs.length) {
+      // One retry with the problems named, then the fallback layout (logic 8).
+      const again = { ...req, messages: [{ role: "user" as const, content: `${req.messages[0].content}\n\nYour previous plan had problems: ${errs.slice(0, 10).join(" ")} Fix them.` }] };
+      plan = parsePlan((await callTool(again)).input, ctx.refs);
+      errs = planErrors(plan, blocks);
+    }
+    const content = errs.length ? fallbackContent(plan, blocks, validSegs, randomUUID) : planToContent(plan, blocks, validSegs, randomUUID);
+    await db.update(meetingNotes).set({ enhancedContent: content, enhancedFromVersion: n.version, enhancedAt: new Date(), enhanceStatus: "ready", enhanceError: null, updatedAt: new Date() }).where(eq(meetingNotes.id, n.id));
+    await notify(db, { workspaceId: ctx.m.workspaceId, userIds: [userId], actorId: null, meetingId, sourceId: `notes-enhanced:${meetingId}:${n.version}`, subject: `Your notes for ${ctx.title || "the meeting"} are ready` });
+  } catch (e) {
+    const err = e instanceof ClaudeError ? e : new ClaudeError("Enhancing failed.", true);
+    if (err.retryable && attempt + 1 < 3) {
+      await db.update(meetingNotes).set({ enhanceStatus: "queued", enhanceError: "We couldn't enhance your notes yet. We'll keep trying." }).where(eq(meetingNotes.id, n.id));
+      throw new RetryLater([60_000, 600_000][attempt] ?? 600_000);
+    }
+    await db.update(meetingNotes).set({ enhanceStatus: "failed", enhanceError: err.message }).where(eq(meetingNotes.id, n.id));
+  }
+}
+
+/* Action items -------------------------------------------------------------------------------------------- */
+
+const itemPatch = z.object({
+  text: z.string().trim().min(1, "An action item needs text.").max(300).optional(),
+  detail: z.string().trim().max(600).nullable().optional(),
+  ownerUserId: z.uuid().nullable().optional(),
+  ownerName: z.string().trim().max(80).nullable().optional(),
+  dueDate: z.iso.date().nullable().optional(),
+  dueText: z.string().trim().max(80).nullable().optional(),
+  status: z.enum(["proposed", "dismissed"]).optional(),
+});
+
+export async function listActionItems(user: User, meetingId: string) {
+  await requireMeeting(user, meetingId, "view", "action_items");
+  return db
+    .select({ item: meetingActionItems, taskTitle: pages.title, taskDeleted: pages.deletedAt })
+    .from(meetingActionItems)
+    .leftJoin(pages, eq(pages.id, meetingActionItems.taskRowId))
+    .where(eq(meetingActionItems.meetingId, meetingId))
+    .orderBy(sql`${meetingActionItems.position} collate "C"`);
+}
+
+export async function addActionItem(user: User, meetingId: string, raw: unknown) {
+  await requireMeeting(user, meetingId, "edit", "action_items");
+  const p = itemPatch.extend({ text: z.string().trim().min(1, "An action item needs text.").max(300) }).parse(raw);
+  const [last] = await db.select({ p: meetingActionItems.position }).from(meetingActionItems).where(eq(meetingActionItems.meetingId, meetingId)).orderBy(sql`${meetingActionItems.position} collate "C" desc`).limit(1);
+  const [row] = await db.insert(meetingActionItems).values({ ...p, status: "proposed", meetingId, source: "person", createdBy: user.id, position: generateKeyBetween(last?.p ?? null, null) }).returning();
+  await recount(db, meetingId);
+  return row;
+}
+
+export async function updateActionItem(user: User, itemId: string, raw: unknown) {
+  const [i] = await db.select().from(meetingActionItems).where(eq(meetingActionItems.id, uuid.parse(itemId)));
+  if (!i) throw new MeetingError("NOT_FOUND", "This action item is gone.");
+  await requireMeeting(user, i.meetingId, "edit", "action_items");
+  if (i.status === "sent") throw new MeetingError("CONFLICT", "This item was already sent to tasks. Edit the task instead.");
+  const p = itemPatch.parse(raw);
+  if (p.ownerUserId) {
+    const [u] = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.id, p.ownerUserId), eq(users.workspaceId, user.workspaceId)));
+    if (!u) throw new MeetingError("VALIDATION", "Pick someone in this organisation.");
+    p.ownerName ??= u.name;
+  }
+  await db.update(meetingActionItems).set({ ...p, updatedAt: new Date() }).where(eq(meetingActionItems.id, i.id));
+  await recount(db, i.meetingId);
+}
+
+/* Task destinations (meeting_task_targets) ------------------------------------------------------------------ */
+
+const FIELD_TYPES: Record<string, Prop["type"][]> = { title: ["title", "text"], owner: ["person"], due: ["date"], detail: ["text"], meeting_link: ["url", "text"] };
+const targetSchema = z.object({
+  id: z.uuid().optional(),
+  name: z.string().trim().min(1).max(60),
+  tableId: z.uuid(),
+  fieldMap: z.object({ title: z.string(), owner: z.string().optional(), due: z.string().optional(), detail: z.string().optional(), meeting_link: z.string().optional(), fixed: z.array(z.object({ field_id: z.string(), value: z.unknown() })).max(10).optional() }),
+  isDefault: z.boolean().optional(),
+});
+
+async function requireTable(user: User, tableId: string, name = "this table") {
+  const p = await pageLevel(user, tableId);
+  if (!p?.level || p.deleted || p.kind !== "database") throw new MeetingError("NOT_FOUND", "That table doesn't exist or you can't open it.");
+  if (!["edit", "full"].includes(p.level)) throw new MeetingError("FORBIDDEN", `You can't add to ${name}. Pick another table or ask the table's owner.`);
+  return p;
+}
+
+/** Problems with a mapping against the table's current columns (deleted fields, wrong types). */
+export function mappingProblems(map: z.infer<typeof targetSchema>["fieldMap"], props: Prop[]): string[] {
+  const out: string[] = [];
+  const byId = new Map(props.map((p) => [p.id, p]));
+  for (const [key, types] of Object.entries(FIELD_TYPES)) {
+    const id = map[key as "title" | "owner" | "due" | "detail" | "meeting_link"];
+    if (!id) continue;
+    const p = byId.get(id);
+    if (!p) out.push(`Field ${key === "meeting_link" ? "Meeting link" : key[0].toUpperCase() + key.slice(1)} no longer exists.`);
+    else if (!types.includes(p.type)) out.push(`${p.name} can't hold the ${key.replace("_", " ")}.`);
+  }
+  for (const f of map.fixed ?? []) {
+    const p = byId.get(f.field_id);
+    if (!p) out.push("A fixed value's field no longer exists.");
+    else if (!["select", "status", "checkbox"].includes(p.type)) out.push(`${p.name} can't take a fixed value.`);
+  }
+  return out;
+}
+
+export async function listTaskTargets(user: User) {
+  const rows = await db.select({ t: meetingTaskTargets, table: pages.title }).from(meetingTaskTargets).innerJoin(pages, eq(pages.id, meetingTaskTargets.tableId)).where(and(eq(meetingTaskTargets.workspaceId, user.workspaceId), isNull(meetingTaskTargets.deletedAt), isNull(pages.deletedAt)));
+  const out = [];
+  for (const r of rows) {
+    const lvl = await pageLevel(user, r.t.tableId);
+    if (!lvl?.level) continue;
+    const props = await loadProps(db as never, r.t.tableId);
+    out.push({ ...r.t, tableTitle: r.table, canAdd: ["edit", "full"].includes(lvl.level), problems: mappingProblems(r.t.fieldMap, props), props: props.map((p) => ({ id: p.id, name: p.name, type: p.type })) });
+  }
+  return out;
+}
+
+/** The columns of a table the person can add to, for the mapping dialog. */
+export async function tableFields(user: User, tableId: string) {
+  await requireTable(user, uuid.parse(tableId));
+  return (await loadProps(db as never, tableId)).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options }));
+}
+
+export async function saveTaskTarget(user: User, raw: unknown) {
+  if (user.role === "guest") throw new MeetingError("FORBIDDEN", "Guests can't add destinations.");
+  const input = targetSchema.parse(raw);
+  await requireTable(user, input.tableId);
+  const problems = mappingProblems(input.fieldMap, await loadProps(db as never, input.tableId));
+  if (problems.length) throw new MeetingError("VALIDATION", problems[0]);
+  return db.transaction(async (tx) => {
+    if (input.isDefault) await tx.update(meetingTaskTargets).set({ isDefault: false }).where(and(eq(meetingTaskTargets.workspaceId, user.workspaceId), eq(meetingTaskTargets.isDefault, true)));
+    const values = { name: input.name, tableId: input.tableId, fieldMap: input.fieldMap, isDefault: input.isDefault ?? false, updatedAt: new Date() };
+    try {
+      if (input.id) {
+        const r = await tx.update(meetingTaskTargets).set(values).where(and(eq(meetingTaskTargets.id, input.id), eq(meetingTaskTargets.workspaceId, user.workspaceId))).returning();
+        if (!r.length) throw new MeetingError("NOT_FOUND", "This destination is gone.");
+        return r[0];
+      }
+      return (await tx.insert(meetingTaskTargets).values({ ...values, workspaceId: user.workspaceId, createdBy: user.id }).returning())[0];
+    } catch (e) {
+      if ((e as { code?: string; cause?: { code?: string } }).code === "23505" || (e as { cause?: { code?: string } }).cause?.code === "23505") throw new MeetingError("CONFLICT", "Another destination has this name.");
+      throw e;
+    }
+  });
+}
+
+export async function deleteTaskTarget(user: User, targetId: string) {
+  if (user.role === "guest") throw new MeetingError("FORBIDDEN", "Guests can't remove destinations.");
+  await db.update(meetingTaskTargets).set({ deletedAt: new Date(), isDefault: false }).where(and(eq(meetingTaskTargets.id, uuid.parse(targetId)), eq(meetingTaskTargets.workspaceId, user.workspaceId)));
+}
+
+/** The destination the Send dialog preselects: the template's, else the firm default (logic 2). */
+export async function defaultTargetId(meetingId: string, workspaceId: string) {
+  const [m] = await db.select({ templateId: meetings.templateId }).from(meetings).where(eq(meetings.id, meetingId));
+  if (m?.templateId) {
+    const [t] = await db.select({ id: meetingTemplates.defaultTaskTargetId }).from(meetingTemplates).where(eq(meetingTemplates.id, m.templateId));
+    if (t?.id) return t.id;
+  }
+  const [d] = await db.select({ id: meetingTaskTargets.id }).from(meetingTaskTargets).where(and(eq(meetingTaskTargets.workspaceId, workspaceId), eq(meetingTaskTargets.isDefault, true), isNull(meetingTaskTargets.deletedAt)));
+  return d?.id ?? null;
+}
+
+/**
+ * Send to tasks (logic 4-9): one transaction per item, so one failure never blocks the rest. The item row is locked
+ * and its status checked first, so pressing Send twice (or retrying) never makes a second task. The task's body
+ * (a link back and the quoted line) is written after, through collab; if that fails the task still exists.
+ */
+export async function sendActionItems(user: User, meetingId: string, itemIds: string[], targetId: string) {
+  const a = await requireMeeting(user, meetingId, "edit", "action_items");
+  const [target] = await db.select().from(meetingTaskTargets).where(and(eq(meetingTaskTargets.id, uuid.parse(targetId)), eq(meetingTaskTargets.workspaceId, user.workspaceId), isNull(meetingTaskTargets.deletedAt)));
+  if (!target) throw new MeetingError("NOT_FOUND", "This destination was removed.");
+  const table = await requireTable(user, target.tableId, target.name);
+  const props = await loadProps(db as never, target.tableId);
+  const byId = new Map(props.map((p) => [p.id, p]));
+  const warnings = mappingProblems(target.fieldMap, props);
+  const { timeZone } = await workspaceMeta(user.workspaceId);
+  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone }).format(a.meeting.heldAt);
+  const appUrl = process.env.APP_URL?.replace(/\/$/, "") ?? "";
+  const results: { itemId: string; ok: boolean; rowId?: string; error?: string }[] = [];
+  for (const itemId of z.array(z.uuid()).max(100).parse(itemIds)) {
+    try {
+      const out = await db.transaction(async (tx) => {
+        const [item] = await tx.select().from(meetingActionItems).where(and(eq(meetingActionItems.id, itemId), eq(meetingActionItems.meetingId, meetingId))).for("update");
+        if (!item) throw new MeetingError("NOT_FOUND", "This action item is gone.");
+        if (item.status === "sent") return { rowId: item.taskRowId ?? undefined, item, fresh: false };
+        if (item.status === "dismissed") throw new MeetingError("CONFLICT", "Restore this item before sending it.");
+        const [owner] = item.ownerUserId ? await tx.select({ id: users.id, active: users.active, role: users.role }).from(users).where(eq(users.id, item.ownerUserId)) : [];
+        const ownerIsMember = owner?.active && owner.role !== "guest";
+        const titleText = !ownerIsMember && item.ownerName ? `${item.text} (${item.ownerName})` : item.text;
+        const cells: Record<string, unknown> = {};
+        const put = (propId: string | undefined, value: unknown) => {
+          const p = propId ? byId.get(propId) : undefined;
+          if (!p || value === null || value === undefined || p.type === "title") return;
+          try {
+            const v = cleanValue(p as never, value);
+            if (v !== null) cells[p.id] = v;
+          } catch {
+            /* a value the column refuses is left out; the mapping warnings say why */
+          }
+        };
+        const titleProp = byId.get(target.fieldMap.title);
+        if (titleProp && titleProp.type !== "title") put(titleProp.id, titleText);
+        if (ownerIsMember) put(target.fieldMap.owner, [owner.id]);
+        put(target.fieldMap.due, item.dueDate);
+        put(target.fieldMap.detail, item.detail);
+        put(target.fieldMap.meeting_link, `${appUrl}/meetings/${meetingId}`);
+        for (const f of target.fieldMap.fixed ?? []) put(f.field_id, f.value);
+        const [last] = await tx.select({ p: pages.position }).from(pages).where(and(eq(pages.parentId, target.tableId), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C" desc`).limit(1);
+        const [rowNumber] = await nextRowNumbers(tx as never, target.tableId, 1);
+        const [row] = await tx
+          .insert(pages)
+          .values({ workspaceId: user.workspaceId, teamspaceId: table.teamspaceId, ownerId: table.ownerId, parentId: target.tableId, title: titleProp?.type === "title" ? titleText : "", props: cells, position: generateKeyBetween(last?.p ?? null, null), rowNumber, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
+          .returning({ id: pages.id });
+        await recompute(tx as never, { id: target.tableId, workspaceId: user.workspaceId }, [row.id]);
+        await tx.update(meetingActionItems).set({ status: "sent", taskRowId: row.id, taskTargetId: target.id, sentBy: user.id, sentAt: new Date(), sendError: null, updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));
+        return { rowId: row.id, item, fresh: true };
+      });
+      if (out.fresh && out.rowId) {
+        const quote = out.item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, out.item.sourceSegmentIds[0])))[0]?.text : null;
+        await appendBlocks(out.rowId, [{ type: "paragraph", text: `Created from the meeting ${a.title || "Untitled meeting"}, ${date}`, href: `/meetings/${meetingId}` }, ...(quote ? [{ type: "quote" as const, text: quote }] : [])]).catch(() => undefined);
+      }
+      results.push({ itemId, ok: true, rowId: out.rowId });
+    } catch (e) {
+      const msg = e instanceof MeetingError ? e.message : "This task couldn't be created. Try again.";
+      await db.update(meetingActionItems).set({ sendError: msg }).where(and(eq(meetingActionItems.id, itemId), eq(meetingActionItems.status, "proposed")));
+      results.push({ itemId, ok: false, error: msg });
+    }
+  }
+  await recount(db, meetingId);
+  return { results, warnings, targetName: target.name };
+}

@@ -1,0 +1,113 @@
+/*
+ * PBS-7.3 meetings worker: runs meeting_jobs inside the collab process (started from server/collab.ts), like
+ * server/recurrence.ts. Claims due jobs with FOR UPDATE SKIP LOCKED (safe with two processes), runs up to 4 at once,
+ * and schedules the periodic ones: the stale check every minute, audio reminders hourly (they only act on dates
+ * that are due and repeat per the reminder interval), the Trash purge daily.
+ * A handler throws RetryLater to run again later; any other error counts a try (1, 5, 15 minutes; failed after 3).
+ * A job left "running" for 30 minutes (process died) is queued again.
+ */
+import { sql } from "drizzle-orm";
+import { db } from "../src/server/db";
+import { enqueue } from "../src/server/meetings/core";
+import { RetryLater } from "../src/server/meetings/summary";
+
+type Job = { id: string; kind: string; payload: Record<string, unknown>; attempts: number };
+const CONCURRENCY = 4;
+const BACKOFF = [60_000, 300_000, 900_000];
+
+async function handle(job: Job) {
+  const p = job.payload as Record<string, string & number>;
+  const jobs = await import("../src/server/meetings/jobs");
+  const summary = await import("../src/server/meetings/summary");
+  const admin = await import("../src/server/meetings/admin");
+  switch (job.kind) {
+    case "finalize":
+      return jobs.finalizeRecording(p.recordingId);
+    case "repair_gaps":
+      return jobs.repairGaps(p.recordingId, job.attempts);
+    case "transcribe_upload":
+      return jobs.transcribeUploadedRecording(p.recordingId, job.attempts);
+    case "summarize":
+      return summary.runSummary(p.summaryId, job.attempts);
+    case "enhance":
+      return summary.runEnhance(p.meetingId, p.userId, Number(p.requestedAt) || 0, job.attempts);
+    case "stale_check":
+      return jobs.staleMeetingCheck();
+    case "audio_reminders":
+      return admin.queueAudioReminders();
+    case "remove_audio":
+      return admin.removeAudioFiles(p.recordingId);
+    case "purge":
+      return admin.purgeMeetings();
+    case "voice_embed":
+      return jobs.embedVoiceProfile(p.profileId);
+    default:
+      throw new Error(`Unknown job kind ${job.kind}`);
+  }
+}
+
+async function claim(): Promise<Job | null> {
+  const rows = await db.execute<Job>(sql`
+    update meeting_jobs set status = 'running', locked_at = now(), updated_at = now()
+    where id = (select id from meeting_jobs where status = 'queued' and run_at <= now() order by run_at limit 1 for update skip locked)
+    returning id, kind, payload, attempts`);
+  return [...rows][0] ?? null;
+}
+
+async function finish(job: Job, error?: unknown) {
+  if (!error) return db.execute(sql`update meeting_jobs set status = 'done', last_error = null, updated_at = now() where id = ${job.id}`);
+  if (error instanceof RetryLater) {
+    const attempts = error.count ? job.attempts + 1 : job.attempts;
+    return db.execute(sql`update meeting_jobs set status = 'queued', attempts = ${attempts}, run_at = now() + make_interval(secs => ${error.delayMs / 1000}), updated_at = now() where id = ${job.id}`);
+  }
+  const msg = error instanceof Error ? error.message.slice(0, 500) : "failed";
+  console.error(`[meetings] job ${job.kind} ${job.id} failed (try ${job.attempts + 1}): ${msg}`);
+  const done = job.attempts + 1 >= 3;
+  await db.execute(sql`update meeting_jobs set status = ${done ? "failed" : "queued"}, attempts = attempts + 1, last_error = ${msg},
+    run_at = now() + make_interval(secs => ${(BACKOFF[job.attempts] ?? 900_000) / 1000}), updated_at = now() where id = ${job.id}`);
+}
+
+/** One pass: requeue stuck jobs, then run what's due (up to CONCURRENCY at once). Returns the jobs run. Exported for tests. */
+export async function drain(max = 50) {
+  await db.execute(sql`update meeting_jobs set status = 'queued', updated_at = now() where status = 'running' and locked_at < now() - interval '30 minutes'`);
+  let ran = 0;
+  const lane = async () => {
+    while (ran < max) {
+      const job = await claim();
+      if (!job) return;
+      ran++;
+      try {
+        await handle(job);
+        await finish(job);
+      } catch (e) {
+        await finish(job, e).catch((x) => console.error("[meetings] job bookkeeping", x));
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: CONCURRENCY }, lane));
+  return ran;
+}
+
+export function startMeetingsWorker(every = 2000) {
+  let busy = false;
+  let lastStale = 0;
+  let lastHourly = 0;
+  let lastDaily = 0;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const now = Date.now();
+      if (now - lastStale >= 60_000) (lastStale = now), await enqueue(db, "stale_check", {}, { dedupe: "stale_check" });
+      if (now - lastHourly >= 3600_000) (lastHourly = now), await enqueue(db, "audio_reminders", {}, { dedupe: "audio_reminders" });
+      if (now - lastDaily >= 86_400_000) (lastDaily = now), await enqueue(db, "purge", {}, { dedupe: "purge" });
+      await drain();
+    } catch (e) {
+      console.error("[meetings]", e);
+    } finally {
+      busy = false;
+    }
+  };
+  void tick();
+  return setInterval(tick, every);
+}

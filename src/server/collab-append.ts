@@ -10,7 +10,12 @@ import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { serviceToken } from "../lib/collab-token";
 
-export type AppendBlock = { type: "paragraph"; text: string } | { type: "image" | "audio" | "video" | "file"; url: string; name: string };
+export type AppendBlock =
+  | { type: "paragraph"; text: string; href?: string }
+  | { type: "heading"; text: string; level?: 1 | 2 | 3 }
+  | { type: "bulletListItem" | "quote"; text: string }
+  | { type: "checkListItem"; text: string; checked?: boolean }
+  | { type: "image" | "audio" | "video" | "file"; url: string; name: string };
 
 /**
  * Adds the blocks at the end of BlockNote's single top-level blockGroup, as y-prosemirror would write
@@ -31,8 +36,14 @@ export function appendToDoc(doc: Y.Doc, blocks: AppendBlock[]) {
         const container = new Y.XmlElement("blockContainer");
         container.setAttribute("id", randomUUID());
         const node = new Y.XmlElement(b.type);
-        if (b.type === "paragraph") node.insert(0, [new Y.XmlText(b.text)]);
-        else {
+        if ("text" in b) {
+          const text = new Y.XmlText();
+          text.insert(0, b.text, b.type === "paragraph" && b.href ? { link: { href: b.href } } : undefined);
+          node.insert(0, [text]);
+          // ProseMirror attrs keep their JS types (level is a number, checked a boolean).
+          if (b.type === "heading") node.setAttribute("level", (b.level ?? 2) as never);
+          if (b.type === "checkListItem") node.setAttribute("checked", Boolean(b.checked) as never);
+        } else {
           node.setAttribute("url", b.url);
           node.setAttribute("name", b.name);
         }

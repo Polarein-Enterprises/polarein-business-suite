@@ -1,0 +1,852 @@
+/*
+ * 7.3 Meetings service: starting, recording, transcript, notes, details, attendees, list and search.
+ * Every function takes the acting person and checks access first (core.ts requireMeeting). No "server-only",
+ * so the collab process (gateway, worker) and the db tests load it. Never logs audio or transcript text.
+ */
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { generateKeyBetween } from "fractional-indexing";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+import { blocksPlainText, keepBlocks, removeBlocks, type NoteBlock } from "../../lib/meetings/enhance";
+import { consentFor, effectiveProvider, NO_PROVIDER, type SttProviderId } from "../../lib/meetings/settings";
+import { BLANK_SNAPSHOT, titleFromPattern } from "../../lib/meetings/templates";
+import { delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, splitLong, wordCount, type Seg } from "../../lib/meetings/transcript";
+import { db, schema } from "../db";
+import type { RecordingChannel, TemplateSnapshot } from "../db/schema";
+import { configuredProviders } from "./providers";
+import {
+  ensureDir,
+  enqueue,
+  filterVisibleMeetings,
+  MeetingError,
+  notify,
+  pageLevel,
+  recordingDir,
+  requireMeeting,
+  storageKey,
+  storagePath,
+  teamspaceIdsOf,
+  visibleSql,
+  workspaceMeta,
+  type Q,
+  type User,
+} from "./core";
+import { ensureStarterTemplates } from "./templates";
+
+const { meetings, meetingAttendees, meetingNotes, meetingTemplates, recordings, recordingChunks, recordingGaps, transcripts, transcriptSegments, pages, users, meetingSummaries } = schema;
+
+const uuid = z.uuid();
+const LANG = z.enum(["en", "hi", "hinglish"]);
+const attendeeInput = z.union([z.object({ userId: z.uuid() }), z.object({ name: z.string().trim().min(1, "Give the outside attendee a name.").max(80), email: z.email().max(200).nullable().optional() })]);
+export type AttendeeInput = z.infer<typeof attendeeInput>;
+
+/** Active admins/owners/members (not guests) of the workspace among `ids`. */
+async function activeMembers(user: User, ids: string[]) {
+  if (!ids.length) return [];
+  return db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), ne(users.role, "guest"), inArray(users.id, ids)));
+}
+
+async function checkLinkedPage(user: User, pageId: string | null | undefined) {
+  if (!pageId) return null;
+  const p = await pageLevel(user, uuid.parse(pageId));
+  if (!p?.level || p.deleted || p.kind === "meeting") throw new MeetingError("VALIDATION", "Pick a page you can open.");
+  return p;
+}
+
+/* Start ------------------------------------------------------------------------------------------------------ */
+
+export const startSchema = z.object({
+  templateId: z.uuid().nullable().optional(),
+  title: z.string().trim().max(200).optional(),
+  mode: z.enum(["in_person", "online", "notes_only"]),
+  language: LANG,
+  attendees: z.array(attendeeInput).max(50, "A meeting has at most 50 attendees.").default([]),
+  linkedPageId: z.uuid().nullable().optional(),
+  consent: z.literal(true, { error: "Tick the box to confirm everyone knows the meeting is recorded." }),
+  clientInfo: z.record(z.string(), z.unknown()).optional(),
+});
+
+async function templateFor(user: User, templateId: string | null | undefined, q: Q = db) {
+  if (!templateId) return null;
+  const [t] = await q.select().from(meetingTemplates).where(and(eq(meetingTemplates.id, templateId), eq(meetingTemplates.workspaceId, user.workspaceId), isNull(meetingTemplates.deletedAt)));
+  if (!t) throw new MeetingError("VALIDATION", "This template was removed. Pick another type.");
+  return t;
+}
+
+/** The speech service for new meetings, or a LIMIT error with the spec's message. */
+export async function providerFor(workspaceId: string): Promise<SttProviderId> {
+  const { settings } = await workspaceMeta(workspaceId);
+  const p = effectiveProvider(settings, configuredProviders());
+  if (!p) throw new MeetingError("LIMIT", NO_PROVIDER);
+  return p;
+}
+
+/**
+ * Starts a meeting (spec Starting, logic 4-9): one transaction makes the page, the meeting, attendees (owner first,
+ * "us" on online calls), the owner's notepad and, unless notes only, the recording and transcript.
+ */
+export async function startMeeting(user: User, raw: unknown, opts: { upload?: { sourceName: string; declaredBytes: number; heldAt: Date; mode: "upload" | "phone_call"; phoneNumber?: string | null } } = {}) {
+  if (user.role === "guest") throw new MeetingError("FORBIDDEN", "Guests can't start meetings.");
+  const input = startSchema.parse(raw);
+  const notesOnly = input.mode === "notes_only" && !opts.upload;
+  const { settings, timeZone } = await workspaceMeta(user.workspaceId);
+  const provider = notesOnly ? null : await providerFor(user.workspaceId);
+  const linked = await checkLinkedPage(user, input.linkedPageId);
+  const template = await templateFor(user, input.templateId);
+  const snapshot: TemplateSnapshot = template ? { name: template.name, sections: template.sections, summaryInstructions: template.summaryInstructions, iconEmoji: template.iconEmoji } : BLANK_SNAPSHOT;
+  const memberIds = input.attendees.flatMap((a) => ("userId" in a ? [a.userId] : []));
+  const members = await activeMembers(user, [...new Set([...memberIds, ...(template?.defaultAttendeeIds ?? [])])].filter((id) => id !== user.id));
+  const outsiders = input.attendees.flatMap((a) => ("name" in a ? [a] : []));
+  const now = new Date();
+  const heldAt = opts.upload?.heldAt ?? now;
+  if (heldAt.getTime() > now.getTime() + 60_000) throw new MeetingError("VALIDATION", "The date held can't be in the future.");
+  const mode = opts.upload ? opts.upload.mode : input.mode;
+  const title = input.title?.trim() || titleFromPattern(template?.titlePattern ?? "{template}, {date}", { template: snapshot.name ?? "Meeting", project: linked?.restricted ? "" : linked?.title, at: heldAt, timeZone });
+
+  const out = await db.transaction(async (tx) => {
+    if (!notesOnly && !opts.upload) {
+      // One live recording per person (spec logic 4). The lock serialises two Starts from the same person.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`meeting-start:${user.id}`}))`);
+      const [busy] = await tx.select({ id: meetings.id }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(and(eq(meetings.ownerUserId, user.id), inArray(meetings.status, ["recording", "paused"]), isNull(pages.deletedAt)));
+      if (busy) throw new MeetingError("CONFLICT", "You are already recording a meeting. Stop it first.");
+    }
+    const [page] = await tx
+      .insert(pages)
+      .values({ workspaceId: user.workspaceId, teamspaceId: null, ownerId: user.id, parentId: null, title, iconEmoji: snapshot.iconEmoji ?? null, kind: "meeting", position: generateKeyBetween(null, null), createdBy: user.id, lastEditedBy: user.id, lastEditedAt: now })
+      .returning({ id: pages.id });
+    const status = notesOnly ? "ready" : opts.upload ? "processing" : "recording";
+    await tx.insert(meetings).values({
+      id: page.id,
+      workspaceId: user.workspaceId,
+      templateId: template?.id ?? null,
+      templateSnapshot: snapshot,
+      mode,
+      language: input.language,
+      status,
+      ownerUserId: user.id,
+      linkedPageId: linked ? input.linkedPageId! : null,
+      heldAt,
+      startedAt: notesOnly ? null : now,
+      lastHeartbeatAt: notesOnly ? null : now,
+      phoneNumber: opts.upload?.phoneNumber ?? null,
+      consentAckBy: user.id,
+      consentAckAt: now,
+      consentVersion: settings.consentVersion,
+      consentText: opts.upload ? "I may upload this, and the people in it know it was recorded." : consentFor(settings),
+    });
+    await tx.insert(meetingAttendees).values([
+      { meetingId: page.id, userId: user.id, displayName: user.name.slice(0, 80) || "Me", speakerLabel: mode === "online" ? "us" : null, addedBy: user.id },
+      ...members.map((m) => ({ meetingId: page.id, userId: m.id, displayName: m.name.slice(0, 80), addedBy: user.id })),
+      ...outsiders.map((o) => ({ meetingId: page.id, displayName: o.name, email: o.email ?? null, isExternal: true, addedBy: user.id })),
+    ]);
+    await tx.insert(meetingNotes).values({ meetingId: page.id, userId: user.id, content: [] });
+    let recordingId: string | null = null;
+    if (!notesOnly) {
+      const kind = opts.upload ? "upload" : mode === "online" ? "live_tab_and_mic" : "live_mic";
+      const channels: RecordingChannel[] = opts.upload ? ["upload"] : mode === "online" ? ["mic", "tab"] : ["mic"];
+      const [rec] = await tx
+        .insert(recordings)
+        .values({ meetingId: page.id, kind, status: "open", channels, sourceName: opts.upload?.sourceName ?? null, declaredBytes: opts.upload?.declaredBytes ?? null, clientInfo: input.clientInfo ?? {}, startedAt: now })
+        .returning({ id: recordings.id });
+      recordingId = rec.id;
+      await tx.insert(transcripts).values({ meetingId: page.id, provider: provider!, language: input.language, status: opts.upload ? "finalizing" : "live" });
+    }
+    if (template) await tx.update(meetingTemplates).set({ useCount: sql`${meetingTemplates.useCount} + 1`, lastUsedAt: now }).where(eq(meetingTemplates.id, template.id));
+    await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-added:${page.id}`, subject: `added you to the meeting ${title}` });
+    return { meetingId: page.id, recordingId };
+  });
+  return out;
+}
+
+/* Details and attendees -------------------------------------------------------------------------------------- */
+
+export const detailsSchema = z.object({
+  title: z.string().max(400).optional(),
+  templateId: z.uuid().nullable().optional(),
+  switchSections: z.boolean().optional(),
+  language: LANG.optional(),
+  linkedPageId: z.uuid().nullable().optional(),
+  heldAt: z.coerce.date().optional(),
+});
+
+export async function updateMeetingDetails(user: User, meetingId: string, raw: unknown) {
+  const a = await requireMeeting(user, meetingId, "edit");
+  const p = detailsSchema.parse(raw);
+  const set: Partial<typeof meetings.$inferInsert> = { updatedAt: new Date() };
+  if (p.language) {
+    if (!a.isOwner) throw new MeetingError("FORBIDDEN", "Only the person recording can change the language.");
+    set.language = p.language;
+  }
+  if (p.linkedPageId !== undefined) set.linkedPageId = (await checkLinkedPage(user, p.linkedPageId)) ? p.linkedPageId : null;
+  if (p.heldAt) set.heldAt = p.heldAt;
+  if (p.templateId !== undefined) {
+    const t = await templateFor(user, p.templateId);
+    set.templateId = t?.id ?? null;
+    if (p.switchSections) set.templateSnapshot = t ? { name: t.name, sections: t.sections, summaryInstructions: t.summaryInstructions, iconEmoji: t.iconEmoji } : BLANK_SNAPSHOT;
+    else set.templateSnapshot = { ...a.meeting.templateSnapshot, name: t?.name ?? "Blank" };
+  }
+  await db.transaction(async (tx) => {
+    await tx.update(meetings).set(set).where(eq(meetings.id, meetingId));
+    if (p.title !== undefined) await tx.update(pages).set({ title: p.title.trim().slice(0, 200), updatedAt: new Date(), lastEditedAt: new Date(), lastEditedBy: user.id }).where(eq(pages.id, meetingId));
+    if (p.language) await tx.update(transcripts).set({ language: p.language, updatedAt: new Date() }).where(eq(transcripts.meetingId, meetingId));
+  });
+}
+
+/** Replaces the attendee list, keeping each person's speaker label; new members get an inbox alert. */
+export async function setMeetingAttendees(user: User, meetingId: string, raw: unknown) {
+  const a = await requireMeeting(user, meetingId, "edit");
+  const list = z.array(attendeeInput).max(50, "A meeting has at most 50 attendees.").parse(raw);
+  const ids = [...new Set(list.flatMap((x) => ("userId" in x ? [x.userId] : [])))];
+  const members = await activeMembers(user, ids.filter((i) => i !== a.meeting.ownerUserId));
+  const outsiders = list.flatMap((x) => ("name" in x ? [x] : []));
+  const before = await db.select().from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId));
+  const added = members.filter((m) => !before.some((b) => b.userId === m.id));
+  await db.transaction(async (tx) => {
+    // The owner always stays. Members keep their rows (and speaker labels); outsiders are matched by name.
+    const keepIds = new Set([a.meeting.ownerUserId, ...members.map((m) => m.id)]);
+    const keepOutsiders = new Set(outsiders.map((o) => o.name.toLowerCase()));
+    const drop = before.filter((b) => (b.userId ? !keepIds.has(b.userId) : !keepOutsiders.has(b.displayName.toLowerCase())));
+    if (drop.length) await tx.delete(meetingAttendees).where(inArray(meetingAttendees.id, drop.map((d) => d.id)));
+    const fresh = [
+      ...added.map((m) => ({ meetingId, userId: m.id, displayName: m.name.slice(0, 80), addedBy: user.id })),
+      ...outsiders.filter((o) => !before.some((b) => !b.userId && b.displayName.toLowerCase() === o.name.toLowerCase())).map((o) => ({ meetingId, displayName: o.name, email: o.email ?? null, isExternal: true, addedBy: user.id })),
+    ];
+    if (fresh.length) await tx.insert(meetingAttendees).values(fresh);
+    await notify(tx, { workspaceId: user.workspaceId, userIds: added.map((m) => m.id), actorId: user.id, meetingId, sourceId: `meeting-added:${meetingId}`, subject: `added you to the meeting ${a.title}` });
+  });
+}
+
+/** "Who is this?": the attendee now owns the speaker label (any previous owner of it lets go). attendeeId null clears it. */
+export async function assignSpeaker(user: User, meetingId: string, speakerLabel: string, attendeeId: string | null) {
+  await requireMeeting(user, meetingId, "edit");
+  const label = z.string().trim().min(1).max(40).parse(speakerLabel);
+  await db.transaction(async (tx) => {
+    await tx.update(meetingAttendees).set({ speakerLabel: null, updatedAt: new Date() }).where(and(eq(meetingAttendees.meetingId, meetingId), eq(meetingAttendees.speakerLabel, label)));
+    if (attendeeId) {
+      const r = await tx.update(meetingAttendees).set({ speakerLabel: label, updatedAt: new Date() }).where(and(eq(meetingAttendees.id, uuid.parse(attendeeId)), eq(meetingAttendees.meetingId, meetingId))).returning({ id: meetingAttendees.id });
+      if (!r.length) throw new MeetingError("NOT_FOUND", "That attendee isn't in this meeting.");
+    }
+  });
+}
+
+/* Pause, resume, stop, heartbeat ---------------------------------------------------------------------------- */
+
+async function liveRecording(meetingId: string, q: Q = db) {
+  const [r] = await q.select().from(recordings).where(and(eq(recordings.meetingId, meetingId), ne(recordings.kind, "upload"))).orderBy(desc(recordings.createdAt)).limit(1);
+  return r ?? null;
+}
+
+export async function pauseMeeting(user: User, meetingId: string) {
+  const a = await requireMeeting(user, meetingId, "full");
+  if (a.meeting.status === "paused") return;
+  if (a.meeting.status !== "recording") throw new MeetingError("CONFLICT", "This meeting isn't recording.");
+  await db.transaction(async (tx) => {
+    const rec = await liveRecording(meetingId, tx);
+    if (!rec) throw new MeetingError("NOT_FOUND", "This meeting has no recording.");
+    const now = new Date();
+    const at = recordedMs(rec.startedAt, now, rec.pauses);
+    await tx.update(recordings).set({ pauses: [...rec.pauses, { at_ms: at, wall_start: now.toISOString() }], updatedAt: now }).where(eq(recordings.id, rec.id));
+    await tx.update(meetings).set({ status: "paused", updatedAt: now }).where(and(eq(meetings.id, meetingId), eq(meetings.status, "recording")));
+  });
+}
+
+export async function resumeMeeting(user: User, meetingId: string) {
+  const a = await requireMeeting(user, meetingId, "full");
+  if (a.meeting.status === "recording") return;
+  if (a.meeting.status !== "paused") throw new MeetingError("CONFLICT", "This meeting isn't paused.");
+  await db.transaction(async (tx) => {
+    const rec = await liveRecording(meetingId, tx);
+    const now = new Date();
+    if (rec) await tx.update(recordings).set({ pauses: rec.pauses.map((p) => (p.wall_end ? p : { ...p, wall_end: now.toISOString() })), updatedAt: now }).where(eq(recordings.id, rec.id));
+    await tx.update(meetings).set({ status: "recording", lastHeartbeatAt: now, updatedAt: now }).where(and(eq(meetings.id, meetingId), eq(meetings.status, "paused")));
+  });
+}
+
+export async function heartbeatMeeting(meetingId: string) {
+  await db.update(meetings).set({ lastHeartbeatAt: new Date() }).where(and(eq(meetings.id, meetingId), inArray(meetings.status, ["recording", "paused"])));
+}
+
+/**
+ * Stops a live meeting (spec Stop logic 1): processing, times, recording finalizing with its delete-after date,
+ * transcript finalizing; then queues finalize, the summary and each notepad's enhance. A second Stop is a no-op.
+ * `by` null: the stale check or the length limit.
+ */
+export async function stopMeeting(by: User | null, meetingId: string, reason: "user" | "auto_stale" | "limit_reached" | "error" = "user") {
+  if (by) await requireMeeting(by, meetingId, "full");
+  const now = new Date();
+  const stopped = await db.transaction(async (tx) => {
+    const [m] = await tx.select().from(meetings).where(eq(meetings.id, meetingId)).for("update");
+    if (!m || (m.status !== "recording" && m.status !== "paused")) return null;
+    const rec = await liveRecording(meetingId, tx);
+    const pauses = (rec?.pauses ?? []).map((p) => (p.wall_end ? p : { ...p, wall_end: now.toISOString() }));
+    const ms = rec ? recordedMs(rec.startedAt, now, pauses) : 0;
+    const { settings, timeZone } = await workspaceMeta(m.workspaceId, tx);
+    const { deleteAfterDate } = await import("../../lib/meetings/access");
+    await tx.update(meetings).set({ status: "processing", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "queued", updatedAt: now }).where(eq(meetings.id, meetingId));
+    if (rec) await tx.update(recordings).set({ status: "finalizing", endedAt: now, pauses, durationMs: ms, deleteAfter: deleteAfterDate(now, settings.audioRetentionDays, timeZone), updatedAt: now }).where(eq(recordings.id, rec.id));
+    await tx.update(transcripts).set({ status: "finalizing", updatedAt: now }).where(eq(transcripts.meetingId, meetingId));
+    if (rec) await enqueue(tx, "finalize", { recordingId: rec.id }, { dedupe: `finalize:${rec.id}`, runAt: new Date(now.getTime() + 4000) });
+    return m;
+  });
+  if (!stopped) return { already: true };
+  await queueAfterTranscript(meetingId, "stop", by?.id ?? null);
+  return { already: false };
+}
+
+/** After Stop or an upload's transcript: the summary (waits up to 60 s for repairs) and each notepad's enhance. */
+export async function queueAfterTranscript(meetingId: string, trigger: "stop" | "upload", requestedBy: string | null) {
+  const { requestSummary, queueEnhance } = await import("./summary");
+  await requestSummary(null, meetingId, trigger, requestedBy).catch(() => undefined);
+  const notes = await db.select({ userId: meetingNotes.userId }).from(meetingNotes).where(eq(meetingNotes.meetingId, meetingId));
+  for (const n of notes) await queueEnhance(meetingId, n.userId).catch(() => undefined);
+}
+
+/* Audio chunks and gaps -------------------------------------------------------------------------------------- */
+
+export const MAX_LIVE_CHUNK = 2 * 1024 * 1024;
+export const MAX_UPLOAD_CHUNK = 64 * 1024 * 1024;
+const EXT: Record<string, string> = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/aac": "aac", "audio/flac": "flac", "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm", "audio/x-m4a": "m4a" };
+export const extFor = (mime: string, fallback = "bin") => EXT[mime.split(";")[0].trim().toLowerCase()] ?? fallback;
+
+/**
+ * One piece of the safety copy or an upload (spec Recording logic 3). Idempotent: the same seq with the same hash
+ * returns ok and changes nothing; a different hash for a stored seq is a CONFLICT.
+ */
+export async function uploadRecordingChunk(user: User, recordingId: string, input: { channel: string; seq: number; startMs: number; durationMs: number; mime: string; sha256: string; bytes: Uint8Array }) {
+  const [rec] = await db.select().from(recordings).where(eq(recordings.id, uuid.parse(recordingId)));
+  if (!rec) throw new MeetingError("NOT_FOUND", "This recording doesn't exist.");
+  const a = await requireMeeting(user, rec.meetingId, "full");
+  const channel = z.enum(["mic", "tab", "upload"]).parse(input.channel) as RecordingChannel;
+  if (!rec.channels.includes(channel)) throw new MeetingError("VALIDATION", "This recording has no such channel.");
+  if (rec.status !== "open" && !(rec.status === "finalizing" && rec.kind !== "upload")) throw new MeetingError("CONFLICT", "This recording is closed.");
+  const seq = z.number().int().min(0).max(1_000_000).parse(input.seq);
+  const max = rec.kind === "upload" ? MAX_UPLOAD_CHUNK : MAX_LIVE_CHUNK;
+  if (input.bytes.byteLength > max || input.bytes.byteLength === 0) throw new MeetingError("VALIDATION", `A piece must be between 1 byte and ${max / 1024 / 1024} MB.`);
+  const hash = createHash("sha256").update(input.bytes).digest("hex");
+  if (hash !== input.sha256.toLowerCase()) throw new MeetingError("VALIDATION", "The piece arrived damaged (checksum mismatch). It will be sent again.");
+  const [seen] = await db.select().from(recordingChunks).where(and(eq(recordingChunks.recordingId, rec.id), eq(recordingChunks.channel, channel), eq(recordingChunks.seq, seq)));
+  if (seen) {
+    if (seen.sha256 !== hash) throw new MeetingError("CONFLICT", "A different piece with this number was already received.");
+    return { ok: true, sha256: hash, duplicate: true };
+  }
+  if (rec.kind === "upload" && rec.declaredBytes) {
+    const [{ total }] = await db.select({ total: sql<number>`coalesce(sum(${recordingChunks.sizeBytes}), 0)::bigint` }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
+    if (Number(total) + input.bytes.byteLength > rec.declaredBytes + 1024) throw new MeetingError("LIMIT", "The upload is larger than the file you picked.");
+  }
+  const dir = await ensureDir(path.join(recordingDir(a.meeting.workspaceId, rec.id), channel));
+  const file = path.join(dir, String(seq).padStart(6, "0"));
+  await writeFile(file, input.bytes);
+  const inserted = await db
+    .insert(recordingChunks)
+    .values({ recordingId: rec.id, channel, seq, startMs: Math.max(0, Math.round(input.startMs)), durationMs: Math.max(0, Math.round(input.durationMs)), mime: input.mime.slice(0, 100), sizeBytes: input.bytes.byteLength, sha256: hash, storageKey: storageKey(file) })
+    .onConflictDoNothing()
+    .returning({ id: recordingChunks.id });
+  if (!inserted.length) return { ok: true, sha256: hash, duplicate: true };
+  await db.update(meetings).set({ lastHeartbeatAt: new Date() }).where(and(eq(meetings.id, rec.meetingId), inArray(meetings.status, ["recording", "paused"])));
+  return { ok: true, sha256: hash, duplicate: false };
+}
+
+/** The highest stored seq per channel, so an interrupted upload resumes from the first missing piece. */
+export async function chunkProgress(user: User, recordingId: string) {
+  const [rec] = await db.select().from(recordings).where(eq(recordings.id, uuid.parse(recordingId)));
+  if (!rec) throw new MeetingError("NOT_FOUND", "This recording doesn't exist.");
+  await requireMeeting(user, rec.meetingId, "full");
+  const rows = await db.select({ channel: recordingChunks.channel, seq: recordingChunks.seq }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
+  return { status: rec.status, seqs: rows };
+}
+
+export const GAP_REASONS = ["network", "mic_lost", "tab_ended", "browser_closed", "server_restart", "unknown"] as const;
+
+/** A stretch not captured; merges with overlapping or touching gaps of the same channel. */
+export async function reportCaptureGap(user: User | null, recordingId: string, input: { channel: string; startMs: number; endMs: number; reason: string }) {
+  const [rec] = await db.select().from(recordings).where(eq(recordings.id, uuid.parse(recordingId)));
+  if (!rec) throw new MeetingError("NOT_FOUND", "This recording doesn't exist.");
+  if (user) await requireMeeting(user, rec.meetingId, "full");
+  const channel = z.enum(["mic", "tab", "upload"]).parse(input.channel) as RecordingChannel;
+  const reason = z.enum(GAP_REASONS).catch("unknown").parse(input.reason);
+  const startMs = Math.max(0, Math.round(input.startMs));
+  const endMs = Math.round(input.endMs);
+  if (!(endMs > startMs)) throw new MeetingError("VALIDATION", "A gap must end after it starts.");
+  await db.transaction(async (tx) => {
+    const existing = await tx.select().from(recordingGaps).where(and(eq(recordingGaps.recordingId, rec.id), eq(recordingGaps.channel, channel), inArray(recordingGaps.status, ["open", "repairing"])));
+    const m = mergeGaps(existing.map((g) => ({ startMs: g.startMs, endMs: g.endMs })), { startMs, endMs });
+    const gone = m.absorbed.map((i) => existing[i].id);
+    if (gone.length) await tx.delete(recordingGaps).where(inArray(recordingGaps.id, gone));
+    await tx.insert(recordingGaps).values({ recordingId: rec.id, channel, startMs: m.startMs, endMs: m.endMs, reason });
+  });
+}
+
+/* Uploads (MT-8) and phone calls (MT-22 import path) --------------------------------------------------------- */
+
+export const UPLOAD_EXTS = ["mp3", "m4a", "wav", "ogg", "webm", "mp4", "mov", "aac", "flac"];
+export const uploadSchema = startSchema.omit({ mode: true }).extend({
+  sourceName: z.string().trim().min(1).max(255),
+  sizeBytes: z.number().int().positive(),
+  heldAt: z.coerce.date(),
+  kind: z.enum(["upload", "phone_call"]).default("upload"),
+  phoneNumber: z.string().trim().max(40).nullable().optional(),
+});
+
+export async function startRecordingUpload(user: User, raw: unknown) {
+  const input = uploadSchema.parse(raw);
+  const ext = input.sourceName.split(".").pop()?.toLowerCase() ?? "";
+  if (!UPLOAD_EXTS.includes(ext)) throw new MeetingError("VALIDATION", "Upload an mp3, m4a, wav, ogg, webm, mp4, mov, aac or flac file.");
+  const { settings } = await workspaceMeta(user.workspaceId);
+  if (input.sizeBytes > settings.maxUploadMb * 1024 * 1024) throw new MeetingError("LIMIT", `This file is larger than the ${settings.maxUploadMb} MB limit.`);
+  return startMeeting(
+    user,
+    { ...input, mode: "in_person" },
+    { upload: { sourceName: input.sourceName, declaredBytes: input.sizeBytes, heldAt: input.heldAt, mode: input.kind, phoneNumber: input.phoneNumber } },
+  );
+}
+
+/** All pieces are in: checks 0..last are present and queues transcription. "Try again" calls it again. */
+export async function completeRecordingUpload(user: User, recordingId: string) {
+  const [rec] = await db.select().from(recordings).where(eq(recordings.id, uuid.parse(recordingId)));
+  if (!rec || rec.kind !== "upload") throw new MeetingError("NOT_FOUND", "This upload doesn't exist.");
+  await requireMeeting(user, rec.meetingId, "full");
+  const chunks = await db.select({ seq: recordingChunks.seq }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id)).orderBy(asc(recordingChunks.seq));
+  if (rec.status === "open") {
+    if (!chunks.length || chunks.some((c, i) => c.seq !== i)) throw new MeetingError("VALIDATION", "Some pieces of the file are missing. Pick the file again to resume.");
+    await db.update(recordings).set({ status: "finalizing", updatedAt: new Date() }).where(eq(recordings.id, rec.id));
+  } else if (rec.status !== "failed" && rec.status !== "finalizing") return;
+  await db.update(meetings).set({ status: "processing", failureReason: null, updatedAt: new Date() }).where(eq(meetings.id, rec.meetingId));
+  await db.update(recordings).set({ status: "finalizing" }).where(and(eq(recordings.id, rec.id), eq(recordings.status, "failed")));
+  await enqueue(db, "transcribe_upload", { recordingId: rec.id }, { dedupe: `transcribe:${rec.id}` });
+}
+
+/* Transcript ----------------------------------------------------------------------------------------------- */
+
+/**
+ * Stores final segments (spec Live logic 5): long ones split at sentence ends, idempotent on (recording, channel,
+ * start_ms), counts and the live-text delay updated. Returns the stored rows (new ones only).
+ */
+export async function appendTranscriptSegments(meetingId: string, recordingId: string, channel: RecordingChannel, segs: Seg[], source: "live" | "repair" | "upload", opts: { mode: string; offsetMs?: number; delays?: number[] }) {
+  const [t] = await db.select().from(transcripts).where(eq(transcripts.meetingId, meetingId));
+  if (!t) return [];
+  const rows = segs
+    .filter((s) => s.text?.trim())
+    .flatMap((s) => splitLong({ ...s, startMs: s.startMs + (opts.offsetMs ?? 0), endMs: s.endMs + (opts.offsetMs ?? 0) }))
+    .map((s) => ({
+      transcriptId: t.id,
+      recordingId,
+      channel,
+      speakerLabel: labelFor(channel, opts.mode, s.speaker),
+      startMs: Math.max(0, Math.round(s.startMs)),
+      endMs: Math.max(Math.round(s.startMs), Math.round(s.endMs)),
+      text: s.text.slice(0, 4000),
+      detectedLanguage: s.language ?? null,
+      confidence: typeof s.confidence === "number" ? s.confidence : null,
+      source,
+    }));
+  if (!rows.length) return [];
+  return db.transaction(async (tx) => {
+    const saved = await tx.insert(transcriptSegments).values(rows).onConflictDoNothing().returning();
+    const metrics = opts.delays?.length ? { ...t.metrics, ...delayMetrics([...(t.metrics.samples ?? []), ...opts.delays]) } : t.metrics;
+    await tx
+      .update(transcripts)
+      .set({ segmentCount: sql`${transcripts.segmentCount} + ${saved.length}`, wordCount: sql`${transcripts.wordCount} + ${saved.reduce((n, s) => n + wordCount(s.text), 0)}`, metrics, updatedAt: new Date() })
+      .where(eq(transcripts.id, t.id));
+    // Echo lines only exist on online calls (us and them).
+    if (opts.mode === "online") await suppressEchoSegments(tx, t.id);
+    return saved;
+  });
+}
+
+export async function suppressEchoSegments(q: Q, transcriptId: string) {
+  const segs = await q.select({ id: transcriptSegments.id, speakerLabel: transcriptSegments.speakerLabel, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.transcriptId, transcriptId));
+  const ids = echoIds(segs);
+  if (ids.length) await q.update(transcriptSegments).set({ isSuppressed: true }).where(and(inArray(transcriptSegments.id, ids), eq(transcriptSegments.isSuppressed, false)));
+}
+
+/** Echo lines hidden, counts recomputed, transcript ready, meeting ready (spec Stop logic 5). */
+export async function finalizeTranscript(meetingId: string) {
+  const [t] = await db.select().from(transcripts).where(eq(transcripts.meetingId, meetingId));
+  if (!t) return;
+  await suppressEchoSegments(db, t.id);
+  const segs = await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(and(eq(transcriptSegments.transcriptId, t.id), eq(transcriptSegments.isSuppressed, false)));
+  const gaps = await db.select({ n: sql<number>`count(*)::int` }).from(recordingGaps).innerJoin(recordings, eq(recordings.id, recordingGaps.recordingId)).where(eq(recordings.meetingId, meetingId));
+  await db.transaction(async (tx) => {
+    await tx
+      .update(transcripts)
+      .set({ status: "ready", segmentCount: segs.length, wordCount: segs.reduce((n, s) => n + wordCount(s.text), 0), metrics: { ...t.metrics, gaps: gaps[0]?.n ?? 0 }, finalizedAt: t.finalizedAt ?? new Date(), updatedAt: new Date() })
+      .where(eq(transcripts.id, t.id));
+    await tx.update(meetings).set({ status: "ready", updatedAt: new Date() }).where(and(eq(meetings.id, meetingId), eq(meetings.status, "processing")));
+  });
+}
+
+/** Lines (visible ones unless `hidden`), with gaps and pauses, after `afterMs` for the live catch-up. */
+export async function getTranscript(user: User, meetingId: string, opts: { afterMs?: number; hidden?: boolean } = {}) {
+  const a = await requireMeeting(user, meetingId, "view", "transcript");
+  const [t] = await db.select().from(transcripts).where(eq(transcripts.meetingId, meetingId));
+  if (!t) return { transcript: null, segments: [], gaps: [], pauses: [] };
+  const segments = await db
+    .select({ id: transcriptSegments.id, channel: transcriptSegments.channel, speakerLabel: transcriptSegments.speakerLabel, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text, edited: sql<boolean>`${transcriptSegments.originalText} is not null`, isSuppressed: transcriptSegments.isSuppressed, source: transcriptSegments.source })
+    .from(transcriptSegments)
+    .where(and(eq(transcriptSegments.transcriptId, t.id), opts.hidden ? undefined : eq(transcriptSegments.isSuppressed, false), opts.afterMs !== undefined ? sql`${transcriptSegments.startMs} > ${opts.afterMs}` : undefined))
+    .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id));
+  const recs = await db.select({ id: recordings.id, pauses: recordings.pauses }).from(recordings).where(eq(recordings.meetingId, meetingId));
+  const gaps = recs.length ? await db.select({ id: recordingGaps.id, channel: recordingGaps.channel, startMs: recordingGaps.startMs, endMs: recordingGaps.endMs, reason: recordingGaps.reason, status: recordingGaps.status }).from(recordingGaps).where(and(inArray(recordingGaps.recordingId, recs.map((r) => r.id)), ne(recordingGaps.status, "repaired"))) : [];
+  return {
+    transcript: { id: t.id, status: t.status, provider: t.provider, segmentCount: t.segmentCount, wordCount: t.wordCount, metrics: { p50: t.metrics.p50, p95: t.metrics.p95 } },
+    segments,
+    gaps,
+    pauses: recs.flatMap((r) => r.pauses),
+    canEdit: a.level === "edit" || a.level === "full",
+  };
+}
+
+async function segmentWithAccess(user: User, segmentId: string) {
+  const [row] = await db
+    .select({ seg: transcriptSegments, meetingId: transcripts.meetingId, tStatus: transcripts.status })
+    .from(transcriptSegments)
+    .innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId))
+    .where(eq(transcriptSegments.id, uuid.parse(segmentId)));
+  if (!row) throw new MeetingError("NOT_FOUND", "This line doesn't exist.");
+  await requireMeeting(user, row.meetingId, "edit", "transcript");
+  if (row.tStatus !== "ready") throw new MeetingError("CONFLICT", "The transcript can be fixed once the meeting has been processed.");
+  return row;
+}
+
+/** Fixes a line's text (spec Pause and fix, logic 5); the service's text is kept for Undo. */
+export async function editTranscriptSegment(user: User, segmentId: string, text: string) {
+  const row = await segmentWithAccess(user, segmentId);
+  const clean = z.string().trim().min(1, "A line can't be empty.").max(4000).parse(text);
+  if (row.seg.isSuppressed) throw new MeetingError("CONFLICT", "Show hidden lines to edit this one.");
+  if (clean === row.seg.text) return;
+  await db.transaction(async (tx) => {
+    await tx.update(transcriptSegments).set({ text: clean, originalText: row.seg.originalText ?? row.seg.text, editedBy: user.id, editedAt: new Date(), updatedAt: new Date() }).where(eq(transcriptSegments.id, row.seg.id));
+    if (row.seg.originalText === null) await tx.update(transcripts).set({ editedSegmentCount: sql`${transcripts.editedSegmentCount} + 1` }).where(eq(transcripts.id, row.seg.transcriptId));
+    await tx.update(meetings).set({ transcriptEditedSinceSummary: true, updatedAt: new Date() }).where(eq(meetings.id, row.meetingId));
+  });
+}
+
+export async function revertTranscriptSegment(user: User, segmentId: string) {
+  const row = await segmentWithAccess(user, segmentId);
+  if (row.seg.originalText === null) return;
+  await db.transaction(async (tx) => {
+    await tx.update(transcriptSegments).set({ text: row.seg.originalText!, originalText: null, editedBy: null, editedAt: null, updatedAt: new Date() }).where(eq(transcriptSegments.id, row.seg.id));
+    await tx.update(transcripts).set({ editedSegmentCount: sql`greatest(${transcripts.editedSegmentCount} - 1, 0)` }).where(eq(transcripts.id, row.seg.transcriptId));
+    await tx.update(meetings).set({ transcriptEditedSinceSummary: true, updatedAt: new Date() }).where(eq(meetings.id, row.meetingId));
+  });
+}
+
+/** The first line matching `q` (trigram similarity, then plain contains), for "Open at match". */
+export async function findTranscriptHit(user: User, meetingId: string, q: string) {
+  await requireMeeting(user, meetingId, "view", "transcript");
+  const query = z.string().trim().min(1).max(200).parse(q);
+  const rows = await db.execute<{ id: string; start_ms: number }>(sql`
+    select s.id, s.start_ms from transcript_segments s join transcripts t on t.id = s.transcript_id
+    where t.meeting_id = ${meetingId} and not s.is_suppressed and (s.text ilike ${`%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`} or s.text % ${query})
+    order by (s.text ilike ${`%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}) desc, similarity(s.text, ${query}) desc, s.start_ms limit 1`);
+  const [hit] = [...rows];
+  return hit ? { segmentId: hit.id, startMs: Number(hit.start_ms) } : null;
+}
+
+/* Notes --------------------------------------------------------------------------------------------------- */
+
+const MAX_NOTES_BYTES = 500 * 1024;
+const blocksSchema = z.array(z.record(z.string(), z.unknown())).max(5000);
+
+async function myNotepad(user: User, meetingId: string) {
+  const a = await requireMeeting(user, meetingId, "view");
+  // A share recipient with view only has no notepad (spec Live edge cases).
+  if (!a.isOwner && !a.isAttendee) throw new MeetingError("FORBIDDEN", "Only attendees have a notepad in this meeting.");
+  let [n] = await db.select().from(meetingNotes).where(and(eq(meetingNotes.meetingId, meetingId), eq(meetingNotes.userId, user.id)));
+  if (!n) [n] = await db.insert(meetingNotes).values({ meetingId, userId: user.id, content: [] }).onConflictDoNothing().returning();
+  if (!n) [n] = await db.select().from(meetingNotes).where(and(eq(meetingNotes.meetingId, meetingId), eq(meetingNotes.userId, user.id)));
+  return { a, n };
+}
+
+export async function getMyNotes(user: User, meetingId: string) {
+  const { n } = await myNotepad(user, meetingId);
+  return n;
+}
+
+/** Autosave with optimistic versioning (spec Live logic 7): a stale base version is a CONFLICT carrying the server copy. */
+export async function saveMyNotes(user: User, meetingId: string, baseVersion: number, content: unknown) {
+  const { n } = await myNotepad(user, meetingId);
+  const blocks = blocksSchema.parse(content) as NoteBlock[];
+  if (Buffer.byteLength(JSON.stringify(blocks)) > MAX_NOTES_BYTES) throw new MeetingError("LIMIT", "These notes are over 500 KB. Split them into another meeting or page.");
+  const r = await db
+    .update(meetingNotes)
+    .set({ content: blocks, plainText: blocksPlainText(blocks), version: sql`${meetingNotes.version} + 1`, updatedAt: new Date() })
+    .where(and(eq(meetingNotes.id, n.id), eq(meetingNotes.version, baseVersion)))
+    .returning({ version: meetingNotes.version });
+  if (!r.length) {
+    const [cur] = await db.select().from(meetingNotes).where(eq(meetingNotes.id, n.id));
+    return { ok: false as const, conflict: { version: cur.version, content: cur.content } };
+  }
+  return { ok: true as const, version: r[0].version };
+}
+
+async function editEnhanced(user: User, meetingId: string, fn: (c: NoteBlock[]) => NoteBlock[]) {
+  const { n } = await myNotepad(user, meetingId);
+  if (!n.enhancedContent) throw new MeetingError("CONFLICT", "These notes haven't been enhanced yet.");
+  const next = fn(n.enhancedContent as NoteBlock[]);
+  if (Buffer.byteLength(JSON.stringify(next)) > MAX_NOTES_BYTES) throw new MeetingError("LIMIT", "These notes are over 500 KB.");
+  await db.update(meetingNotes).set({ enhancedContent: next, updatedAt: new Date() }).where(eq(meetingNotes.id, n.id));
+  return next;
+}
+export const saveEnhancedNotes = (user: User, meetingId: string, content: unknown) => editEnhanced(user, meetingId, () => blocksSchema.parse(content) as NoteBlock[]);
+export const keepAiBlocks = (user: User, meetingId: string, ids: string[] | "all") => editEnhanced(user, meetingId, (c) => keepBlocks(c, ids));
+export const removeAiBlocks = (user: User, meetingId: string, ids: string[] | "all") => editEnhanced(user, meetingId, (c) => removeBlocks(c, ids));
+
+export async function setNotesView(user: User, meetingId: string, view: "enhanced" | "original") {
+  const { n } = await myNotepad(user, meetingId);
+  await db.update(meetingNotes).set({ viewMode: z.enum(["enhanced", "original"]).parse(view) }).where(eq(meetingNotes.id, n.id));
+}
+
+/* Trash, take over ---------------------------------------------------------------------------------------- */
+
+export async function deleteMeeting(user: User, meetingId: string) {
+  const a = await requireMeeting(user, meetingId, "full");
+  if (a.meeting.status === "recording" || a.meeting.status === "paused") await stopMeeting(user, meetingId);
+  await db.update(pages).set({ deletedAt: new Date(), deletedBy: user.id, trashRootId: meetingId }).where(and(eq(pages.id, meetingId), isNull(pages.deletedAt)));
+}
+
+export async function restoreMeeting(user: User, meetingId: string) {
+  await requireMeeting(user, meetingId, "full", undefined, { trashed: true });
+  await db.update(pages).set({ deletedAt: null, deletedBy: null, trashRootId: null }).where(eq(pages.id, meetingId));
+}
+
+/** Admin only: becomes owner (the previous owner stays an attendee); written to the audit log. Needs no access to content. */
+export async function takeOverMeeting(user: User, meetingId: string) {
+  if (user.role !== "owner" && user.role !== "admin") throw new MeetingError("FORBIDDEN", "Only organisation owners and admins can take over a meeting.");
+  const [m] = await db.select().from(meetings).where(and(eq(meetings.id, uuid.parse(meetingId)), eq(meetings.workspaceId, user.workspaceId)));
+  if (!m) throw new MeetingError("NOT_FOUND", "This meeting doesn't exist.");
+  if (m.ownerUserId === user.id) return;
+  await db.transaction(async (tx) => {
+    await tx.update(meetings).set({ ownerUserId: user.id, updatedAt: new Date() }).where(eq(meetings.id, m.id));
+    await tx.update(pages).set({ ownerId: user.id }).where(eq(pages.id, m.id));
+    await tx.insert(meetingAttendees).values({ meetingId: m.id, userId: user.id, displayName: user.name.slice(0, 80) || "Admin", addedBy: user.id }).onConflictDoNothing();
+    await tx.insert(meetingNotes).values({ meetingId: m.id, userId: user.id, content: [] }).onConflictDoNothing();
+    await tx.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: m.id, action: "meeting.take_over", detail: { previousOwner: m.ownerUserId } });
+  });
+}
+
+/* List and search ----------------------------------------------------------------------------------------- */
+
+export const listFilterSchema = z.object({
+  templateId: z.uuid().optional(),
+  personId: z.uuid().optional(),
+  linkedPageId: z.uuid().optional(),
+  status: z.enum(["recording", "paused", "processing", "ready", "failed"]).optional(),
+  mine: z.boolean().optional(),
+  trash: z.boolean().optional(),
+  cursor: z.string().max(100).optional(),
+  limit: z.number().int().min(1).max(50).default(30),
+});
+
+export type MeetingListItem = {
+  id: string;
+  title: string;
+  iconEmoji: string | null;
+  heldAt: string;
+  status: string;
+  mode: string;
+  typeName: string | null;
+  ownerId: string;
+  recordedMs: number;
+  summaryStatus: string;
+  actionItemsTotal: number;
+  actionItemsSent: number;
+  linkedPageId: string | null;
+  attendees: { userId: string | null; name: string }[];
+  attendeeCount: number;
+  overview: string | null;
+  failureReason: string | null;
+};
+
+/** Newest first, 30 at a time, cursor on (held_at, id) so equal times keep a stable order (spec List logic 1-3). */
+export async function listMeetings(user: User, raw: unknown = {}) {
+  const f = listFilterSchema.parse(raw);
+  const tsIds = await teamspaceIdsOf(user.id);
+  let cursor: { at: string; id: string } | null = null;
+  if (f.cursor) {
+    const [at, id] = f.cursor.split("_");
+    if (at && id && !Number.isNaN(Date.parse(at)) && uuid.safeParse(id).success) cursor = { at, id };
+  }
+  const rows = await db.execute<{
+    id: string; title: string; icon_emoji: string | null; held_at: Date; status: string; mode: string; type_name: string | null; owner_user_id: string; recorded_ms: number; summary_status: string;
+    action_items_total: number; action_items_sent: number; linked_page_id: string | null; attendees: { userId: string | null; name: string }[]; attendee_count: number; overview: string | null; failure_reason: string | null;
+  }>(sql`
+    select m.id, p.title, p.icon_emoji, m.held_at, m.status, m.mode, m.template_snapshot->>'name' as type_name, m.owner_user_id, m.recorded_ms, m.summary_status,
+      m.action_items_total, m.action_items_sent, m.linked_page_id, m.failure_reason,
+      coalesce((select json_agg(json_build_object('userId', a.user_id, 'name', a.display_name) order by a.created_at) from (select * from meeting_attendees a where a.meeting_id = m.id order by a.created_at limit 4) a), '[]') as attendees,
+      (select count(*)::int from meeting_attendees a where a.meeting_id = m.id) as attendee_count,
+      (select s.overview from meeting_summaries s where s.meeting_id = m.id and s.is_current) as overview
+    from meetings m join pages p on p.id = m.id
+    where m.workspace_id = ${user.workspaceId} and ${f.trash ? sql`p.deleted_at is not null and m.owner_user_id = ${user.id}` : sql`p.deleted_at is null`}
+      and ${visibleSql(user, tsIds)}
+      ${f.templateId ? sql`and m.template_id = ${f.templateId}` : sql``}
+      ${f.personId ? sql`and exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${f.personId})` : sql``}
+      ${f.linkedPageId ? sql`and m.linked_page_id = ${f.linkedPageId}` : sql``}
+      ${f.status ? sql`and m.status = ${f.status}` : sql``}
+      ${f.mine ? sql`and m.owner_user_id = ${user.id}` : sql``}
+      ${cursor ? sql`and (m.held_at, m.id) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)` : sql``}
+    order by m.held_at desc, m.id desc
+    limit ${f.limit + 1}`);
+  const list = [...rows];
+  const more = list.length > f.limit;
+  const items: MeetingListItem[] = list.slice(0, f.limit).map((r) => ({
+    id: r.id,
+    title: r.title,
+    iconEmoji: r.icon_emoji,
+    heldAt: new Date(r.held_at).toISOString(),
+    status: r.status,
+    mode: r.mode,
+    typeName: r.type_name,
+    ownerId: r.owner_user_id,
+    recordedMs: Number(r.recorded_ms),
+    summaryStatus: r.summary_status,
+    actionItemsTotal: r.action_items_total,
+    actionItemsSent: r.action_items_sent,
+    linkedPageId: r.linked_page_id,
+    attendees: r.attendees,
+    attendeeCount: r.attendee_count,
+    overview: r.overview,
+    failureReason: r.failure_reason,
+  }));
+  const last = items.at(-1);
+  return { items, nextCursor: more && last ? `${last.heldAt}_${last.id}` : null };
+}
+
+export type MeetingSearchHit = { id: string; title: string; heldAt: string; where: "Title" | "Notes" | "Summary" | "Transcript"; snippet: string; atMs: number | null; segmentId: string | null };
+
+/**
+ * Search (MT-12): title, the person's own notes and every enhanced notepad they may read (the owner's, when the scope
+ * allows notes), summary, transcript (only when the scope allows it), and speaker names. Same visibility rule as
+ * the list. ponytail: ILIKE plus trigram over a few thousand meetings; move to a tsvector index when 7.7 search lands.
+ */
+export async function searchMeetings(user: User, q: string, limit = 20): Promise<MeetingSearchHit[]> {
+  const query = z.string().trim().min(1).max(200).parse(q);
+  const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const tsIds = await teamspaceIdsOf(user.id);
+  const rows = await db.execute<{ id: string; title: string; held_at: Date; owner_user_id: string; t_hit: boolean; notes_hit: string | null; sum_hit: string | null; seg_id: string | null; seg_text: string | null; seg_ms: number | null; spk_hit: string | null }>(sql`
+    select m.id, p.title, m.held_at, m.owner_user_id,
+      p.title ilike ${like} as t_hit,
+      (select n.plain_text from meeting_notes n where n.meeting_id = m.id and n.user_id = ${user.id} and n.plain_text ilike ${like} limit 1) as notes_hit,
+      (select s.overview || ' ' || coalesce((select string_agg(x->>'text', ' ') from jsonb_array_elements(s.key_points || s.decisions) x), '') from meeting_summaries s
+         where s.meeting_id = m.id and s.is_current and (s.overview ilike ${like} or (s.key_points || s.decisions)::text ilike ${like}) limit 1) as sum_hit,
+      seg.id as seg_id, seg.text as seg_text, seg.start_ms as seg_ms,
+      (select a.display_name from meeting_attendees a where a.meeting_id = m.id and a.display_name ilike ${like} limit 1) as spk_hit
+    from meetings m join pages p on p.id = m.id
+    left join lateral (
+      select s.id, s.text, s.start_ms from transcript_segments s join transcripts t on t.id = s.transcript_id
+      where t.meeting_id = m.id and not s.is_suppressed and s.text ilike ${like} order by s.start_ms limit 1
+    ) seg on true
+    where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and ${visibleSql(user, tsIds)}
+    order by m.held_at desc limit 400`);
+  const hits: MeetingSearchHit[] = [];
+  const cut = (text: string) => {
+    const i = text.toLowerCase().indexOf(query.toLowerCase());
+    const from = Math.max(0, i - 60);
+    return `${from > 0 ? "…" : ""}${text.slice(from, Math.max(i, 0) + query.length + 80).trim()}${text.length > i + query.length + 80 ? "…" : ""}`;
+  };
+  for (const r of rows) {
+    if (hits.length >= limit) break;
+    const base = { id: r.id, title: r.title, heldAt: new Date(r.held_at).toISOString(), atMs: null, segmentId: null };
+    if (r.t_hit) hits.push({ ...base, where: "Title", snippet: r.title });
+    else if (r.notes_hit) hits.push({ ...base, where: "Notes", snippet: cut(r.notes_hit) });
+    else if (r.sum_hit) hits.push({ ...base, where: "Summary", snippet: cut(r.sum_hit) });
+    else if (r.seg_id || r.spk_hit) {
+      // The transcript is part of the scope: check it per meeting before showing a line from it.
+      const { meetingAccess } = await import("./core");
+      const acc = await meetingAccess(user, r.id);
+      if (!acc?.scope.transcript) continue;
+      if (r.seg_id) hits.push({ ...base, where: "Transcript", snippet: cut(r.seg_text ?? ""), atMs: Number(r.seg_ms), segmentId: r.seg_id });
+      else hits.push({ ...base, where: "Transcript", snippet: `Speaker: ${r.spk_hit}` });
+    }
+  }
+  return hits;
+}
+
+/* The meeting page ------------------------------------------------------------------------------------------ */
+
+/** Everything the meeting page shows, clipped to the person's scope on the server (spec Sharing logic 5). */
+export async function getMeeting(user: User, meetingId: string) {
+  const a = await requireMeeting(user, meetingId, "view");
+  const { scope, meeting: m } = a;
+  const [{ settings, timeZone }, attendees, recs, [transcript], [summary], owner] = await Promise.all([
+    workspaceMeta(user.workspaceId),
+    db.select({ id: meetingAttendees.id, userId: meetingAttendees.userId, name: meetingAttendees.displayName, email: meetingAttendees.email, isExternal: meetingAttendees.isExternal, speakerLabel: meetingAttendees.speakerLabel }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId)).orderBy(asc(meetingAttendees.createdAt)),
+    db.select().from(recordings).where(eq(recordings.meetingId, meetingId)).orderBy(asc(recordings.createdAt)),
+    db.select({ id: transcripts.id, status: transcripts.status, provider: transcripts.provider, segmentCount: transcripts.segmentCount, wordCount: transcripts.wordCount, editedSegmentCount: transcripts.editedSegmentCount }).from(transcripts).where(eq(transcripts.meetingId, meetingId)),
+    db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true))),
+    db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, m.ownerUserId)),
+  ]);
+  const [latest] = await db.select({ status: meetingSummaries.status, error: meetingSummaries.error, id: meetingSummaries.id }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId)).orderBy(desc(meetingSummaries.versionNo)).limit(1);
+  const linked = m.linkedPageId ? await pageLevel(user, m.linkedPageId) : null;
+  const notepad = a.isOwner || a.isAttendee ? await getMyNotes(user, meetingId) : null;
+  // The owner's enhanced notes, for share recipients whose scope includes notes.
+  const ownerNotes = !notepad && scope.notes ? (await db.select({ enhancedContent: meetingNotes.enhancedContent }).from(meetingNotes).where(and(eq(meetingNotes.meetingId, meetingId), eq(meetingNotes.userId, m.ownerUserId))))[0]?.enhancedContent ?? null : null;
+  const { aiConfigured } = await import("./ai");
+  return {
+    id: m.id,
+    title: a.title,
+    level: a.level,
+    scope,
+    isOwner: a.isOwner,
+    isAttendee: a.isAttendee,
+    timeZone,
+    meeting: {
+      mode: m.mode,
+      language: m.language,
+      status: m.status,
+      stoppedReason: m.stoppedReason,
+      heldAt: m.heldAt.toISOString(),
+      startedAt: m.startedAt?.toISOString() ?? null,
+      endedAt: m.endedAt?.toISOString() ?? null,
+      recordedMs: m.recordedMs,
+      templateId: m.templateId,
+      templateSnapshot: m.templateSnapshot,
+      summaryStatus: m.summaryStatus,
+      transcriptEditedSinceSummary: m.transcriptEditedSinceSummary,
+      actionItemsTotal: m.actionItemsTotal,
+      actionItemsSent: m.actionItemsSent,
+      failureReason: m.failureReason,
+      consentText: m.consentText,
+      phoneNumber: m.phoneNumber,
+    },
+    owner: owner[0] ?? null,
+    attendees: a.isOwner || a.isAttendee ? attendees : attendees.map((x) => ({ ...x, email: null })),
+    linkedPage: m.linkedPageId ? (linked?.level && !linked.deleted ? { id: m.linkedPageId, title: linked.title } : { id: null, title: "Page not available" }) : null,
+    recordings: recs.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      status: r.status,
+      channels: r.channels,
+      durationMs: r.durationMs,
+      pauses: r.pauses,
+      sourceName: r.sourceName,
+      audio: scope.audio ? Object.keys(r.finalFiles) : [],
+      totalBytes: a.isOwner ? r.totalBytes : null,
+      deleteAfter: r.deleteAfter,
+      deleteStatus: r.deleteStatus,
+      audioDeletedAt: r.audioDeletedAt?.toISOString() ?? null,
+    })),
+    transcript: scope.transcript ? (transcript ?? null) : null,
+    summary: summary
+      ? { id: summary.id, versionNo: summary.versionNo, overview: summary.overview, keyPoints: summary.keyPoints, decisions: summary.decisions, edited: summary.edited, editedBy: summary.editedBy, model: summary.model, finishedAt: summary.finishedAt?.toISOString() ?? null }
+      : null,
+    latestSummary: latest ?? null,
+    notepad: notepad && { version: notepad.version, content: notepad.content, enhancedContent: notepad.enhancedContent, enhanceStatus: notepad.enhanceStatus, enhanceError: notepad.enhanceError, enhancedFromVersion: notepad.enhancedFromVersion, viewMode: notepad.viewMode },
+    ownerNotes,
+    aiConfigured: aiConfigured(),
+    retentionDays: settings.audioRetentionDays,
+  };
+}
+export type MeetingView = Awaited<ReturnType<typeof getMeeting>>;
+
+/* Files on disk ------------------------------------------------------------------------------------------- */
+
+/** Reads a chunk file back (finalize, recover). */
+export const readChunk = (key: string) => readFile(storagePath(key));
+export const removeKey = (key: string) => rm(storagePath(key), { force: true, recursive: true });
+export const newId = () => randomUUID();
