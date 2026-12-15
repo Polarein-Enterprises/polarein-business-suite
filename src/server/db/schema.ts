@@ -43,10 +43,11 @@ export const workspaces = pgTable("workspaces", {
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
 });
 
+/** A person in one workspace (7.0/7.6 tenancy): the same email has one row per workspace it belongs to. */
 export const users = pgTable("users", {
   id: id(),
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
-  email: text("email").notNull().unique(),
+  email: text("email").notNull(),
   name: text("name").notNull(),
   /** Job title, e.g. "CTO". Not a permission: workspace roles come with 7.6. */
   jobTitle: text("job_title"),
@@ -55,7 +56,7 @@ export const users = pgTable("users", {
   createdAt: createdAt(),
   /** Per-person preferences, flat keys like settings.json (src/lib/appearance.ts). */
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
-});
+}, (t) => [uniqueIndex("users_workspace_email").on(t.workspaceId, t.email), index("users_email").on(t.email)]);
 
 export const teamspaceVisibility = pgEnum("teamspace_visibility", ["open", "closed", "private"]);
 /** Notion's teamspace roles (src/lib/teamspace-roles.ts). */
@@ -662,3 +663,25 @@ export const recurrenceRuns = pgTable(
   (t) => [primaryKey({ columns: [t.recurrenceId, t.occurrence] })],
 );
 /* end 7.2.18 */
+
+/* 7.0/7.6: sign-in (src/server/auth.ts). Both tables keep only a SHA-256 of the token, never the token. */
+/** A signed-in browser: id is sha256(pbs_session cookie). Who is signed in is an email; its workspaces are its users rows. */
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastSeen: timestamp("last_seen", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("sessions_email").on(t.email)],
+);
+/** One-time email sign-in links: id is sha256(token); deleted when used, dead after expires_at. */
+export const loginTokens = pgTable("login_tokens", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull(),
+  createdAt: createdAt(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+/* end 7.0/7.6 */
