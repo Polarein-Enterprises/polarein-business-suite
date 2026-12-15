@@ -3,7 +3,8 @@ import { test } from "node:test";
 import type { Prop, Row } from "@/lib/props/types";
 import { applyView, type ViewCtx } from "./apply";
 import { defaultSpec, readViewSpec, validateViewSpec } from "./spec";
-import { bucketWorkload, resolveWorkload, workloadColumns } from "./workload";
+import { timelineProps } from "./calendar";
+import { bucketWorkload, pinViewDates, resolveWorkload, workloadColumns } from "./workload";
 
 const p = (part: Pick<Prop, "id" | "name" | "type"> & Partial<Prop>): Prop => ({ options: [], config: {}, description: null, ...part });
 const props: Prop[] = [
@@ -148,4 +149,21 @@ test("workload without weekends: weekday columns only, range effort on working d
   const days = bucketWorkload([fri2mon], cfg({ effortPropId: "hrs", weekends: false }), workloadColumns("2026-12-14", "day", 2, false))[0].cells;
   assert.equal(days["2026-12-19"], undefined);
   assert.deepEqual([days["2026-12-18"].load, days["2026-12-21"].load], [4, 4]);
+});
+
+test("PBS-7.2.16 pinViewDates: a date column added later doesn't move a calendar, timeline or workload view", () => {
+  // The new columns' names would win the defaults (/start/ for a timeline, /due/ for workload); first-date for a calendar.
+  const before = [p({ id: "title", name: "Task", type: "title" }), p({ id: "when", name: "When", type: "date" }), p({ id: "made", name: "Created", type: "created_time" })];
+  const after = [...before, p({ id: "start", name: "Start date", type: "date" }), p({ id: "deadline", name: "Due", type: "date" })];
+  for (const type of ["calendar", "timeline", "workload"] as const) {
+    const pinned = pinViewDates(defaultSpec(type), before);
+    const shown = type === "calendar" ? pinned.calendar?.datePropId : type === "timeline" ? timelineProps(pinned.timeline, after).start?.id : resolveWorkload(pinned, after).date?.id;
+    assert.equal(shown, "when", type);
+    assert.deepEqual(validateViewSpec(pinned, after), pinned, `${type} spec stays valid`);
+  }
+  // A saved choice and other view types come back as they were.
+  const chosen = { ...defaultSpec("calendar"), calendar: { datePropId: "made", weekends: false, start: "sunday" as const } };
+  assert.equal(pinViewDates(chosen, before), chosen);
+  const table = defaultSpec("table");
+  assert.equal(pinViewDates(table, before), table);
 });

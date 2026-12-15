@@ -6,7 +6,7 @@
  */
 import type { Prop, Row } from "@/lib/props/types";
 import { addDays } from "./apply";
-import { daysBetween, isWeekend, rowDateSpan, weekStartDay } from "./calendar";
+import { daysBetween, isWeekend, rowDateSpan, timelineProps, weekStartDay } from "./calendar";
 import { kindOf, type ViewSpec } from "./spec";
 
 type P = Pick<Prop, "id" | "name" | "type" | "options"> & { config?: Prop["config"] };
@@ -59,6 +59,29 @@ export function resolveWorkload(spec: Pick<ViewSpec, "workload">, props: P[]): W
     weekCapacity: w?.weekCapacity ?? {},
     weekends: w?.weekends ?? true,
   };
+}
+
+/**
+ * A calendar, timeline or workload view's spec with the date columns it shows now written in, where it only had
+ * defaults. Defaults pick by position and name, so without this a column added later (say "Start date") would
+ * take over a view that never chose one. Other view types, and choices already saved, come back unchanged.
+ */
+export function pinViewDates(spec: ViewSpec, props: P[]): ViewSpec {
+  const dates = props.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time");
+  const has = (id: string | undefined) => Boolean(id && dates.some((p) => p.id === id));
+  if (spec.type === "calendar" && !has(spec.calendar?.datePropId)) {
+    const d = dates.find((p) => p.type === "date") ?? dates[0];
+    if (d) return { ...spec, calendar: { weekends: true, start: "monday", ...spec.calendar, datePropId: d.id } };
+  }
+  if (spec.type === "timeline" && !has(spec.timeline?.startPropId)) {
+    const { start, end } = timelineProps(spec.timeline, dates);
+    if (start) return { ...spec, timeline: { zoom: "month", showTable: true, ...spec.timeline, startPropId: start.id, ...(end ? { endPropId: end.id } : {}) } };
+  }
+  if (spec.type === "workload" && !props.some((p) => p.id === spec.workload?.datePropId)) {
+    const d = resolveWorkload(spec, props).date;
+    if (d) return { ...spec, workload: { unit: "day", weeks: 2, capacity: {}, ...spec.workload, datePropId: d.id } };
+  }
+  return spec;
 }
 
 /** Columns from `start`: days for `weeks` × 7 days (weekdays only without weekends), or `weeks` Monday-started weeks. */

@@ -17,6 +17,7 @@ import { defaultOptions, descriptionSchema, parseConfig } from "@/lib/props/regi
 import type { PropConfig } from "@/lib/props/types";
 import { PAYROLL_MONTHS_META } from "@/lib/templates/salary";
 import { defaultSpec, readViewSpec } from "@/lib/views/spec";
+import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
 import { getProps, listTemplates, workspacePeople } from "./databases";
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireUnlockedSchema } from "./pages";
@@ -345,6 +346,13 @@ export async function addProp(databaseId: string, input: { name: string; type: P
       await assertNoCrossCycle(tx, database.id, candidate);
       const last = existing.length ? (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p : null;
       await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: v.name, type: v.type, options: defaultOptions(v.type), config, description: v.description ?? null, position: generateKeyBetween(last ?? null, null) });
+      // Calendar, timeline and workload views that never chose a date column keep the one they show now, not the new one.
+      for (const view of await tx.select({ id: databaseViews.id, spec: databaseViews.spec }).from(databaseViews).where(eq(databaseViews.databasePageId, database.id))) {
+        const before = readViewSpec(view.spec, existing);
+        const pinned = pinViewDates(before, existing);
+        const key = before.type as "calendar" | "timeline" | "workload"; // the only types pinViewDates changes
+        if (pinned !== before) await tx.update(databaseViews).set({ spec: { ...view.spec, [key]: pinned[key] } }).where(eq(databaseViews.id, view.id));
+      }
       if (v.type === "formula" || v.type === "rollup") await recompute(tx, database, null, [id]);
       return id;
     });

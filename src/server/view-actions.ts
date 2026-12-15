@@ -10,6 +10,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast } from "@/lib/access";
 import { defaultSpec, readViewSpec, validateViewSpec, VIEW_TYPES, type ViewSpec } from "@/lib/views/spec";
+import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
 import { AppError, pageAccess, requireUnlockedSchema } from "./pages";
@@ -68,7 +69,8 @@ export async function createView(databaseId: string, input: { name: string; type
     const table = await requireTable(user, databaseId, v.personal ? "view" : "edit");
     if (!v.personal) requireUnlockedSchema(table);
     const props = await getProps(table.id);
-    const spec = validateViewSpec(v.spec ?? readViewSpec(defaultSpec(v.type), props), props);
+    // Date views keep the date columns they open with (pinViewDates), so a column added later doesn't move them.
+    const spec = pinViewDates(validateViewSpec(v.spec ?? readViewSpec(defaultSpec(v.type), props), props), props);
     // A table with no saved views shows an unsaved "Table" tab: keep it as a shared view so it doesn't vanish.
     const [any] = await db.select({ id: databaseViews.id }).from(databaseViews).where(eq(databaseViews.databasePageId, table.id)).limit(1);
     if (!any && atLeast((await pageAccess(user, table.id))?.level, "edit"))
