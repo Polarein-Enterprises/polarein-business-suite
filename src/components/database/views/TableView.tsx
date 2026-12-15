@@ -4,14 +4,13 @@
  * 7.2 table view (TB-3, TB-4, TB-8, TB-17, workspace-plan §4.7, 3C, 3D):
  * - Columns follow view order, visibility, width (drag to resize) and wrap; first N columns can freeze.
  * - Grid keyboard: arrows move, Enter edits, Esc leaves, Tab advances, Shift+click/arrows selects range,
- *   Cmd+C/V copies/pastes TSV (src/lib/grid-clipboard.ts), Cmd+D fills down, Delete clears, Space peeks, Cmd+Enter opens full,
+ *   Cmd+C/V copies/pastes TSV (src/lib/grid-clipboard.ts), Cmd+D fills down, Delete clears, Space or Cmd+Enter opens the row (the view's open mode),
  *   Cmd+Z / Shift+Cmd+Z undo and redo cell edits.
  * - Grid lines (rows/grid/none), conditional colour rules, database lock (`dbLocked`), and nested sub-items.
  */
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useDndMonitor } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -22,13 +21,14 @@ import { Dialog } from "@/components/ui/Dialog";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { pasteRelationLinks, setRelationLinks } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
-import { applyToRows, BulkBar, useRowSelection, writeCells } from "./BulkBar";
+import { applyToRows, BulkBar, useBulkRows, useRowSelection, writeCells } from "./BulkBar";
+import { TableActionBar, type BarAction } from "./TableActionBar";
 import { moveStep, pushStep, snapshot, type CellSnap, type History } from "@/lib/bulk-edit";
 import { normalizeLinks } from "../RelationCell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconEyeOff, IconPencil, IconPlus, IconRefresh, IconSort, IconText, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
 import { formatDay } from "@/lib/recurrence";
 import { convertColumn, TYPE_LABEL } from "@/lib/db-props";
 import { explainError, parseTSV, planPaste, toTSV, type LinkWrite } from "@/lib/grid-clipboard";
@@ -101,7 +101,6 @@ function orderSubItems(rows: TableRow[], parentPropId: string | undefined, mode:
 
 export function TableView(view: ViewProps) {
   const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, newRow, adding, loadMore } = view;
-  const router = useRouter();
   const cols = visibleProps(spec, state.props);
   const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro, databaseId, dbLocked });
   const schemaLocked = ro || dbLocked;
@@ -205,6 +204,8 @@ export function TableView(view: ViewProps) {
   /* Grid selection & keyboard (§4.7) */
   const [anchor, setAnchor] = useState<Coord | null>(null);
   const [focus, setFocus] = useState<Coord | null>(null);
+  /** A column picked by clicking its header (the action bar acts on it). */
+  const [colSel, setColSel] = useState<string | null>(null);
   const sel = useMemo(() => {
     if (!anchor || !focus) return null;
     return { r0: Math.min(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), r1: Math.max(anchor.r, focus.r), c1: Math.max(anchor.c, focus.c) };
@@ -235,6 +236,7 @@ export function TableView(view: ViewProps) {
   const selectAt = (r: number, c: number, extend = false) => {
     const nr = Math.max(0, Math.min(flatRows.length - 1, r));
     const nc = Math.max(0, Math.min(cols.length - 1, c));
+    setColSel(null);
     if (extend && anchor) setFocus({ r: nr, c: nc });
     else {
       setAnchor({ r: nr, c: nc });
@@ -383,7 +385,12 @@ export function TableView(view: ViewProps) {
       e.preventDefault();
       return undoRedo(e.shiftKey || e.key.toLowerCase() === "y" ? "redo" : "undo");
     }
-    if (!focus) return;
+    if (!focus) {
+      // A selected row (checkbox) opens with Cmd+Enter, or Space when the grid itself has focus.
+      const one = rowSel.selected.length === 1 ? rowById.get(rowSel.selected[0]) : undefined;
+      if (one && ((mod && e.key === "Enter") || (e.key === " " && target === wrapRef.current))) (e.preventDefault(), openRow(one));
+      return;
+    }
     if (e.key === "ArrowUp") { e.preventDefault(); selectAt(focus.r - 1, focus.c, e.shiftKey); }
     else if (e.key === "ArrowDown") { e.preventDefault(); selectAt(focus.r + 1, focus.c, e.shiftKey); }
     else if (e.key === "ArrowLeft") { e.preventDefault(); selectAt(focus.r, focus.c - 1, e.shiftKey); }
@@ -397,7 +404,7 @@ export function TableView(view: ViewProps) {
     } else if (e.key === "Enter" && mod) {
       e.preventDefault();
       const row = flatRows[focus.r];
-      if (row) router.push(`/p/${row.id}`);
+      if (row) openRow(row);
     } else if (e.key === "Enter") {
       e.preventDefault();
       const cell = wrapRef.current?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"]`);
@@ -710,8 +717,94 @@ export function TableView(view: ViewProps) {
     setSpec({ props: next });
   };
 
+  /** Duplicate column: a copy of the property (same type and options), values included for editable types. */
+  const duplicateColumn = (p: Prop) => {
+    const name = `${p.name} copy`;
+    void act(
+      (s) => s,
+      async () => {
+        const r = await addProp(databaseId, { name, type: p.type, config: p.config });
+        if (!r.ok) return r;
+        if (p.options.length) await updateProp(r.data, { options: p.options });
+        if (REGISTRY[p.type].editable && p.type !== "relation") await writeCells(act, databaseId, flatRows.filter((x) => x.props[p.id] != null).map((x) => ({ rowId: x.id, propId: r.data, value: x.props[p.id] })));
+        const shown = cols.map((c) => spec.props.find((v) => v.id === c.id) ?? { id: c.id, visible: true });
+        shown.splice(shown.findIndex((v) => v.id === p.id) + 1, 0, { id: r.data, visible: true });
+        setSpec({ props: [...shown, ...spec.props.filter((v) => !shown.some((x) => x.id === v.id))] });
+        return r;
+      },
+    );
+  };
+  const clickIn = (sel: string) => wrapRef.current?.querySelector<HTMLElement>(sel)?.click();
+  const colAction = (propId: string, action: "type" | "delete") => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action } }));
+
+  /* The action bar: what the selection (rows, else a column, else a cell, else nothing) can do. Handlers are the menus' own. */
+  const bulk = useBulkRows(view, rowSel);
+  const selProp = colSel ? cols.find((p) => p.id === colSel) : undefined;
+  const selIdx = selProp ? cols.indexOf(selProp) : -1;
+  const A = (id: string, label: string, icon: ReactNode, onClick: () => void, extra?: Partial<BarAction>): BarAction => ({ id, label, icon, onClick, ...extra });
+  const bar: { scope: string; actions: BarAction[] } = (() => {
+    if (bulk.rows.length && !ro) {
+      const one = bulk.rows[0];
+      return {
+        scope: `${bulk.rows.length} row${bulk.rows.length === 1 ? "" : "s"}`,
+        actions: [
+          ...(bulk.rows.length === 1 ? [A("open", "Open", <IconArrowUpRight size={14} />, () => openRow(one), { shortcut: "Space" })] : []),
+          A("dup", "Duplicate", <IconCopy size={14} />, () => void bulk.duplicate()),
+          ...(bulk.rows.length === 1 ? [A("link", "Copy link", <IconLink size={14} />, () => (void navigator.clipboard?.writeText(`${window.location.origin}/p/${one.id}`), say("Link copied")))] : []),
+          A("del", "Delete", <IconTrash size={14} />, bulk.trash, { danger: true }),
+          A("clear", "Clear selection", <IconClose size={14} />, rowSel.clear, { shortcut: "Esc" }),
+        ],
+      };
+    }
+    if (selProp) {
+      const sort = spec.sorts.find((x) => x.propId === selProp.id);
+      const title = selProp.type === "title";
+      return {
+        scope: selProp.name,
+        actions: [
+          A("asc", "Sort ascending", <IconSort size={14} />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "asc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "asc" }),
+          A("desc", "Sort descending", <IconSort size={14} className="rotate-180" />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "desc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "desc" }),
+          ...(specReadOnly ? [] : [A("filter", "Filter by this column", <IconFilter size={14} />, () => (setSpec({ filter: spec.filter.op === "and" ? { ...spec.filter, children: [...spec.filter.children, { propId: selProp.id, op: "not_empty" }] } : { op: "and", children: [spec.filter, { propId: selProp.id, op: "not_empty" }] } }), say(`Filtering: ${selProp.name} is not empty. Edit it in Filter.`)))]),
+          ...(schemaLocked || title ? [] : [A("type", "Change type", <IconText size={14} />, () => colAction(selProp.id, "type"))]),
+          ...(schemaLocked ? [] : [A("left", "Insert left", <IconPlus size={14} />, () => insertColumn(selProp.id, "left")), A("right", "Insert right", <IconPlus size={14} />, () => insertColumn(selProp.id, "right"))]),
+          ...(schemaLocked || title ? [] : [A("dupcol", "Duplicate", <IconCopy size={14} />, () => duplicateColumn(selProp))]),
+          ...(specReadOnly || title ? [] : [A("hide", "Hide", <IconEyeOff size={14} />, () => setSpec({ props: spec.props.map((v) => (v.id === selProp.id ? { ...v, visible: false } : v)) }))]),
+          ...(specReadOnly ? [] : [A("freeze", "Freeze up to here", <IconLock size={14} />, () => setSpec({ frozen: spec.frozen === selIdx + 1 ? 0 : selIdx + 1 }), { on: spec.frozen === selIdx + 1 }), A("wrap", wrapOf(selProp) ? "Unwrap text" : "Wrap text", <IconText size={14} />, () => toggleColWrap(selProp.id), { on: wrapOf(selProp) })]),
+          ...(specReadOnly ? [] : [A("calc", "Calculate", <IconNumber size={14} />, () => clickIn(`tfoot tr td:nth-child(${selIdx + 2}) button`))]),
+          ...(schemaLocked || title ? [] : [A("delcol", "Delete", <IconTrash size={14} />, () => colAction(selProp.id, "delete"), { danger: true })]),
+        ],
+      };
+    }
+    if (sel) {
+      const n = (sel.r1 - sel.r0 + 1) * (sel.c1 - sel.c0 + 1);
+      return {
+        scope: n === 1 ? "Cell" : `${n} cells`,
+        actions: [
+          A("copy", "Copy", <IconCopy size={14} />, copySelection, { shortcut: "⌘C" }),
+          ...(ro ? [] : [A("clearc", "Clear", <IconClose size={14} />, clearSelection, { shortcut: "Del" }), A("fill", "Fill down", <IconChevronDown size={14} />, fillDownSelection, { shortcut: "⌘D" })]),
+          ...(flatRows[sel.r0] ? [A("openc", "Open row", <IconArrowUpRight size={14} />, () => openRow(flatRows[sel.r0]), { shortcut: "Space" })] : []),
+        ],
+      };
+    }
+    const nextH = { compact: "default", default: "tall", tall: "compact" } as const;
+    return {
+      scope: "Table",
+      actions: [
+        ...(ro ? [] : [A("new", "New row", <IconPlus size={14} />, () => newRow())]),
+        ...(schemaLocked ? [] : [A("addcol", "Add column", <IconPlus size={14} />, () => clickIn("[data-add-col] button"))]),
+        ...(specReadOnly ? [] : [
+          A("wrapall", "Wrap all", <IconText size={14} />, () => setSpec({ wrapAll: !spec.wrapAll }), { on: spec.wrapAll }),
+          A("lines", "Grid lines", <IconTable size={14} />, () => setSpec({ lines: spec.lines === "grid" ? "rows" : "grid" }), { on: spec.lines === "grid" }),
+          A("height", `Row height: ${spec.rowHeight}`, <IconMenu size={14} />, () => setSpec({ rowHeight: nextH[spec.rowHeight] })),
+        ]),
+        A("csv", "Export CSV", <IconDownload size={14} />, () => window.location.assign(`/api/databases/${databaseId}/export?${new URLSearchParams({ ...(new URLSearchParams(window.location.search).get("v") ? { view: new URLSearchParams(window.location.search).get("v")! } : {}), values: "raw" })}`)),
+      ],
+    };
+  })();
+
   return (
     <div className="flex flex-col">
+      <TableActionBar scope={bar.scope} actions={bar.actions} />
       <div
         ref={wrapRef}
         data-grid
@@ -757,6 +850,8 @@ export function TableView(view: ViewProps) {
                       onResize={(w) => setResizing({ id: p.id, width: w })}
                       onResizeEnd={(w) => (setResizing(null), !specReadOnly && setColWidth(p.id, w))}
                       style={cellStyle(p)}
+                      selected={colSel === p.id}
+                      onSelect={() => (setColSel(p.id), setAnchor(null), setFocus(null))}
                       className={cx(frozenEdge(p), gridBorder)}
                     >
                       <ColumnMenu
@@ -792,7 +887,7 @@ export function TableView(view: ViewProps) {
                 </SortableContext>
               </PropTableContext.Provider>
               {!schemaLocked ? (
-                <th scope="col" className="h-8 p-0">
+                <th scope="col" data-add-col className="h-8 p-0">
                   <AddColumn props={state.props} onAdd={(name, type) => addPropRow(act, databaseId, name, type)} />
                 </th>
               ) : (
@@ -862,8 +957,12 @@ function SortableTh({
   onResizeEnd,
   style,
   className,
+  selected,
+  onSelect,
   children,
 }: {
+  selected?: boolean;
+  onSelect?: () => void;
   prop: Prop;
   scope: string;
   table: RefObject<HTMLTableElement | null>;
@@ -925,8 +1024,10 @@ function SortableTh({
       {...s.attributes}
       {...s.listeners}
       {...noNativeDrag}
+      aria-selected={selected || undefined}
+      onClick={onSelect}
       style={{ ...(style?.position ? { position: style.position, left: style.left, zIndex: 2, background: style.background } : {}), transform: CSS.Translate.toString(s.transform), transition: s.transition }}
-      className={cx("group/th relative h-8 touch-manipulation p-0 text-left font-normal outline-offset-[-2px]", s.isDragging && "opacity-40", className)}
+      className={cx("group/th relative h-8 touch-manipulation p-0 text-left font-normal outline-offset-[-2px]", s.isDragging && "opacity-40", selected && "bg-accent-soft", className)}
     >
       {children}
       {!disabled ? (
@@ -985,6 +1086,29 @@ function ColumnMenu({
       })
       .catch(() => say("Couldn't check what uses this column. Try again."));
   };
+  const askDelete = () =>
+    void inspectPropImpact(prop.id)
+      .then((r) => {
+        if (!r.ok) return say(r.error);
+        if (r.data.total > 0) {
+          setOpen(false);
+          setImpactPrompt({ actionLabel: "Delete column", description: `Deleting "${prop.name}" affects these dependent items:`, impact: r.data, run: () => onDelete(true) });
+        } else {
+          setConfirm(true);
+        }
+      })
+      .catch(() => say("Couldn't check what uses this column. Try again."));
+  // The table action bar asks this column's menu to open its type list or start a delete.
+  useEffect(() => {
+    const h = (e: Event) => {
+      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" }>).detail;
+      if (d.propId !== prop.id) return;
+      setOpen(true);
+      if (d.action === "delete") askDelete();
+    };
+    window.addEventListener("pbs:col-action", h);
+    return () => window.removeEventListener("pbs:col-action", h);
+  });
   const commit = () => {
     const n = name.trim();
     if (n && n !== prop.name) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${n}" instead:`, () => onRename(n), "rename");
@@ -1000,7 +1124,7 @@ function ColumnMenu({
         else if (!schemaLocked) commit();
       }}
     >
-      <RP.Trigger title={prop.description ?? undefined} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+      <RP.Trigger data-col-menu={prop.id} title={prop.description ?? undefined} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
         <Icon size={14} className="shrink-0 text-ink-4" />
         <span className="truncate">{prop.name}</span>
         {sort ? <span className="text-accent" aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
@@ -1085,19 +1209,7 @@ function ColumnMenu({
                 <button
                   type="button"
                   className={dangerItem}
-                  onClick={() => {
-                    void inspectPropImpact(prop.id)
-                      .then((r) => {
-                        if (!r.ok) return say(r.error);
-                        if (r.data.total > 0) {
-                          setOpen(false);
-                          setImpactPrompt({ actionLabel: "Delete column", description: `Deleting "${prop.name}" affects these dependent items:`, impact: r.data, run: () => onDelete(true) });
-                        } else {
-                          setConfirm(true);
-                        }
-                      })
-                      .catch(() => say("Couldn't check what uses this column. Try again."));
-                  }}
+                  onClick={askDelete}
                 >
                   <IconTrash size={14} /> Delete column
                 </button>

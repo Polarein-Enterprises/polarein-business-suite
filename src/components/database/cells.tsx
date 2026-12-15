@@ -2,6 +2,7 @@
 
 /* Cell editors and displays, one per property type. Shared by the table view, a row page's property list and component blocks. */
 import { Popover as RP } from "radix-ui";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PropOption, PropType } from "@/lib/props/types";
 import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
@@ -488,6 +489,7 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
 function PersonPicker({ people, value, onChange, label, single }: { people: Person[]; value: string[]; onChange: (v: unknown) => void; label: string; single?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
+  const router = useRouter();
   const names = value.map((id) => people.find((p) => p.id === id)?.name ?? "Former member");
   const shown = people.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()));
   // Limit to one: a pick sets it and closes. Otherwise a pick adds a chip and the picker stays open for more.
@@ -507,7 +509,13 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
       display={
         <span className="flex min-w-0 items-center gap-2 text-ink-2">
           {value.map((id, i) => (
-            <span key={id} className="flex min-w-0 items-center gap-1.5">
+            <span
+              key={id}
+              role="link"
+              title={`Open ${names[i]}'s profile`}
+              onClick={(e) => (e.stopPropagation(), router.push(`/people/${id}`))}
+              className="flex min-w-0 items-center gap-1.5 underline-offset-2 hover:text-ink hover:underline"
+            >
               <Avatar id={id} name={names[i]} />
               <span className="truncate">{names[i]}</span>
             </span>
