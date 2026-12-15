@@ -4,7 +4,7 @@
 import { createContext, useContext, useEffect, useState, useTransition } from "react";
 import { inspectPropImpact, updateProp } from "@/server/database-actions";
 import { getTargetDatabaseProps } from "@/server/relation-actions";
-import { impactSummaryLines, type PropImpact } from "@/lib/prop-impact";
+import { renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import type { PropConfig, PropOption } from "@/lib/props/types";
 import { groupOf, TAG_BG, TAG_INK, hasOptions, nextColor, REGISTRY, STATUS_GROUP_LABEL, STATUS_GROUPS, type AnyProp, type AnyRow } from "@/lib/props/registry";
 import { Dialog } from "@/components/ui/Dialog";
@@ -126,7 +126,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         <div className="rounded-md border border-line bg-warning-soft p-3 text-sm">
           <p className="mb-1 font-medium text-ink">These show the column’s name and will show the new one:</p>
           <ul className="mb-2 list-disc pl-5 text-ink-2">
-            {impactSummaryLines(impactWarn.impact).map((l) => (
+            {renameNoticeLines(impactWarn.impact).map((l) => (
               <li key={l}>{l}</li>
             ))}
           </ul>

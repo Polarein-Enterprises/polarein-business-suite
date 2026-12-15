@@ -18,7 +18,7 @@ import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvi
 import { updatePageMeta } from "@/server/actions";
 import { addProp, changePropType, deleteProp, inspectPropImpact, setCell, updateProp } from "@/server/database-actions";
 import { Dialog } from "@/components/ui/Dialog";
-import { impactSummaryLines, type PropImpact } from "@/lib/prop-impact";
+import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { setRelationLinks } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
 import { applyToRows, BulkBar, useRowSelection, writeCells } from "./BulkBar";
@@ -994,7 +994,7 @@ function ColumnMenu({
         {impactPrompt ? (
           <div className="flex flex-col gap-3">
             <ul className="list-disc pl-5 text-sm text-ink-2">
-              {impactSummaryLines(impactPrompt.impact).map((line) => (
+              {(impactPrompt.actionLabel === "Rename column" ? renameNoticeLines : impactSummaryLines)(impactPrompt.impact).map((line) => (
                 <li key={line}>{line}</li>
               ))}
             </ul>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { analyzePropImpact, impactSummaryLines, redactImpactInput, renameImpact } from "./prop-impact";
+import { analyzePropImpact, impactSummaryLines, redactImpactInput, renameImpact, renameNoticeLines } from "./prop-impact";
 
 test("analyzePropImpact finds dependent formulas, rollups, views, linked views, templates, buttons and forms", () => {
   const dbId = "db-1";
@@ -88,6 +88,23 @@ test("analyzePropImpact finds dashboards, page blocks, other tables' buttons and
   const r = renameImpact(impact);
   assert.equal(r.total, 2);
   assert.equal(r.formulas.length + r.views.length + r.dashboards.length, 0);
+});
+
+test("renameImpact lists formulas as informational: they keep working", () => {
+  const impact = analyzePropImpact({
+    propId: "col-amt",
+    databaseId: "db-1",
+    props: [
+      { id: "col-amt", name: "Amount", type: "number", databasePageId: "db-1" },
+      { id: "col-tax", name: "Tax", type: "formula", databasePageId: "db-1", config: { formula: { text: "", ast: null, deps: ["col-amt"], type: "number", volatile: false, error: null } } },
+    ],
+    views: [{ id: "v1", name: "Sorted", databasePageId: "db-1", hostPageId: null, spec: { sorts: [{ propId: "col-amt", dir: "desc" }] } }],
+    templates: [],
+  });
+  const r = renameImpact(impact);
+  assert.equal(r.total, 1);
+  assert.deepEqual(r.views, []);
+  assert.deepEqual(renameNoticeLines(r), ["Formulas keep working and show the new name: Tax"]);
 });
 
 test("redactImpactInput keeps counts but hides pages, tables and personal views the viewer can't open", () => {

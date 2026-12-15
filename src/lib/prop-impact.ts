@@ -242,12 +242,21 @@ export function analyzePropImpact(input: {
 
 /**
  * What a rename touches. Formulas, rollups, views, buttons and templates store column ids, so they keep
- * working; only dependents that show the name (forms without their own label) are listed.
+ * working; listed are dependents that show the name (forms without their own label) and, for information,
+ * formulas (their text shows the new name, see renameNoticeLines).
  * ponytail: CSV exports read the current name when they run, so there is nothing stored to warn about.
  */
 export function renameImpact(impact: PropImpact): PropImpact {
-  const empty = { formulas: [], rollups: [], views: [], linkedViews: [], templates: [], buttons: [], dashboards: [], blocks: [], relations: [] };
-  return { ...empty, propId: impact.propId, forms: impact.renames, renames: impact.renames, total: impact.renames.length };
+  const empty = { rollups: [], views: [], linkedViews: [], templates: [], buttons: [], dashboards: [], blocks: [], relations: [] };
+  return { ...empty, propId: impact.propId, formulas: impact.formulas, forms: impact.renames, renames: impact.renames, total: impact.renames.length + impact.formulas.length };
+}
+
+/** The rename notice: forms that will show the new name, then formulas that keep working. */
+export function renameNoticeLines(impact: PropImpact): string[] {
+  const lines: string[] = [];
+  if (impact.renames.length) lines.push(`Forms show the new name: ${impact.renames.join(", ")}`);
+  if (impact.formulas.length) lines.push(`Formulas keep working and show the new name: ${impact.formulas.join(", ")}`);
+  return lines;
 }
 
 /** Human summary lines of impacted dependents for confirmation dialogs. */
