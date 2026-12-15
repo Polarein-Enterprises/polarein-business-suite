@@ -9,9 +9,9 @@ import { createDatabaseForm, deleteDatabaseForm, listDatabaseForms, regenerateFo
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
-import { checkClass, inputClass } from "./toolbar/styles";
+import { checkClass, inputClass, selectClass } from "./toolbar/styles";
 import { IconCheck, IconCopy, IconDocument, IconPlus, IconRefresh, IconTrash } from "@/components/ui/icons";
-import { isFormEligibleProp, type FormFieldConfig } from "@/lib/forms";
+import { isFormEligibleProp, optionValue, type FormFieldConfig } from "@/lib/forms";
 import type { Prop } from "@/lib/props/types";
 
 export function FormsDialog({
@@ -243,7 +243,52 @@ export function FormsDialog({
                           <input type="checkbox" disabled={readOnly} checked={Boolean(f.hidden)} onChange={(e) => setField({ hidden: e.target.checked })} className={checkClass} />
                           Hidden
                         </label>
-                        {f.hidden ? (
+                        {f.hidden && (prop.type === "select" || prop.type === "status") ? (
+                          <select
+                            disabled={readOnly}
+                            aria-label={`Pre-fill value for ${prop.name}`}
+                            value={(() => {
+                              const v = optionValue(prop, f.defaultValue);
+                              return typeof v === "string" && prop.options.some((o) => o.id === v) ? v : "";
+                            })()}
+                            onChange={(e) => setField({ defaultValue: e.target.value || undefined })}
+                            className={cx(selectClass, "h-7 w-40 text-sm")}
+                          >
+                            <option value="">No pre-fill</option>
+                            {prop.options.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : f.hidden && prop.type === "multi_select" ? (
+                          <div role="group" aria-label={`Pre-fill values for ${prop.name}`} className="flex basis-full flex-wrap gap-1 pl-6">
+                            {prop.options.length ? null : <span className="text-ink-3">No options yet</span>}
+                            {prop.options.map((o) => {
+                              const cur = optionValue(prop, f.defaultValue);
+                              const arr = Array.isArray(cur) ? cur.filter((x): x is string => prop.options.some((p) => p.id === x)) : [];
+                              const on = arr.includes(o.id);
+                              return (
+                                <button
+                                  key={o.id}
+                                  type="button"
+                                  disabled={readOnly}
+                                  aria-pressed={on}
+                                  onClick={() => {
+                                    const next = on ? arr.filter((x) => x !== o.id) : [...arr, o.id];
+                                    setField({ defaultValue: next.length ? next : undefined });
+                                  }}
+                                  className={cx(
+                                    "h-7 rounded-sm border px-2 text-sm font-medium transition-colors disabled:opacity-45",
+                                    on ? "border-accent bg-accent-soft text-ink" : "border-line-strong bg-surface-raised text-ink-2 shadow-xs hover:bg-hover hover:text-ink",
+                                  )}
+                                >
+                                  {o.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : f.hidden ? (
                           <input
                             disabled={readOnly}
                             aria-label={`Pre-fill value for ${prop.name}`}

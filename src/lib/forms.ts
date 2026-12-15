@@ -3,6 +3,7 @@
  */
 import { z } from "zod";
 import { cleanValue } from "./db-props";
+import { REGISTRY } from "./props/registry";
 import type { Prop } from "./props/types";
 
 export type FormFieldConfig = {
@@ -111,6 +112,19 @@ export function isFormEligibleProp(prop: Pick<Prop, "type">): boolean {
   return !UNSUPPORTED_FORM_TYPES.has(prop.type);
 }
 
+/**
+ * Select, status and multi-select values as option ids. An option's name (any case) maps to its id, so a
+ * hidden pre-fill saved as a typed label ("High") still works. Anything else is left for cleanValue to refuse.
+ */
+export function optionValue(p: Prop, v: unknown): unknown {
+  if (p.type !== "select" && p.type !== "status" && p.type !== "multi_select") return v;
+  const isId = (s: string) => p.options.some((o) => o.id === s);
+  const one = (s: string) => (isId(s) ? s : (REGISTRY.select.csvIn(p as never, s) as string | null) ?? s);
+  if (p.type !== "multi_select") return typeof v === "string" ? one(v) : v;
+  if (typeof v === "string") return isId(v) ? [v] : (REGISTRY.multi_select.csvIn(p as never, v) ?? v);
+  return Array.isArray(v) ? v.map((x) => (typeof x === "string" ? one(x) : x)) : v;
+}
+
 /** Validates and cleans a public form submission into `{ title, cells }` ready for DB insert. */
 export function buildFormRowPayload(input: {
   fields: FormFieldConfig[];
@@ -157,6 +171,7 @@ export function buildFormRowPayload(input: {
       rawVal = typeof rawVal === "string" ? cleanFormUrl(rawVal) : null;
       if (!rawVal) return { ok: false, error: `${f.label || p.name}: use a link starting with http://, https:// or mailto:.` };
     }
+    rawVal = optionValue(p, rawVal);
     try {
       const cleaned = cleanValue(p as never, rawVal);
       if (cleaned !== null) cells[p.id] = cleaned;

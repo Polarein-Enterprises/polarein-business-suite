@@ -149,3 +149,18 @@ test("form URLs: http, https, mailto only; person fields stay off public forms",
     assert.equal(good.cells.p, undefined);
   }
 });
+
+test("hidden pre-fills saved as option labels map to option ids (any case); ids pass through; unknown labels still fail", () => {
+  const opt = (id: string, name: string) => ({ id, name, color: "gray" as const });
+  const props: Prop[] = [
+    mk({ id: "s", name: "Priority", type: "select", options: [opt("o1", "High"), opt("o2", "Low")] }),
+    mk({ id: "st", name: "Stage", type: "status", options: [opt("n", "Not started")] }),
+    mk({ id: "m", name: "Tags", type: "multi_select", options: [opt("a", "Alpha"), opt("b", "Beta")] }),
+  ];
+  const run = (s: unknown, st: unknown, m: unknown) =>
+    buildFormRowPayload({ fields: [{ propId: "s", hidden: true, defaultValue: s }, { propId: "st", hidden: true, defaultValue: st }, { propId: "m", hidden: true, defaultValue: m }], props, submitted: {}, uploadedFiles: {}, todayISO: "2026-12-15" });
+  assert.deepEqual(run("high", " not STARTED ", "alpha, Beta"), { ok: true, title: "", cells: { s: "o1", st: "n", m: ["a", "b"] } });
+  assert.deepEqual(run("o2", "n", ["b", "ALPHA"]), { ok: true, title: "", cells: { s: "o2", st: "n", m: ["b", "a"] } });
+  assert.deepEqual(run(undefined, undefined, "a"), { ok: true, title: "", cells: { m: ["a"] } });
+  assert.equal(run("Medium", undefined, undefined).ok, false);
+});
