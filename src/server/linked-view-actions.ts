@@ -23,6 +23,8 @@ import { compileAll } from "./table-engine";
 import { BUILTIN_TEMPLATES, instantiate } from "@/lib/db-templates";
 import { parseConfig as parsePropConfig, statusDefaults } from "@/lib/props/registry";
 import { getCurrentUser } from "./session";
+import { coerceImportedCell } from "./spreadsheet";
+import { seedTypes } from "@/lib/simple-table";
 import { runView, type QueryOpts, type TableRow } from "./views";
 
 const { pages, databaseProps, databaseViews } = schema;
@@ -88,9 +90,10 @@ export async function createInlineTable(input: { hostPageId: string; hostBlockId
         return cols.map((c, i) => ({ ...c, position: keys[i] }));
       };
       const seeded = v.seed ? seedColumns(v.seed.columns) : [];
+      const typed = v.seed ? typeSeed(v.seed, seeded) : { cols: [], cells: [] as Record<string, unknown>[] };
       const propRows: Col[] = v.seed
         ? keyed([
-            ...seeded.map((name, i) => ({ id: crypto.randomUUID(), name, type: i ? ("text" as const) : ("title" as const), options: [] })),
+            ...typed.cols.map((c, i) => ({ id: c.id, name: seeded[i], type: i ? c.type : ("title" as const), options: c.options })),
             // A converted grid gets a Status column too, unless it already had one.
             ...(seeded.some((n) => n.toLowerCase() === "status") ? [] : [{ id: crypto.randomUUID(), ...status }]),
           ])
@@ -146,7 +149,7 @@ export async function createInlineTable(input: { hostPageId: string; hostBlockId
             ownerId: host.ownerId,
             parentId: table.id,
             title: (r[0] ?? "").trim().slice(0, 2000),
-            props: Object.fromEntries(propRows.slice(1).flatMap((p, j) => (r[j + 1]?.trim() ? [[p.id, r[j + 1].trim()]] : []))),
+            props: typed.cells[i] ?? {},
             position: keys[i],
             rowNumber: i + 1,
             createdBy: user.id,
@@ -161,6 +164,33 @@ export async function createInlineTable(input: { hostPageId: string; hostBlockId
 }
 
 type InlineSeed = { columns: string[]; rows: string[][] };
+
+/**
+ * A converted grid's columns typed from their cells (seedTypes), and each kept row's values coerced to match
+ * (`cells[i]` is the i-th non-blank row's props by column id). A column whose cells don't all read as its type stays Text.
+ */
+function typeSeed(seed: InlineSeed, names: string[]) {
+  const kept = seed.rows.filter((r) => r.some((c) => c.trim()));
+  const types = seedTypes(seed);
+  const cells: Record<string, unknown>[] = kept.map(() => ({}));
+  const cols = names.map((name, i) => {
+    const col: Prop = { id: crypto.randomUUID(), name, type: types[i] === "select" ? "select" : types[i], options: [], config: {}, description: null } as Prop;
+    if (i === 0) return col;
+    let out: unknown[] = [];
+    try {
+      out = kept.map((r) => coerceImportedCell(col, r[i] ?? ""));
+    } catch {
+      col.type = "text";
+      col.options = [];
+      out = kept.map((r) => coerceImportedCell(col, r[i] ?? ""));
+    }
+    out.forEach((val, k) => {
+      if (val !== null && val !== undefined) cells[k][col.id] = val;
+    });
+    return col;
+  });
+  return { cols, cells };
+}
 
 /** Column names from a simple table's first row: trimmed, no braces (formulas use them), unique ignoring case, "Column N" when blank. */
 function seedColumns(cells: string[]): string[] {
@@ -247,6 +277,75 @@ export async function updateLinkedView(viewId: string, patch: { name?: string; s
   });
 }
 
+/** A block's other views need the same rights as editing one: Can edit on the host page or the table. */
+async function siblingViewAccess(viewId: string) {
+  const user = await getCurrentUser();
+  const [view] = await db.select().from(databaseViews).where(eq(databaseViews.id, uuid.parse(viewId)));
+  if (!view || !view.hostPageId || !view.hostBlockId) throw new AppError("NOT_FOUND", "Linked view not found.");
+  const hostAccess = await pageAccess(user, view.hostPageId);
+  const tableAccess = await pageAccess(user, view.databasePageId);
+  if (!tableAccess?.level) throw new AppError("NOT_FOUND", "No access");
+  if (!hostAccess?.level || (!atLeast(hostAccess.level, "edit") && !atLeast(tableAccess.level, "edit"))) throw new AppError("FORBIDDEN", "You can't change this linked view.");
+  requireUnlockedSchema(tableAccess.page);
+  return { user, view };
+}
+
+async function nextPosition(view: { hostPageId: string | null; hostBlockId: string | null; databasePageId: string }, after?: string) {
+  const sib = await db
+    .select({ p: databaseViews.position })
+    .from(databaseViews)
+    .where(and(eq(databaseViews.hostPageId, view.hostPageId!), eq(databaseViews.hostBlockId, view.hostBlockId!), eq(databaseViews.databasePageId, view.databasePageId)))
+    .orderBy(sql`${databaseViews.position} collate "C"`);
+  const ps = sib.map((x) => x.p);
+  if (after) {
+    const i = ps.indexOf(after);
+    return generateKeyBetween(after, ps[i + 1] ?? null);
+  }
+  return generateKeyBetween(ps[ps.length - 1] ?? null, null);
+}
+
+/** "+" on a block's view tabs: a new view of `type` next to the others. Returns its id (the block then shows it). */
+export async function addBlockView(viewId: string, input: { type: ViewSpec["type"]; name: string }) {
+  return run(async () => {
+    const v = z.object({ type: z.enum(VIEW_TYPES), name: z.string().trim().min(1).max(100) }).parse(input);
+    const { user, view } = await siblingViewAccess(viewId);
+    const props = await getProps(view.databasePageId);
+    const spec = validateViewSpec(readViewSpec(defaultSpec(v.type), props), props);
+    const [row] = await db
+      .insert(databaseViews)
+      .values({ databasePageId: view.databasePageId, hostPageId: view.hostPageId, hostBlockId: view.hostBlockId, name: v.name, spec, position: await nextPosition(view), createdBy: user.id })
+      .returning({ id: databaseViews.id });
+    return row.id;
+  });
+}
+
+export async function duplicateBlockView(viewId: string) {
+  return run(async () => {
+    const { user, view } = await siblingViewAccess(viewId);
+    const [row] = await db
+      .insert(databaseViews)
+      .values({ databasePageId: view.databasePageId, hostPageId: view.hostPageId, hostBlockId: view.hostBlockId, name: `${view.name} (copy)`.slice(0, 100), spec: view.spec, position: await nextPosition(view, view.position), createdBy: user.id })
+      .returning({ id: databaseViews.id });
+    return row.id;
+  });
+}
+
+/** Deletes a view of a block and returns the id of one that remains; the last view of a block can't go. */
+export async function deleteBlockView(viewId: string) {
+  return run(async () => {
+    const { view } = await siblingViewAccess(viewId);
+    const sib = await db
+      .select({ id: databaseViews.id })
+      .from(databaseViews)
+      .where(and(eq(databaseViews.hostPageId, view.hostPageId!), eq(databaseViews.hostBlockId, view.hostBlockId!), eq(databaseViews.databasePageId, view.databasePageId)))
+      .orderBy(sql`${databaseViews.position} collate "C"`);
+    const rest = sib.filter((x) => x.id !== view.id);
+    if (!rest.length) throw new AppError("CONFLICT", "A table needs at least one view.");
+    await db.delete(databaseViews).where(eq(databaseViews.id, view.id));
+    return rest[Math.max(0, sib.findIndex((x) => x.id === view.id) - 1)].id;
+  });
+}
+
 /** L5: what a client may ask of a view run. `shown` is Load more per group (bounded like ?more= on the table page). */
 const queryOpts = z
   .object({
@@ -273,6 +372,15 @@ export async function loadLinkedView(input: { viewId?: string; opts?: QueryOpts;
     const savedSpec = readViewSpec(view.spec, props);
     const effectiveSpec = v.specOverride ? validateViewSpec({ ...savedSpec, ...v.specOverride }, props) : savedSpec;
     const data = await runView(user, view.databasePageId, effectiveSpec, v.opts ?? {}, { props, people });
+    // The block's named views (tabs): every view on the same (host page, block) of this table.
+    const siblings = view.hostPageId && view.hostBlockId
+      ? await db
+          .select({ id: databaseViews.id, name: databaseViews.name, spec: databaseViews.spec })
+          .from(databaseViews)
+          .where(and(eq(databaseViews.hostPageId, view.hostPageId), eq(databaseViews.hostBlockId, view.hostBlockId), eq(databaseViews.databasePageId, view.databasePageId)))
+          .orderBy(sql`${databaseViews.position} collate "C"`)
+      : [];
+    const tabs = (siblings.length ? siblings : [{ id: view.id, name: view.name, spec: view.spec }]).map((t) => ({ id: t.id as string | null, name: t.name, personal: false, spec: readViewSpec(t.spec, props) }));
     const canSaveView = Boolean(hostLevel && atLeast(hostLevel, "edit")) || atLeast(tableAccess.level, "edit");
     return {
       status: "ready" as const,
@@ -290,6 +398,7 @@ export async function loadLinkedView(input: { viewId?: string; opts?: QueryOpts;
       props,
       people,
       spec: effectiveSpec,
+      tabs,
       data,
     };
   }, false);

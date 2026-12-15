@@ -7,21 +7,24 @@
  */
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition, type ComponentType } from "react";
-import { claimEmbeddedView, loadLinkedView, updateLinkedView, type LinkedViewPayload } from "@/server/linked-view-actions";
+import { addBlockView, claimEmbeddedView, deleteBlockView, duplicateBlockView, loadLinkedView, updateLinkedView, type LinkedViewPayload } from "@/server/linked-view-actions";
+import { moveView } from "@/server/view-actions";
+import { Popover as RP } from "radix-ui";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { addRowFrom } from "@/server/template-actions";
 import { CHANGED_EVENT, tableChanged, useTableStream } from "@/components/editor/components/data";
-import { IconArrowUpRight, IconTable } from "@/components/ui/icons";
+import { IconButton } from "@/components/ui/Button";
+import { IconArrowUpRight, IconMore, IconTable } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
 import { atLeast } from "@/lib/access";
-import { layoutPatch, VIEW_TYPES, type ViewSpec, type ViewType } from "@/lib/views/spec";
-import { mergeComputed, type ViewProps, type ViewState } from "./DatabaseView";
+import { type ViewSpec, type ViewType } from "@/lib/views/spec";
+import { mergeComputed, ViewTabs, type ViewProps, type ViewState } from "./DatabaseView";
+import { popClass } from "./toolbar/styles";
 import { FilterEditor } from "./toolbar/FilterEditor";
 import { ViewSettings } from "./toolbar/ViewSettings";
 import { NewRowButton } from "./BulkAddDialog";
 import { FormsDialog } from "./FormBuilderDialog";
-import { updatePageMeta } from "@/server/actions";
 import { GroupEditor } from "./toolbar/GroupEditor";
 import { PropertiesMenu } from "./toolbar/PropertiesMenu";
 import { SortEditor } from "./toolbar/SortEditor";
@@ -60,16 +63,27 @@ const TYPE_LABEL: Record<ViewType, string> = {
   workload: "Workload",
 };
 
+/** The block's own width, not the window's: below FOLD the rarer tools go into a ⋯ menu; below STACK the tabs get their own line. */
+const FOLD = 900;
+const STACK = 480;
+
 export function EmbeddedDatabaseView({
-  viewId,
+  viewId: shownId,
   compact = false,
   claim,
+  onSwitch,
 }: {
+  /** The view the block shows. Picking another tab changes it locally and tells the block (`onSwitch`), which remembers it. */
   viewId: string;
   compact?: boolean;
+  onSwitch?: (viewId: string) => void;
   /** M3: the block showing it, for an editor; a view owned by another block (a duplicate) is copied first and `onClaimed` gets the copy. */
   claim?: { hostPageId: string; blockId: string; onClaimed: (viewId: string) => void };
 }) {
+  const [viewId, setViewId] = useState(shownId);
+  useEffect(() => setViewId(shownId), [shownId]);
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(1000);
   const [payload, setPayload] = useState<LinkedViewPayload | null>(null);
   useTableStream(payload?.database.id); // 7.2.15: pings fire tableChanged, which reloads this view (below)
   const [status, setStatus] = useState<"loading" | "ready" | "denied" | "missing" | "error">("loading");
@@ -89,6 +103,14 @@ export function EmbeddedDatabaseView({
   useEffect(() => {
     tableIdRef.current = payload?.database.id ?? null;
   }, [payload]);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [payload === null]);
 
   const reload = useCallback(
     async (specOverride?: Partial<ViewSpec>, nextShown = shown, q = search) => {
@@ -217,94 +239,126 @@ export function EmbeddedDatabaseView({
     void reload(specReadOnly ? spec : undefined, nextShown, search);
   };
 
+  const switchTo = (id: string | null) => {
+    if (!id || id === viewId) return;
+    setShown({});
+    setSearch("");
+    setViewId(id);
+    onSwitch?.(id);
+  };
+  const viewCall = (call: Promise<{ ok: true; data: string } | { ok: false; error: string }>, then: (id: string) => void) =>
+    void call.then((r) => (r.ok ? then(r.data) : fail(r.error)));
+  const canEditViews = !specReadOnly;
+
+  const tools = (
+    <>
+      <FilterEditor props={viewState.props} people={payload.people} filter={spec.filter} onChange={(filter) => applySpecPatch({ filter })} />
+      <SortEditor props={viewState.props} sorts={spec.sorts} onChange={(sorts) => applySpecPatch({ sorts })} />
+    </>
+  );
+  const more = (
+    <>
+      <GroupEditor props={viewState.props} group={spec.group} subGroup={spec.subGroup} onChange={(group, subGroup) => applySpecPatch({ group, subGroup })} />
+      <PropertiesMenu props={viewState.props} value={spec.props} onChange={(props) => applySpecPatch({ props })} disabled={specReadOnly} />
+      <input
+        type="search"
+        value={search}
+        onChange={(e) => {
+          const q = e.target.value;
+          setSearch(q);
+          void reload(specReadOnly ? spec : undefined, shown, q);
+        }}
+        placeholder="Filter rows…"
+        aria-label="Filter rows"
+        className={cx(fieldClass.replace("w-full ", ""), "h-7 w-32 border-line-input px-2 text-sm")}
+      />
+      <ViewSettings
+        key={viewId}
+        name={viewState && payload.viewName}
+        spec={spec}
+        personal={false}
+        saved={canEditViews && payload.tabs.length > 0}
+        canShare={false}
+        props={viewState.props}
+        disabled={specReadOnly}
+        onRename={(name) => void updateLinkedView(viewId, { name }).then((r) => (r.ok ? reload(undefined, shown, search) : fail(r.error)))}
+        onSpec={applySpecPatch}
+        onPersonal={() => {}}
+        onDuplicate={() => viewCall(duplicateBlockView(viewId), switchTo)}
+        onDelete={() => viewCall(deleteBlockView(viewId), switchTo)}
+      />
+      {!ro ? <FormsDialog databaseId={payload.database.id} props={viewState.props} readOnly={ro} /> : null}
+    </>
+  );
+  const newButton = !ro ? (
+    <NewRowButton
+      databaseId={payload.database.id}
+      viewId={viewId}
+      viewDefaultId={spec.defaultTemplateId ?? null}
+      onNew={newRow}
+      disabled={adding}
+      canManageTemplates={!payload.database.dbLocked}
+      onAdded={() => void reload(specReadOnly ? spec : undefined, shown, search)}
+    />
+  ) : null;
+  const narrow = width < FOLD;
+  const stacked = width < STACK;
+  const tabs = payload.tabs;
+  const activeTab = tabs.find((t) => t.id === viewId) ?? tabs[0];
+
   return (
-    <div className={cx("flex min-w-0 flex-col gap-2", compact ? "" : "py-1")}>
+    <div ref={box} className={cx("flex min-w-0 flex-col gap-1", compact ? "" : "py-1")}>
       <UndoStatus status={toast.status} toast />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-md font-semibold text-ink">
-            {payload.database.iconEmoji ? <span>{payload.database.iconEmoji}</span> : <IconTable size={15} className="text-ink-4" />}
-            <span className="truncate">{payload.database.title || "Untitled"}</span>
-          </span>
-          {/* The full page has every tool too: named views (board by status, "Open", "By module"…), forms, templates. */}
-          <Link
-            href={`/p/${payload.database.id}`}
-            title={payload.database.isInline ? "Open as a full page: named views, forms and row templates" : undefined}
-            className="inline-flex h-6 items-center gap-0.5 rounded-sm px-1.5 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-          >
-            {payload.database.isInline ? "Open as page" : "Open"} <IconArrowUpRight size={12} />
-          </Link>
-        </div>
-          {!ro ? (
-            <NewRowButton
-              databaseId={payload.database.id}
-              viewId={viewId}
-              viewDefaultId={spec.defaultTemplateId ?? null}
-              onNew={newRow}
-              disabled={adding}
-              canManageTemplates={!payload.database.dbLocked}
-              onAdded={() => void reload(specReadOnly ? spec : undefined, shown, search)}
-            />
-          ) : null}
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-md font-semibold text-ink">
+          {payload.database.iconEmoji ? <span>{payload.database.iconEmoji}</span> : <IconTable size={15} className="text-ink-4" />}
+          <span className="truncate">{payload.database.title || "Untitled"}</span>
+        </span>
+        {/* The full page adds forms, templates and sharing on top of these views. */}
+        <Link
+          href={`/p/${payload.database.id}`}
+          title={payload.database.isInline ? "Open as a full page: forms and row templates" : undefined}
+          className="inline-flex h-6 items-center gap-0.5 rounded-sm px-1.5 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+        >
+          {payload.database.isInline ? "Open as page" : "Open"} <IconArrowUpRight size={12} />
+        </Link>
       </div>
 
-      <div className="-mt-1 flex flex-wrap items-end justify-between gap-x-3 border-b border-line">
-      {/* Views bar: every layout one click away, so an inline table is plainly more than a grid. */}
-      <div role="tablist" aria-label="View layout" className="flex max-w-full items-center gap-0.5 overflow-x-auto">
-        {VIEW_TYPES.map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={spec.type === t}
-            onClick={() => applySpecPatch(layoutPatch(spec, t))}
-            className={cx(
-              "-mb-px h-8 shrink-0 border-b-2 px-2.5 text-sm transition-colors",
-              spec.type === t ? "border-ink font-medium text-ink" : "border-transparent text-ink-3 hover:text-ink",
-            )}
-          >
-            {TYPE_LABEL[t]}
-          </button>
-        ))}
-      </div>
-        <div className="flex flex-wrap items-center justify-end gap-1 py-1">
-          <FilterEditor props={viewState.props} people={payload.people} filter={spec.filter} onChange={(filter) => applySpecPatch({ filter })} />
-          <SortEditor props={viewState.props} sorts={spec.sorts} onChange={(sorts) => applySpecPatch({ sorts })} />
-          <GroupEditor props={viewState.props} group={spec.group} subGroup={spec.subGroup} onChange={(group, subGroup) => applySpecPatch({ group, subGroup })} />
-          <PropertiesMenu props={viewState.props} value={spec.props} onChange={(props) => applySpecPatch({ props })} disabled={specReadOnly} />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => {
-              const q = e.target.value;
-              setSearch(q);
-              void reload(specReadOnly ? spec : undefined, shown, q);
+      {/* One header row, like the full page: view tabs left, tools right. Narrow: tabs on top, the rarer tools in ⋯. */}
+      <div className={cx("flex min-w-0 border-b border-line", stacked ? "flex-col" : "items-center gap-x-2")}>
+        <div className={cx("min-w-0 [&>div]:flex-nowrap [&>div]:overflow-x-auto", stacked ? "" : "flex-1")}>
+          <ViewTabs
+            views={tabs}
+            active={activeTab}
+            canEdit={canEditViews}
+            allowPersonal={false}
+            onPick={switchTo}
+            onMove={(list, id, to) => {
+              if (id) void moveView(id, list[to - 1]?.id ?? null, list[to + 1]?.id ?? null).then(() => reload(undefined, shown, search));
             }}
-            placeholder="Filter rows…"
-            className={cx(fieldClass.replace("w-full ", ""), "h-7 w-32 border-line-input px-2 text-sm")}
+            onCreate={(type) => viewCall(addBlockView(viewId, { type, name: TYPE_LABEL[type] }), switchTo)}
+            onRename={(id, name) => void updateLinkedView(id, { name }).then((r) => (r.ok ? reload(undefined, shown, search) : fail(r.error)))}
+            onDuplicate={(id) => viewCall(duplicateBlockView(id), switchTo)}
+            onDelete={(id) => viewCall(deleteBlockView(id), (next) => (id === viewId ? switchTo(next) : void reload(undefined, shown, search)))}
           />
-          <ViewSettings
-            key={viewId}
-            name={payload.database.title || "Untitled"}
-            spec={spec}
-            personal={false}
-            saved={false}
-            canShare={false}
-            props={viewState.props}
-            disabled={specReadOnly}
-            onRename={(title) =>
-              void updatePageMeta(payload.database.id, { title }).then((r) => {
-                if (!r.ok) fail(r.error);
-                void reload(specReadOnly ? spec : undefined, shown, search);
-              })
-            }
-            onSpec={applySpecPatch}
-            onPersonal={() => {}}
-            onDuplicate={() => {}}
-            onDelete={() => {}}
-          />
-          {!ro ? <FormsDialog databaseId={payload.database.id} props={viewState.props} readOnly={ro} /> : null}
-
+        </div>
+        <div className={cx("flex shrink-0 items-center gap-0.5 py-1", stacked ? "justify-end" : "")}>
+          {tools}
+          {narrow ? (
+            <RP.Root>
+              <RP.Trigger asChild>
+                <IconButton label="More table tools" icon={<IconMore size={15} />} size="sm" />
+              </RP.Trigger>
+              <RP.Portal>
+                <RP.Content align="end" sideOffset={4} collisionPadding={12} className={cx(popClass, "flex-row flex-wrap items-center gap-1")}>
+                  {more}
+                </RP.Content>
+              </RP.Portal>
+            </RP.Root>
+          ) : (
+            more
+          )}
+          {newButton}
         </div>
       </div>
 

@@ -9,6 +9,9 @@ import type { AnyProp as Prop } from "@/lib/props/registry";
 import { IconTable } from "@/components/ui/icons";
 import { Cell, TYPE_ICON, type Person } from "./cells";
 
+const isBlank = (v: unknown) => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
+const NO_PLACEHOLDER = new Set<string>(["checkbox", "formula", "rollup", "button", "created_time", "edited_time", "created_by", "edited_by", "unique_id"]);
+
 export function RowProps({
   rowId,
   database,
@@ -57,7 +60,13 @@ export function RowProps({
                 <span className="truncate">{p.name}</span>
               </dt>
               {/* Values read as one left-aligned column here; numbers right-align only in table columns. */}
-              <dd className="min-w-0 [&_.justify-end]:justify-start [&_.text-right]:text-left">
+              <dd className="relative min-w-0 [&_.justify-end]:justify-start [&_.text-right]:text-left">
+                {/* A faint "Empty" under a blank value, so an unset property reads as a click target (checkboxes and computed columns show their own state). */}
+                {isBlank(state.values[p.id]) && !NO_PLACEHOLDER.has(p.type) ? (
+                  <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-sm text-ink-4">
+                    Empty
+                  </span>
+                ) : null}
                 <Cell
                   prop={p}
                   value={state.values[p.id] ?? null}

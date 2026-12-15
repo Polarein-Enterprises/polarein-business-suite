@@ -119,6 +119,10 @@ export function RowPeek({
                   {m === "side" ? "Side peek" : "Centre"}
                 </button>
               ))}
+              {/* Not a saved mode: it leaves the peek for the row's own page. */}
+              <Link href={`/p/${row.id}`} className="grid h-6 place-items-center rounded-xs px-2 text-xs text-ink-3 transition-colors hover:text-ink">
+                Full page
+              </Link>
             </span>
           ) : null}
         </span>

@@ -88,7 +88,7 @@ function InlineTableView({
     );
   return (
     <div contentEditable={false} className="my-2 w-full min-w-0">
-      <EmbeddedDatabaseView key={viewId} viewId={viewId} compact claim={editable && hostPageId ? { hostPageId, blockId, onClaimed: onView } : undefined} />
+      <EmbeddedDatabaseView viewId={viewId} compact onSwitch={editable ? onView : undefined} claim={editable && hostPageId ? { hostPageId, blockId, onClaimed: onView } : undefined} />
     </div>
   );
 }
@@ -129,7 +129,7 @@ function LinkedViewBlockView({
   if (viewId) {
     return (
       <div contentEditable={false} className="my-2 w-full min-w-0">
-        <EmbeddedDatabaseView key={viewId} viewId={viewId} claim={editable && hostPageId ? { hostPageId, blockId, onClaimed: (id) => onPick(databaseId, id) } : undefined} />
+        <EmbeddedDatabaseView viewId={viewId} onSwitch={editable ? (id) => onPick(databaseId, id) : undefined} claim={editable && hostPageId ? { hostPageId, blockId, onClaimed: (id) => onPick(databaseId, id) } : undefined} />
       </div>
     );
   }

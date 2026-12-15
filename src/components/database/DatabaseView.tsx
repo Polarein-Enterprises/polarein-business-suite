@@ -333,6 +333,21 @@ export function DatabaseView({
               const after = list[to + 1]?.id ?? null;
               start(async () => void (await moveView(id, before, after)));
             }}
+            onRename={(id, name) => start(async () => void (await updateView(page.id, id, { name }).then((r) => !r.ok && toast.show(r.error))))}
+            onDuplicate={(id) =>
+              start(async () => {
+                const r = await duplicateView(id);
+                if (!r.ok) return toast.show(r.error);
+                setParams((q) => (q.delete("more"), q.set("v", r.data as string)));
+              })
+            }
+            onDelete={(id) =>
+              start(async () => {
+                const r = await deleteView(id);
+                if (!r.ok) return toast.show(r.error);
+                setParams((q) => (q.delete("more"), q.delete("v")));
+              })
+            }
             onCreate={(type, personal) =>
               start(async () => {
                 const r = await createView(page.id, { name: TYPE_NAME[type], type, personal });
@@ -436,13 +451,17 @@ export function DatabaseView({
 
 /* ---------- view tabs: pick, drag to reorder, add (table, board…; shared or personal) ---------- */
 
-function ViewTabs({
+export function ViewTabs({
   views,
   active,
   canEdit,
   onPick,
   onMove,
   onCreate,
+  onRename,
+  onDuplicate,
+  onDelete,
+  allowPersonal = true,
 }: {
   views: ViewTab[];
   active: ViewTab;
@@ -450,8 +469,16 @@ function ViewTabs({
   onPick: (id: string | null) => void;
   onMove: (list: ViewTab[], id: string | null, to: number) => void;
   onCreate: (type: ViewType, personal: boolean) => void;
+  /** With these, the picked tab gets a ⋯ menu (rename, duplicate, delete); double-click renames too. */
+  onRename?: (id: string, name: string) => void;
+  onDuplicate?: (id: string) => void;
+  onDelete?: (id: string) => void;
+  /** Inline tables have no personal views. */
+  allowPersonal?: boolean;
 }) {
   const [list, setList] = useState(views);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const menu = Boolean(onRename || onDuplicate || onDelete) && canEdit;
   useEffect(() => setList(views), [views]);
   const [personal, setPersonal] = useState(!canEdit);
   const group = useId();
@@ -465,28 +492,88 @@ function ViewTabs({
           onMove(next, list[from].id, to);
         });
         const on = v.id === active.id;
+        const editing = renaming === v.id && v.id !== null;
+        const label = (
+          <span className={cx("flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover", on && menu && v.id && "pr-7")}>
+            <IconTable size={14} className={on ? "text-ink-2" : "text-ink-4"} />
+            {editing ? (
+              <input
+                autoFocus
+                defaultValue={v.name}
+                aria-label="View name"
+                maxLength={100}
+                onClick={(e) => e.stopPropagation()}
+                onFocus={(e) => e.currentTarget.select()}
+                onBlur={(e) => {
+                  const n = e.currentTarget.value.trim();
+                  setRenaming(null);
+                  if (n && n !== v.name && v.id) onRename?.(v.id, n);
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  if (e.key === "Escape") {
+                    e.currentTarget.value = v.name;
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="h-6 w-32 rounded-xs border border-line-input bg-surface px-1 text-sm text-ink outline-none"
+              />
+            ) : (
+              <span className="max-w-40 truncate" onDoubleClick={() => menu && onRename && v.id && setRenaming(v.id)}>
+                {v.name}
+              </span>
+            )}
+            {v.personal ? <IconLock size={12} className="text-ink-4" aria-label="Personal view" /> : null}
+          </span>
+        );
         return (
+          <span key={v.id ?? "default"} className="relative flex shrink-0">
           <button
-            key={v.id ?? "default"}
             type="button"
             role="tab"
             aria-selected={on}
             data-drag-row
             onClick={() => onPick(v.id)}
-            {...(v.id && (canEdit || v.personal) ? { ...d.row, draggable: true, onDragStart: d.grip.onDragStart } : {})}
+            {...(v.id && !editing && (canEdit || v.personal) ? { ...d.row, draggable: true, onDragStart: d.grip.onDragStart } : {})}
             className={cx(
               "group/tab relative -mb-px flex h-10 shrink-0 items-center border-b-2 border-transparent text-sm outline-none max-sm:h-11 focus-visible:[&>span:first-child]:outline-1 focus-visible:[&>span:first-child]:outline-(--accent-mark)",
               on ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
             )}
           >
-            <span className="flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover">
-              <IconTable size={14} className={on ? "text-ink-2" : "text-ink-4"} />
-              <span className="max-w-40 truncate">{v.name}</span>
-              {v.personal ? <IconLock size={12} className="text-ink-4" aria-label="Personal view" /> : null}
-            </span>
+            {label}
             {/* The active underline glides to the picked tab (layout spring; instant under reduced motion). */}
             {on ? <motion.span layoutId={`view-tab-${group}`} transition={move.layout} aria-hidden className="absolute inset-x-0 -bottom-0.5 h-0.5 bg-accent" /> : null}
           </button>
+          {on && menu && v.id && !editing ? (
+            <DM.Root modal={false}>
+              <DM.Trigger asChild>
+                <button type="button" aria-label={`Actions for ${v.name}`} className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+                  <IconMore size={13} />
+                </button>
+              </DM.Trigger>
+              <DM.Portal>
+                <DM.Content align="start" sideOffset={4} className={menuClass}>
+                  {onRename ? (
+                    <DM.Item className={itemClass} onSelect={() => setRenaming(v.id)}>
+                      Rename
+                    </DM.Item>
+                  ) : null}
+                  {onDuplicate ? (
+                    <DM.Item className={itemClass} onSelect={() => v.id && onDuplicate(v.id)}>
+                      Duplicate
+                    </DM.Item>
+                  ) : null}
+                  {onDelete && list.length > 1 ? (
+                    <DM.Item className={cx(itemClass, "text-danger-ink")} onSelect={() => v.id && onDelete(v.id)}>
+                      <IconTrash size={14} /> Delete
+                    </DM.Item>
+                  ) : null}
+                </DM.Content>
+              </DM.Portal>
+            </DM.Root>
+          ) : null}
+          </span>
         );
       })}
       <RP.Root>
@@ -504,10 +591,10 @@ function ViewTabs({
                 </RP.Close>
               ))}
             </div>
-            <label className="flex items-center gap-2 border-t border-line pt-2 text-sm text-ink-2">
+            {allowPersonal ? <label className="flex items-center gap-2 border-t border-line pt-2 text-sm text-ink-2">
               <input type="checkbox" checked={personal || !canEdit} disabled={!canEdit} onChange={(e) => setPersonal(e.target.checked)} className={checkClass} />
               Personal view <span className="text-ink-3">(only you see it)</span>
-            </label>
+            </label> : null}
           </RP.Content>
         </RP.Portal>
       </RP.Root>
