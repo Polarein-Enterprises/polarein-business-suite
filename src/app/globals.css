@@ -2229,8 +2229,8 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
 /*
  * Popover, menu, tooltip, picker and dialog (Reckon presets.popover): scale 0.96 → 1 on the popover spring from
  * the Radix transform origin (the trigger's side; centre for dialogs), opacity over 150 ms ease-out. On a Radix
- * data-state="closed" it shrinks back toward the trigger and fades in 120 ms, ignoring the pointer, and Radix
- * unmounts it when that ends. Reduced motion: the fades alone.
+ * data-state="closed" it goes at once, as in Notion: no exit animation, so Radix (which waits for a closing
+ * animation to end) unmounts it in the same frame and no half-faded menu lingers. Reduced motion: the fade alone.
  */
 @utility pop-in {
   transform-origin: var(--radix-popper-transform-origin, center);
@@ -2238,14 +2238,15 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
     reckon-pop var(--duration-spring-popover) var(--ease-spring-popover) backwards,
     reckon-fade-in var(--duration-fade) ease-out backwards;
   &[data-state="closed"] {
-    animation: reckon-pop-out var(--duration-exit) ease-out forwards;
+    animation: none;
+    visibility: hidden;
     /* !important: Radix puts pointer-events: auto inline on modal layers. */
     pointer-events: none !important;
   }
   @media (prefers-reduced-motion: reduce) {
     animation: reckon-fade-in var(--duration-fade) ease-out backwards !important;
     &[data-state="closed"] {
-      animation: reckon-fade-out var(--duration-exit) ease-out forwards !important;
+      animation: none !important;
     }
   }
 }
