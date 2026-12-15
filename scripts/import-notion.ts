@@ -5,8 +5,8 @@
  *   pnpm import:notion <export dir> [--reset] [--only=hq,internal]
  *
  * --reset first deletes PBS teamspaces with the same names, so the import can be re-run.
- * ponytail: databases become a page holding a table of their rows, because PBS has no databases
- * until 7.2. Re-import rows as real records then.
+ * ponytail: databases become a page holding a Markdown table of their rows (a quick test copy). For real
+ * tables with typed columns, row pages and relations see scripts/build-internal.ts (pnpm build:internal).
  */
 import { ServerBlockNoteEditor } from "@blocknote/server-util";
 import { getDocument } from "@blocknote/server-util/dom";

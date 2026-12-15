@@ -54,6 +54,8 @@ export function notionToMarkdown(src: string, link: (notionId: string) => string
     const lines = `${attr(a, "icon")} ${t.trim()}`.trim().split("\n");
     return `\n${lines.map((l) => `> ${l}`).join("\n")}\n`;
   });
+  // Dates keep their value (the catch-all below would drop a self-closing tag with its date).
+  s = s.replace(/<date\b([^>]*)\/>/g, (_, a) => [attr(a, "start"), attr(a, "end")].filter(Boolean).join(" → "));
   s = s.replace(/<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g, (_, sum, t) => `\n**${sum.trim()}**\n${t}\n`);
   // HTML tables -> markdown tables.
   s = s.replace(/<table\b[^>]*>([\s\S]*?)<\/table>/g, (_, t) => {

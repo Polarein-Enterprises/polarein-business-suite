@@ -16,7 +16,8 @@
     "db:push": "drizzle-kit push",
     "db:seed": "tsx --env-file=.env scripts/seed.ts",
     "import:notion": "tsx --env-file=.env scripts/import-notion.ts",
-    "import:pbs-tasks": "tsx --env-file=.env scripts/import-pbs-tasks.ts"
+    "import:pbs-tasks": "tsx --env-file=.env scripts/import-pbs-tasks.ts",
+    "build:internal": "tsx --env-file=.env scripts/build-internal.ts"
   },
   "dependencies": {
     "@blocknote/code-block": "0.57.1",

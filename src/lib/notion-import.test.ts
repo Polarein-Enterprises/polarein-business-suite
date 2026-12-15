@@ -24,6 +24,10 @@ test("notionToMarkdown rewrites tags and links to imported pages", () => {
   assert.doesNotMatch(md, /<[a-z]/);
 });
 
+test("notionToMarkdown keeps date tags' dates", () => {
+  assert.equal(notionToMarkdown('Due <date start="2026-10-23" /> and <date start="2026-11-01" end="2026-11-03"/>.', () => null), "Due 2026-10-23 and 2026-11-01 → 2026-11-03.");
+});
+
 test("notionToMarkdown turns unimported Notion links into plain text", () => {
   const link = (id: string) => (id === "c2eb04d2284f41cbb607778991fe0fbd" ? "/p/new" : null);
   const n = "https://app.notion.com/p/40c42776e02c4119bfe4ebb7872ee1d7";

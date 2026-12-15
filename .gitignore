@@ -11,3 +11,5 @@ docs/.claude-run-*.log
 
 # Headless agent run transcripts
 docs/.claude-run-*.log
+
+.notion-export/
