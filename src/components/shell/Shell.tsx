@@ -19,12 +19,13 @@ import type { Sidebar } from "@/server/pages";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
-import { Logo, LogoMark } from "@/components/ui/Logo";
+import { Logo } from "@/components/ui/Logo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { Kbd } from "@/components/ui/Kbd";
 import { cx } from "@/components/ui/cx";
 import { IconPicker, type IconValue } from "@/components/ui/IconPicker";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
+import { WorkspaceMenu, type Account } from "./WorkspaceMenu";
 import {
   IconCalendar,
   IconInbox,
@@ -429,10 +430,12 @@ function SidebarPanel({
   sidebar,
   workspaceName,
   userName,
+  account,
 }: {
   sidebar: Sidebar;
   workspaceName: string;
   userName: string;
+  account: Account;
 }) {
   return (
     <aside
@@ -441,14 +444,9 @@ function SidebarPanel({
       className="sticky top-0 flex h-dvh flex-col gap-3 border-r border-line py-2.5"
     >
       <SidebarResizer />
-      {/* Workspace header: the mark in the icon column, the name on the text column, collapse at the right edge. */}
+      {/* Workspace header: the mark in the icon column, the name on the text column (opens the workspace switcher), collapse at the right edge. */}
       <div className="flex flex-col items-center gap-1 sb-full:flex-row sb-full:items-center sb-full:gap-0.5">
-        <Link href="/" title={workspaceName} className="sb-row h-8! flex-1 text-ink! hover:bg-hover">
-          <span className="sb-ico">
-            <LogoMark size={20} />
-          </span>
-          <span className="sb-label font-semibold">{workspaceName}</span>
-        </Link>
+        <WorkspaceMenu account={account} workspaceName={workspaceName} />
         <span className="hidden min-[768px]:contents">
           <SidebarToggle />
         </span>
@@ -607,11 +605,13 @@ export function Shell({
   sidebar,
   workspaceName,
   userName,
+  account,
   children,
 }: {
   sidebar: Sidebar;
   workspaceName: string;
   userName: string;
+  account: Account;
   children: ReactNode;
 }) {
   useEffect(startScrollFadeFallback, []);
@@ -630,6 +630,7 @@ export function Shell({
           sidebar={sidebar}
           workspaceName={workspaceName}
           userName={userName}
+          account={account}
         />
         <div className="flex min-w-0 flex-col" inert={drawer || undefined}>
           <TopBar />
