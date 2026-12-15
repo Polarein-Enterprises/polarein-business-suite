@@ -30,6 +30,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (!(await exportAllowed(user))) return Response.json({ error: EXPORT_OFF }, { status: 403 });
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to export it.");
     const tree = await pageSubtree(page.id);
+    const format = new URL(request.url).searchParams.get("format") === "html" ? "html" : "markdown";
+    (await import("@/server/analytics")).logEvent(user.id, page.id, "exported", { format, pages: tree.length }); // 7.4
     if (new URL(request.url).searchParams.get("format") === "html") {
       const pages = await Promise.all(tree.map(async (p) => ({ key: p.id, parent: p.id === page.id ? null : p.parentId, title: p.title, icon: p.iconEmoji, cover: p.coverUrl, html: await stateToHTML(p.state) })));
       const assets: Asset[] = [];

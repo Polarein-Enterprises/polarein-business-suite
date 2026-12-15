@@ -17,6 +17,7 @@ import { cx } from "@/components/ui/cx";
 import { CoverHero, HeroControls, PageCover, randomGalleryCover, type CoverValue } from "@/components/page-tools/Cover";
 import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButton";
 import { PageMenu, type SetOption } from "@/components/page-tools/PageMenu";
+import { PageStats } from "@/components/page-tools/PageStats";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendButton } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
@@ -355,6 +356,7 @@ export function PageView({
               className="w-full resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
             />
           </CoverHero>
+          {canEdit ? <PageStats pageId={page.id} /> : null}
           {opts.showBacklinks ? <Backlinks links={backlinks} /> : null}
         </header>
         {properties && opts.showProperties ? properties : null}

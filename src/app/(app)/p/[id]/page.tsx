@@ -12,6 +12,9 @@ import { getProps, getRowContext, rowCommentCounts, workspacePeople } from "@/se
 import { listViews, runView } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import { AppError, getPage, pageAccess } from "@/server/pages";
+import { recordViewFor } from "@/server/analytics";
+import { PageStats } from "@/components/page-tools/PageStats";
+import { atLeast, type Level } from "@/lib/access";
 import { getPageExtras } from "@/server/page-data";
 import { exportAllowed } from "@/server/org-security";
 
@@ -24,6 +27,14 @@ async function dashboardWidgetsFor(user: CurrentUser, props: Record<string, unkn
   const open = new Map(await Promise.all(ids.map(async (id) => [id, Boolean((await pageAccess(user, id))?.level)] as const)));
   return maskDeniedWidgets(widgets, (id) => open.get(id) === true);
 }
+
+/** 7.4: databases and dashboards have no page menu of their own, so their analytics open from this line (editors only). */
+const AnalyticsLine = ({ pageId, level }: { pageId: string; level: Level }) =>
+  atLeast(level, "edit") ? (
+    <div className="mx-auto flex w-full max-w-[960px] px-1 pb-1">
+      <PageStats pageId={pageId} mountPanel />
+    </div>
+  ) : null;
 
 export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
@@ -40,8 +51,11 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   // 7.6: below Can edit the views are read-only (the editor, the table's cells); requirePage refuses the
   // writes and collab makes the connection read-only.
   const homeLink = { name: home.name, iconEmoji: home.iconEmoji, iconUrl: home.iconUrl, href: page.teamspaceId ? `/t/${page.teamspaceId}` : "/" };
+  if ((page.kind === "dashboard" || page.kind === "database") && !page.deletedAt) recordViewFor(user, page.id); // 7.4 (pages record theirs in getPageExtras)
   if (page.kind === "dashboard" && !page.deletedAt) {
     return (
+      <>
+      <AnalyticsLine pageId={page.id} level={level} />
       <DashboardPageView
         key={page.id}
         page={{ id: page.id, title: page.title, iconEmoji: page.iconEmoji }}
@@ -53,6 +67,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         level={level}
         publicLink={publicLink}
       />
+      </>
     );
   }
   if (page.kind === "database" && !page.deletedAt) {
@@ -75,6 +90,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     const data = await runView(user, page.id, active.spec, { search, shown, window: dateWindow }, { props, people });
     const rowIds = data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((s) => s.rows)]).map((r) => r.id);
     return (
+      <>
+      <AnalyticsLine pageId={page.id} level={level} />
       <DatabaseView
         key={page.id}
         page={{ id: page.id, title: page.title, iconEmoji: page.iconEmoji }}
@@ -95,6 +112,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         commentCounts={await rowCommentCounts(rowIds)}
         exportOff={exportOff}
       />
+      </>
     );
   }
   const [row, extras] = page.deletedAt ? [null, null] : await Promise.all([getRowContext(user, page), getPageExtras(user, page)]);

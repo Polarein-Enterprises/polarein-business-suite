@@ -522,7 +522,7 @@ export const savedComponents = pgTable(
 );
 
 /* 5B: page analytics (workspace-plan §3.7) */
-/** One row per person per page per day; count is how many times they opened it that day (src/server/analytics.ts). */
+/** Superseded by page_events (7.4); no longer written. Old rows were copied into page_events by docs/migrations/7.4-page-events.sql. */
 export const pageViews = pgTable(
   "page_views",
   {
@@ -532,6 +532,25 @@ export const pageViews = pgTable(
     count: integer("count").notNull().default(1),
   },
   (t) => [primaryKey({ columns: [t.pageId, t.userId, t.day] }), index("page_views_page_day").on(t.pageId, t.day)],
+);
+/**
+ * 7.4 page analytics: one row per thing that happened to a page, row or database (src/lib/page-events.ts has the kinds).
+ * Views and edits are debounced into one row per person and window by the upsert in src/lib/page-events.ts (count
+ * says how many were folded in; at is the first view or the latest edit). Sharing, link and export changes stay in
+ * audit_log and are merged into the timeline when it is read, so nothing is written twice.
+ */
+export const pageEvents = pgTable(
+  "page_events",
+  {
+    id: id(),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    kind: text("kind").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    count: integer("count").notNull().default(1),
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+  },
+  (t) => [index("page_events_page_at").on(t.pageId, t.at), index("page_events_page_user_kind").on(t.pageId, t.userId, t.kind, t.at)],
 );
 /* end 5B */
 

@@ -32,13 +32,13 @@ export async function getBacklinks(user: CurrentUser, pageId: string) {
 
 /** Everything PageView needs beyond getPage: options, the defaults (person's over workspace's), cover, backlinks, last edit. */
 export async function getPageExtras(user: CurrentUser, page: typeof pages.$inferSelect) {
-  // 5B: record a view, one upsert per open (src/server/analytics.ts). Never holds up or fails the page.
-  void import("./analytics").then((m) => m.recordPageView(user.id, page.id)).catch((e) => console.warn("[analytics] view not recorded:", e instanceof Error ? e.message : e));
   const [backlinks, [editor], [ws]] = await Promise.all([
     getBacklinks(user, page.id),
     page.lastEditedBy ? db.select({ name: users.name }).from(users).where(eq(users.id, page.lastEditedBy)) : [undefined],
     db.select({ settings: schema.workspaces.settings }).from(schema.workspaces).where(eq(schema.workspaces.id, user.workspaceId)),
   ]);
+  // 7.4: a view, debounced to one per person per 30 minutes (src/server/analytics.ts). Never holds up or fails the page.
+  void import("./analytics").then((m) => m.recordPageView(user.id, page.id, ws?.settings)).catch((e) => console.warn("[analytics] view not recorded:", e instanceof Error ? e.message : e));
   return {
     options: readPageOptions(page.pageOptions),
     defaults: pageDefaultsFromSettings(user.settings, ws?.settings),

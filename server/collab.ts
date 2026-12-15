@@ -20,6 +20,7 @@ import postgres from "postgres";
 import * as Y from "yjs";
 import { readWorkspaceSettings } from "../src/lib/appearance";
 import { verifyCollabToken } from "../src/lib/collab-token";
+import { EVENT_UPSERT_SQL, eventParams } from "../src/lib/page-events";
 import { notifyMentions } from "./notify-mentions";
 
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 5 });
@@ -28,11 +29,11 @@ const SNAPSHOT_EVERY = Number(process.env.PBS_SNAPSHOT_EVERY_MS ?? 5 * 60_000);
 const SECRET = process.env.COLLAB_SECRET ?? "";
 if (SECRET.length < 32 || SECRET.startsWith("change-me")) throw new Error("Set COLLAB_SECRET in .env (openssl rand -hex 32); collab refuses every connection without it.");
 
-type Track = { lastSnapshot: number; dirty: boolean; editors: Set<string>; state?: Buffer; timer?: ReturnType<typeof setTimeout> };
+type Track = { lastSnapshot: number; dirty: boolean; editors: Set<string>; /** user ids with edits not yet written to page_events (7.4) */ uids: Set<string>; /** comment ids already seen in the doc (7.4) */ comments?: Set<string>; state?: Buffer; timer?: ReturnType<typeof setTimeout> };
 const tracks = new Map<string, Track>();
 const track = (name: string) => {
   let t = tracks.get(name);
-  if (!t) tracks.set(name, (t = { lastSnapshot: 0, dirty: false, editors: new Set() }));
+  if (!t) tracks.set(name, (t = { lastSnapshot: 0, dirty: false, editors: new Set(), uids: new Set() }));
   return t;
 };
 
@@ -59,6 +60,13 @@ function scheduleSnapshot(name: string) {
   const wait = t.lastSnapshot + SNAPSHOT_EVERY - Date.now();
   if (wait <= 0) return snapshot(name);
   t.timer ??= setTimeout(() => void snapshot(name).catch((e) => console.error("[snapshot]", e)), wait);
+}
+
+/** Every comment in the page's threads: its id and author (BlockNote's YjsThreadStore layout). */
+function commentsIn(document: Document): { id: string; userId: unknown }[] {
+  const out: { id: string; userId: unknown }[] = [];
+  document.getMap<any>("threads").forEach((thread: any) => thread?.get?.("comments")?.forEach?.((c: any) => out.push({ id: String(c.get("id")), userId: c.get("userId") })));
+  return out;
 }
 
 /** Names of the people behind the connection that made a change (its awareness states). */
@@ -90,12 +98,16 @@ const server = new Server({
     const [row] = await sql`select state from page_docs where page_id = ${documentName}`;
     if (row) Y.applyUpdate(document, new Uint8Array(row.state));
     const [last] = await sql`select max(created_at) as at from page_versions where page_id = ${documentName}`;
+    track(documentName).comments = new Set(commentsIn(document).map((c) => c.id));
     track(documentName).lastSnapshot = last?.at ? new Date(last.at).getTime() : 0;
     return document;
   },
-  async onChange({ documentName, document, connection }) {
+  async onChange({ documentName, document, connection, context }) {
     const t = track(documentName);
     t.dirty = true;
+    // 7.4 analytics: who edited. Service clients (comments, restores) record their own event in the app.
+    const c = context as { userId?: string; service?: string | null } | undefined;
+    if (c?.userId && !c.service && UUID.test(c.userId)) t.uids.add(c.userId);
     for (const n of editorNames(document, connection)) t.editors.add(n);
   },
   async onStoreDocument({ documentName, document }) {
@@ -107,6 +119,18 @@ const server = new Server({
     t.state = state;
     const [editor] = t.editors.size ? await sql`select id from users where name = any(${[...t.editors]}) limit 1` : [];
     await sql`update pages set last_edited_at = now(), updated_at = now(), last_edited_by = coalesce(${editor?.id ?? null}::uuid, last_edited_by) where id = ${documentName}`;
+    // 7.4 page analytics: one edit row per person, folded while they keep editing (src/lib/page-events.ts). Never fails the save.
+    const uids = [...t.uids];
+    t.uids.clear();
+    for (const u of uids) await sql.unsafe(EVENT_UPSERT_SQL, eventParams(documentName, u, "edit", { body: true })).catch((e) => console.error("[analytics]", e));
+    // 7.4: comments added since the last store, by whoever wrote them (editors write the doc directly, others through the app).
+    if (t.comments) {
+      for (const c of commentsIn(document)) {
+        if (t.comments.has(c.id)) continue;
+        t.comments.add(c.id);
+        if (typeof c.userId === "string" && UUID.test(c.userId)) await sql`insert into page_events (page_id, user_id, kind) values (${documentName}, ${c.userId}, 'comment')`.catch((e) => console.error("[analytics]", e));
+      }
+    }
     // WS-7 mention notifications (server/notify-mentions.ts). A failed notice must never fail the save.
     await notifyMentions(sql, documentName, document).catch((e) => console.error("[mentions]", e));
     // Everyone has left: the session is idle, keep what they did. Otherwise throttle.

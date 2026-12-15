@@ -8,6 +8,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import * as Y from "yjs";
 import { z } from "zod";
+import { RANGES } from "@/lib/page-events";
 import { isCoverValue, patchPageOptions, pageOptionsSchema, type PageOptionKey, type PageOptions } from "@/lib/page-options";
 import { BUILTIN_PAGE_TEMPLATES, instantiatePages, type TemplatePage } from "@/lib/page-templates";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl } from "@/lib/teamspace-icon";
@@ -210,12 +211,27 @@ export async function restorePageVersion(versionId: string) {
   });
 }
 
-/* 5B: page analytics ------------------------------------------------------- */
+/* 7.4: page analytics (src/server/analytics.ts). Reads, for people who can edit the page. ------------------------ */
 
-/** Views, viewers and editors over the last 7, 30 or 90 days; who viewed only for Full access (src/server/analytics.ts). A read. */
-export async function getPageAnalytics(pageId: string, days: number) {
-  return run(async () => {
-    const { pageAnalytics } = await import("./analytics"); // lazily, so this file's import block stays as it was
-    return pageAnalytics(await getCurrentUser(), uuid.parse(pageId), z.union([z.literal(7), z.literal(30), z.literal(90)]).parse(days));
-  }, false);
+const rangeSchema = z.enum(RANGES);
+
+export async function getPageAnalytics(pageId: string, range: string, timeZone: string) {
+  return run(async () => (await import("./analytics")).pageAnalytics(await getCurrentUser(), uuid.parse(pageId), rangeSchema.parse(range), z.string().max(64).parse(timeZone)), false);
+}
+
+export async function getPageActivity(pageId: string, o: { filters?: string[]; userId?: string | null; offset?: number }) {
+  return run(
+    async () =>
+      (await import("./analytics")).pageActivity(await getCurrentUser(), uuid.parse(pageId), {
+        filters: z.array(z.string().max(20)).max(10).optional().parse(o.filters),
+        userId: uuid.nullish().parse(o.userId),
+        offset: z.number().int().min(0).max(100_000).optional().parse(o.offset),
+      }),
+    false,
+  );
+}
+
+/** The "N views" line under the title; data is null when the person can't see analytics. */
+export async function getPageStats(pageId: string) {
+  return run(async () => (await import("./analytics")).pageStats(await getCurrentUser(), uuid.parse(pageId)), false);
 }

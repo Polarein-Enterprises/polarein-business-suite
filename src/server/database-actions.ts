@@ -322,6 +322,7 @@ export async function setCell(rowId: string, propId: string, value: unknown) {
         .where(eq(pages.id, row.id));
       return recompute(tx, database, [row.id], [prop.id]);
     });
+    (await import("./analytics")).recordEdit(user.id, row.id, "props"); // 7.4: a property edit, folded into the person's open edit row
     return { rows: await onlyViewable(user, rows) };
   });
 }
