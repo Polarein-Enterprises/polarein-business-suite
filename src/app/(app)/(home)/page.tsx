@@ -3,7 +3,11 @@ import { LAYOUT_KEY, readLayout, resolveLayout } from "@/lib/home-layout";
 import { getCurrentUser, getWorkspace } from "@/server/session";
 import { getHomeExtras, getWorkspaceHome } from "@/server/workspace";
 
-export const metadata = { title: "Workspace" };
+/** The tab shows the organisation's name, so a rename (Settings ▸ Organisation ▸ General) or a switch shows at once. */
+export async function generateMetadata() {
+  const ws = await getWorkspace((await getCurrentUser()).workspaceId);
+  return { title: ws?.name || "Workspace" };
+}
 
 /** The Workspace home: widgets laid out per person (or the workspace default), src/components/workspace/Home.tsx. */
 export default async function WorkspacePage() {

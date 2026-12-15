@@ -40,6 +40,8 @@ import { Kbd } from "@/components/ui/Kbd";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { IconCheck, IconChevronLeft, IconPage } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import Link from "next/link";
+import { ORG_SECTIONS } from "./SettingsNav";
 
 const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace';
 
@@ -184,6 +186,15 @@ export function SettingsEditor({ initial, workspace: initialWorkspace }: { initi
             ["email", "Email"],
             ["sent-mail", "Sent mail"],
           ].map(([anchor, label]) => navItem(anchor, label))}
+          {/* Settings ▸ Organisation: its own routes (src/app/(app)/settings/organisation). */}
+          <Link href="/settings/organisation/general" className={cx(navLabel, "mt-4")}>
+            Organisation
+          </Link>
+          {ORG_SECTIONS.map(([slug, label]) => (
+            <Link key={slug} href={`/settings/organisation/${slug}`} className={navRow}>
+              <span className="truncate">{label}</span>
+            </Link>
+          ))}
         </nav>
 
         <div id="appearance" className="flex max-w-2xl min-w-0 flex-col gap-6">
