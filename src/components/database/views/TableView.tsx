@@ -25,6 +25,7 @@ import { pasteRelationLinks, setRelationLinks } from "@/server/relation-actions"
 import { addRowFrom } from "@/server/template-actions";
 import { applyToRows, BulkBar, useBulkRows, useRowSelection, writeCells } from "./BulkBar";
 import { TableActionBar, type BarAction } from "./TableActionBar";
+import { gridStep } from "@/lib/select-all";
 import { moveStep, pushStep, snapshot, type CellSnap, type History } from "@/lib/bulk-edit";
 import { normalizeLinks } from "../RelationCell";
 import { Button } from "@/components/ui/Button";
@@ -503,6 +504,19 @@ export function TableView(view: ViewProps) {
     if (mod && !e.altKey && (e.key.toLowerCase() === "z" || (e.ctrlKey && e.key.toLowerCase() === "y"))) {
       e.preventDefault();
       return undoRedo(e.shiftKey || e.key.toLowerCase() === "y" ? "redo" : "undo");
+    }
+    if (mod && !e.altKey && e.key.toLowerCase() === "a") {
+      // Cmd/Ctrl+A: every cell of the view, then every row (checkboxes and the bulk bar). Editing an input is handled above: native.
+      e.preventDefault();
+      e.stopPropagation();
+      const step = gridStep({ rows: flatRows.length, cols: cols.length, range: sel, picked: rowSel.selected.length });
+      if (step === "rows" && !ro) rowSel.setAll(true);
+      else if (step !== "none") {
+        setColSel(null);
+        setAnchor({ r: 0, c: 0 });
+        setFocus({ r: flatRows.length - 1, c: cols.length - 1 });
+      }
+      return;
     }
     if (!focus) {
       // A selected row (checkbox) opens with Cmd+Enter, or Space when the grid itself has focus.

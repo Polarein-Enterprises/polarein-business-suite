@@ -19,6 +19,7 @@ import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButt
 import { PageMenu, type SetOption } from "@/components/page-tools/PageMenu";
 import { PagePresence } from "@/components/page-tools/PagePresence";
 import { PageStats } from "@/components/page-tools/PageStats";
+import { SELECT_ALL_BLOCKS_EVENT, titleStep } from "@/lib/select-all";
 import { shareTitle, useLiveTitle } from "@/lib/live-page";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendButton } from "@/components/share/SendDialog";
@@ -356,6 +357,15 @@ function PageViewInner({
               readOnly={locked || Boolean(titleLock)}
               onChange={(e) => saveTitle(e.target.value)}
               onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a") {
+                  // First press: the title's text (native). Second: every block of the page, the title copied with them.
+                  const t = e.currentTarget;
+                  if (titleStep({ value: t.value, start: t.selectionStart, end: t.selectionEnd }) === "text") return;
+                  e.preventDefault();
+                  t.blur();
+                  window.dispatchEvent(new CustomEvent(SELECT_ALL_BLOCKS_EVENT, { detail: { title: t.value } }));
+                  return;
+                }
                 if (e.key === "Enter") {
                   e.preventDefault();
                   document.querySelector<HTMLElement>("[data-page-body] .bn-editor")?.focus();

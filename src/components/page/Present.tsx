@@ -50,6 +50,12 @@ export function Present({ page, blocks }: { page: { id: string; title: string; i
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "a") {
+        // Read-only: select the slide's text (not the toolbar) so it can be copied.
+        const body = document.querySelector(".pbs-present-body");
+        if (body) (e.preventDefault(), window.getSelection()?.selectAllChildren(body));
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(e.key)) setI((n) => Math.min(last, n + 1));
       else if (["ArrowLeft", "ArrowUp", "PageUp"].includes(e.key)) setI((n) => Math.max(0, n - 1));
