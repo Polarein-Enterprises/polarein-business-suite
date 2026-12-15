@@ -196,7 +196,7 @@ export function LayoutMenu({ spec, setSpec, props, disabled, cards }: { spec: Vi
   );
 }
 
-/** The strip above a board, list or gallery: the layout menu, right-aligned. */
+/** The strip above a board, list or gallery: the layout menu, right-aligned. Grows when its content wraps (the calendar's header on phones), never spilling over the toolbar. */
 export function ViewBar({ children }: { children: ReactNode }) {
-  return <div className="flex h-9 items-center justify-end gap-1">{children}</div>;
+  return <div className="flex min-h-9 items-center justify-end gap-1 max-sm:py-1">{children}</div>;
 }
