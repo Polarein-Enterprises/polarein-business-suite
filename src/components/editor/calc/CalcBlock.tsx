@@ -1,0 +1,249 @@
+"use client";
+
+/*
+ * Calculation block (`/calc`, `/math`, `/formula`): a named value that is typed in (number, slider, toggle, text) or
+ * worked out by a formula, and that other blocks on the page read by name. The config is one JSON string in the block's
+ * props, so it travels through Yjs like any block. The engine and the chain logic are in src/lib/calc.
+ */
+import { createReactBlockSpec } from "@blocknote/react";
+import { Popover as RP } from "radix-ui";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { NumberFormatEditor } from "@/components/database/cell-registry";
+import { cx } from "@/components/ui/cx";
+import { IconSliders } from "@/components/ui/icons";
+import { fieldClass } from "@/components/ui/Input";
+import { parseCalc, showValue, stringifyCalc, type CalcConfig, type InputKind } from "@/lib/calc";
+import type { FValue } from "@/lib/formula";
+import { ExprInput } from "./ExprInput";
+import { setLive, usePageCalc } from "./store";
+
+type Ed = Parameters<typeof usePageCalc>[0];
+const field = cx(fieldClass, "h-8 border-line-input px-2.5 text-base");
+
+/** What is kept as the "last result": lists cut to 20 items, so a 500-item list doesn't bloat the page. */
+const trim = (v: FValue): FValue => (Array.isArray(v) ? v.slice(0, 20).map(trim) : v);
+
+/** Writes a patch to this block's config, reading the block fresh so a quick second edit never undoes the first. */
+export function saveCalc(editor: Ed, id: string, patch: Partial<CalcConfig>) {
+  const b = editor.getBlock(id);
+  if (!b) return;
+  editor.updateBlock(id, { props: { config: stringifyCalc({ ...parseCalc(String(b.props.config ?? "")), ...patch }) } } as never);
+}
+
+function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} className={cx("press relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-60", on ? "bg-accent" : "bg-line-strong")}>
+      <span className={cx("absolute top-0.5 size-4 rounded-full bg-white shadow-xs transition-[left]", on ? "left-[18px]" : "left-0.5")} />
+    </button>
+  );
+}
+
+function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-0.5 rounded-sm bg-hover p-0.5">
+      {options.map(([v, text]) => (
+        <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => onChange(v)} className={cx("h-7 rounded-xs px-2 text-sm font-medium transition-colors", v === value ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Labeled({ label, children }: { label: string; children: (id: string) => ReactNode }) {
+  const id = useId();
+  return (
+    <div className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-3">
+      <label htmlFor={id} className="text-sm text-ink-2">
+        {label}
+      </label>
+      {children(id)}
+    </div>
+  );
+}
+
+/** A number the person types: kept as text while typing ("-", "1.") and only a finished number is sent on. */
+function NumField({ value, onValue, id, className, min, max, step }: { value: number; onValue: (n: number) => void; id?: string; className?: string; min?: number; max?: number; step?: number }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText((t) => (Number(t) === value ? t : String(value))), [value]);
+  return (
+    <input
+      id={id}
+      type="number"
+      inputMode="decimal"
+      value={text}
+      min={min}
+      max={max}
+      step={step ?? "any"}
+      aria-label={id ? undefined : "Value"}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = e.target.valueAsNumber;
+        if (Number.isFinite(n)) onValue(n);
+      }}
+      className={cx(field, "num", className)}
+    />
+  );
+}
+
+function Settings({ cfg, save }: { cfg: CalcConfig; save: (p: Partial<CalcConfig>) => void }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <Seg label="Kind" value={cfg.mode} onChange={(mode) => save({ mode })} options={[["input", "Input"], ["formula", "Formula"]]} />
+      {cfg.mode === "input" ? (
+        <>
+          <Labeled label="Input">
+            {(id) => (
+              <select id={id} value={cfg.input} onChange={(e) => save({ input: e.target.value as InputKind, value: e.target.value === "toggle" ? false : e.target.value === "text" ? "" : typeof cfg.value === "number" ? cfg.value : 0 })} className={field}>
+                <option value="number">Number field</option>
+                <option value="slider">Slider</option>
+                <option value="toggle">Toggle (true / false)</option>
+                <option value="text">Text</option>
+              </select>
+            )}
+          </Labeled>
+          {cfg.input === "slider" ? (
+            <div className="grid grid-cols-3 gap-2">
+              {(["min", "max", "step"] as const).map((k) => (
+                <label key={k} className="flex flex-col gap-1 text-sm text-ink-2">
+                  {k[0].toUpperCase() + k.slice(1)}
+                  <NumField value={cfg[k]} onValue={(n) => save(k === "step" ? { step: n > 0 ? n : 1 } : { [k]: n })} />
+                </label>
+              ))}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      <Labeled label="Label">{(id) => <input id={id} defaultValue={cfg.label} maxLength={120} placeholder="Shown above the block" onBlur={(e) => e.target.value !== cfg.label && save({ label: e.target.value })} className={field} />}</Labeled>
+      <Labeled label="Unit">{(id) => <input id={id} defaultValue={cfg.unit} maxLength={20} placeholder="kg, ₹, days…" onBlur={(e) => e.target.value !== cfg.unit && save({ unit: e.target.value })} className={field} />}</Labeled>
+      <NumberFormatEditor value={cfg.format} onChange={(format) => save({ format })} />
+      <p className="text-xs text-ink-3">
+        Other blocks read this as <code className="num">{cfg.name || "Name"}</code> or <code className="num">{`{${cfg.name || "Name"}}`}</code>.
+      </p>
+    </div>
+  );
+}
+
+function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) {
+  const cfg = parseCalc(raw);
+  const snap = usePageCalc(editor);
+  const res = snap.solved.get(id);
+  const shown = snap.blocks.find((b) => b.id === id)?.cfg ?? cfg; // with a slider's live value
+  const editable = editor.isEditable;
+  const names = snap.blocks.filter((b) => b.id !== id && b.cfg.name).map((b) => b.cfg.name);
+  const save = (p: Partial<CalcConfig>) => saveCalc(editor, id, p);
+
+  // A typed or dragged value shows everywhere at once; it is written to the block 250 ms after the last change.
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const setValue = (v: number | string | boolean) => {
+    setLive(editor, id, v);
+    clearTimeout(timer.current);
+    if (!editable) return; // a viewer can try values; nothing is saved
+    timer.current = setTimeout(() => {
+      save({ value: v });
+      setLive(editor, id, null);
+    }, 250);
+  };
+
+  // Keep the last result in the block so the server render and exports have something to show.
+  const next = res ? (res.error ? { error: res.error } : trim(res.value)) : undefined;
+  const nextJson = JSON.stringify(next ?? null);
+  const volatile = /random/i.test(cfg.formula);
+  useEffect(() => {
+    if (!editable || cfg.mode !== "formula" || !res || volatile || res.error?.startsWith("Loading")) return;
+    if (nextJson === JSON.stringify(cfg.last ?? null)) return;
+    const t = setTimeout(() => save({ last: next }), 800);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nextJson, editable, cfg.mode, volatile]);
+
+  const [nameDraft, setNameDraft] = useState(cfg.name);
+  useEffect(() => setNameDraft(cfg.name), [cfg.name]);
+  const commitName = () => {
+    const n = nameDraft.replace(/[{}"]/g, "").trim();
+    setNameDraft(n);
+    if (n !== cfg.name) save({ name: n });
+  };
+
+  const result = res && !res.error ? showValue(res.value, shown) : "";
+  const control =
+    cfg.mode === "formula" ? (
+      <div className="flex min-w-[180px] flex-1 items-center gap-2">
+        <span aria-hidden className="text-ink-3">=</span>
+        <ExprInput className="flex-1" value={cfg.formula} names={names} label={`Formula for ${cfg.name || "this block"}`} placeholder="Price * Qty" error={res?.error} onCommit={(formula) => editable && save({ formula })} />
+      </div>
+    ) : cfg.input === "slider" ? (
+      <div className="flex min-w-[180px] flex-1 items-center gap-3">
+        <input type="range" aria-label={`${cfg.name || "Value"} slider`} min={cfg.min} max={cfg.max} step={cfg.step} value={typeof shown.value === "number" ? shown.value : 0} onChange={(e) => setValue(e.target.valueAsNumber)} className="h-8 min-w-0 flex-1 accent-accent" />
+      </div>
+    ) : cfg.input === "toggle" ? (
+      <div className="flex-1">
+        <Switch on={shown.value === true} onChange={setValue} label={cfg.name || "Toggle"} />
+      </div>
+    ) : cfg.input === "text" ? (
+      <input aria-label={`${cfg.name || "Value"} text`} value={String(shown.value)} onChange={(e) => setValue(e.target.value)} className={cx(field, "min-w-[160px] flex-1")} />
+    ) : (
+      <div className="flex min-w-[140px] flex-1 items-center gap-2">
+        <NumField value={typeof shown.value === "number" ? shown.value : 0} onValue={setValue} className="max-w-48 flex-1" />
+        {cfg.unit ? <span className="text-sm text-ink-3">{cfg.unit}</span> : null}
+      </div>
+    );
+
+  return (
+    <div contentEditable={false} data-calc={cfg.name} className="my-1.5 w-full rounded-md border border-line bg-surface px-3 py-2.5">
+      {cfg.label ? <p className="mb-1.5 text-xs text-ink-3">{cfg.label}</p> : null}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <input
+          value={nameDraft}
+          readOnly={!editable}
+          maxLength={60}
+          aria-label="Name"
+          placeholder="Name"
+          aria-invalid={res?.error?.includes("already called") || undefined}
+          onChange={(e) => setNameDraft(e.target.value)}
+          onBlur={commitName}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          className="h-8 w-28 min-w-0 shrink-0 rounded-sm border border-transparent bg-transparent px-1.5 text-base font-medium text-ink hover:border-line-input focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-accent-soft read-only:hover:border-transparent aria-invalid:border-danger"
+        />
+        {control}
+        <output aria-live="polite" className={cx("num ml-auto min-w-0 max-w-full break-words text-right text-md font-semibold", cfg.mode === "input" && cfg.input !== "slider" && "sr-only", cfg.mode === "input" && cfg.input === "slider" && "font-medium text-ink-2")}>
+          {cfg.mode === "input" && cfg.input === "slider" ? `${shown.value}${cfg.unit ? ` ${cfg.unit}` : ""}` : result}
+        </output>
+        {editable ? (
+          <RP.Root>
+            <RP.Trigger asChild>
+              <button type="button" aria-label="Calculation settings" className="inline-flex size-7 items-center justify-center rounded-sm text-ink-4 transition-colors hover:bg-hover hover:text-ink-2 aria-expanded:bg-hover">
+                <IconSliders size={14} />
+              </button>
+            </RP.Trigger>
+            <RP.Portal>
+              <RP.Content align="end" sideOffset={6} collisionPadding={12} className="pop-in z-50 max-h-[75dvh] w-80 max-w-[calc(100vw-24px)] overflow-y-auto rounded-md bg-overlay p-3 text-sm text-ink shadow-md">
+                <Settings cfg={cfg} save={save} />
+              </RP.Content>
+            </RP.Portal>
+          </RP.Root>
+        ) : null}
+      </div>
+      {res?.error ? (
+        <p role="alert" className="mt-1.5 text-sm text-danger-ink">
+          {res.error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+const plain = (cfg: CalcConfig) => {
+  const v = cfg.mode === "input" ? cfg.value : cfg.last && typeof cfg.last === "object" && !Array.isArray(cfg.last) && "error" in cfg.last ? null : (cfg.last as FValue | undefined);
+  const text = cfg.mode === "input" && cfg.input === "toggle" ? (cfg.value ? "true" : "false") : showValue(v as FValue, cfg);
+  return `${cfg.label || cfg.name || "Calculation"}: ${text}`;
+};
+
+export const calcBlock = createReactBlockSpec(
+  { type: "calc", propSchema: { config: { default: "{}" } }, content: "none" },
+  {
+    render: ({ block, editor }) => <CalcView editor={editor as unknown as Ed} id={block.id} raw={block.props.config} />,
+    toExternalHTML: ({ block }) => <p data-pbs-calc>{plain(parseCalc(block.props.config))}</p>,
+  },
+);

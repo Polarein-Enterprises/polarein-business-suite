@@ -4,7 +4,8 @@
  * message; unknown names suggest the closest match within 2 edits.
  */
 import type { FType, Prop as FullProp, PropConfig } from "../props/types";
-import { ANY, B, D, EMPTY, FUNCS, list, N, P, S, typeName, unify, type ParamKind, type T } from "./functions";
+import { FUNCS } from "./funcs";
+import { ANY, B, D, EMPTY, list, N, P, S, typeName, unify, type ParamKind, type T } from "./functions";
 import type { Node } from "./parser";
 
 /** Any property shape with these fields works (the registry's AnyProp, the server's rows of database_props). */
@@ -15,6 +16,12 @@ export type CheckOpts = {
   selfId?: string;
   /** Properties of the table each relation points at, for current.prop("X") on related pages. */
   related?: Record<string, Prop[]>;
+  /** Extra names the formula may read as bare identifiers, with their types (the graph's x). */
+  vars?: Record<string, T>;
+  /** Page calculations: a bare name that matches a property reads it, so `Price * Qty` works like `{Price} * {Qty}`. */
+  bareNames?: boolean;
+  /** Page calculations: lets column() and rowCount() through. */
+  page?: boolean;
 };
 export type CheckOut = { deps: string[]; type: T; volatile: boolean; errors: FormulaIssue[] };
 
@@ -160,6 +167,18 @@ export function check(ast: Node, props: Prop[], opts: CheckOpts = {}): CheckOut 
       case "id": {
         const t = scope.get(n.name);
         if (t) return t;
+        const v = opts.vars?.[n.name];
+        if (v) return v;
+        if (opts.bareNames) {
+          const hit = props.find((x) => x.name === n.name) ?? props.find((x) => x.name.toLowerCase() === n.name.toLowerCase());
+          if (hit && n.name !== "current" && n.name !== "index") {
+            Object.assign(n, { k: "prop", id: hit.id });
+            if (!deps.has(hit.id)) depSpan.set(hit.id, n);
+            deps.add(hit.id);
+            if (hit.id === opts.selfId) return err(n, `${hit.name} can't read itself.`);
+            return propType(hit);
+          }
+        }
         if (n.name === "current" || n.name === "index") return err(n, `${n.name} only works inside map, filter and the other list functions.`);
         if (FUNCS[n.name]) return err(n, `${n.name} is a function: write ${n.name}(…).`);
         const near = closest(n.name, [...scope.keys(), ...Object.keys(FUNCS)]);
@@ -226,6 +245,7 @@ export function check(ast: Node, props: Prop[], opts: CheckOpts = {}): CheckOut 
       const near = closest(n.name, [...Object.keys(FUNCS), "let", "lets"]);
       return err(n, `There is no function called "${n.name}".${near ? ` Did you mean ${near}?` : ""}`);
     }
+    if (fn.pageOnly && !opts.page) return err(n, `${n.name}() reads page tables, so it only works in page calculations.`);
     if (fn.volatile) volatile = true;
     const usage = `${n.name}(${fn.params.map((p) => p.name + (fn.variadic && p === fn.params.at(-1) ? ", …" : "")).join(", ")})`;
     const required = fn.params.filter((p) => !p.optional).length;
