@@ -1,23 +1,16 @@
 /*
- * 7.4 page analytics: what can happen to a page, and how often it is written down.
- * Shared by the app (src/server/analytics.ts), the collab process (server/collab.ts) and the panel. No imports,
- * so every one of them can load it.
+ * 7.4 page analytics: counters, not events. Per page (page_stats) and per page and person (page_person_stats) the
+ * app keeps counts and the latest times, upserted in place, so the data is bounded by pages and people x pages.
+ * The history of changes lives in audit_log. Shared by the app (src/server/analytics.ts), the collab process
+ * (server/collab.ts) and the panel. No imports, so every one of them can load it.
  */
 
-/** Kinds written to page_events. The timeline also shows kinds that come from audit_log (AUDIT_KIND). */
-export const EVENT_KINDS = ["view", "edit", "comment", "created", "renamed", "moved", "duplicated", "trashed", "restored", "exported", "shared", "unshared", "permission", "other"] as const;
+/** What the activity list shows: audit_log rows of a page, by kind. */
+export const EVENT_KINDS = ["comment", "exported", "shared", "unshared", "permission", "other"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const KIND_LABEL: Record<EventKind, string> = {
-  view: "Viewed",
-  edit: "Edited",
   comment: "Commented",
-  created: "Created",
-  renamed: "Renamed",
-  moved: "Moved",
-  duplicated: "Duplicated",
-  trashed: "Moved to Trash",
-  restored: "Restored",
   exported: "Exported",
   shared: "Shared",
   unshared: "Unshared",
@@ -25,13 +18,10 @@ export const KIND_LABEL: Record<EventKind, string> = {
   other: "Other",
 };
 
-/** Filter chips in the timeline: a label and the kinds it covers. */
+/** Filter chips in the activity list: a label and the kinds it covers. */
 export const KIND_FILTERS: { id: string; label: string; kinds: EventKind[] }[] = [
-  { id: "view", label: "Views", kinds: ["view"] },
-  { id: "edit", label: "Edits", kinds: ["edit"] },
-  { id: "comment", label: "Comments", kinds: ["comment"] },
   { id: "sharing", label: "Sharing and access", kinds: ["shared", "unshared", "permission"] },
-  { id: "lifecycle", label: "Created, renamed, moved", kinds: ["created", "renamed", "moved", "duplicated", "trashed", "restored"] },
+  { id: "comment", label: "Comments", kinds: ["comment"] },
   { id: "exported", label: "Exports", kinds: ["exported"] },
 ];
 
@@ -50,42 +40,46 @@ export const AUDIT_KIND: Record<string, EventKind> = {
   "table.import": "other",
 };
 
-/**
- * How views and edits fold together. A view is one per person and page per 30 minutes (the window starts at the
- * first view); edits join one row while the person keeps editing with gaps under 5 minutes (the window slides).
- */
-export const DEBOUNCE = {
-  view: { seconds: 30 * 60, slide: false },
-  edit: { seconds: 5 * 60, slide: true },
-  /** Typing a title saves as you go: one row per renaming, keeping the first "from". */
-  renamed: { seconds: 5 * 60, slide: true },
-} as const;
+/** A view counts once per person and page per 30 minutes; an edit once per 5-minute stretch (the stretch slides while they keep editing). */
+export const DEBOUNCE = { view: { seconds: 30 * 60 }, edit: { seconds: 5 * 60 } } as const;
 export type DebouncedKind = keyof typeof DEBOUNCE;
 
 /**
- * One debounced event as a single statement: counts up the person's latest row of this kind if it is inside the
- * window, else adds a row. Params: $1 page, $2 person, $3 kind, $4 window seconds, $5 slide, $6 detail (JSON text).
- * A text statement so the app (drizzle's client) and the collab process (postgres.js) run the same SQL.
+ * A view as one atomic statement. Params: $1 page, $2 person, $3 window seconds. The person's row is upserted and only
+ * counts (and only then touches the page's row) when their last view is older than the window.
+ * Text statements so the app (drizzle's client) and the collab process (postgres.js) run the same SQL.
  */
-export const EVENT_UPSERT_SQL = `
-with upd as (
-  update page_events set at = case when $5::boolean then now() else at end, count = count + 1, detail = detail || ($6::text::jsonb - 'from')
-  where id = (select id from page_events where page_id = $1::uuid and user_id = $2::uuid and kind = $3::text
-              and at > now() - make_interval(secs => $4::int) order by at desc limit 1)
-  returning id)
-insert into page_events (page_id, user_id, kind, detail)
-select $1::uuid, $2::uuid, $3::text, $6::text::jsonb where not exists (select 1 from upd)`;
+export const VIEW_SQL = `
+with p as (
+  insert into page_person_stats (page_id, user_id, views, last_viewed_at) values ($1::uuid, $2::uuid, 1, now())
+  on conflict (page_id, user_id) do update set views = page_person_stats.views + 1, last_viewed_at = now()
+  where page_person_stats.last_viewed_at is null or page_person_stats.last_viewed_at < now() - make_interval(secs => $3::int)
+  returning 1)
+insert into page_stats (page_id, view_count, last_viewed_at, last_viewed_by)
+select $1::uuid, 1, now(), $2::uuid from p
+on conflict (page_id) do update set view_count = page_stats.view_count + 1, last_viewed_at = now(), last_viewed_by = $2::uuid`;
 
-/** The params for EVENT_UPSERT_SQL, all as strings so any driver sends them the same way. */
-export const eventParams = (pageId: string, userId: string, kind: DebouncedKind, detail: Record<string, unknown> = {}) => {
-  const d = DEBOUNCE[kind];
-  return [pageId, userId, kind, String(d.seconds), String(d.slide), JSON.stringify(detail)];
-};
+/**
+ * An edit: the person's last_edited_at always moves to now (the window slides); the counts go up only when the
+ * previous edit was older than the window. Same params as VIEW_SQL.
+ * ponytail: the page-level count reads the person's old time without a lock, so two simultaneous first edits by one person
+ * can count the page twice (the person's own count stays exact). Edits are saved per person one at a time, so left as is.
+ */
+export const EDIT_SQL = `
+with old as (select last_edited_at from page_person_stats where page_id = $1::uuid and user_id = $2::uuid),
+p as (
+  insert into page_person_stats (page_id, user_id, edits, last_edited_at) values ($1::uuid, $2::uuid, 1, now())
+  on conflict (page_id, user_id) do update set last_edited_at = now(),
+    edits = page_person_stats.edits + case when page_person_stats.last_edited_at is null or page_person_stats.last_edited_at < now() - make_interval(secs => $3::int) then 1 else 0 end
+  returning 1)
+insert into page_stats (page_id, edit_count, last_edited_at, last_edited_by)
+select $1::uuid, case when exists (select 1 from old where old.last_edited_at >= now() - make_interval(secs => $3::int)) then 0 else 1 end, now(), $2::uuid from p
+on conflict (page_id) do update set edit_count = page_stats.edit_count + excluded.edit_count, last_edited_at = now(), last_edited_by = $2::uuid`;
+
+export const STAT_SQL = { view: VIEW_SQL, edit: EDIT_SQL } as const;
+/** The params for VIEW_SQL / EDIT_SQL, as strings so any driver sends them the same way. */
+export const statParams = (pageId: string, userId: string, kind: DebouncedKind) => [pageId, userId, String(DEBOUNCE[kind].seconds)];
 
 /** Setting key in workspaces.settings: false stops recording views (edits and the audit trail carry on). */
 export const TRACK_VIEWS_KEY = "analytics.trackViews";
 export const tracksViews = (settings: unknown) => (settings as Record<string, unknown> | null)?.[TRACK_VIEWS_KEY] !== false;
-
-export const RANGES = ["7d", "28d", "90d", "all"] as const;
-export type Range = (typeof RANGES)[number];
-export const RANGE_LABEL: Record<Range, string> = { "7d": "7 days", "28d": "28 days", "90d": "90 days", all: "All time" };
