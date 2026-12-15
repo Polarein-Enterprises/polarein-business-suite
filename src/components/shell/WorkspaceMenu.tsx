@@ -13,14 +13,15 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Kbd } from "@/components/ui/Kbd";
-import { LogoMark } from "@/components/ui/Logo";
+import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { IconCheck, IconChevronDown, IconPlus } from "@/components/ui/icons";
 import { itemClass, menuClass } from "@/components/database/AddMenu";
 
 export type Account = {
   email: string;
   currentId: string;
-  workspaces: { id: string; name: string; members: number }[];
+  /** logoUrl / icon: the organisation's mark (Settings ▸ Organisation ▸ General); its initial when neither is set. */
+  workspaces: { id: string; name: string; members: number; logoUrl?: string; icon?: string }[];
   /** The PBS Bugs "Report a bug" form's token, when this workspace has it (the account menu's Report a bug / Send feedback). */
   bugForm: string | null;
   /** The "PBS — Home" page (the account menu's What's new). */
@@ -29,12 +30,14 @@ export type Account = {
 /** Opens the Create workspace dialog from elsewhere (the account menu's Switch workspace submenu). */
 export const CREATE_WORKSPACE_EVENT = "pbs:create-workspace";
 
-function Initial({ name, size = 20 }: { name: string; size?: number }) {
-  return (
+/** An organisation's logo, else its icon, else its initial. */
+export function OrgMark({ name, logoUrl, icon, size = 20 }: { name: string; logoUrl?: string; icon?: string; size?: number }) {
+  const initial = (
     <span aria-hidden style={{ width: size, height: size }} className="grid shrink-0 place-items-center rounded-xs bg-active text-xs font-semibold text-ink-2">
       {(name.trim()[0] ?? "?").toUpperCase()}
     </span>
   );
+  return <TeamspaceIcon emoji={icon} url={logoUrl} size={size} fallback={initial} />;
 }
 
 export function WorkspaceMenu({ account, workspaceName }: { account: Account; workspaceName: string }) {
@@ -72,13 +75,14 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const current = account.workspaces.find((w) => w.id === account.currentId);
   const mod = typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform) ? "⌘⇧" : "Ctrl+Shift+";
   return (
     <>
       <DM.Root>
         <DM.Trigger className="sb-row h-8! flex-1 text-ink! outline-none hover:bg-hover data-[state=open]:bg-hover" title={workspaceName} aria-busy={pending || undefined}>
           <span className="sb-ico">
-            <LogoMark size={20} />
+            <OrgMark name={workspaceName} logoUrl={current?.logoUrl} icon={current?.icon} />
           </span>
           <span className="sb-label font-semibold">{workspaceName}</span>
           <IconChevronDown size={14} className="sb-label ml-auto shrink-0 text-ink-4" />
@@ -90,7 +94,7 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
             </div>
             {account.workspaces.map((w, i) => (
               <DM.Item key={w.id} className={itemClass} textValue={w.name} onSelect={() => go(w.id)}>
-                <Initial name={w.name} />
+                <OrgMark name={w.name} logoUrl={w.logoUrl} icon={w.icon} />
                 <span className="flex min-w-0 flex-1 flex-col py-1 leading-tight">
                   <span className="truncate text-ink">{w.name}</span>
                   <span className="num text-xs text-ink-3">

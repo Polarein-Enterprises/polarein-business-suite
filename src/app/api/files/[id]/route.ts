@@ -5,9 +5,9 @@
  */
 import { z } from "zod";
 import { contentDisposition, isInline, parseRange } from "@/lib/files";
-import { openFile, requireFile } from "@/server/files";
+import { openFile, orgLogoFile, requireFile } from "@/server/files";
 import { AppError } from "@/server/pages";
-import { getCurrentUser } from "@/server/session";
+import { getCurrentUser, getSignedInEmail } from "@/server/session";
 
 const notFound = () => Response.json({ error: "This file doesn't exist or you can't open it." }, { status: 404 });
 
@@ -18,8 +18,10 @@ export async function GET(request: Request, ctx: RouteContext<"/api/files/[id]">
   try {
     file = await requireFile(await getCurrentUser(), id);
   } catch (e) {
-    if (e instanceof AppError) return notFound();
-    throw e;
+    if (!(e instanceof AppError)) throw e;
+    // The workspace switcher shows the logos of my other organisations too.
+    file = await orgLogoFile(await getSignedInEmail(), id);
+    if (!file) return notFound();
   }
   const stored = await openFile(file.storageKey);
   if (!stored) return notFound();

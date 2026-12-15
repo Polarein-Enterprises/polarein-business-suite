@@ -37,7 +37,7 @@ import {
   IconWorkspace,
 } from "@/components/ui/icons";
 import { setDrawer } from "./SidebarCollapse";
-import { CREATE_WORKSPACE_EVENT, type Account } from "./WorkspaceMenu";
+import { CREATE_WORKSPACE_EVENT, OrgMark, type Account } from "./WorkspaceMenu";
 
 type Row = { label: string; icon?: ReactNode; hint?: string; href?: string; newTab?: boolean; checked?: boolean; run?: () => void; sub?: Row[] };
 type InstallPrompt = Event & { prompt: () => Promise<void> };
@@ -55,14 +55,6 @@ function Avatar({ name }: { name: string }) {
   return (
     <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-full bg-accent-soft text-[9px] font-semibold text-accent">
       {initials(name)}
-    </span>
-  );
-}
-
-function Tile({ name }: { name: string }) {
-  return (
-    <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-xs bg-active text-xs font-semibold text-ink-2">
-      {(name.trim()[0] ?? "?").toUpperCase()}
     </span>
   );
 }
@@ -248,7 +240,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         sub: [
           ...account.workspaces.map((w, i) => ({
             label: w.name,
-            icon: <Tile name={w.name} />,
+            icon: <OrgMark name={w.name} logoUrl={w.logoUrl} icon={w.icon} />,
             checked: w.id === account.currentId,
             hint: i < 9 ? `${mac ? "⌘⇧" : "Ctrl+Shift+"}${i + 1}` : undefined,
             run: () => w.id !== account.currentId && after(switchWorkspace(w.id), () => router.push("/")),
@@ -256,7 +248,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
           { label: "Create workspace", icon: <IconPlus size={16} />, run: () => window.dispatchEvent(new Event(CREATE_WORKSPACE_EVENT)) },
         ],
       },
-      { label: "Invite teammates", icon: <IconUserPlus size={20} />, href: "/people" },
+      { label: "Invite teammates", icon: <IconUserPlus size={20} />, href: "/settings/organisation/members" },
       { label: "Templates", icon: <IconTemplate size={20} />, href: "/templates" },
       { label: "Trash", icon: <IconTrash size={20} />, href: "/trash" },
       { label: "Get the app", icon: <IconDownload size={20} />, run: () => setInstall(true) },

@@ -9,6 +9,7 @@ import { and, asc, count, eq, gt, inArray, lt } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { cache } from "react";
 import { hashToken, isToken, newToken, SESSION_COOKIE, SESSION_DAYS } from "@/lib/auth";
+import { orgMark } from "@/lib/org";
 import { db, schema } from "./db";
 
 const { sessions, users, workspaces } = schema;
@@ -59,14 +60,18 @@ export const memberships = cache((email: string) =>
   db.select().from(users).where(and(eq(users.email, email), eq(users.active, true))).orderBy(asc(users.createdAt)),
 );
 
-/** The workspace switcher's list: each of this email's workspaces with its name and active member count. */
+/** The workspace switcher's list: each of this email's workspaces with its name, logo or icon, and active member count. */
 export async function workspaceList(email: string) {
   const rows = await memberships(email);
   if (!rows.length) return [];
   const ids = rows.map((r) => r.workspaceId);
   const [names, counts] = await Promise.all([
-    db.select({ id: workspaces.id, name: workspaces.name }).from(workspaces).where(inArray(workspaces.id, ids)),
+    db.select({ id: workspaces.id, name: workspaces.name, settings: workspaces.settings }).from(workspaces).where(inArray(workspaces.id, ids)),
     db.select({ id: users.workspaceId, n: count() }).from(users).where(and(inArray(users.workspaceId, ids), eq(users.active, true))).groupBy(users.workspaceId),
   ]);
-  return rows.map((r) => ({ id: r.workspaceId, name: names.find((w) => w.id === r.workspaceId)?.name ?? "Workspace", members: counts.find((c) => c.id === r.workspaceId)?.n ?? 0 }));
+  return rows.map((r) => {
+    const w = names.find((x) => x.id === r.workspaceId);
+    const name = w?.name ?? "Workspace";
+    return { id: r.workspaceId, name, members: counts.find((c) => c.id === r.workspaceId)?.n ?? 0, ...orgMark(w?.settings) };
+  });
 }
