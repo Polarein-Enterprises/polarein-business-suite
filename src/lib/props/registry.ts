@@ -17,6 +17,7 @@
  *   created_*, edited_*, unique_id   row.meta (pages columns); formula, rollup: row.computed
  */
 import { z } from "zod";
+import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { formatDuration, formatNumber, parseDuration, parseNumber } from "../number-format";
 import { toText, type FValue as FValue1B } from "../formula";
 import {
@@ -840,7 +841,11 @@ export const valueOf = (row: AnyRow, prop: AnyProp) => REGISTRY[prop.type].read(
 export const textOf = (prop: AnyProp, v: unknown, ctx?: PropCtx) => (v === null || v === undefined ? "" : REGISTRY[prop.type].text(prop, v, ctx));
 export const cleanValue = (prop: AnyProp, v: unknown) => REGISTRY[prop.type].clean(prop, v);
 /** Validates a config sent for a column of this type. Throws a ZodError on bad input. */
-export const parseConfig = (type: PropType, raw: unknown): PropConfig => REGISTRY[type].configSchema.parse(raw ?? {});
+export const parseConfig = (type: PropType, raw: unknown): PropConfig => {
+  const c = REGISTRY[type].configSchema.parse(raw ?? {});
+  const icon = (raw as { icon?: unknown } | null)?.icon; // every type can carry a label icon
+  return typeof icon === "string" && isIconEmojiValue(icon) ? { ...c, icon } : c;
+};
 /** The result type a formula or rollup's values are filtered and totalled as. */
 function asType(p: AnyProp): PropType {
   if (p.type === "rollup") {
