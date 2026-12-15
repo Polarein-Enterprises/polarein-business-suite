@@ -586,7 +586,7 @@ function TrashList({ items, timeZone, onChanged }: { items: MeetingListItem[]; t
       <Dialog
         open={Boolean(confirm)}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title="Delete this meeting forever?"
+        title={confirm ? `Delete "${displayTitle(confirm.title, new Date(confirm.heldAt), timeZone)}" forever?` : "Delete this meeting forever?"}
         description="The notes, transcript, summary and audio are removed. This can't be undone."
         footer={
           <>

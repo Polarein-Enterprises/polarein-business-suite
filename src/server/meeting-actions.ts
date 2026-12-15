@@ -6,6 +6,7 @@
  */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { limited } from "@/lib/meetings/ratelimit";
 import { signStreamToken, type RtRole } from "@/lib/meetings/rt-token";
 import type { MeetingSettings } from "@/lib/meetings/settings";
 import * as admin from "./meetings/admin";
@@ -37,6 +38,11 @@ async function run<T>(fn: (user: Awaited<ReturnType<typeof getCurrentUser>>) => 
   }
 }
 
+/** Calls that reach Claude, a calendar provider, mail or other people: at most `max` a minute per person and kind. */
+function throttle(user: { id: string }, kind: string, max: number) {
+  if (limited(`${kind}:${user.id}`, max)) throw new MeetingError("LIMIT", "You're doing that too often. Wait a minute and try again.");
+}
+
 /* Gateway tokens -------------------------------------------------------------------------------------------- */
 
 /** A 60-second token for the live socket: capture for the owner while recording, else watch. */
@@ -58,10 +64,10 @@ export const listPageMeetings = async (pageId: string, cursor?: string) => run(a
 export const listTeamspaceMeetings = async (teamspaceId: string, cursor?: string) => run((u) => svc.listMeetings(u, { teamspaceId, limit: 10, cursor }));
 export const searchMeetings = async (q: string) => run((u) => svc.searchMeetings(u, q));
 /** MT-19: a question answered from the meetings the person can open, with cited sources. */
-export const askMeetings = async (input: unknown) => run((u) => ask.askMeetings(u, input));
+export const askMeetings = async (input: unknown) => run((u) => (throttle(u, "ask", 10), ask.askMeetings(u, input)));
 export const getMeeting = async (id: string) => run((u) => svc.getMeeting(u, id));
-export const startMeeting = async (input: unknown) => run((u) => svc.startMeeting(u, input), "/meetings");
-export const regenerateJoinLink = async (id: string, platform?: "jitsi" | "google_meet" | "zoom" | "teams") => run(async (u) => { const r = await link.regenerateLink(u, id, platform); return r.ok ? { ok: true as const } : { ok: false as const, message: r.message }; }, "/meetings");
+export const startMeeting = async (input: unknown) => run((u) => (throttle(u, "create", 30), svc.startMeeting(u, input)), "/meetings");
+export const regenerateJoinLink = async (id: string, platform?: "jitsi" | "google_meet" | "zoom" | "teams") => run(async (u) => { throttle(u, "link", 10); const r = await link.regenerateLink(u, id, platform); return r.ok ? { ok: true as const } : { ok: false as const, message: r.message }; }, "/meetings");
 export const removeJoinLink = async (id: string) => run((u) => link.removeLink(u, id), "/meetings");
 export const shareJoinLink = async (id: string) => run((u) => link.shareJoinLink(u, id));
 export const startUpload = async (input: unknown) => run((u) => svc.startRecordingUpload(u, input), "/meetings");
@@ -77,7 +83,7 @@ export const assignSpeaker = async (id: string, label: string, attendeeId: strin
 export const deleteMeeting = async (id: string) => run((u) => svc.deleteMeeting(u, id), "/meetings");
 export const restoreMeeting = async (id: string) => run((u) => svc.restoreMeeting(u, id), "/meetings");
 export const deleteMeetingForever = async (id: string) => run((u) => svc.deleteMeetingForever(u, id), "/meetings");
-export const scheduleMeeting = async (input: unknown) => run((u) => svc.scheduleMeeting(u, input), "/meetings");
+export const scheduleMeeting = async (input: unknown) => run((u) => (throttle(u, "create", 30), svc.scheduleMeeting(u, input)), "/meetings");
 export const cancelMeeting = async (id: string) => run((u) => svc.cancelMeeting(u, id), "/meetings");
 export const beginScheduledMeeting = async (id: string, input: unknown) => run((u) => svc.beginScheduledMeeting(u, id, input), "/meetings");
 /** Who gains and who loses access if the meeting moves (for the confirm dialog), then the move itself. Owner only. */
@@ -93,17 +99,18 @@ export const removeAttendee = async (id: string, attendeeId: string) => run(asyn
 export const setAttendeeRole = async (id: string, attendeeId: string, role: string) => run(async (u) => (await people.setAttendeeRole(u, id, attendeeId, role), true));
 export const respondRsvp = async (id: string, rsvp: string) => run((u) => people.respondRsvp(u, id, rsvp), "/inbox");
 export const transferOwnership = async (id: string, toUserId: string) => run(async (u) => (await people.transferOwnership(u, id, toUserId), true), "/meetings");
-export const inviteClient = async (id: string, input: unknown) => run((u) => people.inviteClient(u, id, input));
+export const inviteClient = async (id: string, input: unknown) => run((u) => (throttle(u, "invite", 10), people.inviteClient(u, id, input)));
 export const getSharing = async (id: string) => run((u) => sharing.getSharing(u, id));
 export const shareMeeting = async (id: string, input: unknown) => run((u) => sharing.shareMeeting(u, id, input));
 export const updateShare = async (id: string, shareId: string, patch: unknown) => run(async (u) => (await sharing.updateShare(u, id, shareId, patch), true));
 export const removeShare = async (id: string, shareId: string) => run(async (u) => (await sharing.removeShare(u, id, shareId), true));
 export const previewAsClient = async (id: string, scope: unknown) => run((u) => sharing.previewAsClient(u, id, scope));
 /** Drop the join link on people, or Share link to…: an in-app note each. Returns needsAdd until the caller confirms adding them. */
-export const shareLinkTo = async (id: string, userIds: string[], addMissing = false) => run((u) => link.shareLinkTo(u, id, userIds, { addMissing }));
+export const shareLinkTo = async (id: string, userIds: string[], addMissing = false) => run((u) => (throttle(u, "notify", 20), link.shareLinkTo(u, id, userIds, { addMissing })));
 /** Opt-in "Email the link", only when the organisation has email set up (Settings, Email). */
 export const emailJoinLink = async (id: string, userIds: string[]) =>
   run(async (u) => {
+    throttle(u, "email", 5);
     const { emailConfig, emailReady, deliver } = await import("./mailer");
     const { headers } = await import("next/headers");
     const cfg = await emailConfig(u.workspaceId);
@@ -132,11 +139,11 @@ export const saveEnhancedNotes = async (id: string, content: unknown) => run((u)
 export const keepAiBlocks = async (id: string, ids: string[] | "all") => run((u) => svc.keepAiBlocks(u, id, ids));
 export const removeAiBlocks = async (id: string, ids: string[] | "all") => run((u) => svc.removeAiBlocks(u, id, ids));
 export const setNotesView = async (id: string, view: "enhanced" | "original") => run((u) => svc.setNotesView(u, id, view));
-export const enhanceNotes = async (id: string) => run((u) => sum.requestEnhance(u, id));
+export const enhanceNotes = async (id: string) => run((u) => (throttle(u, "ai", 10), sum.requestEnhance(u, id)));
 
 /* Summary and action items ----------------------------------------------------------------------------------- */
 
-export const requestSummary = async (id: string, trigger: "regenerate" | "retry", noteKind?: string | null) => run((u) => sum.requestSummary(u, id, trigger === "retry" ? "retry" : "regenerate", u.id, noteKind));
+export const requestSummary = async (id: string, trigger: "regenerate" | "retry", noteKind?: string | null) => run((u) => (throttle(u, "ai", 10), sum.requestSummary(u, id, trigger === "retry" ? "retry" : "regenerate", u.id, noteKind)));
 export const addManualPoint = async (id: string, input: unknown) => run((u) => sum.addManualPoint(u, id, input));
 export const updateSummary = async (summaryId: string, patch: unknown) => run((u) => sum.updateSummary(u, summaryId, patch));
 export const listSummaryVersions = async (id: string) => run((u) => sum.listSummaryVersions(u, id));

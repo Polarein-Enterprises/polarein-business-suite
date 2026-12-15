@@ -82,7 +82,7 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
   const when = `${fmtDate(m.heldAt, tz, { weekday: "short", day: "numeric", month: "short" })}, ${timeText({ id: view.id, status: m.status, heldAt: m.heldAt, scheduledEnd: m.scheduledEnd, summaryStatus: m.summaryStatus, joinUrl: m.joinUrl, recordedMs: m.recordedMs }, tz)}`;
   const joinable = Boolean(m.joinUrl) && (m.status === "scheduled" || m.status === "recording" || m.status === "paused");
   const menu = true; // Export PDF is for everyone who can open the meeting; the rest of the menu checks level itself.
-  const cancel = () => void act(cancelMeeting(view.id), fail).then((r) => (setDialog(null), r !== undefined && onChanged()));
+  const cancel = () => (setDialog(null), void act(cancelMeeting(view.id), fail).then((r) => r !== undefined && onChanged()));
   return (
     <header className="flex flex-col gap-3">
       <div className="flex items-center gap-1">

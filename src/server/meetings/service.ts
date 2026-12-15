@@ -1089,7 +1089,7 @@ export async function getMeeting(user: User, meetingId: string) {
       actionItemsSent: m.actionItemsSent,
       failureReason: m.failureReason,
       consentText: m.consentText,
-      phoneNumber: m.phoneNumber,
+      phoneNumber: scope.transcript ? m.phoneNumber : null,
       scheduledEnd: m.scheduledEnd?.toISOString() ?? null,
       timeZone: m.timeZone,
       // Agenda, place and link come with the share's checkboxes; a client sees the link only while the meeting is scheduled or live.
@@ -1111,7 +1111,7 @@ export async function getMeeting(user: User, meetingId: string) {
       channels: r.channels,
       durationMs: r.durationMs,
       pauses: r.pauses,
-      sourceName: r.sourceName,
+      sourceName: scope.transcript ? r.sourceName : null,
       audio: scope.audio ? Object.keys(r.finalFiles) : [],
       totalBytes: a.isOwner ? r.totalBytes : null,
       deleteAfter: r.deleteAfter,
