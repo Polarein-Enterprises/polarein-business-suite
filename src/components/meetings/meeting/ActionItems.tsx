@@ -13,6 +13,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconPlus, IconWarning } from "@/components/ui/icons";
 import { Chips } from "./Summary";
+import { ReviewTasks } from "./ReviewTasks";
 import { act, type Person, type View } from "./shared";
 
 type Row = Extract<Awaited<ReturnType<typeof listActionItems>>, { ok: true }>["data"][number];
@@ -25,6 +26,7 @@ export function ActionItems({ view, people, startOf, onJump, notify, fail }: { v
   const [rows, setRows] = useState<Row[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [sendOpen, setSendOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
   const load = async () => {
     const r = await act(listActionItems(view.id), fail);
@@ -74,7 +76,9 @@ export function ActionItems({ view, people, startOf, onJump, notify, fail }: { v
             className={cx(cell, "w-full text-base")}
           />
           <span className="flex flex-wrap items-center gap-x-2 px-1.5 text-xs text-ink-3">
-            {item.source === "ai" ? "From the summary" : "Added by hand"}
+            {item.source === "ai" ? "From the notes" : "Added by hand"}
+            {item.priority ? <span className="capitalize">· {item.priority}</span> : null}
+            {item.status === "suggested" ? <span className="text-warning-ink">· Suggested to a team owner, waiting</span> : null}
             <Chips ids={item.sourceSegmentIds} startOf={startOf} onJump={onJump} />
             {item.sendError && !isSent ? <span className="text-danger-ink">{item.sendError}</span> : null}
           </span>
@@ -132,8 +136,11 @@ export function ActionItems({ view, people, startOf, onJump, notify, fail }: { v
         {canEdit ? (
           <>
             <Button size="sm" variant="ghost" icon={<IconPlus size={14} />} onClick={() => void add()}>Add action item</Button>
-            <Button size="sm" variant="primary" disabled={!sendable.length} onClick={() => (picked.size || setPicked(new Set(sendable.map((r) => r.item.id))), setSendOpen(true))}>
-              Send to tasks
+            <Button size="sm" variant="ghost" disabled={!sendable.length} onClick={() => (picked.size || setPicked(new Set(sendable.map((r) => r.item.id))), setSendOpen(true))}>
+              Send to one table
+            </Button>
+            <Button size="sm" variant="primary" disabled={!live.some((r) => r.item.status !== "sent")} onClick={() => setReviewOpen(true)}>
+              Review and create tasks
             </Button>
           </>
         ) : null}
@@ -148,6 +155,7 @@ export function ActionItems({ view, people, startOf, onJump, notify, fail }: { v
           {showDismissed ? <ul className="flex flex-col">{dismissed.map(renderRow)}</ul> : null}
         </div>
       ) : null}
+      {reviewOpen ? <ReviewTasks view={view} onClose={() => setReviewOpen(false)} onDone={(m) => (notify(m), void load())} fail={fail} /> : null}
       {sendOpen ? (
         <SendDialog
           view={view}

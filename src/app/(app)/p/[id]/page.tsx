@@ -1,3 +1,5 @@
+import { newFromMeetingsToday, rowOrigin } from "@/server/meetings/tasks";
+import Link from "next/link";
 import { and, eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, schema } from "@/server/db";
@@ -112,6 +114,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         showDescription={page.pageOptions?.showDescription !== false}
         commentCounts={await rowCommentCounts(rowIds)}
         exportOff={exportOff}
+        meetingStrip={await newFromMeetingsToday(user.workspaceId, page.id)}
       />
       </>
     );
@@ -119,6 +122,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const [row, extras] = page.deletedAt ? [null, null] : await Promise.all([getRowContext(user, page), getPageExtras(user, page)]);
   const dbAccess = row ? await pageAccess(user, row.database.id) : null;
   const schemaEditable = Boolean(dbAccess?.level && atLeast(dbAccess.level, "edit") && atLeast(level, "edit") && !dbAccess.page.pageOptions?.dbLocked);
+  const origin = row ? await rowOrigin(page.id) : null;
   return (
     <PageView
       titleLock={row?.titleLock ?? undefined}
@@ -130,7 +134,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       userName={user.name}
       {...extras}
       titleAdornment={row ? <RepeatMenu rowId={page.id} /> : undefined}
-      properties={row ? <div className="flex flex-col gap-2"><div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} canEditSchema={schemaEditable} /></div></div> : null}
+      properties={row ? <div className="flex flex-col gap-2">{origin ? <Link href={`/meetings/${origin.meetingId}`} className="inline-flex h-6 w-fit max-w-full items-center gap-1 truncate rounded-full bg-surface-sunken px-2.5 text-xs text-ink-2 hover:text-ink">From meeting{origin.title ? `: ${origin.title}` : ""}</Link> : null}<div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} canEditSchema={schemaEditable} /></div></div> : null}
       level={level}
       publicLink={publicLink}
       exportOff={exportOff}

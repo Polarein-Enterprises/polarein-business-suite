@@ -44,6 +44,18 @@ export const STARTER_TEMPLATES: StarterTemplate[] = [
     sections: [s("s1", "How it's going", "text"), s("s2", "Topics"), s("s3", "Action items", "action_items")],
   },
   {
+    name: "Planning",
+    description: "Sprint or project planning: goals, scope, estimates and risks.",
+    iconEmoji: "🗓️",
+    sections: [s("s1", "Goals", "list"), s("s2", "Scope in and out", "list"), s("s3", "Estimates and owners", "list"), s("s4", "Risks and dependencies", "list"), s("s5", "Decisions", "decisions"), s("s6", "Action items", "action_items")],
+  },
+  {
+    name: "Retro",
+    description: "Look back: what went well, what did not, what to try.",
+    iconEmoji: "🔁",
+    sections: [s("s1", "What went well", "list"), s("s2", "What did not", "list"), s("s3", "Ideas", "list"), s("s4", "Agreed experiments", "decisions"), s("s5", "Action items", "action_items")],
+  },
+  {
     name: "Phone call",
     description: "A phone call, uploaded or from the phone system.",
     iconEmoji: "📞",
