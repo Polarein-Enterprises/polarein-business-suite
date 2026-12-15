@@ -10,7 +10,7 @@ export const MAX_IMPORT_ROWS = 5000;
 /** New select / multi-select / status options one import may add to a column; past this a new column becomes text. */
 export const MAX_NEW_OPTIONS = 200;
 
-/** Column types an import can fill. Read-only, relation, person and file columns aren't offered. */
+/** Column types an import creates or fills with plain values. Existing Person and Relation columns fill by matching (import-mapping.ts). */
 export const IMPORTABLE_TYPES: PropType[] = ["title", "text", "number", "duration", "select", "multi_select", "status", "date", "checkbox", "url", "email", "phone"];
 
 /** How 01/02/2026 reads: 1 Feb (dmy, en-IN, the default) or 2 Jan (mdy). */
@@ -33,6 +33,9 @@ export type DuplicateMatch = {
 
 /** A cell the import couldn't read; it's left empty. row is the spreadsheet row (header = row 1). */
 export type CellError = { sheet: string; row: number; column: string; value: string; error: string };
+
+/** Person / Relation values nothing matched, per source column; they're left out of the cell. */
+export type UnmatchedCells = { column: string; count: number }[];
 
 export type SheetPreview = {
   name: string;

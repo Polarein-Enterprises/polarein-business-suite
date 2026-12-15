@@ -5,21 +5,24 @@ import "server-only";
  * Not Server Actions: every export takes an already-checked user and target.
  * Each import is one transaction: a multi-sheet workbook makes all its tables or none.
  */
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateNKeysBetween } from "fractional-indexing";
 import { z } from "zod";
-import { IMPORTABLE_TYPES, MAX_IMPORT_SHEETS, MAX_NEW_OPTIONS, type CellError, type DateOrder, type DuplicateMatch, type SheetPreview } from "@/lib/import-types";
+import { cleanValue } from "@/lib/db-props";
+import { MAPPABLE_TYPES, matchCell, nameIndex, resolveNewColumn } from "@/lib/import-mapping";
+import { IMPORTABLE_TYPES, MAX_IMPORT_SHEETS, MAX_NEW_OPTIONS, type CellError, type DateOrder, type DuplicateMatch, type SheetPreview, type UnmatchedCells } from "@/lib/import-types";
 import type { Prop, PropType } from "@/lib/props/types";
 import { defaultSpec, validateViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
 import { AppError, lastSiblingPosition, requireUnlockedSchema } from "./pages";
+import { setRowLinks, viewableRowIds } from "./relations";
 import type { CurrentUser } from "./session";
 import { coerceImportedCell, detectImportDuplicates, inferColumnType, mergePreview, newOptionNames, planMerge, type ParsedSheet } from "./spreadsheet";
 import { nextRowNumbers, recompute } from "./table-engine";
 import { loadRows } from "./views";
 
-const { auditLog, databaseProps, databaseViews, pages } = schema;
+const { auditLog, databaseProps, databaseViews, pages, rowLinks, users } = schema;
 type Table = typeof pages.$inferSelect;
 type Home = { teamspaceId: string | null; ownerId: string | null };
 const importable = z.enum(IMPORTABLE_TYPES as [PropType, ...PropType[]]);
@@ -64,11 +67,27 @@ export const newConfigSchema = z.object({
     .max(MAX_IMPORT_SHEETS),
 });
 
-/** Coerces every mapped cell; unreadable cells are left empty and reported (a bad date never fails the import). */
-function readRows(sheet: ParsedSheet, cols: [string, Prop][], titleProp: Prop | undefined, order: DateOrder, errors: CellError[]) {
+/** Person and Relation columns: lowercased name / email / row title → id, per prop id. */
+type Lookups = Map<string, Map<string, string>>;
+
+/**
+ * Coerces every mapped cell; unreadable cells are left empty and reported (a bad date never fails the import).
+ * Person and Relation cells go through `lookups`; parts nothing matches are left out and counted in `unmatched`.
+ * Relation ids go to `links` (they live in row_links, not props).
+ */
+function readRows(
+  sheet: ParsedSheet,
+  cols: [string, Prop][],
+  titleProp: Prop | undefined,
+  order: DateOrder,
+  errors: CellError[],
+  lookups: Lookups = new Map(),
+  unmatched = new Map<string, number>(),
+) {
   return sheet.rows.map((r, rowIndex) => {
     let title = "";
     const cells: Record<string, unknown> = {};
+    const links: Record<string, string[]> = {};
     for (const [header, p] of cols) {
       const raw = r[header] ?? "";
       if (p.id === titleProp?.id) {
@@ -76,15 +95,56 @@ function readRows(sheet: ParsedSheet, cols: [string, Prop][], titleProp: Prop | 
         continue;
       }
       try {
+        const index = lookups.get(p.id);
+        if (index) {
+          const m = matchCell(raw, index);
+          if (m.unmatched) unmatched.set(header, (unmatched.get(header) ?? 0) + m.unmatched);
+          if (p.type === "relation") {
+            if (m.ids.length) links[p.id] = p.config?.relation?.limit === 1 ? m.ids.slice(0, 1) : m.ids;
+          } else {
+            const v = cleanValue(p, m.ids.length ? m.ids : null);
+            if (v !== null && v !== undefined) cells[p.id] = v;
+          }
+          continue;
+        }
         const v = coerceImportedCell(p, raw, order);
         if (v !== null && v !== undefined) cells[p.id] = v;
       } catch (e) {
         errors.push({ sheet: sheet.name, row: rowIndex + 2, column: header, value: raw.slice(0, 100), error: (e as Error).message });
       }
     }
-    return { rowIndex, title, cells };
+    return { rowIndex, title, cells, links };
   });
 }
+
+/** Lookups for the mapped Person (active people in the workspace) and Relation (rows `user` can view) columns. */
+async function buildLookups(user: CurrentUser, props: Prop[]): Promise<Lookups> {
+  const out: Lookups = new Map();
+  if (props.some((p) => p.type === "person")) {
+    const people = await db
+      .select({ id: users.id, name: users.name, email: users.email })
+      .from(users)
+      .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true)))
+      .orderBy(asc(users.name));
+    const index = nameIndex(people.map((u) => ({ id: u.id, names: [u.email, u.name] })));
+    for (const p of props) if (p.type === "person") out.set(p.id, index);
+  }
+  for (const p of props) {
+    const dbId = p.type === "relation" ? p.config?.relation?.databaseId : null;
+    if (!dbId) continue;
+    // ponytail: loads every row of the related table; fine at import sizes, page it if tables grow past ~50k rows.
+    const rows = await db
+      .select({ id: pages.id, title: pages.title, parentId: pages.parentId, accessRestricted: pages.accessRestricted })
+      .from(pages)
+      .where(and(eq(pages.parentId, dbId), eq(pages.workspaceId, user.workspaceId), isNull(pages.deletedAt)))
+      .orderBy(sql`${pages.position} collate "C"`);
+    const ok = await viewableRowIds(user, rows);
+    out.set(p.id, nameIndex(rows.filter((r) => ok.has(r.id)).map((r) => ({ id: r.id, names: [r.title] }))));
+  }
+  return out;
+}
+
+const unmatchedReport = (m: Map<string, number>): UnmatchedCells => [...m].map(([column, count]) => ({ column, count }));
 
 /**
  * L6: an import adds at most MAX_NEW_OPTIONS options to a column. A new column past that becomes text (returns
@@ -102,7 +162,7 @@ function capOptions(sheet: ParsedSheet, header: string, p: Prop, isNew: boolean)
 const errorReport = (errors: CellError[]) => ({ cellErrors: errors.slice(0, MAX_REPORTED_ERRORS), cellErrorCount: errors.length });
 
 /** Resolves the existing-table mapping: which column each header fills, new columns to add, the rows read. */
-async function planExisting(table: Table, sheets: ParsedSheet[], v: z.infer<typeof existingConfigSchema>) {
+async function planExisting(user: CurrentUser, table: Table, sheets: ParsedSheet[], v: z.infer<typeof existingConfigSchema>) {
   const sheet = sheets[v.sheetIndex];
   if (!sheet) throw new AppError("VALIDATION", "That sheet isn't in the file any more. Choose the file again.");
   const existingProps = await getProps(table.id);
@@ -113,32 +173,40 @@ async function planExisting(table: Table, sheets: ParsedSheet[], v: z.infer<type
   const textColumns: string[] = [];
   for (const m of v.mappings) {
     if (m.targetPropId === "skip" || !sheet.headers.includes(m.header)) continue;
-    if (m.targetPropId === "new") {
-      const p: Prop = { id: crypto.randomUUID(), name: m.header, type: m.newType && m.newType !== "title" ? m.newType : "text", options: [], config: {}, description: null };
-      if (capOptions(sheet, m.header, p, true)) textColumns.push(m.header);
-      created.push(p);
-      props.push(p);
-      cols.push([m.header, p]);
-      continue;
+    let targetId = m.targetPropId;
+    if (targetId === "new") {
+      // A field with this name already (any case): fill it rather than add a second one, as Notion does.
+      const r = resolveNewColumn(m.header, props);
+      if ("existingId" in r) targetId = r.existingId;
+      else {
+        const p: Prop = { id: crypto.randomUUID(), name: r.name, type: m.newType && m.newType !== "title" ? m.newType : "text", options: [], config: {}, description: null };
+        if (capOptions(sheet, m.header, p, true)) textColumns.push(m.header);
+        created.push(p);
+        props.push(p);
+        cols.push([m.header, p]);
+        continue;
+      }
     }
-    const p = props.find((x) => x.id === m.targetPropId);
+    const p = props.find((x) => x.id === targetId);
     if (!p) continue;
-    if (!IMPORTABLE_TYPES.includes(p.type)) throw new AppError("VALIDATION", `${p.name} is filled in automatically or links elsewhere, so an import can't fill it.`);
+    if (!MAPPABLE_TYPES.includes(p.type)) throw new AppError("VALIDATION", `${p.name} is filled in automatically, so an import can't fill it.`);
     capOptions(sheet, m.header, p, false);
     cols.push([m.header, p]);
   }
   if (created.length) requireUnlockedSchema(table); // a locked table takes rows, not new columns
   const errors: CellError[] = [];
-  const incoming = readRows(sheet, cols, titleProp, v.dateOrder, errors);
+  const unmatched = new Map<string, number>();
+  const lookups = await buildLookups(user, cols.map(([, p]) => p));
+  const incoming = readRows(sheet, cols, titleProp, v.dateOrder, errors, lookups, unmatched);
   const grown = props.filter((p) => existingProps.some((o) => o.id === p.id && o.options.length !== p.options.length));
   if (grown.length) requireUnlockedSchema(table); // nor new options
-  return { sheet, props, titleProp, created, grown, incoming, errors, textColumns };
+  return { sheet, props, titleProp, created, grown, incoming, errors, textColumns, unmatched: unmatchedReport(unmatched) };
 }
 
 /** Duplicate check for the wizard: matches with the fields a merge would change, and the cells it can't read. */
-export async function checkImportDuplicates(table: Table, sheets: ParsedSheet[], config: unknown) {
+export async function checkImportDuplicates(user: CurrentUser, table: Table, sheets: ParsedSheet[], config: unknown) {
   const v = existingConfigSchema.parse(config);
-  const { props, incoming, errors } = await planExisting(table, sheets, v);
+  const { props, incoming, errors, unmatched } = await planExisting(user, table, sheets, v);
   const existing = await loadRows(table.id, { covers: false });
   const res = detectImportDuplicates({ incoming, existing, props, matchPropId: v.matchPropId });
   const byId = new Map(existing.map((r) => [r.id, r]));
@@ -146,13 +214,13 @@ export async function checkImportDuplicates(table: Table, sheets: ParsedSheet[],
     const cur = byId.get(m.existingRowId);
     return { ...m, changes: cur ? mergePreview(cur, incoming[m.incomingIndex], props) : [] };
   });
-  return { matchedPropId: res.matchedPropId, matches, ...errorReport(errors) };
+  return { matchedPropId: res.matchedPropId, matches, unmatched, ...errorReport(errors) };
 }
 
 /** Imports one sheet into an existing table with duplicate handling, in one transaction. */
 export async function importIntoTable(user: CurrentUser, table: Table, sheets: ParsedSheet[], config: unknown) {
   const v = existingConfigSchema.parse(config);
-  const plan = await planExisting(table, sheets, v);
+  const plan = await planExisting(user, table, sheets, v);
   const existing = await loadRows(table.id, { covers: false });
   const { matches } = detectImportDuplicates({ incoming: plan.incoming, existing, props: plan.props, matchPropId: v.matchPropId });
   const matchByIdx = new Map(matches.map((m) => [m.incomingIndex, m]));
@@ -188,6 +256,16 @@ export async function importIntoTable(user: CurrentUser, table: Table, sheets: P
     );
     const before = new Map<string, { title?: string; props: Record<string, unknown> }>();
     const toInsert: typeof plan.incoming = [];
+    // Relation cells as [row id, prop id, row ids]. A "fill" merge links only where the row has no links on that prop.
+    const linkWrites: [string, string, string[]][] = [];
+    const linked = new Set(
+      mergeIds.length
+        ? (await tx.selectDistinct({ fromRowId: rowLinks.fromRowId, propId: rowLinks.propId }).from(rowLinks).where(inArray(rowLinks.fromRowId, mergeIds))).map(
+            (l) => `${l.fromRowId}:${l.propId}`,
+          )
+        : [],
+    );
+    const mergedRows = new Set<string>();
     let skipped = 0;
     for (const inc of plan.incoming) {
       const hit = matchByIdx.get(inc.rowIndex);
@@ -196,12 +274,20 @@ export async function importIntoTable(user: CurrentUser, table: Table, sheets: P
       if (decision === "skip") skipped++;
       else if (decision === "keep" || !cur) toInsert.push(inc); // a matched row deleted meanwhile is added instead
       else {
+        for (const [propId, ids] of Object.entries(inc.links)) {
+          const k = `${hit.existingRowId}:${propId}`;
+          if (v.mergeMode === "fill" && linked.has(k)) continue;
+          linked.add(k);
+          linkWrites.push([hit.existingRowId, propId, ids]);
+          mergedRows.add(hit.existingRowId);
+        }
         const m = planMerge(cur, inc, v.mergeMode);
         if (!m.changed) continue;
         const prev = before.get(hit.existingRowId) ?? { props: {} };
         if (m.title !== undefined && prev.title === undefined) prev.title = cur.title;
         for (const [k, old] of Object.entries(m.before)) if (!(k in prev.props)) prev.props[k] = old;
         before.set(hit.existingRowId, prev);
+        mergedRows.add(hit.existingRowId);
         current.set(hit.existingRowId, { title: m.title ?? cur.title, props: m.props });
       }
     }
@@ -235,7 +321,15 @@ export async function importIntoTable(user: CurrentUser, table: Table, sheets: P
           )
           .returning({ id: pages.id });
         touched.push(...inserted.map((x) => x.id));
+        inserted.forEach((x, k) => {
+          for (const [propId, ids] of Object.entries(toInsert[start + k].links)) linkWrites.push([x.id, propId, ids]);
+        });
       }
+    }
+    // The same rules as linking by hand: rows `user` can view; a two-way relation needs edit on the other table.
+    // ponytail: one setRowLinks per row (a few queries each); batch it if imports with many links get slow.
+    for (const [rowId, propId, ids] of linkWrites) {
+      await setRowLinks(tx, user, { id: rowId, parentId: table.id }, plan.props.find((p) => p.id === propId)!, ids);
     }
     if (touched.length) await recompute(tx, table, touched);
 
@@ -247,17 +341,27 @@ export async function importIntoTable(user: CurrentUser, table: Table, sheets: P
       detail: {
         mode: "existing",
         inserted: toInsert.length,
-        merged: before.size,
+        merged: mergedRows.size,
         skipped,
         mergeMode: v.mergeMode,
         newColumns: plan.created.map((p) => p.name),
         cellErrors: plan.errors.length,
+        unmatched: plan.unmatched,
         // Previous values of every field a merge replaced, so it can be undone by hand.
         merges: [...before].map(([rowId, b]) => ({ rowId, ...b })),
       },
     });
 
-    return { databaseId: table.id, databaseIds: [table.id], inserted: toInsert.length, merged: before.size, skipped, textColumns: plan.textColumns, ...errorReport(plan.errors) };
+    return {
+      databaseId: table.id,
+      databaseIds: [table.id],
+      inserted: toInsert.length,
+      merged: mergedRows.size,
+      skipped,
+      textColumns: plan.textColumns,
+      unmatched: plan.unmatched,
+      ...errorReport(plan.errors),
+    };
   });
 }
 
@@ -336,6 +440,6 @@ export async function importIntoNewTables(user: CurrentUser, home: Home, parentI
       databaseIds.push(table.id);
       inserted += plan.rows.length;
     }
-    return { databaseId: databaseIds[0], databaseIds, inserted, merged: 0, skipped: 0, textColumns, ...errorReport(errors) };
+    return { databaseId: databaseIds[0], databaseIds, inserted, merged: 0, skipped: 0, textColumns, unmatched: [] as UnmatchedCells, ...errorReport(errors) };
   });
 }

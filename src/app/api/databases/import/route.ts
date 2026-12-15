@@ -86,7 +86,7 @@ export async function POST(request: Request) {
       const order = (config as { dateOrder?: unknown } | null)?.dateOrder === "mdy" ? "mdy" : "dmy";
       return Response.json({ sheets: previewSheets(sheets, order) });
     }
-    if (op === "check") return Response.json(await checkImportDuplicates(table!, sheets, config));
+    if (op === "check") return Response.json(await checkImportDuplicates(user, table!, sheets, config));
     const result = table ? await importIntoTable(user, table, sheets, config) : await importIntoNewTables(user, home!, parentId, sheets, config);
     return Response.json(result, { status: 201 });
   } catch (e) {
