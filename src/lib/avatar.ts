@@ -3,9 +3,7 @@ import { isFileUrl } from "./teamspace-icon";
 
 export const AVATAR_KEY = "avatarUrl";
 
-export function avatarOf(
-  settings: Record<string, unknown> | null | undefined,
-): string | undefined {
+export function avatarOf(settings: Record<string, unknown> | null | undefined): string | undefined {
   const v = settings?.[AVATAR_KEY];
   return typeof v === "string" && isFileUrl(v) ? v : undefined;
 }

@@ -8,14 +8,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import {
-  ACCOUNT_SECTIONS,
-  HASH_REDIRECTS,
-  ORG_SECTIONS,
-  canSeeOrgSection,
-  searchSettings,
-  settingsTitle,
-} from "@/lib/settings-nav";
+import { ACCOUNT_SECTIONS, HASH_REDIRECTS, ORG_SECTIONS, canSeeOrgSection, searchSettings, settingsTitle } from "@/lib/settings-nav";
 import type { OrgRole } from "@/lib/org";
 import { OrgMark } from "@/components/shell/WorkspaceMenu";
 import { IconChevronLeft } from "@/components/ui/icons";
@@ -26,8 +19,7 @@ import { SETTINGS_FROM } from "./SettingsShortcut";
 
 const row =
   "flex h-8 min-w-0 items-center rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) aria-[current=page]:bg-active aria-[current=page]:font-medium aria-[current=page]:text-ink max-[767px]:h-11 max-[767px]:border-b max-[767px]:border-line max-[767px]:rounded-none";
-const label =
-  "flex h-8 min-w-0 items-center gap-2 px-2 text-xs font-medium text-ink-3";
+const label = "flex h-8 min-w-0 items-center gap-2 px-2 text-xs font-medium text-ink-3";
 
 type Props = {
   me: { name: string; email: string; avatarUrl?: string };
@@ -49,10 +41,7 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
   const leave = useLeave();
   const [query, setQuery] = useState("");
   const root = path === "/settings";
-  const current = (href: string) =>
-    path === href || (root && href === "/settings/account")
-      ? "page"
-      : undefined;
+  const current = (href: string) => (path === href || (root && href === "/settings/account") ? "page" : undefined);
 
   useEffect(() => {
     const to = HASH_REDIRECTS[location.hash.slice(1)];
@@ -64,12 +53,7 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       // Esc in a field, menu or dialog is theirs.
-      if (
-        t?.closest(
-          "input, textarea, select, [contenteditable=true], [role=dialog], [role=menu], [role=listbox]",
-        )
-      )
-        return;
+      if (t?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu], [role=listbox]")) return;
       if (document.querySelector("[role=dialog], [role=alertdialog]")) return;
       leave();
     };
@@ -77,9 +61,7 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const orgItems = ORG_SECTIONS.filter(([slug]) =>
-    canSeeOrgSection(role, slug),
-  );
+  const orgItems = ORG_SECTIONS.filter(([slug]) => canSeeOrgSection(role, slug));
   const q = query.trim().toLowerCase();
   const hits = q ? searchSettings(q, role) : [];
 
@@ -89,10 +71,7 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
         {/* Phones inside a page: back to the nav. Elsewhere: leave Settings. */}
         <Link
           href="/settings"
-          className={cx(
-            "-ml-2 hidden h-11 items-center gap-1 rounded-sm px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink",
-            !root && "max-[767px]:flex",
-          )}
+          className={cx("-ml-2 hidden h-11 items-center gap-1 rounded-sm px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink", !root && "max-[767px]:flex")}
         >
           <IconChevronLeft size={16} /> Settings
         </Link>
@@ -122,10 +101,7 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
       <div className="grid gap-8 min-[768px]:grid-cols-[220px_minmax(0,720px)]">
         <nav
           aria-label="Settings"
-          className={cx(
-            "flex flex-col gap-px min-[768px]:sticky min-[768px]:top-10 min-[768px]:self-start",
-            !root && "max-[767px]:hidden",
-          )}
+          className={cx("flex flex-col gap-px min-[768px]:sticky min-[768px]:top-10 min-[768px]:self-start", !root && "max-[767px]:hidden")}
         >
           <Link
             href="/settings/account"
@@ -133,9 +109,7 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
           >
             <Avatar name={me.name} url={me.avatarUrl} size={28} />
             <span className="flex min-w-0 flex-col">
-              <span className="truncate text-sm font-medium text-ink">
-                {me.name}
-              </span>
+              <span className="truncate text-sm font-medium text-ink">{me.name}</span>
               <span className="truncate text-xs text-ink-3">{me.email}</span>
             </span>
           </Link>
@@ -143,76 +117,42 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) =>
-              e.key === "Escape" && query && (e.preventDefault(), setQuery(""))
-            }
+            onKeyDown={(e) => e.key === "Escape" && query && (e.preventDefault(), setQuery(""))}
             placeholder="Search settings"
             aria-label="Search settings"
             className="mb-3 h-8 text-sm max-[767px]:h-11"
           />
           {q ? (
-            <div
-              role="region"
-              aria-live="polite"
-              aria-label="Search results"
-              className="flex flex-col gap-px"
-            >
+            <div role="region" aria-live="polite" aria-label="Search results" className="flex flex-col gap-px">
               {hits.length ? (
                 hits.map((h) => (
-                  <Link
-                    key={h.href + h.title}
-                    href={h.href}
-                    onClick={() => setQuery("")}
-                    className={cx(
-                      row,
-                      "h-auto min-h-8 flex-col items-start py-1",
-                    )}
-                  >
+                  <Link key={h.href + h.title} href={h.href} onClick={() => setQuery("")} className={cx(row, "h-auto min-h-8 flex-col items-start py-1")}>
                     <span className="truncate">{h.title}</span>
-                    <span className="truncate text-xs text-ink-3">
-                      {h.where}
-                    </span>
+                    <span className="truncate text-xs text-ink-3">{h.where}</span>
                   </Link>
                 ))
               ) : (
-                <p className="px-2 text-sm text-ink-3">
-                  No settings match “{query.trim()}”.
-                </p>
+                <p className="px-2 text-sm text-ink-3">No settings match “{query.trim()}”.</p>
               )}
             </div>
           ) : null}
           <div className={cx("flex flex-col gap-px", q && "hidden")}>
             <span className={label}>Account</span>
             {ACCOUNT_SECTIONS.map(([slug, text]) => (
-              <Link
-                key={slug}
-                href={`/settings/${slug}`}
-                aria-current={current(`/settings/${slug}`)}
-                className={row}
-              >
+              <Link key={slug} href={`/settings/${slug}`} aria-current={current(`/settings/${slug}`)} className={row}>
                 {text}
               </Link>
             ))}
             {orgItems.length ? (
               <>
                 <span className={cx(label, "mt-4")}>
-                  <OrgMark
-                    name={org.name}
-                    logoUrl={org.logoUrl}
-                    icon={org.icon}
-                    size={16}
-                  />
+                  <OrgMark name={org.name} logoUrl={org.logoUrl} icon={org.icon} size={16} />
                   <span className="truncate">{org.name}</span>
                 </span>
                 {orgItems.map(([slug, text]) => {
                   const href = `/settings/organisation/${slug}`;
                   return (
-                    <Link
-                      key={slug}
-                      href={href}
-                      aria-current={current(href)}
-                      className={row}
-                    >
+                    <Link key={slug} href={href} aria-current={current(href)} className={row}>
                       {text}
                     </Link>
                   );
@@ -222,25 +162,14 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
             {developer ? (
               <>
                 <span className={cx(label, "mt-4")}>Developer</span>
-                <Link
-                  href="/settings/view-as"
-                  aria-current={current("/settings/view-as")}
-                  className={row}
-                >
+                <Link href="/settings/view-as" aria-current={current("/settings/view-as")} className={row}>
                   View as
                 </Link>
               </>
             ) : null}
           </div>
         </nav>
-        <div
-          className={cx(
-            "flex min-w-0 flex-col gap-6",
-            root && "max-[767px]:hidden",
-          )}
-        >
-          {children}
-        </div>
+        <div className={cx("flex min-w-0 flex-col gap-6", root && "max-[767px]:hidden")}>{children}</div>
       </div>
     </div>
   );

@@ -9,21 +9,12 @@ import { DEFAULTS, readSettings, resolveSettings } from "@/lib/appearance";
 import { avatarOf } from "@/lib/avatar";
 import { db, schema } from "@/server/db";
 import { getWorkspaceDefaults } from "@/server/settings-actions";
-import {
-  getBaseUser,
-  getCurrentUser,
-  getViewAs,
-  viewAsAllowed,
-} from "@/server/session";
+import { getBaseUser, getCurrentUser, getViewAs, viewAsAllowed } from "@/server/session";
 
 export const metadata = { title: "Settings" };
 
 /** Settings ▸ Account pages (and Developer ▸ View as). /settings itself is My account; on phones it shows the nav. */
-export default async function AccountSettingsPage({
-  params,
-}: {
-  params: Promise<{ section?: string[] }>;
-}) {
+export default async function AccountSettingsPage({ params }: { params: Promise<{ section?: string[] }> }) {
   const { section = [] } = await params;
   if (section.length > 1) notFound();
   const page = section[0] ?? "account";
@@ -31,48 +22,24 @@ export default async function AccountSettingsPage({
   // Account is always the signed-in person (updateProfile saves to them), also under "View as".
   const me = (await getBaseUser()) ?? user;
 
-  if (page === "account")
-    return (
-      <ProfileSettings
-        key={me.id}
-        name={me.name}
-        jobTitle={me.jobTitle ?? ""}
-        email={me.email}
-        avatarUrl={avatarOf(me.settings)}
-      />
-    );
+  if (page === "account") return <ProfileSettings key={me.id} name={me.name} jobTitle={me.jobTitle ?? ""} email={me.email} avatarUrl={avatarOf(me.settings)} />;
   if (page === "preferences" || page === "notifications") {
     const ws = await getWorkspaceDefaults();
     const editor = (
-      <SettingsEditor
-        key={user.id}
-        scope="me"
-        only={page}
-        initial={readSettings(
-          user.settings,
-          resolveSettings(DEFAULTS, ws, null),
-        )}
-        workspace={ws}
-      />
+      <SettingsEditor key={user.id} scope="me" only={page} initial={readSettings(user.settings, resolveSettings(DEFAULTS, ws, null))} workspace={ws} />
     );
     if (page === "notifications") return editor;
     return (
       <>
         <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="settings-language"
-            className="text-sm font-medium text-ink-2"
-          >
+          <label htmlFor="settings-language" className="text-sm font-medium text-ink-2">
             Language
           </label>
           <select
             id="settings-language"
             disabled
             aria-describedby="settings-language-hint"
-            className={cx(
-              fieldClass,
-              "h-8 w-56 border-line-input px-2 text-base",
-            )}
+            className={cx(fieldClass, "h-8 w-56 border-line-input px-2 text-base")}
           >
             <option>English (India)</option>
           </select>
@@ -90,17 +57,9 @@ export default async function AccountSettingsPage({
     const people = await db
       .select({ id: u.id, name: u.name, email: u.email })
       .from(u)
-      .where(
-        and(
-          eq(u.workspaceId, me.workspaceId),
-          eq(u.active, true),
-          ne(u.id, me.id),
-        ),
-      )
+      .where(and(eq(u.workspaceId, me.workspaceId), eq(u.active, true), ne(u.id, me.id)))
       .orderBy(asc(u.name));
-    return (
-      <ViewAsPicker people={people} current={(await getViewAs())?.id ?? null} />
-    );
+    return <ViewAsPicker people={people} current={(await getViewAs())?.id ?? null} />;
   }
   if (page === "organisation") redirect("/settings/organisation/general");
   notFound();

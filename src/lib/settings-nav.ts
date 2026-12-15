@@ -52,9 +52,7 @@ export type SettingsHit = { title: string; where: string; href: string };
 export function searchSettings(q: string, role: OrgRole): SettingsHit[] {
   const has = (s: string) => s.toLowerCase().includes(q);
   const out: SettingsHit[] = [];
-  for (const [slug, title] of ACCOUNT_SECTIONS)
-    if (has(title))
-      out.push({ title, where: "Account", href: `/settings/${slug}` });
+  for (const [slug, title] of ACCOUNT_SECTIONS) if (has(title)) out.push({ title, where: "Account", href: `/settings/${slug}` });
   for (const [slug, title] of ORG_SECTIONS)
     if (has(title) && canSeeOrgSection(role, slug))
       out.push({
@@ -92,8 +90,7 @@ export function searchSettings(q: string, role: OrgRole): SettingsHit[] {
 export function settingsTitle(path: string): string {
   const [, , a, b] = path.split("/");
   if (!a || a === "account") return "My account";
-  if (a === "organisation")
-    return ORG_SECTIONS.find((s) => s[0] === b)?.[1] ?? "Organisation";
+  if (a === "organisation") return ORG_SECTIONS.find((s) => s[0] === b)?.[1] ?? "Organisation";
   if (a === "view-as") return "View as";
   return ACCOUNT_SECTIONS.find((s) => s[0] === a)?.[1] ?? "Settings";
 }
