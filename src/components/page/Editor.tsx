@@ -7,6 +7,7 @@
  * PBS's own blocks, the @ chips and the comment schema are in src/components/editor/.
  */
 import "@blocknote/mantine/style.css";
+import { registerLivePage } from "@/lib/live-page";
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { filterSuggestionItems } from "@blocknote/core";
 import { CommentsExtension, DefaultThreadStoreAuth } from "@blocknote/core/comments";
@@ -163,6 +164,7 @@ const LABEL: Record<Status, string> = {
  */
 export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly = false, embedded = false, onEditor }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean; embedded?: boolean; onEditor?: (editor: GalleryEditor | null) => void }) {
   const { conn, status } = useProvider(pageId);
+  useEffect(() => (embedded || commentsOnly || !conn ? undefined : registerLivePage(pageId, conn.provider)), [conn, pageId, embedded, commentsOnly]);
   const dir = useDirectory();
   const [commentsOpen, setCommentsOpen] = useState(false);
   // ?comments opens the panel (a table row's comment link).

@@ -18,6 +18,8 @@ import { CoverHero, HeroControls, PageCover, randomGalleryCover, type CoverValue
 import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButton";
 import { PageMenu, type SetOption } from "@/components/page-tools/PageMenu";
 import { PageStats } from "@/components/page-tools/PageStats";
+import { PagePresence } from "@/components/page-tools/PagePresence";
+import { shareTitle, useLiveTitle } from "@/lib/live-page";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendButton } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
@@ -219,8 +221,10 @@ export function PageView({
     }
   }, [title, opts.font, opts.width, opts.heroPos, coverSlot]);
 
+  useLiveTitle(page.id, setTitle); // 7.4: someone else renamed the page
   const saveTitle = (v: string) => {
     setTitle(v);
+    shareTitle(page.id, v);
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => start(async () => void (await updatePageMeta(page.id, { title: v }))), 500);
   };
@@ -277,6 +281,7 @@ export function PageView({
           {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
           <ShareButton pageId={page.id} />
           {/* Phones: Send and Favorites live in the ⋯ menu, so the row keeps to one line. */}
+          <PagePresence pageId={page.id} />
           <span className="contents max-[639px]:hidden">
             <SendButton pageId={page.id} notify={show} />
             <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
