@@ -43,20 +43,26 @@ export const workspaces = pgTable("workspaces", {
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
 });
 
+/** Organisation (workspace) roles, Settings ▸ Organisation (src/lib/org.ts). Owners and admins manage the organisation. */
+export const workspaceRole = pgEnum("workspace_role", ["owner", "admin", "member", "guest"]);
+
 /** A person in one workspace (7.0/7.6 tenancy): the same email has one row per workspace it belongs to. */
 export const users = pgTable("users", {
   id: id(),
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
   email: text("email").notNull(),
   name: text("name").notNull(),
-  /** Job title, e.g. "CTO". Not a permission: workspace roles come with 7.6. */
+  /** Job title, e.g. "CTO". Not a permission: the workspace role is `role`. */
   jobTitle: text("job_title"),
   employeeId: text("employee_id"),
   active: boolean("active").notNull().default(true),
   createdAt: createdAt(),
   /** Per-person preferences, flat keys like settings.json (src/lib/appearance.ts). */
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
-}, (t) => [uniqueIndex("users_workspace_email").on(t.workspaceId, t.email), index("users_email").on(t.email)]);
+  role: workspaceRole("role").notNull().default("member"),
+  /** Removed from the organisation (also inactive): hidden from Members and People; their pages stay. Re-inviting clears it. */
+  removedAt: timestamp("removed_at", { withTimezone: true }),
+},(t) => [uniqueIndex("users_workspace_email").on(t.workspaceId, t.email), index("users_email").on(t.email)]);
 
 export const teamspaceVisibility = pgEnum("teamspace_visibility", ["open", "closed", "private"]);
 /** Notion's teamspace roles (src/lib/teamspace-roles.ts). */
@@ -685,3 +691,28 @@ export const loginTokens = pgTable("login_tokens", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
 /* end 7.0/7.6 */
+
+/* 7.0 Organisation settings: teams (departments) per organisation, separate from teamspaces. */
+export const teams = pgTable(
+  "teams",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    name: text("name").notNull(),
+    description: text("description"),
+    leadUserId: uuid("lead_user_id").references(() => users.id, { onDelete: "set null" }),
+    /** A colour from TEAM_COLORS (src/lib/org.ts). */
+    color: text("color").notNull().default("gray"),
+    emoji: text("emoji"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("teams_workspace").on(t.workspaceId)],
+);
+export const teamMembers = pgTable(
+  "team_members",
+  {
+    teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.teamId, t.userId] }), index("team_members_user").on(t.userId)],
+);

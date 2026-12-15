@@ -107,7 +107,7 @@ export async function switchWorkspace(workspaceId: string): Promise<AuthReply> {
   return { ok: true };
 }
 
-/** A new workspace with me as its first member (same name as in my current one), then switches to it. */
+/** A new workspace with me as its owner (same name as in my current one), then switches to it. */
 export async function createWorkspace(input: string): Promise<AuthReply> {
   const name = z.string().trim().min(1).max(80).safeParse(input);
   if (!name.success) return { ok: false, error: "Give the workspace a name (up to 80 characters)." };
@@ -118,7 +118,7 @@ export async function createWorkspace(input: string): Promise<AuthReply> {
   if (mine.length >= 20) return { ok: false, error: "You can be in up to 20 workspaces." };
   const id = await db.transaction(async (tx) => {
     const [ws] = await tx.insert(workspaces).values({ name: name.data }).returning({ id: workspaces.id });
-    await tx.insert(users).values({ workspaceId: ws.id, email, name: mine[0].name });
+    await tx.insert(users).values({ workspaceId: ws.id, email, name: mine[0].name, role: "owner" });
     return ws.id;
   });
   return switchWorkspace(id);

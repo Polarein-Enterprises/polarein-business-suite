@@ -9,7 +9,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { isSelfOrDescendant } from "@/lib/tree";
 import { removeMemberError } from "@/lib/teamspace-roles";
-import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
+import { isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
+import { checkIconFile } from "./files";
 import { db, schema } from "./db";
 import { copyPageTree } from "./duplicate";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
@@ -37,11 +38,6 @@ const emoji = z.string().max(16).nullable();
 /** Teamspace icons (src/lib/teamspace-icon.ts): an emoji or "icon:<name>", and an uploaded image as "/api/files/<uuid>" only. */
 const tsIcon = z.string().refine(isIconEmojiValue, "Pick an emoji or one of the icons.").nullable();
 const tsIconUrl = z.string().refine(isFileUrl, "Upload the image here; links to other sites can't be icons.").nullable();
-async function checkIconFile(workspaceId: string, url: string | null | undefined) {
-  if (!url) return;
-  const [f] = await db.select({ mime: schema.files.mime }).from(schema.files).where(and(eq(schema.files.id, fileIdOf(url)), eq(schema.files.workspaceId, workspaceId)));
-  if (!f || !ICON_IMAGE_TYPES.includes(f.mime)) throw new AppError("VALIDATION", "Use a PNG, JPEG, WebP or GIF image.");
-}
 
 export async function createTeamspace(input: { name: string; iconEmoji?: string | null; iconUrl?: string | null; visibility?: "open" | "closed" | "private" }) {
   return run(async () => {

@@ -14,6 +14,7 @@ import { mkdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { fileIdOf, ICON_IMAGE_TYPES } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
 import { AppError, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
@@ -86,4 +87,25 @@ export async function openFile(storageKey: string) {
   const s = await stat(full).catch(() => null);
   if (!s?.isFile()) return null;
   return { size: s.size, stream: (range?: { start: number; end: number }) => Readable.toWeb(createReadStream(full, range)) as ReadableStream<Uint8Array> };
+}
+
+/** The file if it's the logo (Settings ▸ Organisation ▸ General) of an organisation this email is an active member of; else null. */
+export async function orgLogoFile(email: string | null, id: string) {
+  if (!email) return null;
+  const { files: f, workspaces: w, users: u } = schema;
+  const [file] = await db
+    .select({ file: f })
+    .from(f)
+    .innerJoin(w, eq(w.id, f.workspaceId))
+    .innerJoin(u, and(eq(u.workspaceId, w.id), eq(u.email, email), eq(u.active, true)))
+    .where(and(eq(f.id, id), sql`${w.settings} -> 'org' ->> 'logoUrl' = ${`/api/files/${id}`}`))
+    .limit(1);
+  return file?.file ?? null;
+}
+
+/** An uploaded icon or logo ("/api/files/<uuid>") must be an image file in this workspace. */
+export async function checkIconFile(workspaceId: string, url: string | null | undefined) {
+  if (!url) return;
+  const [f] = await db.select({ mime: schema.files.mime }).from(schema.files).where(and(eq(schema.files.id, fileIdOf(url)), eq(schema.files.workspaceId, workspaceId)));
+  if (!f || !ICON_IMAGE_TYPES.includes(f.mime)) throw new AppError("VALIDATION", "Use a PNG, JPEG, WebP or GIF image.");
 }

@@ -55,7 +55,7 @@ export function EmailSettings({ initial, outbox }: { initial: Settings; outbox: 
         <h2 id="settings-workspace" className="text-md font-semibold text-ink">
           Workspace
         </h2>
-        <p className="text-sm text-ink-3">Settings for everyone in the workspace. {ro ? "Only teamspace owners can change them." : "You can change them because you own a teamspace."}</p>
+        <p className="text-sm text-ink-3">Settings for everyone in the workspace. {ro ? "Only organisation owners and admins can change them." : "You can change them because you’re an organisation owner or admin."}</p>
       </div>
 
       <div id="email" className="flex scroll-mt-10 flex-col gap-4">

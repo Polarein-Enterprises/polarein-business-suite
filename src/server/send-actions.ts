@@ -35,6 +35,7 @@ import {
   type Snapshot,
 } from "@/lib/send";
 import { threadsOf } from "@/lib/threads";
+import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
 import { deliver, emailConfig, emailConfigSchema, emailReady, sentLastHour, type EmailConfig } from "./mailer";
 import { AppError, pageAccess } from "./pages";
@@ -43,7 +44,7 @@ import { seal } from "./secret-box";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { invite, setGeneralAccess } from "./share-actions";
 
-const { pages, pageDocs, users, workspaces, notifications, auditLog, outbox, teamspaceMembers } = schema;
+const { pages, pageDocs, users, workspaces, notifications, auditLog, outbox } = schema;
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
 async function run<T>(fn: () => Promise<T>): Promise<Result<T>> {
@@ -300,13 +301,9 @@ export async function sendItem(input: SendInput) {
 
 /* Settings ▸ Workspace ▸ Email ----------------------------------------------------------------------- */
 
-/**
- * Who may change workspace email: the owner of any teamspace.
- * ponytail: there's no workspace admin role yet; switch to it with 7.8 (GP-12 workspace settings, PBS-7.8.9).
- */
+/** Who may change workspace email: organisation owners and admins (src/lib/org.ts). */
 async function canManageEmail(user: CurrentUser) {
-  const [r] = await db.select({ role: teamspaceMembers.role }).from(teamspaceMembers).where(and(eq(teamspaceMembers.userId, user.id), eq(teamspaceMembers.role, "owner"))).limit(1);
-  return Boolean(r);
+  return canManageOrg(user.role);
 }
 
 export async function getEmailSettings() {
@@ -341,7 +338,7 @@ const emailForm = z.object({
 export async function saveEmailSettings(input: z.input<typeof emailForm>) {
   return run(async () => {
     const user = await getCurrentUser();
-    if (!(await canManageEmail(user))) throw new AppError("FORBIDDEN", "Only teamspace owners can change email delivery.");
+    if (!(await canManageEmail(user))) throw new AppError("FORBIDDEN", "Only organisation owners and admins can change email delivery.");
     const v = emailForm.parse(input);
     const prev = await emailConfig(user.workspaceId);
     if (v.mode === "smtp") {
@@ -365,7 +362,7 @@ export async function saveEmailSettings(input: z.input<typeof emailForm>) {
 export async function sendTestEmail() {
   return run(async () => {
     const user = await getCurrentUser();
-    if (!(await canManageEmail(user))) throw new AppError("FORBIDDEN", "Only teamspace owners can send a test email.");
+    if (!(await canManageEmail(user))) throw new AppError("FORBIDDEN", "Only organisation owners and admins can send a test email.");
     const cfg = await emailConfig(user.workspaceId);
     if (!emailReady(cfg)) throw new AppError("VALIDATION", "Save a delivery setup first.");
     if (!rateLimit(await sentLastHour(user.id), 1).ok) throw new AppError("CONFLICT", "You've sent 30 emails this hour. Try again later.");

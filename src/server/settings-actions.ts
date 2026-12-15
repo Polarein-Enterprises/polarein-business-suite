@@ -8,6 +8,7 @@ import { revalidatePath } from "next/cache";
 import { DEFAULTS, normalize, readWorkspaceSettings, resolveSettings, settingsSchema, type Settings } from "@/lib/appearance";
 import { WORKSPACE_KEYS, workspaceSettingsSchema } from "@/lib/workspace-settings";
 import { LAYOUT_KEY } from "@/lib/home-layout";
+import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
 import { z } from "zod";
 import { getBaseUser, getCurrentUser } from "./session";
@@ -77,12 +78,13 @@ export async function updateSettings(patch: Record<string, unknown>): Promise<Sa
 /**
  * Replace the workspace defaults. Other keys in workspaces.settings (the email setup) are kept: one
  * statement removes the default keys and adds the new ones.
- * ponytail: anyone who can open Settings may change these; gate on the workspace admin role with 7.6.
+ * Organisation owners and admins only (src/lib/org.ts).
  */
 export async function saveWorkspaceSettings(input: unknown): Promise<Saved> {
   const r = workspaceSettingsSchema.safeParse(input);
   if (!r.success) return { ok: false, error: firstError(r.error) };
   const user = await getCurrentUser();
+  if (!canManageOrg(user.role)) return { ok: false, error: "Only organisation owners and admins can change workspace defaults." };
   const next = normalize(r.data);
   const ws = schema.workspaces;
   const drop = [...WORKSPACE_KEYS, "pages.fullWidth"];
