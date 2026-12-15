@@ -6,7 +6,8 @@
  *   pnpm import:pbs-tasks --reckon-status  also overwrite existing rows' Status with Reckon's
  *
  * Idempotent. Rows are matched by Key (PBS-7.1.4) and updated, never duplicated; a row moved to Trash stays there.
- * - Seed fields (title, Module, Priority, Start, Due, PRD ref, Parent, Reviewer) follow the JSON on every run.
+ * - Seed fields (Module, Priority, Start, Due, PRD ref, Parent, Reviewer) follow the JSON on every run.
+ *   The title is set only when a row is created; later edits to it are kept. PRD ref comes from the JSON title's code prefix.
  * - Status is PBS's own once a row exists: Reckon's status is used only when the row is created (or with
  *   --reckon-status). Assignee is never touched. A row's body (description, checklist) is written only while it has none.
  * - Columns are matched by name; one whose type differs from below is converted (as "Change type" does), so the
@@ -210,8 +211,8 @@ const report = await db.transaction(async (tx) => {
     }
     const next: Record<string, unknown> = { ...row.props };
     for (const [id, v] of Object.entries(managed)) v === null ? delete next[id] : (next[id] = v);
-    if (row.title !== t.title || JSON.stringify(next) !== JSON.stringify(row.props ?? {})) {
-      await tx.update(pages).set({ title: t.title, props: next, ...touch }).where(eq(pages.id, row.id));
+    if (JSON.stringify(next) !== JSON.stringify(row.props ?? {})) {
+      await tx.update(pages).set({ props: next, ...touch }).where(eq(pages.id, row.id));
       counts.updated++;
     } else counts.unchanged++;
     if (!withBody.has(row.id)) bodies.push({ id: row.id, task: t });
