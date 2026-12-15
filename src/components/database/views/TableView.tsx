@@ -204,6 +204,26 @@ export function TableView(view: ViewProps) {
     if (!anchor || !focus) return null;
     return { r0: Math.min(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), r1: Math.max(anchor.r, focus.r), c1: Math.max(anchor.c, focus.c) };
   }, [anchor, focus]);
+  // The active cell scrolls into view on both axes, clear of the sticky header, calc footer, gutter and frozen columns.
+  const frozenWidth = cols.slice(0, spec.frozen).reduce((x, p) => x + widthOf(p), GUTTER);
+  useLayoutEffect(() => {
+    const w = wrapRef.current;
+    const cell = focus && w?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"]`);
+    if (!w || !cell || !focus) return;
+    const box = w.getBoundingClientRect();
+    const c = cell.getBoundingClientRect();
+    const head = w.querySelector("thead")?.getBoundingClientRect().height ?? 0;
+    const foot = w.querySelector("tfoot")?.getBoundingClientRect().height ?? 0;
+    const top = box.top + w.clientTop + head;
+    const bottom = box.top + w.clientTop + w.clientHeight - foot;
+    if (c.top < top) w.scrollTop -= top - c.top;
+    else if (c.bottom > bottom) w.scrollTop += Math.min(c.bottom - bottom, c.top - top);
+    if (focus.c < spec.frozen) return; // a frozen cell never scrolls sideways
+    const left = box.left + w.clientLeft + frozenWidth;
+    const right = box.left + w.clientLeft + w.clientWidth;
+    if (c.left < left) w.scrollLeft -= left - c.left;
+    else if (c.right > right) w.scrollLeft += Math.min(c.right - right, c.left - left);
+  }, [focus, frozenWidth, spec.frozen]);
   const inSel = (r: number, c: number) => Boolean(sel && r >= sel.r0 && r <= sel.r1 && c >= sel.c0 && c <= sel.c1);
   const isFocusCell = (r: number, c: number) => Boolean(focus && focus.r === r && focus.c === c);
 
