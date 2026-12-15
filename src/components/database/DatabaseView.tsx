@@ -337,7 +337,9 @@ export function DatabaseView({
               })
             }
           />
-          <span className="ml-auto flex flex-wrap items-center gap-0.5 py-1 max-sm:ml-0 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
+          {/* Phones: the tools scroll sideways in their own strip; New stays pinned at the end. */}
+          <span className="ml-auto flex flex-wrap items-center gap-0.5 py-1 max-sm:ml-0 max-sm:w-full max-sm:flex-nowrap">
+          <span className="flex flex-wrap items-center gap-0.5 max-sm:min-w-0 max-sm:flex-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
             {temp?.tabKey === tabKey ? (
               <button
                 type="button"
@@ -384,6 +386,7 @@ export function DatabaseView({
               }
             />
             {ro ? null : <FormsDialog databaseId={page.id} props={state.props} readOnly={ro} />}
+          </span>
             {ro ? null : <NewRowButton databaseId={page.id} viewId={active.id} viewDefaultId={spec.defaultTemplateId ?? null} onNew={newRow} disabled={adding} canManageTemplates={!locked} />}
           </span>
         </div>
