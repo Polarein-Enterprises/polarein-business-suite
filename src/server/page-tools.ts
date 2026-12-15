@@ -8,7 +8,6 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import * as Y from "yjs";
 import { z } from "zod";
-import { RANGES } from "@/lib/page-events";
 import { isCoverValue, patchPageOptions, pageOptionsSchema, type PageOptionKey, type PageOptions } from "@/lib/page-options";
 import { BUILTIN_PAGE_TEMPLATES, instantiatePages, type TemplatePage } from "@/lib/page-templates";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl } from "@/lib/teamspace-icon";
@@ -213,10 +212,8 @@ export async function restorePageVersion(versionId: string) {
 
 /* 7.4: page analytics (src/server/analytics.ts). Reads, for people who can edit the page. ------------------------ */
 
-const rangeSchema = z.enum(RANGES);
-
-export async function getPageAnalytics(pageId: string, range: string, timeZone: string) {
-  return run(async () => (await import("./analytics")).pageAnalytics(await getCurrentUser(), uuid.parse(pageId), rangeSchema.parse(range), z.string().max(64).parse(timeZone)), false);
+export async function getPageAnalytics(pageId: string) {
+  return run(async () => (await import("./analytics")).pageAnalytics(await getCurrentUser(), uuid.parse(pageId)), false);
 }
 
 export async function getPageActivity(pageId: string, o: { filters?: string[]; userId?: string | null; offset?: number }) {

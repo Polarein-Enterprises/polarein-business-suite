@@ -1,13 +1,13 @@
 "use client";
 
 /*
- * 7.4 Page analytics (page ⋯ ▸ Page analytics, or the "N views" line under the title): totals, views and edits over
- * time, a People table and the full activity timeline with exact timestamps, in the reader's own time zone.
+ * 7.4 Page analytics (page ⋯ ▸ Page analytics, or the "N views" line under the title): totals, last viewed and last
+ * edited (who, when), a People table, and the page's audit trail, in the reader's own time zone. All from counters.
  * For people who can edit the page; works on pages, databases and rows. Mounted by PageMenu or PageStats;
  * openPageAnalytics() opens it. Server: src/server/analytics.ts.
  */
 import { useCallback, useEffect, useState } from "react";
-import { KIND_FILTERS, KIND_LABEL, RANGES, RANGE_LABEL, type Range } from "@/lib/page-events";
+import { KIND_FILTERS, KIND_LABEL } from "@/lib/page-events";
 import type { PageActivity, PageAnalytics as Data } from "@/server/analytics";
 import { getPageActivity, getPageAnalytics } from "@/server/page-tools";
 import { Dialog } from "@/components/ui/Dialog";
@@ -50,32 +50,26 @@ export function When({ at, className }: { at: string | null; className?: string 
   );
 }
 
-const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
-
 /* Panel ------------------------------------------------------------------------------------------------------ */
 
 function Panel({ pageId, onClose }: { pageId: string; onClose: () => void }) {
-  const [range, setRange] = useState<Range>("28d");
-  const [result, setResult] = useState<{ key: string; data?: Data; error?: string } | null>(null);
+  const [result, setResult] = useState<{ data?: Data; error?: string } | null>(null);
   const [person, setPerson] = useState("");
-  const key = `${pageId}:${range}`;
   useEffect(() => {
     let live = true;
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    getPageAnalytics(pageId, range, tz).then(
-      (r) => live && setResult(r.ok ? { key, data: r.data } : { key, error: r.error }),
-      () => live && setResult({ key, error: "Couldn't load analytics. Try again." }),
+    getPageAnalytics(pageId).then(
+      (r) => live && setResult(r.ok ? { data: r.data } : { error: r.error }),
+      () => live && setResult({ error: "Couldn't load analytics. Try again." }),
     );
     return () => {
       live = false;
     };
-  }, [pageId, range, key]);
-  const data = result?.key === key ? result.data : undefined;
-  const error = result?.key === key ? result.error : undefined;
-  const people = (result?.data ?? data)?.people ?? [];
+  }, [pageId]);
+  const data = result?.data;
+  const error = result?.error;
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Analytics" description="Views, edits and activity on this page, in your time zone." className="max-w-3xl">
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="Analytics" description="Views, edits and changes on this page, in your time zone." className="max-w-3xl">
       {error ? (
         <p role="alert" className="text-sm text-danger-ink">
           {error}
@@ -83,50 +77,41 @@ function Panel({ pageId, onClose }: { pageId: string; onClose: () => void }) {
       ) : (
         <>
           {data && !data.tracking ? <p className="rounded-sm bg-hover px-3 py-2 text-sm text-ink-2">View tracking is off for this workspace, so new views aren&apos;t recorded. Edits and changes still are.</p> : null}
-          <div role="radiogroup" aria-label="Period" className="flex flex-wrap gap-1">
-            {RANGES.map((r) => (
-              <button
-                key={r}
-                type="button"
-                role="radio"
-                aria-checked={range === r}
-                onClick={() => setRange(r)}
-                className={cx("h-7 rounded-sm px-2.5 text-sm font-medium transition-colors", range === r ? "bg-active text-ink" : "text-ink-3 hover:bg-hover hover:text-ink")}
-              >
-                {RANGE_LABEL[r]}
-              </button>
-            ))}
-          </div>
           {!data ? (
             <SkeletonGroup className="flex flex-col gap-4">
               <Skeleton className="h-14" />
-              <Skeleton className="h-32" />
               <Skeleton className="h-24" />
             </SkeletonGroup>
           ) : (
             <>
-              <Totals t={data.totals} />
-              <Chart data={data} />
+              <Totals data={data} />
               <PeopleTable people={data.people} />
             </>
           )}
-          <Timeline pageId={pageId} people={people} person={person} setPerson={setPerson} />
+          <Timeline pageId={pageId} people={data?.people ?? []} person={person} setPerson={setPerson} />
         </>
       )}
     </Dialog>
   );
 }
 
-function Totals({ t }: { t: Data["totals"] }) {
+function Totals({ data }: { data: Data }) {
+  const t = data.totals;
+  const last = (l: Data["lastViewed"]) =>
+    l ? (
+      <>
+        <When at={l.at} /> <span className="text-ink-3">by {l.name ?? "someone"}</span>
+      </>
+    ) : (
+      <span className="text-ink-4">–</span>
+    );
   return (
-    <dl className="grid grid-cols-3 gap-y-3 border-y border-line py-3 min-[640px]:grid-cols-5">
+    <dl className="grid grid-cols-3 gap-x-4 gap-y-3 border-y border-line py-3">
       {(
         [
           ["Views", t.views],
           ["Unique viewers", t.viewers],
           ["Edits", t.edits],
-          ["Editors", t.editors],
-          ["Comments", t.comments],
         ] as const
       ).map(([label, n]) => (
         <div key={label} className="flex flex-col gap-0.5">
@@ -134,43 +119,18 @@ function Totals({ t }: { t: Data["totals"] }) {
           <dd className="num text-xl font-semibold text-ink">{n.toLocaleString()}</dd>
         </div>
       ))}
-    </dl>
-  );
-}
-
-function Chart({ data }: { data: Data }) {
-  const peak = Math.max(1, ...data.chart.flatMap((d) => [d.views, d.edits]));
-  const unit = data.bucket === "week" ? "week of " : "";
-  return (
-    <section className="flex flex-col gap-2" aria-label="Views and edits over time">
-      <div className="flex items-center gap-4 text-xs text-ink-3">
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden className="size-2 rounded-xs bg-series-1" /> Views
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden className="size-2 rounded-xs bg-series-2" /> Edits
-        </span>
-        {data.bucket === "week" ? <span className="ml-auto">Per week</span> : null}
-      </div>
-      <div className="relative">
-        {[0.5, 1].map((f) => (
-          <span key={f} aria-hidden className="absolute inset-x-0 border-t border-line-faint" style={{ bottom: `calc(${f * 100}% )` }} />
-        ))}
-        <div className="relative flex h-28 items-end gap-px border-b border-line" role="img" aria-label={`Views and edits per ${data.bucket}, ${dayLabel(data.chart[0].day)} to today`}>
-          {data.chart.map((d) => (
-            <div key={d.day} title={`${unit}${dayLabel(d.day)}: ${d.views} view${d.views === 1 ? "" : "s"}, ${d.edits} edit${d.edits === 1 ? "" : "s"}`} className="flex h-full min-w-0 flex-1 items-end justify-center gap-px">
-              <span className="w-full max-w-3 rounded-t-xs bg-series-1" style={{ height: d.views ? `${Math.max(3, (d.views / peak) * 100)}%` : 0 }} />
-              <span className="w-full max-w-3 rounded-t-xs bg-series-2" style={{ height: d.edits ? `${Math.max(3, (d.edits / peak) * 100)}%` : 0 }} />
-            </div>
-          ))}
+      {(
+        [
+          ["Last viewed", data.lastViewed],
+          ["Last edited", data.lastEdited],
+        ] as const
+      ).map(([label, l]) => (
+        <div key={label} className="col-span-3 flex min-w-0 flex-col gap-0.5">
+          <dt className="text-xs text-ink-3">{label}</dt>
+          <dd className="text-sm text-ink">{last(l)}</dd>
         </div>
-        <span className="num absolute top-0 right-0 -translate-y-full text-xs text-ink-4">{peak}</span>
-      </div>
-      <div className="flex justify-between text-xs text-ink-3">
-        <span>{dayLabel(data.chart[0].day)}</span>
-        <span>Today</span>
-      </div>
-    </section>
+      ))}
+    </dl>
   );
 }
 
@@ -208,7 +168,7 @@ function PeopleTable({ people }: { people: Data["people"] }) {
           </table>
         </div>
       ) : (
-        <p className="text-sm text-ink-3">No views or edits in this period.</p>
+        <p className="text-sm text-ink-3">No views or edits yet.</p>
       )}
     </section>
   );
@@ -218,17 +178,10 @@ function PeopleTable({ people }: { people: Data["people"] }) {
 
 type Ev = PageActivity["events"][number];
 
-/** What the row says after the name, from the event's kind and detail. */
+/** What the row says after the name, from the audit action in the detail. */
 function describe(e: Ev): string {
   const d = e.detail as Record<string, unknown>;
-  const q = (v: unknown) => (typeof v === "string" ? `“${v || "Untitled"}”` : "");
   switch (e.kind) {
-    case "view":
-      return e.count > 1 ? `viewed this, opened ${e.count} times` : "viewed this";
-    case "edit":
-      return `edited ${[d.body ? "the text" : "", d.props ? "properties" : ""].filter(Boolean).join(" and ") || "this"}${e.count > 1 ? ` (${e.count} saves)` : ""}`;
-    case "renamed":
-      return d.from !== undefined && d.to !== undefined ? `renamed it from ${q(d.from)} to ${q(d.to)}` : "renamed it";
     case "shared":
       return d.action === "link.create" ? "created a public link" : `shared this${typeof d.level === "string" ? ` (${d.level})` : ""}`;
     case "unshared":
@@ -236,15 +189,11 @@ function describe(e: Ev): string {
     case "permission":
       return d.action === "access.restrict" ? "restricted access" : d.action === "access.inherit" ? "let it inherit access" : "changed access";
     case "comment":
-      return d.action === "visitor.comment" ? "commented through the public link" : "commented";
+      return "commented through the public link";
     case "exported":
       return `exported it${typeof d.format === "string" ? ` as ${d.format}` : ""}`;
-    case "duplicated":
-      return "duplicated it";
-    case "other":
-      return typeof d.action === "string" ? d.action : "changed this";
     default:
-      return KIND_LABEL[e.kind].toLowerCase();
+      return typeof d.action === "string" ? d.action : KIND_LABEL[e.kind].toLowerCase();
   }
 }
 
@@ -277,7 +226,7 @@ function Timeline({ pageId, people, person, setPerson }: { pageId: string; peopl
   return (
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-ink">Activity</h3>
+        <h3 className="text-sm font-semibold text-ink">Changes</h3>
         <select aria-label="Filter by person" value={person} onChange={(e) => setPerson(e.target.value)} className="h-8 max-w-48 rounded-sm border border-line-input bg-field px-2 text-sm text-ink max-sm:h-11 max-sm:text-base">
           <option value="">Everyone</option>
           {people.map((p) => (

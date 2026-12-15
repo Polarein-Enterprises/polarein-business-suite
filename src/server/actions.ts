@@ -18,7 +18,6 @@ import { createTeamspaceError, teamJoiners } from "./teamspace-access";
 import { canManageOrg } from "@/lib/org";
 import { parseReckonProject } from "./reckon";
 import { rowsChanged, rowWritten, tableNotify } from "./table-engine";
-import { logEvent, recordRename } from "./analytics";
 import { getCurrentUser } from "./session";
 import { getProps } from "./databases";
 import { isDerived, primaryOf } from "@/lib/title";
@@ -295,7 +294,6 @@ export async function createPage(input: { teamspaceId?: string | null; parentId?
       .values({ workspaceId: user.workspaceId, ...home, parentId: v.parentId ?? null, title: v.title, position, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
       .returning({ id: pages.id });
     if (v.parentId) await rowWritten(db, page.id); // 1D: a page made inside a table is a row: number it, compute its formulas
-    logEvent(user.id, page.id, "created");
     return page.id;
   });
 }
@@ -311,7 +309,6 @@ export async function updatePageMeta(pageId: string, patch: { title?: string; ic
       if (parent?.kind === "database" && isDerived(primaryOf(await getProps(page.parentId)))) throw new AppError("VALIDATION", "This row's title comes from the table's title column. Edit that column instead.");
     }
     await db.update(pages).set({ ...v, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, page.id));
-    if (v.title !== undefined && v.title !== page.title) recordRename(user.id, page.id, page.title, v.title);
     if (v.title !== undefined && page.parentId) await rowWritten(db, page.id); // 1D: formulas can read a row's title
   });
 }
@@ -353,7 +350,6 @@ export async function movePage(input: { pageId: string; parentId: string | null;
       if (movedIntoDb) await rowWritten(tx, page.id);
       if (page.parentId && page.parentId !== v.parentId) await tableNotify(tx, page.parentId); // 7.2.15: a row left its table
     });
-    logEvent(user.id, page.id, "moved", { parentId: v.parentId, teamspaceId: home.teamspaceId });
   });
 }
 
@@ -372,7 +368,6 @@ export async function trashPage(pageId: string) {
       // H3: rollups elsewhere that read a trashed row drop it now.
       await rowsChanged(tx, [...trashed].map((r) => r.id));
     });
-    logEvent(user.id, page.id, "trashed");
   });
 }
 
@@ -397,7 +392,6 @@ export async function restorePage(pageId: string) {
       // H3: restored rows (and the rollups that read them) are recomputed; a detached root is no longer a row.
       await rowsChanged(tx, restoring.map((r) => r.id));
     });
-    logEvent(user.id, page.id, "restored");
   });
 }
 
@@ -425,8 +419,6 @@ export async function duplicatePage(pageId: string) {
     const root = await requirePage(user, uuid.parse(pageId));
     if (root.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
     const copy = await db.transaction((tx) => copyPageTree(tx, user.id, root));
-    logEvent(user.id, root.id, "duplicated", { copyId: copy });
-    logEvent(user.id, copy, "created", { duplicateOf: root.id });
     return copy;
   });
 }

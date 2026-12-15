@@ -522,7 +522,7 @@ export const savedComponents = pgTable(
 );
 
 /* 5B: page analytics (workspace-plan §3.7) */
-/** Superseded by page_events (7.4); no longer written. Old rows were copied into page_events by docs/migrations/7.4-page-events.sql. */
+/** Superseded by page_stats (7.4); no longer written. The old page_events table (docs/migrations/7.4-page-events.sql) is also no longer written or declared here; drop it with the commented statement in 7.4-page-stats.sql. */
 export const pageViews = pgTable(
   "page_views",
   {
@@ -534,23 +534,29 @@ export const pageViews = pgTable(
   (t) => [primaryKey({ columns: [t.pageId, t.userId, t.day] }), index("page_views_page_day").on(t.pageId, t.day)],
 );
 /**
- * 7.4 page analytics: one row per thing that happened to a page, row or database (src/lib/page-events.ts has the kinds).
- * Views and edits are debounced into one row per person and window by the upsert in src/lib/page-events.ts (count
- * says how many were folded in; at is the first view or the latest edit). Sharing, link and export changes stay in
- * audit_log and are merged into the timeline when it is read, so nothing is written twice.
+ * 7.4 page analytics as counters (src/lib/page-events.ts has the upserts, docs/migrations/7.4-page-stats.sql the tables).
+ * One row per page, and one per page and person: bounded by pages and people x pages, never appended.
  */
-export const pageEvents = pgTable(
-  "page_events",
+export const pageStats = pgTable("page_stats", {
+  pageId: uuid("page_id").primaryKey().references(() => pages.id, { onDelete: "cascade" }),
+  viewCount: integer("view_count").notNull().default(0),
+  editCount: integer("edit_count").notNull().default(0),
+  lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+  lastViewedBy: uuid("last_viewed_by").references(() => users.id, { onDelete: "set null" }),
+  lastEditedAt: timestamp("last_edited_at", { withTimezone: true }),
+  lastEditedBy: uuid("last_edited_by").references(() => users.id, { onDelete: "set null" }),
+});
+export const pagePersonStats = pgTable(
+  "page_person_stats",
   {
-    id: id(),
     pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
-    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
-    kind: text("kind").notNull(),
-    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
-    count: integer("count").notNull().default(1),
-    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    views: integer("views").notNull().default(0),
+    edits: integer("edits").notNull().default(0),
+    lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+    lastEditedAt: timestamp("last_edited_at", { withTimezone: true }),
   },
-  (t) => [index("page_events_page_at").on(t.pageId, t.at), index("page_events_page_user_kind").on(t.pageId, t.userId, t.kind, t.at)],
+  (t) => [primaryKey({ columns: [t.pageId, t.userId] })],
 );
 /* end 5B */
 
