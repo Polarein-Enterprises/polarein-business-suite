@@ -30,6 +30,7 @@ import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconClose, IconCopy, IconEye, IconLink, IconMore, IconPlus, IconStar, IconStarFilled, IconTable, IconTrash } from "@/components/ui/icons";
 import { atLeast, type Level } from "@/lib/access";
+import { useLiveTitle } from "@/lib/live-page";
 import { DEFAULTS } from "@/lib/components";
 import type { DashboardWidget } from "@/lib/dashboards";
 
@@ -65,6 +66,7 @@ function DashboardPageViewInner({
   const mayEdit = atLeast(level, "edit");
   const canEdit = mayEdit && editing; // Present hides the widget editing (PageMode.tsx)
   const [title, setTitle] = useState(page.title);
+  useLiveTitle(page.id, setTitle); // renamed from the sidebar
   const [fav, setFav] = useState(isFavorite);
   const [widgets, setWidgets] = useState<DashboardWidget[]>(initialWidgets);
   const [tables, setTables] = useState<{ id: string; title: string; iconEmoji: string | null }[] | null>(null);

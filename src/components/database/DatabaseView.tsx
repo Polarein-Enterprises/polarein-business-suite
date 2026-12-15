@@ -15,6 +15,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useId, useOptimistic, useRef, useState, useTransition, type ComponentType, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { setFavorite, trashPage, updatePageMeta } from "@/server/actions";
+import { useLiveTitle } from "@/lib/live-page";
 import { updatePageOptions } from "@/server/page-tools";
 import { saveDbTemplate } from "@/server/database-actions";
 import { enableDependencies, enableSubItems } from "@/server/relation-actions";
@@ -711,6 +712,7 @@ function Header({
 }) {
   const router = useRouter();
   const [title, setTitle] = useState(page.title);
+  useLiveTitle(page.id, setTitle); // renamed from the sidebar
   const [icon, setIcon] = useState(page.iconEmoji);
   const [fav, setFav] = useState(isFavorite);
   const [saving, setSaving] = useState(false);

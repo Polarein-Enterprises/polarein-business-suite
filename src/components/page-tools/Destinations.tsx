@@ -35,13 +35,14 @@ function rowsOf(t: MoveTargets, exclude?: string): Row[] {
   return out;
 }
 
-export function Destinations({ exclude, selected, onSelect }: { exclude?: string; selected?: string | null; onSelect: (d: Destination & { key: string }) => void }) {
+/** `editable`: only these teamspaces (and My pages) are offered, the ones the person can change. */
+export function Destinations({ exclude, selected, editable, onSelect }: { exclude?: string; selected?: string | null; editable?: Set<string>; onSelect: (d: Destination & { key: string }) => void }) {
   const [targets, setTargets] = useState<MoveTargets | null>(cache);
   const [q, setQ] = useState("");
   useEffect(() => {
     void listMoveTargets().then((t) => setTargets((cache = t)));
   }, []);
-  const rows = useMemo(() => (targets ? rowsOf(targets, exclude) : []), [targets, exclude]);
+  const rows = useMemo(() => (targets ? rowsOf(targets, exclude) : []).filter((r) => !editable || !r.teamspaceId || editable.has(r.teamspaceId)), [targets, exclude, editable]);
   const query = q.trim().toLowerCase();
   const shown = query ? rows.filter((r) => r.path.toLowerCase().includes(query)) : rows;
   return (
