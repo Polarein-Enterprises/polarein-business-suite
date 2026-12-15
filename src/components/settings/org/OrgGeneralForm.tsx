@@ -1,84 +1,21 @@
 "use client";
 
 /*
- * Settings ▸ Organisation ▸ General: identity, contact, address, tax and locale & work for the current organisation.
- * One form, one Save. Members see it read-only. Server: saveOrgGeneral (src/server/org-actions.ts).
+ * Settings ▸ Organisation ▸ General (docs/org-settings-spec.md §2.4): name, icon or logo, contact, time zone,
+ * currency, financial year and working hours. Legal name, address and identifiers live on Company details.
+ * Each field saves as you leave it; members see it read-only. Server: saveOrgGeneral (src/server/org-details-actions.ts).
  */
-import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
-import { CURRENCIES, MONTHS, ORG_DEFAULTS, WEEKDAYS, type OrgAddress, type Weekday } from "@/lib/org";
+import { useState, useSyncExternalStore } from "react";
+import { CURRENCIES, fyLabel, MONTHS, ORG_DEFAULTS, WEEKDAYS, type Weekday } from "@/lib/org";
 import type { OrgGeneral } from "@/server/org";
-import { saveOrgGeneral } from "@/server/org-actions";
+import { saveOrgGeneral } from "@/server/org-details-actions";
 import { OrgMark } from "@/components/shell/WorkspaceMenu";
-import { Button } from "@/components/ui/Button";
 import { IconPicker, type IconValue } from "@/components/ui/IconPicker";
-import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
-import { cx } from "@/components/ui/cx";
+import { Input, Textarea } from "@/components/ui/Input";
+import { AutoField, READ_ONLY_NOTE, Section, saveOn, selectClass, useAutosave } from "./autosave";
 
-export const selectClass = cx(fieldClass, "border-line-input h-11 px-2 text-base min-[768px]:h-8");
-export const READ_ONLY_NOTE = "Only organisation owners and admins can change these.";
-
-/** A titled block of the form, hairline above, like ProfileSettings. */
-export function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-4 border-t border-line pt-6">
-      <div className="flex flex-col gap-0.5">
-        <h2 className="text-md font-semibold text-ink">{title}</h2>
-        {hint ? <p className="text-sm text-ink-3">{hint}</p> : null}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-/** Address inputs named address.<key>; read back with readAddress. */
-export function AddressFields({ value }: { value?: OrgAddress }) {
-  const f = (k: keyof OrgAddress, label: string, auto: string, max: number, wide = false) => (
-    <Field label={label} className={wide ? "min-[640px]:col-span-2" : undefined}>
-      {(p) => <Input {...p} name={`address.${k}`} defaultValue={value?.[k] ?? ""} maxLength={max} autoComplete={auto} />}
-    </Field>
-  );
-  return (
-    <div className="grid gap-4 min-[640px]:grid-cols-2">
-      {f("line1", "Address line 1", "address-line1", 200, true)}
-      {f("line2", "Address line 2", "address-line2", 200, true)}
-      {f("city", "City", "address-level2", 100)}
-      {f("state", "State", "address-level1", 100)}
-      {f("postalCode", "Postal code", "postal-code", 20)}
-      {f("country", "Country", "country-name", 100)}
-    </div>
-  );
-}
-
-export const text = (f: FormData, k: string) => String(f.get(k) ?? "");
-export const readAddress = (f: FormData): OrgAddress => ({
-  line1: text(f, "address.line1"),
-  line2: text(f, "address.line2"),
-  city: text(f, "address.city"),
-  state: text(f, "address.state"),
-  postalCode: text(f, "address.postalCode"),
-  country: text(f, "address.country"),
-});
-
-/** Save + status, sticky at the bottom of the form. */
-export function SaveBar({ pending, saved, error }: { pending: boolean; saved: boolean; error?: string }) {
-  return (
-    <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 border-t border-line bg-canvas py-3">
-      <Button type="submit" variant="primary" disabled={pending}>
-        {pending ? "Saving…" : "Save"}
-      </Button>
-      {error ? (
-        <p role="alert" className="text-sm text-danger-ink">
-          {error}
-        </p>
-      ) : (
-        <span role="status" className="text-sm text-ink-3">
-          {saved ? "Saved" : ""}
-        </span>
-      )}
-    </div>
-  );
-}
+// Kept for imports from before the shared module.
+export { READ_ONLY_NOTE, Section, selectClass } from "./autosave";
 
 // Time zones differ between the server's ICU and the browser's, so the list is client-only (empty on the server).
 let zones: string[] | undefined;
@@ -86,139 +23,162 @@ const noop = () => () => {};
 const getZones = () => (zones ??= Intl.supportedValuesOf("timeZone"));
 const noZones: string[] = [];
 
+type DetailKey = "description" | "website" | "email" | "phone";
+const send = (patch: Record<string, unknown>) => {
+  const { name, timezone, currency, ...details } = patch as Record<string, string | undefined>;
+  return saveOrgGeneral({ name, timezone, currency, ...(Object.keys(details).length ? { details } : {}) } as Parameters<typeof saveOrgGeneral>[0]);
+};
+
 export function OrgGeneralForm({ org }: { org: OrgGeneral }) {
-  const router = useRouter();
   const ro = !org.canManage;
   const d = org.details;
-  const [icon, setIcon] = useState<IconValue>({ emoji: d.icon ?? null, url: d.logoUrl ?? null });
-  const [name, setName] = useState(org.name);
-  const [error, setError] = useState<string>();
-  const [saved, setSaved] = useState(false);
-  const [pending, start] = useTransition();
+  const initial = {
+    name: org.name,
+    icon: d.icon ?? null,
+    logoUrl: d.logoUrl ?? null,
+    description: d.description ?? "",
+    website: d.website ?? "",
+    email: d.email ?? "",
+    phone: d.phone ?? "",
+    timezone: org.timezone,
+    currency: org.currency,
+    fyStartMonth: d.fyStartMonth ?? ORG_DEFAULTS.fyStartMonth,
+    workingDays: d.workingDays ?? ORG_DEFAULTS.workingDays,
+    workStart: d.workStart ?? ORG_DEFAULTS.workStart,
+    workEnd: d.workEnd ?? ORG_DEFAULTS.workEnd,
+  };
+  const [v, setV] = useState(initial);
+  const put = (patch: Partial<typeof initial>) => setV((o) => ({ ...o, ...patch }));
+  const { status, commit } = useAutosave(initial, send, ro);
   const tz = useSyncExternalStore(noop, getZones, () => noZones);
-  const days = d.workingDays ?? ORG_DEFAULTS.workingDays;
   const localeHint = "Tables and dates use these unless a person or view picks their own.";
+  const fy = v.fyStartMonth;
+  const fyHint = `${fyLabel(new Date(), fy)} runs ${MONTHS[fy - 1]}–${MONTHS[(fy + 10) % 12]}.`;
+
+  const text = (k: DetailKey, label: string, extra: Record<string, unknown>, className?: string) => (
+    <AutoField label={label} status={status(k)} className={className}>
+      {(p) => <Input {...p} {...extra} value={v[k]} onChange={(e) => put({ [k]: e.target.value })} {...saveOn((x) => commit(k, { [k]: x.trim() }))} />}
+    </AutoField>
+  );
+  const time = (k: "workStart" | "workEnd", label: string) => (
+    <AutoField label={label} status={status(k)}>
+      {(p) => (
+        <Input
+          {...p}
+          type="time"
+          value={v[k]}
+          className="num"
+          onChange={(e) => put({ [k]: e.target.value })}
+          {...saveOn((x) => {
+            const [start, end] = k === "workStart" ? [x, v.workEnd] : [v.workStart, x];
+            commit(k, { [k]: x }, !x ? "Pick a time." : start >= end ? "Working hours must end after they start." : null);
+          })}
+        />
+      )}
+    </AutoField>
+  );
 
   return (
-    <form
-      className="flex flex-col gap-8"
-      onChange={() => setSaved(false)}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (ro) return;
-        const f = new FormData(e.currentTarget);
-        const year = text(f, "foundedYear").trim();
-        start(async () => {
-          const r = await saveOrgGeneral({
-            name,
-            timezone: text(f, "timezone").trim(),
-            currency: text(f, "currency"),
-            details: {
-              icon: icon.emoji,
-              logoUrl: icon.url,
-              legalName: text(f, "legalName"),
-              description: text(f, "description"),
-              industry: text(f, "industry"),
-              foundedYear: year ? Number(year) : null,
-              website: text(f, "website"),
-              email: text(f, "email"),
-              phone: text(f, "phone"),
-              address: readAddress(f),
-              taxId: text(f, "taxId"),
-              cin: text(f, "cin"),
-              fyStartMonth: Number(text(f, "fyStartMonth")),
-              workingDays: f.getAll("workingDays") as Weekday[],
-              workStart: text(f, "workStart") || undefined,
-              workEnd: text(f, "workEnd") || undefined,
-            },
-          });
-          setError(r.ok ? undefined : r.error);
-          setSaved(r.ok);
-          if (r.ok) router.refresh();
-        });
-      }}
-    >
+    <div className="flex flex-col gap-8">
       {ro ? <p className="text-sm text-ink-3">{READ_ONLY_NOTE}</p> : null}
       <fieldset disabled={ro} className="contents">
         <Section title="Identity">
           <div className="flex items-end gap-4">
             <IconPicker
-              value={icon}
-              onChange={(v) => (setIcon(v), setSaved(false))}
+              value={{ emoji: v.icon, url: v.logoUrl }}
+              onChange={(x: IconValue) => {
+                put({ icon: x.emoji, logoUrl: x.url });
+                commit("name", { icon: x.emoji, logoUrl: x.url }); // "Saved" or a refusal shows beside Name
+              }}
               trigger={
                 <button
                   type="button"
                   aria-label="Change logo or icon"
                   className="grid size-14 shrink-0 place-items-center rounded-md border border-line-input bg-field transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-3 focus-visible:outline-accent-soft disabled:pointer-events-none disabled:opacity-50"
                 >
-                  <OrgMark name={name} logoUrl={icon.url ?? undefined} icon={icon.emoji ?? undefined} size={32} />
+                  <OrgMark name={v.name} logoUrl={v.logoUrl ?? undefined} icon={v.icon ?? undefined} size={32} />
                 </button>
               }
             />
-            <Field label="Name" className="min-w-0 flex-1">
-              {(p) => <Input {...p} name="name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} autoComplete="organization" />}
-            </Field>
+            <AutoField label="Name" status={status("name")} className="flex-1">
+              {(p) => (
+                <Input
+                  {...p}
+                  value={v.name}
+                  maxLength={80}
+                  autoComplete="organization"
+                  onChange={(e) => put({ name: e.target.value })}
+                  {...saveOn((x) => commit("name", { name: x.trim() }, x.trim() ? null : "Give the organisation a name."))}
+                />
+              )}
+            </AutoField>
           </div>
-          <div className="grid gap-4 min-[640px]:grid-cols-2">
-            <Field label="Legal name">{(p) => <Input {...p} name="legalName" defaultValue={d.legalName ?? ""} maxLength={200} />}</Field>
-            <Field label="Industry">{(p) => <Input {...p} name="industry" defaultValue={d.industry ?? ""} maxLength={100} />}</Field>
-            <Field label="Short description" className="min-[640px]:col-span-2">
-              {(p) => <Textarea {...p} name="description" defaultValue={d.description ?? ""} maxLength={500} />}
-            </Field>
-            <Field label="Founded year">
-              {(p) => <Input {...p} name="foundedYear" type="number" inputMode="numeric" min={1800} max={new Date().getFullYear() + 1} step={1} defaultValue={d.foundedYear ?? ""} className="num" />}
-            </Field>
-          </div>
+          <AutoField label="Short description" status={status("description")}>
+            {(p) => <Textarea {...p} value={v.description} maxLength={500} onChange={(e) => put({ description: e.target.value })} {...saveOn((x) => commit("description", { description: x.trim() }))} />}
+          </AutoField>
         </Section>
 
         <Section title="Contact">
           <div className="grid gap-4 min-[640px]:grid-cols-2">
-            <Field label="Website" className="min-[640px]:col-span-2">
-              {(p) => <Input {...p} name="website" type="url" defaultValue={d.website ?? ""} maxLength={200} placeholder="https://example.com" spellCheck={false} />}
-            </Field>
-            <Field label="Email">{(p) => <Input {...p} name="email" type="email" defaultValue={d.email ?? ""} maxLength={254} autoComplete="email" spellCheck={false} />}</Field>
-            <Field label="Phone">{(p) => <Input {...p} name="phone" type="tel" defaultValue={d.phone ?? ""} maxLength={30} autoComplete="tel" />}</Field>
-          </div>
-        </Section>
-
-        <Section title="Address">
-          <AddressFields value={d.address} />
-        </Section>
-
-        <Section title="Tax">
-          <div className="grid gap-4 min-[640px]:grid-cols-2">
-            <Field label="GSTIN / tax ID">{(p) => <Input {...p} name="taxId" defaultValue={d.taxId ?? ""} maxLength={20} spellCheck={false} />}</Field>
-            <Field label="CIN" hint="Optional">
-              {(p) => <Input {...p} name="cin" defaultValue={d.cin ?? ""} maxLength={25} spellCheck={false} />}
-            </Field>
+            {text("website", "Website", { type: "url", maxLength: 200, placeholder: "https://example.com", spellCheck: false }, "min-[640px]:col-span-2")}
+            {text("email", "Email", { type: "email", maxLength: 254, autoComplete: "email", spellCheck: false })}
+            {text("phone", "Phone", { type: "tel", maxLength: 30, autoComplete: "tel" })}
           </div>
         </Section>
 
         <Section title="Locale & work">
           <div className="grid gap-4 min-[640px]:grid-cols-2">
-            <Field label="Time zone" hint={localeHint}>
-              {(p) => <Input {...p} name="timezone" list="org-timezones" defaultValue={org.timezone} placeholder="Asia/Kolkata (default)" spellCheck={false} autoComplete="off" />}
-            </Field>
+            <AutoField label="Time zone" hint={localeHint} status={status("timezone")}>
+              {(p) => (
+                <Input
+                  {...p}
+                  list="org-timezones"
+                  value={v.timezone}
+                  placeholder="Asia/Kolkata (default)"
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(e) => put({ timezone: e.target.value })}
+                  {...saveOn((x) => commit("timezone", { timezone: x.trim() }))}
+                />
+              )}
+            </AutoField>
             <datalist id="org-timezones">
               {tz.map((z) => (
                 <option key={z} value={z} />
               ))}
             </datalist>
-            <Field label="Default currency" hint={localeHint}>
+            <AutoField label="Default currency" hint={localeHint} status={status("currency")}>
               {(p) => (
-                <select {...p} name="currency" defaultValue={org.currency} className={selectClass}>
+                <select
+                  {...p}
+                  value={v.currency}
+                  className={selectClass}
+                  onChange={(e) => {
+                    put({ currency: e.target.value });
+                    commit("currency", { currency: e.target.value });
+                  }}
+                >
                   <option value="">Built-in default (INR)</option>
-                  {CURRENCIES.map(([v, label]) => (
-                    <option key={v} value={v}>
+                  {CURRENCIES.map(([c, label]) => (
+                    <option key={c} value={c}>
                       {label}
                     </option>
                   ))}
                 </select>
               )}
-            </Field>
-            <Field label="Financial year starts in">
+            </AutoField>
+            <AutoField label="Financial year starts in" hint={fyHint} status={status("fyStartMonth")}>
               {(p) => (
-                <select {...p} name="fyStartMonth" defaultValue={d.fyStartMonth ?? ORG_DEFAULTS.fyStartMonth} className={selectClass}>
+                <select
+                  {...p}
+                  value={fy}
+                  className={selectClass}
+                  onChange={(e) => {
+                    const m = Number(e.target.value);
+                    put({ fyStartMonth: m });
+                    commit("fyStartMonth", { fyStartMonth: m });
+                  }}
+                >
                   {MONTHS.map((m, i) => (
                     <option key={m} value={i + 1}>
                       {m}
@@ -226,29 +186,42 @@ export function OrgGeneralForm({ org }: { org: OrgGeneral }) {
                   ))}
                 </select>
               )}
-            </Field>
+            </AutoField>
           </div>
-          <fieldset className="flex flex-col gap-1.5">
+          <fieldset className="relative flex flex-col gap-1.5">
             <legend className="mb-1.5 text-sm font-medium text-ink-2">Working days</legend>
+            <span role="status" className="absolute top-0 right-0 text-sm text-ink-3">
+              {status("workingDays").saved ? "Saved" : ""}
+            </span>
             <div className="flex flex-wrap gap-1.5">
-              {WEEKDAYS.map(([v, label]) => (
+              {WEEKDAYS.map(([day, label]) => (
                 <label
-                  key={v}
+                  key={day}
                   className="inline-flex h-8 min-w-12 cursor-pointer items-center justify-center rounded-sm border border-line-input px-2.5 text-sm text-ink-2 transition-colors select-none hover:bg-hover has-checked:border-accent has-checked:bg-accent-soft has-checked:text-ink has-focus-visible:outline-3 has-focus-visible:outline-accent-soft has-disabled:pointer-events-none has-disabled:opacity-50"
                 >
-                  <input type="checkbox" name="workingDays" value={v} defaultChecked={days.includes(v)} className="sr-only" />
+                  <input
+                    type="checkbox"
+                    checked={v.workingDays.includes(day)}
+                    onChange={(e) => {
+                      // Kept in week order.
+                      const days = WEEKDAYS.map((w) => w[0]).filter((w) => (w === day ? e.target.checked : v.workingDays.includes(w))) as Weekday[];
+                      put({ workingDays: days });
+                      commit("workingDays", { workingDays: days });
+                    }}
+                    className="sr-only"
+                  />
                   {label}
                 </label>
               ))}
             </div>
+            {status("workingDays").error ? <p className="text-sm text-danger-ink">{status("workingDays").error}</p> : null}
           </fieldset>
           <div className="grid grid-cols-2 gap-4 min-[640px]:max-w-sm">
-            <Field label="Work starts">{(p) => <Input {...p} name="workStart" type="time" defaultValue={d.workStart ?? ORG_DEFAULTS.workStart} className="num" />}</Field>
-            <Field label="Work ends">{(p) => <Input {...p} name="workEnd" type="time" defaultValue={d.workEnd ?? ORG_DEFAULTS.workEnd} className="num" />}</Field>
+            {time("workStart", "Work starts")}
+            {time("workEnd", "Work ends")}
           </div>
         </Section>
       </fieldset>
-      {ro ? null : <SaveBar pending={pending} saved={saved} error={error} />}
-    </form>
+    </div>
   );
 }
