@@ -8,7 +8,7 @@
  *   any readable table. Editing the linked view's spec never modifies the source table's own views.
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { generateKeyBetween } from "fractional-indexing";
+import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast, type Level } from "@/lib/access";
@@ -19,6 +19,9 @@ import { db, schema } from "./db";
 import { getProps, workspacePeople } from "./databases";
 import { AppError, pageAccess, pageLevels, requirePage, requireUnlockedSchema } from "./pages";
 import { touch } from "./page-data";
+import { compileAll } from "./table-engine";
+import { BUILTIN_TEMPLATES, instantiate } from "@/lib/db-templates";
+import { parseConfig as parsePropConfig, statusDefaults } from "@/lib/props/registry";
 import { getCurrentUser } from "./session";
 import { runView, type QueryOpts, type TableRow } from "./views";
 
@@ -40,13 +43,25 @@ async function run<T>(fn: () => Promise<T>, refresh = true): Promise<Result<T>> 
 }
 
 /** Creates an inline database under `hostPageId` (hidden from sidebar) and a host `database_views` row. */
-export async function createInlineTable(input: { hostPageId: string; hostBlockId: string; title?: string }) {
+export async function createInlineTable(input: { hostPageId: string; hostBlockId: string; title?: string; template?: string; seed?: InlineSeed }) {
   return run(async () => {
     const user = await getCurrentUser();
-    const v = z.object({ hostPageId: uuid, hostBlockId: z.string().min(1).max(80), title: z.string().trim().max(120).optional() }).parse(input);
+    const v = z
+      .object({
+        hostPageId: uuid,
+        hostBlockId: z.string().min(1).max(80),
+        title: z.string().trim().max(120).optional(),
+        // A quick-start template (db-templates BUILTIN_TEMPLATES key); "blank" or none gives Name, Status and Tags.
+        template: z.string().max(40).optional(),
+        // "Turn into database" on a simple table: its first row names the columns, the rest become rows.
+        seed: z.object({ columns: z.array(z.string().max(2000)).min(1).max(50), rows: z.array(z.array(z.string().max(10000)).max(50)).max(500) }).optional(),
+      })
+      .parse(input);
     const host = await requirePage(user, v.hostPageId, "edit");
     if (host.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash first.");
-    const title = v.title || "Inline table";
+    const tpl = v.template && v.template !== "blank" && v.template !== "salary" && !v.seed ? BUILTIN_TEMPLATES.find((t) => t.key === v.template) : undefined;
+    if (v.template && v.template !== "blank" && !v.seed && !tpl) throw new AppError("VALIDATION", "Pick one of the listed templates.");
+    const title = v.title || tpl?.name || "Inline table";
 
     return db.transaction(async (tx) => {
       const [table] = await tx
@@ -58,7 +73,7 @@ export async function createInlineTable(input: { hostPageId: string; hostBlockId
           parentId: host.id,
           kind: "database",
           title,
-          iconEmoji: "🗃️",
+          iconEmoji: tpl?.definition.icon ?? "🗃️",
           position: generateKeyBetween(null, null),
           props: { inline: true } as unknown as Record<string, unknown>,
           createdBy: user.id,
@@ -66,7 +81,22 @@ export async function createInlineTable(input: { hostPageId: string; hostBlockId
         })
         .returning({ id: pages.id });
 
-      const propRows = [
+      const status = { name: "Status", type: "status" as const, options: statusDefaults() };
+      type Col = { id: string; name: string; type: Prop["type"]; options: Prop["options"]; position: string; config?: Prop["config"] };
+      const keyed = (cols: Omit<Col, "position">[]): Col[] => {
+        const keys = generateNKeysBetween(null, null, cols.length);
+        return cols.map((c, i) => ({ ...c, position: keys[i] }));
+      };
+      const seeded = v.seed ? seedColumns(v.seed.columns) : [];
+      const propRows: Col[] = v.seed
+        ? keyed([
+            ...seeded.map((name, i) => ({ id: crypto.randomUUID(), name, type: i ? ("text" as const) : ("title" as const), options: [] })),
+            // A converted grid gets a Status column too, unless it already had one.
+            ...(seeded.some((n) => n.toLowerCase() === "status") ? [] : [{ id: crypto.randomUUID(), ...status }]),
+          ])
+        : tpl
+          ? keyed(compileAll(instantiate(tpl.definition).props).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: parsePropConfig(p.type, p.config) })))
+          : [
         { id: crypto.randomUUID(), name: "Name", type: "title" as const, options: [], position: "a0" },
         {
           id: crypto.randomUUID(),
@@ -88,6 +118,7 @@ export async function createInlineTable(input: { hostPageId: string; hostBlockId
           name: p.name,
           type: p.type,
           options: p.options,
+          ...(p.config ? { config: p.config } : {}),
           position: p.position,
         })),
       );
@@ -105,8 +136,41 @@ export async function createInlineTable(input: { hostPageId: string; hostBlockId
         })
         .returning({ id: databaseViews.id });
 
+      const seedRows = v.seed?.rows.filter((r) => r.some((c) => c.trim())) ?? [];
+      if (seedRows.length) {
+        const keys = generateNKeysBetween(null, null, seedRows.length);
+        await tx.insert(pages).values(
+          seedRows.map((r, i) => ({
+            workspaceId: host.workspaceId,
+            teamspaceId: host.teamspaceId,
+            ownerId: host.ownerId,
+            parentId: table.id,
+            title: (r[0] ?? "").trim().slice(0, 2000),
+            props: Object.fromEntries(propRows.slice(1).flatMap((p, j) => (r[j + 1]?.trim() ? [[p.id, r[j + 1].trim()]] : []))),
+            position: keys[i],
+            rowNumber: i + 1,
+            createdBy: user.id,
+            ...touch(user),
+          })),
+        );
+      }
+
       return { databaseId: table.id, viewId: view.id };
     });
+  });
+}
+
+type InlineSeed = { columns: string[]; rows: string[][] };
+
+/** Column names from a simple table's first row: trimmed, no braces (formulas use them), unique ignoring case, "Column N" when blank. */
+function seedColumns(cells: string[]): string[] {
+  const seen = new Set<string>();
+  return cells.map((c, i) => {
+    const base = c.replace(/[{}]/g, "").trim().slice(0, 100) || (i ? `Column ${i + 1}` : "Name");
+    let name = base;
+    for (let n = 2; seen.has(name.toLowerCase()); n++) name = `${base} ${n}`;
+    seen.add(name.toLowerCase());
+    return name;
   });
 }
 

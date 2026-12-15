@@ -36,7 +36,7 @@ export function BoardView(v: ViewProps) {
 
   // A new board has no group yet: group it by the first status (else select, person…) property.
   useEffect(() => {
-    if (!spec.group && candidate && !specReadOnly) setSpec({ group: { propId: candidate.id, hideEmpty: false, order: "asc", collapsed: [] } });
+    if (!spec.group && candidate && !specReadOnly) setSpec({ group: { propId: candidate.id, hideEmpty: false, order: "asc", collapsed: [], auto: true } });
   }, [spec.group, candidate?.id, specReadOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { link, peek } = useRowOpen(v);

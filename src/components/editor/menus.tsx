@@ -36,6 +36,7 @@ import type { EditorDirectory } from "@/server/editor-actions";
 import { dateLabel, todayISO, type PageEditor } from "./blocks";
 import { reminderItems } from "./blocks/reminder"; // 4C
 import { insertColumns } from "./columns";
+import { tableSeed, type SimpleTableContent } from "@/lib/simple-table";
 
 /* Icons, drawn on Reckon's 20 × 20 grid with a 1.6 stroke ------------------------------------------- */
 
@@ -196,6 +197,21 @@ export const pbsShortcuts = createExtension(({ editor }) => ({
 
 export function slashItems(editor: PageEditor): DefaultReactSuggestionItem[] {
   const items = getDefaultReactSlashMenuItems(editor);
+  // Every table is a database table (typed columns, views, rows as pages): BlockNote's plain text grid is not offered.
+  const at = items.findIndex((i) => (i as { key?: string }).key === "table");
+  if (at >= 0) items.splice(at, 1);
+  const tables: DefaultReactSuggestionItem[] = [
+    {
+      title: "Table",
+      subtext: "Database with columns of any type, rows that open as pages, and views",
+      aliases: ["table", "database", "db", "grid", "inline table", "spreadsheet", "tracker", "simple table"],
+      icon: icons4B.table,
+      group: "Database",
+      onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "inlineTable" }),
+    },
+  ];
+  const adv = items.findIndex((i) => i.group === "Advanced");
+  items.splice(adv < 0 ? items.length : adv, 0, ...tables);
   const add = (group: string, item: DefaultReactSuggestionItem) => {
     const at = items.findLastIndex((i) => i.group === group);
     items.splice(at < 0 ? items.length : at + 1, 0, { ...item, group });
@@ -286,13 +302,6 @@ export function slashItems(editor: PageEditor): DefaultReactSuggestionItem[] {
     aliases: ["button", "action", "automate", "workflow"],
     icon: icons4B.button,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "button" }),
-  });
-  add("Database", {
-    title: "Table (inline)",
-    subtext: "Create a new database table right inside this page",
-    aliases: ["table", "database", "inline", "inline table"],
-    icon: icons4B.table,
-    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "inlineTable" }),
   });
   add("Database", {
     title: "Linked view of database",
@@ -406,6 +415,26 @@ function TurnIntoItem() {
         })}
       </Components.Generic.Menu.Dropdown>
     </Components.Generic.Menu.Root>
+  );
+}
+
+/** Plain grid → full (database) table: first row names the columns, the rest become rows (createInlineTable's seed). */
+export function turnIntoDatabase(editor: PageEditor, block: { id: string; content?: unknown }) {
+  editor.replaceBlocks([block.id], [{ type: "inlineTable", props: { seed: JSON.stringify(tableSeed(block.content as SimpleTableContent)) } } as never]);
+}
+
+function TableToDatabaseItem() {
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor<any, any, any>() as PageEditor;
+  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
+  if (block?.type !== "table" || !editor.isEditable) return null;
+  return (
+    <Components.Generic.Menu.Item
+      className="bn-menu-item"
+      onClick={() => turnIntoDatabase(editor, block)}
+    >
+      Convert to full table
+    </Components.Generic.Menu.Item>
   );
 }
 
@@ -542,6 +571,7 @@ export function PbsDragHandleMenu() {
   return (
     <Components.Generic.Menu.Dropdown className="bn-menu-dropdown bn-drag-handle-menu">
       <TurnIntoItem />
+      <TableToDatabaseItem />
       <CommentItem />
       <DuplicateItem />
       <MoveItems />

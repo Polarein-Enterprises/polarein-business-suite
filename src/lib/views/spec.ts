@@ -21,7 +21,7 @@ export type FilterOp =
 export type Condition = { propId: string; op: FilterOp; value?: unknown };
 export type FilterGroup = { op: "and" | "or"; children: (Condition | FilterGroup)[] };
 export type Bucket = "day" | "week" | "month" | "quarter" | "year" | "relative" | { size: number };
-export type GroupBy = { propId: string; bucket?: Bucket; hideEmpty: boolean; order: "asc" | "desc" | "manual"; manual?: string[]; collapsed: string[]; collapseOlder?: boolean; opened?: string[] };
+export type GroupBy = { propId: string; bucket?: Bucket; hideEmpty: boolean; order: "asc" | "desc" | "manual"; manual?: string[]; collapsed: string[]; collapseOlder?: boolean; opened?: string[]; /** Set by a board that grouped itself; switching to another layout drops it. */ auto?: boolean };
 export type ViewType = "table" | "board" | "list" | "gallery" | "calendar" | "timeline" | "chart" | "number" | "workload";
 export type ViewSort = { propId: string; dir: "asc" | "desc" };
 export type ViewProp = { id: string; visible: boolean; width?: number; wrap?: boolean };
@@ -75,6 +75,8 @@ export type ViewSpec = {
 export const MAX_DEPTH = 3;
 export const MAX_CONDITIONS = 50;
 export const LOAD_LIMITS = [10, 25, 50, 100, 500] as const;
+/** The patch for switching a view's layout: filters, sorts and columns stay; a group the board added by itself goes. */
+export const layoutPatch = (s: Pick<ViewSpec, "group">, type: ViewType): Partial<ViewSpec> => (type !== "board" && s.group?.auto ? { type, group: null, subGroup: null } : { type });
 export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline", "chart", "number", "workload"] as const;
 export const RELATIVE_DATES = ["today", "tomorrow", "yesterday", "this_week", "last_week", "next_week", "this_month", "last_month", "next_month", "this_year", "past_days", "next_days"] as const;
 
@@ -90,7 +92,7 @@ export const defaultSpec = (type: ViewType = "table"): ViewSpec => ({
   calcs: {},
   frozen: 0,
   wrapAll: false,
-  lines: "rows",
+  lines: "grid",
   rowHeight: "default",
   loadLimit: 50,
   openIn: "side",
@@ -196,6 +198,7 @@ const groupBy = z.object({
   collapsed: z.array(z.string().max(200)).max(500).default([]),
   collapseOlder: z.boolean().optional(),
   opened: z.array(z.string().max(200)).max(500).optional(),
+  auto: z.boolean().optional(),
 });
 
 const FIELDS = {

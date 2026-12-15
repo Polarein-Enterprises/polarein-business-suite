@@ -11,13 +11,17 @@ import { claimEmbeddedView, loadLinkedView, updateLinkedView, type LinkedViewPay
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { addRowFrom } from "@/server/template-actions";
 import { CHANGED_EVENT, tableChanged, useTableStream } from "@/components/editor/components/data";
-import { IconArrowUpRight, IconPlus, IconTable } from "@/components/ui/icons";
+import { IconArrowUpRight, IconTable } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
 import { atLeast } from "@/lib/access";
-import { VIEW_TYPES, type ViewSpec, type ViewType } from "@/lib/views/spec";
+import { layoutPatch, VIEW_TYPES, type ViewSpec, type ViewType } from "@/lib/views/spec";
 import { mergeComputed, type ViewProps, type ViewState } from "./DatabaseView";
 import { FilterEditor } from "./toolbar/FilterEditor";
+import { ViewSettings } from "./toolbar/ViewSettings";
+import { NewRowButton } from "./BulkAddDialog";
+import { FormsDialog } from "./FormBuilderDialog";
+import { updatePageMeta } from "@/server/actions";
 import { GroupEditor } from "./toolbar/GroupEditor";
 import { PropertiesMenu } from "./toolbar/PropertiesMenu";
 import { SortEditor } from "./toolbar/SortEditor";
@@ -222,25 +226,48 @@ export function EmbeddedDatabaseView({
             {payload.database.iconEmoji ? <span>{payload.database.iconEmoji}</span> : <IconTable size={15} className="text-ink-4" />}
             <span className="truncate">{payload.database.title || "Untitled"}</span>
           </span>
-          {!payload.database.isInline ? (
-            <Link href={`/p/${payload.database.id}`} className="inline-flex h-6 items-center gap-0.5 rounded-sm px-1.5 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-              Open <IconArrowUpRight size={12} />
-            </Link>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-center gap-1">
-          <select
-            aria-label="View layout"
-            value={spec.type}
-            onChange={(e) => applySpecPatch({ type: e.target.value as ViewType })}
-            className={cx(fieldClass.replace("w-full ", ""), "h-7 w-auto border-line-input px-2 text-sm")}
+          {/* The full page has every tool too: named views (board by status, "Open", "By module"…), forms, templates. */}
+          <Link
+            href={`/p/${payload.database.id}`}
+            title={payload.database.isInline ? "Open as a full page: named views, forms and row templates" : undefined}
+            className="inline-flex h-6 items-center gap-0.5 rounded-sm px-1.5 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink"
           >
-            {VIEW_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {TYPE_LABEL[t]}
-              </option>
-            ))}
-          </select>
+            {payload.database.isInline ? "Open as page" : "Open"} <IconArrowUpRight size={12} />
+          </Link>
+        </div>
+          {!ro ? (
+            <NewRowButton
+              databaseId={payload.database.id}
+              viewId={viewId}
+              viewDefaultId={spec.defaultTemplateId ?? null}
+              onNew={newRow}
+              disabled={adding}
+              canManageTemplates={!payload.database.dbLocked}
+              onAdded={() => void reload(specReadOnly ? spec : undefined, shown, search)}
+            />
+          ) : null}
+      </div>
+
+      <div className="-mt-1 flex flex-wrap items-end justify-between gap-x-3 border-b border-line">
+      {/* Views bar: every layout one click away, so an inline table is plainly more than a grid. */}
+      <div role="tablist" aria-label="View layout" className="flex max-w-full items-center gap-0.5 overflow-x-auto">
+        {VIEW_TYPES.map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={spec.type === t}
+            onClick={() => applySpecPatch(layoutPatch(spec, t))}
+            className={cx(
+              "-mb-px h-8 shrink-0 border-b-2 px-2.5 text-sm transition-colors",
+              spec.type === t ? "border-ink font-medium text-ink" : "border-transparent text-ink-3 hover:text-ink",
+            )}
+          >
+            {TYPE_LABEL[t]}
+          </button>
+        ))}
+      </div>
+        <div className="flex flex-wrap items-center justify-end gap-1 py-1">
           <FilterEditor props={viewState.props} people={payload.people} filter={spec.filter} onChange={(filter) => applySpecPatch({ filter })} />
           <SortEditor props={viewState.props} sorts={spec.sorts} onChange={(sorts) => applySpecPatch({ sorts })} />
           <GroupEditor props={viewState.props} group={spec.group} subGroup={spec.subGroup} onChange={(group, subGroup) => applySpecPatch({ group, subGroup })} />
@@ -256,16 +283,28 @@ export function EmbeddedDatabaseView({
             placeholder="Filter rows…"
             className={cx(fieldClass.replace("w-full ", ""), "h-7 w-32 border-line-input px-2 text-sm")}
           />
-          {!ro ? (
-            <button
-              type="button"
-              onClick={() => newRow()}
-              disabled={adding}
-              className="press inline-flex h-7 items-center gap-1.5 rounded-sm bg-accent px-2.5 text-sm font-medium text-accent-ink shadow-xs transition-colors hover:bg-accent-hover disabled:opacity-45"
-            >
-              <IconPlus size={14} /> New
-            </button>
-          ) : null}
+          <ViewSettings
+            key={viewId}
+            name={payload.database.title || "Untitled"}
+            spec={spec}
+            personal={false}
+            saved={false}
+            canShare={false}
+            props={viewState.props}
+            disabled={specReadOnly}
+            onRename={(title) =>
+              void updatePageMeta(payload.database.id, { title }).then((r) => {
+                if (!r.ok) fail(r.error);
+                void reload(specReadOnly ? spec : undefined, shown, search);
+              })
+            }
+            onSpec={applySpecPatch}
+            onPersonal={() => {}}
+            onDuplicate={() => {}}
+            onDelete={() => {}}
+          />
+          {!ro ? <FormsDialog databaseId={payload.database.id} props={viewState.props} readOnly={ro} /> : null}
+
         </div>
       </div>
 

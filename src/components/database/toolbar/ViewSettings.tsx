@@ -1,6 +1,6 @@
 "use client";
 
-/* View settings popover: name, load limit, row height, frozen columns, personal or shared, duplicate, delete. */
+/* View settings popover: name, layout, load limit, row height, frozen columns, personal or shared, duplicate, delete. */
 import { Popover as RP } from "radix-ui";
 import { useState } from "react";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -9,7 +9,7 @@ import { IconClose, IconCopy, IconGear, IconLock, IconPlus, IconTrash, IconUsers
 import { COLOR_VAR, OPTION_COLORS, TAG_BG } from "@/lib/props/registry";
 import { cx } from "@/components/ui/cx";
 import type { OptionColor, Prop } from "@/lib/props/types";
-import { LOAD_LIMITS, OP_LABEL, opsFor, type FilterOp, type ViewSpec } from "@/lib/views/spec";
+import { layoutPatch, LOAD_LIMITS, OP_LABEL, opsFor, VIEW_TYPES, type FilterOp, type ViewSpec } from "@/lib/views/spec";
 import { checkClass, dangerItem, inputClass, popClass, selectClass, typeItem } from "./styles";
 
 export function ViewSettings({
@@ -65,6 +65,15 @@ export function ViewSettings({
         <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label="View settings">
           <Input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && commit()} maxLength={100} aria-label="View name" />
           <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 text-sm text-ink-2">
+            {/* Layout: switching keeps the view's columns, filters, sorts and groups, so Board → Table round-trips. */}
+            <label htmlFor="view-layout">Layout</label>
+            <select id="view-layout" value={spec.type} onChange={(e) => onSpec(layoutPatch(spec, e.target.value as ViewSpec["type"]))} className={selectClass}>
+              {VIEW_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t[0].toUpperCase() + t.slice(1)}
+                </option>
+              ))}
+            </select>
             <label htmlFor="view-load">Load limit</label>
             <select id="view-load" value={spec.loadLimit} onChange={(e) => onSpec({ loadLimit: Number(e.target.value) as ViewSpec["loadLimit"] })} className={selectClass}>
               {LOAD_LIMITS.map((n) => (

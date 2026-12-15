@@ -163,7 +163,7 @@ test("lenient read drops unknown ids and keeps the other fields", () => {
   assert.equal(s.loadLimit, 10);
   assert.equal(s.frozen, 1);
   assert.equal(s.rowHeight, "compact");
-  assert.equal(s.lines, "rows", "bad field falls back to default");
+  assert.equal(s.lines, "grid", "bad field falls back to default");
   assert.deepEqual(s.sorts, [{ propId: "n", dir: "desc" }]);
   assert.equal(s.group, null);
   assert.deepEqual(s.calcs, { n: "sum" });
@@ -279,4 +279,12 @@ test("applyView on 10k rows takes 60 ms or less", () => {
   }).sort((a, b) => a - b);
   console.log(`applyView 10k: ${times[0].toFixed(1)} ms best, ${times[2].toFixed(1)} ms median`);
   assert.ok(times[0] <= 60, `best ${times[0].toFixed(1)} ms`);
+});
+
+test("switching layout keeps filters and columns; a board's own auto group goes, a chosen group stays", async () => {
+  const { layoutPatch } = await import("./spec");
+  const g = { propId: "s", hideEmpty: false, order: "asc" as const, collapsed: [] };
+  assert.deepEqual(layoutPatch({ group: { ...g, auto: true } }, "table"), { type: "table", group: null, subGroup: null });
+  assert.deepEqual(layoutPatch({ group: g }, "table"), { type: "table" });
+  assert.deepEqual(layoutPatch({ group: { ...g, auto: true } }, "board"), { type: "board" });
 });

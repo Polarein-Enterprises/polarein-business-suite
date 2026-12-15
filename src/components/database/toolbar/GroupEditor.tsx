@@ -25,7 +25,7 @@ export function GroupEditor({ props, group, subGroup, onChange, disabled }: { pr
       </RP.Trigger>
       <RP.Portal>
         <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label="Group">
-          <GroupFields label="Group by" props={choices} all={props} g={group} onChange={(g) => onChange(g, g ? subGroup : null)} />
+          <GroupFields label="Group by" props={choices} all={props} g={group} onChange={(g) => onChange(g && { ...g, auto: undefined }, g ? subGroup : null)} />
           {group ? <GroupFields label="Sub-group by" props={choices.filter((p) => p.id !== group.propId)} all={props} g={subGroup} onChange={(s) => onChange(group, s)} /> : null}
         </RP.Content>
       </RP.Portal>

@@ -3,19 +3,19 @@
 /*
  * 7.2 row peek (PBS-7.2.1 `row_open_mode`, workspace-plan 3A): a table row opened over its view, in a side sheet
  * or a centred dialog, with the row page's title, properties and editor. Escape, the backdrop or × closes it;
- * "Open as page" goes to the full page. Property edits go through RowProps (setCell), whose refresh re-runs the
+ * ↑/↓ (or j/k) step to the previous/next row of the view; the bar switches side peek / centre; "Open as page" goes to the full page. Property edits go through RowProps (setCell), whose refresh re-runs the
  * view behind; the title goes through `onTitle`, the view's optimistic edit.
  */
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { getEditorDirectory } from "@/server/editor-actions";
 import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import type { Level } from "@/lib/access";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronDown, IconChevronUp } from "@/components/ui/icons";
 import { RepeatMenu } from "./RepeatMenu";
 import { RowProps } from "./RowProps";
 import { TitleInput, type Person } from "./cells";
@@ -43,6 +43,10 @@ export function RowPeek({
   readOnly,
   onTitle,
   onClose,
+  rows,
+  onNav,
+  onMode,
+  addProp,
 }: {
   row: TableRow;
   props: Prop[];
@@ -51,20 +55,76 @@ export function RowPeek({
   readOnly: boolean;
   onTitle: (title: string) => void;
   onClose: () => void;
+  /** The view's rows in order: ↑/↓ (or the arrows in the bar) step through them without closing the peek. */
+  rows?: TableRow[];
+  onNav?: (row: TableRow) => void;
+  onMode?: (mode: "side" | "center") => void;
+  /** "Add a property": the column picker (TableView's AddColumn), shown when the schema isn't locked. */
+  addProp?: ReactNode;
 }) {
   const name = useMyName();
   const Shell = mode === "center" ? Dialog : Sheet;
+  const at = rows?.findIndex((r) => r.id === row.id) ?? -1;
+  const prev = at > 0 ? rows![at - 1] : null;
+  const next = at >= 0 && at < rows!.length - 1 ? rows![at + 1] : null;
+  useEffect(() => {
+    if (!onNav) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      // Typing in the title, a cell editor or the page body keeps its own arrow keys.
+      if (t?.closest("input, textarea, select, [contenteditable='true'], [role='listbox'], [role='menu']")) return;
+      const to = e.key === "ArrowUp" || e.key === "k" ? prev : e.key === "ArrowDown" || e.key === "j" ? next : null;
+      if (!to) return;
+      e.preventDefault();
+      onNav(to);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onNav, prev, next]);
+  const bar = "grid size-7 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-35 disabled:hover:bg-transparent";
   return (
     <Shell
       open
       onOpenChange={(o) => !o && onClose()}
       title={
-        <Link href={`/p/${row.id}`} className="-ml-1.5 flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-sm font-normal text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-          <IconArrowUpRight size={14} /> Open as page
-        </Link>
+        <span className="flex items-center gap-1 pr-8 text-sm font-normal">
+          {onNav && rows ? (
+            <>
+              <button type="button" className={bar} disabled={!prev} onClick={() => prev && onNav(prev)} aria-label="Previous row" title="Previous row (↑)">
+                <IconChevronUp size={15} />
+              </button>
+              <button type="button" className={bar} disabled={!next} onClick={() => next && onNav(next)} aria-label="Next row" title="Next row (↓)">
+                <IconChevronDown size={15} />
+              </button>
+              <span className="mr-1 text-xs text-ink-4 tabular-nums">
+                {at + 1} of {rows.length}
+              </span>
+            </>
+          ) : null}
+          <Link href={`/p/${row.id}`} className="flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+            <IconArrowUpRight size={14} /> Open as page
+          </Link>
+          {onMode ? (
+            <span role="radiogroup" aria-label="Open rows in" className="ml-auto flex items-center rounded-sm border border-line p-0.5 max-sm:hidden">
+              {(["side", "center"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === m}
+                  onClick={() => onMode(m)}
+                  className={cx("h-6 rounded-xs px-2 text-xs transition-colors", mode === m ? "bg-hover font-medium text-ink" : "text-ink-3 hover:text-ink")}
+                >
+                  {m === "side" ? "Side peek" : "Centre"}
+                </button>
+              ))}
+            </span>
+          ) : null}
+        </span>
       }
       // Phones: full screen either way, so the row reads like a page.
-      className={cx(mode === "center" ? "max-w-3xl" : "sm:inset-y-0! sm:right-0! sm:w-[min(760px,92vw)] sm:rounded-r-none!", "max-sm:h-dvh max-sm:max-h-dvh! max-sm:rounded-none max-sm:border-t-0 max-sm:pt-[max(20px,env(safe-area-inset-top))]")}
+      className={cx(mode === "center" ? "max-w-3xl! sm:min-h-[min(640px,85dvh)]" : "sm:inset-y-0! sm:right-0! sm:w-[min(760px,92vw)] sm:rounded-r-none!", "max-sm:h-dvh max-sm:max-h-dvh! max-sm:rounded-none max-sm:border-t-0 max-sm:pt-[max(20px,env(safe-area-inset-top))]")}
     >
       <div className="flex flex-col gap-4">
         <div className="flex items-center gap-2">
@@ -82,7 +142,7 @@ export function RowPeek({
         </div>
         {/* The database link above the list leads back to the table this peek sits on, so it's dropped here. */}
         <div inert={readOnly || undefined} className="[&_section>a]:hidden">
-          <RowProps key={row.id} rowId={row.id} database={{ id: "", title: "" }} props={props} values={row.props} people={people} computed={row.computed} meta={row.meta} />
+          <RowProps key={row.id} rowId={row.id} database={{ id: "", title: "" }} props={props} values={row.props} people={people} computed={row.computed} meta={row.meta} footer={readOnly ? null : addProp} />
         </div>
         {name !== null ? <Editor key={row.id} pageId={row.id} userName={name} level={readOnly ? "view" : "edit"} /> : null}
       </div>

@@ -2,7 +2,7 @@
 
 /* A database row's properties, as a compact editable list above its page body. */
 import Link from "next/link";
-import { useOptimistic, useTransition } from "react";
+import { useOptimistic, useTransition, type ReactNode } from "react";
 import { setCell, updateProp } from "@/server/database-actions";
 import type { PropOption, RowMeta } from "@/lib/props/types";
 import type { AnyProp as Prop } from "@/lib/props/registry";
@@ -17,6 +17,7 @@ export function RowProps({
   people,
   computed,
   meta,
+  footer,
 }: {
   rowId: string;
   database: { id: string; title: string };
@@ -26,6 +27,8 @@ export function RowProps({
   /** Formula and rollup results, and created/edited/number, for the types that read them (1D passes them through getRowContext). */
   computed?: Record<string, unknown>;
   meta?: Partial<RowMeta>;
+  /** Under the list, e.g. "Add a property" in a row peek. */
+  footer?: ReactNode;
 }) {
   const [state, update] = useOptimistic({ props, values }, (s, f: (s: { props: Prop[]; values: Record<string, unknown> }) => typeof s) => f(s));
   const [, start] = useTransition();
@@ -53,7 +56,8 @@ export function RowProps({
                 <Icon size={14} className="shrink-0 text-ink-4" />
                 <span className="truncate">{p.name}</span>
               </dt>
-              <dd>
+              {/* Values read as one left-aligned column here; numbers right-align only in table columns. */}
+              <dd className="min-w-0 [&_.justify-end]:justify-start [&_.text-right]:text-left">
                 <Cell
                   prop={p}
                   value={state.values[p.id] ?? null}
@@ -68,6 +72,7 @@ export function RowProps({
           );
         })}
         {!shown.length ? <p className="py-2 text-sm text-ink-3">This table has no columns besides its title.</p> : null}
+        {footer}
       </dl>
     </section>
   );

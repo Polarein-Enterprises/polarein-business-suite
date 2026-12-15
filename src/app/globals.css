@@ -1139,8 +1139,8 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
 }
 
 /*
- * Tables in Reckon's one table system (`ui/Table.tsx`): no box, no vertical lines, a 1 px hairline under
- * every row, header text-sm ink-3 at weight 400, body ink-2 with the first column in ink, tabular figures.
+ * Simple tables (BlockNote's text grid): a full grid, every cell boxed in line-strong so the lines read in light
+ * and dark, header row on the sunken surface in ink-2 at weight 500, body ink-2 with the first column in ink, tabular figures.
  * The table fills the column and sizes columns to content (auto layout, not BlockNote's fixed one); a wide
  * table scrolls inside BlockNote's wrapper. A cell never wraps below its own text width up to 12rem, so
  * dates and short values stay on one line and long text wraps (calc-size: Chromium; elsewhere cells
@@ -1234,20 +1234,23 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   line-height: 1.4286;
   font-variant-numeric: tabular-nums lining-nums;
 }
+.pbs-editor .bn-editor [data-content-type="table"] table {
+  border-collapse: collapse;
+}
+/* Room for the "Convert to full table" bar (PlainGridBars) above each plain grid. */
+.pbs-editor:has(.pbs-grid-bar) .bn-editor [data-content-type="table"] {
+  /* !important: BlockNote's own block padding is more specific. */
+  padding-top: 40px !important;
+}
 .pbs-editor .bn-editor [data-content-type="table"] :is(th, td) {
-  border: 0;
-  border-bottom: var(--hairline) solid var(--row-line);
+  border: 1px solid var(--line-strong);
   padding: var(--cell-y) var(--cell-x);
   vertical-align: top;
   color: var(--ink-2);
   transition: color 150ms ease-out;
 }
 .pbs-editor .bn-editor [data-content-type="table"] :is(th, td):first-child {
-  padding-left: 0;
   color: var(--ink);
-}
-.pbs-editor .bn-editor [data-content-type="table"] :is(th, td):last-child {
-  padding-right: 0;
 }
 .pbs-editor .bn-editor [data-content-type="table"] :is(th, td) > p {
   min-height: 20px;
@@ -1260,8 +1263,9 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   /* 13/20 */
   font-size: 0.9286em;
   line-height: 1.5385;
-  font-weight: 400;
-  color: var(--ink-3);
+  font-weight: 500;
+  color: var(--ink-2);
+  background: var(--surface-sunken);
 }
 .pbs-editor .bn-editor [data-content-type="table"] tr:hover > td {
   color: var(--ink);

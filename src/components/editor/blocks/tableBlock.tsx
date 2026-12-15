@@ -11,20 +11,27 @@
  * be surprising, and Duplicate page already copies the table.
  */
 import { createReactBlockSpec } from "@blocknote/react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
 import { EmbeddedDatabaseView } from "@/components/database/EmbeddedDatabaseView";
 import { createInlineTable, createLinkedView, listTablesForLinkedView } from "@/server/linked-view-actions";
 import { HostPageContext } from "../components/ComponentBlock";
 
+/** Quick starts for a new inline table: the built-in table templates, Blank first (salary needs its own paired table, so it stays a full-page template). */
+const START = BUILTIN_TEMPLATES.filter((t) => t.key !== "salary");
+
 function InlineTableView({
   blockId,
   viewId,
+  seed,
   editable,
   onReady,
   onView,
 }: {
   blockId: string;
   viewId: string;
+  /** JSON { columns, rows } from "Turn into database" on a simple table; empty for a new table. */
+  seed: string;
   editable: boolean;
   onReady: (databaseId: string, viewId: string) => void;
   onView: (viewId: string) => void;
@@ -32,20 +39,55 @@ function InlineTableView({
   const hostPageId = useContext(HostPageContext);
   const started = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
 
+  const create = useCallback(
+    (template?: string) => {
+      if (!hostPageId || started.current) return;
+      started.current = true;
+      setCreating(true);
+      void createInlineTable({ hostPageId, hostBlockId: blockId, ...(template ? { template } : {}), ...(seed ? { seed: JSON.parse(seed) } : {}) }).then((r) => {
+        if (r.ok) onReady(r.data.databaseId, r.data.viewId);
+        else {
+          started.current = false;
+          setCreating(false);
+          setError(r.error);
+        }
+      });
+    },
+    [hostPageId, blockId, seed, onReady],
+  );
+  // A converted plain grid has its columns already: make it at once. A new table asks how to start.
   useEffect(() => {
-    if (viewId || !editable || !hostPageId || started.current) return;
-    started.current = true;
-    void createInlineTable({ hostPageId, hostBlockId: blockId }).then((r) => {
-      if (r.ok) onReady(r.data.databaseId, r.data.viewId);
-      else setError(r.error);
-    });
-  }, [viewId, editable, hostPageId, blockId, onReady]);
+    if (!viewId && editable && seed) create();
+  }, [viewId, editable, seed, create]);
 
   if (error) return <p className="my-1 text-sm text-danger-ink">{error}</p>;
-  if (!viewId) return <p className="my-1 text-sm text-ink-3">Creating inline table…</p>;
+  if (!viewId && (seed || creating || !editable)) return <p className="my-1 text-sm text-ink-3">{editable ? "Creating table…" : "Table not created yet."}</p>;
+  if (!viewId)
+    return (
+      <div contentEditable={false} className="my-2 rounded-md border border-line bg-surface p-3">
+        <p className="mb-2 text-sm font-medium text-ink">New table: start from</p>
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          {START.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => create(t.key)}
+              className="flex min-w-0 flex-col items-start gap-0.5 rounded-sm border border-line-strong bg-surface-raised px-2.5 py-2 text-left shadow-xs transition-colors hover:bg-hover"
+            >
+              <span className="truncate text-sm font-medium text-ink">
+                {t.definition.icon ? `${t.definition.icon} ` : ""}
+                {t.name}
+              </span>
+              <span className="line-clamp-2 text-xs text-ink-3">{t.key === "blank" ? "Name, Status and Tags; add any column type" : t.description}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
   return (
-    <div contentEditable={false} className="my-2">
+    <div contentEditable={false} className="my-2 w-full min-w-0">
       <EmbeddedDatabaseView key={viewId} viewId={viewId} compact claim={editable && hostPageId ? { hostPageId, blockId, onClaimed: onView } : undefined} />
     </div>
   );
@@ -86,7 +128,7 @@ function LinkedViewBlockView({
 
   if (viewId) {
     return (
-      <div contentEditable={false} className="my-2">
+      <div contentEditable={false} className="my-2 w-full min-w-0">
         <EmbeddedDatabaseView key={viewId} viewId={viewId} claim={editable && hostPageId ? { hostPageId, blockId, onClaimed: (id) => onPick(databaseId, id) } : undefined} />
       </div>
     );
@@ -128,6 +170,7 @@ export const inlineTableBlock = createReactBlockSpec(
     propSchema: {
       databaseId: { default: "" },
       viewId: { default: "" },
+      seed: { default: "" },
     },
     content: "none",
   },
@@ -137,8 +180,9 @@ export const inlineTableBlock = createReactBlockSpec(
       <InlineTableView
         blockId={block.id}
         viewId={block.props.viewId}
+        seed={block.props.seed}
         editable={editor.isEditable}
-        onReady={(databaseId, viewId) => editor.updateBlock(block, { props: { databaseId, viewId } })}
+        onReady={(databaseId, viewId) => editor.updateBlock(block, { props: { databaseId, viewId, seed: "" } })}
         onView={(viewId) => editor.updateBlock(block, { props: { viewId } })}
       />
     ),

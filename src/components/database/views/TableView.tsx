@@ -45,7 +45,7 @@ import { PropEditor, PropTableContext } from "../PropEditor";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { tableChanged } from "@/components/editor/components/data";
-import { useRowOpen } from "./cards";
+import { AddColumn, useRowOpen } from "./cards";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
 const WIDTH: Partial<Record<PropType, number>> = { title: 280, number: 120, checkbox: 96, date: 150 };
@@ -102,7 +102,7 @@ export function TableView(view: ViewProps) {
   const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, newRow, adding, loadMore } = view;
   const router = useRouter();
   const cols = visibleProps(spec, state.props);
-  const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro });
+  const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro, databaseId, dbLocked });
   const schemaLocked = ro || dbLocked;
   const localToast = useUndo(6000);
   const say = view.toast ?? localToast.show;
@@ -177,8 +177,9 @@ export function TableView(view: ViewProps) {
     return { ...frozen, transform: `translateX(var(--dx-${p.id}, 0px))`, opacity: p.id === colDrag ? 0.4 : undefined, transition: "transform var(--duration-spring-list) var(--ease-spring-list)" };
   };
   const frozenEdge = (p: Prop) => spec.frozen > 0 && cols[spec.frozen - 1]?.id === p.id && "border-r border-line";
-  const gridBorder = spec.lines === "grid" ? "border-r border-line-faint" : undefined;
-  const rowBorder = spec.lines === "none" ? "" : "border-b border-(--row-line)";
+  // Grid (the default): every row and column boxed in line-strong, so the lines read in light and dark themes.
+  const gridBorder = spec.lines === "grid" ? "border-r border-line-strong" : undefined;
+  const rowBorder = spec.lines === "none" ? "" : spec.lines === "grid" ? "border-b border-line-strong" : "border-b border-(--row-line)";
   const tableWidth = cols.reduce((n, p) => n + widthOf(p), 0) + 48 + GUTTER;
 
   /* Ordered flat list of displayed rows (respecting groups & sub-items) so grid coordinates stay exact. */
@@ -686,6 +687,23 @@ export function TableView(view: ViewProps) {
     setSpec({ props: next });
   };
 
+  /** Header menu "Insert left/right": a new text column placed beside `nextTo` in this view's column order. */
+  const insertColumn = (nextTo: string, side: "left" | "right") => {
+    const name = `Column ${state.props.length}`;
+    void act(
+      (s) => ({ ...s, props: [...s.props, { id: `new-${Date.now()}`, name, type: "text", options: [], config: {}, description: null }] }),
+      async () => {
+        const r = await addProp(databaseId, { name, type: "text" });
+        if (r.ok) {
+          const shown = cols.map((c) => spec.props.find((v) => v.id === c.id) ?? { id: c.id, visible: true });
+          const at = shown.findIndex((v) => v.id === nextTo) + (side === "right" ? 1 : 0);
+          shown.splice(at, 0, { id: r.data, visible: true });
+          setSpec({ props: [...shown, ...spec.props.filter((v) => !shown.some((x) => x.id === v.id))] });
+        }
+        return r;
+      },
+    );
+  };
   const toggleColWrap = (propId: string) => {
     const next = spec.props.some((p) => p.id === propId) ? spec.props.map((p) => (p.id === propId ? { ...p, wrap: !p.wrap } : p)) : [...spec.props, { id: propId, visible: true, wrap: true }];
     setSpec({ props: next });
@@ -710,7 +728,7 @@ export function TableView(view: ViewProps) {
             <col style={{ width: 48 }} />
           </colgroup>
           <thead className="frost sticky top-0 z-10 bg-canvas" inert={ro || undefined}>
-            <tr className="border-b border-(--row-line)">
+            <tr className="border-b border-line-strong bg-surface-sunken">
               <th scope="col" style={{ ...GUTTER_STYLE, zIndex: 2 }} className="h-8 p-0">
                 {!ro && flatRows.length ? (
                   <span className="grid h-full place-items-center">
@@ -766,6 +784,7 @@ export function TableView(view: ViewProps) {
                         onSort={(dir) => setSpec({ sorts: [{ propId: p.id, dir }, ...spec.sorts.filter((s) => s.propId !== p.id)].slice(0, 10) })}
                         onWrap={specReadOnly ? undefined : () => toggleColWrap(p.id)}
                         onHide={specReadOnly ? undefined : () => setSpec({ props: spec.props.map((v) => (v.id === p.id ? { ...v, visible: false } : v)) })}
+                        onInsert={specReadOnly ? undefined : (side) => insertColumn(p.id, side)}
                       />
                     </SortableTh>
                   ))}
@@ -822,7 +841,7 @@ export function TableView(view: ViewProps) {
                 )}
             <tr hidden={ro}>
               <td colSpan={cols.length + 2} className="p-0">
-                <button type="button" onClick={() => newRow()} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-45">
+                <button type="button" onClick={() => newRow()} disabled={adding} style={{ paddingLeft: GUTTER + 8 }} className="flex h-9 w-full items-center gap-2 pr-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-45">
                   <IconPlus size={14} /> New
                 </button>
               </td>
@@ -941,9 +960,12 @@ function ColumnMenu({
   onSort,
   onWrap,
   onHide,
+  onInsert,
   say,
 }: {
   say: (text: string) => void;
+  /** Insert a new text column left or right of this one (this view's order). */
+  onInsert?: (side: "left" | "right") => void;
   prop: Prop;
   sort: { propId: string; dir: "asc" | "desc" } | null;
   wrap: boolean;
@@ -1043,6 +1065,16 @@ function ColumnMenu({
                 <IconPencil size={14} /> Edit property
               </button>
             ) : null}
+            {onInsert && !schemaLocked ? (
+              <>
+                <button type="button" className={typeItem} onClick={() => (onInsert("left"), setOpen(false))}>
+                  <IconPlus size={14} /> Insert left
+                </button>
+                <button type="button" className={typeItem} onClick={() => (onInsert("right"), setOpen(false))}>
+                  <IconPlus size={14} /> Insert right
+                </button>
+              </>
+            ) : null}
             <button type="button" className={typeItem} onClick={() => (onSort("asc"), setOpen(false))}>
               <IconSort size={14} /> Sort ascending
             </button>
@@ -1123,44 +1155,6 @@ function ColumnMenu({
           </div>
         ) : null}
       </Dialog>
-    </RP.Root>
-  );
-}
-
-function AddColumn({ onAdd, count }: { onAdd: (name: string, type: PropType) => void; count: number }) {
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  return (
-    <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setName(""))}>
-      <RP.Trigger aria-label="Add a column" className="grid h-8 w-full place-items-center text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">
-        <IconPlus size={14} />
-      </RP.Trigger>
-      <RP.Portal>
-        <RP.Content align="end" sideOffset={2} collisionPadding={12} className={popClass}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder={`Column ${count}`} aria-label="New column name" autoFocus />
-          <div className="flex flex-col">
-            <p className="px-2 pb-1 text-xs font-medium text-ink-3">Pick a type to add it</p>
-            <div className="grid grid-cols-2">
-              {PROP_TYPES.filter((t) => t !== "title").map((t) => {
-                const TI = iconOf(t);
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    className={typeItem}
-                    onClick={() => {
-                      onAdd(name.trim() || (TYPE_LABEL[t as keyof typeof TYPE_LABEL] ?? t), t);
-                      setOpen(false);
-                    }}
-                  >
-                    <TI size={14} /> {TYPE_LABEL[t as keyof typeof TYPE_LABEL] ?? t}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </RP.Content>
-      </RP.Portal>
     </RP.Root>
   );
 }
