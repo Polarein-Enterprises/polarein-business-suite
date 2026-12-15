@@ -189,7 +189,7 @@ export function PublicFormClient({
             ) : (
               <input
                 id={`fld-${prop.id}`}
-                type={prop.type === "email" ? "email" : prop.type === "url" ? "url" : prop.type === "phone" ? "tel" : prop.type === "date" ? "date" : prop.type === "number" ? "number" : "text"}
+                type={prop.type === "email" ? "email" : prop.type === "url" ? "url" : prop.type === "phone" ? "tel" : prop.type === "date" ? "date" : prop.type === "number" || prop.type === "rating" || prop.type === "progress" || prop.type === "currency" ? "number" : prop.type === "time" ? "time" : "text"}
                 required={f.required}
                 placeholder={prop.type === "duration" ? `hh:mm (e.g. ${formatDuration(90)})` : undefined}
                 value={typeof val === "string" || typeof val === "number" ? String(val) : ""}

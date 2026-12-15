@@ -14,6 +14,8 @@ import { cleanValue, convertColumn, OPTION_COLORS, PROP_TYPES, type Prop } from 
 import { renameImpact } from "@/lib/prop-impact";
 import { BUILTIN_TEMPLATES, instantiate, type DefConfig, type Definition } from "@/lib/db-templates";
 import { defaultOptions, descriptionSchema, parseConfig } from "@/lib/props/registry";
+import { ACTOR_TYPES } from "@/lib/props/more";
+import { bindActor } from "./more-types";
 import type { PropConfig } from "@/lib/props/types";
 import { PAYROLL_MONTHS_META } from "@/lib/templates/salary";
 import { canBeTemplatePart, canBeTitle, parseTemplate, planSwap, primaryOf, swapColumns, swapRow, titleConfigSchema, type TitleConfig } from "@/lib/title";
@@ -308,12 +310,15 @@ export async function setCell(rowId: string, propId: string, value: unknown) {
     const row = await requirePage(user, uuid.parse(rowId));
     if (row.parentId !== database.id) throw new AppError("VALIDATION", "That row isn't in this table.");
     let clean: unknown;
+    // Verification, approval, signature and vote are stamped with, and limited to, the person writing them (server/more-types.ts).
+    const bound = ACTOR_TYPES.has(prop.type) ? bindActor(user, prop, (row.props as Record<string, unknown> | null)?.[prop.id], value) : { value };
     try {
-      clean = cleanValue(prop, value);
+      clean = cleanValue(prop, bound.value);
     } catch (e) {
       throw new AppError("VALIDATION", (e as Error).message);
     }
     const rows = await db.transaction(async (tx) => {
+      if (bound.audit) await tx.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: row.id, action: bound.audit.action, detail: { propId: prop.id, prop: prop.name, ...bound.audit.detail } });
       await tx
         .update(pages)
         .set({

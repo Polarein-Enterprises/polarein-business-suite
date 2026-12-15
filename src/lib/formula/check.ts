@@ -47,6 +47,7 @@ export function propType(prop: Prop): T {
       return fn ? N : ANY;
     }
     case "subtable":
+    case "rating": case "progress": case "currency": case "status_history": case "vote": case "sla":
       return N;
     case "button":
       return EMPTY;

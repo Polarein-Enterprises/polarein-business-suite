@@ -5,6 +5,7 @@
  * viewer lacks access to the target), and opens a popover picker searching the target table via
  * `searchRelationTargets`. Writes go through `setRelationLinks` (updating `row_links` on both sides).
  */
+import { OpenBlockersBadge, useOpenBlockers } from "./more/BlockerWarning";
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -112,6 +113,7 @@ export function RelationCell({
   useEffect(() => setDraft(null), [value]);
   const current = draft ?? normalizeLinks(value);
   const selectedIds = new Set(current.map((c) => c.id));
+  const stillBlocked = useOpenBlockers(prop.config?.relation?.blockedBy, current.map((c) => c.id));
 
   useEffect(() => {
     if (!open || !targetDbId) return;
@@ -170,7 +172,10 @@ export function RelationCell({
         className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:rounded-sm data-[state=open]:outline-1 data-[state=open]:-outline-offset-1 data-[state=open]:outline-(--accent-mark)"
       >
         {current.length ? (
-          <RelationDisplay value={current} />
+          <>
+            <RelationDisplay value={current} />
+            {stillBlocked ? <OpenBlockersBadge n={stillBlocked} /> : null}
+          </>
         ) : (
           <span className="flex items-center gap-1 text-sm text-ink-3 opacity-0 group-hover:opacity-100">
             <IconPlus size={12} /> Link

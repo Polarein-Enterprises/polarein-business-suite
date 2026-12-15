@@ -118,6 +118,9 @@ export function kindOf(p: Pick<Prop, "type" | "config">): Kind {
     case "multi_select": case "person": case "files": case "relation": case "created_by": case "edited_by": return "list";
     case "date": case "created_time": case "edited_time": return "date";
     case "checkbox": return "checkbox";
+    case "rating": case "progress": case "currency": case "status_history": case "vote": return "number";
+    case "time": case "place": case "color": case "icon": case "barcode": return "text";
+    case "verification": case "approval": case "sla": return "select"; // their states are the column's options (props/more.ts)
     case "formula": return FTYPE_KIND[p.config?.formula?.type ?? "empty"] ?? "none";
     case "rollup": {
       const fn = p.config?.rollup?.fn;

@@ -4,6 +4,7 @@
  * 4B Shared button execution + action list editor, used by both the `button` property column and the `/button` page block.
  */
 import { useEffect, useState, useTransition } from "react";
+import { ACTOR_TYPES } from "@/lib/props/more";
 import { useRouter } from "next/navigation";
 import { runButtonActions } from "@/server/button-actions";
 import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation-actions";
@@ -334,7 +335,7 @@ function PresetValuesEditor({
   values: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
 }) {
-  const editable = props.filter((p) => p.type !== "title" && p.type !== "formula" && p.type !== "rollup" && p.type !== "button" && p.type !== "subtable" && !p.type.startsWith("created_") && !p.type.startsWith("edited_") && p.type !== "unique_id");
+  const editable = props.filter((p) => p.type !== "title" && p.type !== "formula" && p.type !== "rollup" && p.type !== "button" && p.type !== "subtable" && !ACTOR_TYPES.has(p.type) && p.type !== "sla" && p.type !== "status_history" && !p.type.startsWith("created_") && !p.type.startsWith("edited_") && p.type !== "unique_id");
   const entries = Object.entries(values);
   const addField = () => {
     const unused = editable.find((p) => !(p.id in values));

@@ -133,7 +133,7 @@ export function computeRow(row: Row, props: Prop[], ctx: EngineCtx, only?: Set<s
     computed[p.id] = storable(v);
   }
   // Results of columns that are no longer formulas don't linger.
-  const formulaIds = new Set(props.filter((p) => p.type === "formula" || p.type === "rollup" || p.type === "subtable").map((p) => p.id));
+  const formulaIds = new Set(props.filter((p) => p.type === "formula" || p.type === "rollup" || p.type === "subtable" || p.type === "status_history").map((p) => p.id));
   for (const k of Object.keys(computed)) if (!formulaIds.has(k)) delete computed[k];
   return computed;
 }
@@ -427,7 +427,7 @@ export async function onReadIds(tx: Tx, tableId: string, props: Prop[]): Promise
   for (const t of new Set(readers.flatMap((p) => crossRels(p, props).map(targetOf)).filter((x): x is string => Boolean(x)))) narrow.set(t, await narrowerAccess(tx, tableId, t));
   const cross = readers.filter((p) => crossRels(p, props).some((r) => narrow.get(targetOf(r) ?? "") !== false)).map((p) => p.id);
   // A Sub-table's item count is read from its table on each read (server/subtable.ts), so formulas over it are too.
-  return downstream(props, [...cross, ...props.filter((p) => (isFormula(p) && p.config.formula!.volatile) || p.type === "subtable").map((p) => p.id)]);
+  return downstream(props, [...cross, ...props.filter((p) => (isFormula(p) && p.config.formula!.volatile) || p.type === "subtable" || p.type === "status_history" || p.type === "sla").map((p) => p.id)]);
 }
 
 /**

@@ -14,6 +14,7 @@ import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
 import { attachSubtables } from "./subtable";
+import { attachStatusHistory } from "./more-types";
 import { nextRowNumbers, recompute, withOnRead, type EngineCtx } from "./table-engine";
 
 const { pages, databaseProps, rowLinks, pageShares } = schema;
@@ -58,7 +59,7 @@ export async function onlyViewable<T extends { id: string }>(user: CurrentUser, 
 export async function withReadValues<R extends Row>(user: CurrentUser, databaseId: string, rows: R[], props: Prop[], people: { id: string; name: string }[], now = new Date()): Promise<R[]> {
   const ctx: EngineCtx = { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now };
   // Sub-table counts go in before the on-read pass, so formulas over them see them.
-  return withOnRead(db, databaseId, await attachSubtables(rows, props), props, ctx, (targets) => viewableRowIds(user, targets));
+  return withOnRead(db, databaseId, await attachStatusHistory(await attachSubtables(rows, props), props), props, ctx, (targets) => viewableRowIds(user, targets));
 }
 
 /**

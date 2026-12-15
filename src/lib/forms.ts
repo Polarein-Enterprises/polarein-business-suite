@@ -3,6 +3,7 @@
  */
 import { z } from "zod";
 import { cleanValue } from "./db-props";
+import { isMore } from "./props/more";
 import { REGISTRY } from "./props/registry";
 import type { Prop } from "./props/types";
 
@@ -107,7 +108,7 @@ export function isHoneypotTripped(value: unknown): boolean {
 }
 
 // person: a public form would list the workspace's people to anyone with the link.
-const UNSUPPORTED_FORM_TYPES = new Set(["person", "formula", "rollup", "relation", "button", "subtable", "created_time", "created_by", "edited_time", "edited_by", "unique_id"]);
+const UNSUPPORTED_FORM_TYPES = new Set(["person", "formula", "rollup", "relation", "button", "subtable", "created_time", "created_by", "edited_time", "edited_by", "unique_id", "verification", "approval", "sla", "status_history", "signature", "vote"]);
 
 export function isFormEligibleProp(prop: Pick<Prop, "type">): boolean {
   return !UNSUPPORTED_FORM_TYPES.has(prop.type);
@@ -173,6 +174,7 @@ export function buildFormRowPayload(input: {
       if (!rawVal) return { ok: false, error: `${f.label || p.name}: use a link starting with http://, https:// or mailto:.` };
     }
     rawVal = optionValue(p, rawVal);
+    if (isMore(p.type) && typeof rawVal === "string") rawVal = REGISTRY[p.type].csvIn(p as never, rawVal) ?? rawVal; // numbers, times and places arrive as text
     try {
       const cleaned = cleanValue(p as never, rawVal);
       if (cleaned !== null) cells[p.id] = cleaned;

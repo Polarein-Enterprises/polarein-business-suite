@@ -19,6 +19,11 @@
 import { z } from "zod";
 import { formatDuration, formatNumber, parseDuration, parseNumber } from "../number-format";
 import { toText, type FValue as FValue1B } from "../formula";
+import {
+  actorClean, approvalState, barcodeConfig, cleanApproval, cleanBarcode, cleanCurrency, cleanHex, cleanIcon, cleanPlace, cleanProgress, cleanRating, cleanSignature, cleanVerification, cleanVotes,
+  currencyConfig, currencyParts, currencyText, formatTime, historyMinutes, historyOfRow, historyText, isTime, moreFormula, parseCurrency, parseTime, placeCsv, placeFromCsv, placeText,
+  progressConfig, progressOf, ratingConfig, ratingText, slaConfig, slaElapsed, slaText, spanText, STATE_OPTIONS, verificationConfig, verifyState, RATING_ICONS, BARCODE_FORMATS,
+} from "./more";
 import type { CalcFn, FType, NumberFormat, OptionColor, Prop, PropConfig, PropOption, PropType, Row, RowMeta } from "./types";
 
 /* ---------- shared shapes ---------- */
@@ -51,11 +56,13 @@ const FTYPES = ["number", "text", "boolean", "date", "person", "page", "list", "
 export const ALL_TYPES = [
   "title", "text", "number", "select", "multi_select", "status", "date", "person", "files", "checkbox", "url", "email", "phone",
   "duration", "formula", "relation", "rollup", "created_time", "created_by", "edited_time", "edited_by", "unique_id", "button", "subtable",
+  "rating", "progress", "currency", "time", "place", "verification", "approval", "sla", "status_history", "color", "icon", "barcode", "signature", "vote",
 ] as const satisfies readonly PropType[];
 /** Types a person can pick today: relation and rollup come with Phase 3, button with Phase 4. */
 export const PROP_TYPES: readonly [PropType, ...PropType[]] = [
   "title", "text", "number", "select", "multi_select", "status", "date", "person", "files", "checkbox", "url", "email", "phone",
   "duration", "formula", "relation", "rollup", "button", "subtable", "created_time", "created_by", "edited_time", "edited_by", "unique_id",
+  "rating", "progress", "currency", "time", "place", "verification", "approval", "sla", "status_history", "color", "icon", "barcode", "signature", "vote",
 ];
 
 export const hasOptions = (t: PropType) => t === "select" || t === "multi_select" || t === "status";
@@ -74,7 +81,7 @@ export const statusDefaults = (): PropOption[] => [
   { id: "done", name: "Done", color: "green", group: "complete" },
 ];
 /** Options a new column of this type starts with. */
-export const defaultOptions = (t: PropType): PropOption[] => (t === "status" ? statusDefaults() : []);
+export const defaultOptions = (t: PropType): PropOption[] => (t === "status" ? statusDefaults() : (STATE_OPTIONS[t as keyof typeof STATE_OPTIONS]?.map((o) => ({ ...o })) ?? []));
 
 /* ---------- config ---------- */
 
@@ -199,7 +206,7 @@ const CHECK_CALCS: CalcFn[] = ["count_all", "checked", "unchecked", "percent_che
 
 export type PropDef = {
   label: string;
-  group: "basic" | "advanced" | "auto";
+  group: "basic" | "advanced" | "auto" | "more";
   /** False when the value is computed or comes from the row itself: clean refuses it. */
   editable: boolean;
   /** Validates the whole config for this type; unknown keys are dropped. */
@@ -491,6 +498,236 @@ export const REGISTRY: Record<PropType, PropDef> = {
     csvOut: (_, v) => (typeof v === "number" ? String(v) : ""),
     defaultWidth: 150,
   }),
+  /* ---- the "more" types (src/lib/props/more.ts) ---- */
+  rating: def({
+    label: "Rating",
+    group: "more",
+    configSchema: z.object({ rating: z.object({ max: z.number().int().min(1).max(10), icon: z.enum(RATING_ICONS) }).optional() }) as z.ZodType<PropConfig>,
+    valueSchema: z.number().int().min(1).max(10),
+    clean: (p, v) => cleanRating(ratingConfig(p.config).max, v),
+    text: (p, v) => ratingText(ratingConfig(p.config).max, v),
+    compare: numCompare,
+    ops: NUMBER_OPS,
+    calcs: NUM_CALCS,
+    toFormula: (_, v) => (typeof v === "number" ? v : null),
+    csvOut: (_, v) => (typeof v === "number" ? String(v) : ""),
+    csvIn: (p, s) => {
+      const n = /^[★⭐]+$/u.test(s.trim()) ? [...s.trim()].length : Number(s.trim().split("/")[0]);
+      try {
+        return Number.isInteger(n) && n > 0 ? cleanRating(ratingConfig(p.config).max, n) : null;
+      } catch {
+        return null;
+      }
+    },
+    defaultWidth: 140,
+  }),
+  progress: def({
+    label: "Progress",
+    group: "more",
+    configSchema: z.object({ progress: z.object({ display: z.enum(["bar", "ring"]), source: z.string().max(64).optional() }).optional() }) as z.ZodType<PropConfig>,
+    valueSchema: z.number().min(0).max(100),
+    clean(p, v) {
+      if (progressConfig(p.config).source && v !== null && v !== undefined && v !== "") throw new Error(`${p.name || "This column"} is worked out from another column.`);
+      return cleanProgress(v);
+    },
+    read: (row, p) => progressOf(row, p.id, progressConfig(p.config)),
+    text: (_, v) => (typeof v === "number" ? `${v}%` : ""),
+    compare: numCompare,
+    ops: NUMBER_OPS,
+    calcs: NUM_CALCS,
+    toFormula: (_, v) => (typeof v === "number" ? v : null),
+    csvOut: (_, v) => (typeof v === "number" ? String(v) : ""),
+    csvIn: (_, s) => {
+      const n = parseNumber(s.replace("%", ""));
+      return n !== null && n >= 0 && n <= 100 ? n : null;
+    },
+    defaultWidth: 160,
+  }),
+  currency: def({
+    label: "Currency",
+    group: "more",
+    configSchema: z.object({ currency: z.object({ code: z.string().regex(/^[A-Z]{3}$/), perCell: z.boolean(), decimals: z.number().int().min(0).max(6).nullable().optional(), grouping: z.enum(["indian", "international", "none"]).optional() }).optional() }) as z.ZodType<PropConfig>,
+    valueSchema: z.union([z.number().finite(), z.object({ a: z.number().finite(), c: z.string().regex(/^[A-Z]{3}$/) })]),
+    clean: (p, v) => cleanCurrency(currencyConfig(p.config), v),
+    text: (p, v) => currencyText(currencyConfig(p.config), v),
+    compare: (p, a, b) => (currencyParts(currencyConfig(p.config), a)?.amount ?? 0) - (currencyParts(currencyConfig(p.config), b)?.amount ?? 0),
+    ops: NUMBER_OPS,
+    calcs: NUM_CALCS,
+    toFormula: (p, v) => currencyParts(currencyConfig(p.config), v)?.amount ?? null,
+    csvOut: (p, v) => {
+      const x = currencyParts(currencyConfig(p.config), v);
+      return x ? (currencyConfig(p.config).perCell ? `${x.amount} ${x.code}` : String(x.amount)) : "";
+    },
+    csvIn: (p, s) => {
+      const x = parseCurrency(currencyConfig(p.config), s);
+      return x ? (currencyConfig(p.config).perCell ? { a: x.amount, c: x.code } : x.amount) : null;
+    },
+    defaultWidth: 150,
+  }),
+  time: def({
+    label: "Time",
+    group: "more",
+    configSchema: z.object({ time: z.object({ hour12: z.boolean() }).optional() }) as z.ZodType<PropConfig>,
+    valueSchema: z.string().refine(isTime),
+    clean(p, v) {
+      if (v === null || v === undefined || v === "") return null;
+      const t = typeof v === "string" ? parseTime(v) : null;
+      if (!t) throw new Error("That isn't a time of day, like 9:30 AM or 21:30.");
+      return t;
+    },
+    text: (p, v) => formatTime(v, p.config?.time?.hour12 ?? true),
+    compare: (_, a, b) => textCompare(a, b),
+    csvOut: (_, v) => (isTime(v) ? v : ""),
+    csvIn: (_, s) => parseTime(s),
+    defaultWidth: 120,
+  }),
+  place: def({
+    label: "Place",
+    group: "more",
+    valueSchema: z.object({ address: z.string().max(500), lat: z.number().optional(), lng: z.number().optional() }),
+    clean: (_, v) => cleanPlace(v),
+    text: (_, v) => placeText(v),
+    compare: (_, a, b) => textCompare(placeText(a), placeText(b)),
+    toFormula: (_, v) => placeText(v) || null,
+    csvOut: (_, v) => placeCsv(v),
+    csvIn: (_, s) => placeFromCsv(s),
+    defaultWidth: 220,
+  }),
+  verification: def({
+    label: "Verification",
+    group: "more",
+    configSchema: z.object({ verification: z.object({ expiryDays: z.number().int().min(1).max(3650).nullable() }).optional() }) as z.ZodType<PropConfig>,
+    valueSchema: z.object({ by: z.string(), at: z.string(), owner: z.string().optional() }),
+    clean: (_, v) => actorClean(v, cleanVerification),
+    text: (p, v, ctx) => {
+      const s = verifyState(verificationConfig(p.config), v, ctx?.now);
+      const who = ctx?.people?.get((v as { by?: string } | null)?.by ?? "")?.name;
+      return s === "unverified" ? "Unverified" : `${s === "expired" ? "Expired" : "Verified"}${who ? ` by ${who}` : ""}`;
+    },
+    compare: (p, a, b) => ["unverified", "verified", "expired"].indexOf(verifyState(verificationConfig(p.config), a)) - ["unverified", "verified", "expired"].indexOf(verifyState(verificationConfig(p.config), b)),
+    ops: SELECT_OPS,
+    toFormula: (p, v) => ({ unverified: "Unverified", verified: "Verified", expired: "Expired" })[verifyState(verificationConfig(p.config), v)],
+    csvOut: (p, v) => ({ unverified: "Unverified", verified: "Verified", expired: "Expired" })[verifyState(verificationConfig(p.config), v)],
+    csvIn: () => null, // who verified, and when, can't come from a file
+    defaultWidth: 180,
+  }),
+  approval: def({
+    label: "Approval",
+    group: "more",
+    configSchema: z.object({ approval: z.object({ approvers: z.array(z.string().max(64)).max(50) }).optional() }) as z.ZodType<PropConfig>,
+    valueSchema: z.object({ state: z.enum(["approved", "rejected", "changes"]), by: z.string(), at: z.string(), comment: z.string().optional() }),
+    clean: (_, v) => actorClean(v, cleanApproval),
+    text: (_, v, ctx) => {
+      const s = approvalState(v);
+      const who = ctx?.people?.get((v as { by?: string } | null)?.by ?? "")?.name;
+      return `${STATE_OPTIONS.approval!.find((o) => o.id === s)!.name}${who && s !== "pending" ? ` by ${who}` : ""}`;
+    },
+    compare: (_, a, b) => ["pending", "approved", "rejected", "changes"].indexOf(approvalState(a)) - ["pending", "approved", "rejected", "changes"].indexOf(approvalState(b)),
+    ops: SELECT_OPS,
+    toFormula: (_, v) => STATE_OPTIONS.approval!.find((o) => o.id === approvalState(v))!.name,
+    csvOut: (_, v) => STATE_OPTIONS.approval!.find((o) => o.id === approvalState(v))!.name,
+    csvIn: () => null, // a decision needs its approver
+    defaultWidth: 180,
+  }),
+  sla: def({
+    label: "Age / SLA",
+    group: "more",
+    editable: false, // worked out from a date column (or the row's creation) and now
+    configSchema: z.object({ sla: z.object({ from: z.string().max(64), targetMinutes: z.number().int().min(1).max(5_256_000), riskPct: z.number().int().min(1).max(99) }).optional() }) as z.ZodType<PropConfig>,
+    valueSchema: z.unknown(),
+    read: (row, p) => slaElapsed(row, slaConfig(p.config)),
+    text: (p, v) => slaText(slaConfig(p.config), typeof v === "number" ? v : null),
+    compare: numCompare,
+    ops: SELECT_OPS,
+    toFormula: (_, v) => (typeof v === "number" ? v : null),
+    csvOut: (p, v) => slaText(slaConfig(p.config), typeof v === "number" ? v : null),
+    defaultWidth: 200,
+  }),
+  status_history: def({
+    label: "Status history",
+    group: "more",
+    editable: false, // the server fills it from status_transitions (server/more-types.ts)
+    configSchema: z.object({ statusHistory: z.object({ statusPropId: z.string().max(64) }).optional() }) as z.ZodType<PropConfig>,
+    valueSchema: z.unknown(),
+    read: (row, p) => historyMinutes(historyOfRow(row, p.id)),
+    text: (_, v) => (typeof v === "number" ? spanText(v) : ""),
+    compare: numCompare,
+    ops: NUMBER_OPS,
+    calcs: NUM_CALCS,
+    toFormula: (_, v) => (typeof v === "number" ? v : null),
+    csvOut: (_, v) => (typeof v === "number" ? String(v) : ""),
+    defaultWidth: 240,
+  }),
+  color: def({
+    label: "Color",
+    group: "more",
+    valueSchema: z.string().regex(/^#[0-9a-f]{6}$/),
+    clean: (_, v) => cleanHex(v),
+    csvIn: (_, s) => {
+      try {
+        return cleanHex(s);
+      } catch {
+        return null;
+      }
+    },
+    defaultWidth: 130,
+  }),
+  icon: def({
+    label: "Icon",
+    group: "more",
+    valueSchema: z.string().max(16),
+    clean: (_, v) => cleanIcon(v),
+    csvIn: (_, s) => {
+      try {
+        return cleanIcon(s);
+      } catch {
+        return null;
+      }
+    },
+    defaultWidth: 100,
+  }),
+  barcode: def({
+    label: "Barcode / QR",
+    group: "more",
+    configSchema: z.object({ barcode: z.object({ format: z.enum(BARCODE_FORMATS) }).optional() }) as z.ZodType<PropConfig>,
+    valueSchema: z.string().max(400),
+    clean: (p, v) => cleanBarcode(barcodeConfig(p.config), v),
+    csvIn: (p, s) => {
+      try {
+        return cleanBarcode(barcodeConfig(p.config), s);
+      } catch {
+        return null;
+      }
+    },
+    defaultWidth: 180,
+  }),
+  signature: def({
+    label: "Signature",
+    group: "more",
+    valueSchema: z.object({ url: z.string(), name: z.string(), by: z.string(), at: z.string() }),
+    clean: (_, v) => actorClean(v, cleanSignature),
+    text: (_, v, ctx) => (v ? `Signed${ctx?.people?.get((v as { by?: string }).by ?? "")?.name ? ` by ${ctx.people.get((v as { by: string }).by)!.name}` : ""}` : ""),
+    compare: (_, a, b) => textCompare((a as { at: string }).at, (b as { at: string }).at),
+    ops: ["empty", "not_empty"],
+    toFormula: (_, v) => (v ? "Signed" : null),
+    csvOut: (_, v) => ((v as { url?: string } | null)?.url ?? ""),
+    csvIn: () => null,
+    defaultWidth: 180,
+  }),
+  vote: def({
+    label: "Vote",
+    group: "more",
+    valueSchema: z.array(z.string().max(64)).max(5000),
+    clean: (_, v) => actorClean(v, cleanVotes),
+    text: (_, v) => (Array.isArray(v) ? String(v.length) : ""),
+    compare: (_, a, b) => (a as string[]).length - (b as string[]).length,
+    ops: NUMBER_OPS,
+    calcs: NUM_CALCS,
+    toFormula: (_, v) => (Array.isArray(v) ? v.length : null),
+    csvOut: (_, v) => (Array.isArray(v) ? String(v.length) : ""),
+    csvIn: () => null, // votes are people's own
+    defaultWidth: 110,
+  }),
   button: def({
     label: "Button",
     group: "advanced",
@@ -642,7 +879,7 @@ export function convert(prop: AnyProp, to: PropType, values: unknown[]): { optio
   const from = prop.type;
   if (from === to) return { options: prop.options, values };
   const fromOpts = hasOptions(from);
-  let options: PropOption[] = hasOptions(to) && fromOpts ? prop.options : [];
+  let options: PropOption[] = hasOptions(to) && fromOpts ? prop.options : to in STATE_OPTIONS ? defaultOptions(to) : [];
   const optionFor = (name: string) => {
     const n = name.trim();
     if (!n) return null;

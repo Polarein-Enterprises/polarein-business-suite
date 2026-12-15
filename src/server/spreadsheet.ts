@@ -12,6 +12,8 @@ import { cleanFormUrl } from "@/lib/forms";
 import { parseDateText } from "@/lib/grid-clipboard";
 import { MAX_IMPORT_ROWS, MAX_IMPORT_SHEETS, type DateOrder, type DuplicateMatch, type FieldChange, type MergeMode } from "@/lib/import-types";
 import { parseDuration, parseNumber } from "@/lib/number-format";
+import { ACTOR_TYPES, isMore } from "@/lib/props/more";
+import { REGISTRY } from "@/lib/props/registry";
 import type { Prop, PropOption, PropType, Row } from "@/lib/props/types";
 import { readZip } from "@/lib/zip";
 
@@ -329,7 +331,12 @@ export function coerceImportedCell(prop: Prop, raw: string, order: DateOrder = "
       break;
     }
     default:
-      v = s;
+      if (isMore(prop.type)) {
+        // The "more" types read themselves; people-bound and computed ones (approval, vote, SLA…) can't come from a file.
+        if (ACTOR_TYPES.has(prop.type) || prop.type === "sla" || prop.type === "status_history") return null;
+        v = REGISTRY[prop.type].csvIn(prop as never, s);
+        if (v === null) throw new Error(`Not a valid ${REGISTRY[prop.type].label.toLowerCase()}.`);
+      } else v = s;
   }
   return cleanValue(prop as never, v);
 }

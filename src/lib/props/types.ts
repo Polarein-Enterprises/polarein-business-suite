@@ -1,6 +1,7 @@
 import type { FilterGroup } from "@/lib/views/spec"; // 1C defines it (§3.4)
 export type PropType = "title"|"text"|"number"|"select"|"multi_select"|"status"|"date"|"person"|"files"|"checkbox"
-  |"url"|"email"|"phone"|"duration"|"formula"|"relation"|"rollup"|"created_time"|"created_by"|"edited_time"|"edited_by"|"unique_id"|"button"|"subtable";
+  |"url"|"email"|"phone"|"duration"|"formula"|"relation"|"rollup"|"created_time"|"created_by"|"edited_time"|"edited_by"|"unique_id"|"button"|"subtable"
+  |"rating"|"progress"|"currency"|"time"|"place"|"verification"|"approval"|"sla"|"status_history"|"color"|"icon"|"barcode"|"signature"|"vote";
 export type OptionColor = "gray"|"blue"|"pink"|"olive"|"teal"|"green"|"amber"|"red"|"purple"|"orange";
 export type PropOption = { id: string; name: string; color: OptionColor; group?: "todo"|"in_progress"|"complete" };
 export type NumberFormat = { kind: "number"|"commas"|"percent"|"currency"; currency?: string /* ISO 4217 */; decimals?: number|null /* null = auto */;
@@ -39,6 +40,16 @@ export type PropConfig = {
   rollup?: { relationPropId: string; targetPropId: string; fn: CalcFn; filter?: FilterGroup; format?: NumberFormat; /** The target column's type, set on save (a duration target shows hh:mm). */ targetType?: PropType }; // Phase 3
   /** The template every row's table is made from (src/lib/subtable.ts SUBTABLE_TEMPLATES); a new column starts as a checklist. */
   subtable?: { template: string };
+  /** The "more" types (src/lib/props/more.ts). */
+  rating?: { max: number; icon: "star"|"heart"|"flag" };
+  progress?: { display: "bar"|"ring"; /** A rollup, formula, number or checkbox column to read the percentage from. */ source?: string };
+  currency?: { code: string; perCell: boolean; decimals?: number|null; grouping?: "indian"|"international"|"none" };
+  time?: { hour12: boolean };
+  verification?: { expiryDays: number|null };
+  approval?: { approvers: string[] };
+  sla?: { from: string /* a date column's id, or "created" */; targetMinutes: number; riskPct: number };
+  statusHistory?: { statusPropId: string };
+  barcode?: { format: "qr"|"code39" };
   button?: { label: string; actions: unknown[] };                                         // Phase 4
 };
 export type Prop = { id: string; name: string; type: PropType; options: PropOption[]; config: PropConfig; description: string|null };

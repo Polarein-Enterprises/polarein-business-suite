@@ -5,6 +5,7 @@
  */
 import type { CalcFn, Prop, Row } from "@/lib/props/types";
 import { groupOf, STATUS_GROUPS } from "@/lib/props/registry";
+import { currencyConfig, isMore, moreValue, sumByCurrency } from "@/lib/props/more";
 import { isGroup, kindOf, NO_VALUE, type Bucket, type Condition, type FilterGroup, type GroupBy, type Kind, type RelativeDate, type ViewSpec } from "./spec";
 
 export type ViewCtx = {
@@ -93,7 +94,7 @@ function raw(row: R, p: P): unknown {
     case "edited_by": return row.meta?.editedBy ?? null;
     case "unique_id": return row.meta?.number ?? null;
     case "formula": case "rollup": return row.computed?.[p.id] ?? null;
-    default: return row.props[p.id] ?? null;
+    default: return isMore(p.type) ? moreValue(row, p) : (row.props[p.id] ?? null);
   }
 }
 
@@ -279,6 +280,8 @@ export function calculate(fn: CalcFn, rows: R[], p: P, ctx: ViewCtx): CalcValue 
   const n = rows.length;
   const filled = vals.filter((v) => !isEmpty(v));
   const pct = (k: number) => (n ? (k / n) * 100 : 0);
+  // A currency column totals per currency ("₹1,200 · $50") when its cells carry their own code.
+  if (p.type === "currency" && fn === "sum" && currencyConfig(p.config ?? undefined).perCell) return sumByCurrency(currencyConfig(p.config ?? undefined), rows.map((r) => r.props[p.id]));
   const nums = () => filled.filter((v): v is number => typeof v === "number");
   const dates = () => filled.filter((v): v is string => typeof v === "string").sort();
   switch (fn) {

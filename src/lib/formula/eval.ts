@@ -2,6 +2,7 @@
  * Evaluates a checked AST for one row. Runtime problems (dividing by zero, a bad toNumber, a formula
  * cell that reads another cell's error) become { error } for that cell only.
  */
+import { isMore, moreFormula } from "../props/more";
 import type { Row as FullRow, RowMeta } from "../props/types";
 import type { Prop } from "./check";
 import { cmp, eq, FRuntime, FUNCS, fail, isText, joinText, mkDate, ms, num, tzOffset, LIST_CAP, type Cx, type FPage, type FPerson, type FResult, type FValue } from "./functions";
@@ -49,6 +50,7 @@ const dateOf = (s: unknown) => (typeof s === "string" && s ? mkDate(ms(s), /[T ]
 
 /** The value a formula sees for a property of a row. */
 export function propValue(p: Prop, row: Row, ctx: EvalCtx): FValue {
+  if (isMore(p.type)) return moreFormula(row as never, p as never, new Date(ctx.now === undefined ? Date.now() : typeof ctx.now === "number" ? ctx.now : ctx.now.getTime()));
   const raw = row.props?.[p.id];
   const optName = (id: unknown) => p.options?.find((o) => o.id === id)?.name ?? null;
   switch (p.type) {

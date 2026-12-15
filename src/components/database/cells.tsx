@@ -42,6 +42,9 @@ import type { LinkItem } from "@/server/relations";
 import { RunActionButton } from "./ButtonConfig"; // 4B
 import { buttonActionsListSchema } from "@/lib/buttons";
 import { SubtableCell, useSlash } from "./SubtableCell";
+import { isMore } from "@/lib/props/more";
+import { MoreCell } from "./more/MoreCells";
+import { MORE_ICON } from "./more/icons";
 
 export type Person = { id: string; name: string };
 type Prop = AnyProp;
@@ -71,6 +74,7 @@ export const TYPE_ICON: Record<PropType, (p: IconProps) => ReactNode> = {
   created_by: IconUser,
   edited_by: IconUsers,
   unique_id: IconFlag,
+  ...MORE_ICON,
 };
 
 // Editing (focus): the cell lifts into a small overlay with the accent ring, like a popover over the grid.
@@ -236,6 +240,7 @@ export const Cell = memo(function Cell({
   /** The row, for types that read it rather than a stored cell (created time, unique ID, formula). */
   row?: AnyRow;
 }) {
+  if (isMore(prop.type)) return <MoreCell prop={prop} value={value} label={label} onChange={onChange} row={row} people={people} />;
   switch (prop.type) {
     case "title":
       return null;

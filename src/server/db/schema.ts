@@ -554,6 +554,24 @@ export const pageEvents = pgTable(
 );
 /* end 5B */
 
+/**
+ * 7.2 Status history: one row per change of a Status cell (written by the pages trigger in docs/migrations/7.2-status-transitions.sql).
+ * from_option is null for a status set for the first time; the time before the first row is spent in its from_option.
+ */
+export const statusTransitions = pgTable(
+  "status_transitions",
+  {
+    id: id(),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    propId: uuid("prop_id").notNull(),
+    fromOption: text("from_option"),
+    toOption: text("to_option"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    by: uuid("by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("status_transitions_page").on(t.pageId, t.at)],
+);
+
 /* 4C: reminders (workspace-plan §3.7) */
 /**
  * One reminder for one person, fired once into the Inbox (and email if set up) by server/reminders.ts.

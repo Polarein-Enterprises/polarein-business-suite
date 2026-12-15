@@ -9,33 +9,58 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { Popover as RP } from "radix-ui";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
-import { IconPlus, IconSearch } from "@/components/ui/icons";
+import { IconBlocked, IconPlus, IconSearch } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { TYPE_LABEL } from "@/lib/db-props";
 import { addProp } from "@/server/database-actions";
+import { enableDependencies } from "@/server/relation-actions";
+import { MORE_GROUPS } from "@/lib/props/more";
 import type { AnyProp } from "@/lib/props/registry";
 import type { Prop, PropType } from "@/lib/props/types";
 import type { ViewProps } from "./DatabaseView";
 import { TYPE_ICON } from "./cells";
 import { PropEditor } from "./PropEditor";
 
+/**
+ * "Dependency" isn't a column type of its own: it adds the table's "Blocked by" / "Blocking" self-relation pair
+ * (server/relation-actions.ts enableDependencies), so it only appears in this popup, never in the change-type list.
+ */
+export const DEPENDENCY = "dependency" as PropType;
 const GROUPS: { title: string; types: PropType[] }[] = [
   { title: "Basic", types: ["text", "number", "select", "multi_select", "status", "date", "person", "files", "checkbox", "url", "phone", "email"] },
   { title: "Advanced", types: ["relation", "rollup", "formula", "button", "subtable", "unique_id", "created_time", "created_by", "edited_time", "edited_by", "duration"] },
+  ...Object.entries(MORE_GROUPS).map(([title, types]) => ({ title, types: (title === "Workflow" ? [...types, DEPENDENCY] : [...types]) as PropType[] })),
 ];
+const labelOf = (t: PropType) => (t === DEPENDENCY ? "Dependency" : TYPE_LABEL[t]);
 /** Words that find a type besides its name. */
-const SYNONYMS: Partial<Record<PropType, string>> = {
-  text: "string words note description", number: "money price cost amount currency percent integer decimal", select: "tag dropdown category choice option label",
+const SYNONYMS: Partial<Record<string, string>> = {
+  text: "string words note description", number: "amount percent integer decimal numeric", select: "tag dropdown category choice option label",
   multi_select: "tag tags labels multiple categories", status: "state progress stage todo done", date: "time day deadline due calendar when", person: "user people member assignee owner who",
   files: "media file attachment image upload document photo", checkbox: "boolean toggle tick done yes no", url: "link website web address href", phone: "telephone mobile call tel",
   email: "mail address", relation: "link connect reference lookup database", rollup: "aggregate sum count summary", formula: "calculate compute expression function",
   button: "action click run trigger", subtable: "nested table checklist items children inside row subtasks", unique_id: "id number identifier autoincrement serial", created_time: "created date added when", created_by: "author creator who added",
   edited_time: "modified updated changed date", edited_by: "modified updated changed who editor", duration: "hours minutes length elapsed timer",
+  rating: "stars star score heart hearts flag review rank grade", progress: "percent percentage bar ring complete completion done", currency: "money price cost amount dollar rupee euro usd inr budget salary fee",
+  time: "clock hour hours minute o'clock time of day", place: "location address map where venue city gps coordinates lat lng", verification: "verified verify trusted check expiry expires owner audit",
+  approval: "approve approved reject sign-off signoff review decision pending approver", sla: "age aging overdue due breach target deadline response time since", status_history: "cycle time lead time transitions timeline duration in status log",
+  color: "colour hex swatch palette rgb", icon: "emoji symbol glyph picture", barcode: "qr qr-code code scan ean upc code39", signature: "sign signed signing handwritten autograph draw", vote: "upvote like votes poll thumbs support +1",
+  dependency: "blocked by blocker blocking blocks prerequisite depends after before",
 };
 /** Types that open Edit property after creation. */
-const NEEDS_SETUP = new Set<PropType>(["number", "select", "multi_select", "status", "relation", "rollup", "formula", "button", "subtable"]);
+const NEEDS_SETUP = new Set<PropType>(["number", "select", "multi_select", "status", "relation", "rollup", "formula", "button", "subtable", "currency", "approval", "sla", "status_history"]);
 
-const matches = (t: PropType, q: string) => !q || `${TYPE_LABEL[t]} ${SYNONYMS[t] ?? ""}`.toLowerCase().includes(q.toLowerCase());
+/** Types that fit a search, best tier only: name starts with it, name contains it, then synonyms (every word must appear). */
+function search(types: PropType[], q: string): PropType[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return types;
+  const label = (t: PropType) => labelOf(t).toLowerCase();
+  const tiers = [
+    types.filter((t) => label(t).startsWith(q.trim().toLowerCase())),
+    types.filter((t) => words.every((w) => label(t).includes(w))),
+    types.filter((t) => words.every((w) => `${label(t)} ${SYNONYMS[t] ?? ""}`.toLowerCase().includes(w))),
+  ];
+  return tiers.find((x) => x.length) ?? [];
+}
 const COLS = 2;
 
 /** A new column before the server answers (`new-…` id; the real one replaces it on refresh). */
@@ -44,6 +69,10 @@ export const optimisticProp = (name: string, type: PropType): AnyProp => ({ id: 
 /** Optimistically adds a column through a view's `act` and resolves with the real id the server gave it. */
 export async function addPropRow(act: ViewProps["act"], databaseId: string, name: string, type: PropType) {
   let id: string | undefined;
+  if (type === DEPENDENCY) {
+    await act((s) => s, async () => enableDependencies(databaseId) as never);
+    return undefined;
+  }
   await act(
     (s) => ({ ...s, props: [...s.props, optimisticProp(name, type) as Prop] }),
     async () => {
@@ -90,7 +119,7 @@ export function TypeGrid({ list, active, onActive, onPick, current }: { list: Pr
             <div className="grid grid-cols-2 gap-x-1">
               {types.map((t) => {
                 const i = ++n;
-                const TI = TYPE_ICON[t];
+                const TI = t === DEPENDENCY ? IconBlocked : TYPE_ICON[t];
                 return (
                   <button
                     key={t}
@@ -105,7 +134,7 @@ export function TypeGrid({ list, active, onActive, onPick, current }: { list: Pr
                     )}
                   >
                     <TI size={16} className="shrink-0 text-ink-3" />
-                    <span className="truncate">{TYPE_LABEL[t]}</span>
+                    <span className="truncate">{labelOf(t)}</span>
                   </button>
                 );
               })}
@@ -135,7 +164,7 @@ function Picker({ list, active, setActive, onPick, q, setQ, onKeyDown, first }: 
 }
 
 const flat = GROUPS.flatMap((g) => g.types);
-export const TYPE_LIST = flat;
+export const TYPE_LIST = flat.filter((t) => t !== DEPENDENCY);
 
 /**
  * "+" column button (header) or "Add a property" row (`label`). `onAdd` creates the property and returns its real id
@@ -148,10 +177,10 @@ export function AddColumn({ onAdd, label, props }: { onAdd: (name: string, type:
   const [q, setQ] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
   const anchor = useRef<HTMLDivElement>(null);
-  const list = flat.filter((t) => matches(t, q));
+  const list = search(flat, q);
   const close = () => (setOpen(false), setName(""), setQ(""));
   const pick = (t: PropType) => {
-    const n = name.trim() || TYPE_LABEL[t];
+    const n = name.trim() || labelOf(t);
     close();
     void Promise.resolve(onAdd(n, t)).then((id) => id && NEEDS_SETUP.has(t) && setEditId(id));
   };

@@ -17,6 +17,7 @@ import { FilterEditor } from "./toolbar/FilterEditor";
 import { ButtonActionListEditor } from "./ButtonConfig";
 import { SUBTABLE_TEMPLATES, templateOf, type SubtableTemplate } from "@/lib/subtable";
 import { buttonStepErrors, type ButtonAction } from "@/lib/buttons";
+import { MORE_CONFIG } from "./more/config";
 
 export type ConfigEditorProps = { prop: AnyProp; config: PropConfig; set: (c: PropConfig) => void; props?: AnyProp[]; people?: Person[] };
 type CellUI = { Display: typeof CellDisplay; Editor: typeof Cell; ConfigEditor: ((p: ConfigEditorProps) => ReactNode) | null };
@@ -35,7 +36,7 @@ export function Row({ label, children }: { label: string; children: (id: string)
   );
 }
 
-function Select<T extends string>({ id, value, onChange, options }: { id: string; value: T; onChange: (v: T) => void; options: [T, string][] }) {
+export function Select<T extends string>({ id, value, onChange, options }: { id: string; value: T; onChange: (v: T) => void; options: [T, string][] }) {
   return (
     <select id={id} value={value} onChange={(e) => onChange(e.target.value as T)} className={control}>
       {options.map(([v, l]) => (
@@ -47,7 +48,7 @@ function Select<T extends string>({ id, value, onChange, options }: { id: string
   );
 }
 
-function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+export function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <label className="flex w-fit items-center gap-2 text-base text-ink-2">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-(--accent)" />
@@ -388,6 +389,7 @@ const CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => ReactNode>> = {
       )}
     </Row>
   ),
+  ...MORE_CONFIG,
   // formula: PropEditor renders 1B's FormulaEditor itself (it imports NumberFormatEditor from here, so no cycle).
 };
 
