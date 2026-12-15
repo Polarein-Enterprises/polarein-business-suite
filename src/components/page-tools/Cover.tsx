@@ -323,7 +323,7 @@ function toneStyle(tone: "light" | "dark" | "image", shadow?: boolean): CSSPrope
     ["--ink-2" as string]: `rgb(${rgb} / 0.8)`,
     ["--ink-3" as string]: `rgb(${rgb} / 0.62)`,
     color: `rgb(${rgb})`,
-    textShadow: shadow ? (light ? "0 1px 14px rgb(255 255 255 / 0.7)" : "0 1px 2px rgb(0 0 0 / 0.45), 0 2px 18px rgb(0 0 0 / 0.4)") : undefined,
+    textShadow: shadow ? (light ? "0 1px 14px rgb(255 255 255 / 0.7)" : "0 1px 2px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.55), 0 4px 24px rgb(0 0 0 / 0.5)") : undefined,
   };
 }
 
@@ -349,7 +349,7 @@ export function HeroBox({ pos, cover, className, style, children }: { pos: HeroP
     <div
       ref={ref}
       style={{ ...toneStyle(tone, pos.shadow), ...style, left: at?.x ?? 0, top: at?.y ?? 0, visibility: at ? undefined : "hidden", textAlign: pos.align, alignItems: ITEMS[pos.align] }}
-      className={cx("absolute isolate z-[5] flex max-w-[calc(100%-32px)] flex-col [&_textarea]:[text-align:inherit]", className)}
+      className={cx("absolute isolate z-[5] flex max-w-[calc(100%-32px)] flex-col [&_textarea]:[text-align:inherit] [&_textarea]:[text-shadow:inherit]", className)}
     >
       {/* Uploads can be anything: a soft shade behind the text keeps it readable. */}
       {tone === "image" ? <span aria-hidden className="pointer-events-none absolute -inset-8 -z-10 bg-[radial-gradient(closest-side,rgb(0_0_0/0.42),transparent)]" /> : null}
