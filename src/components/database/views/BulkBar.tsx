@@ -121,15 +121,16 @@ export const selectOnClick = (sel: RowSelection, id: string, enabled: boolean) =
       }
     : {};
 
+const plural = (n: number) => `${n} row${n === 1 ? "" : "s"}`;
 const bulkEditable = (p: Prop) => p.type !== "title" && (REGISTRY[p.type]?.editable || (p.type === "relation" && Boolean(p.config?.relation?.databaseId)));
 
-/** The floating bar for 2+ selected rows. Hidden for read-only viewers. */
+/** The floating bar for 1+ selected rows (as Notion). Hidden for read-only viewers. */
 export function BulkBar({ v, sel }: { v: ViewProps; sel: RowSelection }) {
   const rows = useMemo(() => {
     const all = new Map(v.state.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]).map((r) => [r.id, r]));
     return sel.selected.map((id) => all.get(id)).filter((r): r is TableRow => Boolean(r));
   }, [v.state.data.groups, sel.selected]);
-  if (v.readOnly || rows.length < 2) return null;
+  if (v.readOnly || !rows.length) return null;
   const ids = rows.map((r) => r.id);
   const duplicate = () =>
     v.act(
@@ -163,7 +164,7 @@ export function BulkBar({ v, sel }: { v: ViewProps; sel: RowSelection }) {
   };
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-20 z-40 flex justify-center px-3 md:bottom-6">
-      <div role="toolbar" aria-label={`${rows.length} rows selected`} className="pop-in pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-overlay p-1 shadow-lg">
+      <div role="toolbar" aria-label={`${plural(rows.length)} selected`} className="pop-in pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-overlay p-1 shadow-lg">
         <span className="num px-2 text-sm font-medium whitespace-nowrap text-ink">{rows.length} selected</span>
         <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" />
         <EditProperty v={v} rows={rows} />
@@ -226,7 +227,7 @@ function EditProperty({ v, rows }: { v: ViewProps; rows: TableRow[] }) {
         <RP.Content side="top" align="start" sideOffset={8} collisionPadding={12} className="pop-in z-50 flex w-72 flex-col gap-1 rounded-md bg-overlay p-1 text-base">
           {!prop ? (
             <div className="flex max-h-72 flex-col overflow-y-auto">
-              <p className="px-2 pt-1 pb-1 text-xs font-medium text-ink-3">Set a property on {rows.length} rows</p>
+              <p className="px-2 pt-1 pb-1 text-xs font-medium text-ink-3">Set a property on {plural(rows.length)}</p>
               {v.state.props.filter(bulkEditable).map((p) => {
                 const Icon = TYPE_ICON[p.type as keyof typeof TYPE_ICON] ?? IconText;
                 return (
@@ -265,7 +266,7 @@ function EditProperty({ v, rows }: { v: ViewProps; rows: TableRow[] }) {
                   prop={prop as CellProp}
                   value={draft}
                   people={v.people}
-                  label={`${prop.name} of ${rows.length} rows`}
+                  label={`${prop.name} of ${plural(rows.length)}`}
                   row={prop.type === "relation" ? rows[0] : undefined}
                   onChange={(val) => void apply(val)}
                   onLinks={async (items) => void (await apply(items))}
@@ -273,7 +274,9 @@ function EditProperty({ v, rows }: { v: ViewProps; rows: TableRow[] }) {
                 />
               </div>
               <p className="px-1 text-xs text-ink-3">
-                {addable && mode === "add" ? `Adds to what each of the ${rows.length} rows already has.` : `Sets the value on all ${rows.length} rows.`}
+                {rows.length === 1
+                  ? addable && mode === "add" ? "Adds to what the row already has." : "Sets the value on the row."
+                  : addable && mode === "add" ? `Adds to what each of the ${rows.length} rows already has.` : `Sets the value on all ${rows.length} rows.`}
               </p>
             </>
           )}
