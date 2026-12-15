@@ -9,7 +9,8 @@
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState, useTransition, type ReactNode, type Ref } from "react";
 import { useDraggable } from "@dnd-kit/core";
-import { addTeamspaceMember, addTeamspaceMembers, removeTeamspaceMember } from "@/server/actions";
+import { addTeamToTeamspace, addTeamspaceMember, addTeamspaceMembers, removeTeamspaceMember } from "@/server/actions";
+import { DisabledReason } from "@/components/ui/Tooltip";
 import type { TeamspaceOverview } from "@/server/pages";
 import { MemberList } from "@/components/people/MemberList";
 import { PersonPanel } from "@/components/people/PersonPanel";
@@ -41,10 +42,11 @@ function DropZone({ accepts, label, onDrop, className, children }: { accepts: Dr
  * The members, each draggable (onto Remove, or the panel's "Not in teamspace" column). `gapAt` opens a gap of
  * one row before that index, sliding the rows below aside on the list spring: where dragged people will land.
  */
-function MemberRows({ members, meId, pending, onRemove, scope, gapAt = null }: { members: Member[]; meId: string; pending: boolean; onRemove: (m: MemberRef) => void; scope: string; gapAt?: number | null }) {
+function MemberRows({ members, meId, pending, onRemove, scope, gapAt = null, canManage }: { members: Member[]; meId: string; pending: boolean; onRemove: (m: MemberRef) => void; scope: string; gapAt?: number | null; canManage: boolean }) {
   const first = useRef<HTMLLIElement>(null);
   const gap = gapAt === null ? 0 : (first.current?.offsetHeight ?? 64);
-  const myRole = members.find((x) => x.userId === meId)?.role ?? null;
+  // Organisation owners/admins manage like a teamspace owner (the server checks the same).
+  const myRole = canManage ? "owner" : (members.find((x) => x.userId === meId)?.role ?? null);
   return (
     <ul className="flex flex-col">
       {members.map((m, i) => (
@@ -66,10 +68,12 @@ function MemberRows({ members, meId, pending, onRemove, scope, gapAt = null }: {
               </button>
             }
           />
-          <RoleMenu teamspaceId={m.teamspaceId} userId={m.userId} role={m.role} editable={myRole === "owner"} />
-          <span onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
-            <IconButton label={`Remove ${m.name}`} icon={<IconClose size={14} />} size="sm" disabled={pending} onClick={() => onRemove({ userId: m.userId, name: m.name })} />
-          </span>
+          <RoleMenu teamspaceId={m.teamspaceId} userId={m.userId} role={m.role} editable={canManage} />
+          {canManage || m.userId === meId ? (
+            <span onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
+              <IconButton label={m.userId === meId ? "Leave teamspace" : `Remove ${m.name}`} icon={<IconClose size={14} />} size="sm" disabled={pending} onClick={() => onRemove({ userId: m.userId, name: m.name })} />
+            </span>
+          ) : null}
         </MemberRow>
       ))}
     </ul>
@@ -114,12 +118,17 @@ export function TeamMembers({
   meId,
   members,
   candidates,
+  teams = [],
+  canManage,
 }: {
   teamspaceId: string;
   teamspaceName: string;
   meId: string;
   members: TeamspaceOverview["members"];
   candidates: TeamspaceOverview["candidates"];
+  teams?: TeamspaceOverview["teams"];
+  /** Teamspace owner or organisation owner/admin: may add, remove and change roles. */
+  canManage: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -152,6 +161,12 @@ export function TeamMembers({
       const r = await addTeamspaceMembers(teamspaceId, ids);
       show(r.ok ? addedMessage(r.data, ids.length, teamspaceName) : r.error);
     });
+  const addTeam = (t: TeamspaceOverview["teams"][number]) =>
+    start(async () => {
+      const r = await addTeamToTeamspace(teamspaceId, t.id);
+      show(r.ok ? (r.data ? `Added ${r.data} ${r.data === 1 ? "person" : "people"} from ${t.name}` : `Everyone in ${t.name} is already here`) : r.error);
+      if (r.ok) router.refresh();
+    });
   const dropMember = (d: DragData) => d.member && remove(d.member);
   /** Where dragged people would land in the name-sorted member list. */
   const gapFor = (d: DragData | null) => {
@@ -170,6 +185,13 @@ export function TeamMembers({
     <Section
       title="Team"
       action={
+        !canManage ? (
+          <DisabledReason reason="Only teamspace owners and organisation admins can add people.">
+            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />} disabled>
+              Add people
+            </Button>
+          </DisabledReason>
+        ) : (
         <Dialog
           open={open}
           onOpenChange={(o) => {
@@ -185,6 +207,21 @@ export function TeamMembers({
           description="Drag people across, or select and press Add."
           className="max-w-3xl"
         >
+          {/* Add a whole team (department) at once: its active people, not guests, join as members. */}
+          {teams.length ? (
+            <div className="flex flex-col gap-1.5">
+              <h3 className="text-xs font-medium text-ink-3">Add a team</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {teams.map((t) => (
+                  <Button key={t.id} size="sm" disabled={pending || !t.joiners} onClick={() => addTeam(t)} title={t.joiners ? `Add ${t.joiners} ${t.joiners === 1 ? "person" : "people"} from ${t.name}` : `Everyone in ${t.name} is already here`}>
+                    {t.emoji ? <span aria-hidden>{t.emoji}</span> : null}
+                    {t.name}
+                    <span className="num text-ink-3">{t.joiners ? `+${t.joiners}` : "✓"}</span>
+                  </Button>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <div className="grid gap-4 min-[640px]:grid-cols-2">
             <DropZone accepts={["member"]} label="Not in teamspace" onDrop={dropMember} className="flex min-w-0 flex-col gap-1 p-2">
               {() => (<>
@@ -203,19 +240,20 @@ export function TeamMembers({
               <h3 className="flex h-7 items-center gap-2 text-xs font-medium text-ink-3">
                 In teamspace <span className="num">{members.length}</span>
               </h3>
-              <MemberRows members={members} meId={meId} pending={pending} onRemove={remove} scope={`${uid}:panel`} gapAt={over ? gapFor(drag) : null} />
+              <MemberRows members={members} meId={meId} pending={pending} onRemove={remove} scope={`${uid}:panel`} gapAt={over ? gapFor(drag) : null} canManage={canManage} />
               </>)}
             </DropZone>
           </div>
           <UndoStatus status={status} />
           {errorLine}
         </Dialog>
+        )
       }
     >
       <TeamspaceDropTarget teamspaceId={teamspaceId} name={teamspaceName} pages={false}>
-        <MemberRows members={members} meId={meId} pending={pending} onRemove={remove} scope={`${uid}:main`} />
+        <MemberRows members={members} meId={meId} pending={pending} onRemove={remove} scope={`${uid}:main`} canManage={canManage} />
       </TeamspaceDropTarget>
-      {dragging && !open ? (
+      {dragging && !open && canManage ? (
         <DropZone accepts={["member"]} label="Remove from teamspace" onDrop={dropMember} className="pop-in flex h-11 items-center justify-center border border-dashed border-line-strong text-sm text-ink-2">
           {() => "Drop here to remove"}
         </DropZone>

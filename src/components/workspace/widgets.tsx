@@ -178,8 +178,9 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
       count={rows.length}
       action={
         <NewTeamspace
+          cant={data.cantCreateTeamspace}
           trigger={
-            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />} className="-mr-2.5">
+            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />} className="-mr-2.5" disabled={Boolean(data.cantCreateTeamspace)}>
               New teamspace
             </Button>
           }

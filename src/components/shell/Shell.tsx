@@ -20,7 +20,7 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
 import { Logo } from "@/components/ui/Logo";
-import { Tooltip } from "@/components/ui/Tooltip";
+import { DisabledReason, Tooltip } from "@/components/ui/Tooltip";
 import { Kbd } from "@/components/ui/Kbd";
 import { cx } from "@/components/ui/cx";
 import { IconPicker, type IconValue } from "@/components/ui/IconPicker";
@@ -204,7 +204,13 @@ function AppTabs() {
   );
 }
 
-export function NewTeamspace({ trigger }: { trigger?: ReactNode }) {
+/** `cant`: why this person can't create teamspaces (Security ▸ Who can create teamspaces); shows the trigger disabled with it. */
+export function NewTeamspace({ trigger, cant }: { trigger?: ReactNode; cant?: string | null }) {
+  if (cant) return <DisabledReason reason={cant}>{trigger ?? <IconButton label="New teamspace" noTooltip icon={<IconPlus size={14} />} size="sm" disabled className="size-6 rounded-xs text-ink-3" />}</DisabledReason>;
+  return <NewTeamspaceDialog trigger={trigger} />;
+}
+
+function NewTeamspaceDialog({ trigger }: { trigger?: ReactNode }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -357,7 +363,7 @@ export function WorkspaceTree({
             ))}
           </SectionLabel>
         ) : null}
-        <SectionLabel id="teamspaces" label="Teamspaces" actions={<NewTeamspace />}>
+        <SectionLabel id="teamspaces" label="Teamspaces" actions={sidebar.guest ? null : <NewTeamspace cant={sidebar.cantCreateTeamspace} />}>
           <TeamspaceSections teamspaces={sidebar.teamspaces} scope={storageKey} sortable={inSidebar} />
         </SectionLabel>
         <HomeSection label="My pages" teamspaceId={null} />
@@ -460,16 +466,21 @@ function SidebarPanel({
       {/* layoutScroll: the gliding current-page fill measures rows correctly while the tree is scrolled. */}
       <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-y-auto px-(--sb-x) sb-full:block">
         <WorkspaceTree sidebar={sidebar} workspaceId={account.currentId} inSidebar />
-        <div className="mt-3">
-          <SidebarPeople people={sidebar.people} teamspaces={[...sidebar.teamspaces].sort(byPosition)} />
-        </div>
+        {/* Organisation guests don't get People (spec §2.2). */}
+        {sidebar.guest ? null : (
+          <div className="mt-3">
+            <SidebarPeople people={sidebar.people} teamspaces={[...sidebar.teamspaces].sort(byPosition)} />
+          </div>
+        )}
       </motion.div>
       <div className="mt-auto flex flex-col gap-px sb-full:mt-0">
         <div aria-hidden className="sb-rule mb-2 hidden sb-full:block" />
         {/* Full sidebar: People is the expandable row above (link + draggable list); the rail keeps the plain link. */}
-        <span className="sb-full:hidden">
-          <SidebarLink item={PEOPLE} pill={false} />
-        </span>
+        {sidebar.guest ? null : (
+          <span className="sb-full:hidden">
+            <SidebarLink item={PEOPLE} pill={false} />
+          </span>
+        )}
         {/* Templates, Trash and Settings live in the account menu; Trash shows here only as a drop zone while a page is dragged. */}
         <TrashDrop whileDragging>
           <SidebarLink item={TRASH} />
@@ -522,7 +533,7 @@ function TopBar() {
   );
 }
 
-function BottomBar() {
+function BottomBar({ guest }: { guest: boolean }) {
   const pathname = usePathname();
   const [more, setMore] = useState(false);
   const items = [MY_DAY, APPS[0], APPS[1]];
@@ -565,7 +576,7 @@ function BottomBar() {
       </button>
       <Sheet open={more} onOpenChange={setMore} title="More">
         <nav aria-label="More" className="flex flex-col gap-1">
-          {[CAPTURE, APPS[2], INBOX, PEOPLE, TEMPLATES, TRASH, SETTINGS].map((item) => {
+          {[CAPTURE, APPS[2], INBOX, ...(guest ? [] : [PEOPLE]), TEMPLATES, TRASH, SETTINGS].map((item) => {
             const Icon = item.icon;
             return (
               <Link
@@ -627,7 +638,7 @@ export function Shell({
         </div>
       </div>
       <div inert={drawer || undefined}>
-        <BottomBar />
+        <BottomBar guest={sidebar.guest} />
       </div>
       <SidebarControls />
       <CommandPalette />

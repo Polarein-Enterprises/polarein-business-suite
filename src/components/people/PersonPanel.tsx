@@ -234,7 +234,8 @@ function RoleEditor({ userId, here, teamspace, onChanged }: { userId: string; he
           />
         )}
       </Field>
-      {teamspace.onRemove && (self || canEdit(teamspace.myRole)) ? (
+      {/* Owners remove others (organisation admins come in as "owner"); anyone may leave. */}
+      {teamspace.onRemove && (self || teamspace.myRole === "owner") ? (
         <Button variant="danger" size="sm" className="w-fit" onClick={teamspace.onRemove}>
           {self ? "Leave teamspace" : "Remove from teamspace"}
         </Button>

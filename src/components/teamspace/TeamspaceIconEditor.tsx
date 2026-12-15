@@ -8,10 +8,17 @@ import { IconPicker, type IconValue } from "@/components/ui/IconPicker";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { IconPlus } from "@/components/ui/icons";
 
-export function TeamspaceIconEditor({ teamspaceId, emoji, url }: { teamspaceId: string; emoji: string | null; url: string | null }) {
+/** `editable`: teamspace owners and organisation owners/admins; everyone else sees the icon only. */
+export function TeamspaceIconEditor({ teamspaceId, emoji, url, editable = true }: { teamspaceId: string; emoji: string | null; url: string | null; editable?: boolean }) {
   const router = useRouter();
   const [value, setValue] = useState<IconValue>({ emoji, url });
   const [, start] = useTransition();
+  if (!editable)
+    return (
+      <span className="grid size-10 shrink-0 place-items-center">
+        <TeamspaceIcon emoji={emoji} url={url} size={28} fallback={null} />
+      </span>
+    );
   const save = (next: IconValue) => {
     const prev = value;
     setValue(next);

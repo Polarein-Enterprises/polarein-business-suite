@@ -35,8 +35,13 @@ export function Section({ title, action, children }: { title: string; action?: R
 const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8");
 const optional = <span className="text-xs font-normal text-ink-3">Optional</span>;
 
-/** `tables`: this teamspace's tables, for Progress source "From a table". */
-export function EditDetails({ ts, tables = [] }: { ts: Ts; tables?: { id: string; title: string }[] }) {
+const OWNERS_ONLY = "Only teamspace owners and organisation admins can change this.";
+
+/**
+ * `tables`: this teamspace's tables, for Progress source "From a table". `canManage`: name and access are the
+ * teamspace's settings (owners and organisation admins); members edit the rest.
+ */
+export function EditDetails({ ts, tables = [], canManage = true }: { ts: Ts; tables?: { id: string; title: string }[]; canManage?: boolean }) {
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState(ts.progressTable ?? "");
   // Progress is typed by hand only when it comes from neither a table nor Reckon.
@@ -50,7 +55,8 @@ export function EditDetails({ ts, tables = [] }: { ts: Ts; tables?: { id: string
     const s = (k: string) => String(f.get(k) ?? "");
     start(async () => {
       const r = await updateTeamspace(ts.id, {
-        name: s("name"),
+        // Disabled fields aren't submitted: leave name and access alone for non-owners.
+        name: canManage ? s("name") : undefined,
         description: s("description"),
         project: s("project"),
         client: s("client"),
@@ -62,7 +68,7 @@ export function EditDetails({ ts, tables = [] }: { ts: Ts; tables?: { id: string
         progressTable: source || null,
         startDate: s("startDate") || null,
         targetDate: s("targetDate") || null,
-        visibility: s("visibility") as Ts["visibility"],
+        visibility: canManage ? (s("visibility") as Ts["visibility"]) : undefined,
         showProgress: f.get("showProgress") === "on",
       });
       if (!r.ok) return setError(r.error);
@@ -93,7 +99,7 @@ export function EditDetails({ ts, tables = [] }: { ts: Ts; tables?: { id: string
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
         {/* The icon is changed by clicking it in the header (TeamspaceIconEditor). */}
         <div className="grid gap-3">
-          <Field label="Name">{(p) => <Input {...p} name="name" defaultValue={ts.name} maxLength={60} required />}</Field>
+          <Field label="Name" hint={canManage ? undefined : OWNERS_ONLY}>{(p) => <Input {...p} name="name" defaultValue={ts.name} maxLength={60} required disabled={!canManage} />}</Field>
         </div>
         <Field label={<>Description {optional}</>}>{(p) => <Textarea {...p} name="description" defaultValue={ts.description ?? ""} maxLength={4000} />}</Field>
         <div className="grid gap-3 min-[480px]:grid-cols-2">
@@ -138,7 +144,7 @@ export function EditDetails({ ts, tables = [] }: { ts: Ts; tables?: { id: string
           <input type="checkbox" name="showProgress" defaultChecked={ts.showProgress} />
           Show progress bar
         </label>
-        <fieldset className="flex flex-col gap-1.5">
+        <fieldset className="flex flex-col gap-1.5" disabled={!canManage}>
           <legend className="mb-1.5 text-sm font-medium text-ink">Access</legend>
           {(["open", "closed", "private"] as const).map((v) => (
             <label key={v} className="flex h-7 items-center gap-2 text-base text-ink-2">
@@ -146,6 +152,7 @@ export function EditDetails({ ts, tables = [] }: { ts: Ts; tables?: { id: string
               {VISIBILITY_LABEL[v]}
             </label>
           ))}
+          {canManage ? null : <p className="text-sm text-ink-3">{OWNERS_ONLY}</p>}
         </fieldset>
         {error ? (
           <p role="alert" className="text-sm text-danger-ink">

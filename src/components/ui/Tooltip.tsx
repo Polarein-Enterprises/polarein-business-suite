@@ -46,3 +46,14 @@ export function Tooltip({ content, shortcut, side = "top", align = "center", chi
     </RT.Provider>
   );
 }
+
+/** A disabled control with why it's off. Disabled buttons take no pointer events, so the tooltip sits on a focusable wrapper. */
+export function DisabledReason({ reason, children }: { reason: string; children: ReactNode }) {
+  return (
+    <Tooltip content={reason}>
+      <span tabIndex={0} aria-label={reason} className="inline-flex cursor-not-allowed rounded-sm">
+        {children}
+      </span>
+    </Tooltip>
+  );
+}
