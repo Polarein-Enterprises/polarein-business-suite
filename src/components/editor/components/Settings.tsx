@@ -12,7 +12,7 @@ import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconClose, IconGear, IconPlus } from "@/components/ui/icons";
 import { hasOptions, OP_LABEL, opsFor, type Filter, type Prop } from "@/lib/db-props";
-import { ME, TODAY, type Config, type Kind } from "@/lib/components";
+import { isMeasurable, ME, TODAY, type Config, type Kind } from "@/lib/components";
 import type { Person } from "@/components/database/cells";
 import { fetchTable, useLoad, type TableData } from "./data";
 
@@ -144,7 +144,7 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
   const table = useLoad(usesTable ? c.tableId : null, () => fetchTable(c.tableId!));
   const d = table.data;
   const props = d?.props ?? [];
-  const numbers = props.filter((p) => p.type === "number");
+  const numbers = props.filter(isMeasurable);
   const opts = (list: Prop[], none?: string): [string, string][] => [...(none ? ([["", none]] as [string, string][]) : []), ...list.map((p): [string, string] => [p.id, p.name])];
 
   return (

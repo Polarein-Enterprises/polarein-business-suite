@@ -25,7 +25,7 @@ import { Donut } from "@/components/charts/Donut";
 import { Line } from "@/components/charts/Line";
 import { BigNumber } from "@/components/charts/Number";
 import { fmt } from "@/components/charts/shared";
-import { agenda, CATALOGUE, doneProgress, filterRows, groupRows, KINDS, localToday, measure, parseConfig, stringifyConfig, tocOf, type Config, type Kind } from "@/lib/components";
+import { agenda, CATALOGUE, doneProgress, filterRows, formatMeasure, groupRows, KINDS, localToday, measure, parseConfig, stringifyConfig, tocOf, type Config, type Kind } from "@/lib/components";
 import { fetchTable, tableChanged, useLoad, useTableStream, type TableData } from "./data";
 import { Settings } from "./Settings";
 import { EmbeddedDatabaseView } from "@/components/database/EmbeddedDatabaseView";
@@ -257,7 +257,7 @@ function KpiView({ c }: { c: Config }) {
         const vp = d.props.find((p) => p.id === c.valueProp);
         const value = measure(rows, c.measure, vp);
         return (
-          <BigNumber key={`${c.measure}:${c.valueProp ?? ""}`} value={c.measure !== "count" && !vp ? "–" : (value ?? "–")} format={fmt}>
+          <BigNumber key={`${c.measure}:${c.valueProp ?? ""}`} value={c.measure !== "count" && !vp ? "–" : (value ?? "–")} format={(n) => formatMeasure(n, vp, fmt)}>
             {c.label || (c.measure === "count" ? `Rows${c.filters.length ? " matching" : ""}` : `${MEASURE_LABEL[c.measure]} of ${vp?.name ?? "… (choose a number column)"}`)} ·{" "}
             <Link href={`/p/${d.table.id}`} className="hover:text-ink">
               {d.table.title}

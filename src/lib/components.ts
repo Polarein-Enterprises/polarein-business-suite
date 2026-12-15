@@ -4,6 +4,8 @@
  * the server and the client and is tested alone (components.test.ts).
  */
 import { applyView, FILTER_OPS, hasOptions, textOf, type Filter, type Prop, type Row, type Sort } from "./db-props";
+import { formatDuration } from "./number-format";
+import { kindOf } from "./views/spec";
 
 /* Catalogue ------------------------------------------------------------------------------------------- */
 
@@ -186,11 +188,19 @@ type Person = { id: string; name: string };
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
+/** Columns a sum, average, min or max can read: number, duration, and formulas and rollups with a number result. */
+export const isMeasurable = (p: Pick<Prop, "type" | "config">) => ["number", "duration", "formula", "rollup"].includes(p.type) && kindOf({ type: p.type, config: p.config ?? {} }) === "number";
+
+/** A measured figure as shown: durations (stored in minutes) read hh:mm. */
+export const formatMeasure = (n: number | null, prop: Pick<Prop, "type"> | undefined, fmt: (n: number | null) => string) =>
+  n !== null && prop?.type === "duration" ? formatDuration(n) : fmt(n);
+
 /** Count, sum, average, min or max. Sum etc. read `prop`; rows without a number are left out of those. Null when there's nothing to show. */
 export function measure(rows: Row[], m: Measure, prop: Prop | undefined): number | null {
   if (m === "count") return rows.length;
   if (!prop) return null;
-  const xs = rows.map((r) => num(r.props[prop.id])).filter((x): x is number => x !== null);
+  const read = (r: Row) => (prop.type === "formula" || prop.type === "rollup" ? r.computed?.[prop.id] : r.props[prop.id]);
+  const xs = rows.map((r) => num(read(r))).filter((x): x is number => x !== null);
   if (!xs.length) return m === "sum" ? 0 : null;
   if (m === "sum") return xs.reduce((a, b) => a + b, 0);
   if (m === "avg") return xs.reduce((a, b) => a + b, 0) / xs.length;

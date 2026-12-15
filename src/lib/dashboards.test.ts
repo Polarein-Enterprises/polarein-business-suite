@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULTS } from "./components";
+import { DEFAULTS, formatMeasure, isMeasurable, measure } from "./components";
+import type { Prop } from "./db-props";
 import { compactWidget, maskDeniedWidgets, parseDashboardWidgets } from "./dashboards";
 
 test("PBS-7.2.14 parseDashboardWidgets validates linked view, chart and kpi widgets and drops invalid items", () => {
@@ -42,4 +43,22 @@ test("maskDeniedWidgets hides the title and config of widgets on tables the view
   assert.deepEqual(out[0], { id: "a", kind: "view", span: 2, denied: true });
   assert.deepEqual(out[1], { id: "b", kind: "chart", span: 1, denied: true });
   assert.equal(out[2].denied, undefined);
+});
+
+test("PBS-7.2.14 Number widget measures duration, numeric formula and rollup columns", () => {
+  const P = (id: string, type: string, config: Record<string, unknown> = {}) => ({ id, name: id, type, options: [], config }) as unknown as Prop;
+  const dur = P("d", "duration");
+  const fNum = P("f", "formula", { formula: { type: "number" } });
+  const roll = P("r", "rollup", { rollup: { fn: "sum" } });
+  const all = [P("n", "number"), dur, fNum, P("ft", "formula", { formula: { type: "text" } }), roll, P("rd", "rollup", { rollup: { fn: "latest" } }), P("t", "text")];
+  assert.deepEqual(all.filter(isMeasurable).map((p) => p.id), ["n", "d", "f", "r"]);
+  const rows = [
+    { id: "1", title: "", props: { d: 90 }, computed: { f: 2, r: 10 } },
+    { id: "2", title: "", props: { d: 45 }, computed: { f: 3, r: "x" } },
+  ];
+  assert.equal(measure(rows, "sum", dur), 135);
+  assert.equal(measure(rows, "sum", fNum), 5);
+  assert.equal(measure(rows, "avg", roll), 10);
+  assert.equal(formatMeasure(135, dur, String), "02:15");
+  assert.equal(formatMeasure(5, fNum, String), "5");
 });
