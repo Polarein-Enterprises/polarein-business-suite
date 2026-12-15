@@ -38,3 +38,19 @@ commit;
 ```
 
 Run: `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v owner="$PBS_DEV_USER_EMAIL" -f <the block above>`.
+
+## Owner back-fill (15 Dec 2026)
+
+`createWorkspace` inserts the creator as `owner`. Any workspace left with no active owner gets its oldest active user as owner (idempotent; run on 15 Dec, 0 rows changed — both organisations already had one):
+
+```sql
+begin;
+update users u set role = 'owner'
+from (
+  select distinct on (workspace_id) id from users
+  where active and removed_at is null
+    and workspace_id not in (select workspace_id from users where role = 'owner' and active and removed_at is null)
+  order by workspace_id, created_at
+) o where u.id = o.id;
+commit;
+```

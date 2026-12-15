@@ -301,17 +301,12 @@ export async function sendItem(input: SendInput) {
 
 /* Settings ▸ Workspace ▸ Email ----------------------------------------------------------------------- */
 
-/** Who may change workspace email: organisation owners and admins (src/lib/org.ts). */
-async function canManageEmail(user: CurrentUser) {
-  return canManageOrg(user.role);
-}
-
 export async function getEmailSettings() {
   const user = await getCurrentUser();
   const cfg = await emailConfig(user.workspaceId);
   const s = cfg.smtp;
   return {
-    canManage: await canManageEmail(user),
+    canManage: canManageOrg(user.role),
     mode: cfg.mode,
     smtp: { host: s?.host ?? "", port: s?.port ?? 587, secure: s?.secure ?? false, user: s?.user ?? "", fromName: s?.fromName ?? "PBS", fromAddress: s?.fromAddress ?? "", passwordSaved: Boolean(s?.pass) },
     appSecretSet: (process.env.APP_SECRET ?? "").length >= 32,
@@ -338,7 +333,7 @@ const emailForm = z.object({
 export async function saveEmailSettings(input: z.input<typeof emailForm>) {
   return run(async () => {
     const user = await getCurrentUser();
-    if (!(await canManageEmail(user))) throw new AppError("FORBIDDEN", "Only organisation owners and admins can change email delivery.");
+    if (!canManageOrg(user.role)) throw new AppError("FORBIDDEN", "Only organisation owners and admins can change email delivery.");
     const v = emailForm.parse(input);
     const prev = await emailConfig(user.workspaceId);
     if (v.mode === "smtp") {
@@ -362,23 +357,23 @@ export async function saveEmailSettings(input: z.input<typeof emailForm>) {
 export async function sendTestEmail() {
   return run(async () => {
     const user = await getCurrentUser();
-    if (!(await canManageEmail(user))) throw new AppError("FORBIDDEN", "Only organisation owners and admins can send a test email.");
+    if (!canManageOrg(user.role)) throw new AppError("FORBIDDEN", "Only organisation owners and admins can send a test email.");
     const cfg = await emailConfig(user.workspaceId);
     if (!emailReady(cfg)) throw new AppError("VALIDATION", "Save a delivery setup first.");
     if (!rateLimit(await sentLastHour(user.id), 1).ok) throw new AppError("CONFLICT", "You've sent 30 emails this hour. Try again later.");
     const origin = await appOrigin();
     const subject = "PBS test email";
-    const body = renderEmail({ senderName: user.name, workspaceName: "", subject, message: "If you can read this, PBS can send email.", itemLabel: "a test email", url: `${origin}/settings#email`, accessLine: "Settings ▸ Workspace ▸ Email.", snapshot: null });
+    const body = renderEmail({ senderName: user.name, workspaceName: "", subject, message: "If you can read this, PBS can send email.", itemLabel: "a test email", url: `${origin}/settings/organisation/email`, accessLine: "Settings ▸ Organisation ▸ Email.", snapshot: null });
     const [r] = await deliver(cfg, [{ to: user.email, subject, ...body }], { workspaceId: user.workspaceId, senderId: user.id, itemRef: "test" });
     if (r.status === "failed") throw new AppError("CONFLICT", `The test email failed: ${r.error}`);
     return { to: user.email, status: r.status };
   });
 }
 
-/** Settings ▸ Sent mail: the latest emails, everyone's for teamspace owners, otherwise mine. */
+/** Settings ▸ Organisation ▸ Email outbox: the latest emails, everyone's for owners and admins, otherwise mine. */
 export async function listOutbox() {
   const user = await getCurrentUser();
-  const all = await canManageEmail(user);
+  const all = canManageOrg(user.role);
   return db
     .select({ id: outbox.id, to: outbox.to, subject: outbox.subject, status: outbox.status, error: outbox.error, itemRef: outbox.itemRef, pageId: outbox.pageId, createdAt: outbox.createdAt, sentAt: outbox.sentAt, sender: users.name, html: outbox.html })
     .from(outbox)
