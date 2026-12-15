@@ -6,6 +6,7 @@
  * on all of them (Add or Replace for list types), duplicates them or moves them to Trash. Cell writes go through
  * setCells (one call, one optimistic step); relations through setRelationLinks.
  */
+import { isTypingTarget } from "@/lib/typing-target";
 import { Popover as RP } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { duplicatePage, trashPage } from "@/server/actions";
@@ -105,6 +106,14 @@ export function useRowSelection(order: string[]) {
       if (how !== "range") anchor.current = id;
     },
     setAll: (on: boolean) => setPicked(on ? order : []),
+    /** Board and list: Cmd/Ctrl+A with focus in the view selects every card (the bulk bar shows); typing fields keep their own. */
+    selectAllKeys: {
+      onKeyDown: (e: React.KeyboardEvent) => {
+        if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "a" || isTypingTarget(e.target) || !order.length) return;
+        e.preventDefault();
+        setPicked(order);
+      },
+    },
     clear: () => setPicked([]),
   };
 }

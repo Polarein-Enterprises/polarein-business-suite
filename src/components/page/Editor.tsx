@@ -33,7 +33,9 @@ import { commentSchema, DirectoryContext, pageSchema, type PageEditor } from "@/
 import { COMMENT_BLOCK_EVENT, COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
 import { BlockThreadMarks, CommentsPanel, composerWithAttach, ReadOnlyAuth, resolveUsersFrom, ServerThreadStore, threadWithAttach, type BlockTarget } from "@/components/editor/comments";
 import { PlainGridBars } from "@/components/editor/PlainGridBars";
-import { mentionItems, PbsDragHandleMenu, ProofButton, pbsShortcuts, slashItems, turnIntoDatabase, turnIntoItems } from "@/components/editor/menus";
+import { isTypingTarget } from "@/lib/typing-target";
+import { SELECT_ALL_BLOCKS_EVENT } from "@/lib/select-all";
+import { mentionItems, PbsDragHandleMenu, ProofButton, pbsShortcuts, selectAllBlocks, slashItems, turnIntoDatabase, turnIntoItems } from "@/components/editor/menus";
 import { PastePrompt, type Pasted } from "@/components/editor/PastePrompt";
 import { HostPageContext } from "@/components/editor/components/ComponentBlock";
 import { ComponentGallery, type GalleryEditor } from "@/components/editor/components/Gallery";
@@ -344,6 +346,43 @@ function CollabEditor({
     window.addEventListener(UNDO_EVENT, undo);
     return () => window.removeEventListener(UNDO_EVENT, undo);
   }, [editor, embedded]);
+  // Select all from outside the editor's text: the title's second Cmd/Ctrl+A (its title then leads a copy), or Cmd/Ctrl+A with focus on the page body.
+  useEffect(() => {
+    if (embedded || commentsOnly) return;
+    let title: string | null = null;
+    const allSelected = () => {
+      const picked = editor.getSelection()?.blocks ?? [];
+      const ids: string[] = [];
+      editor.forEachBlock((b) => (ids.push(b.id), true));
+      return picked.length > 0 && picked.some((b) => b.id === ids[0]) && picked.some((b) => b.id === ids[ids.length - 1]);
+    };
+    const onSelectAll = (e: Event) => {
+      if (selectAllBlocks(editor)) title = (e as CustomEvent<{ title?: string }>).detail?.title ?? null;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "a" || e.defaultPrevented || isTypingTarget(e.target)) return;
+      const t = e.target as HTMLElement;
+      if (t !== document.body && !t.closest?.("[data-page-body]")) return;
+      if (t.closest?.("[data-grid]") || document.querySelector("[role=dialog], [role=menu]")) return;
+      e.preventDefault();
+      selectAllBlocks(editor);
+    };
+    // Copy with the title selected too: the title goes first, as a line of text and a heading.
+    const onCopy = (e: ClipboardEvent) => {
+      if (!title || !e.clipboardData || !allSelected()) return (title = null);
+      const cd = e.clipboardData;
+      cd.setData("text/plain", `${title}\n\n${cd.getData("text/plain")}`);
+      cd.setData("text/html", `<h1>${title.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`)}</h1>${cd.getData("text/html")}`);
+    };
+    window.addEventListener(SELECT_ALL_BLOCKS_EVENT, onSelectAll);
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("copy", onCopy);
+    return () => {
+      window.removeEventListener(SELECT_ALL_BLOCKS_EVENT, onSelectAll);
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("copy", onCopy);
+    };
+  }, [editor, embedded, commentsOnly]);
   useEffect(() => {
     onEditor(editor as unknown as GalleryEditor);
     return () => onEditor(null);

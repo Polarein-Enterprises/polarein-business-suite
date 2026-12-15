@@ -7,6 +7,8 @@
 import { createExtension, insertOrUpdateBlockForSlashMenu, type BlockNoteEditor } from "@blocknote/core";
 import { CommentsExtension } from "@blocknote/core/comments";
 import { SideMenuExtension } from "@blocknote/core/extensions";
+import { isTypingTarget } from "@/lib/typing-target";
+import { editorStep, inlineText } from "@/lib/select-all";
 import { stripBlockIds } from "@/lib/synced-blocks";
 import {
   BlockColorsItem,
@@ -142,6 +144,42 @@ function openBlockMenu(editor: BlockNoteEditor<any, any, any>) {
   return true;
 }
 
+/** Selects every block of the page (one multi-block selection: Delete, Cut, Copy, Mod-D and drag act on all of them). */
+export function selectAllBlocks(editor: BlockNoteEditor<any, any, any>) {
+  const ids: string[] = [];
+  editor.forEachBlock((b) => (ids.push(b.id), true));
+  if (!ids.length) return false;
+  editor.focus();
+  editor.setSelection(ids[0], ids[ids.length - 1]);
+  return true;
+}
+
+/** Mod-A in the editor: the block's text, then every block (see src/lib/select-all.ts). Typing fields inside a block (a table cell input) keep their native select-all. */
+function progressiveSelectAll(editor: BlockNoteEditor<any, any, any>) {
+  const active = document.activeElement as HTMLElement | null;
+  if (active && isTypingTarget(active) && !active.classList.contains("ProseMirror") && !active.closest(".bn-inline-content")) return false;
+  const doc = editor.document;
+  if (!doc.length) return false;
+  const first = doc[0].id;
+  const blocks = editor.getSelection()?.blocks ?? [];
+  const ids: string[] = [];
+  editor.forEachBlock((b) => (ids.push(b.id), true));
+  const cursor = editor.getTextCursorPosition().block;
+  const step = editorStep({
+    blockText: inlineText(cursor.content),
+    selectedText: editor.getSelectedText(),
+    multiBlock: blocks.length > 1,
+    allBlocks: blocks.some((b) => b.id === first) && blocks.some((b) => b.id === ids[ids.length - 1]),
+  });
+  if (step === "text") {
+    // setSelection refuses one block as both ends; select the block's own inline content (its first, before any children's) through the DOM.
+    const el = editor.domElement?.querySelector(`.bn-block-outer[data-id="${CSS.escape(cursor.id)}"] .bn-inline-content`);
+    if (el) window.getSelection()?.selectAllChildren(el);
+  }
+  else if (step === "all") selectAllBlocks(editor);
+  return true;
+}
+
 export const pbsShortcuts = createExtension(({ editor }) => ({
   key: "pbsShortcuts",
   // Mod-Shift-H re-applies the last colour, including one picked in the toolbar: every colour applied goes through addStyles.
@@ -154,6 +192,14 @@ export const pbsShortcuts = createExtension(({ editor }) => ({
     { find: /^!>\s$/, replace: () => ({ type: "callout", props: {} }) },
   ],
   keyboardShortcuts: {
+    "Mod-a": () => progressiveSelectAll(editor),
+    // Esc clears a multi-block selection (select all), leaving the caret at its end.
+    Escape: () => {
+      const picked = editor.getSelection()?.blocks;
+      if (!picked || picked.length < 2) return false;
+      editor.setTextCursorPosition(picked[picked.length - 1], "end");
+      return true;
+    },
     "Mod-d": () => editor.isEditable && duplicateBlocks(editor),
     "Mod-/": () => editor.isEditable && openBlockMenu(editor),
     "Mod-Shift-h": () => {

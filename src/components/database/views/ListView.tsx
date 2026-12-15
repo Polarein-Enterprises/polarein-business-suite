@@ -68,7 +68,7 @@ export function ListView(v: ViewProps) {
   };
 
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col" {...rowSel.selectAllKeys}>
       <ViewBar>
         <LayoutMenu spec={spec} setSpec={setSpec} props={state.props} disabled={specReadOnly} cards={false} />
       </ViewBar>

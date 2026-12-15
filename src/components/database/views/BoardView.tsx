@@ -105,7 +105,7 @@ export function BoardView(v: ViewProps) {
   }
 
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col" {...rowSel.selectAllKeys}>
       {bar}
       <div className="pbs-scroll-fade flex min-h-48 gap-3 overflow-x-auto overscroll-x-contain pb-3 max-sm:snap-x max-sm:snap-mandatory">
         {state.data.groups.map((g) => (
