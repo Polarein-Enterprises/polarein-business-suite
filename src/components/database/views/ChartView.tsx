@@ -82,7 +82,7 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
           ) : chart.kind === "line" ? (
             <Line groups={groups} format={format} labels={chart.labels} grid={chart.grid} />
           ) : (
-            <Donut groups={groups} total={sum} format={format} pie={chart.kind === "pie"} />
+            <Donut groups={groups} total={sum} format={format} pie={chart.kind === "pie"} labels={chart.labels} />
           )}
         </div>
       )}

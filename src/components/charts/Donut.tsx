@@ -1,6 +1,8 @@
 import { colorOf, fmt, type ChartGroup } from "./shared";
 
-export function Donut({ groups, total, format = fmt, pie = false }: { groups: ChartGroup[]; total: number; format?: (n: number | null) => string; pie?: boolean }) {
+/** `labels` false: the legend names the slices without their values and shares. Empty (zero) slices aren't listed. */
+export function Donut({ groups: all, total, format = fmt, pie = false, labels = true }: { groups: ChartGroup[]; total: number; format?: (n: number | null) => string; pie?: boolean; labels?: boolean }) {
+  const groups = all.filter((g) => g.value !== 0);
   const R = pie ? 26 : 52;
   const W = pie ? 52 : 16;
   const C = 2 * Math.PI * R;
@@ -24,8 +26,12 @@ export function Donut({ groups, total, format = fmt, pie = false }: { groups: Ch
           <li key={g.key} className="flex items-center gap-2">
             <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: colorOf(g, i) }} />
             <span className="flex-1 truncate text-ink-2">{g.label}</span>
-            <span className="num text-ink">{format(g.value)}</span>
-            <span className="num w-10 text-right text-ink-3">{total ? `${Math.round((100 * g.value) / total)}%` : ""}</span>
+            {labels ? (
+              <>
+                <span className="num text-ink">{format(g.value)}</span>
+                <span className="num w-10 text-right text-ink-3">{total ? `${Math.round((100 * g.value) / total)}%` : ""}</span>
+              </>
+            ) : null}
           </li>
         ))}
       </ul>
