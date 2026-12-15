@@ -4,6 +4,7 @@
  * export, components and tests. Dates are compared as "YYYY-MM-DD" in the workspace time zone.
  */
 import type { CalcFn, Prop, Row } from "@/lib/props/types";
+import { groupOf, STATUS_GROUPS } from "@/lib/props/registry";
 import { isGroup, kindOf, NO_VALUE, type Bucket, type Condition, type FilterGroup, type GroupBy, type Kind, type RelativeDate, type ViewSpec } from "./spec";
 
 export type ViewCtx = {
@@ -399,7 +400,8 @@ function groupRows(rows: R[], g: GroupBy, byId: Map<string, P>, spec: ViewSpec, 
   if (kind === "checkbox") buckets.set("true", []).set("false", []);
   for (const r of rows) for (const k of keysOf(r, p, kind, g, ctx)) (buckets.get(k) ?? buckets.set(k, []).get(k)!).push(r);
 
-  const optIdx = new Map(p.options.map((o, i) => [o.id, i]));
+  // Option order as the property editor shows it: status options by group (To-do, In progress, Complete), then position.
+  const optIdx = new Map(p.options.map((o, i) => [o.id, (kind === "status" ? STATUS_GROUPS.indexOf(groupOf(p, o)) * 1e6 : 0) + i]));
   const asc = (a: string, b: string) => {
     if (kind === "select" || kind === "status" || p.type === "multi_select") return (optIdx.get(a) ?? 1e9) - (optIdx.get(b) ?? 1e9);
     if (kind === "checkbox") return a === "true" ? -1 : 1;

@@ -50,3 +50,13 @@ test("checkbox writes true or false; read-only groupings refuse", () => {
   assert.equal(boardMove(prop("due", "date"), "2026-12-01", "2026-12", "2027-01"), null);
   assert.equal(boardMove(prop("net", "formula"), 1, "1", "2"), null);
 });
+
+test("board columns follow the option order: status by group, then position; never by name or first row", () => {
+  // A To-do option added last still lands before In progress, as the property editor lists it.
+  const st = prop("st", "status", { options: [...opts, { id: "backlog", name: "Backlog", color: "gray", group: "todo" }] });
+  const sel = prop("sel", "select", { options: [{ id: "z", name: "Zebra", color: "gray" }, { id: "a", name: "Apple", color: "blue" }] });
+  const rows: Row[] = [{ id: "r1", title: "", props: { st: "paid", sel: "a" }, computed: {}, meta: { createdAt: "", createdBy: "", editedAt: null, editedBy: null, number: null } }];
+  const keys = (propId: string) => applyView(rows, [st, sel], { ...defaultSpec("board"), group: { propId, hideEmpty: false, order: "asc", collapsed: [] } }, ctx).groups.map((g) => g.key);
+  assert.deepEqual(keys("st"), ["draft", "backlog", "approved", "paid"]);
+  assert.deepEqual(keys("sel"), ["z", "a"]);
+});
