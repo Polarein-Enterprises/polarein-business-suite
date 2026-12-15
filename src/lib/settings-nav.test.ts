@@ -21,7 +21,7 @@ test("search finds pages and settings this role may see", () => {
 });
 
 test("settings titles", () => {
-  assert.equal(settingsTitle("/settings"), "My account");
+  assert.equal(settingsTitle("/settings"), "Account details");
   assert.equal(settingsTitle("/settings/notifications"), "Notifications");
   assert.equal(settingsTitle("/settings/organisation/company"), "Company details");
   assert.equal(settingsTitle("/settings/voice"), "Voice profile");

@@ -12,6 +12,7 @@ import { LAYOUT_KEY } from "@/lib/home-layout";
 import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
 import { z } from "zod";
+import { audit } from "./org-run";
 import { getBaseUser, getCurrentUser } from "./session";
 import { endSession, sessionEmail } from "./auth";
 import { fileIdOf, isFileUrl } from "@/lib/teamspace-icon";
@@ -54,7 +55,11 @@ export async function updateProfile(input: unknown): Promise<Saved> {
   const r = profileSchema.safeParse(input);
   if (!r.success) return { ok: false, error: firstError(r.error) };
   const me = (await getBaseUser()) ?? (await getCurrentUser());
-  await db.update(schema.users).set({ name: r.data.name, jobTitle: r.data.jobTitle || null }).where(eq(schema.users.id, me.id));
+  const changed = [r.data.name !== me.name && "name", r.data.jobTitle !== (me.jobTitle ?? "") && "jobTitle"].filter(Boolean);
+  await db.transaction(async (tx) => {
+    await tx.update(schema.users).set({ name: r.data.name, jobTitle: r.data.jobTitle || null }).where(eq(schema.users.id, me.id));
+    if (changed.length) await audit(me, "account.profile", { fields: changed }, tx);
+  });
   revalidatePath("/", "layout");
   return { ok: true };
 }
@@ -139,7 +144,10 @@ export async function setAvatar(url: string | null): Promise<Saved> {
   const set = url
     ? sql`coalesce(${u.settings}, '{}'::jsonb) || jsonb_build_object(${AVATAR_KEY}::text, ${url}::text)`
     : sql`${u.settings} - ${AVATAR_KEY}::text`;
-  await db.update(u).set({ settings: set }).where(eq(u.id, me.id));
+  await db.transaction(async (tx) => {
+    await tx.update(u).set({ settings: set }).where(eq(u.id, me.id));
+    await audit(me, "account.photo", { removed: url === null }, tx);
+  });
   revalidatePath("/", "layout");
   return { ok: true };
 }

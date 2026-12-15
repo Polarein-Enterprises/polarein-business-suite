@@ -6,7 +6,9 @@ import { PERSON_DEFS, WORKSPACE_DEFS } from "./appearance";
 import { canManageOrg, type OrgRole } from "./org";
 
 export const ACCOUNT_SECTIONS = [
-  ["account", "My account"],
+  ["account", "Account details"],
+  ["sessions", "Sessions and devices"],
+  ["login-methods", "Password and login methods"],
   ["preferences", "Preferences"],
   ["notifications", "Notifications"],
   ["voice", "Voice profile"],
@@ -93,7 +95,7 @@ export function searchSettings(q: string, role: OrgRole): SettingsHit[] {
 /** The page title for a settings path, for the shell's heading. */
 export function settingsTitle(path: string): string {
   const [, , a, b] = path.split("/");
-  if (!a || a === "account") return "My account";
+  if (!a || a === "account") return "Account details";
   if (a === "organisation") return ORG_SECTIONS.find((s) => s[0] === b)?.[1] ?? "Organisation";
   if (a === "view-as") return "View as";
   return ACCOUNT_SECTIONS.find((s) => s[0] === a)?.[1] ?? "Settings";

@@ -1,16 +1,15 @@
 "use client";
 
 /*
- * Settings ▸ My account (docs/org-settings-spec.md §2.3): photo, preferred name and job title (saved on blur or
- * Enter, with a quiet "Saved"), the sign-in email (read-only) and Log out of all devices.
+ * Settings ▸ Account details (docs/org-settings-spec.md §2.3): photo, preferred name and job title (saved on blur or
+ * Enter, with a quiet "Saved") and the sign-in email (read-only). Devices live in Sessions and devices.
  */
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { initialsOf } from "@/lib/avatar";
 import { uploadFile } from "@/lib/upload-client";
-import { logOutEverywhere, setAvatar, updateProfile } from "@/server/settings-actions";
+import { setAvatar, updateProfile } from "@/server/settings-actions";
 import { Button } from "@/components/ui/Button";
-import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
 
 type Props = {
@@ -40,7 +39,6 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
   const [pending, start] = useTransition();
   const [errors, setErrors] = useState<Partial<Record<"name" | "jobTitle" | "photo", string>>>({});
   const [saved, setSaved] = useState<string | null>(null);
-  const [confirmOut, setConfirmOut] = useState(false);
   const values = useRef({ name, jobTitle });
   const file = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -91,7 +89,7 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
   );
 
   return (
-    <section aria-label="My account" className="flex flex-col gap-8">
+    <section aria-label="Account details" className="flex flex-col gap-8">
       <div className="flex items-center gap-4">
         <Avatar name={name} url={avatarUrl} size={56} />
         <div className="flex flex-col gap-1.5">
@@ -138,37 +136,10 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
       <div className="flex max-w-md flex-col gap-4">
         {text("name", "Preferred name", "name", name, true)}
         {text("jobTitle", "Job title", "organization-title", jobTitle)}
-        <Field label="Email" hint="To use another email, ask an admin to invite it.">
+        <Field label="Email" hint="Changing your email comes with sign-in, which is coming later.">
           {(p) => <Input {...p} value={email} readOnly className="text-ink-3" />}
         </Field>
       </div>
-
-      <div className="flex flex-col gap-2 border-t border-line pt-6">
-        <h2 className="text-md font-semibold text-ink">Devices</h2>
-        <p className="text-sm text-ink-3">Signed in somewhere you no longer use? Log out of every browser and phone at once.</p>
-        <div>
-          <Button variant="secondary" onClick={() => setConfirmOut(true)}>
-            Log out of all devices
-          </Button>
-        </div>
-      </div>
-
-      <Dialog
-        open={confirmOut}
-        onOpenChange={setConfirmOut}
-        title="Log out everywhere?"
-        description="You'll need a new sign-in link on every device, including this one."
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirmOut(false)}>
-              Cancel
-            </Button>
-            <Button variant="danger" disabled={pending} onClick={() => start(() => logOutEverywhere())}>
-              Log out everywhere
-            </Button>
-          </>
-        }
-      />
     </section>
   );
 }

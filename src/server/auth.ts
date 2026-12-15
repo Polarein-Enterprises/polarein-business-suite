@@ -6,8 +6,9 @@ import "server-only";
  * every active users row with that email (src/server/session.ts picks one with the pbs_ws cookie).
  */
 import { and, count, eq, gt, inArray, lt } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { cache } from "react";
+import { maskIp } from "@/lib/user-agent";
 import { hashToken, isToken, newToken, SESSION_COOKIE, SESSION_DAYS } from "@/lib/auth";
 import { orgMark } from "@/lib/org";
 import { deletesOn } from "@/lib/org-lifecycle";
@@ -34,7 +35,9 @@ export async function startSession(email: string) {
   if (isToken(old)) await db.delete(sessions).where(eq(sessions.id, hashToken(old)));
   await db.delete(sessions).where(lt(sessions.expiresAt, new Date()));
   const token = newToken();
-  await db.insert(sessions).values({ id: hashToken(token), email, expiresAt: new Date(Date.now() + SESSION_DAYS * 86400_000) });
+  const h = await headers();
+  const ip = maskIp(h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip"));
+  await db.insert(sessions).values({ id: hashToken(token), email, userAgent: h.get("user-agent")?.slice(0, 400) ?? null, ip, expiresAt: new Date(Date.now() + SESSION_DAYS * 86400_000) });
   jar.set(SESSION_COOKIE, token, cookieOptions(SESSION_DAYS * 86400));
 }
 
@@ -46,14 +49,14 @@ export async function endSession() {
   jar.delete(SESSION_COOKIE);
 }
 
-/** The signed-in email for this request, or null. last_seen is bumped at most once an hour. */
+/** The signed-in email for this request, or null. last_seen is bumped at most once every 5 minutes. */
 export const sessionEmail = cache(async (): Promise<string | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!isToken(token)) return null;
   const id = hashToken(token);
   const [s] = await db.select().from(sessions).where(and(eq(sessions.id, id), gt(sessions.expiresAt, new Date())));
   if (!s) return null;
-  if (Date.now() - s.lastSeen.getTime() > 3600_000) await db.update(sessions).set({ lastSeen: new Date() }).where(eq(sessions.id, id));
+  if (Date.now() - s.lastSeen.getTime() > 300_000) await db.update(sessions).set({ lastSeen: new Date() }).where(eq(sessions.id, id));
   return s.email;
 });
 

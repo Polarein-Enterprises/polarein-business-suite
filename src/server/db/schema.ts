@@ -689,6 +689,9 @@ export const sessions = pgTable(
     createdAt: createdAt(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     lastSeen: timestamp("last_seen", { withTimezone: true }).notNull().defaultNow(),
+    /** Raw User-Agent at sign-in (Settings ▸ Sessions and devices parses it) and the client IP, masked (192.168.x.x). */
+    userAgent: text("user_agent"),
+    ip: text("ip"),
   },
   (t) => [index("sessions_email").on(t.email)],
 );

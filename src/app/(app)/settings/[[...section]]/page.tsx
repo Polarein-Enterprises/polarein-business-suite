@@ -1,5 +1,10 @@
 import { and, asc, eq, ne } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
+import { SessionsList } from "@/components/settings/SessionsList";
+import { listSessions } from "@/server/session-actions";
+import { headers } from "next/headers";
+import { devAutologin } from "@/server/session";
+import { parseUserAgent } from "@/lib/user-agent";
 import { ProfileSettings } from "@/components/settings/ProfileSettings";
 import { SettingsEditor } from "@/components/settings/SettingsEditor";
 import { ViewAsPicker } from "@/components/settings/ViewAs";
@@ -73,6 +78,31 @@ export default async function AccountSettingsPage({ params }: { params: Promise<
         </div>
         {editor}
       </>
+    );
+  }
+  if (page === "sessions") {
+    const rows = await listSessions();
+    if (!rows.some((r) => r.current) && devAutologin()) {
+      // Dev autologin has no session row: show this browser from the request so "This device" is always there.
+      const d = parseUserAgent((await headers()).get("user-agent"));
+      const now = new Date().toISOString();
+      rows.unshift({ id: "dev-autologin", device: `${d.browser} on ${d.os}`, kind: d.kind, ip: null, signedInAt: now, lastActive: now, current: true });
+    }
+    return <SessionsList rows={rows} />;
+  }
+  if (page === "login-methods") {
+    return (
+      <section aria-label="Password and login methods" className="flex flex-col gap-3">
+        <p className="text-sm text-ink-2">How you sign in to PBS. More ways to sign in are coming later; nothing to set up yet.</p>
+        <dl className="divide-y divide-line border-y border-line text-sm">
+          {["Password", "Google", "Passkeys"].map((m) => (
+            <div key={m} className="flex items-center justify-between gap-4 py-3">
+              <dt className="font-medium text-ink">{m}</dt>
+              <dd className="text-ink-3">Coming later</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
     );
   }
   if (page === "voice") {

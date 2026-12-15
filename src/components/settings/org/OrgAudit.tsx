@@ -41,6 +41,9 @@ const LABELS: Record<string, string> = {
   "form.update": "Changed a form",
   "form.delete": "Deleted a form",
   "form.submit": "Form response",
+  "account.profile": "Changed account details",
+  "account.photo": "Changed profile photo",
+  "account.session.revoke": "Logged out a session",
   "table.export": "Exported a table",
   "table.import": "Imported into a table",
 };
