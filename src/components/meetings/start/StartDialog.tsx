@@ -1,0 +1,235 @@
+"use client";
+
+/*
+ * 7.3 Start new meeting (spec "Starting a meeting and consent", MT-14). The browser asks for the microphone (and the
+ * meeting tab online) BEFORE startMeeting, so a refusal leaves no meeting behind; the streams go to the live view
+ * through setPendingCapture. The consent box is required every time and never remembered: the form mounts fresh
+ * with each open.
+ */
+import { useRouter } from "next/navigation";
+import { useEffect, useId, useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { Dialog, DialogClose } from "@/components/ui/Dialog";
+import { Field, Input, fieldClass } from "@/components/ui/Input";
+import { cx } from "@/components/ui/cx";
+import { IconAtRisk, IconCheck, IconCopy } from "@/components/ui/icons";
+import { LANGUAGE_LABEL, NO_AI_KEY } from "@/lib/meetings/settings";
+import { titleFromPattern } from "@/lib/meetings/templates";
+import { startMeeting } from "@/server/meeting-actions";
+import { acquireCapture, canRecordOnline, hasMicrophone, NO_MIC, ONLINE_NEEDS_CHROME, setPendingCapture, type CaptureMode } from "../live/capture";
+import { AttendeePicker, type Attendee, type Person } from "./AttendeePicker";
+import { PagePicker, type PageRef } from "./PagePicker";
+
+export type Language = keyof typeof LANGUAGE_LABEL;
+export type TemplateOption = {
+  id: string;
+  name: string;
+  iconEmoji: string | null;
+  titlePattern: string;
+  defaultMode: "in_person" | "online" | null;
+  defaultLanguage: Language | null;
+  defaultAttendeeIds: string[];
+};
+/** What both dialogs need from the page. Templates come most used first. */
+export type MeetingFormContext = { templates: TemplateOption[]; people: Person[]; defaultLanguage: Language; timeZone: string; aiReady: boolean };
+
+export const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8");
+export const checkboxClass = "mt-0.5 size-4 shrink-0 accent-(--accent)";
+const RECORDING_MESSAGE = "This meeting is being recorded";
+
+export const attendeesFor = (t: TemplateOption | undefined, people: Person[]): Attendee[] => (t?.defaultAttendeeIds ?? []).filter((id) => people.some((p) => p.id === id)).map((userId) => ({ userId }));
+
+/** The template's title pattern, or the plain one when no type is picked. */
+export const autoTitle = (t: TemplateOption | undefined, page: PageRef | null, at: Date, timeZone: string) =>
+  titleFromPattern(t?.titlePattern ?? "{template}, {date}", { template: t?.name ?? "Meeting", project: page?.title, at, timeZone });
+
+export function TemplateSelect({ templates, value, onChange, id }: { templates: TemplateOption[]; value: string; onChange: (id: string) => void; id?: string }) {
+  return (
+    <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={selectClass}>
+      {templates.map((t) => (
+        <option key={t.id} value={t.id}>
+          {t.iconEmoji ? `${t.iconEmoji}  ` : ""}
+          {t.name}
+        </option>
+      ))}
+      <option value="">No type</option>
+    </select>
+  );
+}
+
+export function LanguageSelect({ value, onChange, id }: { value: Language; onChange: (l: Language) => void; id?: string }) {
+  return (
+    <select id={id} value={value} onChange={(e) => onChange(e.target.value as Language)} className={selectClass}>
+      {(Object.keys(LANGUAGE_LABEL) as Language[]).map((l) => (
+        <option key={l} value={l}>
+          {LANGUAGE_LABEL[l]}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function StartDialog({ open, onOpenChange, consentText, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (open: boolean) => void; consentText: string }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange} title="Start new meeting" className="max-w-xl">
+      <StartForm {...ctx} consentText={consentText} />
+    </Dialog>
+  );
+}
+
+function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, consentText }: MeetingFormContext & { consentText: string }) {
+  const router = useRouter();
+  const ids = useId();
+  const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
+  const t = templates.find((x) => x.id === templateId);
+  const [online] = useState(canRecordOnline);
+  const [mode, setMode] = useState<CaptureMode>(t?.defaultMode === "online" && online ? "online" : "in_person");
+  const [language, setLanguage] = useState<Language>(t?.defaultLanguage ?? defaultLanguage);
+  const [attendees, setAttendees] = useState<Attendee[]>(() => attendeesFor(t, people));
+  const [page, setPage] = useState<PageRef | null>(null);
+  const [title, setTitle] = useState<string | null>(null); // null: follows the template's pattern
+  const [consent, setConsent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [noMic, setNoMic] = useState(false);
+  const [busy, setBusy] = useState<"start" | "notes" | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => void hasMicrophone().then((has) => !has && setNoMic(true)), []);
+
+  const pickTemplate = (id: string) => {
+    const next = templates.find((x) => x.id === id);
+    setTemplateId(id);
+    setMode(next?.defaultMode === "online" && online ? "online" : "in_person");
+    setLanguage(next?.defaultLanguage ?? defaultLanguage);
+    setAttendees(attendeesFor(next, people));
+  };
+  const shownTitle = title ?? autoTitle(t, page, new Date(), timeZone);
+  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, linkedPageId: page?.id ?? null, consent: true });
+
+  const start = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!consent || busy) return;
+    setBusy("start");
+    setError(null);
+    let handle;
+    try {
+      handle = await acquireCapture(mode);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === NO_MIC) setNoMic(true);
+      setError(msg);
+      return setBusy(null);
+    }
+    const r = await startMeeting({ ...input(mode), clientInfo: { userAgent: navigator.userAgent } });
+    if (!r.ok) {
+      handle.stop();
+      setError(r.error);
+      return setBusy(null);
+    }
+    setPendingCapture(r.data.meetingId, handle);
+    router.push(`/meetings/${r.data.meetingId}`);
+  };
+
+  const notesOnly = async () => {
+    setBusy("notes");
+    setError(null);
+    const r = await startMeeting(input("notes_only"));
+    if (!r.ok) return (setError(r.error), setBusy(null));
+    router.push(`/meetings/${r.data.meetingId}`);
+  };
+
+  return (
+    <form onSubmit={start} className="flex flex-col gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Type">{(f) => <TemplateSelect {...f} templates={templates} value={templateId} onChange={pickTemplate} />}</Field>
+        <Field label="Language">{(f) => <LanguageSelect {...f} value={language} onChange={setLanguage} />}</Field>
+      </div>
+      <Field label="Title">{(f) => <Input {...f} value={shownTitle} maxLength={200} onChange={(e) => setTitle(e.target.value)} />}</Field>
+
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1.5 text-sm font-medium text-ink-2">How it&rsquo;s recorded</legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <ModeOption name={ids} value="in_person" checked={mode === "in_person"} onSelect={setMode} label="In person" hint="This device's microphone" />
+          <ModeOption name={ids} value="online" checked={mode === "online"} onSelect={setMode} label="Online call" hint="The meeting tab and your microphone" disabled={!online} />
+        </div>
+        {!online ? <p className="text-sm text-ink-3">{ONLINE_NEEDS_CHROME}</p> : null}
+        {mode === "online" ? (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-ink-3">
+            <Button
+              size="sm"
+              icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+              onClick={() => void navigator.clipboard.writeText(RECORDING_MESSAGE).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
+            >
+              {copied ? "Copied" : "Copy recording message"}
+            </Button>
+            Paste it in the call chat.
+          </div>
+        ) : (
+          <p className="hidden text-sm text-ink-3 pointer-coarse:block">Keep this screen on while recording.</p>
+        )}
+      </fieldset>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium text-ink-2">Attendees</span>
+        <AttendeePicker people={people} value={attendees} onChange={setAttendees} />
+      </div>
+      <div className="flex flex-col items-start gap-1.5">
+        <span className="text-sm font-medium text-ink-2">Project or client</span>
+        <PagePicker value={page} onChange={setPage} />
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-md border border-line bg-surface p-3">
+        <p className="text-sm text-ink-2">{consentText}</p>
+        <label className="flex cursor-pointer items-start gap-2.5 text-sm font-medium text-ink">
+          <input type="checkbox" required className={checkboxClass} checked={consent} onChange={(e) => setConsent(e.target.checked)} />I have told everyone in this meeting that it is being recorded
+        </label>
+      </div>
+      {!aiReady ? <p className="text-sm text-ink-3">{NO_AI_KEY}</p> : null}
+
+      {error || noMic ? (
+        <div role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger-ink">
+          <IconAtRisk size={16} className="mt-px shrink-0" />
+          <div className="flex flex-col items-start gap-2">
+            <span>{error ?? NO_MIC}</span>
+            {noMic ? (
+              <Button size="sm" onClick={() => void notesOnly()} disabled={Boolean(busy)}>
+                Take notes without recording
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <button type="button" onClick={() => void notesOnly()} disabled={Boolean(busy)} className="text-sm font-medium text-ink-2 underline-offset-4 hover:text-ink hover:underline disabled:opacity-50">
+          {busy === "notes" ? "Opening…" : "Notes only"}
+        </button>
+        <span className="flex-1" />
+        <DialogClose asChild>
+          <Button variant="ghost">Cancel</Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" disabled={!consent || Boolean(busy)}>
+          {busy === "start" ? "Starting…" : "Start meeting"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function ModeOption({ name, value, checked, onSelect, label, hint, disabled }: { name: string; value: CaptureMode; checked: boolean; onSelect: (m: CaptureMode) => void; label: string; hint: string; disabled?: boolean }) {
+  return (
+    <label
+      className={cx(
+        "flex cursor-pointer items-start gap-2.5 rounded-md border p-3 transition-colors has-focus-visible:outline-2 has-focus-visible:outline-(--accent-mark)",
+        checked ? "border-accent bg-accent-soft" : "border-line hover:bg-hover",
+        disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
+      )}
+    >
+      <input type="radio" name={name} value={value} checked={checked} disabled={disabled} onChange={() => onSelect(value)} className="mt-0.5 size-4 shrink-0 accent-(--accent)" />
+      <span className="flex flex-col">
+        <span className="text-sm font-medium text-ink">{label}</span>
+        <span className="text-sm text-ink-3">{hint}</span>
+      </span>
+    </label>
+  );
+}

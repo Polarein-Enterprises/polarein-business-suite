@@ -1,0 +1,314 @@
+"use client";
+/*
+ * 7.3 transcript (MT-2, MT-9, MT-17): one list for the live view and the finished meeting. Final lines with speaker and
+ * time, grey partial text while live, grey bars for gaps, thin lines for pauses. Live: follows the newest line until
+ * the person scrolls up ("Jump to live"). Finished: search, click a line to fix it (Enter saves, Escape cancels),
+ * Undo edit, show hidden echo lines. "Who is this?" on a speaker name. Times seek the audio when there is some.
+ */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { assignSpeaker, editSegment, revertSegment } from "@/server/meeting-actions";
+import { clock } from "@/lib/meetings/transcript";
+import { Button } from "@/components/ui/Button";
+import { Popover } from "@/components/ui/Popover";
+import { cx } from "@/components/ui/cx";
+import { IconChevronDown, IconChevronUp, IconPlus, IconSearch } from "@/components/ui/icons";
+import { act, fmtTime, GAP_REASON, type Gap, type Pause, type Segment } from "./shared";
+
+export type LivePartial = { channel: string; text: string; startMs: number };
+
+type Props = {
+  meetingId: string;
+  segments: Segment[];
+  gaps: Gap[];
+  pauses: Pause[];
+  partials?: LivePartial[];
+  live?: boolean;
+  nameOf: (label: string) => string;
+  attendees: { id: string; name: string; speakerLabel: string | null }[];
+  timeZone: string;
+  canName: boolean;
+  canEdit?: boolean;
+  /** The line the audio is playing (ms), for a highlight. */
+  playingMs?: number | null;
+  onSeek?: (ms: number) => void;
+  onAddToNotes?: (s: Segment) => void;
+  onSegmentsChange?: (next: Segment[]) => void;
+  onChanged?: () => void;
+  /** Scroll to this line and flash it (from a summary chip or a search hit). */
+  focus?: { id: string; n: number } | null;
+  initialQuery?: string;
+  showHidden?: boolean;
+  onShowHidden?: (v: boolean) => void;
+  fail: (msg: string) => void;
+  className?: string;
+};
+
+type Item = { at: number; kind: "seg"; s: Segment } | { at: number; kind: "gap"; g: Gap } | { at: number; kind: "pause"; p: Pause };
+
+function highlight(text: string, q: string): ReactNode {
+  const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return text;
+  const re = new RegExp(`(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+  return text.split(re).map((part, i) => (i % 2 ? <mark key={i} className="rounded-xs bg-warning-soft text-ink">{part}</mark> : part));
+}
+
+export function Transcript(p: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  const [follow, setFollow] = useState(true);
+  const [q, setQ] = useState(p.initialQuery ?? "");
+  const [hit, setHit] = useState(0);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [flash, setFlash] = useState<string | null>(null);
+
+  const items = useMemo<Item[]>(() => {
+    const out: Item[] = [
+      ...p.segments.map((s) => ({ at: s.startMs, kind: "seg" as const, s })),
+      ...p.gaps.map((g) => ({ at: g.startMs, kind: "gap" as const, g })),
+      ...p.pauses.map((x) => ({ at: x.at_ms, kind: "pause" as const, p: x })),
+    ];
+    return out.sort((a, b) => a.at - b.at);
+  }, [p.segments, p.gaps, p.pauses]);
+
+  const matches = useMemo(() => {
+    const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return terms.length ? p.segments.filter((s) => terms.every((t) => s.text.toLowerCase().includes(t))).map((s) => s.id) : [];
+  }, [q, p.segments]);
+
+  const scrollTo = (id: string) => {
+    const el = box.current?.querySelector<HTMLElement>(`[data-seg="${CSS.escape(id)}"]`);
+    if (!el) return false;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    setFlash(id);
+    setTimeout(() => setFlash((f) => (f === id ? null : f)), 1800);
+    return true;
+  };
+
+  // Live: keep the newest line in view while following.
+  useEffect(() => {
+    if (p.live && follow && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [p.live, follow, p.segments.length, p.partials]);
+
+  useEffect(() => {
+    if (!p.focus) return;
+    setFollow(false);
+    let tries = 0;
+    const t = setInterval(() => (scrollTo(p.focus!.id) || ++tries > 20) && clearInterval(t), 100);
+    return () => clearInterval(t);
+  }, [p.focus]);
+
+  useEffect(() => {
+    if (matches.length) scrollTo(matches[Math.min(hit, matches.length - 1)]);
+  }, [hit, matches]);
+
+  const save = async (s: Segment) => {
+    const text = draft.trim();
+    setEditing(null);
+    if (!text || text === s.text) return;
+    p.onSegmentsChange?.(p.segments.map((x) => (x.id === s.id ? { ...x, text, edited: true } : x)));
+    if ((await act(editSegment(s.id, text), p.fail)) === undefined) p.onSegmentsChange?.(p.segments);
+    else p.onChanged?.();
+  };
+  const undo = async (s: Segment) => {
+    if ((await act(revertSegment(s.id), p.fail)) !== undefined) p.onChanged?.();
+  };
+
+  const playingId = p.playingMs == null ? null : p.segments.findLast((s) => s.startMs <= p.playingMs!)?.id;
+  let prevLabel = "";
+
+  return (
+    <div className={cx("relative flex min-h-0 flex-col", p.className)}>
+      {!p.live ? (
+        <div className="flex flex-wrap items-center gap-2 pb-3">
+          <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-sm border border-line-input bg-field px-2 text-sm focus-within:border-accent">
+            <IconSearch size={14} className="shrink-0 text-ink-3" />
+            <input
+              value={q}
+              onChange={(e) => (setQ(e.target.value), setHit(0))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && matches.length) setHit((h) => (e.shiftKey ? (h - 1 + matches.length) % matches.length : (h + 1) % matches.length));
+                if (e.key === "Escape") setQ("");
+              }}
+              placeholder="Search the transcript"
+              aria-label="Search the transcript"
+              className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-4"
+            />
+            {q.trim() ? <span className="shrink-0 text-xs text-ink-3 num">{matches.length ? `${Math.min(hit, matches.length - 1) + 1} of ${matches.length}` : "No matches"}</span> : null}
+          </label>
+          {matches.length > 1 ? (
+            <span className="flex">
+              <Button variant="ghost" size="sm" aria-label="Previous match" onClick={() => setHit((h) => (h - 1 + matches.length) % matches.length)}><IconChevronUp size={14} /></Button>
+              <Button variant="ghost" size="sm" aria-label="Next match" onClick={() => setHit((h) => (h + 1) % matches.length)}><IconChevronDown size={14} /></Button>
+            </span>
+          ) : null}
+          {p.onShowHidden ? (
+            <label className="flex items-center gap-1.5 text-sm text-ink-3">
+              <input type="checkbox" checked={Boolean(p.showHidden)} onChange={(e) => p.onShowHidden!(e.target.checked)} className="accent-(--color-accent)" />
+              Show hidden lines
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+      <div
+        ref={box}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (p.live) setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
+        }}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        role="log"
+        aria-live={p.live ? "polite" : undefined}
+        aria-label="Transcript"
+      >
+        {!items.length && !p.partials?.some((x) => x.text) ? (
+          <p className="py-10 text-center text-sm text-ink-3">{p.live ? "Lines appear here a moment after people speak." : "No transcript lines."}</p>
+        ) : null}
+        <ol className="flex flex-col">
+          {items.map((it) => {
+            if (it.kind === "gap")
+              return (
+                <li key={`g${it.g.id}`} className="my-2 rounded-sm bg-surface-sunken px-3 py-1.5 text-xs text-ink-3 num">
+                  Not recorded {clock(it.g.startMs)} to {clock(it.g.endMs)}
+                  {it.g.channel === "tab" ? ", Them" : it.g.channel === "mic" && p.segments.some((s) => s.speakerLabel === "them") ? ", Us" : ""} ({GAP_REASON[it.g.reason] ?? it.g.reason})
+                  {it.g.status === "repairing" ? " · filling in from the safety copy…" : ""}
+                </li>
+              );
+            if (it.kind === "pause")
+              return (
+                <li key={`p${it.p.wall_start}`} className="my-2 flex items-center gap-3 text-xs text-ink-3 num">
+                  <span className="h-px flex-1 bg-line" />
+                  Paused {fmtTime(it.p.wall_start, p.timeZone)}
+                  {it.p.wall_end ? ` to ${fmtTime(it.p.wall_end, p.timeZone)}` : ""}
+                  <span className="h-px flex-1 bg-line" />
+                </li>
+              );
+            const s = it.s;
+            const showName = s.speakerLabel !== prevLabel;
+            prevLabel = s.speakerLabel;
+            const isEditing = editing === s.id;
+            return (
+              <li
+                key={s.id}
+                data-seg={s.id}
+                className={cx(
+                  "group/line relative flex gap-3 rounded-sm px-2 py-1 transition-colors",
+                  showName && "mt-2",
+                  flash === s.id && "bg-accent-soft",
+                  playingId === s.id && "bg-hover",
+                  s.isSuppressed && "opacity-50",
+                )}
+              >
+                <button
+                  type="button"
+                  disabled={!p.onSeek}
+                  onClick={() => p.onSeek?.(s.startMs)}
+                  className="w-12 shrink-0 pt-0.5 text-left text-xs text-ink-3 num enabled:hover:text-accent disabled:cursor-default"
+                  aria-label={p.onSeek ? `Play from ${clock(s.startMs)}` : undefined}
+                >
+                  {clock(s.startMs)}
+                </button>
+                <div className="min-w-0 flex-1">
+                  {showName ? <Speaker label={s.speakerLabel} name={p.nameOf(s.speakerLabel)} {...p} /> : null}
+                  {isEditing ? (
+                    <div className="flex flex-col gap-1.5">
+                      <textarea
+                        autoFocus
+                        value={draft}
+                        rows={Math.min(8, Math.ceil(draft.length / 70) + 1)}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) (e.preventDefault(), void save(s));
+                          if (e.key === "Escape") setEditing(null);
+                        }}
+                        aria-label="Line text"
+                        className="w-full resize-none rounded-sm border border-accent bg-field px-2 py-1 text-base text-ink outline-none"
+                      />
+                      <span className="flex gap-1.5">
+                        <Button size="sm" variant="primary" onClick={() => void save(s)}>Save</Button>
+                        <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+                      </span>
+                    </div>
+                  ) : p.canEdit && !s.isSuppressed ? (
+                    <button type="button" onClick={() => (setEditing(s.id), setDraft(s.text))} className="w-full cursor-text rounded-xs text-left text-base text-ink hover:bg-hover/60" title="Click to fix this line">
+                      {highlight(s.text, q)}
+                    </button>
+                  ) : (
+                    <p className="text-base text-ink">{highlight(s.text, q)}</p>
+                  )}
+                  {s.edited && !isEditing ? (
+                    <span className="mt-0.5 flex items-center gap-2 text-xs text-ink-3">
+                      edited
+                      {p.canEdit ? <button type="button" onClick={() => void undo(s)} className="rounded-xs hover:text-ink hover:underline">Undo edit</button> : null}
+                    </span>
+                  ) : null}
+                </div>
+                {p.onAddToNotes && !isEditing ? (
+                  <button
+                    type="button"
+                    onClick={() => p.onAddToNotes!(s)}
+                    aria-label="Add to notes"
+                    title="Add to notes"
+                    className="absolute top-1 right-1 grid size-6 place-items-center rounded-xs bg-surface-raised text-ink-3 opacity-0 shadow-sm transition-opacity group-hover/line:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-60"
+                  >
+                    <IconPlus size={14} />
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
+          {p.partials
+            ?.filter((x) => x.text)
+            .map((x) => (
+              <li key={`partial-${x.channel}`} className="mt-2 flex gap-3 px-2 py-1">
+                <span className="w-12 shrink-0 pt-0.5 text-xs text-ink-4 num">{clock(x.startMs)}</span>
+                <p className="min-w-0 flex-1 text-base text-ink-3 italic">{x.text}</p>
+              </li>
+            ))}
+        </ol>
+      </div>
+      {p.live && !follow ? (
+        <button
+          type="button"
+          onClick={() => setFollow(true)}
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-accent px-3 py-1 text-sm font-medium text-accent-ink shadow-md pop-in"
+        >
+          Jump to live
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function Speaker({ label, name, meetingId, attendees, canName, fail, onChanged }: Props & { label: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  if (!canName) return <p className="text-sm font-medium text-ink-2">{name}</p>;
+  const pick = async (attendeeId: string | null) => {
+    setOpen(false);
+    if ((await act(assignSpeaker(meetingId, label, attendeeId), fail)) !== undefined) onChanged?.();
+  };
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      className="w-60 p-1"
+      trigger={
+        <button type="button" className="-ml-1 rounded-xs px-1 text-sm font-medium text-ink-2 hover:bg-hover hover:text-ink" title="Who is this?">
+          {name}
+        </button>
+      }
+    >
+      <p className="px-2 py-1.5 text-xs text-ink-3">Who is this?</p>
+      {attendees.map((a) => (
+        <button key={a.id} type="button" onClick={() => void pick(a.id)} className={cx("flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11", a.speakerLabel === label && "font-medium text-accent")}>
+          {a.name}
+        </button>
+      ))}
+      {attendees.some((a) => a.speakerLabel === label) ? (
+        <button type="button" onClick={() => void pick(null)} className="flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm text-ink-3 hover:bg-hover">
+          Clear the name
+        </button>
+      ) : null}
+      {!attendees.length ? <p className="px-2 py-1.5 text-sm text-ink-3">Add attendees to name speakers.</p> : null}
+    </Popover>
+  );
+}

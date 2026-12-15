@@ -516,11 +516,11 @@ export function Inbox({ data }: { data: HomeData }) {
           <ul className="border-t border-line">
             {latest.map((n) => (
               <li key={n.id} className="border-b border-line">
-                <Link href={`/p/${n.pageId}`} className={cx("group flex min-h-(--row-list) items-center gap-3 py-2", ROW_HOVER)}>
+                <Link href={n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}`} className={cx("group flex min-h-(--row-list) items-center gap-3 py-2", ROW_HOVER)}>
                   <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", n.readAt ? "bg-transparent" : "bg-accent")} />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm text-ink-2">
-                      {n.actorName ?? "Someone"} {SAID[n.kind] ?? "on"} <span className="font-medium text-ink">{n.pageTitle || "Untitled"}</span>
+                      {n.kind === "meeting" ? "Meeting" : `${n.actorName ?? "Someone"} ${SAID[n.kind] ?? "on"}`} <span className="font-medium text-ink">{n.pageTitle || "Untitled"}</span>
                     </span>
                     <span className="num text-xs text-ink-3" suppressHydrationWarning>
                       {timeAgo(n.createdAt)}

@@ -10,6 +10,8 @@ import { pickHits, type SearchHit, type SearchRow } from "@/lib/search";
 import { db } from "./db";
 import { pageLevels } from "./pages";
 import { getCurrentUser } from "./session";
+import { searchMeetings } from "./meetings/service";
+import { clock } from "@/lib/meetings/transcript";
 
 type Row = { id: string; parent_id: string | null; teamspace_id: string | null; owner_id: string | null; title: string; icon_emoji: string | null; kind: string; access_restricted: boolean; last_edited_at: Date | string | null; hit: boolean };
 
@@ -17,6 +19,15 @@ type Row = { id: string; parent_id: string | null; teamspace_id: string | null; 
 export async function searchPages(q: unknown): Promise<SearchHit[]> {
   const query = z.string().max(200).catch("").parse(q).trim();
   const user = await getCurrentUser();
+  const pageHits = await searchPageTitles(query, user);
+  if (!query) return pageHits;
+  // 7.3 MT-12: meetings the person can open, by title, notes, summary or transcript (/p/<id> opens them in Meetings).
+  const meetings = await searchMeetings(user, query, 5).catch(() => []);
+  const where = (m: (typeof meetings)[number]) => (m.where === "Transcript" && m.atMs !== null ? `Meeting · Transcript at ${clock(m.atMs)}` : `Meeting · ${m.where}`);
+  return [...pageHits, ...meetings.map((m) => ({ id: m.id, title: m.title, iconEmoji: "🎙️", kind: "meeting", parent: where(m) }))];
+}
+
+async function searchPageTitles(query: string, user: Awaited<ReturnType<typeof getCurrentUser>>): Promise<SearchHit[]> {
   const pattern = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const merged = new Map<string, SearchRow>();
   const levelInputs = new Map<string, { id: string; parentId: string | null; teamspaceId: string | null; ownerId: string | null; kind: string; accessRestricted: boolean }>();

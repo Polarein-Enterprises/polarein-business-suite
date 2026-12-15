@@ -104,6 +104,6 @@ export function fallbackContent(plan: EnhancePlan, userBlocks: NoteBlock[], vali
 
 /** "Keep": the AI mark goes, the block becomes the person's own. */
 export const keepBlocks = (content: NoteBlock[], ids: string[] | "all") =>
-  content.map((b) => (b.ai && (ids === "all" || ids.includes(b.id)) ? (({ ai: _a, ...rest }) => rest)(b) : b));
+  content.map((b): NoteBlock => (b.ai && (ids === "all" || ids.includes(b.id)) ? (({ ai: _a, ...rest }) => rest)(b) : b));
 /** "Remove": AI blocks with these ids go (only AI blocks can be removed this way). */
 export const removeBlocks = (content: NoteBlock[], ids: string[] | "all") => content.filter((b) => !(b.ai && (ids === "all" || ids.includes(b.id))));

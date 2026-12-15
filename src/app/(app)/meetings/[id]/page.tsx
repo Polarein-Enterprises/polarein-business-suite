@@ -1,0 +1,41 @@
+import { and, eq } from "drizzle-orm";
+import { notFound } from "next/navigation";
+import { MeetingPage } from "@/components/meetings/meeting/MeetingPage";
+import { TakeOver } from "@/components/meetings/meeting/TakeOver";
+import { db, schema } from "@/server/db";
+import { workspacePeople } from "@/server/databases";
+import { MeetingError } from "@/server/meetings/core";
+import { getMeeting } from "@/server/meetings/service";
+import { getCurrentUser } from "@/server/session";
+
+/*
+ * 7.3 /meetings/<id>: getMeeting clips everything to the person's scope on the server. No access is a 404 (the
+ * meeting's existence isn't revealed), except that an organisation admin may take a meeting over.
+ * ?seg=<segment id>&q=<words> come from search hits and open the transcript there.
+ */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const { id } = await params;
+  if (!UUID.test(id)) notFound();
+  const user = await getCurrentUser();
+  const view = await getMeeting(user, id).catch((e) => (e instanceof MeetingError ? null : Promise.reject(e)));
+  const isAdmin = user.role === "owner" || user.role === "admin";
+  if (!view) {
+    if (!isAdmin) notFound();
+    const [m] = await db.select({ id: schema.meetings.id }).from(schema.meetings).where(and(eq(schema.meetings.id, id), eq(schema.meetings.workspaceId, user.workspaceId)));
+    if (!m) notFound();
+    return <TakeOver meetingId={id} />;
+  }
+  const sp = await searchParams;
+  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+  const seg = one(sp.seg);
+  return <MeetingPage key={id} view={view} people={await workspacePeople(user)} me={{ id: user.id, name: user.name, isAdmin }} initial={{ seg: UUID.test(seg) ? seg : null, q: one(sp.q).slice(0, 200) }} />;
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  if (!UUID.test(id)) return { title: "Not found" };
+  const view = await getMeeting(await getCurrentUser(), id).catch(() => null);
+  return { title: view ? view.title || "Untitled meeting" : "Meeting" };
+}

@@ -8,7 +8,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ACCOUNT_SECTIONS, HASH_REDIRECTS, ORG_SECTIONS, canSeeOrgSection, searchSettings, settingsTitle } from "@/lib/settings-nav";
+import { accountSections, HASH_REDIRECTS, ORG_SECTIONS, canSeeOrgSection, searchSettings, settingsTitle } from "@/lib/settings-nav";
 import type { OrgRole } from "@/lib/org";
 import { OrgMark } from "@/components/shell/WorkspaceMenu";
 import { IconChevronLeft } from "@/components/ui/icons";
@@ -138,7 +138,7 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
           ) : null}
           <div className={cx("flex flex-col gap-px", q && "hidden")}>
             <span className={label}>Account</span>
-            {ACCOUNT_SECTIONS.map(([slug, text]) => (
+            {accountSections(role).map(([slug, text]) => (
               <Link key={slug} href={`/settings/${slug}`} aria-current={current(`/settings/${slug}`)} className={row}>
                 {text}
               </Link>

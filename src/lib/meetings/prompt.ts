@@ -2,7 +2,8 @@
  * 7.3 MT-3/MT-4 prompts for the Claude Messages API (src/server/meetings/ai.ts sends them). Pure, so the request
  * bodies are unit-tested. Caching: the system array ends with the meeting facts and transcript, marked
  * cache_control; both tools are always defined, so the summary call and each enhance call share that prefix
- * (only tool_choice and the user message differ, which don't touch the system cache).
+ * (only the user message differs). Opus 5.5 / Sonnet 5.5 refuse a forced tool_choice, so the request uses
+ * tool_choice auto, names the tool in the message, and `tool` (stripped before sending) says which block to read.
  * Transcript lines carry short refs [t1], [t2]… mapped back to segment ids, to keep tokens down.
  */
 import type { EnhancePlan, NoteBlock, PlanItem } from "./enhance";
@@ -149,14 +150,15 @@ export function systemBlocks(f: MeetingFacts, transcript: string, allNotes: { au
 export function summaryRequest(model: string, system: ReturnType<typeof systemBlocks>, notesOnly: boolean) {
   return {
     model,
-    max_tokens: 4096,
+    tool: SUMMARY_TOOL.name,
+    max_tokens: 16000,
     system,
     tools: [SUMMARY_TOOL, ENHANCE_TOOL],
-    tool_choice: { type: "tool" as const, name: SUMMARY_TOOL.name },
+    tool_choice: { type: "auto" as const, disable_parallel_tool_use: true },
     messages: [
       {
         role: "user" as const,
-        content: `Summarise this meeting: an overview of two to four sentences${notesOnly ? ' starting with "Written from notes only."' : ""}, up to ${MAX_POINTS} key points, the decisions, and up to ${MAX_ACTIONS} action items (who does what, by when, only as said).`,
+        content: `Call the ${SUMMARY_TOOL.name} tool to summarise this meeting: an overview of two to four sentences${notesOnly ? ' starting with "Written from notes only."' : ""}, up to ${MAX_POINTS} key points, the decisions, and up to ${MAX_ACTIONS} action items (who does what, by when, only as said).`,
       },
     ],
   };
@@ -166,14 +168,15 @@ export function enhanceRequest(model: string, system: ReturnType<typeof systemBl
   const mine = numberedNotes(blocks);
   return {
     model,
-    max_tokens: 4096,
+    tool: ENHANCE_TOOL.name,
+    max_tokens: 16000,
     system,
     tools: [SUMMARY_TOOL, ENHANCE_TOOL],
-    tool_choice: { type: "tool" as const, name: ENHANCE_TOOL.name },
+    tool_choice: { type: "auto" as const, disable_parallel_tool_use: true },
     messages: [
       {
         role: "user" as const,
-        content: `Enhance the notes of ${author}. Their blocks, each with its id:\n${mine || "(no notes)"}\n\nReturn a plan with one entry per section${sections.length ? ` (${sections.map((s) => s.title).join(", ")})` : ""}. Place every one of their blocks exactly once with {"type":"user_block","block_id":"…"} under the section it belongs to. Add short ai_block items only for what the transcript adds and their notes miss, each with segment_ids. Never repeat or rewrite their words.`,
+        content: `Call the ${ENHANCE_TOOL.name} tool to enhance the notes of ${author}. Their blocks, each with its id:\n${mine || "(no notes)"}\n\nReturn a plan with one entry per section${sections.length ? ` (${sections.map((s) => s.title).join(", ")})` : ""}. Place every one of their blocks exactly once with {"type":"user_block","block_id":"…"} under the section it belongs to. Add short ai_block items only for what the transcript adds and their notes miss, each with segment_ids. Never repeat or rewrite their words.`,
       },
     ],
   };

@@ -9,7 +9,7 @@ test("guests see no organisation page; members see the read-only ones; owners an
     assert.equal(canSeeOrgSection("admin", slug), true, slug);
   }
   const member = ORG_SECTIONS.filter(([s]) => canSeeOrgSection("member", s)).map(([s]) => s);
-  assert.deepEqual(member, ["general", "company", "people", "teamspaces"]);
+  assert.deepEqual(member, ["general", "company", "people", "teamspaces", "meetings"]);
   assert.equal(canSeeOrgSection("owner", "nope"), false);
 });
 
@@ -24,4 +24,7 @@ test("settings titles", () => {
   assert.equal(settingsTitle("/settings"), "My account");
   assert.equal(settingsTitle("/settings/notifications"), "Notifications");
   assert.equal(settingsTitle("/settings/organisation/company"), "Company details");
+  assert.equal(settingsTitle("/settings/voice"), "Voice profile");
+  assert.equal(settingsTitle("/settings/organisation/meetings"), "Meetings");
+  assert.equal(searchSettings("voice", "guest").length, 0);
 });

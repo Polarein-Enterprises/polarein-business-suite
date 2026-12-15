@@ -15,8 +15,8 @@ export class ClaudeError extends Error {
 
 export type ClaudeUsage = { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
 
-/** Sends a forced-tool request and returns the tool's input. */
-export async function callTool(body: { tool_choice: { name: string } } & Record<string, unknown>, fetchImpl: typeof fetch = fetch): Promise<{ input: unknown; usage: ClaudeUsage }> {
+/** Sends a request whose message names `tool` (tool_choice auto) and returns that tool's input. */
+export async function callTool({ tool, ...body }: { tool: string } & Record<string, unknown>, fetchImpl: typeof fetch = fetch): Promise<{ input: unknown; usage: ClaudeUsage }> {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new ClaudeError("Summaries need an AI key — ask an admin", false);
   let res: Response;
@@ -38,7 +38,7 @@ export async function callTool(body: { tool_choice: { name: string } } & Record<
     if (res.status === 404 || (res.status === 400 && /model/i.test(msg))) throw new ClaudeError("The AI model in Settings ▸ Meetings isn't available. An Admin should pick another.", false);
     throw new ClaudeError("The AI service is busy or failed. We'll try again.", res.status === 429 || res.status >= 500);
   }
-  const block = json.content?.find((c) => c.type === "tool_use" && c.name === body.tool_choice.name);
+  const block = json.content?.find((c) => c.type === "tool_use" && c.name === tool);
   if (!block) throw new ClaudeError("The AI answer was incomplete. We'll try again.", true);
   return { input: block.input, usage: json.usage ?? {} };
 }

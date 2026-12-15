@@ -1,0 +1,28 @@
+import { MeetingSettingsPage } from "@/components/settings/meetings/MeetingSettings";
+import { canManageOrg } from "@/lib/org";
+import { aiConfigured } from "@/server/meetings/ai";
+import { getMeetingSettings, listAudioDue } from "@/server/meetings/admin";
+import { configuredProviders, fakeAllowed } from "@/server/meetings/providers";
+import { listTaskTargets } from "@/server/meetings/summary";
+import { listMeetingTemplates } from "@/server/meetings/templates";
+import { orgPageUser } from "@/server/org-gate";
+
+export const metadata = { title: "Meetings" };
+
+/** Settings ▸ Organisation ▸ Meetings (spec 7.3: MT-5, MT-11, MT-14). Members see the rules read-only but shape templates and destinations. */
+export default async function OrgMeetingsPage() {
+  const user = await orgPageUser("meetings");
+  const canManage = canManageOrg(user.role);
+  const [settings, templates, targets, audio] = await Promise.all([getMeetingSettings(user), listMeetingTemplates(user), listTaskTargets(user), canManage ? listAudioDue(user) : null]);
+  return (
+    <MeetingSettingsPage
+      key={user.workspaceId}
+      canManage={canManage}
+      settings={settings}
+      server={{ configured: configuredProviders(), fake: fakeAllowed(), ai: aiConfigured() }}
+      templates={templates.map((t) => ({ id: t.id, name: t.name, description: t.description, iconEmoji: t.iconEmoji, sections: t.sections, summaryInstructions: t.summaryInstructions, titlePattern: t.titlePattern, defaultMode: t.defaultMode, defaultLanguage: t.defaultLanguage, defaultTaskTargetId: t.defaultTaskTargetId, useCount: t.useCount }))}
+      targets={targets.map((t) => ({ id: t.id, name: t.name, tableId: t.tableId, tableTitle: t.tableTitle, fieldMap: t.fieldMap, isDefault: t.isDefault, canAdd: t.canAdd, problems: t.problems }))}
+      audio={audio && { ...audio, due: audio.due.map((d) => ({ ...d, confirmed: Boolean(d.confirmed), heldAt: d.heldAt ? new Date(d.heldAt).toISOString() : null })) }}
+    />
+  );
+}

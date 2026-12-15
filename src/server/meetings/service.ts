@@ -638,6 +638,8 @@ export const listFilterSchema = z.object({
   linkedPageId: z.uuid().optional(),
   status: z.enum(["recording", "paused", "processing", "ready", "failed"]).optional(),
   mine: z.boolean().optional(),
+  from: z.iso.date().optional(), // held on or after this day, in the workspace time zone
+  to: z.iso.date().optional(), // held on or before this day
   trash: z.boolean().optional(),
   cursor: z.string().max(100).optional(),
   limit: z.number().int().min(1).max(50).default(30),
@@ -667,6 +669,7 @@ export type MeetingListItem = {
 export async function listMeetings(user: User, raw: unknown = {}) {
   const f = listFilterSchema.parse(raw);
   const tsIds = await teamspaceIdsOf(user.id);
+  const tz = f.from || f.to ? (await workspaceMeta(user.workspaceId)).timeZone : "UTC";
   let cursor: { at: string; id: string } | null = null;
   if (f.cursor) {
     const [at, id] = f.cursor.split("_");
@@ -689,6 +692,8 @@ export async function listMeetings(user: User, raw: unknown = {}) {
       ${f.linkedPageId ? sql`and m.linked_page_id = ${f.linkedPageId}` : sql``}
       ${f.status ? sql`and m.status = ${f.status}` : sql``}
       ${f.mine ? sql`and m.owner_user_id = ${user.id}` : sql``}
+      ${f.from ? sql`and m.held_at >= (${f.from}::date)::timestamp at time zone ${tz}` : sql``}
+      ${f.to ? sql`and m.held_at < (${f.to}::date + 1)::timestamp at time zone ${tz}` : sql``}
       ${cursor ? sql`and (m.held_at, m.id) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)` : sql``}
     order by m.held_at desc, m.id desc
     limit ${f.limit + 1}`);

@@ -12,6 +12,8 @@ import { getWorkspaceDefaults } from "@/server/settings-actions";
 import { getBaseUser, getCurrentUser, getSignedInEmail, getViewAs, getWorkspace, viewAsAllowed } from "@/server/session";
 import { memberships } from "@/server/auth";
 import { OrgDangerZone } from "@/components/settings/org/OrgDangerZone";
+import { VoiceProfile } from "@/components/settings/meetings/VoiceProfile";
+import { getVoiceProfile } from "@/server/meetings/admin";
 
 export const metadata = { title: "Settings" };
 
@@ -72,6 +74,11 @@ export default async function AccountSettingsPage({ params }: { params: Promise<
         {editor}
       </>
     );
+  }
+  if (page === "voice") {
+    // The signed-in person's own profile (MT-21), never the "View as" one.
+    const v = await getVoiceProfile(me);
+    return <VoiceProfile key={me.id} profile={v.profile} serviceConfigured={v.serviceConfigured} consentText={v.consentText} guest={me.role === "guest"} />;
   }
   if (page === "view-as") {
     if (!viewAsAllowed()) notFound();

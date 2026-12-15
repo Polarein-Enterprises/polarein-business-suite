@@ -9,8 +9,11 @@ export const ACCOUNT_SECTIONS = [
   ["account", "My account"],
   ["preferences", "Preferences"],
   ["notifications", "Notifications"],
+  ["voice", "Voice profile"],
 ] as const;
 export type AccountSection = (typeof ACCOUNT_SECTIONS)[number][0];
+/** Account pages this role sees: a voice profile is for members of the organisation, not guests. */
+export const accountSections = (role: OrgRole) => ACCOUNT_SECTIONS.filter(([slug]) => slug !== "voice" || role !== "guest");
 
 /** [slug, label, who sees it]: "member" = every non-guest (read-only for members), "admin" = owners and admins. */
 export const ORG_SECTIONS = [
@@ -19,6 +22,7 @@ export const ORG_SECTIONS = [
   ["billing", "Billing details", "admin"],
   ["people", "People", "member"],
   ["teamspaces", "Teamspaces", "member"],
+  ["meetings", "Meetings", "member"],
   ["security", "Security", "admin"],
   ["defaults", "Defaults", "admin"],
   ["email", "Email", "admin"],
@@ -52,7 +56,7 @@ export type SettingsHit = { title: string; where: string; href: string };
 export function searchSettings(q: string, role: OrgRole): SettingsHit[] {
   const has = (s: string) => s.toLowerCase().includes(q);
   const out: SettingsHit[] = [];
-  for (const [slug, title] of ACCOUNT_SECTIONS) if (has(title)) out.push({ title, where: "Account", href: `/settings/${slug}` });
+  for (const [slug, title] of accountSections(role)) if (has(title)) out.push({ title, where: "Account", href: `/settings/${slug}` });
   for (const [slug, title] of ORG_SECTIONS)
     if (has(title) && canSeeOrgSection(role, slug))
       out.push({
