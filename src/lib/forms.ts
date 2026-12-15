@@ -80,7 +80,8 @@ export function capStream(body: ReadableStream<Uint8Array>, max: number): Readab
 }
 
 /** File types a public form accepts: images, PDF, office documents, plain text and CSV, zip. */
-const UPLOAD_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "heif", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "txt", "csv", "zip"]);
+export const FORM_UPLOAD_EXT = ["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "heif", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "txt", "csv", "zip"];
+const UPLOAD_EXT = new Set(FORM_UPLOAD_EXT);
 const UPLOAD_MIME = /^(image\/(png|jpeg|gif|webp|avif|heic|heif)|application\/(pdf|zip|x-zip-compressed|msword|rtf|vnd\.ms-[a-z.-]+|vnd\.openxmlformats-officedocument\.[a-z.-]+|vnd\.oasis\.opendocument\.[a-z.-]+|octet-stream)|text\/(plain|csv|rtf))$/;
 const ascii = (b: Uint8Array, n: number) => String.fromCharCode(...b.subarray(0, n));
 

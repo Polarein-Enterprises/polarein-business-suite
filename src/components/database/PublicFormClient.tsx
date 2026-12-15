@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/Button";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk, IconCheck } from "@/components/ui/icons";
-import type { FormFieldConfig } from "@/lib/forms";
+import { MAX_UPLOAD_BYTES } from "@/lib/files";
+import { FORM_UPLOAD_EXT, type FormFieldConfig } from "@/lib/forms";
 import { formatDuration, parseDuration } from "@/lib/number-format";
 import type { Prop } from "@/lib/props/types";
 
@@ -170,15 +171,21 @@ export function PublicFormClient({
                 })}
               </div>
             ) : prop.type === "files" ? (
-              <input
-                id={`fld-${prop.id}`}
-                type="file"
-                accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.zip"
-                required={f.required}
-                multiple={(prop.config?.files?.max ?? 10) > 1}
-                onChange={(e) => setFileMap((prev) => ({ ...prev, [prop.id]: [...(e.target.files ?? [])] }))}
-                className="min-w-0 text-sm text-ink-2 file:mr-3 file:h-8 file:rounded-sm file:border file:border-line-strong file:bg-surface-raised file:px-3 file:text-sm file:font-medium file:text-ink file:shadow-xs hover:file:bg-hover"
-              />
+              <>
+                <input
+                  id={`fld-${prop.id}`}
+                  type="file"
+                  accept={FORM_UPLOAD_EXT.map((x) => `.${x}`).join(",")}
+                  required={f.required}
+                  multiple={(prop.config?.files?.max ?? 10) > 1}
+                  aria-describedby={`fld-${prop.id}-limits`}
+                  onChange={(e) => setFileMap((prev) => ({ ...prev, [prop.id]: [...(e.target.files ?? [])] }))}
+                  className="min-w-0 text-sm text-ink-2 file:mr-3 file:h-8 file:rounded-sm file:border file:border-line-strong file:bg-surface-raised file:px-3 file:text-sm file:font-medium file:text-ink file:shadow-xs hover:file:bg-hover"
+                />
+                <p id={`fld-${prop.id}-limits`} className="text-sm text-ink-3">
+                  {FORM_UPLOAD_EXT.map((x) => x.toUpperCase()).join(", ")}. Up to {MAX_UPLOAD_BYTES / 1024 / 1024} MB in total.
+                </p>
+              </>
             ) : (
               <input
                 id={`fld-${prop.id}`}
