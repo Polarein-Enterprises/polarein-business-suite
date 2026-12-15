@@ -48,6 +48,7 @@ import { tableChanged } from "@/components/editor/components/data";
 import { useRowOpen } from "./cards";
 import { isTypingTarget } from "@/lib/typing-target";
 import { AddColumn, addPropRow, TypeGrid, TYPE_LIST } from "../AddPropertyPopup";
+import { fitWidth, MAX_COL, MIN_COL, startColumnResize } from "./useColumnResize";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
 const WIDTH: Partial<Record<PropType, number>> = { title: 280, number: 120, checkbox: 96, date: 150 };
@@ -112,8 +113,7 @@ export function TableView(view: ViewProps) {
     (what: string) =>
     <R extends { ok: boolean }>(r: R): R =>
       r.ok ? r : ({ ...r, error: `Couldn't change ${what}: ${explainError((r as unknown as { error: string }).error)}` } as R);
-  const [resizing, setResizing] = useState<{ id: string; width: number } | null>(null);
-  const widthOf = (p: Prop) => (resizing?.id === p.id ? resizing.width : spec.props.find((v) => v.id === p.id)?.width ?? WIDTH[p.type] ?? 180);
+  const widthOf = (p: Prop) => (spec.props.find((v) => v.id === p.id)?.width ?? WIDTH[p.type] ?? 180);
   const wrapOf = (p: Prop) => Boolean(spec.wrapAll || spec.props.find((v) => v.id === p.id)?.wrap);
   const titleProp = state.props.find((p) => p.type === "title");
   const rowH = ROW_H[spec.rowHeight];
@@ -848,8 +848,7 @@ export function TableView(view: ViewProps) {
                       table={table}
                       width={widthOf(p)}
                       disabled={schemaLocked}
-                      onResize={(w) => setResizing({ id: p.id, width: w })}
-                      onResizeEnd={(w) => (setResizing(null), !specReadOnly && setColWidth(p.id, w))}
+                      onResizeEnd={(w) => !specReadOnly && setColWidth(p.id, w)}
                       style={cellStyle(p)}
                       selected={colSel === p.id}
                       onSelect={() => (setColSel(p.id), setAnchor(null), setFocus(null))}
@@ -954,7 +953,6 @@ function SortableTh({
   table,
   width,
   disabled,
-  onResize,
   onResizeEnd,
   style,
   className,
@@ -969,7 +967,6 @@ function SortableTh({
   table: RefObject<HTMLTableElement | null>;
   width: number;
   disabled: boolean;
-  onResize: (w: number) => void;
   onResizeEnd: (w: number) => void;
   style?: React.CSSProperties;
   className?: string;
@@ -1003,19 +1000,18 @@ function SortableTh({
   const startResize = (e: React.PointerEvent) => {
     e.stopPropagation();
     e.preventDefault();
-    const x0 = e.clientX;
-    let cur = width;
-    const move = (ev: PointerEvent) => {
-      cur = Math.max(60, Math.min(900, Math.round(width + ev.clientX - x0)));
-      onResize(cur);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      onResizeEnd(cur);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up, { once: true });
+    if (table.current) startColumnResize(e, table.current, onResizeEnd);
+  };
+  const nudge = (e: React.KeyboardEvent) => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onResizeEnd(Math.max(MIN_COL, Math.min(MAX_COL, width + d * (e.shiftKey ? 10 : 1))));
+  };
+  const autoFit = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (table.current) onResizeEnd(fitWidth(table.current, e.currentTarget.closest("th") as HTMLElement));
   };
 
   return (
@@ -1036,8 +1032,13 @@ function SortableTh({
           role="separator"
           aria-orientation="vertical"
           aria-label={`Resize ${prop.name}`}
+          tabIndex={0}
+          aria-valuenow={width}
           onPointerDown={startResize}
-          className="absolute top-1 right-0 bottom-1 w-1 cursor-col-resize rounded-full opacity-0 group-hover/th:bg-line-strong group-hover/th:opacity-100 hover:bg-accent! active:bg-accent!"
+          onDoubleClick={autoFit}
+          onKeyDown={nudge}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute top-1 right-0 bottom-1 w-1 cursor-col-resize touch-none outline-none focus-visible:bg-accent! rounded-full opacity-0 group-hover/th:bg-line-strong group-hover/th:opacity-100 hover:bg-accent! active:bg-accent!"
         />
       ) : null}
     </th>
