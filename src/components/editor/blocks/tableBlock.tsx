@@ -11,13 +11,10 @@
  */
 import { createReactBlockSpec } from "@blocknote/react";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
 import { EmbeddedDatabaseView } from "@/components/database/EmbeddedDatabaseView";
-import { claimInlineDatabase, createInlineTable, createLinkedView, listTablesForLinkedView } from "@/server/linked-view-actions";
+import { TemplatePicker } from "../TemplatePicker";
+import { claimInlineDatabase, createInlineTable, importInlineTable, createLinkedView, listTablesForLinkedView } from "@/server/linked-view-actions";
 import { HostPageContext } from "../components/ComponentBlock";
-
-/** Quick starts for a new inline table: the built-in table templates, Blank first (salary needs its own paired table, so it stays a full-page template). */
-const START = BUILTIN_TEMPLATES.filter((t) => t.key !== "salary");
 
 function InlineTableView({
   blockId,
@@ -30,6 +27,7 @@ function InlineTableView({
   onReady,
   onView,
   onClaimed,
+  onLink,
 }: {
   blockId: string;
   databaseId: string;
@@ -43,6 +41,8 @@ function InlineTableView({
   editable: boolean;
   onReady: (databaseId: string, viewId: string) => void;
   onView: (viewId: string) => void;
+  /** Turns this block into a linked view of an existing table. */
+  onLink: () => void;
 }) {
   const hostPageId = useContext(HostPageContext);
   const started = useRef(false);
@@ -98,25 +98,26 @@ function InlineTableView({
   if (!viewId && (seed || creating || !editable)) return <p className="my-1 text-sm text-ink-3">{editable ? "Creating table…" : "Table not created yet."}</p>;
   if (!viewId)
     return (
-      <div contentEditable={false} className="my-2 rounded-md border border-line bg-surface p-3">
-        <p className="mb-2 text-sm font-medium text-ink">New table: start from</p>
-        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-          {START.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => create(t.key)}
-              className="flex min-w-0 flex-col items-start gap-0.5 rounded-sm border border-line-strong bg-surface-raised px-2.5 py-2 text-left shadow-xs transition-colors hover:bg-hover"
-            >
-              <span className="truncate text-sm font-medium text-ink">
-                {t.definition.icon ? `${t.definition.icon} ` : ""}
-                {t.name}
-              </span>
-              <span className="line-clamp-2 text-xs text-ink-3">{t.key === "blank" ? "Name, Status and Tags; add any column type" : t.description}</span>
-            </button>
-          ))}
-        </div>
-      </div>
+      <TemplatePicker
+        onPick={create}
+        onDismiss={() => create()}
+        onLink={onLink}
+        onImport={(file) => {
+          if (!hostPageId || started.current) return;
+          started.current = true;
+          setCreating(true);
+          const form = new FormData();
+          form.set("file", file);
+          form.set("hostPageId", hostPageId);
+          form.set("hostBlockId", blockId);
+          void importInlineTable(form).then((r) => {
+            if (r.ok) return onReady(r.data.databaseId, r.data.viewId);
+            started.current = false;
+            setCreating(false);
+            setError(r.error);
+          });
+        }}
+      />
     );
   return (
     <div id={`db-${databaseId}`} contentEditable={false} className="my-2 w-full min-w-0 scroll-mt-20">
@@ -222,6 +223,7 @@ export const inlineTableBlock = createReactBlockSpec(
         onReady={(databaseId, viewId) => editor.updateBlock(block, { props: { databaseId, viewId, seed: "", hostBlock: block.id } })}
         onView={(viewId) => editor.updateBlock(block, { props: { viewId } })}
         onClaimed={(databaseId, viewId) => editor.updateBlock(block, { props: { databaseId, viewId, hostBlock: block.id } })}
+        onLink={() => editor.updateBlock(block, { type: "linkedView", props: { databaseId: "", viewId: "" } } as never)}
       />
     ),
     toExternalHTML: () => <p>Inline table (open in PBS to view)</p>,

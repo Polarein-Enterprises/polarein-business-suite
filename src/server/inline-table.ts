@@ -10,7 +10,7 @@ import { BUILTIN_TEMPLATES, instantiate } from "@/lib/db-templates";
 import { defaultOptions, parseConfig as parsePropConfig, statusDefaults } from "@/lib/props/registry";
 import type { Prop } from "@/lib/props/types";
 import { seedTypes } from "@/lib/simple-table";
-import { defaultSpec, validateViewSpec } from "@/lib/views/spec";
+import { defaultSpec, readViewSpec } from "@/lib/views/spec";
 import type { db as Db } from "./db";
 import { schema } from "./db";
 import { coerceImportedCell } from "./spreadsheet";
@@ -32,6 +32,8 @@ export async function insertInlineDatabase(
 ) {
   const { host, userId } = o;
   const tpl = o.seed ? undefined : startTemplate(o.template);
+  const inst = tpl && instantiate(tpl.definition);
+  const tplView = inst?.views.length ? inst.views : undefined;
   const title = o.title || tpl?.name || "Inline table";
   const stamp = { lastEditedBy: userId, lastEditedAt: new Date(), updatedAt: new Date() };
   const [table] = await tx
@@ -68,7 +70,7 @@ export async function insertInlineDatabase(
     : o.columns
       ? keyed(o.columns.map((c) => ({ id: crypto.randomUUID(), name: c.name, type: c.type, options: c.options ?? defaultOptions(c.type) })))
       : tpl
-      ? keyed(compileAll(instantiate(tpl.definition).props).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: parsePropConfig(p.type, p.config) })))
+      ? keyed(compileAll(inst!.props).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: parsePropConfig(p.type, p.config) })))
       : keyed([
           { id: crypto.randomUUID(), name: "Name", type: "title" as const, options: [] },
           { id: crypto.randomUUID(), ...status, options: [
@@ -81,10 +83,12 @@ export async function insertInlineDatabase(
   await tx.insert(databaseProps).values(
     propRows.map((p) => ({ id: p.id, databasePageId: table.id, name: p.name, type: p.type, options: p.options, ...(p.config ? { config: p.config } : {}), position: p.position })),
   );
-  const spec = validateViewSpec(defaultSpec("table"), propRows);
+  // A template brings its own views (Table, Board, Calendar, Timeline…); the first is the one the block opens on.
+  const views = (tplView ?? [{ name: "Table", spec: defaultSpec("table") }]).map((v) => ({ name: v.name, spec: readViewSpec({ ...defaultSpec(v.spec.type), ...v.spec }, propRows) }));
+  const viewKeys = generateNKeysBetween(null, null, views.length);
   const [view] = await tx
     .insert(databaseViews)
-    .values({ databasePageId: table.id, name: "Table", spec, position: "a0", createdBy: userId })
+    .values(views.map((v, i) => ({ databasePageId: table.id, name: v.name, spec: v.spec, position: viewKeys[i], createdBy: userId })))
     .returning({ id: databaseViews.id });
 
   const seedRows = o.seed?.rows.filter((r) => r.some((c) => c.trim())) ?? [];
