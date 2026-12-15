@@ -1,4 +1,5 @@
 import { SettingsShell } from "@/components/settings/SettingsNav";
+import { avatarOf } from "@/lib/avatar";
 import { orgMark } from "@/lib/org";
 import { getBaseUser, getCurrentUser, getWorkspace, viewAsAllowed } from "@/server/session";
 
@@ -11,7 +12,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
     <SettingsShell
       // key: switching organisation remounts the shell, so nothing from the last one lingers.
       key={user.workspaceId}
-      me={{ name: me.name, email: me.email }}
+      me={{ name: me.name, email: me.email, avatarUrl: avatarOf(me.settings) }}
       org={{ name: ws?.name ?? "Organisation", ...orgMark(ws?.settings) }}
       role={user.role}
       developer={viewAsAllowed()}

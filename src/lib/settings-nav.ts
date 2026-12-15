@@ -2,6 +2,7 @@
  * Settings' left nav (docs/org-settings-spec.md §2.1–2.2): which pages exist and who sees them. Pure, so the nav,
  * the pages' 404 gate (src/server/org-gate.ts) and the tests share one list.
  */
+import { PERSON_DEFS, WORKSPACE_DEFS } from "./appearance";
 import { canManageOrg, type OrgRole } from "./org";
 
 export const ACCOUNT_SECTIONS = [
@@ -42,11 +43,57 @@ export const HASH_REDIRECTS: Record<string, string> = {
   "sent-mail": "/settings/organisation/email",
 };
 
+export type SettingsHit = { title: string; where: string; href: string };
+
+/**
+ * Search settings (spec gap 29): the nav labels this role sees, then the setting titles (PERSON_DEFS on
+ * Preferences or Notifications; WORKSPACE_DEFS on Organisation ▸ Defaults for owners and admins). Up to 12.
+ */
+export function searchSettings(q: string, role: OrgRole): SettingsHit[] {
+  const has = (s: string) => s.toLowerCase().includes(q);
+  const out: SettingsHit[] = [];
+  for (const [slug, title] of ACCOUNT_SECTIONS)
+    if (has(title))
+      out.push({ title, where: "Account", href: `/settings/${slug}` });
+  for (const [slug, title] of ORG_SECTIONS)
+    if (has(title) && canSeeOrgSection(role, slug))
+      out.push({
+        title,
+        where: "Organisation",
+        href: `/settings/organisation/${slug}`,
+      });
+  for (const d of PERSON_DEFS)
+    if (has(d.title) || has(d.description))
+      out.push(
+        d.section === "notifications"
+          ? {
+              title: d.title,
+              where: "Notifications",
+              href: "/settings/notifications",
+            }
+          : {
+              title: d.title,
+              where: "Preferences",
+              href: "/settings/preferences",
+            },
+      );
+  if (canSeeOrgSection(role, "defaults"))
+    for (const d of WORKSPACE_DEFS)
+      if (has(d.title))
+        out.push({
+          title: d.title,
+          where: "Organisation ▸ Defaults",
+          href: "/settings/organisation/defaults",
+        });
+  return out.slice(0, 12);
+}
+
 /** The page title for a settings path, for the shell's heading. */
 export function settingsTitle(path: string): string {
   const [, , a, b] = path.split("/");
   if (!a || a === "account") return "My account";
-  if (a === "organisation") return ORG_SECTIONS.find((s) => s[0] === b)?.[1] ?? "Organisation";
+  if (a === "organisation")
+    return ORG_SECTIONS.find((s) => s[0] === b)?.[1] ?? "Organisation";
   if (a === "view-as") return "View as";
   return ACCOUNT_SECTIONS.find((s) => s[0] === a)?.[1] ?? "Settings";
 }

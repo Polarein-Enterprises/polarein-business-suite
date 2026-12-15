@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canSeeOrgSection, ORG_SECTIONS, settingsTitle } from "./settings-nav";
+import { canSeeOrgSection, ORG_SECTIONS, searchSettings, settingsTitle } from "./settings-nav";
 
 test("guests see no organisation page; members see the read-only ones; owners and admins see all", () => {
   for (const [slug] of ORG_SECTIONS) {
@@ -11,6 +11,13 @@ test("guests see no organisation page; members see the read-only ones; owners an
   const member = ORG_SECTIONS.filter(([s]) => canSeeOrgSection("member", s)).map(([s]) => s);
   assert.deepEqual(member, ["general", "company", "people", "teamspaces"]);
   assert.equal(canSeeOrgSection("owner", "nope"), false);
+});
+
+test("search finds pages and settings this role may see", () => {
+  assert.ok(searchSettings("security", "owner").some((h) => h.href === "/settings/organisation/security"));
+  assert.equal(searchSettings("security", "member").length, 0);
+  assert.ok(searchSettings("theme", "member").every((h) => !h.href.includes("defaults")));
+  assert.ok(searchSettings("theme", "admin").some((h) => h.href === "/settings/organisation/defaults"));
 });
 
 test("settings titles", () => {
