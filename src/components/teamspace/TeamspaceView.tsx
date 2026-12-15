@@ -3,6 +3,7 @@
 /* Interactive parts of the teamspace overview (/t/[id]): edit dialog, team, resources, page tree. */
 import { useId, useMemo, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { addResource, removeResource, updateTeamspace } from "@/server/actions";
+import { setTaskTable } from "@/server/meeting-actions";
 import type { TeamspaceOverview } from "@/server/pages";
 import { ExpansionProvider, HomeSection, useTree } from "@/components/shell/PageTree";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -41,9 +42,11 @@ const OWNERS_ONLY = "Only teamspace owners and organisation admins can change th
  * `tables`: this teamspace's tables, for Progress source "From a table". `canManage`: name and access are the
  * teamspace's settings (owners and organisation admins); members edit the rest.
  */
-export function EditDetails({ ts, tables = [], canManage = true }: { ts: Ts; tables?: { id: string; title: string }[]; canManage?: boolean }) {
+export function EditDetails({ ts, tables = [], canManage = true, taskTable = null }: { ts: Ts; tables?: { id: string; title: string }[]; canManage?: boolean; taskTable?: { id: string; source: "mapped" | "detected" } | null }) {
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState(ts.progressTable ?? "");
+  // Which table meeting action items land in: the saved choice, else automatic ("" = a table named Tasks, if any).
+  const [taskSel, setTaskSel] = useState(taskTable?.source === "mapped" ? taskTable.id : "");
   // Progress is typed by hand only when it comes from neither a table nor Reckon.
   const derived = source ? "From the table" : ts.reckonProject ? "From Reckon" : null;
   const [error, setError] = useState<string>();
@@ -72,6 +75,10 @@ export function EditDetails({ ts, tables = [], canManage = true }: { ts: Ts; tab
         showProgress: f.get("showProgress") === "on",
       });
       if (!r.ok) return setError(r.error);
+      if (canManage && taskSel !== (taskTable?.source === "mapped" ? taskTable.id : "")) {
+        const t = await setTaskTable(ts.id, taskSel || null);
+        if (!t.ok) return setError(t.error);
+      }
       setOpen(false);
     });
   };
@@ -82,6 +89,7 @@ export function EditDetails({ ts, tables = [], canManage = true }: { ts: Ts; tab
         setOpen(o);
         setError(undefined);
         setSource(ts.progressTable ?? "");
+        setTaskSel(taskTable?.source === "mapped" ? taskTable.id : "");
       }}
       trigger={<Button size="sm">Edit details</Button>}
       title="Edit details"
@@ -144,6 +152,18 @@ export function EditDetails({ ts, tables = [], canManage = true }: { ts: Ts; tab
           <input type="checkbox" name="showProgress" defaultChecked={ts.showProgress} />
           Show progress bar
         </label>
+        <Field label="Meeting tasks table" hint={canManage ? "Action items confirmed from a meeting become rows in this table. Automatic uses a table named Tasks." : OWNERS_ONLY}>
+          {(p) => (
+            <select {...p} value={taskSel} disabled={!canManage} onChange={(e) => setTaskSel(e.target.value)} className={selectClass}>
+              <option value="">{taskTable?.source === "detected" ? `Automatic: ${tables.find((t) => t.id === taskTable.id)?.title || "Tasks"}` : "Automatic (a table named Tasks)"}</option>
+              {tables.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title || "Untitled"}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
         <fieldset className="flex flex-col gap-1.5" disabled={!canManage}>
           <legend className="mb-1.5 text-sm font-medium text-ink">Access</legend>
           {(["open", "closed", "private"] as const).map((v) => (

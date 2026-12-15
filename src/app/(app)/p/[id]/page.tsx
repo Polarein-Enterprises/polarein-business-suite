@@ -1,4 +1,4 @@
-import { newFromMeetingsToday, rowOrigin } from "@/server/meetings/tasks";
+import { newFromMeetingsToday, rowOrigin, rowOrigins } from "@/server/meetings/tasks";
 import Link from "next/link";
 import { and, eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
@@ -118,6 +118,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         showDescription={page.pageOptions?.showDescription !== false}
         commentCounts={await rowCommentCounts(rowIds)}
         exportOff={exportOff}
+        meetingOrigins={await rowOrigins(rowIds)}
         meetingStrip={await newFromMeetingsToday(user.workspaceId, page.id)}
       />
       </>

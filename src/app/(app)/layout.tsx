@@ -8,6 +8,7 @@ import { DEFAULTS, readSettings, resolveSettings, toCssText, toCssVars } from "@
 import { SettingsShortcut } from "@/components/settings/SettingsShortcut";
 import { RouteEnter } from "@/components/ui/RouteEnter";
 import { LiveToasts } from "@/components/shell/LiveToasts";
+import { RecordPrompt } from "@/components/shell/RecordPrompt";
 import { OfflineUser } from "@/components/page/OfflineUser";
 import { db, schema } from "@/server/db";
 import { and, eq, isNull } from "drizzle-orm";
@@ -48,6 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <SettingsShortcut />
       {canInvite ? <InviteDialogHost key={account.currentId} /> : null}
       <LiveToasts key={user.id} enabled={readSettings(user.settings)["notifications.toasts"] !== false} />
+      <RecordPrompt key={`rp${user.id}`} enabled={user.role !== "guest" && readSettings(user.settings)["meetings.askToRecord"] === true} />
       {(await getViewAs()) ? <ViewingAsPill name={user.name} /> : null}
       <OfflineUser id={user.id}>
         {/* key: switching organisation remounts the shell, so no client state (tree, drafts, open menus) carries over. */}

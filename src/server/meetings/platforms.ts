@@ -58,12 +58,25 @@ const meetUrl = (e: GEvent) => e.hangoutLink ?? e.conferenceData?.entryPoints?.f
 
 /* Adapters ------------------------------------------------------------------------------------------------------ */
 
+/** The provider-side ids stored on the meeting, needed to change or cancel what createLink made. */
+export type EventRef = { externalEventId: string | null; platformMeetingId: string | null };
+export type SyncResult = { ok: true } | { ok: false; message: string };
+/** What the provider says about the event now: active, deleted/cancelled there, or declined by the organiser. */
+export type EventState = { ok: true; state: "active" | "cancelled" | "declined" } | { ok: false; message: string };
+
 export interface MeetingPlatform {
   id: PlatformId;
   label: string;
   availability(ctx: PlatformCtx): Promise<Availability>;
   createLink(ctx: PlatformCtx, m: LinkInput, f?: Fetch): Promise<LinkResult>;
+  /** Moves or renames the provider's event (never notifies anyone: sendUpdates=none). Missing for platforms with nothing to update. */
+  updateLink?(ctx: PlatformCtx, ref: EventRef, m: LinkInput, f?: Fetch): Promise<SyncResult>;
+  cancelLink?(ctx: PlatformCtx, ref: EventRef, f?: Fetch): Promise<SyncResult>;
+  eventState?(ctx: PlatformCtx, ref: EventRef, f?: Fetch): Promise<EventState>;
 }
+
+const GCAL = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+const unreachable = (p: string): { ok: false; message: string } => ({ ok: false, message: `${p} couldn't be reached. The meeting changed here but not there.` });
 
 const jitsi: MeetingPlatform = {
   id: "jitsi",
@@ -113,6 +126,45 @@ const google: MeetingPlatform = {
       return failed("Google couldn't be reached. Try again.");
     }
   },
+  async updateLink(ctx, ref, m, f = fetch) {
+    if (!ref.externalEventId) return { ok: true };
+    const t = await googleAccessToken(ctx, f);
+    if (!t.ok) return { ok: false, message: t.message };
+    try {
+      const body = { summary: m.title, start: { dateTime: m.startsAt.toISOString(), timeZone: m.timeZone }, end: { dateTime: m.endsAt.toISOString(), timeZone: m.timeZone } };
+      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=none`, { method: "PATCH", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+      if (r.status === 404 || r.status === 410) return { ok: false, message: "The Google Calendar event was deleted there, so it wasn't updated." };
+      return r.ok ? { ok: true } : { ok: false, message: "Google Calendar didn't accept the change. The meeting changed here but not there." };
+    } catch {
+      return unreachable("Google");
+    }
+  },
+  async cancelLink(ctx, ref, f = fetch) {
+    if (!ref.externalEventId) return { ok: true };
+    const t = await googleAccessToken(ctx, f);
+    if (!t.ok) return { ok: false, message: t.message };
+    try {
+      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=none`, { method: "DELETE", headers: { authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(20_000) });
+      return r.ok || r.status === 404 || r.status === 410 ? { ok: true } : { ok: false, message: "Google Calendar didn't remove the event. Remove it there by hand." };
+    } catch {
+      return unreachable("Google");
+    }
+  },
+  async eventState(ctx, ref, f = fetch) {
+    if (!ref.externalEventId) return { ok: true, state: "active" };
+    const t = await googleAccessToken(ctx, f);
+    if (!t.ok) return { ok: false, message: t.message };
+    try {
+      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}`, { headers: { authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(15_000) });
+      if (r.status === 404 || r.status === 410) return { ok: true, state: "cancelled" };
+      if (!r.ok) return { ok: false, message: "Google Calendar couldn't be read." };
+      const e = (await r.json()) as { status?: string; attendees?: { self?: boolean; responseStatus?: string }[] };
+      if (e.status === "cancelled") return { ok: true, state: "cancelled" };
+      return { ok: true, state: e.attendees?.some((a) => a.self && a.responseStatus === "declined") ? "declined" : "active" };
+    } catch {
+      return unreachable("Google");
+    }
+  },
 };
 
 const zoom: MeetingPlatform = {
@@ -137,6 +189,32 @@ const zoom: MeetingPlatform = {
       return { ok: true, joinUrl: j.join_url, platformMeetingId: String(j.id ?? "") };
     } catch {
       return failed("Zoom couldn't be reached. Try again.");
+    }
+  },
+  async updateLink(ctx, ref, m, f = fetch) {
+    if (!ref.platformMeetingId) return { ok: true };
+    const cred = await getCredential(ctx.workspaceId, "zoom");
+    if (!cred) return { ok: false, message: "Zoom isn't set up, so the Zoom meeting wasn't updated." };
+    const t = await zoomToken(cred.values, f);
+    if (!t.ok) return { ok: false, message: t.message };
+    try {
+      const r = await f(`https://api.zoom.us/v2/meetings/${encodeURIComponent(ref.platformMeetingId)}`, { method: "PATCH", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify({ topic: m.title, start_time: m.startsAt.toISOString().replace(/\.\d+Z$/, "Z"), duration: Math.max(15, Math.round((m.endsAt.getTime() - m.startsAt.getTime()) / 60_000)), timezone: m.timeZone }), signal: AbortSignal.timeout(20_000) });
+      return r.ok ? { ok: true } : { ok: false, message: "Zoom didn't accept the change. The meeting changed here but not there." };
+    } catch {
+      return unreachable("Zoom");
+    }
+  },
+  async cancelLink(ctx, ref, f = fetch) {
+    if (!ref.platformMeetingId) return { ok: true };
+    const cred = await getCredential(ctx.workspaceId, "zoom");
+    if (!cred) return { ok: false, message: "Zoom isn't set up, so the Zoom meeting wasn't cancelled." };
+    const t = await zoomToken(cred.values, f);
+    if (!t.ok) return { ok: false, message: t.message };
+    try {
+      const r = await f(`https://api.zoom.us/v2/meetings/${encodeURIComponent(ref.platformMeetingId)}?schedule_for_reminder=false`, { method: "DELETE", headers: { authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(20_000) });
+      return r.ok || r.status === 404 ? { ok: true } : { ok: false, message: "Zoom didn't cancel the meeting. Cancel it in Zoom by hand." };
+    } catch {
+      return unreachable("Zoom");
     }
   },
 };
@@ -165,6 +243,21 @@ const teams: MeetingPlatform = {
       return failed("Microsoft couldn't be reached. Try again.");
     }
   },
+  async updateLink(ctx, ref, m, f = fetch) {
+    if (!ref.platformMeetingId) return { ok: true };
+    const cred = await getCredential(ctx.workspaceId, "microsoft");
+    if (!cred) return { ok: false, message: "Microsoft Teams isn't set up, so the Teams meeting wasn't updated." };
+    const tk = await msToken(cred.values, f);
+    if (!tk.ok) return { ok: false, message: tk.message };
+    try {
+      const r = await f(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(ctx.email)}/onlineMeetings/${encodeURIComponent(ref.platformMeetingId)}`, { method: "PATCH", headers: { authorization: `Bearer ${tk.token}`, "content-type": "application/json" }, body: JSON.stringify({ subject: m.title, startDateTime: m.startsAt.toISOString(), endDateTime: m.endsAt.toISOString() }), signal: AbortSignal.timeout(20_000) });
+      return r.ok ? { ok: true } : { ok: false, message: "Microsoft didn't accept the change. The meeting changed here but not there." };
+    } catch {
+      return unreachable("Microsoft");
+    }
+  },
+  // ponytail: Graph has no delete for online meetings made this way; the link simply stops being used.
+  cancelLink: async () => ({ ok: true }),
 };
 
 export const PLATFORMS: Record<PlatformId, MeetingPlatform> = { jitsi, google_meet: google, zoom, teams };

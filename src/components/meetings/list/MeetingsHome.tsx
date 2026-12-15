@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Segmented } from "@/components/editor/components/Settings";
 import { Button } from "@/components/ui/Button";
 import { fieldClass } from "@/components/ui/Input";
+import { AskBox } from "./AskBox";
 import { Popover } from "@/components/ui/Popover";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
@@ -88,7 +89,9 @@ export function MeetingsHome({
   ctx,
   startContext,
   scheduleContext,
+  ask = false,
 }: {
+  ask?: boolean;
   meId: string;
   filter: ListFilter;
   pageTitle: string | null;
@@ -207,6 +210,9 @@ export function MeetingsHome({
             <Button variant="ghost" icon={<IconUpload size={14} />} disabled={Boolean(blocked)} onClick={() => setDialog("upload")}>
               Upload recording
             </Button>
+            <Button asChild variant="ghost">
+              <Link href="/meetings/calendar">Calendar</Link>
+            </Button>
             <Button variant="secondary" icon={<IconCalendar size={14} />} onClick={() => setDialog("schedule")} shortcut="S">
               Schedule
             </Button>
@@ -236,6 +242,7 @@ export function MeetingsHome({
             className={cx(fieldClass, "border-line-input h-11 pr-3 pl-8.5 text-base min-[768px]:h-9")}
           />
         </label>
+        {ask && hits === null ? <AskBox /> : null}
         {hits === null ? (
           <div className={cx("flex items-center gap-2 transition-opacity max-sm:-mx-4 max-sm:overflow-x-auto max-sm:px-4 max-sm:pb-1 max-sm:*:shrink-0 sm:flex-wrap", pending && "opacity-60")}>
             <Segmented label="Whose meetings" value={filter.mine ? "mine" : "all"} onChange={(v) => setFilter({ mine: v === "mine" || undefined })} options={[["all", "All I can see"], ["mine", "Mine"]]} />
@@ -499,7 +506,7 @@ function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingS
     <ul className="flex max-w-[760px] flex-col" aria-live="polite" aria-label="Search results">
       {hits.map((h) => {
         const at = new Date(h.heldAt);
-        const where = h.where === "Transcript" && h.atMs !== null ? `Transcript at ${clock(h.atMs)}` : h.snippet.startsWith("Speaker: ") ? "Speaker" : h.where;
+        const where = (h.where === "Transcript" || h.where === "Speaker") && h.atMs !== null ? `${h.where} at ${clock(h.atMs)}` : h.where;
         const href = h.segmentId ? `/meetings/${h.id}?seg=${h.segmentId}&q=${encodeURIComponent(q)}` : `/meetings/${h.id}`;
         return (
           <li key={`${h.id}${h.where}`}>
@@ -510,7 +517,7 @@ function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingS
               </span>
               <span className="flex items-baseline gap-2 text-sm">
                 <span className="num shrink-0 rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent">{where}</span>
-                {h.where === "Title" ? null : <span className="line-clamp-2 text-ink-2">{h.snippet.replace(/^Speaker: /, "")}</span>}
+                {h.where === "Title" ? null : <span className="line-clamp-2 text-ink-2">{h.snippet}</span>}
               </span>
             </Link>
           </li>

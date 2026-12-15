@@ -211,7 +211,9 @@ async function insertRow(tx: Tx, p: { item: ItemRow; table: TaskTable; tableRow:
   put(table.fieldMap.due, item.dueDate);
   put(table.fieldMap.detail, item.detail);
   const appUrl = process.env.APP_URL?.replace(/\/$/, "") ?? "";
-  put(table.fieldMap.meeting_link, `${appUrl}/meetings/${meeting.id}`);
+  // ?seg= opens the meeting on the transcript line the item came from.
+  const seg = item.sourceSegmentIds[0];
+  put(table.fieldMap.meeting_link, `${appUrl}/meetings/${meeting.id}${seg ? `?seg=${seg}` : ""}`);
   const pri = table.fieldMap.priority ? byId.get(table.fieldMap.priority) : undefined;
   if (pri) put(pri.id, priorityOption(pri.options, item.priority)?.id);
   const status = props.find((x) => x.type === "status");
@@ -233,7 +235,7 @@ async function writeBody(rowId: string, item: ItemRow, meeting: MeetingFacts) {
   const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: meeting.timeZone }).format(meeting.heldAt);
   const quote = item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, item.sourceSegmentIds[0])))[0]?.text : null;
   await appendBlocks(rowId, [
-    { type: "paragraph", text: `From meeting: ${meeting.title || "Untitled meeting"}, ${date}`, href: `/meetings/${meeting.id}` },
+    { type: "paragraph", text: `From meeting: ${meeting.title || "Untitled meeting"}, ${date}`, href: `/meetings/${meeting.id}${item.sourceSegmentIds[0] ? `?seg=${item.sourceSegmentIds[0]}` : ""}` },
     ...(quote ? [{ type: "quote" as const, text: quote }] : []),
   ]).catch(() => undefined);
 }
@@ -402,6 +404,13 @@ export async function newFromMeetingsToday(workspaceId: string, tableId: string,
     .where(and(eq(pages.parentId, tableId), isNull(pages.deletedAt), eq(pageOrigins.source, "meeting"), eq(pageOrigins.createdOn, dayIn(now, timeZone))))
     .orderBy(sql`${pages.createdAt} desc`)
     .limit(50);
+}
+
+/** Row id to meeting id for the rows (of one table) made from a meeting, for the "From meeting" mark in table cells. */
+export async function rowOrigins(rowIds: string[]): Promise<Record<string, string>> {
+  if (!rowIds.length) return {};
+  const rows = await db.select({ pageId: pageOrigins.pageId, meetingId: pageOrigins.sourceId }).from(pageOrigins).where(and(inArray(pageOrigins.pageId, rowIds), eq(pageOrigins.source, "meeting")));
+  return Object.fromEntries(rows.map((r) => [r.pageId, r.meetingId]));
 }
 
 /** The meeting a row came from, for its page badge. Null when it wasn't made from a meeting. */

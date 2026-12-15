@@ -88,12 +88,12 @@ function RescheduleForm({ view, fail, onDone }: { view: View; fail: (m: string) 
 export function BeginDialog({ view, consentText, open, onOpenChange }: { view: View; consentText: string; open: boolean; onOpenChange: (o: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Begin recording" description="Recording starts now and the meeting moves to live." className="max-w-lg">
-      <BeginForm view={view} consentText={consentText} />
+      <BeginForm view={view} consentText={consentText} onDone={() => onOpenChange(false)} />
     </Dialog>
   );
 }
 
-function BeginForm({ view, consentText }: { view: View; consentText: string }) {
+function BeginForm({ view, consentText, onDone }: { view: View; consentText: string; onDone: () => void }) {
   const router = useRouter();
   const ids = useId();
   const [online] = useState(canRecordOnline);
@@ -124,6 +124,7 @@ function BeginForm({ view, consentText }: { view: View; consentText: string }) {
       return setBusy(null);
     }
     if (handle) setPendingCapture(view.id, handle);
+    onDone();
     router.refresh();
   };
   return (

@@ -253,6 +253,7 @@ function UploadForm({ templates, people, defaultLanguage, timeZone, aiReady, max
           ))}
         </div>
         {kind === "phone_call" ? <Input aria-label="Phone number (optional)" type="tel" placeholder="Phone number (optional)" maxLength={40} value={phone} onChange={(e) => setPhone(e.target.value)} className="mt-1 sm:w-64" /> : null}
+        {kind === "phone_call" ? <p className="mt-1 text-sm text-ink-3">Phone connector not set up. Calls on company numbers will arrive here by themselves once it is; for now, upload the recording.</p> : null}
       </fieldset>
 
       <div className="grid gap-4 sm:grid-cols-2">
