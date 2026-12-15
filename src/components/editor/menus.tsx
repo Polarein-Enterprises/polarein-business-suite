@@ -337,6 +337,13 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     icon: icons4A.breadcrumb,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "breadcrumb" }),
   });
+  add("Advanced", {
+    title: "Meeting list",
+    subtext: "Meetings linked to this page",
+    aliases: ["meetings", "meeting list", "calls", "schedule"],
+    icon: icons4A.meetings,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "meeting_list" }),
+  });
   // 4B: synced blocks, action buttons, inline tables and linked views.
   add("Advanced", {
     title: "Synced block",
@@ -372,6 +379,12 @@ const icons4A = {
   breadcrumb: (
     <Svg>
       <path d="M3 10h3.4M8.6 7.4 11 10l-2.4 2.6M13.4 10H17" />
+    </Svg>
+  ),
+  meetings: (
+    <Svg>
+      <rect x="3" y="5" width="10" height="10" rx="2" />
+      <path d="M13 8.4l4-2.2v7.6l-4-2.2" />
     </Svg>
   ),
 };

@@ -19,6 +19,7 @@ import { codeBlockOptions, syntaxHighlighter } from "@blocknote/code-block";
 import { createCodeBlockSpec } from "@blocknote/core";
 import { columnBlock, columnListBlock } from "./columns";
 import { breadcrumbBlock } from "./blocks/breadcrumb";
+import { meetingListBlock } from "./blocks/meetingList";
 import { equationBlock, inlineEquationSpec } from "./blocks/equation";
 import { linkToPageBlock } from "./blocks/linkToPage";
 import { linkMentionSpec } from "./blocks/linkMention"; // 4C
@@ -245,6 +246,7 @@ export const pageSchema = BlockNoteSchema.create({
     codeBlock: { ...createCodeBlockSpec({ ...codeBlockOptions, defaultLanguage: "text" }), extensions: [syntaxHighlighter] },
     equation: equationBlock(),
     breadcrumb: breadcrumbBlock(),
+    meeting_list: meetingListBlock(),
     linkToPage: linkToPageBlock(),
     // 4B: synced blocks, interactive buttons, inline tables and linked database views.
     synced: syncedBlock(),

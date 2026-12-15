@@ -6,6 +6,9 @@ import { db, schema } from "@/server/db";
 import { workspacePeople } from "@/server/databases";
 import { MeetingError } from "@/server/meetings/core";
 import { getMeeting } from "@/server/meetings/service";
+import { teamspaceChoices } from "@/server/meetings/home";
+import { consentFor } from "@/lib/meetings/settings";
+import { workspaceMeta } from "@/server/meetings/core";
 import { getCurrentUser } from "@/server/session";
 
 /*
@@ -30,7 +33,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
   const seg = one(sp.seg);
-  return <MeetingPage key={id} view={view} people={await workspacePeople(user)} me={{ id: user.id, name: user.name, isAdmin }} initial={{ seg: UUID.test(seg) ? seg : null, q: one(sp.q).slice(0, 200) }} />;
+  const tab = one(sp.tab);
+  const [teamspaces, { settings }] = await Promise.all([teamspaceChoices(user), workspaceMeta(user.workspaceId)]);
+  return <MeetingPage key={id} view={view} people={await workspacePeople(user)} me={{ id: user.id, name: user.name, isAdmin }} teamspaces={teamspaces} consentText={consentFor(settings)} initial={{ seg: UUID.test(seg) ? seg : null, q: one(sp.q).slice(0, 200), tab: /^[a-z]{4,12}$/.test(tab) ? tab : null }} />;
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
