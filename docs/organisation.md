@@ -1,12 +1,17 @@
 # Organisation settings (PBS-7.0, 15 Dec 2026)
 
-A workspace **is** an organisation; it holds many teamspaces. Settings ▸ Organisation (`/settings/organisation/*`) edits the organisation the `pbs_ws` cookie picks, so switching organisation switches every page there.
+A workspace **is** an organisation; it holds many teamspaces. The target design is `docs/org-settings-spec.md`. Settings (`/settings/[[...section]]` for Account, `/settings/organisation/<page>` for the organisation; nav and who sees what in `src/lib/settings-nav.ts`, 404 gate in `src/server/org-gate.ts`) edits the organisation the `pbs_ws` cookie picks, so switching organisation switches every page there.
 
-- **General** — name (`workspaces.name`), logo/icon, legal and contact details, address, GSTIN/CIN, founded year, financial year start, working days and hours: `workspaces.settings.org` (zod: `orgGeneralSchema`, `src/lib/org.ts`). Time zone and default currency are the existing workspace keys `workspace.timezone` and `tables.currency`, so tables and dates fall back to them.
-- **Billing details** — `workspaces.settings["org.billing"]` (invoice details only, no payments).
-- **Roles** — `users.role`: owner | admin | member | guest. Owners and admins edit the organisation, its members, teams and teamspaces (checked in `src/server/org-actions.ts`); everyone in it can view. An organisation always keeps one active owner. Admins can't change owners or make someone owner. Guest is stored and shown; it limits nothing yet.
-- **Members** — invite by email (a `users` row in this organisation, then the existing sign-in link: emailed when Email is set up, else printed in the dev server log). Deactivate keeps memberships; Remove also sets `removed_at` and drops their team and teamspace memberships (not where they're a teamspace's only owner). Pages are never deleted or reassigned.
-- **Teams** — departments: `teams`, `team_members`, per organisation. Chips show in Members and People.
+- **Account** — My account (photo `users.settings.avatarUrl`, name, job title, Log out of all devices; guests also get Leave here), Preferences, Notifications (`SettingsEditor` scope "me").
+- **General** — name, logo/icon, contact details, time zone, currency, financial year, working days and hours; then Export all content (`/api/organisation/export`) and the danger zone (Leave, Transfer ownership, Delete). Saves per field: `src/server/org-details-actions.ts`.
+- **Company details** — legal/trade name, entity type, GSTIN (check character, state code, PAN match), PAN, TAN, CIN or LLPIN by entity type, Udyam, incorporation date, registered address with the GST state list (`src/lib/org.ts` validators, `org.test.ts`). Audited as `org.company` with key names only.
+- **Billing details** — `workspaces.settings["org.billing"]` (invoice details only, no payments); "Same as registered address" on by default.
+- **Roles** — `users.role`: owner | admin | member | guest, every rule checked on the server (`org-actions.ts`, `org-details-actions.ts`, `org-lifecycle-actions.ts`, `security-actions.ts`, `actions.ts`). An organisation always keeps one active owner. Guests see only teamspaces they're in, no People page and no other people's emails.
+- **People** — Members / Guests / Teams tabs; multi-email invite (`InviteDialog.tsx`, opened anywhere by the `pbs:invite` event), default teamspaces joined on invite and reactivate. Deactivate keeps memberships; Remove also sets `removed_at` and drops team and teamspace memberships (not where they're a teamspace's only owner). Pages are never deleted or reassigned.
+- **Teamspaces** — every teamspace for owners and admins, Default toggle (`teamspaces.is_default`, always Open), Archived section. Teamspace settings and people need a teamspace owner or an organisation owner/admin.
+- **Security** — `workspaces.settings["org.security"]` (`src/lib/org-security.ts`): who can invite, who can create teamspaces, guests, public links, public forms, page export. Owners edit; each change audited as `org.security`.
+- **Leave / transfer / delete** — `src/server/org-lifecycle.ts`. Delete sets `workspaces.deleted_at`: members lose it at once, owners see "Deletes {date}" and a Cancel deletion screen. Nothing is hard-deleted; there is no purge script yet.
+- **Audit log** — `/settings/organisation/audit`, owners and admins.
 
 ## Database change (applied by hand in one transaction, like docs/sign-in.md)
 
@@ -52,5 +57,16 @@ from (
     and workspace_id not in (select workspace_id from users where role = 'owner' and active and removed_at is null)
   order by workspace_id, created_at
 ) o where u.id = o.id;
+commit;
+```
+
+## Deleting organisations and default teamspaces (15 Dec 2026)
+
+Applied to postgres://localhost:5432/pbs by hand in one transaction:
+
+```sql
+begin;
+alter table workspaces add column if not exists deleted_at timestamptz;
+alter table teamspaces add column if not exists is_default boolean not null default false;
 commit;
 ```
