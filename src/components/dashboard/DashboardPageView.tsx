@@ -225,6 +225,9 @@ export function DashboardPageView({
               aria-label="Dashboard title"
               placeholder="Untitled dashboard"
               onChange={(e) => setTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur(); // blur saves
+              }}
               onBlur={() => {
                 if (title !== page.title) start(async () => void (await updatePageMeta(page.id, { title })));
               }}
