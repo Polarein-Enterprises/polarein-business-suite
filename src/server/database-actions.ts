@@ -112,6 +112,8 @@ async function syncRelationPartner(
   nextCfg: PropConfig["relation"],
 ): Promise<PropConfig["relation"]> {
   if (!nextCfg) return undefined;
+  const { pairedName, ...cfg } = nextCfg;
+  nextCfg = cfg; // pairedName only names a new partner; it isn't stored
   await requirePage(user, nextCfg.databaseId, "view");
   // Sentinel "auto" from PropEditor creates a paired column on the target table.
   if (nextCfg.pairedPropId === "auto") {
@@ -121,7 +123,7 @@ async function syncRelationPartner(
     await tx.insert(databaseProps).values({
       id: partnerId,
       databasePageId: nextCfg.databaseId,
-      name: database.title || "Related",
+      name: pairedName?.trim() || database.title || "Related",
       type: "relation",
       options: [],
       config: { relation: { databaseId: database.id, pairedPropId: propId, limit: null } },

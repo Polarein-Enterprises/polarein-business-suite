@@ -226,6 +226,20 @@ function RelationEditor({ config, set }: ConfigEditorProps) {
           />
         </div>
       ) : null}
+      {rel?.pairedPropId === "auto" ? (
+        <Row label="Name on target">
+          {(id) => (
+            <input
+              id={id}
+              value={rel.pairedName ?? ""}
+              maxLength={100}
+              placeholder="This table's name"
+              onChange={(e) => set({ ...config, relation: { ...rel, pairedName: e.target.value } })}
+              className={control}
+            />
+          )}
+        </Row>
+      ) : null}
     </>
   );
 }

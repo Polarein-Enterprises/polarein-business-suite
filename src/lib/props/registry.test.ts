@@ -123,3 +123,8 @@ test("convert to new types", () => {
   assert.deepEqual(convert(prop("duration"), "text", [450]).values, ["07:30"]);
   assert.deepEqual(convert(prop("number"), "created_time", [1]).values, [null]);
 });
+
+test("relation config keeps the name for a new two-way partner (trimmed) so the server can use it", () => {
+  const c = parseConfig("relation", { relation: { databaseId: "11111111-1111-4111-8111-111111111111", pairedPropId: "auto", limit: null, pairedName: "  Tasks " } });
+  assert.equal(c.relation?.pairedName, "Tasks");
+});
