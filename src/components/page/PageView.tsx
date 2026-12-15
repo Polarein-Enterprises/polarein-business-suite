@@ -400,10 +400,10 @@ function PageViewInner({
   );
 }
 
-/** A new, untitled page opens in Edit (there is nothing to present yet); every other page opens in Present. */
+/** Every page opens in Edit; View (Present) is one E away. */
 export function PageView(props: Parameters<typeof PageViewInner>[0]) {
   return (
-    <PageModeProvider canEdit={atLeast(props.level ?? "edit", "edit")} initial={props.page.title || props.page.inTrash ? "present" : "edit"}>
+    <PageModeProvider canEdit={atLeast(props.level ?? "edit", "edit")}>
       <PageViewInner {...props} />
     </PageModeProvider>
   );
