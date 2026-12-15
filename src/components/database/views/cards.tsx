@@ -6,6 +6,7 @@
  * A card's title is a link stretched over the whole card, so a card opens like a page, Cmd+click opens a new tab,
  * Enter follows the view's "open in", and Space peeks. Empty values stay off cards, as in Notion.
  */
+import { PropGlyph } from "../PropLabel";
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
@@ -110,7 +111,7 @@ export function CardFields({ row, props, people, inline = false }: { row: TableR
     if (!chips?.length && !text) return [];
     return [
       <span key={p.id} title={p.name} className={cx("flex min-w-0 items-center gap-1", inline ? "shrink-0" : "flex-wrap")}>
-        {chips?.length ? chips.map((o) => <OptionChip key={o.id} option={o} />) : <span className={cx("truncate text-sm text-ink-2", typeof v === "number" && "num")}>{text}</span>}
+        {chips?.length ? chips.map((o) => <OptionChip key={o.id} option={o} />) : <>{p.type === "checkbox" ? <PropGlyph prop={p} size={12} /> : null}<span className={cx("truncate text-sm text-ink-2", typeof v === "number" && "num")}>{text}</span></>}
       </span>,
     ];
   });

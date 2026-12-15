@@ -147,7 +147,7 @@ export function RowPeek({
         </div>
         {/* The database link above the list leads back to the table this peek sits on, so it's dropped here. */}
         <div inert={readOnly || undefined} className="[&_section>a]:hidden">
-          <RowProps key={row.id} rowId={row.id} database={{ id: "", title: "" }} props={props} values={row.props} people={people} computed={row.computed} meta={row.meta} footer={readOnly ? null : addProp} />
+          <RowProps key={row.id} rowId={row.id} database={{ id: "", title: "" }} props={props} values={row.props} people={people} computed={row.computed} meta={row.meta} footer={readOnly ? null : addProp} canEditSchema={!readOnly && Boolean(addProp)} />
         </div>
         {name !== null ? <Editor key={row.id} pageId={row.id} userName={name} level={readOnly ? "view" : "edit"} /> : null}
       </div>

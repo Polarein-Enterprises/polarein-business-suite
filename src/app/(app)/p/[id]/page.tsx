@@ -117,6 +117,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     );
   }
   const [row, extras] = page.deletedAt ? [null, null] : await Promise.all([getRowContext(user, page), getPageExtras(user, page)]);
+  const dbAccess = row ? await pageAccess(user, row.database.id) : null;
+  const schemaEditable = Boolean(dbAccess?.level && atLeast(dbAccess.level, "edit") && atLeast(level, "edit") && !dbAccess.page.pageOptions?.dbLocked);
   return (
     <PageView
       titleLock={row?.titleLock ?? undefined}
@@ -127,7 +129,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       isFavorite={isFavorite}
       userName={user.name}
       {...extras}
-      properties={row ? <div className="flex flex-col gap-2"><span className="-mt-4 -ml-1.5 flex"><RepeatMenu rowId={page.id} /></span><div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} /></div></div> : null}
+      properties={row ? <div className="flex flex-col gap-2"><span className="-mt-4 -ml-1.5 flex"><RepeatMenu rowId={page.id} /></span><div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} canEditSchema={schemaEditable} /></div></div> : null}
       level={level}
       publicLink={publicLink}
       exportOff={exportOff}

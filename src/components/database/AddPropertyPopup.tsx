@@ -20,6 +20,8 @@ import type { Prop, PropType } from "@/lib/props/types";
 import type { ViewProps } from "./DatabaseView";
 import { TYPE_ICON } from "./cells";
 import { PropEditor } from "./PropEditor";
+import { requestRename } from "./PropLabel";
+import { uniquePropName } from "@/lib/props/names";
 
 /**
  * "Dependency" isn't a column type of its own: it adds the table's "Blocked by" / "Blocking" self-relation pair
@@ -180,9 +182,14 @@ export function AddColumn({ onAdd, label, props }: { onAdd: (name: string, type:
   const list = search(flat, q);
   const close = () => (setOpen(false), setName(""), setQ(""));
   const pick = (t: PropType) => {
-    const n = name.trim() || labelOf(t);
+    const typed = name.trim();
+    const n = typed || uniquePropName(labelOf(t), props.map((p) => p.name)); // "Checkbox", "Checkbox 2"…
     close();
-    void Promise.resolve(onAdd(n, t)).then((id) => id && NEEDS_SETUP.has(t) && setEditId(id));
+    void Promise.resolve(onAdd(n, t)).then((id) => {
+      if (!id) return;
+      if (NEEDS_SETUP.has(t)) setEditId(id);
+      else if (!typed) requestRename(id); // an untyped name: ask for the real one right away
+    });
   };
   const keys = useGridKeys(list, pick);
   const start = () => (setPhone(window.matchMedia("(max-width: 639px)").matches), setOpen(true));

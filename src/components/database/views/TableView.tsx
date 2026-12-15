@@ -46,6 +46,7 @@ import type { TableRow } from "@/server/views";
 import { Cell, OptionChip, TitleInput, TYPE_ICON } from "../cells";
 import { CalcCell } from "../toolbar/CalcFooter";
 import { PropEditor, PropTableContext } from "../PropEditor";
+import { PropGlyph, PropNameField, takePendingRename } from "../PropLabel";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { tableChanged } from "@/components/editor/components/data";
@@ -1128,6 +1129,7 @@ export function TableView(view: ViewProps) {
                         schemaLocked={schemaLocked}
                         say={say}
                         onRename={(name) => act(mapProp(p.id, (x) => ({ ...x, name })), () => updateProp(p.id, { name }))}
+                        onIcon={(icon) => act(mapProp(p.id, (x) => ({ ...x, config: { ...x.config, icon: icon ?? undefined } })), () => updateProp(p.id, { icon }))}
                         onType={(type, confirmed) =>
                           act(
                             (s) => {
@@ -1326,6 +1328,7 @@ function ColumnMenu({
   wrap,
   schemaLocked,
   onRename,
+  onIcon,
   onType,
   onDelete,
   onSort,
@@ -1355,6 +1358,7 @@ function ColumnMenu({
   wrap: boolean;
   schemaLocked: boolean;
   onRename: (name: string) => void;
+  onIcon: (icon: string | null) => void;
   onType: (t: PropType, confirmed?: boolean) => void;
   onDelete: (confirmed?: boolean) => void;
   onSort: (dir: "asc" | "desc") => void;
@@ -1362,13 +1366,13 @@ function ColumnMenu({
   onHide?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const cancelled = useRef(false);
   const [name, setName] = useState(prop.name);
   const [confirm, setConfirm] = useState(false);
   const [editing, setEditing] = useState(false);
   const [pickTitle, setPickTitle] = useState(false);
   const [retype, setRetype] = useState<PropType | null>(null);
   const [impactPrompt, setImpactPrompt] = useState<{ actionLabel: string; description: string; impact: PropImpact; run: () => void } | null>(null);
-  const Icon = iconOf(prop.type);
   const withImpactCheck = (actionLabel: string, description: string, fn: (confirmed?: boolean) => void, action?: "rename") => {
     void inspectPropImpact(prop.id, action)
       .then((r) => {
@@ -1401,6 +1405,10 @@ function ColumnMenu({
     window.addEventListener("pbs:col-action", h);
     return () => window.removeEventListener("pbs:col-action", h);
   });
+  useEffect(() => {
+    if (!schemaLocked && takePendingRename(prop.id)) (setName(prop.name), (cancelled.current = false), setOpen(true)); // just added: name it now
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prop.id]);
   const commit = () => {
     const n = name.trim();
     if (n && n !== prop.name) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${n}" instead:`, () => onRename(n), "rename");
@@ -1412,31 +1420,26 @@ function ColumnMenu({
       onOpenChange={(o) => {
         setOpen(o);
         setConfirm(false);
-        if (o) setName(prop.name);
-        else if (!schemaLocked) commit();
+        if (o) (setName(prop.name), (cancelled.current = false));
+        else if (!schemaLocked && !cancelled.current) commit();
       }}
     >
       <RP.Trigger data-col-menu={prop.id} title={prop.description ?? undefined} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
-        <Icon size={14} className="shrink-0 text-ink-4" />
+        <PropGlyph prop={prop} />
         <span className="truncate">{prop.name}</span>
         {sort ? <span className="text-accent" aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={2} collisionPadding={12} className={cx(popClass, "w-80! max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain")}>
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} onEscapeKeyDown={() => (cancelled.current = true)} className={cx(popClass, "w-80! max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain")}>
           {!schemaLocked ? (
             <>
-              <Input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    commit();
-                    setOpen(false);
-                  }
-                }}
-                maxLength={100}
-                aria-label="Column name"
-                autoFocus
+              <PropNameField
+                prop={prop}
+                name={name}
+                onName={setName}
+                onEnter={() => (commit(), setOpen(false))}
+                onEscape={() => ((cancelled.current = true), setName(prop.name), setOpen(false))}
+                onIcon={onIcon}
               />
               <div className="flex flex-col">
                 <p className="px-2 pb-1 text-xs font-medium text-ink-3">Type</p>
