@@ -18,8 +18,18 @@ import { emptySelection, select, type Selection } from "@/lib/people-selection";
 import { DragStack, handles, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
 import { useAddPeople } from "./TeamspaceDropTarget";
 import { PersonPanel } from "./PersonPanel";
+import { TeamChip } from "@/components/settings/org/TeamChip";
 
-export type MemberListPerson = { id: string; name: string; jobTitle: string | null; email: string; employeeId?: string | null; active?: boolean };
+export type MemberListPerson = {
+  id: string;
+  name: string;
+  jobTitle: string | null;
+  email: string;
+  employeeId?: string | null;
+  active?: boolean;
+  /** Organisation teams, shown as chips after the name (not in compact lists). */
+  teams?: { id: string; name: string; color: string; emoji: string | null }[];
+};
 export type MemberListTeamspace = { id: string; name: string; iconEmoji: string | null; iconUrl?: string | null };
 
 const itemClass = "flex h-(--row-menu) cursor-default items-center gap-2.5 rounded-sm px-2.5 text-sm text-ink outline-none data-[highlighted]:bg-hover";
@@ -272,6 +282,10 @@ export function MemberList({
                 </a>
                 {p.id === meId ? <span className="ml-2 text-sm font-normal text-ink-3">You</span> : null}
                 {p.active === false ? <span className="ml-2 text-sm font-normal text-ink-3">Inactive</span> : null}
+                {!compact && p.teams?.length
+                  ? p.teams.slice(0, 2).map((t) => <TeamChip key={t.id} team={t} className="ml-1.5 align-[1px] max-w-28" />)
+                  : null}
+                {!compact && (p.teams?.length ?? 0) > 2 ? <span className="num ml-1 text-xs text-ink-3">+{p.teams!.length - 2}</span> : null}
               </span>
               {compact ? null : (
                 <>
