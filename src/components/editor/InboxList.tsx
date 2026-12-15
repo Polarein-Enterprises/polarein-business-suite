@@ -15,7 +15,7 @@ import { dayGroups, INBOX_TABS, inboxHref, inboxSentence, inTab, type InboxDetai
 import { useMotionTokens } from "@/lib/motion";
 import { timeAgo } from "@/lib/teamspace";
 import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-actions";
-import { respondRsvp } from "@/server/meeting-actions";
+import { acceptSuggestion, dismissSuggestion, respondRsvp } from "@/server/meeting-actions";
 
 type Item = { id: string; kind: string; createdAt: string; readAt: string | null; archivedAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorId: string | null; actorName: string | null; detail?: InboxDetail };
 type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
@@ -212,7 +212,33 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
         <IconButton size="sm" label={i.archivedAt ? "Move to Inbox" : "Archive"} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
       </div>
       {i.kind === "meeting" && i.detail?.invite && !i.archivedAt ? <InviteReply meetingId={i.pageId} /> : null}
+      {i.kind === "meeting" && i.detail?.suggestion && !i.archivedAt ? <SuggestionReply itemId={i.detail.suggestion} /> : null}
     </li>
+  );
+}
+
+/** A suggested task from a meeting (7.3 phase D): the person who can edit that team's table adds it or turns it down. */
+function SuggestionReply({ itemId }: { itemId: string }) {
+  const [state, setState] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const go = async (accept: boolean) => {
+    setError(null);
+    const r = accept ? await acceptSuggestion(itemId) : await dismissSuggestion(itemId);
+    if (r.ok) setState(accept ? "Task added." : "Not added.");
+    else setError(r.error);
+  };
+  return (
+    <div role="group" aria-label="Suggested task" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+      {state ? (
+        <span role="status" className="text-sm text-ink-3">{state}</span>
+      ) : (
+        <>
+          <Button size="sm" variant="secondary" onClick={() => void go(true)}>Accept</Button>
+          <Button size="sm" variant="ghost" onClick={() => void go(false)}>Dismiss</Button>
+        </>
+      )}
+      {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
+    </div>
   );
 }
 

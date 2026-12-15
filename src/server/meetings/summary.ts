@@ -9,7 +9,8 @@ import { generateKeyBetween } from "fractional-indexing";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { fallbackContent, planErrors, planToContent, type NoteBlock } from "../../lib/meetings/enhance";
-import { enhanceRequest, matchActionOwner, parsePlan, parseSummary, PROMPT_VERSION, summaryRequest, systemBlocks, transcriptLines, type MeetingFacts } from "../../lib/meetings/prompt";
+import { NOTE_KINDS, pickNoteKind, type NoteKind } from "../../lib/meetings/notes";
+import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, PROMPT_VERSION, systemBlocks, transcriptLines, type MeetingFacts } from "../../lib/meetings/prompt";
 import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
 import { cleanValue } from "../../lib/props/registry";
 import type { Prop } from "../../lib/props/types";
@@ -19,7 +20,7 @@ import { loadProps, nextRowNumbers, recompute } from "../table-engine";
 import { aiConfigured, callTool, ClaudeError } from "./ai";
 import { enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
 
-const { meetings, meetingAttendees, meetingNotes, meetingSummaries, meetingActionItems, meetingTaskTargets, meetingTemplates, transcripts, transcriptSegments, pages, users } = schema;
+const { teamspaces, meetings, meetingAttendees, meetingNotes, meetingSummaries, meetingActionItems, meetingTaskTargets, meetingTemplates, transcripts, transcriptSegments, pages, users } = schema;
 const uuid = z.uuid();
 
 /** Thrown by a job that should run again later; `count` false means the wait doesn't use up a try. */
@@ -36,7 +37,7 @@ const WAIT_FOR_REPAIRS_MS = 60_000;
 
 /* Context ---------------------------------------------------------------------------------------------- */
 
-async function contextFor(meetingId: string) {
+async function contextFor(meetingId: string, kindOverride?: string | null) {
   const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
   if (!m) throw new MeetingError("NOT_FOUND", "This meeting is gone.");
   const [[page], attendees, [transcript], notes, { settings, timeZone }, [owner]] = await Promise.all([
@@ -58,7 +59,12 @@ async function contextFor(meetingId: string) {
   const lines = transcriptLines(segs.map((s) => ({ id: s.id, startMs: s.startMs, speaker: speakerName(s.label, owners, m.mode, owner?.name), text: s.text })));
   // The linked page's title, unless it sits under a restricted page (salary tables) or the owner can't see it.
   const linked = m.linkedPageId && owner ? await pageLevel(owner, m.linkedPageId) : null;
+  const [tpl] = m.templateId ? await db.select({ kind: meetingTemplates.noteKind, name: meetingTemplates.name }).from(meetingTemplates).where(eq(meetingTemplates.id, m.templateId)) : [];
+  const contextName = m.contextType === "teamspace" && m.contextId ? (await db.select({ n: teamspaces.name }).from(teamspaces).where(eq(teamspaces.id, m.contextId)))[0]?.n ?? null : null;
+  const noteKind = pickNoteKind({ override: kindOverride, templateKind: tpl?.kind, templateName: m.templateSnapshot.name ?? tpl?.name, title: page?.title, contextType: m.contextType, hasClientAttendee: attendees.some((a) => a.isExternal) });
   const facts: MeetingFacts = {
+    noteKind,
+    contextName,
     title: page?.title ?? "",
     heldAt: m.heldAt,
     timeZone,
@@ -83,7 +89,7 @@ async function contextFor(meetingId: string) {
  * Queues a summary (spec Summary logic 1): one queued or running job per meeting; a regenerate with nothing changed
  * returns the current one. Without an AI key nothing is queued (the page says so). `user` null: Stop or upload.
  */
-export async function requestSummary(user: User | null, meetingId: string, trigger: "stop" | "upload" | "regenerate" | "retry", requestedBy: string | null = user?.id ?? null) {
+export async function requestSummary(user: User | null, meetingId: string, trigger: "stop" | "upload" | "regenerate" | "retry", requestedBy: string | null = user?.id ?? null, noteKind?: string | null) {
   if (user) await requireMeeting(user, meetingId, "edit");
   const [{ ws }] = await db.select({ ws: meetings.workspaceId }).from(meetings).where(eq(meetings.id, meetingId));
   if (!(await aiConfigured(ws))) {
@@ -92,9 +98,10 @@ export async function requestSummary(user: User | null, meetingId: string, trigg
   }
   const [busy] = await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), inArray(meetingSummaries.status, ["queued", "running"])));
   if (busy) return { status: "queued" as const, summaryId: busy.id };
-  const ctx = await contextFor(meetingId);
+  const kind = NOTE_KINDS.includes(noteKind as NoteKind) ? noteKind! : null;
+  const ctx = await contextFor(meetingId, kind);
   const [current] = await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true)));
-  if (trigger === "regenerate" && current?.inputHash === ctx.inputHash) return { status: "unchanged" as const, message: "Nothing has changed since this summary." };
+  if (trigger === "regenerate" && current?.trigger !== "manual" && current?.inputHash === ctx.inputHash) return { status: "unchanged" as const, message: "Nothing has changed since this summary." };
   const [{ n }] = await db.select({ n: sql<number>`coalesce(max(${meetingSummaries.versionNo}), 0)::int` }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId));
   const short = ctx.transcript && ctx.transcript.status === "ready" && ctx.speechMs < 30_000 && !ctx.notes.some((x) => x.n.plainText.trim());
   const [row] = await db
@@ -109,6 +116,7 @@ export async function requestSummary(user: User | null, meetingId: string, trigg
       promptVersion: PROMPT_VERSION,
       language: ctx.settings.summaryLanguage === "english" ? "en" : ctx.m.language === "en" ? "en" : "hi",
       inputHash: ctx.inputHash,
+      noteKind: kind,
       requestedBy,
     })
     .returning();
@@ -126,13 +134,13 @@ export async function runSummary(summaryId: string, attempt: number) {
   if (t && t.status !== "ready" && Date.now() - s.createdAt.getTime() < WAIT_FOR_REPAIRS_MS) throw new RetryLater(5000, false);
   await db.update(meetingSummaries).set({ status: "running", startedAt: s.startedAt ?? new Date(), attempt: attempt + 1 }).where(eq(meetingSummaries.id, s.id));
   await db.update(meetings).set({ summaryStatus: "running" }).where(eq(meetings.id, s.meetingId));
-  const ctx = await contextFor(s.meetingId);
+  const ctx = await contextFor(s.meetingId, s.noteKind);
   try {
     if (!ctx.segs.length && !ctx.notes.some((x) => x.n.plainText.trim())) throw new ClaudeError("Not enough conversation to summarize.", false);
-    const { input, usage } = await callTool(ctx.m.workspaceId, summaryRequest(s.model, ctx.system, ctx.facts.notesOnly));
-    let parsed: ReturnType<typeof parseSummary>;
+    const { input, usage } = await callTool(ctx.m.workspaceId, notesRequest(s.model, ctx.system, ctx.facts.notesOnly));
+    let parsed: ReturnType<typeof parseNotes>;
     try {
-      parsed = parseSummary(input, ctx.refs);
+      parsed = parseNotes(input, ctx.refs);
     } catch (e) {
       throw new ClaudeError(`The AI answer didn't fit: ${(e as Error).message}`, true);
     }
@@ -151,13 +159,23 @@ export async function runSummary(summaryId: string, attempt: number) {
   }
 }
 
-async function saveSummary(s: typeof meetingSummaries.$inferSelect, ctx: Awaited<ReturnType<typeof contextFor>>, parsed: ReturnType<typeof parseSummary>, usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number }) {
+/** What a person added by hand to the current notes; a regenerate keeps it, apart from the AI's own text. */
+function carryManual(prev: typeof meetingSummaries.$inferSelect | undefined) {
+  const own = <T extends { manual?: boolean }>(a: T[] | undefined) => (a ?? []).filter((x) => x.manual);
+  return { keyPoints: own(prev?.keyPoints), decisions: own(prev?.decisions), openQuestions: own(prev?.openQuestions), topics: [] as typeof meetingSummaries.$inferSelect["topics"] };
+}
+
+async function saveSummary(s: typeof meetingSummaries.$inferSelect, ctx: Awaited<ReturnType<typeof contextFor>>, parsed: ReturnType<typeof parseNotes>, usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number }) {
   const people = ctx.attendees.map((a) => ({ userId: a.userId, name: a.displayName }));
   await db.transaction(async (tx) => {
+    const [prev] = await tx.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, s.meetingId), eq(meetingSummaries.isCurrent, true)));
+    const carried = carryManual(prev);
     await tx.update(meetingSummaries).set({ isCurrent: false }).where(and(eq(meetingSummaries.meetingId, s.meetingId), eq(meetingSummaries.isCurrent, true)));
+    // The AI's title is only for a meeting nobody named.
+    if (parsed.title && !ctx.title.trim()) await tx.update(pages).set({ title: parsed.title }).where(eq(pages.id, s.meetingId));
     await tx
       .update(meetingSummaries)
-      .set({ status: "ready", isCurrent: true, overview: parsed.overview, keyPoints: parsed.keyPoints, decisions: parsed.decisions, inputHash: ctx.inputHash, inputTokens: usage.input_tokens ?? null, outputTokens: usage.output_tokens ?? null, cachedTokens: usage.cache_read_input_tokens ?? null, error: null, finishedAt: new Date(), updatedAt: new Date() })
+      .set({ status: "ready", isCurrent: true, overview: parsed.overview, keyPoints: [...parsed.keyPoints, ...carried.keyPoints], decisions: [...parsed.decisions, ...carried.decisions], noteKind: ctx.facts.noteKind ?? null, title: parsed.title, tldr: parsed.tldr, topics: [...parsed.topics, ...carried.topics], openQuestions: [...parsed.openQuestions, ...carried.openQuestions], followUps: parsed.followUps, sections: parsed.sections, inputHash: ctx.inputHash, inputTokens: usage.input_tokens ?? null, outputTokens: usage.output_tokens ?? null, cachedTokens: usage.cache_read_input_tokens ?? null, error: null, finishedAt: new Date(), updatedAt: new Date() })
       .where(eq(meetingSummaries.id, s.id));
     // Regenerating (logic 8): sent, dismissed and person items stay; older proposed AI items are replaced; a new item
     // that matches a kept one (same owner or none, 80% of the same words) is skipped.
@@ -170,7 +188,7 @@ async function saveSummary(s: typeof meetingSummaries.$inferSelect, ctx: Awaited
       const owner = matchActionOwner(a.ownerName, people);
       if (kept.some((k) => (!k.ownerUserId || !owner || k.ownerUserId === owner) && wordOverlap(a.text, k.text) >= 0.8)) continue;
       pos = generateKeyBetween(pos, null);
-      await tx.insert(meetingActionItems).values({ meetingId: s.meetingId, summaryId: s.id, source: "ai", text: a.text, detail: a.detail, ownerUserId: owner, ownerName: a.ownerName, dueDate: a.dueDate, dueText: a.dueText, sourceSegmentIds: a.segmentIds, position: pos });
+      await tx.insert(meetingActionItems).values({ meetingId: s.meetingId, summaryId: s.id, source: "ai", text: a.text, detail: a.detail, ownerUserId: owner, ownerName: a.ownerName, dueDate: a.dueDate, dueText: a.dueText, priority: a.priority, projectHint: a.projectHint, sourceStartMs: a.segmentIds.length ? (ctx.segs.find((x) => x.id === a.segmentIds[0])?.startMs ?? null) : null, sourceSegmentIds: a.segmentIds, position: pos });
     }
     await recount(tx, s.meetingId);
     await tx.update(meetings).set({ summaryStatus: "ready", transcriptEditedSinceSummary: false, updatedAt: new Date() }).where(eq(meetings.id, s.meetingId));
@@ -200,9 +218,43 @@ export async function updateSummary(user: User, summaryId: string, raw: unknown)
   const [s] = await db.select().from(meetingSummaries).where(eq(meetingSummaries.id, uuid.parse(summaryId)));
   if (!s) throw new MeetingError("NOT_FOUND", "This summary is gone.");
   await requireMeeting(user, s.meetingId, "edit");
-  const point = z.object({ id: z.string().max(20), text: z.string().trim().min(1).max(500), segment_ids: z.array(z.string()).max(50) });
-  const p = z.object({ overview: z.string().trim().max(1200).optional(), keyPoints: z.array(point).max(15).optional(), decisions: z.array(point).max(15).optional() }).parse(raw);
+  const point = z.object({ id: z.string().max(20), text: z.string().trim().min(1).max(500), segment_ids: z.array(z.string()).max(50), manual: z.boolean().optional() });
+  const item = point.extend({ by: z.string().max(80).nullish(), when: z.string().max(80).nullish() });
+  const p = z
+    .object({
+      overview: z.string().trim().max(1200).optional(),
+      tldr: z.string().trim().max(280).nullable().optional(),
+      keyPoints: z.array(point).max(15).optional(),
+      decisions: z.array(point).max(15).optional(),
+      topics: z.array(z.object({ id: z.string().max(20), title: z.string().trim().min(1).max(120), points: z.array(point).max(6) })).max(8).optional(),
+      openQuestions: z.array(item).max(15).optional(),
+      followUps: z.array(item).max(15).optional(),
+    })
+    .parse(raw);
   await db.update(meetingSummaries).set({ ...p, edited: true, editedBy: user.id, editedAt: new Date(), updatedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
+}
+
+/**
+ * Notes by hand, no AI key needed: adds a decision, key point or open question to the current notes, making a plain
+ * (non-AI) note set if there is none yet. Added items are marked manual and survive a regenerate.
+ */
+export async function addManualPoint(user: User, meetingId: string, raw: unknown) {
+  await requireMeeting(user, meetingId, "edit");
+  const { kind, text } = z.object({ kind: z.enum(["decision", "point", "question"]), text: z.string().trim().min(1, "Write something first.").max(500) }).parse(raw);
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select 1 from meetings where id = ${meetingId} for update`);
+    let [cur] = await tx.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true)));
+    if (!cur) {
+      const [{ n }] = await tx.select({ n: sql<number>`coalesce(max(${meetingSummaries.versionNo}), 0)::int` }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId));
+      [cur] = await tx.insert(meetingSummaries).values({ meetingId, versionNo: n + 1, isCurrent: true, status: "ready", trigger: "manual", model: "manual", promptVersion: "manual", language: "en", inputHash: "manual", requestedBy: user.id, finishedAt: new Date() }).returning();
+      await tx.update(meetings).set({ summaryStatus: "ready" }).where(eq(meetings.id, meetingId));
+    }
+    const id = `${kind[0]}m${Date.now().toString(36)}`;
+    const base = { id, text, segment_ids: [] as string[], manual: true };
+    const patch = kind === "decision" ? { decisions: [...cur.decisions, base] } : kind === "point" ? { keyPoints: [...cur.keyPoints, base] } : { openQuestions: [...cur.openQuestions, base] };
+    await tx.update(meetingSummaries).set({ ...patch, edited: true, editedBy: user.id, editedAt: new Date(), updatedAt: new Date() }).where(eq(meetingSummaries.id, cur.id));
+    return { id };
+  });
 }
 
 export async function listSummaryVersions(user: User, meetingId: string) {

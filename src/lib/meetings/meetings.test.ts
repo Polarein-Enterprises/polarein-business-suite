@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { capLevel, clientParts, contextGrant, CONTEXT_VIEW, meetingReveal, REVEAL_ALL, defaultContextAccess, deleteAfterDate, MEMBER_DEFAULT, meetingLevel, meetingScope, reminderAction, CLIENT_DEFAULT, FULL_SCOPE } from "./access";
 import { blockText, fallbackContent, keepBlocks, planErrors, planToContent, removeBlocks, EMPTY_NOTES_LINE, type NoteBlock } from "./enhance";
-import { enhanceRequest, matchActionOwner, parsePlan, parseSummary, summaryRequest, systemBlocks, transcriptLines, type MeetingFacts } from "./prompt";
+import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, systemBlocks, transcriptLines, type MeetingFacts } from "./prompt";
 import { signStreamToken, verifyStreamToken } from "./rt-token";
 import { consentFor, effectiveProvider, patchMeetingSettings, readMeetingSettings, MEETING_DEFAULTS } from "./settings";
 import { templateInputSchema, titleFromPattern, STARTER_TEMPLATES } from "./templates";
@@ -124,29 +124,30 @@ test("prompts: cached transcript block, both tools on both calls, forced tool; p
   const system = systemBlocks(facts, text, [{ author: "Aman Raj", text: "login bug" }]);
   assert.deepEqual(system.at(-1)!.cache_control, { type: "ephemeral" });
   assert.match(system.at(-1)!.text, /Tuesday, 1 December 2026 \(2026-12-01\)/);
-  const s = summaryRequest("claude-sonnet-5-5", system, false);
+  const s = notesRequest("claude-sonnet-5-5", system, false);
   const e = enhanceRequest("claude-sonnet-5-5", system, "Aman Raj", [userBlock(1)], [{ title: "Action items" }]);
   assert.deepEqual(s.tools, e.tools);
   assert.deepEqual(s.system, e.system);
-  assert.equal(s.tool, "submit_meeting_summary");
+  assert.equal(s.tool, "submit_meeting_notes");
   assert.equal(e.tool, "submit_enhanced_notes");
   assert.match(e.messages[0].content, /\[b1\] Note 1/);
-  const parsed = parseSummary(
+  const parsed = parseNotes(
     {
       overview: "Daily scrum.",
-      key_points: Array.from({ length: 20 }, (_, i) => ({ text: `Point ${i}`, segment_ids: ["t1", "t9"] })),
+      topics: [{ title: "Work", points: Array.from({ length: 6 }, (_, i) => ({ text: `Point ${i}`, segment_ids: ["t1", "t9"] })) }, { title: "More", points: Array.from({ length: 6 }, (_, i) => ({ text: `More ${i}`, segment_ids: [] })) }, { title: "", points: [{ text: "dropped", segment_ids: [] }] }],
       decisions: [{ text: "Ship Monday", segment_ids: ["[t2]"] }],
       action_items: [{ text: "Fix login bug", owner_name: "Priya", due_text: "tomorrow", due_date: "2026-12-02", segment_ids: ["t1"] }, { text: "", segment_ids: [] }, { text: "Bad date", due_date: "Friday", segment_ids: [] }],
     },
     refs,
   );
-  assert.equal(parsed.keyPoints.length, 15);
+  assert.equal(parsed.topics.length, 2);
+  assert.equal(parsed.keyPoints.length, 12);
   assert.deepEqual(parsed.keyPoints[0].segment_ids, ["seg-a"]);
   assert.deepEqual(parsed.decisions[0].segment_ids, ["seg-b"]);
   assert.equal(parsed.actionItems.length, 2);
   assert.equal(parsed.actionItems[0].dueDate, "2026-12-02");
   assert.equal(parsed.actionItems[1].dueDate, null);
-  assert.throws(() => parseSummary({ overview: 1 }, refs));
+  assert.throws(() => parseNotes({ overview: 1 }, refs));
   const plan = parsePlan({ sections: [{ title: "A", items: [{ type: "user_block", block_id: "b1" }, { type: "ai_block", kind: "weird", text: "x", segment_ids: ["t2"] }, { type: "junk" }] }] }, refs);
   assert.deepEqual(plan.sections[0].items, [{ type: "user_block", block_id: "b1" }, { type: "ai_block", kind: "paragraph", text: "x", segment_ids: ["seg-b"] }]);
 });

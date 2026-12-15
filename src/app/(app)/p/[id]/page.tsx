@@ -1,3 +1,5 @@
+import { newFromMeetingsToday, rowOrigin } from "@/server/meetings/tasks";
+import Link from "next/link";
 import { and, eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, schema } from "@/server/db";
@@ -112,11 +114,13 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         showDescription={page.pageOptions?.showDescription !== false}
         commentCounts={await rowCommentCounts(rowIds)}
         exportOff={exportOff}
+        meetingStrip={await newFromMeetingsToday(user.workspaceId, page.id)}
       />
       </>
     );
   }
   const [row, extras] = page.deletedAt ? [null, null] : await Promise.all([getRowContext(user, page), getPageExtras(user, page)]);
+  const origin = row ? await rowOrigin(page.id) : null;
   return (
     <PageView
       titleLock={row?.titleLock ?? undefined}
@@ -127,7 +131,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       isFavorite={isFavorite}
       userName={user.name}
       {...extras}
-      properties={row ? <div className="flex flex-col gap-2"><span className="-mt-4 -ml-1.5 flex"><RepeatMenu rowId={page.id} /></span><div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} /></div></div> : null}
+      properties={row ? <div className="flex flex-col gap-2"><span className="-mt-4 -ml-1.5 flex"><RepeatMenu rowId={page.id} /></span>{origin ? <Link href={`/meetings/${origin.meetingId}`} className="inline-flex h-6 w-fit max-w-full items-center gap-1 truncate rounded-full bg-surface-sunken px-2.5 text-xs text-ink-2 hover:text-ink">From meeting{origin.title ? `: ${origin.title}` : ""}</Link> : null}<div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} /></div></div> : null}
       level={level}
       publicLink={publicLink}
       exportOff={exportOff}

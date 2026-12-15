@@ -248,12 +248,12 @@ export async function enqueue(q: Q, kind: JobKind, payload: Record<string, unkno
 
 /* Inbox alerts: notifications rows of kind "meeting" on the meeting's page ------------------------------- */
 
-export async function notify(q: Q, input: { workspaceId: string; userIds: string[]; actorId: string | null; meetingId: string; sourceId: string; subject: string; message?: string; invite?: boolean }) {
+export async function notify(q: Q, input: { workspaceId: string; userIds: string[]; actorId: string | null; meetingId: string; sourceId: string; subject: string; message?: string; invite?: boolean; extra?: { suggestion?: string } }) {
   const ids = [...new Set(input.userIds)].filter((u) => u !== input.actorId);
   if (!ids.length) return;
   await q
     .insert(notifications)
-    .values(ids.map((userId) => ({ workspaceId: input.workspaceId, userId, actorId: input.actorId, pageId: input.meetingId, kind: "meeting" as const, sourceId: input.sourceId, detail: { subject: input.subject, message: input.message, ...(input.invite ? { invite: true } : {}) } })))
+    .values(ids.map((userId) => ({ workspaceId: input.workspaceId, userId, actorId: input.actorId, pageId: input.meetingId, kind: "meeting" as const, sourceId: input.sourceId, detail: { subject: input.subject, message: input.message, ...(input.invite ? { invite: true } : {}), ...(input.extra ?? {}) } })))
     .onConflictDoNothing();
 }
 

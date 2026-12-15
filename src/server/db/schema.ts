@@ -348,7 +348,7 @@ export const notifications = pgTable(
     /** Archived (done) in the Inbox: out of All and Unread, kept under Archived. Archiving also marks it read. */
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     /** For sent_to_you and show: what was sent (src/lib/send.ts NotificationDetail). */
-    detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean }>(),
+    detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string }>(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.sourceId] }), index("notifications_inbox").on(t.userId, t.createdAt)],
 );
@@ -795,7 +795,10 @@ export type MeetingStatus = (typeof MEETING_STATUSES)[number];
 export type JobStatus = (typeof JOB_STATUSES)[number];
 export type TemplateSection = { id: string; title: string; hint?: string; kind: "text" | "list" | "decisions" | "action_items" };
 export type TemplateSnapshot = { name?: string; sections?: TemplateSection[]; summaryInstructions?: string | null; iconEmoji?: string | null };
-export type SummaryPoint = { id: string; text: string; segment_ids: string[] };
+export type SummaryPoint = { id: string; text: string; segment_ids: string[]; manual?: boolean };
+export type NoteTopic = { id: string; title: string; points: SummaryPoint[] };
+export type NoteListItem = { id: string; text: string; segment_ids: string[]; by?: string | null; when?: string | null; manual?: boolean };
+export type NoteSection = { id: string; title: string; items: NoteListItem[] };
 
 export const meetingTemplates = pgTable(
   "meeting_templates",
@@ -812,6 +815,7 @@ export const meetingTemplates = pgTable(
     defaultLanguage: text("default_language").$type<MeetingLanguage | null>(),
     defaultAttendeeIds: uuid("default_attendee_ids").array().notNull().default(sql`'{}'::uuid[]`),
     defaultTaskTargetId: uuid("default_task_target_id").references((): AnyPgColumn => meetingTaskTargets.id, { onDelete: "set null" }),
+    noteKind: text("note_kind").notNull().default("general"),
     position: sortKey("position"),
     useCount: integer("use_count").notNull().default(0),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
@@ -1078,13 +1082,20 @@ export const meetingSummaries = pgTable(
     versionNo: integer("version_no").notNull(),
     isCurrent: boolean("is_current").notNull().default(false),
     status: text("status").notNull().default("queued").$type<"queued" | "running" | "ready" | "failed">(),
-    trigger: text("trigger").notNull().$type<"stop" | "upload" | "regenerate" | "retry">(),
+    trigger: text("trigger").notNull().$type<"stop" | "upload" | "regenerate" | "retry" | "manual">(),
     model: text("model").notNull(),
     promptVersion: text("prompt_version").notNull(),
     language: text("language").notNull(),
     overview: text("overview"),
     keyPoints: jsonb("key_points").$type<SummaryPoint[]>().notNull().default([]),
     decisions: jsonb("decisions").$type<SummaryPoint[]>().notNull().default([]),
+    noteKind: text("note_kind"),
+    title: text("title"),
+    tldr: text("tldr"),
+    topics: jsonb("topics").$type<NoteTopic[]>().notNull().default([]),
+    openQuestions: jsonb("open_questions").$type<NoteListItem[]>().notNull().default([]),
+    followUps: jsonb("follow_ups").$type<NoteListItem[]>().notNull().default([]),
+    sections: jsonb("sections").$type<NoteSection[]>().notNull().default([]),
     inputHash: text("input_hash").notNull(),
     edited: boolean("edited").notNull().default(false),
     editedBy: uuid("edited_by").references(() => users.id),
@@ -1140,7 +1151,18 @@ export const meetingActionItems = pgTable(
     dueDate: date("due_date", { mode: "string" }),
     dueText: text("due_text"),
     sourceSegmentIds: uuid("source_segment_ids").array().notNull().default(sql`'{}'::uuid[]`),
-    status: text("status").notNull().default("proposed").$type<"proposed" | "sent" | "dismissed">(),
+    status: text("status").notNull().default("proposed").$type<"proposed" | "sent" | "dismissed" | "suggested">(),
+    projectHint: text("project_hint"),
+    priority: text("priority").$type<"low" | "medium" | "high" | "urgent" | null>(),
+    sourceStartMs: bigint("source_start_ms", { mode: "number" }),
+    noteBlockId: text("note_block_id"),
+    teamspaceId: uuid("teamspace_id").references(() => teamspaces.id, { onDelete: "set null" }),
+    suggestedTeamspaceId: uuid("suggested_teamspace_id").references(() => teamspaces.id, { onDelete: "set null" }),
+    suggestionReason: text("suggestion_reason"),
+    reviewStatus: text("review_status").notNull().default("unreviewed").$type<"unreviewed" | "confirmed" | "suggested" | "dismissed">(),
+    suggestedTo: uuid("suggested_to").references(() => users.id),
+    confirmedBy: uuid("confirmed_by").references(() => users.id),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
     taskTargetId: uuid("task_target_id").references(() => meetingTaskTargets.id, { onDelete: "set null" }),
     taskRowId: uuid("task_row_id").references(() => pages.id, { onDelete: "set null" }),
     sentBy: uuid("sent_by").references(() => users.id),
@@ -1152,6 +1174,31 @@ export const meetingActionItems = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [index("meeting_action_items_meeting").on(t.meetingId, t.status), check("meeting_action_items_text", sql`char_length(${t.text}) between 1 and 300`)],
+);
+
+/** Which database is a teamspace's task table (phase D); field_map is the same shape as a task target's, plus priority and status. */
+export type TeamspaceFieldMap = TaskFieldMap & { priority?: string; status_default?: string };
+export const teamspaceTaskTables = pgTable("teamspace_task_tables", {
+  teamspaceId: uuid("teamspace_id").primaryKey().references(() => teamspaces.id, { onDelete: "cascade" }),
+  tableId: uuid("table_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+  fieldMap: jsonb("field_map").$type<TeamspaceFieldMap>().notNull().default({ title: "" }),
+  setBy: uuid("set_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Where a row came from, so "New from meetings today" can pin without touching saved sorts. */
+export const pageOrigins = pgTable(
+  "page_origins",
+  {
+    pageId: uuid("page_id").primaryKey().references(() => pages.id, { onDelete: "cascade" }),
+    source: text("source").notNull().$type<"meeting">(),
+    sourceId: uuid("source_id").notNull(),
+    sourceItemId: uuid("source_item_id"),
+    createdOn: date("created_on", { mode: "string" }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("page_origins_source").on(t.source, t.sourceId), uniqueIndex("page_origins_item").on(t.sourceItemId).where(sql`${t.sourceItemId} is not null`)],
 );
 
 /** Which parts of a meeting a page share shows (page_shares on the meeting's page). No row: the member defaults (src/lib/meetings/scope.ts). */

@@ -1,4 +1,4 @@
--- 7.3 build plan, phases C/D DRAFT. NOT APPLIED. Structured AI notes, action-item review and routing to teamspace task tables.
+-- 7.3 phase D. Structured AI notes, action-item review and routing to teamspace task tables.
 begin;
 
 -- 1. Structured notes. The summary row keeps overview/key_points/decisions (PRD) and gains the rest of the note.
@@ -9,10 +9,10 @@ alter table meeting_summaries add column if not exists topics jsonb not null def
 alter table meeting_summaries add column if not exists open_questions jsonb not null default '[]'::jsonb;
 alter table meeting_summaries add column if not exists follow_ups jsonb not null default '[]'::jsonb;
 alter table meeting_summaries add column if not exists sections jsonb not null default '[]'::jsonb;      -- template-specific sections (Wins, Blockers, Risks...)
-alter table meeting_templates add column if not exists note_kind text not null default 'general';
-alter table meeting_templates add column if not exists auto_match jsonb not null default '{}'::jsonb;    -- {contexts:[...], title_contains:[...]} for automatic choice
+alter table meeting_templates add column if not exists note_kind text not null default 'general';  -- auto choice is code (lib/meetings/notes.ts pickNoteKind); this pins a template to a kind
 
 -- 2. Action items: assignee, teamspace routing, review step, link to the created task and the note line.
+alter table meeting_action_items add column if not exists project_hint text;                -- the project or client the item named, for routing
 alter table meeting_action_items add column if not exists priority text;                   -- low, medium, high, urgent
 alter table meeting_action_items add column if not exists source_start_ms bigint;          -- timestamp of the first source segment
 alter table meeting_action_items add column if not exists note_block_id text;              -- block in the enhanced notes the item came from
@@ -49,7 +49,7 @@ create table if not exists page_origins (
   source text not null,                       -- 'meeting'
   source_id uuid not null,                    -- meetings.id
   source_item_id uuid,                        -- meeting_action_items.id (idempotency key)
-  created_on date not null default current_date,
+  created_on date not null,                   -- the day in the workspace time zone, written by the app
   created_at timestamptz not null default now(),
   constraint page_origins_source check (source in ('meeting'))
 );

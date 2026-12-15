@@ -16,6 +16,7 @@ import * as people from "./meetings/people";
 import * as sharing from "./meetings/sharing";
 import * as svc from "./meetings/service";
 import * as sum from "./meetings/summary";
+import * as tasks from "./meetings/tasks";
 import * as tpl from "./meetings/templates";
 import { getCurrentUser } from "./session";
 
@@ -129,7 +130,8 @@ export const enhanceNotes = async (id: string) => run((u) => sum.requestEnhance(
 
 /* Summary and action items ----------------------------------------------------------------------------------- */
 
-export const requestSummary = async (id: string, trigger: "regenerate" | "retry") => run((u) => sum.requestSummary(u, id, trigger === "retry" ? "retry" : "regenerate"));
+export const requestSummary = async (id: string, trigger: "regenerate" | "retry", noteKind?: string | null) => run((u) => sum.requestSummary(u, id, trigger === "retry" ? "retry" : "regenerate", u.id, noteKind));
+export const addManualPoint = async (id: string, input: unknown) => run((u) => sum.addManualPoint(u, id, input));
 export const updateSummary = async (summaryId: string, patch: unknown) => run((u) => sum.updateSummary(u, summaryId, patch));
 export const listSummaryVersions = async (id: string) => run((u) => sum.listSummaryVersions(u, id));
 export const setCurrentSummary = async (summaryId: string) => run((u) => sum.setCurrentSummary(u, summaryId));
@@ -138,6 +140,14 @@ export const listActionItems = async (id: string) => run((u) => sum.listActionIt
 export const addActionItem = async (id: string, input: unknown) => run((u) => sum.addActionItem(u, id, input));
 export const updateActionItem = async (itemId: string, patch: unknown) => run((u) => sum.updateActionItem(u, itemId, patch));
 export const sendActionItems = async (id: string, itemIds: string[], targetId: string) => run((u) => sum.sendActionItems(u, id, itemIds, targetId));
+/* Action items to each teamspace's task table (phase D) */
+export const reviewActionItems = async (id: string) => run((u) => tasks.reviewActionItems(u, id));
+export const confirmActionItems = async (id: string, input: unknown) => run((u) => tasks.confirmActionItems(u, id, input), "/meetings");
+export const createTasksTable = async (teamspaceId: string) => run(async (u) => { const t = await tasks.createTasksTable(u, teamspaceId); return { id: t.tableId, title: t.title }; });
+export const setTaskTable = async (teamspaceId: string, tableId: string | null) => run(async (u) => (await tasks.setTaskTable(u, teamspaceId, tableId), true));
+export const teamspaceTables = async (teamspaceId: string) => run((u) => tasks.listTeamspaceTables(u, teamspaceId));
+export const acceptSuggestion = async (itemId: string) => run((u) => tasks.acceptSuggestion(u, itemId), "/inbox");
+export const dismissSuggestion = async (itemId: string) => run(async (u) => (await tasks.dismissSuggestion(u, itemId), true), "/inbox");
 export const listTaskTargets = async (meetingId?: string) =>
   run(async (u) => ({ targets: await sum.listTaskTargets(u), defaultId: meetingId ? await sum.defaultTargetId(meetingId, u.workspaceId) : null }));
 export const tableFields = async (tableId: string) => run((u) => sum.tableFields(u, tableId));
