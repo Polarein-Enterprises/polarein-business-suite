@@ -61,6 +61,12 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
           )}
         </Row>
         <Row label="Owner">{view.owner?.name ?? "Unknown"}</Row>
+        {view.stats ? (
+          <Row label="Activity">
+            <span className="num">{view.stats.views} view{view.stats.views === 1 ? "" : "s"}</span> by {view.stats.viewers} {view.stats.viewers === 1 ? "person" : "people"}
+            {view.stats.lastEdit ? <span className="text-ink-3">, last edited {view.stats.lastEdit.name ? `by ${view.stats.lastEdit.name} ` : ""}on {fmtDate(view.stats.lastEdit.at, view.timeZone)}</span> : null}
+          </Row>
+        ) : null}
         <Row label="Project">
           {canEdit ? (
             <PagePicker value={view.linkedPage?.id ? { id: view.linkedPage.id, title: view.linkedPage.title } : null} onChange={(p) => void save({ linkedPageId: p?.id ?? null })} className="-ml-1.5" />

@@ -7,7 +7,7 @@ import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, 
 import { signStreamToken, verifyStreamToken } from "./rt-token";
 import { consentFor, effectiveProvider, patchMeetingSettings, readMeetingSettings, MEETING_DEFAULTS } from "./settings";
 import { templateInputSchema, titleFromPattern, STARTER_TEMPLATES } from "./templates";
-import { clock, coverageHoles, delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, speakerName, splitLong } from "./transcript";
+import { clock, companyOf, coverageHoles, delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, speakerName, splitLong } from "./transcript";
 import { signCollabToken, verifyCollabToken } from "../collab-token";
 
 test("settings: defaults for missing or bad keys; consent edits bump the version; {days} is filled", () => {
@@ -249,4 +249,12 @@ test("phase C: reveal of agenda, join link and attendee names; the client level 
   assert.equal(capLevel(null, "view"), null);
   const parts = clientParts(CLIENT_DEFAULT, none).filter((p) => p.on).map((p) => p.id);
   assert.deepEqual(parts, ["summary", "action_items"]);
+});
+
+test("phase F: company from an email domain (MT-7)", () => {
+  assert.equal(companyOf("neha@acme.com"), "Acme");
+  assert.equal(companyOf("neha@mail.acme-labs.co.in"), "Acme Labs");
+  assert.equal(companyOf("neha@gmail.com"), null);
+  assert.equal(companyOf(null), null);
+  assert.equal(companyOf("no-at-sign"), null);
 });

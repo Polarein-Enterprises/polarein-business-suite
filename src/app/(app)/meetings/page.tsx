@@ -101,6 +101,7 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
       upcoming={upcoming}
       rails={rails}
       scheduleContext={scheduleContext}
+      ask={canStart && settings.askEnabled}
       canStart={canStart}
       blocked={effectiveProvider(settings, await configuredProviders(user.workspaceId)) ? null : NO_PROVIDER}
       startContext={startContext}

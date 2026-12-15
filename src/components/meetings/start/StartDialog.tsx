@@ -16,10 +16,12 @@ import { IconAtRisk, IconCheck, IconCopy } from "@/components/ui/icons";
 import type { PlatformId } from "@/lib/integrations";
 import { LANGUAGE_LABEL, NO_AI_KEY } from "@/lib/meetings/settings";
 import { titleFromPattern } from "@/lib/meetings/templates";
-import { startMeeting } from "@/server/meeting-actions";
+import { addAttendees, startMeeting } from "@/server/meeting-actions";
 import { acquireCapture, canRecordOnline, hasMicrophone, NO_MIC, ONLINE_NEEDS_CHROME, setPendingCapture, type CaptureMode } from "../live/capture";
 import { AttendeePicker, type Attendee, type Person } from "./AttendeePicker";
-import { PagePicker, type PageRef } from "./PagePicker";
+import type { PageRef } from "./PagePicker";
+import { ClientPicker } from "./ClientPicker";
+import { ContextPicker, contextHint, contextInput, type ContextValue } from "./ContextPicker";
 import { PlatformNote, PlatformSelect, type PlatformChoice, type PlatformState } from "./PlatformPicker";
 
 export type Language = keyof typeof LANGUAGE_LABEL;
@@ -82,7 +84,7 @@ export function StartDialog({ open, onOpenChange, consentText, startContext, pla
   );
 }
 
-function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, platforms, isAdmin, teamspaces: _teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
+function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
   const router = useRouter();
   const ids = useId();
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
@@ -91,7 +93,9 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
   const [mode, setMode] = useState<CaptureMode>(t?.defaultMode === "online" && online ? "online" : "in_person");
   const [language, setLanguage] = useState<Language>(t?.defaultLanguage ?? defaultLanguage);
   const [attendees, setAttendees] = useState<Attendee[]>(() => attendeesFor(t, people));
-  const [page, setPage] = useState<PageRef | null>(startContext?.type === "page" ? { id: startContext.id, title: startContext.name } : null);
+  const [context, setContext] = useState<ContextValue>(startContext?.type === "teamspace" ? { type: "teamspace", id: startContext.id, name: startContext.name } : startContext?.type === "page" ? { type: "page", id: startContext.id, title: startContext.name } : { type: "personal" });
+  const page: PageRef | null = context.type === "page" && context.id ? { id: context.id, title: context.title } : null;
+  const [clients, setClients] = useState<string[]>([]);
   const [title, setTitle] = useState<string | null>(null); // null: follows the template's pattern
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +115,9 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
     setAttendees(attendeesFor(next, people));
   };
   const shownTitle = title ?? autoTitle(t, page, new Date(), timeZone);
-  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, linkedPageId: page?.id ?? null, platform: platform === "none" ? null : platform, ...(startContext?.type === "teamspace" ? { context: { type: "teamspace", id: startContext.id } } : {}), consent: true });
+  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, context: contextInput(context), platform: platform === "none" ? null : platform, consent: true });
+  /** Clients are added once the meeting exists (the owner may); a refusal doesn't undo the meeting. */
+  const addClients = (meetingId: string) => (clients.length ? addAttendees(meetingId, { userIds: clients }).then(() => undefined) : Promise.resolve());
 
   const start = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,6 +143,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
       return setBusy(null);
     }
     setPendingCapture(r.data.meetingId, handle);
+    await addClients(r.data.meetingId);
     router.push(`/meetings/${r.data.meetingId}`);
   };
 
@@ -147,12 +154,12 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
     setError(null);
     const r = await startMeeting(input("notes_only"));
     if (!r.ok) return (setError(r.error), setBusy(null), void (skipped.current = false));
+    await addClients(r.data.meetingId);
     router.push(`/meetings/${r.data.meetingId}`);
   };
 
   return (
     <form onSubmit={start} className="flex flex-col gap-4">
-      {startContext?.type === "teamspace" ? <p className="text-sm text-ink-3">In {startContext.name}. Everyone in this teamspace can open the meeting.</p> : null}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Type">{(f) => <TemplateSelect {...f} templates={templates} value={templateId} onChange={pickTemplate} />}</Field>
         <Field label="Language">{(f) => <LanguageSelect {...f} value={language} onChange={setLanguage} />}</Field>
@@ -191,10 +198,8 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
         <span className="text-sm font-medium text-ink-2">Attendees</span>
         <AttendeePicker people={people} value={attendees} onChange={setAttendees} />
       </div>
-      <div className="flex flex-col items-start gap-1.5">
-        <span className="text-sm font-medium text-ink-2">Project or client</span>
-        <PagePicker value={page} onChange={setPage} />
-      </div>
+      <ClientPicker value={clients} onChange={setClients} />
+      <Field label="Where it lives" hint={contextHint(context)}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
 
       <div className="flex flex-col gap-3 rounded-md border border-line bg-surface p-3">
         <p className="text-sm text-ink-2">{consentText}</p>
@@ -226,7 +231,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
         <DialogClose asChild>
           <Button variant="ghost">Cancel</Button>
         </DialogClose>
-        <Button type="submit" variant="primary" disabled={!consent || Boolean(busy)}>
+        <Button type="submit" variant="primary" disabled={!consent || Boolean(busy) || (context.type === "page" && !context.id)}>
           {busy === "start" ? "Starting…" : "Start meeting"}
         </Button>
       </div>

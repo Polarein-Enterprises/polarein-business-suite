@@ -234,6 +234,10 @@ export async function updateMeetingDetails(user: User, meetingId: string, raw: u
     }
     await meetingAudit(tx, user, meetingId, "updated", { fields: Object.keys(p) });
   });
+  void import("../analytics").then((x) => x.recordEdit(user.id, meetingId)).catch(() => undefined);
+  // A planned meeting's calendar event follows its title and time (sendUpdates=none: nobody is emailed).
+  const moved = (p.heldAt && p.heldAt.getTime() !== m0.heldAt.getTime()) || (p.scheduledEnd !== undefined && (p.scheduledEnd?.getTime() ?? null) !== (m0.scheduledEnd?.getTime() ?? null)) || (p.title !== undefined && p.title.trim() !== a.title);
+  if (m0.status === "scheduled" && moved) await (await import("./calendar")).pushProviderChange(user, meetingId, "update");
 }
 
 /** Replaces the attendee list, keeping each person's speaker label; new members get an inbox alert. */
@@ -345,7 +349,7 @@ export async function scheduleMeeting(user: User, raw: unknown) {
 }
 
 /** Cancels a planned meeting (owner only); attendees with accounts get an in-app note. The meeting stays in the list, struck through. */
-export async function cancelMeeting(user: User, meetingId: string) {
+export async function cancelMeeting(user: User, meetingId: string, opts: { fromCalendar?: boolean } = {}) {
   const a = await requireMeeting(user, meetingId, "full");
   if (a.meeting.status === "cancelled") return;
   if (a.meeting.status !== "scheduled") throw new MeetingError("CONFLICT", "Only a planned meeting can be cancelled.");
@@ -355,6 +359,8 @@ export async function cancelMeeting(user: User, meetingId: string) {
     await notify(tx, { workspaceId: user.workspaceId, userIds: people.flatMap((x) => (x.id ? [x.id] : [])), actorId: user.id, meetingId, sourceId: `meeting-cancelled:${meetingId}`, subject: `cancelled the meeting ${a.title}` });
     await meetingAudit(tx, user, meetingId, "cancelled");
   });
+  // The provider's event goes too (unless it was the provider that cancelled); a failure is noted on the meeting, not thrown.
+  if (!opts.fromCalendar) await (await import("./calendar")).pushProviderChange(user, meetingId, "cancel");
 }
 
 export const beginSchema = z.object({
@@ -954,7 +960,7 @@ export async function listMeetings(user: User, raw: unknown = {}) {
   return { items, nextCursor: more && last ? `${last.heldAt}_${last.id}` : null };
 }
 
-export type MeetingSearchHit = { id: string; title: string; heldAt: string; where: "Title" | "Notes" | "Summary" | "Transcript"; snippet: string; atMs: number | null; segmentId: string | null };
+export type MeetingSearchHit = { id: string; title: string; heldAt: string; where: "Title" | "Notes" | "Summary" | "Transcript" | "Speaker"; snippet: string; atMs: number | null; segmentId: string | null };
 
 /**
  * Search (MT-12): title, the person's own notes and every enhanced notepad they may read (the owner's, when the scope
@@ -965,19 +971,27 @@ export async function searchMeetings(user: User, q: string, limit = 20): Promise
   const query = z.string().trim().min(1).max(200).parse(q);
   const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const vis = await visibilityOf(user);
-  const rows = await db.execute<{ id: string; title: string; held_at: Date; owner_user_id: string; t_hit: boolean; notes_hit: string | null; sum_hit: string | null; seg_id: string | null; seg_text: string | null; seg_ms: number | null; spk_hit: string | null }>(sql`
+  const rows = await db.execute<{ id: string; title: string; held_at: Date; owner_user_id: string; t_hit: boolean; notes_hit: string | null; sum_hit: string | null; seg_id: string | null; seg_text: string | null; seg_ms: number | null; spk_id: string | null; spk_name: string | null; spk_text: string | null; spk_ms: number | null }>(sql`
     select m.id, p.title, m.held_at, m.owner_user_id,
       p.title ilike ${like} as t_hit,
       (select n.plain_text from meeting_notes n where n.meeting_id = m.id and n.user_id = ${user.id} and n.plain_text ilike ${like} limit 1) as notes_hit,
       (select s.overview || ' ' || coalesce((select string_agg(x->>'text', ' ') from jsonb_array_elements(s.key_points || s.decisions) x), '') from meeting_summaries s
          where s.meeting_id = m.id and s.is_current and (s.overview ilike ${like} or (s.key_points || s.decisions)::text ilike ${like}) limit 1) as sum_hit,
       seg.id as seg_id, seg.text as seg_text, seg.start_ms as seg_ms,
-      (select a.display_name from meeting_attendees a where a.meeting_id = m.id and a.display_name ilike ${like} limit 1) as spk_hit
+      spk.id as spk_id, spk.name as spk_name, spk.text as spk_text, spk.start_ms as spk_ms
     from meetings m join pages p on p.id = m.id
     left join lateral (
       select s.id, s.text, s.start_ms from transcript_segments s join transcripts t on t.id = s.transcript_id
       where t.meeting_id = m.id and not s.is_suppressed and s.text ilike ${like} order by s.start_ms limit 1
     ) seg on true
+    left join lateral (
+      -- A speaker's name (the attendee who owns the label, or the recorder for "us"): their first line.
+      select s.id, s.text, s.start_ms, coalesce(a.display_name, case when s.speaker_label = 'us' then ou.name end) as name
+      from transcript_segments s join transcripts t on t.id = s.transcript_id
+      left join meeting_attendees a on a.meeting_id = m.id and a.speaker_label = s.speaker_label
+      left join users ou on ou.id = m.owner_user_id
+      where t.meeting_id = m.id and not s.is_suppressed and coalesce(a.display_name, case when s.speaker_label = 'us' then ou.name end) ilike ${like} order by s.start_ms limit 1
+    ) spk on true
     where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and ${visibleSql(user, vis)}
     order by m.held_at desc limit 400`);
   const hits: MeetingSearchHit[] = [];
@@ -992,13 +1006,13 @@ export async function searchMeetings(user: User, q: string, limit = 20): Promise
     if (r.t_hit) hits.push({ ...base, where: "Title", snippet: r.title });
     else if (r.notes_hit) hits.push({ ...base, where: "Notes", snippet: cut(r.notes_hit) });
     else if (r.sum_hit) hits.push({ ...base, where: "Summary", snippet: cut(r.sum_hit) });
-    else if (r.seg_id || r.spk_hit) {
+    else if (r.seg_id || r.spk_id) {
       // The transcript is part of the scope: check it per meeting before showing a line from it.
       const { meetingAccess } = await import("./core");
       const acc = await meetingAccess(user, r.id);
       if (!acc?.scope.transcript) continue;
       if (r.seg_id) hits.push({ ...base, where: "Transcript", snippet: cut(r.seg_text ?? ""), atMs: Number(r.seg_ms), segmentId: r.seg_id });
-      else hits.push({ ...base, where: "Transcript", snippet: `Speaker: ${r.spk_hit}` });
+      else hits.push({ ...base, where: "Speaker", snippet: `${r.spk_name}: ${r.spk_text ?? ""}`.slice(0, 200), atMs: Number(r.spk_ms), segmentId: r.spk_id });
     }
   }
   return hits;
@@ -1040,8 +1054,18 @@ export async function getMeeting(user: User, meetingId: string) {
   // The owner's enhanced notes, for share recipients whose scope includes notes.
   const ownerNotes = !notepad && scope.notes ? (await db.select({ enhancedContent: meetingNotes.enhancedContent }).from(meetingNotes).where(and(eq(meetingNotes.meetingId, meetingId), eq(meetingNotes.userId, m.ownerUserId))))[0]?.enhancedContent ?? null : null;
   const { aiConfigured } = await import("./ai");
+  // Page analytics counters (7.4 page_stats), for people who can edit: views, and who last edited when.
+  const stats =
+    a.level === "edit" || a.level === "full"
+      ? ([
+          ...(await db.execute<{ views: number; viewers: number; le: Date | null; le_name: string | null }>(sql`
+            select coalesce(s.view_count, 0)::int views, (select count(*)::int from page_person_stats x where x.page_id = ${meetingId} and x.views > 0) viewers, s.last_edited_at le, e.name le_name
+            from (select 1) one left join page_stats s on s.page_id = ${meetingId} left join users e on e.id = s.last_edited_by`)),
+        ][0] ?? null)
+      : null;
   return {
     id: m.id,
+    stats: stats && { views: stats.views, viewers: stats.viewers, lastEdit: stats.le ? { name: stats.le_name, at: new Date(stats.le).toISOString() } : null },
     title: a.title,
     level: a.level,
     scope,

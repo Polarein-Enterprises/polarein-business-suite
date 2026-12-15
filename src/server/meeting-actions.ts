@@ -9,6 +9,7 @@ import { z } from "zod";
 import { signStreamToken, type RtRole } from "@/lib/meetings/rt-token";
 import type { MeetingSettings } from "@/lib/meetings/settings";
 import * as admin from "./meetings/admin";
+import * as ask from "./meetings/ask";
 import * as ctxs from "./meetings/context";
 import { MeetingError, workspaceMeta } from "./meetings/core";
 import * as link from "./meetings/link";
@@ -56,6 +57,8 @@ export const listMeetings = async (filter: unknown) => run((u) => svc.listMeetin
 export const listPageMeetings = async (pageId: string, cursor?: string) => run(async (u) => ({ ...(await svc.listMeetings(u, { linkedPageId: pageId, limit: 10, cursor })), timeZone: (await workspaceMeta(u.workspaceId)).timeZone }));
 export const listTeamspaceMeetings = async (teamspaceId: string, cursor?: string) => run((u) => svc.listMeetings(u, { teamspaceId, limit: 10, cursor }));
 export const searchMeetings = async (q: string) => run((u) => svc.searchMeetings(u, q));
+/** MT-19: a question answered from the meetings the person can open, with cited sources. */
+export const askMeetings = async (input: unknown) => run((u) => ask.askMeetings(u, input));
 export const getMeeting = async (id: string) => run((u) => svc.getMeeting(u, id));
 export const startMeeting = async (input: unknown) => run((u) => svc.startMeeting(u, input), "/meetings");
 export const regenerateJoinLink = async (id: string, platform?: "jitsi" | "google_meet" | "zoom" | "teams") => run(async (u) => { const r = await link.regenerateLink(u, id, platform); return r.ok ? { ok: true as const } : { ok: false as const, message: r.message }; }, "/meetings");

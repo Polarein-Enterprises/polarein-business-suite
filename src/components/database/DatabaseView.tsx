@@ -92,6 +92,8 @@ export type ViewProps = {
   /** The view can't be saved by this viewer (a shared view below Can edit, or database locked). */
   specReadOnly: boolean;
   commentCounts: Record<string, number>;
+  /** Rows made from a meeting action item: row id to meeting id (7.3), for the "From meeting" mark in table cells. */
+  meetingOrigins?: Record<string, string>;
   newRow: (templateId?: string | null) => void;
   adding: boolean;
   /** "Load more" for a group path (groupPath in src/lib/views/apply.ts) that shows `have` rows. */
@@ -148,6 +150,7 @@ function DatabaseViewInner({
   dbLocked = false,
   showDescription = true,
   commentCounts = {},
+  meetingOrigins = {},
   exportOff = false,
   meetingStrip = [],
 }: {
@@ -174,6 +177,7 @@ function DatabaseViewInner({
   showDescription?: boolean;
   /** Open comment threads per row (rows are pages; their comments live in the row's doc). */
   commentCounts?: Record<string, number>;
+  meetingOrigins?: Record<string, string>;
   /** 7.3: today's rows made from meeting action items (the pinned strip above the tabs). */
   meetingStrip?: StripRow[];
   /** Export is limited to owners and admins (Settings ▸ Security) and I'm neither. */
@@ -469,6 +473,7 @@ function DatabaseViewInner({
           dbLocked={locked}
           specReadOnly={specReadOnly}
           commentCounts={commentCounts}
+          meetingOrigins={meetingOrigins}
           newRow={newRow}
           adding={adding}
           loadMore={loadMore}

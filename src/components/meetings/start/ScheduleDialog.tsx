@@ -11,10 +11,11 @@ import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk } from "@/components/ui/icons";
-import { scheduleMeeting } from "@/server/meeting-actions";
+import { addAttendees, scheduleMeeting } from "@/server/meeting-actions";
 import { dayKey } from "../list/group";
 import { zonedToUtc } from "../list/sections";
 import { AttendeePicker, type Attendee } from "./AttendeePicker";
+import { ClientPicker } from "./ClientPicker";
 import { ContextPicker, contextHint, contextInput, type ContextValue } from "./ContextPicker";
 import { PlatformNote, PlatformSelect, type PlatformChoice } from "./PlatformPicker";
 import { TemplateSelect, attendeesFor, autoTitle, type MeetingFormContext, type StartContext } from "./StartDialog";
@@ -51,6 +52,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const [time, setTime] = useState(slot.time);
   const [minutes, setMinutes] = useState(30);
   const [attendees, setAttendees] = useState<Attendee[]>(() => attendeesFor(t, people));
+  const [clients, setClients] = useState<string[]>([]);
   const [agenda, setAgenda] = useState("");
   const [location, setLocation] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,6 +86,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
       agenda: agenda.trim() || undefined,
       location: location.trim() || undefined,
     });
+    if (r.ok && clients.length) await addAttendees(r.data.meetingId, { userIds: clients });
     setBusy(false);
     if (!r.ok) return setError(r.error);
     const link = r.data.link;
@@ -133,6 +136,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
         <AttendeePicker people={people} value={attendees} onChange={setAttendees} />
         <p className="text-sm text-ink-3">People in the firm get a note in their Inbox. Nothing is emailed.</p>
       </div>
+      <ClientPicker value={clients} onChange={setClients} />
       <Field label="Agenda (optional)">{(f) => <Textarea {...f} value={agenda} maxLength={5000} rows={3} placeholder="What to cover" onChange={(e) => setAgenda(e.target.value)} />}</Field>
 
       {error ? (

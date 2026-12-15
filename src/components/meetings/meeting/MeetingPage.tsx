@@ -69,6 +69,10 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
   const [title, setTitle] = useState(view.title);
   const [dialog, setDialog] = useState<"trash" | "transfer" | "move" | "reschedule" | "cancel" | "begin" | null>(null);
   const [copied, setCopied] = useState(false);
+  // "?begin=1" (the Record this? pop-up) opens Begin recording; it still asks for the consent tick.
+  useEffect(() => {
+    if (view.meeting.status === "scheduled" && view.level === "full" && new URLSearchParams(window.location.search).get("begin") === "1") (setDialog("begin"), window.history.replaceState(null, "", window.location.pathname));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const canEdit = view.level === "edit" || view.level === "full";
   const saveTitle = () => title.trim() !== view.title && void act(updateMeetingDetails(view.id, { title }), fail).then((r) => r !== undefined && onChanged());
   const m = view.meeting;
@@ -77,7 +81,7 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
   const tz = m.timeZone ?? view.timeZone;
   const when = `${fmtDate(m.heldAt, tz, { weekday: "short", day: "numeric", month: "short" })}, ${timeText({ id: view.id, status: m.status, heldAt: m.heldAt, scheduledEnd: m.scheduledEnd, summaryStatus: m.summaryStatus, joinUrl: m.joinUrl, recordedMs: m.recordedMs }, tz)}`;
   const joinable = Boolean(m.joinUrl) && (m.status === "scheduled" || m.status === "recording" || m.status === "paused");
-  const menu = view.level === "full" || (me.isAdmin && !view.isOwner);
+  const menu = true; // Export PDF is for everyone who can open the meeting; the rest of the menu checks level itself.
   const cancel = () => void act(cancelMeeting(view.id), fail).then((r) => (setDialog(null), r !== undefined && onChanged()));
   return (
     <header className="flex flex-col gap-3">
@@ -90,6 +94,8 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
           {view.level === "full" ? <MeetingShare view={view} fail={fail} /> : null}
           {menu ? (
             <Popover align="end" className="w-60 p-1" trigger={<IconButton label="More" icon={<IconMore size={16} />} />}>
+              <a href={`/meetings/${view.id}/export`} target="_blank" rel="noopener" className={menuItem}>Export PDF…</a>
+              {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>Add to calendar (.ics)</a> : null}
               {planned && view.level === "full" ? (
                 <>
                   <button type="button" onClick={() => setDialog("begin")} className={menuItem}>Begin recording…</button>

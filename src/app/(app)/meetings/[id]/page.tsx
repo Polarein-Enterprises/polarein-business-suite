@@ -9,6 +9,7 @@ import { getMeeting } from "@/server/meetings/service";
 import { teamspaceChoices } from "@/server/meetings/home";
 import { consentFor } from "@/lib/meetings/settings";
 import { workspaceMeta } from "@/server/meetings/core";
+import { recordViewFor } from "@/server/analytics";
 import { getCurrentUser } from "@/server/session";
 
 /*
@@ -30,6 +31,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     if (!m) notFound();
     return <TakeOver meetingId={id} />;
   }
+  recordViewFor(user, id); // 7.4 counters: the meeting page counts as a view (debounced 30 min per person)
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
   const seg = one(sp.seg);

@@ -26,6 +26,8 @@ export const meetingSettingsSchema = z.object({
   maxUploadMb: z.number().int().min(50).max(2000),
   /** The video platform "New meeting" uses until a person picks another (it remembers their last choice). */
   defaultPlatform: z.enum(PLATFORM_IDS),
+  /** MT-19: lets members ask questions across past meetings. */
+  askEnabled: z.boolean(),
 });
 export type MeetingSettings = z.infer<typeof meetingSettingsSchema>;
 
@@ -41,6 +43,7 @@ export const MEETING_DEFAULTS: MeetingSettings = {
   maxMeetingMinutes: 240,
   maxUploadMb: 500,
   defaultPlatform: "jitsi",
+  askEnabled: true,
 };
 
 /** The workspace's meeting settings, each bad or missing key falling back to its default. */

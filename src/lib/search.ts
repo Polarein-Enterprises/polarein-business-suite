@@ -3,7 +3,7 @@ import type { Level } from "./access";
 
 /** A title match (hit) or one of its ancestors, as the search query returns them. */
 export type SearchRow = { id: string; parentId: string | null; title: string; iconEmoji: string | null; kind: string; lastEditedAt: Date | null; hit: boolean };
-export type SearchHit = { id: string; title: string; iconEmoji: string | null; kind: string; parent: string | null };
+export type SearchHit = { id: string; title: string; iconEmoji: string | null; kind: string; parent: string | null; /** Where it opens when not /p/<id> (a meeting hit opens at the matching line). */ href?: string };
 
 /**
  * Hits the person can open (a level from src/lib/access.ts), most recently edited first. The parent's title

@@ -58,7 +58,8 @@ export async function resolveContext(user: User, raw: ContextInput | null | unde
     const a = access ?? defaultContextAccess({ type: "teamspace" });
     return { contextType: "teamspace", contextId: ctx.id, contextAccess: a, teamspaceId: ctx.id, linkedPageId: null, pageTeamspaceId: a === "follow" ? ctx.id : null };
   }
-  if (ctx.type === "calendar_event") return { ...PERSONAL, contextType: "calendar_event", contextId: ctx.id };
+  // 7.4's calendar tables don't exist yet, so an event id can't be checked: refuse rather than store one that points nowhere.
+  if (ctx.type === "calendar_event") throw new MeetingError("VALIDATION", "Calendar events can't be a meeting's place yet. Pick a teamspace or a page.");
   const p = await pageLevel(user, ctx.id);
   if (!p?.level || p.deleted || p.kind === "meeting") throw new MeetingError("VALIDATION", "Pick a page you can open.");
   const a: ContextAccess = p.restricted ? "invitees_only" : (access ?? defaultContextAccess({ type: ctx.type, sharedWithGuest: await pageSharedWithGuest(ctx.id), restricted: p.restricted }));
