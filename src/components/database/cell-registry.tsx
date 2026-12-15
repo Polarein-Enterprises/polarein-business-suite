@@ -15,6 +15,7 @@ import { cx } from "@/components/ui/cx";
 import { Cell, CellDisplay, type Person } from "./cells";
 import { FilterEditor } from "./toolbar/FilterEditor";
 import { ButtonActionListEditor } from "./ButtonConfig";
+import { SUBTABLE_TEMPLATES, templateOf, type SubtableTemplate } from "@/lib/subtable";
 import { buttonStepErrors, type ButtonAction } from "@/lib/buttons";
 
 export type ConfigEditorProps = { prop: AnyProp; config: PropConfig; set: (c: PropConfig) => void; props?: AnyProp[]; people?: Person[] };
@@ -362,6 +363,14 @@ const CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => ReactNode>> = {
       </>
     );
   },
+  subtable: ({ config, set }) => (
+    <>
+      <Row label="Each row's table">
+        {(id) => <Select id={id} value={templateOf({ config })} onChange={(template) => set({ ...config, subtable: { template } })} options={(Object.keys(SUBTABLE_TEMPLATES) as SubtableTemplate[]).map((k): [SubtableTemplate, string] => [k, `${SUBTABLE_TEMPLATES[k].label} (${SUBTABLE_TEMPLATES[k].hint})`])} />}
+      </Row>
+      <p className="text-sm text-ink-3">Every row gets its own table in its page, made from this template the first time it is opened. Tables that already exist keep their columns.</p>
+    </>
+  ),
   unique_id: ({ config, set }) => (
     <Row label="Prefix">
       {(id) => (

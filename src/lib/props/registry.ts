@@ -50,12 +50,12 @@ const FTYPES = ["number", "text", "boolean", "date", "person", "page", "list", "
 /** Every type, in menu order. */
 export const ALL_TYPES = [
   "title", "text", "number", "select", "multi_select", "status", "date", "person", "files", "checkbox", "url", "email", "phone",
-  "duration", "formula", "relation", "rollup", "created_time", "created_by", "edited_time", "edited_by", "unique_id", "button",
+  "duration", "formula", "relation", "rollup", "created_time", "created_by", "edited_time", "edited_by", "unique_id", "button", "subtable",
 ] as const satisfies readonly PropType[];
 /** Types a person can pick today: relation and rollup come with Phase 3, button with Phase 4. */
 export const PROP_TYPES: readonly [PropType, ...PropType[]] = [
   "title", "text", "number", "select", "multi_select", "status", "date", "person", "files", "checkbox", "url", "email", "phone",
-  "duration", "formula", "relation", "rollup", "button", "created_time", "created_by", "edited_time", "edited_by", "unique_id",
+  "duration", "formula", "relation", "rollup", "button", "subtable", "created_time", "created_by", "edited_time", "edited_by", "unique_id",
 ];
 
 export const hasOptions = (t: PropType) => t === "select" || t === "multi_select" || t === "status";
@@ -472,6 +472,24 @@ export const REGISTRY: Record<PropType, PropDef> = {
     compare: (_, a, b) => (typeof a === "number" && typeof b === "number" ? a - b : textCompare(a, b)),
     toFormula: (_, v) => (v ?? null) as FValue,
     defaultWidth: 160,
+  }),
+  subtable: def({
+    label: "Sub-table",
+    group: "advanced",
+    editable: false, // the cell opens the row's own table (server/subtable.ts); its value is the item count, read into row.computed
+    configSchema: z.object({ subtable: z.object({ template: z.string().max(40) }).optional() }) as z.ZodType<PropConfig>,
+    valueSchema: z.unknown(),
+    read: (row, prop) => {
+      const v = row.computed?.[prop.id] as { n?: unknown } | null | undefined;
+      return typeof v?.n === "number" ? v.n : null;
+    },
+    text: (_, v) => (typeof v === "number" ? `${v} item${v === 1 ? "" : "s"}` : ""),
+    compare: numCompare,
+    ops: NUMBER_OPS,
+    calcs: NUM_CALCS,
+    toFormula: (_, v) => (typeof v === "number" ? v : null),
+    csvOut: (_, v) => (typeof v === "number" ? String(v) : ""),
+    defaultWidth: 150,
   }),
   button: def({
     label: "Button",

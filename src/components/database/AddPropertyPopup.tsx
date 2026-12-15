@@ -21,7 +21,7 @@ import { PropEditor } from "./PropEditor";
 
 const GROUPS: { title: string; types: PropType[] }[] = [
   { title: "Basic", types: ["text", "number", "select", "multi_select", "status", "date", "person", "files", "checkbox", "url", "phone", "email"] },
-  { title: "Advanced", types: ["relation", "rollup", "formula", "button", "unique_id", "created_time", "created_by", "edited_time", "edited_by", "duration"] },
+  { title: "Advanced", types: ["relation", "rollup", "formula", "button", "subtable", "unique_id", "created_time", "created_by", "edited_time", "edited_by", "duration"] },
 ];
 /** Words that find a type besides its name. */
 const SYNONYMS: Partial<Record<PropType, string>> = {
@@ -29,11 +29,11 @@ const SYNONYMS: Partial<Record<PropType, string>> = {
   multi_select: "tag tags labels multiple categories", status: "state progress stage todo done", date: "time day deadline due calendar when", person: "user people member assignee owner who",
   files: "media file attachment image upload document photo", checkbox: "boolean toggle tick done yes no", url: "link website web address href", phone: "telephone mobile call tel",
   email: "mail address", relation: "link connect reference lookup database", rollup: "aggregate sum count summary", formula: "calculate compute expression function",
-  button: "action click run trigger", unique_id: "id number identifier autoincrement serial", created_time: "created date added when", created_by: "author creator who added",
+  button: "action click run trigger", subtable: "nested table checklist items children inside row subtasks", unique_id: "id number identifier autoincrement serial", created_time: "created date added when", created_by: "author creator who added",
   edited_time: "modified updated changed date", edited_by: "modified updated changed who editor", duration: "hours minutes length elapsed timer",
 };
 /** Types that open Edit property after creation. */
-const NEEDS_SETUP = new Set<PropType>(["number", "select", "multi_select", "status", "relation", "rollup", "formula", "button"]);
+const NEEDS_SETUP = new Set<PropType>(["number", "select", "multi_select", "status", "relation", "rollup", "formula", "button", "subtable"]);
 
 const matches = (t: PropType, q: string) => !q || `${TYPE_LABEL[t]} ${SYNONYMS[t] ?? ""}`.toLowerCase().includes(q.toLowerCase());
 const COLS = 2;

@@ -50,6 +50,12 @@ function InlineTableView({
   const [creating, setCreating] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const claimed = useRef(false);
+  // A link from a Sub-table cell (Cmd-click) lands on #db-<id>: the page body renders after load, so scroll once it has.
+  useEffect(() => {
+    if (!databaseId || window.location.hash !== `#db-${databaseId}`) return;
+    const t = setTimeout(() => document.getElementById(`db-${databaseId}`)?.scrollIntoView({ block: "start" }), 600);
+    return () => clearTimeout(t);
+  }, [databaseId, viewId]);
 
   const create = useCallback(
     (template?: string) => {
@@ -113,7 +119,7 @@ function InlineTableView({
       </div>
     );
   return (
-    <div contentEditable={false} className="my-2 w-full min-w-0">
+    <div id={`db-${databaseId}`} contentEditable={false} className="my-2 w-full min-w-0 scroll-mt-20">
       {note ? <p role="status" className="mb-1 text-xs text-ink-3">{note}</p> : null}
       <EmbeddedDatabaseView key={databaseId} databaseId={databaseId} viewId={viewId} compact onSwitch={editable ? onView : undefined} />
     </div>

@@ -107,7 +107,7 @@ export function isHoneypotTripped(value: unknown): boolean {
 }
 
 // person: a public form would list the workspace's people to anyone with the link.
-const UNSUPPORTED_FORM_TYPES = new Set(["person", "formula", "rollup", "relation", "button", "created_time", "created_by", "edited_time", "edited_by", "unique_id"]);
+const UNSUPPORTED_FORM_TYPES = new Set(["person", "formula", "rollup", "relation", "button", "subtable", "created_time", "created_by", "edited_time", "edited_by", "unique_id"]);
 
 export function isFormEligibleProp(prop: Pick<Prop, "type">): boolean {
   return !UNSUPPORTED_FORM_TYPES.has(prop.type);

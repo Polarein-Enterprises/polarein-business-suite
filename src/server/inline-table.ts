@@ -7,7 +7,7 @@
  */
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { BUILTIN_TEMPLATES, instantiate } from "@/lib/db-templates";
-import { parseConfig as parsePropConfig, statusDefaults } from "@/lib/props/registry";
+import { defaultOptions, parseConfig as parsePropConfig, statusDefaults } from "@/lib/props/registry";
 import type { Prop } from "@/lib/props/types";
 import { seedTypes } from "@/lib/simple-table";
 import { defaultSpec, validateViewSpec } from "@/lib/views/spec";
@@ -28,7 +28,7 @@ export const startTemplate = (key?: string) => (key && key !== "blank" && key !=
 /** Creates the database (columns, a first view, seed rows) under `host`. Returns the database and its first view. */
 export async function insertInlineDatabase(
   tx: Tx,
-  o: { host: InlineHost; userId: string; blockId: string; title?: string; template?: string; seed?: InlineSeed },
+  o: { host: InlineHost; userId: string; blockId: string; title?: string; template?: string; seed?: InlineSeed; /** Exact columns (the first is the title), e.g. a Sub-table column's template. */ columns?: { name: string; type: Prop["type"]; options?: Prop["options"] }[] },
 ) {
   const { host, userId } = o;
   const tpl = o.seed ? undefined : startTemplate(o.template);
@@ -65,7 +65,9 @@ export async function insertInlineDatabase(
         // A converted grid gets a Status column too, unless it already had one.
         ...(seeded.some((n) => n.toLowerCase() === "status") ? [] : [{ id: crypto.randomUUID(), ...status }]),
       ])
-    : tpl
+    : o.columns
+      ? keyed(o.columns.map((c) => ({ id: crypto.randomUUID(), name: c.name, type: c.type, options: c.options ?? defaultOptions(c.type) })))
+      : tpl
       ? keyed(compileAll(instantiate(tpl.definition).props).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: parsePropConfig(p.type, p.config) })))
       : keyed([
           { id: crypto.randomUUID(), name: "Name", type: "title" as const, options: [] },

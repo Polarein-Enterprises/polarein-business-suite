@@ -46,6 +46,8 @@ export function propType(prop: Prop): T {
       if (fn === "show_original" || fn === "show_unique") return list(ANY);
       return fn ? N : ANY;
     }
+    case "subtable":
+      return N;
     case "button":
       return EMPTY;
     default:

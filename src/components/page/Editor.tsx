@@ -26,7 +26,7 @@ import {
 } from "@blocknote/react";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence } from "motion/react";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 import { commentSchema, DirectoryContext, pageSchema, type PageEditor } from "@/components/editor/blocks";
@@ -201,6 +201,14 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
   const hoverComment = level === "comment" && !commentsOnly;
   // The live editor, for the + Component gallery in the status line (page components, docs/components-catalogue.md).
   const [galleryEditor, setGalleryEditor] = useState<GalleryEditor | null>(null);
+  // Stable: CollabEditor re-announces its editor whenever this changes, and the announcement sets state here (a render loop otherwise).
+  const announce = useCallback(
+    (ed: GalleryEditor | null) => {
+      setGalleryEditor(ed);
+      onEditor?.(ed);
+    },
+    [onEditor],
+  );
   return (
     <DirectoryContext.Provider value={dir}>
       <HostPageContext.Provider value={pageId}>
@@ -220,10 +228,7 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
             onCloseComments={() => setCommentsOpen(false)}
             target={target}
             onClearTarget={() => setTarget(null)}
-            onEditor={(ed) => {
-              setGalleryEditor(ed);
-              onEditor?.(ed);
-            }}
+            onEditor={announce}
             embedded={embedded}
           />
         ) : (

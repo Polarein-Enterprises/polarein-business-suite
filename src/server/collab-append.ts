@@ -15,7 +15,9 @@ export type AppendBlock =
   | { type: "heading"; text: string; level?: 1 | 2 | 3 }
   | { type: "bulletListItem" | "quote"; text: string }
   | { type: "checkListItem"; text: string; checked?: boolean }
-  | { type: "image" | "audio" | "video" | "file"; url: string; name: string };
+  | { type: "image" | "audio" | "video" | "file"; url: string; name: string }
+  /** An inline database block (components/editor/blocks/tableBlock.tsx); `id` is the block id the database remembers as its `block`. */
+  | { type: "inlineTable"; id: string; databaseId: string; viewId: string };
 
 /**
  * Adds the blocks at the end of BlockNote's single top-level blockGroup, as y-prosemirror would write
@@ -34,9 +36,13 @@ export function appendToDoc(doc: Y.Doc, blocks: AppendBlock[]) {
       g.length,
       blocks.map((b) => {
         const container = new Y.XmlElement("blockContainer");
-        container.setAttribute("id", randomUUID());
+        container.setAttribute("id", b.type === "inlineTable" ? b.id : randomUUID());
         const node = new Y.XmlElement(b.type);
-        if ("text" in b) {
+        if (b.type === "inlineTable") {
+          node.setAttribute("databaseId", b.databaseId);
+          node.setAttribute("viewId", b.viewId);
+          node.setAttribute("hostBlock", b.id);
+        } else if ("text" in b) {
           const text = new Y.XmlText();
           text.insert(0, b.text, b.type === "paragraph" && b.href ? { link: { href: b.href } } : undefined);
           node.insert(0, [text]);

@@ -1,6 +1,6 @@
 import type { FilterGroup } from "@/lib/views/spec"; // 1C defines it (§3.4)
 export type PropType = "title"|"text"|"number"|"select"|"multi_select"|"status"|"date"|"person"|"files"|"checkbox"
-  |"url"|"email"|"phone"|"duration"|"formula"|"relation"|"rollup"|"created_time"|"created_by"|"edited_time"|"edited_by"|"unique_id"|"button";
+  |"url"|"email"|"phone"|"duration"|"formula"|"relation"|"rollup"|"created_time"|"created_by"|"edited_time"|"edited_by"|"unique_id"|"button"|"subtable";
 export type OptionColor = "gray"|"blue"|"pink"|"olive"|"teal"|"green"|"amber"|"red"|"purple"|"orange";
 export type PropOption = { id: string; name: string; color: OptionColor; group?: "todo"|"in_progress"|"complete" };
 export type NumberFormat = { kind: "number"|"commas"|"percent"|"currency"; currency?: string /* ISO 4217 */; decimals?: number|null /* null = auto */;
@@ -37,6 +37,8 @@ export type PropConfig = {
   /** `parentItem` / `blockedBy` (L1): the "Parent item" side of sub-items, the "Blocked by" side of dependencies. */
   relation?: { databaseId: string; pairedPropId: string|null; limit: 1|null; parentItem?: boolean; blockedBy?: boolean; /** Name for the column a new two-way relation ("auto") adds on the target table; not stored. */ pairedName?: string }; // Phase 3
   rollup?: { relationPropId: string; targetPropId: string; fn: CalcFn; filter?: FilterGroup; format?: NumberFormat; /** The target column's type, set on save (a duration target shows hh:mm). */ targetType?: PropType }; // Phase 3
+  /** The template every row's table is made from (src/lib/subtable.ts SUBTABLE_TEMPLATES); a new column starts as a checklist. */
+  subtable?: { template: string };
   button?: { label: string; actions: unknown[] };                                         // Phase 4
 };
 export type Prop = { id: string; name: string; type: PropType; options: PropOption[]; config: PropConfig; description: string|null };

@@ -51,6 +51,7 @@ import { allRows as allRowsOf, useRowOpen } from "./cards";
 import { isTypingTarget } from "@/lib/typing-target";
 import { AddColumn, addPropRow, TypeGrid, TYPE_LIST } from "../AddPropertyPopup";
 import { TitleSettings } from "../TitleSettings";
+import { CellCommandsContext, SubtableExpand, type CellCommands } from "../SubtableCell";
 import { fitWidth, MAX_COL, MIN_COL, startColumnResize } from "./useColumnResize";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
@@ -141,21 +142,20 @@ export function TableView(view: ViewProps) {
   const { data } = state;
   const grouped = !!spec.group && !(data.groups.length === 1 && data.groups[0].key === ALL);
   const parentProp = parentItemProp(state.props, databaseId);
+  /** Sub-table cells open under their row: `rowId:propId` to the table's id (or "" until the first load knows it). */
+  const [subOpen, setSubOpen] = useState<Record<string, string>>({});
+  const toggleSub2 = (rowId: string, propId: string, db?: string) =>
+    setSubOpen((o) => {
+      const k = `${rowId}:${propId}`;
+      if (k in o && !db) return Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
+      return { ...o, [k]: db ?? "" };
+    });
   const [collapsedSubs, setCollapsedSubs] = useState<Set<string>>(() => new Set());
   const toggleSub = (id: string) => setCollapsedSubs((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set(s).add(id)));
 
   // Frozen columns stick to the left edge; their offsets add up the widths before them.
   const frozenLeft = new Map<string, number>();
   cols.slice(0, frozenN).reduce((x, p) => (frozenLeft.set(p.id, x), x + widthOf(p)), GUTTER);
-  const setOptions = (propId: string) => (options: PropOption[]) => act(mapProp(propId, (p) => ({ ...p, options })), () => updateProp(propId, { options }));
-  const calcFor = (propId: string) => (fn: ViewSpec["calcs"][string] | null) => {
-    const calcs = { ...spec.calcs };
-    if (fn) calcs[propId] = fn;
-    else delete calcs[propId];
-    setSpec({ calcs });
-  };
-
-  // Conditional colour rules.
   // Cells are memoised (cells.tsx) so a selection or menu change doesn't re-render every cell: their handlers keep one identity per key
   // but always run the body of the latest render.
   const liveFns = useRef(new Map<string, (...a: never[]) => unknown>());
@@ -166,6 +166,15 @@ export function TableView(view: ViewProps) {
     if (!stub) stubFns.current.set(key, (stub = (...a) => liveFns.current.get(key)!(...a)));
     return stub as F;
   };
+  const setOptions = (propId: string) => (options: PropOption[]) => act(mapProp(propId, (p) => ({ ...p, options })), () => updateProp(propId, { options }));
+  const calcFor = (propId: string) => (fn: ViewSpec["calcs"][string] | null) => {
+    const calcs = { ...spec.calcs };
+    if (fn) calcs[propId] = fn;
+    else delete calcs[propId];
+    setSpec({ calcs });
+  };
+
+  // Conditional colour rules.
   const compiledRules = useMemo(() => {
     if (!spec.colorRules.length) return [];
     const ctx: ViewCtx = { me: "", timeZone: "Asia/Kolkata", weekStart: "monday", now: new Date(), people: new Map(people.map((p) => [p.id, p.name])) };
@@ -246,12 +255,12 @@ export function TableView(view: ViewProps) {
   const frozenWidth = cols.slice(0, frozenN).reduce((x, p) => x + widthOf(p), GUTTER);
   useLayoutEffect(() => {
     const w = wrapRef.current;
-    const cell = focus && w?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"]`);
+    const cell = focus && w?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"][data-grid-of="${databaseId}"]`);
     if (!w || !cell || !focus) return;
     const box = w.getBoundingClientRect();
     const c = cell.getBoundingClientRect();
-    const head = w.querySelector("thead")?.getBoundingClientRect().height ?? 0;
-    const foot = w.querySelector("tfoot")?.getBoundingClientRect().height ?? 0;
+    const head = w.querySelector(":scope > table > thead")?.getBoundingClientRect().height ?? 0;
+    const foot = w.querySelector(":scope > table > tfoot")?.getBoundingClientRect().height ?? 0;
     const top = box.top + w.clientTop + head;
     const bottom = box.top + w.clientTop + w.clientHeight - foot;
     if (c.top < top) w.scrollTop -= top - c.top;
@@ -439,7 +448,7 @@ export function TableView(view: ViewProps) {
       if (row) openRow(row);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const cell = wrapRef.current?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"]`);
+      const cell = wrapRef.current?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"][data-grid-of="${databaseId}"]`);
       const ctrl = cell?.querySelector<HTMLElement>("input, button, a, select");
       ctrl?.focus();
       if (ctrl?.tagName === "BUTTON") ctrl.click();
@@ -461,7 +470,7 @@ export function TableView(view: ViewProps) {
       clearSelection();
     } else if (e.key.length === 1 && !mod && !e.altKey) {
       // Typing starts editing the focused cell (text replaces it; a picker opens with the key in its search).
-      const cell = wrapRef.current?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"]`);
+      const cell = wrapRef.current?.querySelector<HTMLElement>(`[data-grid-cell="${focus.r}:${focus.c}"][data-grid-of="${databaseId}"]`);
       const ctrl = cell?.querySelector<HTMLElement>("input:not([type=checkbox])") ?? cell?.querySelector<HTMLElement>("button");
       if (ctrl instanceof HTMLInputElement) (ctrl.focus(), ctrl.select());
       else if (ctrl) (ctrl.focus(), ctrl.click());
@@ -516,8 +525,8 @@ export function TableView(view: ViewProps) {
       const rIdx = rowIdx.get(r.id) ?? i;
       const rc = rowColor(r);
       return (
+        <Fragment key={r.id}>
         <tr
-          key={r.id}
           style={{ "--i": i, ...(rc ? { borderLeft: `2px solid ${rc}` } : {}) } as React.CSSProperties}
           className={cx(
             "enter group transition-colors hover:bg-hover hover:[--row-bg:color-mix(in_oklch,var(--ink)_4%,var(--canvas))]",
@@ -575,6 +584,7 @@ export function TableView(view: ViewProps) {
               <td
                 key={p.id}
                 data-grid-cell={`${rIdx}:${cIdx}`}
+                data-grid-of={databaseId}
                 // A click inside a one-column range keeps it, so the editor that opens sets every cell in it.
                 onMouseDown={(e) => (!e.shiftKey && sel && sel.r1 > sel.r0 && sel.c0 === cIdx && sel.c1 === cIdx && selected ? undefined : selectAt(rIdx, cIdx, e.shiftKey))}
                 style={{ ...cellStyle(p), ...(cc ? { color: cc } : {}) }}
@@ -600,6 +610,8 @@ export function TableView(view: ViewProps) {
                     <TitleInput
                       readOnly={ro || derived}
                       data-row-title={r.id}
+                      slashRow={r.id}
+                      slashProp={p.id}
                       aria-label={`${p.name} of row`}
                       title={derived ? "This title is derived from the table's title settings" : undefined}
                       value={r.title}
@@ -674,6 +686,17 @@ export function TableView(view: ViewProps) {
           })}
           <td />
         </tr>
+        {cols.filter((p) => p.type === "subtable" && `${r.id}:${p.id}` in subOpen).map((p) => {
+          const db = (r.computed?.[p.id] as { db?: string } | undefined)?.db ?? subOpen[`${r.id}:${p.id}`];
+          return (
+            <tr key={`sub:${p.id}`} className="border-b border-(--row-line)">
+              <td colSpan={cols.length + 2} className="p-0">
+                {db ? <SubtableExpand databaseId={db} title={`${p.name} · ${r.title || "Untitled"}`} onClose={() => toggleSub2(r.id, p.id)} onChanged={() => void act((s) => s, async () => ({ ok: true as const }))} /> : <p className="px-9 py-2 text-sm text-ink-3">Opening…</p>}
+              </td>
+            </tr>
+          );
+        })}
+        </Fragment>
       );
     });
 
@@ -839,7 +862,7 @@ export function TableView(view: ViewProps) {
           ...(schemaLocked || title ? [] : [A("dupcol", "Duplicate", <IconCopy size={14} />, () => duplicateColumn(selProp))]),
           ...(specReadOnly ? [] : [A("hide", "Hide", <IconEyeOff size={14} />, () => setSpec({ props: spec.props.map((v) => (v.id === selProp.id ? { ...v, visible: false } : v)) }))]),
           ...(specReadOnly ? [] : [A("freeze", "Freeze up to here", <IconLock size={14} />, () => setSpec({ frozen: spec.frozen === selIdx + 1 ? 0 : selIdx + 1 }), { on: spec.frozen === selIdx + 1 }), A("wrap", wrapOf(selProp) ? "Unwrap text" : "Wrap text", <IconText size={14} />, () => toggleColWrap(selProp.id), { on: wrapOf(selProp) })]),
-          ...(specReadOnly ? [] : [A("calc", "Calculate", <IconNumber size={14} />, () => clickIn(`tfoot tr td:nth-child(${selIdx + 2}) button`))]),
+          ...(specReadOnly ? [] : [A("calc", "Calculate", <IconNumber size={14} />, () => clickIn(`:scope > table > tfoot tr td:nth-child(${selIdx + 2}) button`))]),
           ...(schemaLocked ? [] : [A("delcol", "Delete", <IconTrash size={14} />, () => colAction(selProp.id, "delete"), { danger: true })]),
         ],
       };
@@ -871,7 +894,26 @@ export function TableView(view: ViewProps) {
     };
   })();
 
+  const cmds: CellCommands = {
+    databaseId,
+    editable: !ro,
+    schemaLocked,
+    hasSubtable: state.props.some((p) => p.type === "subtable"),
+    openRow: (id) => {
+      const r = rowById.get(id);
+      if (r) openRow(r);
+    },
+    turnInto: (propId) => colAction(propId, "type"),
+    addColumn: () => clickIn("[data-add-col] button"),
+    addSubtableColumn: async () => {
+      if (await addPropRow(act, databaseId, "Table", "subtable")) say("Added a Table column. Click a cell to open its table here.");
+    },
+    say: (t) => say(t),
+    opened: subOpen,
+    toggle: toggleSub2,
+  };
   return (
+    <CellCommandsContext.Provider value={cmds}>
     <div className="flex flex-col">
       <div className="pbs-collapse" inert={present || undefined}>
         <div className="min-h-0 overflow-hidden">
@@ -1021,6 +1063,7 @@ export function TableView(view: ViewProps) {
       <BulkBar v={view} sel={rowSel} onStep={record} />
       {view.toast ? null : <UndoStatus status={localToast.status} toast />}
     </div>
+    </CellCommandsContext.Provider>
   );
 }
 

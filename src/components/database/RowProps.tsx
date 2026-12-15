@@ -10,7 +10,7 @@ import { IconTable } from "@/components/ui/icons";
 import { Cell, TYPE_ICON, type Person } from "./cells";
 
 const isBlank = (v: unknown) => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
-const NO_PLACEHOLDER = new Set<string>(["checkbox", "formula", "rollup", "button", "created_time", "edited_time", "created_by", "edited_by", "unique_id"]);
+const NO_PLACEHOLDER = new Set<string>(["checkbox", "formula", "rollup", "button", "subtable", "created_time", "edited_time", "created_by", "edited_by", "unique_id"]);
 
 export function RowProps({
   rowId,

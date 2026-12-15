@@ -78,6 +78,10 @@ export function propValue(p: Prop, row: Row, ctx: EvalCtx): FValue {
       });
     case "button":
       return null;
+    case "subtable": {
+      const v = row.computed?.[p.id] as { n?: unknown } | null | undefined;
+      return typeof v?.n === "number" ? v.n : null; // the item count (server/subtable.ts fills it in on read)
+    }
   }
   if (raw === null || raw === undefined) return p.type === "checkbox" ? false : null;
   switch (p.type) {

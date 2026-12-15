@@ -334,7 +334,7 @@ function PresetValuesEditor({
   values: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
 }) {
-  const editable = props.filter((p) => p.type !== "title" && p.type !== "formula" && p.type !== "rollup" && p.type !== "button" && !p.type.startsWith("created_") && !p.type.startsWith("edited_") && p.type !== "unique_id");
+  const editable = props.filter((p) => p.type !== "title" && p.type !== "formula" && p.type !== "rollup" && p.type !== "button" && p.type !== "subtable" && !p.type.startsWith("created_") && !p.type.startsWith("edited_") && p.type !== "unique_id");
   const entries = Object.entries(values);
   const addField = () => {
     const unused = editable.find((p) => !(p.id in values));

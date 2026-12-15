@@ -26,6 +26,7 @@ import {
   IconSearch,
   IconSelect,
   IconSliders,
+  IconTable,
   IconStatus,
   IconText,
   IconUpload,
@@ -40,6 +41,7 @@ import { RelationCell, RelationDisplay, useGridReturn } from "./RelationCell"; /
 import type { LinkItem } from "@/server/relations";
 import { RunActionButton } from "./ButtonConfig"; // 4B
 import { buttonActionsListSchema } from "@/lib/buttons";
+import { SubtableCell, useSlash } from "./SubtableCell";
 
 export type Person = { id: string; name: string };
 type Prop = AnyProp;
@@ -63,6 +65,7 @@ export const TYPE_ICON: Record<PropType, (p: IconProps) => ReactNode> = {
   relation: IconArrowUpRight,
   rollup: IconSearch,
   button: IconPlay,
+  subtable: IconTable,
   created_time: IconClock,
   edited_time: IconClock,
   created_by: IconUser,
@@ -101,38 +104,45 @@ function DraftInput({
   onCommit,
   parse,
   onDone,
+  slashRow,
+  slashProp,
   ...rest
-}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; onDone?: () => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; onDone?: () => void; /** The row and column of a Title or Text cell: "/" opens the row's command menu (SubtableCell.tsx). */ slashRow?: string; slashProp?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
   const ref = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(value);
   useEffect(() => {
     if (document.activeElement !== ref.current) setDraft(value);
   }, [value]);
+  const slash = useSlash({ rowId: slashRow, propId: slashProp, readOnly: rest.readOnly, inputRef: ref, reset: () => setDraft(value) });
   const commit = () => {
     if (draft === value) return;
     if (parse && !parse(draft)) return setDraft(value);
     onCommit(draft);
   };
   return (
-    <input
-      ref={ref}
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => (commit(), onDone?.())}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") ref.current?.blur();
-        if (e.key === "Escape") {
-          setDraft(value);
-          requestAnimationFrame(() => ref.current?.blur());
-        }
-      }}
-      className={inputClass}
-      {...rest}
-    />
+    <>
+      <input
+        ref={ref}
+        value={draft}
+        onChange={(e) => (slash.change(e.target.value, draft), setDraft(e.target.value))}
+        onBlur={() => (commit(), onDone?.())}
+        onKeyDown={(e) => {
+          if (slash.key(e)) return e.preventDefault();
+          if (e.key === "Enter") ref.current?.blur();
+          if (e.key === "Escape") {
+            setDraft(value);
+            requestAnimationFrame(() => ref.current?.blur());
+          }
+        }}
+        className={inputClass}
+        {...rest}
+      />
+      {slash.menu}
+    </>
   );
 }
 
-export function TitleInput({ value, onCommit, ...rest }: { value: string; onCommit: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+export function TitleInput({ value, onCommit, ...rest }: { value: string; onCommit: (v: string) => void; slashRow?: string; slashProp?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
   return <DraftInput value={value} onCommit={onCommit} placeholder="Untitled" maxLength={500} {...rest} />;
 }
 
@@ -230,7 +240,7 @@ export const Cell = memo(function Cell({
     case "title":
       return null;
     case "text":
-      return <DraftInput aria-label={label} value={(value as string) ?? ""} onCommit={(v) => onChange(v || null)} />;
+      return <DraftInput aria-label={label} value={(value as string) ?? ""} onCommit={(v) => onChange(v || null)} slashRow={row?.id} slashProp={prop.id} />;
     case "url":
       return <LinkCell value={value} label={label} onChange={onChange} open="Open" href={(v) => (/^[a-z]+:/i.test(v) ? v : v.includes("@") ? `mailto:${v}` : `https://${v}`)} />;
     case "email":
@@ -258,6 +268,8 @@ export const Cell = memo(function Cell({
       return <FilesCell prop={prop} value={value} label={label} onChange={onChange} rowId={row?.id} />;
     case "relation":
       return <RelationCell prop={prop} value={value} rowId={row?.id} label={label} onLinks={onLinks} />;
+    case "subtable":
+      return <SubtableCell prop={prop} row={row} label={label} />;
     case "button": {
       const cfg = prop.config?.button;
       const parsed = buttonActionsListSchema.safeParse(cfg?.actions ?? []);
@@ -270,7 +282,7 @@ export const Cell = memo(function Cell({
     default:
       return <CellDisplay prop={prop} value={row ? valueOf(row, prop) : value} people={people} />;
   }
-}
+});
 
 /** A value shown read-only: computed and automatic types, and any type where editing isn't allowed. */
 export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
@@ -288,7 +300,7 @@ export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknow
   const text = REGISTRY[prop.type] ? textOf(prop, value, { people: map }) : "";
   const numeric = typeof value === "number" || prop.type === "unique_id";
   return <span className={cx("flex h-9 min-w-0 items-center px-2 text-ink-2", numeric && "num justify-end")}><span className="truncate">{text}</span></span>;
-});
+}
 
 function Picker({ label, display, children, open, setOpen }: { label: string; display: ReactNode; children: ReactNode; open: boolean; setOpen: (o: boolean) => void }) {
   const back = useGridReturn();

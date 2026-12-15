@@ -34,3 +34,14 @@ test("an empty page gets its blockGroup", () => {
   const blocks = ServerBlockNoteEditor.create().yDocToBlocks(doc, "document-store") as any[];
   assert.equal(blocks[0].content[0].text, "first");
 });
+
+test("an inline table block carries its database and the block id it was made for", () => {
+  const doc = new Y.Doc();
+  appendToDoc(doc, [{ type: "inlineTable", id: "blk-1", databaseId: "db-1", viewId: "v-1" }]);
+  const group = doc.getXmlFragment("document-store").get(0) as import("yjs").XmlElement;
+  const container = group.get(0) as import("yjs").XmlElement;
+  const node = container.get(0) as import("yjs").XmlElement;
+  assert.equal(container.getAttribute("id"), "blk-1");
+  assert.equal(node.nodeName, "inlineTable");
+  assert.deepEqual([node.getAttribute("databaseId"), node.getAttribute("viewId"), node.getAttribute("hostBlock")], ["db-1", "v-1", "blk-1"]);
+});
