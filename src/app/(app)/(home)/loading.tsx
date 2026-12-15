@@ -1,85 +1,60 @@
 import { Skeleton, SkeletonGroup, SkeletonText } from "@/components/ui/Skeleton";
 
 /*
- * Workspace (page.tsx, in the (home) group so this loading wraps only "/"): the default home layout (src/lib/home-layout.ts): the
- * greeting, then Teamspaces ⅔ | Members ⅓, Recently edited ⅔ | My pages ⅓, Favorites ⅓ on Home.tsx's 12-column grid. Same container queries and
- * row padding, with text lines in the rows' own type sizes, so the rows grow with the Settings font size as the real ones do.
+ * Workspace (page.tsx, in the (home) group so this loading wraps only "/"): the default hub layout (src/lib/home-layout.ts) on
+ * Home.tsx's grid: header with five action buttons, then My tasks L | Meetings S, Teamspaces L | Inbox S, three S widgets,
+ * Recently edited L | Activity S. Same container queries, panel and row sizes as the real ones.
  */
-const Heading = ({ w }: { w: string }) => (
-  <div className="flex h-9 items-center">
-    <SkeletonText lines={1} widths={[w]} className="w-full text-md" />
-  </div>
-);
-
-/* A page or teamspace row: glyph, title (text-md) and, in a narrow column, the meta line under it (text-sm). */
-const Row = ({ w, min, meta = "@min-[700px]:hidden" }: { w: string; min: string; meta?: string }) => (
-  <div className={`flex items-center gap-3 border-b border-line py-2 ${min}`}>
-    <span className="flex w-5 shrink-0 justify-center">
-      <Skeleton className="size-4" />
-    </span>
-    <div className="flex min-w-0 flex-1 flex-col">
-      <SkeletonText lines={1} widths={[w]} className="text-md" />
-      <SkeletonText lines={1} widths={["38%"]} className={`text-sm ${meta}`} />
+const Panel = ({ span, title, rows, tall }: { span: string; title: string; rows: number; tall?: boolean }) => (
+  <div className={`col-span-12 min-w-0 ${span}`}>
+    <div className="flex h-full flex-col rounded-md border border-line bg-surface-raised">
+      <div className="flex min-h-11 items-center border-b border-line px-4">
+        <SkeletonText lines={1} widths={[title]} className="w-full text-md" />
+      </div>
+      <div className="flex flex-1 flex-col px-4 py-1">
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className={`flex items-center gap-3 border-b border-line last:border-b-0 ${tall ? "min-h-14" : "min-h-11"}`}>
+            <Skeleton className="size-4 shrink-0" />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <SkeletonText lines={1} widths={[["62%", "48%", "70%", "54%", "66%"][i % 5]]} className="text-md" />
+            </div>
+            <SkeletonText lines={1} widths={["3.5rem"]} className="text-sm" />
+          </div>
+        ))}
+      </div>
     </div>
   </div>
 );
 
+const L = "@min-[640px]:col-span-12 @min-[1000px]:col-span-8";
+const S = "@min-[640px]:col-span-6 @min-[1000px]:col-span-4";
+
 export default function Loading() {
   return (
-    <SkeletonGroup className="flex max-w-[1040px] flex-col gap-10 min-[1440px]:max-w-none">
-      <header className="flex flex-col gap-1 border-b border-line pb-4">
-        <SkeletonText lines={1} widths={["8.5rem"]} className="text-title" />
-        <SkeletonText lines={1} widths={["18rem"]} className="text-sm" />
-        {/* The meta line wraps on phones. */}
-        <SkeletonText lines={1} widths={["9rem"]} className="-mt-1 text-sm min-[640px]:hidden" />
-      </header>
-      <div className="@container">
-      <div className="grid grid-cols-12 items-start gap-x-0 gap-y-10 @min-[720px]:gap-x-10">
-        <div className="@container col-span-12 min-w-0 @min-[720px]:col-span-8">
-          <Heading w="7rem" />
-          <div className="hidden h-8 border-t border-line @min-[700px]:block" />
-          <div className="border-t border-line">
-            {["34%", "26%", "40%", "30%", "22%"].map((w) => (
-              <Row key={w} w={w} min="min-h-14" meta="" />
-            ))}
-          </div>
+    <SkeletonGroup className="flex max-w-[1320px] flex-col gap-5">
+      <header className="flex flex-col gap-3 pb-1">
+        <div className="flex flex-col gap-0.5">
+          <SkeletonText lines={1} widths={["16rem"]} className="text-title" />
+          <SkeletonText lines={1} widths={["22rem"]} className="max-w-full text-sm" />
         </div>
-        <div className="@container col-span-12 min-w-0 @min-[720px]:col-span-4">
-          <Heading w="5rem" />
-          {/* The hint wraps to two lines in the side column. */}
-          <div className="flex min-h-8 flex-col justify-center">
-            <SkeletonText lines={1} widths={["80%"]} className="w-full text-sm" />
-            <SkeletonText lines={1} widths={["50%"]} className="hidden w-full text-sm min-[1024px]:flex" />
-          </div>
-          <div className="mt-2 border-b border-line py-2">
-            <SkeletonText lines={1} widths={["3rem"]} className="text-sm" />
-          </div>
-          {["60%", "48%", "66%", "52%", "58%", "44%"].map((w) => (
-            <div key={w} className="grid min-h-11 grid-cols-1 items-center border-b border-line px-2 py-1.5 @min-[400px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] @min-[400px]:gap-4">
-              <SkeletonText lines={1} widths={[w]} className="text-base" />
-              <SkeletonText lines={1} widths={["45%"]} className="text-sm @min-[400px]:text-base" />
-            </div>
+        <div className="flex flex-wrap gap-2">
+          {["6.5rem", "6.5rem", "8rem", "6rem", "8rem"].map((w, i) => (
+            <Skeleton key={i} w={w} className="h-8 rounded-sm" />
           ))}
         </div>
-        <div className="@container col-span-12 min-w-0 @min-[720px]:col-span-8">
-          <Heading w="8.5rem" />
-          <div className="border-t border-line">
-            {["42%", "30%", "36%", "28%", "46%"].map((w) => (
-              <Row key={w} w={w} min="min-h-11" />
-            ))}
-          </div>
+      </header>
+      <div className="@container">
+        <div className="grid grid-cols-12 gap-4">
+          <Panel span={L} title="6rem" rows={5} />
+          <Panel span={S} title="8rem" rows={3} />
+          <Panel span={L} title="6rem" rows={4} tall />
+          <Panel span={S} title="4rem" rows={4} />
+          <Panel span={S} title="7rem" rows={3} />
+          <Panel span={S} title="6rem" rows={3} />
+          <Panel span={S} title="6rem" rows={3} />
+          <Panel span={L} title="7rem" rows={5} />
+          <Panel span={S} title="5rem" rows={5} />
         </div>
-        {["5rem", "5.5rem"].map((h) => (
-          <div key={h} className="@container col-span-12 min-w-0 @min-[720px]:col-span-4">
-            <Heading w={h} />
-            <div className="border-t border-line">
-              {["58%", "44%", "52%"].map((w) => (
-                <Row key={w} w={w} min="min-h-11" meta="hidden" />
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
       </div>
     </SkeletonGroup>
   );

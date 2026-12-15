@@ -31,8 +31,11 @@ import { STATUS_LABEL, timeAgo } from "@/lib/teamspace";
 
 export type TsRow = HomeExtras["teamspaces"][number];
 export type HomeData = Omit<WorkspaceHome, "teamspaces"> &
-  Omit<HomeExtras, "teamspaces" | "shared"> & {
+  Omit<HomeExtras, "teamspaces" | "shared" | "meetings"> & {
     meId: string;
+    meName: string;
+    /** null: not loaded (no visible Meetings widget when the page loaded). */
+    meetings: HomeExtras["meetings"];
     /** Mine, in sidebar order: the Members list's "Add to teamspace" menu and the filters. */
     myTeamspaces: WorkspaceHome["teamspaces"];
     /** Mine first (sidebar order), then open ones I'm not in and my archived ones. */
@@ -40,22 +43,22 @@ export type HomeData = Omit<WorkspaceHome, "teamspaces"> &
     /** null: not loaded (no visible Shared widget when the page loaded). */
     shared: HomeExtras["shared"] | null;
   };
-type Props<T extends Widget["type"]> = { w: Extract<Widget, { type: T }>; data: HomeData; set: (patch: Partial<WidgetSettings<T>>) => void };
+export type Props<T extends Widget["type"]> = { w: Extract<Widget, { type: T }>; data: HomeData; set: (patch: Partial<WidgetSettings<T>>) => void };
 
 /** Edit mode: the drag handle beside a widget's title and its controls in place of its own action. Set by Home.tsx. */
 export const FrameCtx = createContext<{ grip: ReactNode; controls: ReactNode } | null>(null);
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const ago = (d: Date | null) => (d ? timeAgo(d) : "Never");
-const control = cx(fieldClass, "border-line-input h-8 px-2 text-base");
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const ago = (d: Date | null) => (d ? timeAgo(d) : "Never");
+export const control = cx(fieldClass, "border-line-input h-8 px-2 text-base");
 const check = "size-4";
 /** A list row's hover fill, bled 8 px past the column so the glyphs stay on the column's edge. */
-const ROW_HOVER = "-mx-2 rounded-sm px-2 transition-colors hover:bg-hover";
+export const ROW_HOVER = "-mx-2 rounded-sm px-2 transition-colors hover:bg-hover";
 /** A quiet text link in a section header ("Open Inbox"). */
-const HEADER_LINK = "-mr-2 inline-flex h-7 items-center rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink";
+export const HEADER_LINK = "-mr-2 inline-flex h-7 items-center rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink";
 
 /** True after hydration: what depends on the clock or the time zone renders then, so server and client agree. */
-function useMounted() {
+export function useMounted() {
   const [m, setM] = useState(false);
   useEffect(() => setM(true), []);
   return m;
@@ -65,27 +68,27 @@ export function Section({ title, count, action, children }: { title: string; cou
   const id = useId();
   const f = useContext(FrameCtx);
   return (
-    <section aria-labelledby={id} className="flex min-w-0 flex-col">
-      <div className="flex min-h-9 items-center justify-between gap-3">
+    <section aria-labelledby={id} className="flex h-full min-w-0 flex-col rounded-md border border-line bg-surface-raised">
+      <div className="flex min-h-11 items-center justify-between gap-3 border-b border-line px-4">
         <h2 id={id} className="flex min-w-0 items-center gap-2 text-md font-semibold text-ink">
           {f?.grip}
           <span className="truncate">{title}</span>
           {count ? <span className="num text-sm font-normal text-ink-3">{count}</span> : null}
         </h2>
-        {f ? f.controls : action}
+        {f ? f.controls : <span className="-mr-2 flex items-center">{action}</span>}
       </div>
-      {children}
+      <div className="min-w-0 flex-1 px-4 py-1 [&_li:last-child]:border-b-0">{children}</div>
     </section>
   );
 }
 
-export const Empty = ({ children }: { children: ReactNode }) => <p className="border-t border-line py-3 text-sm text-ink-3">{children}</p>;
+export const Empty = ({ children }: { children: ReactNode }) => <p className="py-3 text-sm text-ink-3">{children}</p>;
 
-function Glyph({ emoji, fallback }: { emoji: string | null; fallback: ReactNode }) {
+export function Glyph({ emoji, fallback }: { emoji: string | null; fallback: ReactNode }) {
   return <span className="flex w-5 shrink-0 justify-center text-base leading-none">{emoji ?? fallback}</span>;
 }
 
-function Title({ children }: { children: ReactNode }) {
+export function Title({ children }: { children: ReactNode }) {
   return (
     <span className="truncate text-md font-medium text-ink">
       <span className="link-slide">{children}</span>
@@ -93,7 +96,7 @@ function Title({ children }: { children: ReactNode }) {
   );
 }
 
-function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+export function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <label className="flex h-7 items-center gap-2 text-base text-ink-2">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className={check} />
@@ -102,39 +105,17 @@ function Check({ label, checked, onChange }: { label: string; checked: boolean; 
   );
 }
 
-const toggle = <T extends string>(list: T[], v: T, on: boolean) => (on ? [...list, v] : list.filter((x) => x !== v));
-const tsOptions = (data: HomeData, mine?: string): [string, string][] => [["", "Everywhere"], ...(mine ? [["mine", mine] as [string, string]] : []), ...data.myTeamspaces.map((t) => [t.id, t.name] as [string, string])];
+export const toggle = <T extends string>(list: T[], v: T, on: boolean) => (on ? [...list, v] : list.filter((x) => x !== v));
+export const tsOptions = (data: HomeData, mine?: string): [string, string][] => [["", "Everywhere"], ...(mine ? [["mine", mine] as [string, string]] : []), ...data.myTeamspaces.map((t) => [t.id, t.name] as [string, string])];
 
-/* Greeting -------------------------------------------------------------------------------------------- */
-
-export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & { toolbar?: ReactNode }) {
-  const f = useContext(FrameCtx);
-  const { counts } = data;
-  return (
-    <header className="flex flex-col gap-1 border-b border-line pb-4">
-      <div className="flex min-h-9 items-center justify-between gap-3">
-        <h1 className="flex min-w-0 items-center gap-2 text-title font-semibold text-ink">
-          {f?.grip}
-          <span className="truncate">{w.settings.title || "Workspace"}</span>
-        </h1>
-        {f ? f.controls : toolbar}
-      </div>
-      {w.settings.showStats ? (
-        <p className="num text-sm text-ink-3">
-          <span className="text-ink-2">{data.workspaceName}</span> · {plural(counts.teamspaces, "teamspace")} · {plural(counts.pages, "page")} · {counts.people} {counts.people === 1 ? "person" : "people"}
-        </p>
-      ) : null}
-    </header>
-  );
-}
-
-function GreetingForm({ w, set }: Omit<Props<"greeting">, "data">) {
+export function GreetingForm({ w, set }: Omit<Props<"greeting">, "data">) {
   return (
     <>
       <Row label="Title">
-        <input value={w.settings.title} placeholder="Workspace" maxLength={80} onChange={(e) => set({ title: e.target.value })} className={control} />
+        <input value={w.settings.title} placeholder="Good morning, name" maxLength={80} onChange={(e) => set({ title: e.target.value })} className={control} />
       </Row>
       <Check label="Show workspace stats" checked={w.settings.showStats} onChange={(showStats) => set({ showStats })} />
+      <Check label="Show quick actions" checked={w.settings.actions} onChange={(actions) => set({ actions })} />
     </>
   );
 }
@@ -181,7 +162,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
         <NewTeamspace
           cant={data.cantCreateTeamspace}
           trigger={
-            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />} className="-mr-2.5" disabled={Boolean(data.cantCreateTeamspace)}>
+            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />}  disabled={Boolean(data.cantCreateTeamspace)}>
               New teamspace
             </Button>
           }
@@ -191,11 +172,11 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
       {!rows.length ? (
         <Empty>{data.teamspaces.length ? "No teamspace matches this widget's filters." : "You're not in any teamspace yet."}</Empty>
       ) : s.view === "cards" ? (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3 border-t border-line pt-3">
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3 pt-3">
           {rows.map((t, i) => (
             <li key={t.id} className="enter" style={{ "--i": i } as CSSProperties}>
               <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} pages={t.isMember} name={t.name} className="h-full rounded-md">
-                <Link href={`/t/${t.id}`} className="group flex h-full flex-col gap-2 rounded-md border border-line bg-surface-raised p-4 lift">
+                <Link href={`/t/${t.id}`} className="group flex h-full flex-col gap-2 rounded-md border border-line p-3 lift hover:bg-hover">
                   <span className="flex min-w-0 items-center gap-3">
                     <TsGlyph t={t} />
                     <Title>{t.name}</Title>
@@ -211,7 +192,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
           ))}
         </ul>
       ) : s.view === "compact" ? (
-        <ul className="border-t border-line">
+        <ul className="">
           {rows.map((t, i) => (
             <li key={t.id} className="enter border-b border-line" style={{ "--i": i } as CSSProperties}>
               <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} pages={t.isMember} name={t.name}>
@@ -231,7 +212,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
           <div
             aria-hidden
             style={{ "--ts-cols": ["minmax(0,1fr)", ...cols.map((c) => TS_COL[c])].join(" ") } as CSSProperties}
-            className="hidden h-8 items-center gap-x-4 border-t border-line text-xs text-ink-3 @min-[700px]:grid @min-[700px]:grid-cols-(--ts-cols)"
+            className="hidden h-8 items-center gap-x-4 text-xs text-ink-3 @min-[700px]:grid @min-[700px]:grid-cols-(--ts-cols)"
           >
             <span className="pl-8">Teamspace</span>
             {cols.map((c) => (
@@ -240,7 +221,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
               </span>
             ))}
           </div>
-          <ul className="border-t border-line">
+          <ul className="">
             {rows.map((t, i) => (
               <li key={t.id} className="enter border-b border-line" style={{ "--i": i, "--ts-cols": ["minmax(0,1fr)", ...cols.map((c) => TS_COL[c])].join(" ") } as CSSProperties}>
                 <TeamspaceDropTarget teamspaceId={t.isMember ? t.id : null} pages={t.isMember} name={t.name}>
@@ -290,7 +271,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
   );
 }
 
-function TeamspacesForm({ w, set }: Omit<Props<"teamspaces">, "data">) {
+export function TeamspacesForm({ w, set }: Omit<Props<"teamspaces">, "data">) {
   const s = w.settings;
   return (
     <>
@@ -331,7 +312,7 @@ function dayOf(d: Date, today: Date) {
 
 function RecentRows({ rows }: { rows: RecentRow[] }) {
   return (
-    <ul className="border-t border-line">
+    <ul className="">
       {rows.map((p, i) => {
         const glyph = <Glyph emoji={p.iconEmoji} fallback={p.kind === "database" ? <IconTable size={16} className="text-ink-3" /> : <IconPage size={16} className="text-ink-3" />} />;
         return (
@@ -393,7 +374,7 @@ export function Recent({ w, data }: Omit<Props<"recent">, "set">) {
   );
 }
 
-function RecentForm({ w, data, set }: Props<"recent">) {
+export function RecentForm({ w, data, set }: Props<"recent">) {
   const s = w.settings;
   return (
     <>
@@ -430,7 +411,7 @@ export function Members({ w, data }: Omit<Props<"members">, "set">) {
   );
 }
 
-function MembersForm({ w, data, set }: Props<"members">) {
+export function MembersForm({ w, data, set }: Props<"members">) {
   const s = w.settings;
   return (
     <>
@@ -452,7 +433,7 @@ function MembersForm({ w, data, set }: Props<"members">) {
 function PageList({ rows, empty }: { rows: { id: string; title: string; iconEmoji: string | null; lastEditedAt?: Date | null }[]; empty: string }) {
   if (!rows.length) return <Empty>{empty}</Empty>;
   return (
-    <ul className="border-t border-line">
+    <ul className="">
       {rows.map((p, i) => {
         const glyph = <Glyph emoji={p.iconEmoji} fallback={<IconPage size={16} className="text-ink-3" />} />;
         return (
@@ -489,7 +470,7 @@ export const MyPages = ({ data }: { data: HomeData }) => (
 
 export const Shared = ({ data }: { data: HomeData }) => (
   <Section title="Shared with me" count={data.shared?.length}>
-    {data.shared ? <PageList rows={data.shared} empty="Nothing shared with you yet." /> : <SkeletonText lines={2} className="border-t border-line py-3 text-sm" />}
+    {data.shared ? <PageList rows={data.shared} empty="Nothing shared with you yet." /> : <SkeletonText lines={2} className="py-3 text-sm" />}
   </Section>
 );
 
@@ -524,7 +505,7 @@ export function Inbox({ data }: { data: HomeData }) {
       ) : (
         <>
           <p className="num pb-2 text-sm text-ink-3">{unread ? `${unread} unread` : "All read"}</p>
-          <ul className="border-t border-line">
+          <ul className="">
             {latest.map((n) => (
               <li key={n.id} className="border-b border-line">
                 <Link href={inboxHref(n)} className={cx("group flex min-h-(--row-list) items-center gap-3 py-2", ROW_HOVER)}>
@@ -563,7 +544,7 @@ export function Templates({ data }: { data: HomeData }) {
         </Link>
       }
     >
-      <ul className="border-t border-line" aria-busy={pending}>
+      <ul className="" aria-busy={pending}>
         {data.templates.slice(0, 8).map((t) => (
           <li key={t.id} className="border-b border-line">
             <button
@@ -610,65 +591,10 @@ export const componentTitle = (w: Extract<Widget, { type: "component" }>) => par
 export function Component({ w }: Omit<Props<"component">, "set" | "data">) {
   return (
     <Section title={componentTitle(w)}>
-      <div className="border-t border-line pt-2">
+      <div className="pt-2">
         <ComponentBody kind={w.settings.kind} c={parseConfig(w.settings.config)} />
       </div>
     </Section>
   );
-}
-
-/* Registry ------------------------------------------------------------------------------------------------- */
-
-export function widgetTitle(w: Widget) {
-  if (w.type === "component") return componentTitle(w);
-  if (w.type === "greeting") return w.settings.title || "Greeting";
-  return BUILTIN.find((b) => b.type === w.type)?.name ?? "Widget";
-}
-
-/** The widget's body. `toolbar` (Customize) goes in the greeting when it heads the page. */
-export function WidgetBody({ w, data, toolbar }: { w: Widget; data: HomeData; toolbar?: ReactNode }) {
-  switch (w.type) {
-    case "greeting":
-      return <Greeting w={w} data={data} toolbar={toolbar} />;
-    case "teamspaces":
-      return <Teamspaces w={w} data={data} />;
-    case "recent":
-      return <Recent w={w} data={data} />;
-    case "members":
-      return <Members w={w} data={data} />;
-    case "favorites":
-      return <Favorites data={data} />;
-    case "mypages":
-      return <MyPages data={data} />;
-    case "inbox":
-      return <Inbox data={data} />;
-    case "shared":
-      return <Shared data={data} />;
-    case "templates":
-      return <Templates data={data} />;
-    case "component":
-      return <Component w={w} />;
-  }
-}
-
-/**
- * The settings control for edit mode: a form (Home.tsx puts it in a popover), the component's own gear and popover,
- * or null when the widget has nothing to set.
- */
-export function widgetSettings(w: Widget, data: HomeData, set: (patch: Record<string, unknown>) => void): { form: ReactNode } | { own: ReactNode } | null {
-  switch (w.type) {
-    case "greeting":
-      return { form: <GreetingForm w={w} set={set} /> };
-    case "teamspaces":
-      return { form: <TeamspacesForm w={w} set={set} /> };
-    case "recent":
-      return { form: <RecentForm w={w} data={data} set={set} /> };
-    case "members":
-      return { form: <MembersForm w={w} data={data} set={set} /> };
-    case "component":
-      return { own: <ComponentSettings kind={w.settings.kind} config={parseConfig(w.settings.config)} onChange={(c) => set({ config: stringifyConfig(c) })} /> };
-    default:
-      return null;
-  }
 }
 

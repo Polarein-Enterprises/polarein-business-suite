@@ -14,15 +14,16 @@ export default async function WorkspacePage() {
   const user = await getCurrentUser();
   const ws = await getWorkspace(user.workspaceId);
   const { layout, from } = resolveLayout(user.settings?.[LAYOUT_KEY], ws?.settings?.[LAYOUT_KEY]);
-  const needShared = layout.widgets.some((w) => w.type === "shared" && !w.hidden);
-  const [home, extras] = await Promise.all([getWorkspaceHome(user), getHomeExtras(user, { shared: needShared })]);
+  const shows = (t: string) => layout.widgets.some((w) => w.type === t && !w.hidden);
+  const needShared = shows("shared");
+  const [home, extras] = await Promise.all([getWorkspaceHome(user), getHomeExtras(user, { shared: needShared, meetings: shows("meetings") })]);
   const mine = home.teamspaces.map(({ position: _p, ...t }) => ({ ...t, archived: false, isMember: true }));
   return (
     <Home
       initial={layout}
       from={from}
       workspaceLayout={readLayout(ws?.settings?.[LAYOUT_KEY])}
-      data={{ ...home, ...extras, meId: user.id, myTeamspaces: home.teamspaces, teamspaces: [...mine, ...extras.teamspaces], shared: needShared ? extras.shared : null }}
+      data={{ ...home, ...extras, meId: user.id, meName: user.name, myTeamspaces: home.teamspaces, teamspaces: [...mine, ...extras.teamspaces], shared: needShared ? extras.shared : null }}
     />
   );
 }

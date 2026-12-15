@@ -11,7 +11,7 @@ import type { CurrentUser } from "./session";
 const { pages, teamspaces, teamspaceMembers, users, workspaces, favorites } = schema;
 
 /** Same rule as visibleTo in pages.ts: the page is in one of my teamspaces or in my own My pages. */
-function visibleTo(user: CurrentUser, tsIds: string[]) {
+export function visibleTo(user: CurrentUser, tsIds: string[]) {
   const mine = and(isNull(pages.teamspaceId), eq(pages.ownerId, user.id));
   return tsIds.length ? or(inArray(pages.teamspaceId, tsIds), mine)! : mine!;
 }
@@ -60,9 +60,10 @@ export async function getWorkspaceHome(user: CurrentUser) {
       .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true)))
       .orderBy(asc(users.name)),
     db
-      .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, kind: pages.kind, lastEditedAt: pages.lastEditedAt, teamspaceId: pages.teamspaceId, teamspace: teamspaces.name })
+      .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, kind: pages.kind, lastEditedAt: pages.lastEditedAt, teamspaceId: pages.teamspaceId, teamspace: teamspaces.name, editorId: pages.lastEditedBy, editorName: users.name })
       .from(pages)
       .leftJoin(teamspaces, eq(teamspaces.id, pages.teamspaceId))
+      .leftJoin(users, eq(users.id, pages.lastEditedBy))
       .where(and(live, notARow, isNotNull(pages.lastEditedAt)))
       .orderBy(desc(pages.lastEditedAt))
       // The Recently edited widgets filter (kind, teamspace) and cut (5 to 25) this list on the client.
@@ -99,6 +100,32 @@ export async function getWorkspaceHome(user: CurrentUser) {
     people,
   };
 }
+/**
+ * Pages I opened lately, newest first (page_person_stats), limited to what I can see now.
+ * ponytail: pages I only reach through a direct share are left out (same rule as the home's other page lists); widen with the sidebar's shared walk if asked.
+ */
+export async function recentlyVisited(user: CurrentUser, limit = 15) {
+  const tsIds = await myTeamspaceIds(user);
+  const s = schema.pagePersonStats;
+  return db
+    .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, kind: pages.kind, teamspaceId: pages.teamspaceId, teamspace: teamspaces.name, visitedAt: s.lastViewedAt })
+    .from(s)
+    .innerJoin(pages, eq(pages.id, s.pageId))
+    .leftJoin(teamspaces, eq(teamspaces.id, pages.teamspaceId))
+    .where(and(eq(s.userId, user.id), isNotNull(s.lastViewedAt), isNull(pages.deletedAt), notARow, visibleTo(user, tsIds)))
+    .orderBy(desc(s.lastViewedAt))
+    .limit(limit);
+}
+
+/** Meetings held today (workspace day) that I may see, earliest first. Same rule as the Meetings list (listMeetings). */
+export async function meetingsToday(user: CurrentUser, now = new Date()) {
+  const { workspaceMeta } = await import("./meetings/core");
+  const { listMeetings } = await import("./meetings/service");
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: (await workspaceMeta(user.workspaceId)).timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  const { items } = await listMeetings(user, { from: day, to: day, limit: 20 });
+  return items.sort((a, b) => a.heldAt.localeCompare(b.heldAt));
+}
+
 export type WorkspaceHome = Awaited<ReturnType<typeof getWorkspaceHome>>;
 
 /*
@@ -106,12 +133,12 @@ export type WorkspaceHome = Awaited<ReturnType<typeof getWorkspaceHome>>;
  * archived ones), who is in which of my teamspaces, the Inbox summary, page templates, and Shared with me (only when
  * a visible widget asks: it walks every page, as the sidebar does).
  */
-export async function getHomeExtras(user: CurrentUser, need: { shared: boolean }) {
+export async function getHomeExtras(user: CurrentUser, need: { shared: boolean; meetings?: boolean }) {
   const tsIds = await myTeamspaceIds(user);
   const n = schema.notifications;
   const t = schema.pageTemplates;
   const member = sql<boolean>`exists (select 1 from teamspace_members m where m.teamspace_id = ${teamspaces.id} and m.user_id = ${user.id})`;
-  const [extra, memberships, [unread], latest, saved, shared, cantCreateTeamspace] = await Promise.all([
+  const [extra, memberships, [unread], latest, saved, shared, cantCreateTeamspace, visited, meetings] = await Promise.all([
     db
       .select({
         id: teamspaces.id,
@@ -146,6 +173,8 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean }
     db.select({ id: t.id, name: t.name, icon: sql<string | null>`${t.content} -> 0 ->> 'iconEmoji'` }).from(t).where(eq(t.workspaceId, user.workspaceId)).orderBy(asc(t.name)),
     need.shared ? getSidebar(user).then((s) => s.shared) : [],
     createTeamspaceError(user),
+    recentlyVisited(user),
+    need.meetings ? meetingsToday(user).catch(() => []) : null,
   ]);
   const ids = extra.map((x) => x.id);
   const [memberCounts, pageAgg] = ids.length
@@ -170,6 +199,9 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean }
     inbox: { unread: unread?.n ?? 0, latest },
     templates: [...saved, ...BUILTIN_PAGE_TEMPLATES.map((b) => ({ id: b.key, name: b.name, icon: b.icon }))],
     shared: [...shared].sort((a, b) => a.title.localeCompare(b.title)),
+    visited,
+    /** null: not loaded (no visible Meetings widget when the page loaded). */
+    meetings,
     /** Why "New teamspace" is off for me, or null. */
     cantCreateTeamspace,
   };

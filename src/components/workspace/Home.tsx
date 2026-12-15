@@ -23,10 +23,16 @@ import { CATALOGUE } from "@/lib/components";
 import { BUILTIN, DEFAULT_LAYOUT, HOME_KINDS, MAX_WIDGETS, SIZE_LABEL, SIZES, newWidget, type Layout, type Size, type Widget, type WidgetType } from "@/lib/home-layout";
 import { useMotionPref } from "@/lib/motion";
 import type { Kind } from "@/lib/components";
-import { FrameCtx, Section, WidgetBody, widgetSettings, widgetTitle, type HomeData } from "./widgets";
+import { FrameCtx, Section, type HomeData } from "./widgets";
+import { WidgetBody, widgetSettings, widgetTitle } from "./registry";
 
-/** Width on the grid; below a 720 px column every widget is full width (container query on the grid). */
-const SPAN: Record<Size, string> = { 4: "@min-[720px]:col-span-4", 8: "@min-[720px]:col-span-8", 12: "" };
+/** Width on the grid (container queries on it): phone, one column; tablet, two (S and M side by side, L and Full alone); desktop, the 12 columns. */
+const SPAN: Record<Size, string> = {
+  4: "@min-[640px]:col-span-6 @min-[1000px]:col-span-4",
+  6: "@min-[640px]:col-span-6",
+  8: "@min-[640px]:col-span-12 @min-[1000px]:col-span-8",
+  12: "",
+};
 const LIST_SPRING = { duration: 400, easing: "var(--ease-spring-list)" };
 const SAVE_DELAY = 500;
 type From = "person" | "workspace" | "default";
@@ -58,8 +64,9 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
     setStatus("Saving…");
     void saveHomeLayout(next).then((r) => {
       setStatus(r.ok ? "Saved" : r.error);
-      // Shared with me is only loaded when it's showing; fetch it once it's switched on.
-      if (r.ok && data.shared === null && next.widgets.some((w) => w.type === "shared" && !w.hidden)) router.refresh();
+      // Shared with me and Today's meetings are only loaded when showing; fetch them once switched on.
+      const on = (t: string) => next.widgets.some((w) => w.type === t && !w.hidden);
+      if (r.ok && ((data.shared === null && on("shared")) || (data.meetings === null && on("meetings")))) router.refresh();
     });
   };
   // Leaving the page (or a hot reload) mid-debounce still saves.
@@ -141,7 +148,7 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
   const greetingFirst = shown[0]?.type === "greeting";
 
   return (
-    <div className="flex max-w-[1040px] flex-col gap-10 min-[1440px]:max-w-none">
+    <div className="flex max-w-[1320px] flex-col gap-5">
       {/* Each widget morphs (view transitions) on the list spring: Reckon's motion tokens. */}
       <style>{`::view-transition-group(.home-widget){animation-duration:var(--duration-spring-list);animation-timing-function:var(--ease-spring-list)}`}</style>
       {editing ? (
@@ -169,12 +176,12 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
           </Button>
         </div>
       ) : greetingFirst ? null : (
-        <div className="-mb-8 flex justify-end">{customize}</div>
+        <div className="flex justify-end">{customize}</div>
       )}
 
       <div className="@container">
         <SortableContext items={shown.map((w) => `widget:${w.id}`)} strategy={rectSortingStrategy}>
-          <div className="grid grid-cols-12 items-start gap-x-0 gap-y-10 @min-[720px]:gap-x-10">
+          <div className="grid grid-cols-12 gap-4">
             {shown.map((w, i) => (
               <Frame key={w.id} w={w} editing={editing} data={data} onChange={(patch, animate) => update(w.id, patch, animate)} onRemove={() => change({ widgets: layout.widgets.filter((x) => x.id !== w.id) })}>
                 <WidgetBody w={w} data={data} toolbar={i === 0 && !editing ? customize : undefined} />
@@ -231,7 +238,7 @@ function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; 
         ),
         controls: (
           <span className="flex shrink-0 items-center gap-1">
-            <span className="hidden @min-[260px]:block">
+            <span className="hidden @min-[320px]:block">
               <Segmented label={`Width of ${title}`} value={String(w.size)} onChange={(v) => onChange({ size: Number(v) as Size })} options={SIZES.map((n) => [String(n), SIZE_LABEL[n]])} />
             </span>
             <IconButton size="sm" label={w.hidden ? `Show ${title}` : `Hide ${title}`} icon={w.hidden ? <IconEyeOff size={15} /> : <IconEye size={15} />} onClick={() => onChange({ hidden: !w.hidden })} aria-pressed={w.hidden} />
@@ -254,15 +261,15 @@ function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; 
       className={cx(
         "group/component @container col-span-12 min-w-0",
         SPAN[w.size],
-        editing && "rounded-md outline-dashed outline-[length:var(--hairline)] outline-offset-8 outline-line-strong",
+        editing && "rounded-md outline-dashed outline-[length:var(--hairline)] outline-offset-4 outline-line-strong",
         s.isDragging && "opacity-40",
       )}
     >
       <FrameCtx.Provider value={frame}>
         {editing && w.hidden ? (
-          <div className="opacity-60">
+          <div className="h-full opacity-60">
             <Section title={title}>
-              <p className="border-t border-line py-3 text-sm text-ink-3">Hidden. Only you see it here, while customizing.</p>
+              <p className="py-3 text-sm text-ink-3">Hidden. Only you see it here, while customizing.</p>
             </Section>
           </div>
         ) : (
@@ -300,7 +307,6 @@ function AddWidget({ onAdd, full }: { onAdd: (type: WidgetType, kind?: Kind) => 
       <p className="px-2 pt-1 pb-1 text-xs font-medium text-ink-3">Home</p>
       <ul className="flex flex-col">
         {BUILTIN.map((b) => item(b.type, b.name, b.description, () => pick(b.type)))}
-        {item("mytasks", "My tasks", "Open rows assigned to you, across every table", () => pick("component", "mytasks"))}
       </ul>
       <p className="px-2 pt-3 pb-1 text-xs font-medium text-ink-3">Page components</p>
       <ul className="flex flex-col">{components.map((c) => item(c.key, c.name, c.description, () => pick("component", c.kind!)))}</ul>
