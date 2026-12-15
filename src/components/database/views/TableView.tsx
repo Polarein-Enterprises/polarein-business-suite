@@ -645,6 +645,19 @@ export function TableView(view: ViewProps) {
                     />
             );
             const isOpenCol = p.id === openColId;
+            const COMMENT = isOpenCol || p.type === "title" ? (
+              <a
+                href={`/p/${r.id}?comments=1`}
+                onClick={(e) => L.current.nav(e, `/p/${r.id}?comments=1`)}
+                aria-label={commentCounts[r.id] ? `${commentCounts[r.id]} comment${commentCounts[r.id] === 1 ? "" : "s"} on ${r.title || "Untitled"}` : `Comment on ${r.title || "Untitled"}`}
+                className={"num mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink"}
+              >
+                <svg width={13} height={13} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M3.6 4.4h12.8v9H9.2l-3.6 2.8v-2.8h-2z" />
+                </svg>
+                {commentCounts[r.id] || null}
+              </a>
+            ) : null;
             return (
               <td
                 key={p.id}
@@ -663,7 +676,7 @@ export function TableView(view: ViewProps) {
                 )}
               >
                 {p.type === "title" || isOpenCol ? (
-                  <span className="flex items-center" style={depth && isOpenCol ? { paddingLeft: depth * 18 } : undefined}>
+                  <span className="relative flex items-center" style={depth && isOpenCol ? { paddingLeft: depth * 18 } : undefined}>
                     {!isOpenCol ? null : hasChildren ? (
                       <button type="button" aria-label={collapsedSubs.has(r.id) ? "Expand sub-items" : "Collapse sub-items"} onClick={() => toggleSub(r.id)} className="ml-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
                         {collapsedSubs.has(r.id) ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}
@@ -700,6 +713,8 @@ export function TableView(view: ViewProps) {
                         <IconRefresh size={13} />
                       </span>
                     ) : null}
+                    {/* Hover actions overlay the cell (they used to sit in the flex row, invisible but reserving ~140px of the title). */}
+                    <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center group-hover:pointer-events-auto focus-within:pointer-events-auto pointer-coarse:pointer-events-auto">
                     {parentProp && !ro ? (
                       <button
                         type="button"
@@ -726,20 +741,9 @@ export function TableView(view: ViewProps) {
                     >
                       Send
                     </button>
-                    <a
-                      href={`/p/${r.id}?comments=1`}
-                      onClick={(e) => L.current.nav(e, `/p/${r.id}?comments=1`)}
-                      aria-label={commentCounts[r.id] ? `${commentCounts[r.id]} comment${commentCounts[r.id] === 1 ? "" : "s"} on ${r.title || "Untitled"}` : `Comment on ${r.title || "Untitled"}`}
-                      className={cx(
-                        "num mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink focus-visible:opacity-100",
-                        commentCounts[r.id] ? null : "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
-                      )}
-                    >
-                      <svg width={13} height={13} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                        <path d="M3.6 4.4h12.8v9H9.2l-3.6 2.8v-2.8h-2z" />
-                      </svg>
-                      {commentCounts[r.id] || null}
-                    </a>
+                    {commentCounts[r.id] ? null : COMMENT}
+                    </span>
+                    {commentCounts[r.id] ? COMMENT : null}
                       </>
                     ) : null}
                   </span>
