@@ -1,9 +1,9 @@
 "use client";
 
 /*
- * PBS-7.x Present / Edit. Every page opens in Present (per tab, never saved): the editor is read-only and every
- * editing affordance is hidden. People with edit access get an icon switch next to Share (E toggles, Esc goes
- * back to Present). One provider per page; editors, table views and headers read it with usePageMode().
+ * PBS-7.x Present (View) / Edit. Every page opens in Edit (per tab, never saved); View makes the editor read-only and hides every
+ * editing affordance. People with edit access get an icon switch next to Share (E toggles, Esc goes
+ * back to Present; a double-click on content in Present switches to Edit and focuses the spot). One provider per page; editors, table views and headers read it with usePageMode().
  * The provider's wrapper carries data-mode="edit" | "present" | "view" ("view" = no edit access, nothing hidden
  * by CSS); globals.css hides the elements marked data-edit-only (fade, space kept) and the table chrome.
  * Outside a provider (a row peek, a dashboard widget) editing is true, so those follow their own read-only props.
@@ -14,6 +14,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { IconEye, IconPencil } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { isTypingTarget } from "@/lib/typing-target";
+import { shouldEditOnDblClick } from "@/lib/dblclick-edit";
 
 type Mode = "present" | "edit";
 type Ctx = { mode: Mode; canEdit: boolean; /** Edit mode on and allowed: the only state in which anything may change. */ editing: boolean; setMode: (m: Mode) => void; toggle: () => void };
@@ -21,7 +22,7 @@ type Ctx = { mode: Mode; canEdit: boolean; /** Edit mode on and allowed: the onl
 const PageModeContext = createContext<Ctx>({ mode: "edit", canEdit: true, editing: true, setMode: () => {}, toggle: () => {} });
 export const usePageMode = () => useContext(PageModeContext);
 
-export function PageModeProvider({ canEdit, initial = "present", children }: { canEdit: boolean; initial?: Mode; children: ReactNode }) {
+export function PageModeProvider({ canEdit, initial = "edit", children }: { canEdit: boolean; initial?: Mode; children: ReactNode }) {
   const [mode, setMode] = useState<Mode>(initial);
   const editing = canEdit && mode === "edit";
   const toggle = useCallback(() => setMode((m) => (m === "edit" ? "present" : "edit")), []);
@@ -36,14 +37,72 @@ export function PageModeProvider({ canEdit, initial = "present", children }: { c
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [canEdit, toggle]);
+  const onDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (!canEdit || mode !== "present" || !shouldEditOnDblClick(t)) return;
+      const { clientX: x, clientY: y } = e;
+      const title = t.closest<HTMLTextAreaElement>("textarea[aria-label='Page title']");
+      const cell = t.closest<HTMLElement>("[data-grid-cell]");
+      const sel = window.getSelection(); // the double-click selected a word: put the caret at its end
+      const caret = title || cell ? null : sel?.focusNode && sel.rangeCount && document.querySelector("[data-page-body]")?.contains(sel.focusNode) ? { node: sel.focusNode, offset: sel.focusOffset } : caretAt(x, y); // read before the editor changes
+      const keep = title ? title.selectionEnd : 0;
+      setMode("edit");
+      const at = caret ? charPos(caret.node, caret.offset) : null; // text nodes may be replaced when the editor turns editable, so keep block id + characters
+      let tries = 0;
+      const go = () => {
+        if (title) (title.focus(), title.setSelectionRange(keep, keep));
+        else if (cell) cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, clientX: x, clientY: y }));
+        else if (at) {
+          const ed = document.querySelector<HTMLElement>("[data-page-body] .bn-editor");
+          if (ed?.getAttribute("contenteditable") !== "true" && tries++ < 20) return void setTimeout(go, 50); // wait for the editor to turn editable
+          ed?.focus();
+          const pos = ed && textPos(at.id, at.chars);
+          if (pos) window.getSelection()?.collapse(pos.node, pos.offset);
+        }
+      };
+      setTimeout(go, 50);
+    },
+    [canEdit, mode],
+  );
   const value = useMemo(() => ({ mode, canEdit, editing, setMode, toggle }), [mode, canEdit, editing, toggle]);
   return (
     <PageModeContext.Provider value={value}>
-      <div data-mode={!canEdit ? "view" : editing ? "edit" : "present"} className="contents">
+      <div data-mode={!canEdit ? "view" : editing ? "edit" : "present"} className="contents" onDoubleClick={onDoubleClick}>
         {children}
       </div>
     </PageModeContext.Provider>
   );
+}
+
+function charPos(node: Node, offset: number): { id: string; chars: number } | null {
+  const block = (node instanceof Element ? node : node.parentElement)?.closest("[data-page-body] [data-id]");
+  const id = block?.getAttribute("data-id");
+  if (!block || !id) return null;
+  const r = document.createRange();
+  r.selectNodeContents(block);
+  r.setEnd(node, offset);
+  return { id, chars: r.toString().length };
+}
+
+function textPos(id: string, chars: number): { node: Node; offset: number } | null {
+  const block = document.querySelector(`[data-page-body] [data-id="${CSS.escape(id)}"]`);
+  if (!block) return null;
+  const w = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(), left = chars; n; n = w.nextNode()) {
+    const len = n.textContent?.length ?? 0;
+    if (left <= len) return { node: n, offset: left };
+    left -= len;
+  }
+  return null;
+}
+
+function caretAt(x: number, y: number): { node: Node; offset: number } | null {
+  const d = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null; caretRangeFromPoint?: (x: number, y: number) => Range | null };
+  const p = d.caretPositionFromPoint?.(x, y);
+  if (p) return { node: p.offsetNode, offset: p.offset };
+  const r = d.caretRangeFromPoint?.(x, y);
+  return r ? { node: r.startContainer, offset: r.startOffset } : null;
 }
 
 /** The icon-only switch: eye (Present) and pencil (Edit), a thumb that springs between them. Nothing for people who can't edit. */
@@ -66,7 +125,7 @@ export function PageModeToggle() {
     </span>
   );
   return (
-    <Tooltip content={editing ? "Present" : "Edit"} shortcut="E">
+    <Tooltip content={editing ? "View" : "Edit (or double-click)"} shortcut="E">
       <button
         type="button"
         role="switch"
