@@ -5,7 +5,8 @@
  * - searchRelationTargets / listLinkableDatabases / getTargetDatabaseProps: pickers for cells & PropEditor.
  * - enableSubItems / enableDependencies: creates the paired self-relations (§3.6).
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { matchTitles, titleKeys } from "@/lib/grid-clipboard";
 import { generateKeyBetween } from "fractional-indexing";
 import { refresh as refreshRoute, revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -13,7 +14,7 @@ import type { Prop, PropConfig } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
 import { AppError, requirePage, requireUnlockedSchema } from "./pages";
-import { listViewableDatabases, onlyViewable, searchLinkableRows, setRowLinks } from "./relations";
+import { listViewableDatabases, onlyViewable, searchLinkableRows, setRowLinks, viewableRowIds } from "./relations";
 import { getCurrentUser } from "./session";
 
 const { databaseProps, pages } = schema;
@@ -52,6 +53,69 @@ export async function setRelationLinks(rowId: string, propId: string, targetRowI
     const rows = await db.transaction((tx) => setRowLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, targets));
     refreshRoute();
     return { rows: await onlyViewable(user, rows) };
+  }, false);
+}
+
+const pasteInput = z.array(z.object({ rowId: uuid, propId: uuid, text: z.string().max(5000) })).max(1000, "Paste at most 1000 relation cells at a time.");
+
+/**
+ * Grid paste into relation columns (package 3D): each cell's text names rows of the related table by title
+ * (matchTitles), matched only against rows this user can view. Cells with an unknown title are skipped and
+ * returned in `rejected`; the rest link in one transaction (two-way + recompute, as setRelationLinks).
+ */
+export async function pasteRelationLinks(databaseId: string, input: z.input<typeof pasteInput>) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const database = await requirePage(user, uuid.parse(databaseId), "edit");
+    if (database.deletedAt) throw new AppError("CONFLICT", "Restore this table from Trash to edit it.");
+    const cells = pasteInput.parse(input);
+    if (!cells.length) return { rows: [], rejected: [] };
+    const props = new Map(
+      (await db.select().from(databaseProps).where(and(inArray(databaseProps.id, [...new Set(cells.map((c) => c.propId))]), eq(databaseProps.databasePageId, database.id), eq(databaseProps.type, "relation")))).map((p) => [p.id, p as unknown as Prop]),
+    );
+    const live = new Set(
+      (await db.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, [...new Set(cells.map((c) => c.rowId))]), eq(pages.parentId, database.id), isNull(pages.deletedAt)))).map((r) => r.id),
+    );
+    // Per related table: its name (if this user can see it) and the viewable rows whose titles were pasted.
+    const targets = new Map<string, { name: string; rows: { id: string; title: string }[] }>();
+    for (const p of props.values()) {
+      const t = p.config?.relation?.databaseId;
+      if (!t || targets.has(t)) continue;
+      const keys = [...new Set(cells.filter((c) => props.get(c.propId)?.config?.relation?.databaseId === t).flatMap((c) => titleKeys(c.text)))];
+      const found = keys.length
+        ? await db
+            .select({ id: pages.id, title: pages.title, parentId: pages.parentId, accessRestricted: pages.accessRestricted })
+            .from(pages)
+            .where(and(eq(pages.parentId, t), isNull(pages.deletedAt), inArray(sql`lower(btrim(${pages.title}))`, keys)))
+            .orderBy(sql`${pages.position} collate "C"`)
+        : [];
+      const [table] = await db.select({ id: pages.id, title: pages.title, parentId: pages.parentId, accessRestricted: pages.accessRestricted }).from(pages).where(eq(pages.id, t));
+      const allowed = await viewableRowIds(user, table ? [table, ...found] : found);
+      targets.set(t, { name: table && allowed.has(table.id) ? table.title || "Untitled" : "the related table", rows: found.filter((r) => allowed.has(r.id)) });
+    }
+    const rejected: { rowId: string; propId: string; error: string }[] = [];
+    const ok: { rowId: string; prop: Prop; ids: string[] }[] = [];
+    for (const c of cells) {
+      const prop = props.get(c.propId);
+      const target = prop?.config?.relation?.databaseId ? targets.get(prop.config.relation.databaseId) : undefined;
+      if (!prop) rejected.push({ ...c, error: "That relation column no longer exists." });
+      else if (!target) rejected.push({ ...c, error: `Set up ${prop.name}'s related table first.` });
+      else if (!live.has(c.rowId)) rejected.push({ ...c, error: "That row isn't in this table." });
+      else {
+        const m = matchTitles(c.text, target.rows);
+        if ("missing" in m) rejected.push({ ...c, error: `No row named "${m.missing.slice(0, 80)}" in ${target.name}.` });
+        else ok.push({ rowId: c.rowId, prop, ids: m.ids });
+      }
+    }
+    const rows = ok.length
+      ? await db.transaction(async (tx) => {
+          const out = [];
+          for (const o of ok) out.push(...(await setRowLinks(tx, user, { id: o.rowId, parentId: database.id }, o.prop, o.ids)));
+          return out;
+        })
+      : [];
+    if (ok.length) refreshRoute();
+    return { rows: await onlyViewable(user, rows), rejected: rejected.map(({ rowId, propId, error }) => ({ rowId, propId, error })) };
   }, false);
 }
 

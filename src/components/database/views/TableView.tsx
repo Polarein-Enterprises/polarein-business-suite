@@ -19,7 +19,7 @@ import { updatePageMeta } from "@/server/actions";
 import { addProp, changePropType, deleteProp, inspectPropImpact, setCell, updateProp } from "@/server/database-actions";
 import { Dialog } from "@/components/ui/Dialog";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
-import { setRelationLinks } from "@/server/relation-actions";
+import { pasteRelationLinks, setRelationLinks } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
 import { applyToRows, BulkBar, useRowSelection, writeCells } from "./BulkBar";
 import { Button } from "@/components/ui/Button";
@@ -28,7 +28,7 @@ import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconEyeOff, IconPencil, IconPlus, IconRefresh, IconSort, IconText, IconTrash } from "@/components/ui/icons";
 import { formatDay } from "@/lib/recurrence";
 import { convertColumn, PROP_TYPES, TYPE_LABEL } from "@/lib/db-props";
-import { explainError, parseTSV, planPaste, toTSV } from "@/lib/grid-clipboard";
+import { explainError, parseTSV, planPaste, toTSV, type LinkWrite } from "@/lib/grid-clipboard";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { COLOR_VAR, REGISTRY, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropOption, PropType } from "@/lib/props/types";
@@ -382,11 +382,27 @@ export function TableView(view: ViewProps) {
     const multi = block.length > 1 || (block[0]?.length ?? 0) > 1 || sel.r1 > sel.r0 || sel.c1 > sel.c0;
     if (inText && !multi) return;
     e.preventDefault();
-    const { cells, titles, rejected } = planPaste(block, { row: sel.r0, col: sel.c0 }, flatRows.map((r) => r.id), cols, { people }, { rows: sel.r1 - sel.r0 + 1, cols: sel.c1 - sel.c0 + 1 });
-    if (rejected.length && !cells.length && !titles.length) return say(`Nothing pasted: ${rejected[0].error}`);
+    const { cells, titles, links, rejected } = planPaste(block, { row: sel.r0, col: sel.c0 }, flatRows.map((r) => r.id), cols, { people }, { rows: sel.r1 - sel.r0 + 1, cols: sel.c1 - sel.c0 + 1 });
+    if (rejected.length && !cells.length && !titles.length && !links.length) return say(`Nothing pasted: ${rejected[0].error}`);
     if (rejected.length) say(`${rejected.length} cell${rejected.length === 1 ? "" : "s"} skipped: ${rejected[0].error}`);
     applyBatch(cells, titles);
+    pasteLinks(links);
   };
+
+  /** Relation cells: the server matches the pasted titles against rows this user can view; misses come back as a toast. */
+  const pasteLinks = (links: LinkWrite[]) =>
+    links.length &&
+    void act(
+      (s) => s,
+      async () => {
+        const r = await pasteRelationLinks(databaseId, links);
+        if (!r.ok) return r;
+        for (const id of new Set([databaseId, ...links.map((l) => cols.find((p) => p.id === l.propId)?.config?.relation?.databaseId)])) if (id) tableChanged(id);
+        const n = r.data.rejected.length;
+        if (!n) return r;
+        return { ok: false as const, error: n === links.length ? r.data.rejected[0].error : `${n} relation cell${n === 1 ? "" : "s"} not linked: ${r.data.rejected[0].error}` };
+      },
+    );
 
   const addSubItem = (parentRowId: string) => {
     if (ro || !parentProp) return;

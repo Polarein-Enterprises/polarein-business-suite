@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { coerce, explainError, parseDateText, parseTSV, planPaste, toTSV } from "./grid-clipboard";
+import { coerce, explainError, matchTitles, parseDateText, parseTSV, planPaste, titleKeys, toTSV } from "./grid-clipboard";
 import type { AnyProp } from "./props/registry";
 
 const num: AnyProp = { id: "n", name: "Basic", type: "number", options: [], config: { number: { kind: "currency", currency: "INR" } } };
@@ -65,6 +65,28 @@ test("paste: titles, extra columns dropped, one cell fills the selection", () =>
   assert.deepEqual(out.cells, [{ rowId: "r1", propId: "s", value: "ka" }]);
   const fill = planPaste([["Karnataka"]], { row: 0, col: 0 }, ["r1", "r2", "r3"], [sel], {}, { rows: 3, cols: 1 });
   assert.equal(fill.cells.length, 3);
+});
+
+test("paste into a relation: titles go to the server as text, not rejected", () => {
+  const rel: AnyProp = { id: "rel", name: "Client", type: "relation", options: [], config: { relation: { databaseId: "db2", pairedPropId: null, limit: null } } };
+  const out = planPaste([["Asha", " Acme, Globex "]], { row: 0, col: 0 }, ["r1"], [title, rel]);
+  assert.deepEqual(out.links, [{ rowId: "r1", propId: "rel", text: "Acme, Globex" }]);
+  assert.deepEqual(out.rejected, []);
+});
+
+test("matchTitles: trimmed, case-insensitive, comma lists, a title with a comma, and misses", () => {
+  const rows = [
+    { id: "a", title: "Acme" },
+    { id: "g", title: "Globex" },
+    { id: "c", title: "Smith, Jones & Co" },
+    { id: "a2", title: "acme" },
+  ];
+  assert.deepEqual(matchTitles("  ACME ", rows), { ids: ["a"] });
+  assert.deepEqual(matchTitles("Acme, globex, acme", rows), { ids: ["a", "g"] });
+  assert.deepEqual(matchTitles("smith, jones & co", rows), { ids: ["c"] });
+  assert.deepEqual(matchTitles("", rows), { ids: [] });
+  assert.deepEqual(matchTitles("Acme, Initech", rows), { missing: "Initech" });
+  assert.deepEqual(titleKeys("Acme, Globex"), ["acme, globex", "acme", "globex"]);
 });
 
 test("explainError turns zod's bare messages into what was wrong", () => {

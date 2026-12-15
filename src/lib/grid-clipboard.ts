@@ -117,11 +117,33 @@ export function explainError(msg: string): string {
 export type CellWrite = { rowId: string; propId: string; value: unknown };
 export type TitleWrite = { rowId: string; title: string };
 export type Rejected = { rowId: string; propId: string; text: string; error: string };
+/** A relation cell's pasted row titles; the server matches them (pasteRelationLinks) against rows the user can view. */
+export type LinkWrite = { rowId: string; propId: string; text: string };
+
+const norm = (s: string) => s.trim().toLowerCase();
+/** The titles a pasted relation cell may name: the whole text (a title with a comma), then each comma-separated part. */
+export const titleKeys = (text: string) => [...new Set([norm(text), ...text.split(",").map(norm)].filter(Boolean))];
+
+/**
+ * Pasted relation text to row ids, the way the grid copies it ("Acme, Globex"): titles match trimmed and
+ * case-insensitively, the whole text first, else each comma-separated part. Empty text unlinks. On a duplicate
+ * title the first row wins. `missing` is the first title with no row.
+ */
+export function matchTitles(text: string, rows: { id: string; title: string }[]): { ids: string[] } | { missing: string } {
+  const by = new Map<string, string>();
+  for (const r of rows) if (!by.has(norm(r.title))) by.set(norm(r.title), r.id);
+  if (!norm(text)) return { ids: [] };
+  const whole = by.get(norm(text));
+  if (whole) return { ids: [whole] };
+  const parts = text.split(",").map((s) => s.trim()).filter(Boolean);
+  const missing = parts.find((p) => !by.has(norm(p)));
+  return missing !== undefined ? { missing } : { ids: [...new Set(parts.map((p) => by.get(norm(p))!))] };
+}
 
 /**
  * Lays a pasted block over the grid from the top-left of the selection. A single pasted cell fills the whole
  * selection (as in Excel). Cells past the last row or column are dropped; each cell is coerced on its own and
- * the ones that don't fit are reported, not written.
+ * the ones that don't fit are reported, not written. Relation cells go to `links` as text (see matchTitles).
  */
 export function planPaste(
   block: string[][],
@@ -130,8 +152,8 @@ export function planPaste(
   cols: AnyProp[],
   ctx: ClipCtx = {},
   selection?: { rows: number; cols: number },
-): { cells: CellWrite[]; titles: TitleWrite[]; rejected: Rejected[] } {
-  const out = { cells: [] as CellWrite[], titles: [] as TitleWrite[], rejected: [] as Rejected[] };
+): { cells: CellWrite[]; titles: TitleWrite[]; links: LinkWrite[]; rejected: Rejected[] } {
+  const out = { cells: [] as CellWrite[], titles: [] as TitleWrite[], links: [] as LinkWrite[], rejected: [] as Rejected[] };
   const one = block.length === 1 && block[0].length === 1;
   const h = one && selection ? selection.rows : block.length;
   const w = one && selection ? selection.cols : Math.max(0, ...block.map((r) => r.length));
@@ -144,6 +166,10 @@ export function planPaste(
       const text = one ? block[0][0] : (block[r]?.[c] ?? "");
       if (prop.type === "title") {
         out.titles.push({ rowId, title: text.trim().slice(0, 500) });
+        continue;
+      }
+      if (prop.type === "relation") {
+        out.links.push({ rowId, propId: prop.id, text: text.trim() });
         continue;
       }
       const v = coerce(prop, text, ctx);
