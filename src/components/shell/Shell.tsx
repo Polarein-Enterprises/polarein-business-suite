@@ -42,7 +42,6 @@ import {
   IconTemplate,
   IconTrash,
   IconGear,
-  IconUsers,
   IconWorkspace,
 } from "@/components/ui/icons";
 import { byPosition } from "@/lib/tree";
@@ -52,7 +51,6 @@ import { TrashDrop } from "./TrashDrop";
 import { AccountMenu } from "./AccountMenu";
 import { MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
 import { PALETTE_EVENT } from "@/lib/shortcuts";
-import { SidebarPeople } from "@/components/people/SidebarPeople";
 // Loaded right after hydration instead of in the first-load JS: nothing of it shows until Cmd+K, and it pulled in
 // the settings schema (zod), Send and Share. Shortcuts start working a moment after the page does.
 const CommandPalette = dynamic(() => import("./CommandPalette").then((m) => m.CommandPalette), { ssr: false });
@@ -73,7 +71,6 @@ const INBOX: NavItem = { href: "/inbox", label: "Inbox", icon: IconInbox };
 const MY_DAY: NavItem = { href: "/my-day", label: "My day", icon: IconMyDay };
 const TEMPLATES: NavItem = { href: "/templates", label: "Templates", icon: IconTemplate };
 const TRASH: NavItem = { href: "/trash", label: "Trash", icon: IconTrash };
-const PEOPLE: NavItem = { href: "/people", label: "People", icon: IconUsers };
 const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: IconGear };
 const CAPTURE: NavItem = { href: "/capture", label: "Quick capture", icon: IconPlus };
 
@@ -466,21 +463,9 @@ function SidebarPanel({
       {/* layoutScroll: the gliding current-page fill measures rows correctly while the tree is scrolled. */}
       <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-y-auto px-(--sb-x) sb-full:block">
         <WorkspaceTree sidebar={sidebar} workspaceId={account.currentId} inSidebar />
-        {/* Organisation guests don't get People (spec §2.2). */}
-        {sidebar.guest ? null : (
-          <div className="mt-3">
-            <SidebarPeople people={sidebar.people} teamspaces={[...sidebar.teamspaces].sort(byPosition)} />
-          </div>
-        )}
       </motion.div>
       <div className="mt-auto flex flex-col gap-px sb-full:mt-0">
         <div aria-hidden className="sb-rule mb-2 hidden sb-full:block" />
-        {/* Full sidebar: People is the expandable row above (link + draggable list); the rail keeps the plain link. */}
-        {sidebar.guest ? null : (
-          <span className="sb-full:hidden">
-            <SidebarLink item={PEOPLE} pill={false} />
-          </span>
-        )}
         {/* Templates, Trash and Settings live in the account menu; Trash shows here only as a drop zone while a page is dragged. */}
         <TrashDrop whileDragging>
           <SidebarLink item={TRASH} />
@@ -576,7 +561,7 @@ function BottomBar({ guest }: { guest: boolean }) {
       </button>
       <Sheet open={more} onOpenChange={setMore} title="More">
         <nav aria-label="More" className="flex flex-col gap-1">
-          {[CAPTURE, APPS[2], INBOX, ...(guest ? [] : [PEOPLE]), TEMPLATES, TRASH, SETTINGS].map((item) => {
+          {[CAPTURE, APPS[2], INBOX, TEMPLATES, TRASH, SETTINGS].map((item) => {
             const Icon = item.icon;
             return (
               <Link
