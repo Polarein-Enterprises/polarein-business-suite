@@ -13,7 +13,7 @@ import { applyView, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
 import { readViewSpec, visibleProps } from "@/lib/views/spec";
 import { db, schema } from "@/server/db";
 import { getProps, workspacePeople } from "@/server/databases";
-import { withReadValues } from "@/server/relations";
+import { attachLinks, withReadValues, type LinkItem } from "@/server/relations";
 import { AppError, requirePage } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
 import { buildXlsxBuffer, xlsxDate, type XlsxCell } from "@/server/spreadsheet";
@@ -33,6 +33,10 @@ function rawComputed(v: unknown): string | number {
   if (Array.isArray(o.runs)) return o.runs.map((r) => (r as { text?: string }).text ?? "").join("");
   return "";
 }
+
+/** A relation cell (attachLinks' LinkItem[]): the linked rows' titles, leaving out rows the exporter can't open. */
+const linkedTitles = (v: unknown): string =>
+  Array.isArray(v) ? (v as LinkItem[]).filter((x) => x && !x.restricted).map((x) => x.title).join(", ") : "";
 
 const flat = (groups: ViewGroup[]): ViewGroup["rows"] => groups.flatMap((g) => (g.sub ? flat(g.sub) : g.rows));
 const fileName = (s: string) => (s.trim() || "Untitled").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").slice(0, 120);
@@ -60,13 +64,17 @@ export async function GET(request: Request, ctx: RouteContext<"/api/databases/[i
 
     const now = new Date();
     const peopleMap = new Map(people.map((p) => [p.id, { name: p.name, email: "" }]));
-    const rows = await withReadValues(user, table.id, await loadRows(table.id), props, people, now);
-    const vctx: ViewCtx = { me: user.id, databaseId: table.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now, people: new Map(people.map((p) => [p.id, p.name])) };
+    const stored = await loadRows(table.id);
+    // 7.2.12: relation cells as linked rows (titles only for rows this user can open), as the table view loads them.
+    const rowTitles = await attachLinks(user, props, stored);
+    const rows = await withReadValues(user, table.id, stored, props, people, now);
+    const vctx: ViewCtx = { me: user.id, databaseId: table.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now, people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
     const shown = flat(applyView(rows, props, spec, vctx).groups);
     const cols = visibleProps(spec, props);
     const pctx: PropCtx = { people: peopleMap, now };
     const cell = (r: (typeof shown)[number], p: Prop): unknown => {
       const v = valueOf(r, p);
+      if (p.type === "relation") return linkedTitles(v);
       if (formatted) return textOf(p, v, pctx);
       if (p.type === "formula" || p.type === "rollup") return rawComputed(v);
       return v === null || v === undefined ? "" : REGISTRY[p.type].csvOut(p, v, pctx);
@@ -74,6 +82,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/databases/[i
     // M7: raw .xlsx cells keep their type (numbers, true/false, single dates); formatted ones are the shown text.
     const xlsxCell = (r: (typeof shown)[number], p: Prop): XlsxCell => {
       const v = valueOf(r, p);
+      if (p.type === "relation") return linkedTitles(v);
       if (formatted) return textOf(p, v, pctx);
       if (p.type === "checkbox") return v === true;
       if (typeof v === "boolean" || (typeof v === "number" && p.type !== "duration")) return v;
