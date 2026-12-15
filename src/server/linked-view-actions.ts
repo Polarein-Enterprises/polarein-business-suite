@@ -22,6 +22,7 @@ import { AppError, lastSiblingPosition, pageAccess, pageLevels, requirePage, req
 import { copyPageTree } from "./duplicate";
 import { insertInlineDatabase, startTemplate, type InlineSeed } from "./inline-table";
 import { getCurrentUser } from "./session";
+import { parseSpreadsheetBuffer, SpreadsheetError } from "./spreadsheet";
 import { runView, type QueryOpts, type TableRow } from "./views";
 
 const { pages, databaseViews } = schema;
@@ -60,6 +61,32 @@ export async function createInlineTable(input: { hostPageId: string; hostBlockId
     if (host.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash first.");
     if (v.template && v.template !== "blank" && !v.seed && !startTemplate(v.template)) throw new AppError("VALIDATION", "Pick one of the listed templates.");
     return db.transaction((tx) => insertInlineDatabase(tx, { host, userId: user.id, blockId: v.hostBlockId, title: v.title, template: v.template, seed: v.seed }));
+  });
+}
+
+/** "Import CSV / Excel" in a new table's start panel: the file's first sheet becomes the inline table (columns typed from their cells, up to 500 rows and 50 columns). */
+export async function importInlineTable(form: FormData) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const file = form.get("file");
+    const hostPageId = uuid.parse(form.get("hostPageId"));
+    const hostBlockId = z.string().min(1).max(80).parse(form.get("hostBlockId"));
+    if (!(file instanceof File) || !file.size) throw new AppError("VALIDATION", "Choose a .csv or .xlsx file.");
+    if (file.size > 1024 * 1024) throw new AppError("VALIDATION", "Files up to 1 MB can be imported here. For a bigger file use + ▸ Import CSV / Excel in the sidebar.");
+    const host = await requirePage(user, hostPageId, "edit");
+    if (host.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash first.");
+    let sheets;
+    try {
+      sheets = await parseSpreadsheetBuffer(file.name, new Uint8Array(await file.arrayBuffer()));
+    } catch (e) {
+      if (e instanceof SpreadsheetError) throw new AppError("VALIDATION", e.message);
+      throw e;
+    }
+    const sheet = sheets[0];
+    if (!sheet) throw new AppError("VALIDATION", "No rows found in that file.");
+    const columns = sheet.headers.slice(0, 50);
+    const seed = { columns, rows: sheet.rows.slice(0, 500).map((r) => columns.map((h) => r[h] ?? "")) };
+    return db.transaction((tx) => insertInlineDatabase(tx, { host, userId: user.id, blockId: hostBlockId, title: sheet.name.slice(0, 120) || undefined, seed }));
   });
 }
 

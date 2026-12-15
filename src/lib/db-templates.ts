@@ -11,6 +11,9 @@
 import type { OptionColor, PropConfig, PropOption, PropType } from "./props/types";
 import type { ViewSpec } from "./views/spec";
 import { SALARY_TEMPLATE } from "./templates/salary";
+import { CATEGORIES, CLASSIC, LIBRARY, type TemplateCategory } from "./templates/library";
+
+export { CATEGORIES, type TemplateCategory };
 
 /** A formula in a template may be just its text; the rest is filled in when the table is made. */
 export type DefConfig = Omit<PropConfig, "formula"> & { formula?: Partial<NonNullable<PropConfig["formula"]>> & { text: string } };
@@ -19,14 +22,14 @@ export type DefRow = { title: string; props: Record<string, unknown> };
 /** A saved view: a partial ViewSpec (missing fields take defaultSpec's values), property ids as in `props`. */
 export type DefView = { name: string; spec: Partial<ViewSpec> };
 export type Definition = { icon: string | null; props: DefProp[]; rows?: DefRow[]; views?: DefView[]; restricted?: boolean; note?: string };
-export type BuiltinTemplate = { key: string; name: string; description: string; definition: Definition };
+export type BuiltinTemplate = { key: string; name: string; description: string; definition: Definition; /** The picker's filter chip; none for Blank and Salary. */ category?: TemplateCategory };
 
 const opts = (...list: [string, OptionColor][]): PropOption[] => list.map(([name, color]) => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, color }));
 const STATUS = opts(["Not started", "gray"], ["In progress", "blue"], ["Done", "green"]);
 const p = (id: string, name: string, type: PropType, options?: PropOption[]): DefProp => (options ? { id, name, type, options } : { id, name, type });
 const title = p("title", "Name", "title");
 
-export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
+const CORE: BuiltinTemplate[] = [
   { key: "blank", name: "Blank", description: "An empty table with a Name column", definition: { icon: null, props: [title] } },
   {
     key: "tasks",
@@ -98,6 +101,15 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
       props: [title, p("category", "Category", "select", opts(["Guide", "blue"], ["Policy", "amber"], ["Reference", "teal"], ["How-to", "olive"])), p("owner", "Owner", "person"), p("reviewed", "Last reviewed", "date")],
     },
   },
+];
+
+/** Blank first, then each category's templates (the originals before the library ones), Salary last: the one list every "new table" flow offers. */
+export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
+  CORE[0],
+  ...CATEGORIES.flatMap((category) => [
+    ...CORE.slice(1).flatMap((t) => (CLASSIC[t.key]?.category === category ? [{ ...t, category, definition: { ...t.definition, views: CLASSIC[t.key].views } }] : [])),
+    ...LIBRARY.filter((t) => t.category === category),
+  ]),
   SALARY_TEMPLATE,
 ];
 
