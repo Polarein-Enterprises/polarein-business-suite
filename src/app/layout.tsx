@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { SIDEBAR_SCRIPT } from "@/lib/sidebar";
 import { DEFAULTS, resolveSettings, toDataAttrs } from "@/lib/appearance";
-import { getCurrentUser, getWorkspace } from "@/server/session";
+import { getSignedInUser, getWorkspace } from "@/server/session";
 import { TooltipProvider } from "@/components/ui/Tooltip";
 import { fontVariables } from "./fonts";
 import "./globals.css";
@@ -30,7 +30,8 @@ export const viewport: Viewport = {
  */
 async function appearanceAttrs() {
   try {
-    const user = await getCurrentUser();
+    const user = await getSignedInUser();
+    if (!user) return toDataAttrs({});
     const ws = await getWorkspace(user.workspaceId);
     return toDataAttrs(resolveSettings(DEFAULTS, ws?.settings, user.settings));
   } catch {

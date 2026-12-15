@@ -28,6 +28,7 @@ import { deleteFiles, saveFileBytes, sweepFormUploads } from "@/server/files";
 import { normalizeImage } from "@/server/heic";
 import { pageAccess } from "@/server/pages";
 import { rowWritten } from "@/server/table-engine";
+import { hit } from "@/server/rate-limit";
 
 const { auditLog, databaseForms, files, formRateLimits, notifications, pageShares, pages, teamspaceMembers, users } = schema;
 
@@ -39,15 +40,6 @@ function kolkataToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
 
-/** One more hit on a rate-limit bucket for this window; returns the count. Old windows are dropped first. */
-async function hit(bucket: string, windowStart: Date) {
-  const [r] = await db
-    .insert(formRateLimits)
-    .values({ bucket, windowStart, hits: 1 })
-    .onConflictDoUpdate({ target: [formRateLimits.bucket, formRateLimits.windowStart], set: { hits: sql`${formRateLimits.hits} + 1` } })
-    .returning({ hits: formRateLimits.hits });
-  return r.hits;
-}
 
 export async function POST(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;

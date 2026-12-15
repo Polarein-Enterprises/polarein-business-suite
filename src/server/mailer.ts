@@ -47,7 +47,8 @@ export async function sentLastHour(senderId: string) {
 }
 
 export type Mail = { to: string; subject: string; html: string; text: string };
-export type MailMeta = { workspaceId: string; senderId: string; replyTo?: { name: string; address: string }; pageId?: string | null; itemRef: string };
+/** `redact`: a secret in the mail (a sign-in link) that the outbox row stores as "[redacted]". */
+export type MailMeta = { workspaceId: string; senderId: string; replyTo?: { name: string; address: string }; pageId?: string | null; itemRef: string; redact?: string };
 
 /** Sends (or logs) each email and records it in the outbox. Never throws for a failed recipient: see `status`. */
 export async function deliver(cfg: EmailConfig, mails: Mail[], meta: MailMeta) {
@@ -88,7 +89,8 @@ export async function deliver(cfg: EmailConfig, mails: Mail[], meta: MailMeta) {
       } catch (e) {
         [status, error] = ["failed", (e instanceof Error ? e.message : String(e)).slice(0, 500)];
       }
-    await db.insert(schema.outbox).values({ workspaceId: meta.workspaceId, senderId: meta.senderId, to: m.to, subject: m.subject, html: m.html, text: m.text, status, error, pageId: meta.pageId ?? null, itemRef: meta.itemRef, sentAt: status === "failed" ? null : new Date() });
+    const keep = (t: string) => (meta.redact ? t.replaceAll(meta.redact, "[redacted]") : t);
+    await db.insert(schema.outbox).values({ workspaceId: meta.workspaceId, senderId: meta.senderId, to: m.to, subject: m.subject, html: keep(m.html), text: keep(m.text), status, error, pageId: meta.pageId ?? null, itemRef: meta.itemRef, sentAt: status === "failed" ? null : new Date() });
     out.push({ to: m.to, status, error });
   }
   return out;

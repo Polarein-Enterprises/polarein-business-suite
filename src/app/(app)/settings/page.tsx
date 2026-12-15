@@ -2,7 +2,7 @@ import { SettingsEditor } from "@/components/settings/SettingsEditor";
 import { DEFAULTS, readSettings, resolveSettings } from "@/lib/appearance";
 import { getWorkspaceDefaults } from "@/server/settings-actions";
 import { ViewAsPicker } from "@/components/settings/ViewAs";
-import { getCurrentUser, getDevUser, getViewAs, viewAsAllowed } from "@/server/session";
+import { getBaseUser, getCurrentUser, getViewAs, viewAsAllowed } from "@/server/session";
 import { db, schema } from "@/server/db";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { EmailSettings } from "@/components/settings/EmailSettings";
@@ -22,7 +22,8 @@ export default async function SettingsPage() {
         {workspace}
       </div>
     );
-  const [dev, viewAs] = await Promise.all([getDevUser(), getViewAs()]);
+  const [me, viewAs] = await Promise.all([getBaseUser(), getViewAs()]);
+  const dev = me ?? user;
   const u = schema.users;
   const people = await db.select({ id: u.id, name: u.name, email: u.email }).from(u).where(and(eq(u.workspaceId, dev.workspaceId), eq(u.active, true), ne(u.id, dev.id))).orderBy(asc(u.name));
   return (

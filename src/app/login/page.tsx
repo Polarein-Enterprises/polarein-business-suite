@@ -1,0 +1,37 @@
+/*
+ * /login (7.0/7.6): Continue with Google, or with an email link. Public. ?t=<token> is an email link: it shows a
+ * button that spends it, so a mail scanner opening the link can't. ?e= carries an error from the Google callback.
+ */
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { LoginForm } from "@/components/auth/LoginForm";
+import { LogoMark } from "@/components/ui/Logo";
+import { googleConfig } from "@/lib/auth";
+import { sessionEmail } from "@/server/auth";
+
+export const metadata: Metadata = { title: "Sign in", robots: { index: false, follow: false }, referrer: "no-referrer" };
+
+const ERRORS: Record<string, string> = {
+  "no-workspace": "No workspace for this email yet; ask an admin to invite you.",
+  google: "Google sign-in didn't complete. Try again.",
+  "google-off": "Google sign-in isn't set up on this server.",
+};
+
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ t?: string; e?: string }> }) {
+  const { t, e } = await searchParams;
+  if (!t && (await sessionEmail())) redirect("/");
+  return (
+    <main className="grid min-h-dvh place-items-center bg-sidebar px-4 py-12 text-ink">
+      <div className="flex w-full max-w-[360px] flex-col items-center gap-8">
+        <div className="flex flex-col items-center gap-4 text-center">
+          <LogoMark size={40} />
+          <div className="flex flex-col gap-1">
+            <h1 className="text-title font-semibold">{t ? "Finish signing in" : "Sign in to PBS"}</h1>
+            <p className="text-sm text-ink-3">Polarein Business Suite</p>
+          </div>
+        </div>
+        <LoginForm google={Boolean(googleConfig())} linkToken={typeof t === "string" ? t : null} initialError={e ? (ERRORS[e] ?? null) : null} />
+      </div>
+    </main>
+  );
+}
