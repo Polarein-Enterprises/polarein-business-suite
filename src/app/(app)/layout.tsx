@@ -14,6 +14,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { DeletedOrgScreen } from "@/components/settings/org/DeletedOrgScreen";
 import type { OrgRole } from "@/lib/org";
 import { deletesOn } from "@/lib/org-lifecycle";
+import { InviteDialogHost } from "@/components/settings/org/InviteDialog";
 import { canInvite as canInviteBy, readSecurity } from "@/lib/org-security";
 
 /** The account menu’s links into this workspace: the PBS Bugs "Report a bug" form and the "PBS — Home" page, when they exist. */
@@ -45,6 +46,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* Appearance settings (workspace defaults, then the person's own) as :root variables, server-rendered before the shell so the first paint already uses them. Values are sanitised in appearance.ts. */}
       <style id="pbs-appearance" dangerouslySetInnerHTML={{ __html: toCssText(toCssVars(resolveSettings(DEFAULTS, ws?.settings, user.settings))) }} />
       <SettingsShortcut />
+      {canInvite ? <InviteDialogHost key={account.currentId} /> : null}
       <LiveToasts key={user.id} enabled={readSettings(user.settings)["notifications.toasts"] !== false} />
       {(await getViewAs()) ? <ViewingAsPill name={user.name} /> : null}
       <OfflineUser id={user.id}>

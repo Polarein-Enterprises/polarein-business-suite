@@ -9,7 +9,9 @@ import { DEFAULTS, readSettings, resolveSettings } from "@/lib/appearance";
 import { avatarOf } from "@/lib/avatar";
 import { db, schema } from "@/server/db";
 import { getWorkspaceDefaults } from "@/server/settings-actions";
-import { getBaseUser, getCurrentUser, getViewAs, viewAsAllowed } from "@/server/session";
+import { getBaseUser, getCurrentUser, getSignedInEmail, getViewAs, getWorkspace, viewAsAllowed } from "@/server/session";
+import { memberships } from "@/server/auth";
+import { OrgDangerZone } from "@/components/settings/org/OrgDangerZone";
 
 export const metadata = { title: "Settings" };
 
@@ -22,7 +24,27 @@ export default async function AccountSettingsPage({ params }: { params: Promise<
   // Account is always the signed-in person (updateProfile saves to them), also under "View as".
   const me = (await getBaseUser()) ?? user;
 
-  if (page === "account") return <ProfileSettings key={me.id} name={me.name} jobTitle={me.jobTitle ?? ""} email={me.email} avatarUrl={avatarOf(me.settings)} />;
+  if (page === "account") {
+    const profile = <ProfileSettings key={me.id} name={me.name} jobTitle={me.jobTitle ?? ""} email={me.email} avatarUrl={avatarOf(me.settings)} />;
+    if (me.role !== "guest") return profile;
+    // Guests can't open General, so Leave organisation lives here for them.
+    const [ws, email] = await Promise.all([getWorkspace(me.workspaceId), getSignedInEmail()]);
+    const mine = email ? await memberships(email) : [];
+    return (
+      <div className="flex flex-col gap-10">
+        {profile}
+        <OrgDangerZone
+          orgName={ws?.name ?? "this organisation"}
+          isOwner={false}
+          lastOwner={false}
+          people={[]}
+          counts={null}
+          onlyOrg={!mine.some((r) => r.workspaceId !== me.workspaceId)}
+          canExport={false}
+        />
+      </div>
+    );
+  }
   if (page === "preferences" || page === "notifications") {
     const ws = await getWorkspaceDefaults();
     const editor = (

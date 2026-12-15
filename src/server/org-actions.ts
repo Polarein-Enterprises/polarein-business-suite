@@ -5,14 +5,12 @@
  */
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
-import { allSettingsSchema } from "@/lib/appearance";
-import { billingSchema, CURRENCIES, ORG_ROLES, orgDetailsSchema, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org";
+import { ORG_ROLES, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org";
 import { MAX_INVITES, type InviteResult } from "@/lib/org-invite";
 import { readSecurity } from "@/lib/org-security";
 import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { requestEmailLink } from "./auth-actions";
 import { db, schema } from "./db";
-import { checkIconFile } from "./files";
 import { inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
 import { audit, requireAdmin, run } from "./org-run";
 import { AppError } from "./pages";
@@ -20,48 +18,6 @@ import { getCurrentUser } from "./session";
 
 const { users, workspaces, teams, teamMembers, teamspaces, auditLog } = schema;
 export type { OrgResult } from "./org-run";
-
-const generalSchema = z.object({
-  name: z.string().trim().min(1, "Give the organisation a name.").max(80, "Keep the name to 80 characters."),
-  /** Blank: the built-in time zone. */
-  timezone: z.union([z.literal(""), allSettingsSchema.shape["workspace.timezone"].unwrap()]),
-  currency: z.union([z.literal(""), z.enum(CURRENCIES.map((c) => c[0]) as [string, ...string[]])]),
-  details: orgDetailsSchema,
-});
-
-/** General: the name (workspaces.name, so the switcher, sidebar and titles follow), time zone, currency and the "org" details. */
-export async function saveOrgGeneral(input: z.input<typeof generalSchema>) {
-  return run(async () => {
-    const user = await requireAdmin();
-    const v = generalSchema.parse(input);
-    await checkIconFile(user.workspaceId, v.details.logoUrl);
-    const keep: Record<string, unknown> = { org: v.details };
-    if (v.timezone) keep["workspace.timezone"] = v.timezone;
-    if (v.currency) keep["tables.currency"] = v.currency;
-    const ws = workspaces;
-    await db.transaction(async (tx) => {
-      // One statement: drop the keys this form owns, add the new ones; the email setup and other defaults stay.
-      await tx
-        .update(ws)
-        .set({ name: v.name, settings: sql`(${ws.settings} - array['org','workspace.timezone','tables.currency']::text[]) || ${JSON.stringify(keep)}::jsonb` })
-        .where(eq(ws.id, user.workspaceId));
-      await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "org.general", detail: { name: v.name } });
-    });
-  });
-}
-
-/** Billing details: invoice name, email, address and tax ID. */
-export async function saveOrgBilling(input: z.input<typeof billingSchema>) {
-  return run(async () => {
-    const user = await requireAdmin();
-    const v = billingSchema.parse(input);
-    await db
-      .update(workspaces)
-      .set({ settings: sql`${workspaces.settings} || jsonb_build_object('org.billing', ${JSON.stringify(v)}::jsonb)` })
-      .where(eq(workspaces.id, user.workspaceId));
-    await audit(user, "org.billing", {});
-  });
-}
 
 /* Members ------------------------------------------------------------------------------------------------------ */
 
