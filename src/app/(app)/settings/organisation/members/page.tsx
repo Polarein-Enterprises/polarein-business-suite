@@ -1,11 +1,6 @@
-import { OrgMembers } from "@/components/settings/org/OrgMembers";
-import { getOrgPeople } from "@/server/org";
-import { orgPageUser } from "@/server/org-gate";
+import { redirect } from "next/navigation";
 
-export const metadata = { title: "Members" };
-
-export default async function OrgMembersPage() {
-  const user = await orgPageUser("people");
-  const data = await getOrgPeople(user);
-  return <OrgMembers key={user.workspaceId} people={data.people} canManage={data.canManage} meId={user.id} meRole={user.role} />;
+/** Old URL: Members is a tab of People now. */
+export default function OrgMembersPage() {
+  redirect("/settings/organisation/people?tab=members");
 }

@@ -1,0 +1,97 @@
+"use client";
+
+/*
+ * Settings ▸ Organisation ▸ People (docs/org-settings-spec.md §2.4): Members / Guests / Teams tabs (the tab is in the
+ * URL as ?tab=, so it can be linked), one "Search people" box that filters the open tab, and Invite members for
+ * those allowed to invite (Security ▸ Who can invite).
+ */
+import { Tabs } from "radix-ui";
+import { useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { IconPlus, IconSearch } from "@/components/ui/icons";
+import type { OrgRole } from "@/lib/org";
+import type { InviteOptions, OrgPeople as People, OrgPerson } from "@/server/org";
+import { InviteDialog } from "./InviteDialog";
+import { OrgMembers } from "./OrgMembers";
+import { OrgTeams } from "./OrgTeams";
+
+export const PEOPLE_TABS = ["members", "guests", "teams"] as const;
+export type PeopleTab = (typeof PEOPLE_TABS)[number];
+const LABEL: Record<PeopleTab, string> = { members: "Members", guests: "Guests", teams: "Teams" };
+const tabClass =
+  "-mb-px flex h-9 items-center gap-1.5 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=active]:border-accent data-[state=active]:text-ink";
+
+export function OrgPeople({
+  data,
+  tab: initial,
+  meId,
+  meRole,
+  orgName,
+  invite,
+  onMakeOwner,
+}: {
+  data: People;
+  tab: PeopleTab;
+  meId: string;
+  meRole: OrgRole;
+  orgName: string;
+  invite: InviteOptions;
+  /** ⋯ ▸ Make owner on a member (owners only); hidden when not given. */
+  onMakeOwner?: (person: OrgPerson) => void;
+}) {
+  const [tab, setTab] = useState(initial);
+  const [q, setQ] = useState("");
+  const [inviting, setInviting] = useState(false);
+
+  const choose = (t: string) => {
+    setTab(t as PeopleTab);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", t);
+    window.history.replaceState(null, "", url);
+  };
+  const count: Record<PeopleTab, number> = {
+    members: data.people.filter((p) => p.role !== "guest" && p.active).length,
+    guests: data.people.filter((p) => p.role === "guest").length,
+    teams: data.teams.length,
+  };
+  const list = { people: data.people, query: q, canManage: data.canManage, allowGuests: data.allowGuests, meId, meRole, orgName };
+
+  return (
+    <Tabs.Root value={tab} onValueChange={choose} className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-2 border-b border-line">
+        <Tabs.List aria-label="People" className="flex gap-4">
+          {PEOPLE_TABS.map((t) => (
+            <Tabs.Trigger key={t} value={t} className={tabClass}>
+              {LABEL[t]} <span className="num font-normal text-ink-3">{count[t]}</span>
+            </Tabs.Trigger>
+          ))}
+        </Tabs.List>
+        <div className="mb-2 ml-auto flex items-center gap-2">
+          <label className="relative">
+            <span className="sr-only">Search people</span>
+            <IconSearch size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
+            <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people" className="w-48 pl-8 min-[768px]:pl-8" />
+          </label>
+          {invite.canInvite ? (
+            <Button variant="primary" icon={<IconPlus size={14} />} onClick={() => setInviting(true)}>
+              Invite members
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      <Tabs.Content value="members" className="outline-none">
+        <OrgMembers {...list} onMakeOwner={onMakeOwner} />
+      </Tabs.Content>
+      <Tabs.Content value="guests" className="outline-none">
+        <OrgMembers {...list} guests />
+      </Tabs.Content>
+      <Tabs.Content value="teams" className="outline-none">
+        <OrgTeams teams={data.teams} people={data.people} canManage={data.canManage} query={q} />
+      </Tabs.Content>
+
+      {invite.canInvite ? <InviteDialog open={inviting} onOpenChange={setInviting} options={invite} /> : null}
+    </Tabs.Root>
+  );
+}

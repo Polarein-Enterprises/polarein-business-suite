@@ -1,17 +1,14 @@
-import { OrgMembers } from "@/components/settings/org/OrgMembers";
-import { OrgTeams } from "@/components/settings/org/OrgTeams";
-import { getOrgPeople } from "@/server/org";
+import { OrgPeople, type PeopleTab } from "@/components/settings/org/OrgPeople";
+import { getOrgPeople, inviteOptions } from "@/server/org";
 import { orgPageUser } from "@/server/org-gate";
+import { getWorkspace } from "@/server/session";
 
 export const metadata = { title: "People" };
 
-export default async function OrgPeoplePage() {
+export default async function OrgPeoplePage({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
   const user = await orgPageUser("people");
-  const data = await getOrgPeople(user);
-  return (
-    <>
-      <OrgMembers key={user.workspaceId} people={data.people} canManage={data.canManage} meId={user.id} meRole={user.role} />
-      <OrgTeams key={user.workspaceId + "t"} teams={data.teams} people={data.people} canManage={data.canManage} />
-    </>
-  );
+  const [{ tab }, data, invite, ws] = await Promise.all([searchParams, getOrgPeople(user), inviteOptions(user), getWorkspace(user.workspaceId)]);
+  // Not OrgPeople's PEOPLE_TABS: values from a "use client" module are references here, not arrays.
+  const open: PeopleTab = tab === "guests" || tab === "teams" ? tab : "members";
+  return <OrgPeople key={user.workspaceId} data={data} tab={open} meId={user.id} meRole={user.role} orgName={ws?.name ?? "this organisation"} invite={invite} />;
 }

@@ -1,11 +1,6 @@
-import { OrgTeams } from "@/components/settings/org/OrgTeams";
-import { getOrgPeople } from "@/server/org";
-import { orgPageUser } from "@/server/org-gate";
+import { redirect } from "next/navigation";
 
-export const metadata = { title: "Teams" };
-
-export default async function OrgTeamsPage() {
-  const user = await orgPageUser("people");
-  const data = await getOrgPeople(user);
-  return <OrgTeams key={user.workspaceId} teams={data.teams} people={data.people} canManage={data.canManage} />;
+/** Old URL: Teams is a tab of People now. */
+export default function OrgTeamsPage() {
+  redirect("/settings/organisation/people?tab=teams");
 }

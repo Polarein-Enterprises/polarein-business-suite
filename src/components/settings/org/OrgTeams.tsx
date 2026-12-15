@@ -1,17 +1,19 @@
 "use client";
 
 /*
- * Settings ▸ Organisation ▸ Teams: departments like Design or Finance. Owners and admins create, edit and delete
- * teams; everyone else reads.
+ * Settings ▸ Organisation ▸ People ▸ Teams: departments like Design or Finance. Owners and admins create, edit and
+ * delete teams; everyone else reads.
  */
+import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { Button } from "@/components/ui/Button";
+import { itemClass, menuClass } from "@/components/database/AddMenu";
+import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { IconPicker } from "@/components/ui/IconPicker";
 import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
-import { IconPlus } from "@/components/ui/icons";
+import { IconMore, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { TEAM_COLORS, type TeamColor } from "@/lib/org";
 import { COLOR_VAR, TAG_BG } from "@/lib/props/registry";
@@ -23,13 +25,18 @@ type Draft = { id?: string; name: string; description: string; leadUserId: strin
 const blank: Draft = { name: "", description: "", leadUserId: "", color: "gray", emoji: null, memberIds: [] };
 const asColor = (c: string): TeamColor => ((TEAM_COLORS as readonly string[]).includes(c) ? (c as TeamColor) : "gray");
 
-export function OrgTeams({ teams, people, canManage }: { teams: OrgTeam[]; people: OrgPerson[]; canManage: boolean }) {
+export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgTeam[]; people: OrgPerson[]; canManage: boolean; query?: string }) {
   const router = useRouter();
   const [editing, setEditing] = useState<Draft | null>(null);
   const [deleting, setDeleting] = useState<OrgTeam | null>(null);
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
   const byId = new Map(people.map((p) => [p.id, p]));
+  const needle = query.trim().toLowerCase();
+  // People search: a team matches by its name, description, lead or members.
+  const shown = needle
+    ? teams.filter((t) => [t.name, t.description ?? "", ...[t.leadUserId, ...t.memberIds].map((id) => (id ? (byId.get(id)?.name ?? "") : ""))].some((s) => s.toLowerCase().includes(needle)))
+    : teams;
 
   const remove = (t: OrgTeam) =>
     start(async () => {
@@ -41,18 +48,12 @@ export function OrgTeams({ teams, people, canManage }: { teams: OrgTeam[]; peopl
     });
 
   return (
-    <section aria-labelledby="org-teams" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 id="org-teams" className="text-md font-semibold text-ink">
-          Teams
-        </h2>
-        <span className="num text-sm text-ink-3">{teams.length}</span>
-        {canManage ? (
-          <Button variant="primary" className="ml-auto" icon={<IconPlus size={14} />} onClick={() => setEditing(blank)}>
-            New team
-          </Button>
-        ) : null}
-      </div>
+    <div className="flex flex-col gap-3">
+      {canManage && teams.length ? (
+        <Button className="self-end" icon={<IconPlus size={14} />} onClick={() => setEditing(blank)}>
+          New team
+        </Button>
+      ) : null}
 
       {error ? (
         <p role="alert" className="text-sm text-danger-ink">
@@ -60,9 +61,9 @@ export function OrgTeams({ teams, people, canManage }: { teams: OrgTeam[]; peopl
         </p>
       ) : null}
 
-      {teams.length ? (
+      {shown.length ? (
         <ul className="flex flex-col border-t border-line">
-          {teams.map((t) => {
+          {shown.map((t) => {
             const lead = t.leadUserId ? byId.get(t.leadUserId) : undefined;
             const members = t.memberIds.map((id) => byId.get(id)).filter((p): p is OrgPerson => !!p);
             return (
@@ -85,28 +86,42 @@ export function OrgTeams({ teams, people, canManage }: { teams: OrgTeam[]; peopl
                   </span>
                 </div>
                 {canManage ? (
-                  <div className="flex gap-1">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Edit ${t.name}`}
-                      onClick={() =>
-                        setEditing({ id: t.id, name: t.name, description: t.description ?? "", leadUserId: t.leadUserId ?? "", color: asColor(t.color), emoji: t.emoji, memberIds: t.memberIds })
-                      }
-                    >
-                      Edit
-                    </Button>
-                    <Button size="sm" variant="ghost" aria-label={`Delete ${t.name}`} onClick={() => setDeleting(t)}>
-                      Delete
-                    </Button>
-                  </div>
+                  <DM.Root>
+                    <DM.Trigger asChild>
+                      <IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />
+                    </DM.Trigger>
+                    <DM.Portal>
+                      <DM.Content align="end" sideOffset={4} collisionPadding={12} className={menuClass}>
+                        <DM.Item
+                          className={itemClass}
+                          onSelect={() =>
+                            setEditing({ id: t.id, name: t.name, description: t.description ?? "", leadUserId: t.leadUserId ?? "", color: asColor(t.color), emoji: t.emoji, memberIds: t.memberIds })
+                          }
+                        >
+                          Edit…
+                        </DM.Item>
+                        <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setDeleting(t)}>
+                          Delete…
+                        </DM.Item>
+                      </DM.Content>
+                    </DM.Portal>
+                  </DM.Root>
                 ) : null}
               </li>
             );
           })}
         </ul>
+      ) : teams.length ? (
+        <p className="border-t border-line py-6 text-sm text-ink-3">No team matches “{query.trim()}”.</p>
       ) : (
-        <p className="border-t border-line py-6 text-sm text-ink-3">No teams yet. Teams group people by department, like Design or Finance.</p>
+        <div className="flex flex-col items-start gap-3 border-t border-line py-6">
+          <p className="text-sm text-ink-3">No teams yet. Group people by department, like Sales or Design, and add a whole team to a teamspace at once.</p>
+          {canManage ? (
+            <Button variant="primary" icon={<IconPlus size={14} />} onClick={() => setEditing(blank)}>
+              New team
+            </Button>
+          ) : null}
+        </div>
       )}
 
       {editing ? <TeamDialog draft={editing} people={people} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
@@ -128,7 +143,7 @@ export function OrgTeams({ teams, people, canManage }: { teams: OrgTeam[]; peopl
           }
         />
       ) : null}
-    </section>
+    </div>
   );
 }
 
