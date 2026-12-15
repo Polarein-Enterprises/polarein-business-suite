@@ -5,13 +5,11 @@
  * Value scheme: src/lib/teamspace-icon.ts. Picking an emoji or icon clears the image, since an image wins.
  */
 import { Popover as RP, Tabs } from "radix-ui";
-import { useEffect, useId, useState, type DragEvent, type ReactNode } from "react";
-import { DEFAULT_ICONS, ICON_IMAGE_TYPES, ICON_PREFIX, MAX_ICON_BYTES } from "@/lib/teamspace-icon";
-import { uploadFile } from "@/lib/upload-client";
-import { Button } from "./Button";
+import { useState, type ReactNode } from "react";
+import { DEFAULT_ICONS, ICON_PREFIX, MAX_ICON_BYTES } from "@/lib/teamspace-icon";
 import { Input } from "./Input";
 import { DEFAULT_ICON_GLYPHS } from "./TeamspaceIcon";
-import { IconUpload } from "./icons";
+import { ImageUpload } from "./ImageUpload";
 import { cx } from "./cx";
 
 export type IconValue = { emoji: string | null; url: string | null };
@@ -79,7 +77,7 @@ export function IconPicker({ value, onChange, trigger, align = "start" }: { valu
               </div>
             </Tabs.Content>
             <Tabs.Content value="upload" className="pt-3 outline-none">
-              <UploadTab current={value.url} onDone={(url) => pick({ emoji: value.emoji, url })} />
+              <ImageUpload shape="circle" maxBytes={MAX_ICON_BYTES} current={value.url} onDone={(url) => pick({ emoji: value.emoji, url })} />
             </Tabs.Content>
           </Tabs.Root>
         </RP.Content>
@@ -88,78 +86,3 @@ export function IconPicker({ value, onChange, trigger, align = "start" }: { valu
   );
 }
 
-function UploadTab({ current, onDone }: { current: string | null; onDone: (url: string) => void }) {
-  const inputId = useId();
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [over, setOver] = useState(false);
-
-  useEffect(() => {
-    if (!file) return setPreview(null);
-    const u = URL.createObjectURL(file);
-    setPreview(u);
-    return () => URL.revokeObjectURL(u);
-  }, [file]);
-
-  const choose = (f: File | undefined) => {
-    setError(undefined);
-    if (!f) return;
-    if (!ICON_IMAGE_TYPES.includes(f.type)) return setError("Use a PNG, JPEG, WebP or GIF. SVG can't be shown as an icon.");
-    if (f.size > MAX_ICON_BYTES) return setError("Icons can be up to 2 MB.");
-    setFile(f);
-  };
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault();
-    setOver(false);
-    choose(e.dataTransfer.files[0]);
-  };
-  const upload = async () => {
-    if (!file) return;
-    setBusy(true);
-    try {
-      onDone(await uploadFile(file));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't upload the image.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const shown = preview ?? current;
-  return (
-    <div className="flex flex-col gap-3">
-      <label
-        htmlFor={inputId}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={onDrop}
-        className={cx("flex cursor-pointer items-center gap-3 rounded-md border border-dashed p-3 text-sm transition-colors", over ? "border-accent bg-accent-soft text-ink" : "border-line-strong bg-field text-ink-2 hover:bg-hover hover:text-ink")}
-      >
-        {shown ? (
-          <img src={shown} alt="Icon preview" className="size-14 shrink-0 rounded-full bg-white object-contain p-2" />
-        ) : (
-          <span className="grid size-14 shrink-0 place-items-center rounded-lg border border-line bg-surface text-ink-3">
-            <IconUpload size={18} />
-          </span>
-        )}
-        <span className="flex flex-col gap-0.5">
-          <span>{file ? file.name : "Choose or drop an image"}</span>
-          <span className="text-xs text-ink-3">PNG, JPEG, WebP or GIF, up to 2 MB. Shown as a square.</span>
-        </span>
-      </label>
-      <input id={inputId} type="file" accept={ICON_IMAGE_TYPES.join(",")} className="sr-only" onChange={(e) => choose(e.target.files?.[0])} />
-      {error ? (
-        <p role="alert" className="text-sm text-danger-ink">
-          {error}
-        </p>
-      ) : null}
-      <Button variant="primary" size="sm" onClick={upload} disabled={!file || busy}>
-        {busy ? "Uploading…" : "Use this image"}
-      </Button>
-    </div>
-  );
-}

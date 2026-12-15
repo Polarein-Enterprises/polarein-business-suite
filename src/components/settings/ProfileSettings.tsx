@@ -5,11 +5,12 @@
  * Enter, with a quiet "Saved") and the sign-in email (read-only). Devices live in Sessions and devices.
  */
 import { useRouter } from "next/navigation";
+import { Popover } from "radix-ui";
 import { useRef, useState, useTransition } from "react";
 import { initialsOf } from "@/lib/avatar";
-import { uploadFile } from "@/lib/upload-client";
 import { setAvatar, updateProfile } from "@/server/settings-actions";
 import { Button } from "@/components/ui/Button";
+import { ImageUpload } from "@/components/ui/ImageUpload";
 import { Field, Input } from "@/components/ui/Input";
 
 type Props = {
@@ -40,7 +41,7 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
   const [errors, setErrors] = useState<Partial<Record<"name" | "jobTitle" | "photo", string>>>({});
   const [saved, setSaved] = useState<string | null>(null);
   const values = useRef({ name, jobTitle });
-  const file = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const flash = (key: string) => {
@@ -94,9 +95,18 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
         <Avatar name={name} url={avatarUrl} size={56} />
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="secondary" disabled={pending} onClick={() => file.current?.click()}>
-              {avatarUrl ? "Change photo" : "Upload photo"}
-            </Button>
+            <Popover.Root open={open} onOpenChange={setOpen}>
+              <Popover.Trigger asChild>
+                <Button size="sm" variant="secondary" disabled={pending}>
+                  {avatarUrl ? "Change photo" : "Upload photo"}
+                </Button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content align="start" sideOffset={6} collisionPadding={12} className="pop-in z-50 w-80 max-w-[calc(100vw-24px)] rounded-md bg-overlay p-3 shadow-md">
+                  <ImageUpload shape="circle" maxBytes={2 * 1024 * 1024} current={avatarUrl} onDone={(url) => (photo(url), setOpen(false))} />
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
             {avatarUrl ? (
               <Button size="sm" variant="ghost" disabled={pending} onClick={() => photo(null)}>
                 Remove
@@ -104,32 +114,8 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
             ) : null}
           </div>
           <p className="text-xs text-ink-3" aria-live="polite">
-            {errors.photo ? <span className="text-danger-ink">{errors.photo}</span> : saved === "photo" ? "Saved" : "PNG, JPEG or WebP, up to 2 MB."}
+            {errors.photo ? <span className="text-danger-ink">{errors.photo}</span> : saved === "photo" ? "Saved" : "Crop and zoom after choosing."}
           </p>
-          <input
-            ref={file}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            hidden
-            onChange={async (e) => {
-              const f = e.currentTarget.files?.[0];
-              e.currentTarget.value = "";
-              if (!f) return;
-              if (f.size > 2 * 1024 * 1024)
-                return setErrors((x) => ({
-                  ...x,
-                  photo: "Photos can be up to 2 MB.",
-                }));
-              try {
-                photo(await uploadFile(f));
-              } catch (err) {
-                setErrors((x) => ({
-                  ...x,
-                  photo: err instanceof Error ? err.message : "Couldn't upload the photo.",
-                }));
-              }
-            }}
-          />
         </div>
       </div>
 

@@ -18,7 +18,7 @@ import { createPortal } from "react-dom";
 import type { Lines, Rect } from "@/lib/board-snap";
 import { COVER_GALLERY, COVER_GROUPS, coverTone, dropHero, galleryCover, placeHero, type HeroAlign, type HeroPos } from "@/lib/page-options";
 import { MAX_UPLOAD_BYTES } from "@/lib/files";
-import { uploadFile } from "@/lib/upload-client";
+import { ImageUpload } from "@/components/ui/ImageUpload";
 import { ICON_IMAGE_TYPES } from "@/lib/teamspace-icon";
 import { coverFromLink, setTeamspaceCover } from "@/server/covers";
 import { Button } from "@/components/ui/Button";
@@ -67,7 +67,7 @@ function moveInGrid(e: KeyboardEvent<HTMLElement>) {
   if (to) (to.focus(), to.scrollIntoView({ block: "nearest" }));
 }
 
-/** Gallery, Upload and Link in a popover opened from `trigger`. `value` is the current cover, ticked. `pageId` files an upload under the page. */
+/** Gallery and Upload (file, drop, paste or link) in a popover opened from `trigger`. `value` is the current cover, ticked. `pageId` files an upload under the page. */
 export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { pageId?: string; value?: string | null; trigger: ReactNode; onPick: (url: string) => void; onRemove?: () => void }) {
   const [open, setOpen] = useState(false);
   const pick = (url: string) => {
@@ -96,7 +96,6 @@ export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { page
               <Tabs.List aria-label="Cover source" className="flex gap-3">
                 <Tabs.Trigger value="gallery" className={tabClass}>Gallery</Tabs.Trigger>
                 <Tabs.Trigger value="upload" className={tabClass}>Upload</Tabs.Trigger>
-                <Tabs.Trigger value="link" className={tabClass}>Link</Tabs.Trigger>
               </Tabs.List>
               <div className="flex gap-1">
                 <button type="button" onClick={() => pick(randomGalleryCover(value))} className="my-0.5 h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
@@ -142,87 +141,12 @@ export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { page
               ))}
             </Tabs.Content>
             <Tabs.Content value="upload" className="pt-3 outline-none">
-              <UploadTab pageId={pageId} onDone={pick} />
-            </Tabs.Content>
-            <Tabs.Content value="link" className="pt-3 outline-none">
-              <LinkTab pageId={pageId} onDone={pick} />
+              <ImageUpload shape="wide" pageId={pageId} onDone={pick} />
             </Tabs.Content>
           </Tabs.Root>
         </RP.Content>
       </RP.Portal>
     </RP.Root>
-  );
-}
-
-function UploadTab({ pageId, onDone }: { pageId?: string; onDone: (url: string) => void }) {
-  const inputId = useId();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [over, setOver] = useState(false);
-  const choose = async (f: File | undefined) => {
-    setError("");
-    if (!f) return;
-    if (!ICON_IMAGE_TYPES.includes(f.type) && !isHeic(f)) return setError("Use a PNG, JPEG, WebP, GIF or HEIC image.");
-    setBusy(true);
-    try {
-      onDone(await uploadFile(f, pageId));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault();
-    setOver(false);
-    void choose(e.dataTransfer.files[0]);
-  };
-  return (
-    <div className="flex flex-col gap-3">
-      <label
-        htmlFor={inputId}
-        onDragOver={(e) => (e.preventDefault(), setOver(true))}
-        onDragLeave={() => setOver(false)}
-        onDrop={onDrop}
-        className={cx("flex h-32 cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed p-3 text-center text-sm transition-colors", over ? "border-accent bg-accent-soft text-ink" : "border-line-strong bg-field text-ink-2 hover:bg-hover hover:text-ink", busy && "pointer-events-none opacity-45")}
-      >
-        <IconUpload size={18} />
-        <span>{busy ? "Uploading…" : "Drop an image here, or choose a file"}</span>
-        <span className="text-xs text-ink-3">PNG, JPEG, WebP, GIF or HEIC, up to {MAX_UPLOAD_BYTES / 1024 / 1024} MB. Wide images work best.</span>
-      </label>
-      <input id={inputId} type="file" accept={[...ICON_IMAGE_TYPES, "image/heic", "image/heif", ".heic", ".heif"].join(",")} className="sr-only" onChange={(e) => (void choose(e.target.files?.[0]), (e.target.value = ""))} />
-      <Alert text={error} />
-    </div>
-  );
-}
-
-function LinkTab({ pageId, onDone }: { pageId?: string; onDone: (url: string) => void }) {
-  const [link, setLink] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  return (
-    <form
-      className="flex flex-col gap-3"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setError("");
-        if (!/^https:\/\//i.test(link.trim())) return setError("Paste an https image link.");
-        setBusy(true);
-        const r = await coverFromLink(link.trim(), pageId ?? null).catch(() => ({ ok: false as const, error: "Couldn't fetch that image. Try again." }));
-        setBusy(false);
-        if (r.ok) onDone(r.data);
-        else setError(r.error);
-      }}
-    >
-      <Input type="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://…" aria-label="Image link" autoFocus />
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-xs text-ink-3">Works with any https image. PBS keeps a copy.</span>
-        <Button type="submit" variant="primary" size="sm" disabled={busy || !link.trim()}>
-          {busy ? "Fetching…" : "Submit"}
-        </Button>
-      </div>
-      <Alert text={error} />
-    </form>
   );
 }
 

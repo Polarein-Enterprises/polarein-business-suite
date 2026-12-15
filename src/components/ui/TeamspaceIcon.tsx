@@ -1,5 +1,5 @@
 /*
- * A teamspace's icon at a given size: uploaded image (whole image in a light circle, never cropped), a default line icon
+ * A teamspace's icon at a given size: uploaded image (cropped to fill a circle), a default line icon
  * ("icon:<name>") or an emoji. Value scheme: src/lib/teamspace-icon.ts. Works in server and client components.
  */
 import type { ReactNode } from "react";
@@ -70,12 +70,8 @@ export function TeamspaceIcon({ emoji, url, size = 16, fallback = null, classNam
   if (!v) return <>{fallback}</>;
   const box = cx("inline-flex shrink-0 items-center justify-center leading-none", className);
   if (v.kind === "image")
-    // Whole image, never cropped, inside a light circle (most logos are drawn for white and vanish on the black canvas).
-    return (
-      <span className={cx("inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-white", className)} style={{ width: size, height: size, padding: Math.max(1, Math.round(size * 0.14)) }}>
-        <img src={v.url} alt="" className="size-full object-contain" />
-      </span>
-    );
+    // Fills the circle (object-cover): no border, padding or background. The picker crops to a square on upload.
+    return <img src={v.url} alt="" width={size} height={size} style={{ width: size, height: size }} className={cx("shrink-0 rounded-full object-cover", className)} />;
   if (v.kind === "icon") {
     const Glyph = DEFAULT_ICON_GLYPHS[v.name];
     return (
