@@ -156,6 +156,16 @@ export function TableView(view: ViewProps) {
   };
 
   // Conditional colour rules.
+  // Cells are memoised (cells.tsx) so a selection or menu change doesn't re-render every cell: their handlers keep one identity per key
+  // but always run the body of the latest render.
+  const liveFns = useRef(new Map<string, (...a: never[]) => unknown>());
+  const stubFns = useRef(new Map<string, (...a: never[]) => unknown>());
+  const live = <F extends (...a: never[]) => unknown>(key: string, fn: F): F => {
+    liveFns.current.set(key, fn);
+    let stub = stubFns.current.get(key);
+    if (!stub) stubFns.current.set(key, (stub = (...a) => liveFns.current.get(key)!(...a)));
+    return stub as F;
+  };
   const compiledRules = useMemo(() => {
     if (!spec.colorRules.length) return [];
     const ctx: ViewCtx = { me: "", timeZone: "Asia/Kolkata", weekStart: "monday", now: new Date(), people: new Map(people.map((p) => [p.id, p.name])) };
@@ -541,13 +551,13 @@ export function TableView(view: ViewProps) {
                       row={r}
                       people={people}
                       label={`${p.name} of ${r.title || "Untitled"}`}
-                      onChange={(v) => {
+                      onChange={live(`c:${r.id}:${p.id}`, (v: unknown) => {
                         const many = bulkRows(r.id, cIdx);
                         recordSet(many ?? [r], p.id, v);
                         if (many) return void applyToRows(act, databaseId, many, p, v);
                         return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v).then(named(p.name)));
-                      }}
-                      onLinks={async (items) => {
+                      })}
+                      onLinks={live(`l:${r.id}:${p.id}`, async (items: Parameters<NonNullable<React.ComponentProps<typeof Cell>["onLinks"]>>[0]) => {
                         const many = bulkRows(r.id, cIdx);
                         recordSet(many ?? [r], p.id, items);
                         if (many) return void (await applyToRows(act, databaseId, many, p, items));
@@ -556,8 +566,8 @@ export function TableView(view: ViewProps) {
                           if (res.ok) for (const id of new Set([databaseId, p.config?.relation?.databaseId])) if (id) tableChanged(id);
                           return res;
                         });
-                      }}
-                      onOptions={setOptions(p.id)}
+                      })}
+                      onOptions={live(`o:${p.id}`, setOptions(p.id))}
                     />
             );
             const isOpenCol = p.id === openColId;

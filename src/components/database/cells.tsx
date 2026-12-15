@@ -3,7 +3,7 @@
 /* Cell editors and displays, one per property type. Shared by the table view, a row page's property list and component blocks. */
 import { Popover as RP } from "radix-ui";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PropOption, PropType } from "@/lib/props/types";
 import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
 import { fillOf, formatDuration, formatNumber, parseDuration, parseNumber } from "@/lib/number-format";
@@ -203,7 +203,7 @@ function NumberCell({ prop, value, label, onChange }: { prop: Prop; value: unkno
   );
 }
 
-export function Cell({
+export const Cell = memo(function Cell({
   prop,
   value,
   people,
@@ -288,7 +288,7 @@ export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknow
   const text = REGISTRY[prop.type] ? textOf(prop, value, { people: map }) : "";
   const numeric = typeof value === "number" || prop.type === "unique_id";
   return <span className={cx("flex h-9 min-w-0 items-center px-2 text-ink-2", numeric && "num justify-end")}><span className="truncate">{text}</span></span>;
-}
+});
 
 function Picker({ label, display, children, open, setOpen }: { label: string; display: ReactNode; children: ReactNode; open: boolean; setOpen: (o: boolean) => void }) {
   const back = useGridReturn();

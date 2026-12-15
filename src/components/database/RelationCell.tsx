@@ -73,6 +73,17 @@ export function RelationDisplay({ value }: { value: unknown }) {
   );
 }
 
+/** The empty-query target list, fetched when the pointer reaches a cell so the picker opens with options; reused for 5 s. */
+const warm = new Map<string, { at: number; p: ReturnType<typeof searchRelationTargets> }>();
+function emptyTargets(id: string) {
+  const hit = warm.get(id);
+  if (hit && Date.now() - hit.at < 5000) return hit.p;
+  const p = searchRelationTargets(id, "");
+  warm.set(id, { at: Date.now(), p });
+  p.catch(() => warm.delete(id));
+  return p;
+}
+
 export function RelationCell({
   prop,
   value,
@@ -107,7 +118,7 @@ export function RelationCell({
     let live = true;
     setLoading(true);
     const t = setTimeout(() => {
-      searchRelationTargets(targetDbId, q)
+      (q ? searchRelationTargets(targetDbId, q) : emptyTargets(targetDbId))
         .then((rows) => live && setOptions(rows))
         .catch(() => live && setOptions([]))
         .finally(() => live && setLoading(false));
@@ -155,6 +166,7 @@ export function RelationCell({
       <RP.Trigger
         ref={back.trigger}
         aria-label={label}
+        onPointerEnter={() => void emptyTargets(targetDbId).catch(() => {})}
         className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:rounded-sm data-[state=open]:outline-1 data-[state=open]:-outline-offset-1 data-[state=open]:outline-(--accent-mark)"
       >
         {current.length ? (
