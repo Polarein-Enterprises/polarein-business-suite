@@ -25,8 +25,11 @@ const EMOJI = `🏢 office building company|🏭 factory industry|🏠 home hous
 const tabClass = "-mb-px h-8 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink-2 data-[state=active]:border-accent data-[state=active]:text-ink";
 const cellClass = "grid size-8 place-items-center rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)";
 
-export function IconPicker({ value, onChange, trigger, align = "start" }: { value: IconValue; onChange: (v: IconValue) => void; trigger: ReactNode; align?: "start" | "center" | "end" }) {
-  const [open, setOpen] = useState(false);
+/** `open`/`onOpenChange` make it controlled (a menu item opens it); `emojiOnly` hides Icons and Upload (pages keep an emoji only). */
+export function IconPicker({ value, onChange, trigger, align = "start", open: openProp, onOpenChange, emojiOnly = false }: { value: IconValue; onChange: (v: IconValue) => void; trigger: ReactNode; align?: "start" | "center" | "end"; open?: boolean; onOpenChange?: (o: boolean) => void; emojiOnly?: boolean }) {
+  const [own, setOwn] = useState(false);
+  const open = openProp ?? own;
+  const setOpen = (o: boolean) => (setOwn(o), onOpenChange?.(o));
   const [q, setQ] = useState("");
   const pick = (v: IconValue) => {
     onChange(v);
@@ -43,8 +46,8 @@ export function IconPicker({ value, onChange, trigger, align = "start" }: { valu
             <div className="flex items-center justify-between gap-2 border-b border-line">
               <Tabs.List aria-label="Icon type" className="flex gap-3">
                 <Tabs.Trigger value="emoji" className={tabClass}>Emoji</Tabs.Trigger>
-                <Tabs.Trigger value="icons" className={tabClass}>Icons</Tabs.Trigger>
-                <Tabs.Trigger value="upload" className={tabClass}>Upload</Tabs.Trigger>
+                {emojiOnly ? null : <Tabs.Trigger value="icons" className={tabClass}>Icons</Tabs.Trigger>}
+                {emojiOnly ? null : <Tabs.Trigger value="upload" className={tabClass}>Upload</Tabs.Trigger>}
               </Tabs.List>
               {value.emoji || value.url ? (
                 <button type="button" onClick={() => pick({ emoji: null, url: null })} className="h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">

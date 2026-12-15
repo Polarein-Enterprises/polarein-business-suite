@@ -8,6 +8,8 @@ export type PageNode = {
   iconEmoji: string | null;
   position: string;
   /** 7.2: "database" draws the table icon, "dashboard" draws dashboard icon; "synced" is hidden. */
+  /** The sidebar sets it: false hides Rename, Move and Trash (only edit access can change a page). */
+  canEdit?: boolean;
   kind?: "page" | "database" | "synced" | "dashboard" | "meeting";
 };
 export type TreeNode = PageNode & { children: TreeNode[] };

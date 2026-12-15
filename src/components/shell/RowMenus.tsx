@@ -1,0 +1,136 @@
+"use client";
+
+/*
+ * The items of the sidebar's row menus, written once for both the "⋯" dropdown and the right-click context menu
+ * (Radix DropdownMenu and ContextMenu share Item/Separator/Label, so `P` is whichever the caller renders in).
+ * Notion's set: pages get favourite, copy link, duplicate, rename, change icon, move, open in new tab, trash and
+ * a "Last edited" footer; teamspaces get rename, icon, settings, link, members, leave and archive.
+ */
+import type { DropdownMenu as DM } from "radix-ui";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
+import { duplicatePage, setFavorite, trashPage } from "@/server/actions";
+import { pageLastEdited } from "@/server/sidebar-actions";
+import { formatWhen } from "@/components/page-tools/HistoryPanel";
+import { itemClass } from "@/components/database/AddMenu";
+import { IconArchive, IconArrowUpRight, IconCopy, IconLink, IconLogOut, IconPage, IconPencil, IconSliders, IconStar, IconTrash, IconUserPlus } from "@/components/ui/icons";
+
+/** Either menu's primitives. */
+export type Prim = typeof DM;
+
+const Hint = ({ children }: { children: ReactNode }) => <span className="ml-auto pl-4 text-xs text-ink-3">{children}</span>;
+
+const copy = (path: string) => void navigator.clipboard.writeText(new URL(path, location.origin).href);
+
+/** "Last edited by X · time", fetched when the menu opens (the sidebar doesn't carry it for every page). */
+function LastEdited({ pageId }: { pageId: string }) {
+  const [info, setInfo] = useState<{ name: string | null; at: string } | null | undefined>();
+  useEffect(() => void pageLastEdited(pageId).then(setInfo), [pageId]);
+  if (!info) return null;
+  return <p className="px-2.5 pt-1.5 pb-1 text-xs text-ink-3">Last edited by {info.name ?? "someone"} · {formatWhen(info.at)}</p>;
+}
+
+export type PageMenuNode = { id: string; title: string; canEdit?: boolean };
+
+export function PageMenuItems({ P, node, fav, onRename, onIcon, onMove }: { P: Prim; node: PageMenuNode; fav: boolean; onRename: () => void; onIcon: () => void; onMove: () => void }) {
+  const router = useRouter();
+  const [, start] = useTransition();
+  const canEdit = node.canEdit !== false;
+  return (
+    <>
+      <P.Item className={itemClass} onSelect={() => start(async () => void (await setFavorite(node.id, !fav)))}>
+        <IconStar size={15} /> {fav ? "Remove from Favorites" : "Add to Favorites"}
+      </P.Item>
+      <P.Item className={itemClass} onSelect={() => copy(`/p/${node.id}`)}>
+        <IconLink size={15} /> Copy link
+      </P.Item>
+      <P.Item
+        className={itemClass}
+        onSelect={() =>
+          start(async () => {
+            const r = await duplicatePage(node.id);
+            if (r.ok) router.push(`/p/${r.data}`);
+            else alert(r.error);
+          })
+        }
+      >
+        <IconCopy size={15} /> Duplicate
+      </P.Item>
+      {canEdit ? (
+        <>
+          <P.Item className={itemClass} onSelect={onRename}>
+            <IconPencil size={15} /> Rename <Hint>F2</Hint>
+          </P.Item>
+          <P.Item className={itemClass} onSelect={onIcon}>
+            <IconPage size={15} /> Change icon
+          </P.Item>
+          <P.Item className={itemClass} onSelect={onMove}>
+            <IconArrowUpRight size={15} /> Move to…
+          </P.Item>
+        </>
+      ) : null}
+      <P.Item className={itemClass} onSelect={() => window.open(`/p/${node.id}`, "_blank", "noopener")}>
+        <IconArrowUpRight size={15} /> Open in new tab
+      </P.Item>
+      {canEdit ? (
+        <>
+          <P.Separator className="my-1 h-px bg-line" />
+          <P.Item
+            className={itemClass}
+            onSelect={() =>
+              start(async () => {
+                const r = await trashPage(node.id);
+                if (!r.ok) alert(r.error);
+                else if (location.pathname === `/p/${node.id}`) router.push("/");
+              })
+            }
+          >
+            <IconTrash size={15} /> Move to Trash
+          </P.Item>
+        </>
+      ) : null}
+      <P.Separator className="my-1 h-px bg-line" />
+      <LastEdited pageId={node.id} />
+    </>
+  );
+}
+
+export type TeamspaceMenuInfo = { id: string; name: string; canManage: boolean };
+
+export function TeamspaceMenuItems({ P, ts, isAdmin, onRename, onIcon, onLeave, onArchive }: { P: Prim; ts: TeamspaceMenuInfo; isAdmin: boolean; onRename: () => void; onIcon: () => void; onLeave: () => void; onArchive: () => void }) {
+  const router = useRouter();
+  return (
+    <>
+      {ts.canManage ? (
+        <>
+          <P.Item className={itemClass} onSelect={onRename}>
+            <IconPencil size={15} /> Rename <Hint>F2</Hint>
+          </P.Item>
+          <P.Item className={itemClass} onSelect={onIcon}>
+            <IconPage size={15} /> Change icon
+          </P.Item>
+          <P.Item className={itemClass} onSelect={() => router.push(`/t/${ts.id}`)}>
+            <IconSliders size={15} /> Teamspace settings
+          </P.Item>
+        </>
+      ) : null}
+      <P.Item className={itemClass} onSelect={() => copy(`/t/${ts.id}`)}>
+        <IconLink size={15} /> Copy link
+      </P.Item>
+      {ts.canManage ? (
+        <P.Item className={itemClass} onSelect={() => router.push(`/t/${ts.id}`)}>
+          <IconUserPlus size={15} /> Add members
+        </P.Item>
+      ) : null}
+      <P.Separator className="my-1 h-px bg-line" />
+      <P.Item className={itemClass} onSelect={onLeave}>
+        <IconLogOut size={15} /> Leave teamspace
+      </P.Item>
+      {isAdmin ? (
+        <P.Item className={itemClass} onSelect={onArchive}>
+          <IconArchive size={15} /> Archive
+        </P.Item>
+      ) : null}
+    </>
+  );
+}

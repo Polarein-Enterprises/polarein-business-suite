@@ -1,6 +1,6 @@
 "use client";
 
-import { DropdownMenu as DM } from "radix-ui";
+import { ContextMenu as CM, DropdownMenu as DM } from "radix-ui";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -8,9 +8,16 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useOpti
 import { useDndMonitor, useDraggable, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { createPage, duplicatePage, movePage, setFavorite, trashPage } from "@/server/actions";
+import { createPage, movePage, removeTeamspaceMember, updatePageMeta, updateTeamspace } from "@/server/actions";
+import { updateOrgTeamspace } from "@/server/org-actions";
+import { shareTitle } from "@/lib/live-page";
+import { IconPicker } from "@/components/ui/IconPicker";
+import { Dialog } from "@/components/ui/Dialog";
+import { Destinations } from "@/components/page-tools/Destinations";
+import { menuClass } from "@/components/database/AddMenu";
+import { PageMenuItems, TeamspaceMenuItems, type Prim } from "./RowMenus";
 import { IconButton } from "@/components/ui/Button";
-import { IconArrowUpRight, IconChevronRight, IconCopy, IconDashboard, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronRight, IconDashboard, IconMore, IconPage, IconPlus, IconTable } from "@/components/ui/icons";
 import { AddMenu } from "@/components/database/AddMenu";
 import { cx } from "@/components/ui/cx";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
@@ -28,6 +35,10 @@ type Ctx = {
   parents: Map<string, string | null>;
   /** Moves a page at once in every tree, then on the server; the server's answer replaces the guess. */
   move: (m: PageMove) => void;
+  /** My teamspaces: what the row menus need (rename and icon only for managers; Move to… offers the editable ones). */
+  teamspaces: Map<string, Sidebar["teamspaces"][number]>;
+  meId: string;
+  isAdmin: boolean;
 };
 const TreeCtx = createContext<Ctx | null>(null);
 export const useTree = () => useContext(TreeCtx)!;
@@ -41,6 +52,9 @@ export function TreeProvider({ sidebar, children }: { sidebar: Sidebar; children
     favIds: new Set(sidebar.favorites.map((f) => f.id)),
     trees,
     parents,
+    teamspaces: new Map(sidebar.teamspaces.map((t) => [t.id, t])),
+    meId: sidebar.meId,
+    isAdmin: sidebar.isAdmin,
     move: (m) =>
       start(async () => {
         guess(m);
@@ -374,6 +388,81 @@ function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansio
   }, [expansion.expanded]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+/* ---------- inline rename ---------- */
+
+/**
+ * The label's replacement while renaming: Enter or leaving the field saves, Esc cancels. Focus waits a beat so the
+ * menu that asked for it has let go of it first.
+ */
+function RenameInput({ value, label, onSave, onCancel }: { value: string; label: string; onSave: (v: string) => void; onCancel: () => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const ready = useRef(false);
+  const done = useRef(false);
+  // A menu that just closed may still hold focus for a moment: keep asking until the field has it (blur saves only after that).
+  useEffect(() => {
+    let tries = 0;
+    const tick = () => {
+      const el = ref.current;
+      if (!el || ++tries > 30) return true;
+      if (document.activeElement !== el) {
+        el.focus();
+        if (document.activeElement === el) el.select();
+      }
+      return document.activeElement === el;
+    };
+    if (tick()) return;
+    const t = setInterval(() => tick() && clearInterval(t), 50);
+    return () => clearInterval(t);
+  }, []);
+  const finish = (save: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    if (save) onSave(ref.current?.value ?? value);
+    else onCancel();
+  };
+  return (
+    <input
+      ref={ref}
+      defaultValue={value}
+      aria-label={label}
+      maxLength={500}
+      autoComplete="off"
+      spellCheck={false}
+      placeholder="Untitled"
+      {...stop}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing) return;
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        // Keyboard users land back on the row, so F2 and the arrow keys keep working.
+        const row = ref.current?.closest("[data-tree-item]");
+        finish(e.key === "Enter");
+        setTimeout(() => row?.querySelector<HTMLElement>("a.sb-link, button.sb-label")?.focus(), 0);
+      }}
+      onFocus={() => void (ready.current = true)}
+      onBlur={() => ready.current && finish(true)}
+      className="sb-label h-6 min-w-0 flex-1 rounded-xs border-0 bg-surface px-1 text-base text-ink outline-2 outline-(--accent-mark)"
+    />
+  );
+}
+
+/** A menu that sometimes hands focus to something else (the rename field, a picker): skip its focus-return then. */
+function useHandoff() {
+  const skip = useRef(false);
+  return {
+    handoff: () => void (skip.current = true),
+    onCloseAutoFocus: (e: Event) => {
+      // Fires more than once for one close; forget the handoff only after they have all passed.
+      if (!skip.current) return;
+      e.preventDefault();
+      setTimeout(() => (skip.current = false), 200);
+    },
+  };
+}
+
 /* ---------- a home: a teamspace or My pages ---------- */
 
 const LIST_SPRING = { duration: 400, easing: "var(--ease-spring-list)" };
@@ -441,13 +530,62 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
   });
   const drag = sortable && teamspaceId;
   const h = handles(drag ? s.listeners : undefined, true);
-  return (
-    <div ref={s.setNodeRef} style={{ transform: CSS.Translate.toString(s.transform), transition: s.transition }} className={cx("flex flex-col", s.isDragging && "opacity-40")}>
-      <TeamspaceDropTarget teamspaceId={teamspaceId} name={label} tree={scope}>
-        <div
+
+  // Menus (⋯ and right-click), inline rename and icon change: for the teamspaces I'm in (My pages has none).
+  const router = useRouter();
+  const { teamspaces: tsMap, meId, isAdmin } = useTree();
+  const info = teamspaceId ? tsMap.get(teamspaceId) : undefined;
+  const [renaming, setRenaming] = useState(false);
+  const [iconOpen, setIconOpen] = useState(false);
+  const [shown, setShown] = useState<string | null>(null);
+  const [, startT] = useTransition();
+  const { handoff, onCloseAutoFocus } = useHandoff();
+  const name = shown ?? label;
+  const leaveHome = () => {
+    if (pathname === `/t/${teamspaceId}`) router.push("/");
+  };
+  const saveName = (v: string) => {
+    setRenaming(false);
+    const n = v.trim();
+    if (!n || n === label) return; // a teamspace needs a name: empty keeps the old one
+    setShown(n);
+    startT(async () => {
+      const r = await updateTeamspace(teamspaceId!, { name: n });
+      if (!r.ok) alert(r.error);
+      setShown(null);
+    });
+  };
+  const menu = (P: Prim) =>
+    info ? (
+      <TeamspaceMenuItems
+        P={P}
+        ts={{ id: info.id, name, canManage: info.canManage }}
+        isAdmin={isAdmin}
+        onRename={() => (handoff(), setRenaming(true))}
+        onIcon={() => (handoff(), setIconOpen(true))}
+        onLeave={() => {
+          if (!confirm(`Leave ${name}? You'll lose access to its pages unless someone adds you back.`)) return;
+          startT(async () => {
+            const r = await removeTeamspaceMember(info.id, meId);
+            if (!r.ok) return alert(r.error);
+            leaveHome();
+          });
+        }}
+        onArchive={() => {
+          if (!confirm(`Archive ${name}? It leaves everyone's sidebar; an admin can restore it in Settings.`)) return;
+          startT(async () => {
+            const r = await updateOrgTeamspace(info.id, { archived: true });
+            if (!r.ok) return alert(r.error);
+            leaveHome();
+          });
+        }}
+      />
+    ) : null;
+  const header = (
+    <div
           data-tree-item="header"
           data-home={teamspaceId ?? ""}
-          data-title={label}
+          data-title={name}
           {...noNativeDrag}
           {...h.pointer}
           data-active={active || undefined}
@@ -466,18 +604,53 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           </button>
           {teamspaceId ? <span className="sb-ico">{icon}</span> : null}
           {/* Notion: clicking a section's name opens or closes it; the overview is the ↗ action. */}
+          {renaming && info ? (
+            <RenameInput value={name} label={`Rename ${name}`} onSave={saveName} onCancel={() => setRenaming(false)} />
+          ) : (
           <button
             type="button"
             ref={drag ? s.setActivatorNodeRef : undefined}
-            title={label}
+            title={name}
             aria-expanded={open}
             onClick={() => toggle(closedKey)}
             {...(drag ? { "aria-roledescription": "draggable teamspace", "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
+            onKeyDown={(e) => {
+              if (e.key === "F2" && info?.canManage) (e.preventDefault(), setRenaming(true));
+              else if (drag) h.keys.onKeyDown(e);
+            }}
+            onDoubleClick={() => info?.canManage && setRenaming(true)}
             className={cx(teamspaceId && "sb-label", "min-w-0 cursor-pointer truncate rounded-xs text-left")}
           >
-            {label}
+            {name}
           </button>
+          )}
+          {iconOpen && info ? (
+            <IconPicker
+              open
+              onOpenChange={setIconOpen}
+              value={{ emoji: info.iconEmoji, url: info.iconUrl }}
+              onChange={(v) =>
+                startT(async () => {
+                  const r = await updateTeamspace(info.id, { iconEmoji: v.emoji, iconUrl: v.url });
+                  if (!r.ok) alert(r.error);
+                })
+              }
+              trigger={<span aria-hidden className="pointer-events-none absolute top-1/2 left-9 size-0" />}
+            />
+          ) : null}
           <span {...stop} data-row-actions className={ACTIONS}>
+            {info ? (
+              <DM.Root>
+                <DM.Trigger asChild>
+                  <IconButton label={`More actions for ${name}`} noTooltip icon={<IconMore size={14} />} size="sm" className={ACTION_BTN} />
+                </DM.Trigger>
+                <DM.Portal>
+                  <DM.Content align="start" sideOffset={4} onCloseAutoFocus={onCloseAutoFocus} className={menuClass}>
+                    {menu(DM)}
+                  </DM.Content>
+                </DM.Portal>
+              </DM.Root>
+            ) : null}
             {href ? (
               <Link href={href} aria-label={`Open ${label}`} title={`Open ${label}`} aria-current={active ? "page" : undefined} className={cx(ACTION_BTN, "grid size-6 place-items-center rounded-xs")}>
                 <IconArrowUpRight size={14} />
@@ -490,6 +663,22 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
             />
           </span>
         </div>
+  );
+  return (
+    <div ref={s.setNodeRef} style={{ transform: CSS.Translate.toString(s.transform), transition: s.transition }} className={cx("flex flex-col", s.isDragging && "opacity-40")}>
+      <TeamspaceDropTarget teamspaceId={teamspaceId} name={label} tree={scope}>
+        {info ? (
+          <CM.Root>
+            <CM.Trigger asChild>{header}</CM.Trigger>
+            <CM.Portal>
+              <CM.Content onCloseAutoFocus={onCloseAutoFocus} className={menuClass}>
+                {menu(CM as unknown as Prim)}
+              </CM.Content>
+            </CM.Portal>
+          </CM.Root>
+        ) : (
+          header
+        )}
       </TeamspaceDropTarget>
       {!open ? null : list.length ? (
         list.map((n) => <Row key={n.id} node={n} depth={0} />)
@@ -583,10 +772,44 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
   const router = useRouter();
   const pathname = usePathname();
   const { expanded, toggle, scope } = useExpansion();
+  const { favIds, teamspaces: tsMap, move } = useTree();
   const [, start] = useTransition();
   const open = expanded.has(node.id);
   const active = pathname === `/p/${node.id}`;
-  const title = node.title || "Untitled";
+  const canEdit = node.canEdit !== false;
+  // Inline rename, Change icon and Move to…: from the ⋯ menu, the right-click menu, F2 or a double-click.
+  const [renaming, setRenaming] = useState(false);
+  const [iconOpen, setIconOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [shown, setShown] = useState<{ title?: string; icon?: string | null } | null>(null);
+  const { handoff, onCloseAutoFocus } = useHandoff();
+  const editableTs = useMemo(() => new Set([...tsMap.values()].filter((t) => t.canEdit).map((t) => t.id)), [tsMap]);
+  const title = (shown?.title ?? node.title) || "Untitled";
+  const saveTitle = (v: string) => {
+    setRenaming(false);
+    const t = v.trim();
+    if (t === node.title) return;
+    setShown((x) => ({ ...x, title: t }));
+    shareTitle(node.id, t); // the open page's header and breadcrumb follow at once
+    start(async () => {
+      const r = await updatePageMeta(node.id, { title: t });
+      if (!r.ok) {
+        alert(r.error);
+        shareTitle(node.id, node.title);
+      }
+      setShown((x) => (x ? { ...x, title: undefined } : x));
+    });
+  };
+  const saveIcon = (emoji: string | null) => {
+    setShown((x) => ({ ...x, icon: emoji }));
+    start(async () => {
+      const r = await updatePageMeta(node.id, { iconEmoji: emoji });
+      if (!r.ok) alert(r.error);
+      setShown((x) => (x ? { ...x, icon: undefined } : x));
+    });
+  };
+  const glyphNode = shown?.icon !== undefined ? { ...node, iconEmoji: shown.icon } : node;
+  const menu = (P: Prim) => <PageMenuItems P={P} node={node} fav={favIds.has(node.id)} onRename={() => (handoff(), setRenaming(true))} onIcon={() => (handoff(), setIconOpen(true))} onMove={() => (handoff(), setMoving(true))} />;
   const level = baseOf(node.teamspaceId) + depth;
   const { attributes, listeners, setNodeRef, setActivatorNodeRef } = useDraggable({
     id: `${scope}:${node.id}`,
@@ -606,8 +829,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
   });
 
   const h = handles(listeners, true);
-  return (
-    <>
+  const rowEl = (
       <div
         ref={setNodeRef}
         data-tree-item="row"
@@ -633,21 +855,56 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         >
           <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
         </button>
-        <Link
-          ref={setActivatorNodeRef}
-          href={`/p/${node.id}`}
-          title={title}
-          className="sb-link"
-          aria-current={active ? "page" : undefined}
-          aria-roledescription="draggable page"
-          aria-describedby={attributes["aria-describedby"]}
-          {...h.keys}
-        >
-          <PageGlyph node={node} />
-          <span className="sb-label">{title}</span>
-        </Link>
+        {renaming ? (
+          <div className="sb-link">
+            <PageGlyph node={glyphNode} />
+            <RenameInput value={shown?.title ?? node.title} label={`Rename ${title}`} onSave={saveTitle} onCancel={() => setRenaming(false)} />
+          </div>
+        ) : (
+          <Link
+            ref={setActivatorNodeRef}
+            href={`/p/${node.id}`}
+            title={title}
+            className="sb-link"
+            aria-current={active ? "page" : undefined}
+            aria-roledescription="draggable page"
+            aria-describedby={attributes["aria-describedby"]}
+            {...h.keys}
+            onKeyDown={(e) => {
+              if (e.key === "F2" && canEdit) (e.preventDefault(), setRenaming(true));
+              else h.keys.onKeyDown(e);
+            }}
+            onDoubleClick={(e) => {
+              if (!canEdit) return;
+              e.preventDefault();
+              setRenaming(true);
+            }}
+          >
+            <PageGlyph node={glyphNode} />
+            <span className="sb-label">{title}</span>
+          </Link>
+        )}
+        {iconOpen ? (
+          <IconPicker
+            open
+            emojiOnly
+            onOpenChange={setIconOpen}
+            value={{ emoji: shown?.icon !== undefined ? shown.icon : node.iconEmoji, url: null }}
+            onChange={(v) => saveIcon(v.emoji)}
+            trigger={<span aria-hidden className="pointer-events-none absolute top-1/2 left-9 size-0" />}
+          />
+        ) : null}
         <span {...stop} data-row-actions className={ACTIONS}>
-          <RowMenu node={node} />
+          <DM.Root>
+            <DM.Trigger asChild>
+              <IconButton label={`More actions for ${title}`} icon={<IconMore size={14} />} size="sm" className={ACTION_BTN} />
+            </DM.Trigger>
+            <DM.Portal>
+              <DM.Content align="start" sideOffset={4} onCloseAutoFocus={onCloseAutoFocus} className={menuClass}>
+                {menu(DM)}
+              </DM.Content>
+            </DM.Portal>
+          </DM.Root>
           {/* A dashboard shows widgets, not subpages, so it gets no "+". */}
           {node.kind === "dashboard" ? null : node.kind !== "database" ? (
             <AddMenu parentId={node.id} onCreated={() => toggle(node.id, true)} trigger={<IconButton label="Add inside" noTooltip icon={<IconPlus size={14} />} size="sm" className={ACTION_BTN} />} />
@@ -670,6 +927,30 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
           )}
         </span>
       </div>
+  );
+  return (
+    <>
+      <CM.Root>
+        <CM.Trigger asChild>{rowEl}</CM.Trigger>
+        <CM.Portal>
+          <CM.Content onCloseAutoFocus={onCloseAutoFocus} className={menuClass}>
+            {menu(CM as unknown as Prim)}
+          </CM.Content>
+        </CM.Portal>
+      </CM.Root>
+      {moving ? (
+        <Dialog open onOpenChange={(o) => !o && setMoving(false)} title="Move to" description={`Move “${title}” and its subpages.`}>
+          <Destinations
+            exclude={node.id}
+            editable={editableTs}
+            onSelect={(d) => {
+              setMoving(false);
+              if (d.parentId) toggle(d.parentId, true);
+              move({ pageId: node.id, parentId: d.parentId, teamspaceId: d.teamspaceId });
+            }}
+          />
+        </Dialog>
+      ) : null}
       <AnimatePresence initial={false}>
         {open && node.children.length ? (
           <Kids key="kids">
@@ -680,54 +961,5 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         ) : null}
       </AnimatePresence>
     </>
-  );
-}
-
-/* ---------- row menu ---------- */
-
-const itemClass = "flex h-8 cursor-default items-center gap-2.5 rounded-sm px-2 text-base text-ink outline-none [&_svg]:text-ink-3";
-
-export function RowMenu({ node }: { node: Pick<TreeNode, "id" | "title"> }) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const { favIds } = useTree();
-  const fav = favIds.has(node.id);
-  const [, start] = useTransition();
-  return (
-    <DM.Root>
-      <DM.Trigger asChild>
-        <IconButton label={`More actions for ${node.title || "Untitled"}`} icon={<IconMore size={14} />} size="sm" className={ACTION_BTN} />
-      </DM.Trigger>
-      <DM.Portal>
-        <DM.Content align="start" sideOffset={4} className="pop-in z-50 min-w-48 rounded-md bg-overlay p-1">
-          <DM.Item className={itemClass} onSelect={() => start(async () => void (await setFavorite(node.id, !fav)))}>
-            <IconStar size={15} /> {fav ? "Remove from Favorites" : "Add to Favorites"}
-          </DM.Item>
-          <DM.Item
-            className={itemClass}
-            onSelect={() =>
-              start(async () => {
-                const r = await duplicatePage(node.id);
-                if (r.ok) router.push(`/p/${r.data}`);
-              })
-            }
-          >
-            <IconCopy size={15} /> Duplicate
-          </DM.Item>
-          <DM.Separator className="my-1 h-px bg-line" />
-          <DM.Item
-            className={itemClass}
-            onSelect={() =>
-              start(async () => {
-                await trashPage(node.id);
-                if (pathname === `/p/${node.id}`) router.push("/");
-              })
-            }
-          >
-            <IconTrash size={15} /> Move to Trash
-          </DM.Item>
-        </DM.Content>
-      </DM.Portal>
-    </DM.Root>
   );
 }
