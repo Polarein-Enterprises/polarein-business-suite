@@ -30,7 +30,7 @@ import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconEyeOff, IconPencil, IconPlus, IconRefresh, IconSort, IconText, IconTrash } from "@/components/ui/icons";
 import { formatDay } from "@/lib/recurrence";
-import { convertColumn, PROP_TYPES, TYPE_LABEL } from "@/lib/db-props";
+import { convertColumn, TYPE_LABEL } from "@/lib/db-props";
 import { explainError, parseTSV, planPaste, toTSV, type LinkWrite } from "@/lib/grid-clipboard";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { COLOR_VAR, REGISTRY, textOf, valueOf } from "@/lib/props/registry";
@@ -45,7 +45,8 @@ import { PropEditor, PropTableContext } from "../PropEditor";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { tableChanged } from "@/components/editor/components/data";
-import { AddColumn, useRowOpen } from "./cards";
+import { useRowOpen } from "./cards";
+import { AddColumn, addPropRow, TypeGrid, TYPE_LIST } from "../AddPropertyPopup";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
 const WIDTH: Partial<Record<PropType, number>> = { title: 280, number: 120, checkbox: 96, date: 150 };
@@ -792,15 +793,7 @@ export function TableView(view: ViewProps) {
               </PropTableContext.Provider>
               {!schemaLocked ? (
                 <th scope="col" className="h-8 p-0">
-                  <AddColumn
-                    onAdd={(name, type) =>
-                      act(
-                        (s) => ({ ...s, props: [...s.props, { id: `new-${Date.now()}`, name, type, options: [], config: {}, description: null }] }),
-                        () => addProp(databaseId, { name, type: type as never }),
-                      )
-                    }
-                    count={state.props.length}
-                  />
+                  <AddColumn props={state.props} onAdd={(name, type) => addPropRow(act, databaseId, name, type)} />
                 </th>
               ) : (
                 <th scope="col" className="h-8 p-0" />
@@ -1034,27 +1027,16 @@ function ColumnMenu({
                 {prop.type === "title" ? (
                   <p className="px-2 text-sm text-ink-3">The title column is each row&apos;s page name.</p>
                 ) : (
-                  <div className="grid grid-cols-2">
-                    {PROP_TYPES.filter((t) => t !== "title").map((t) => {
-                      const TI = iconOf(t);
-                      return (
-                        <button
-                          key={t}
-                          type="button"
-                          aria-pressed={t === prop.type}
-                          className={cx(typeItem, t === prop.type && "bg-active text-ink")}
-                          onClick={() => {
-                            if (t !== prop.type) {
-                              withImpactCheck("Change column type", `Changing "${prop.name}" to ${TYPE_LABEL[t as keyof typeof TYPE_LABEL] ?? t} affects:`, (confirmed) => onType(t, confirmed));
-                            }
-                            setOpen(false);
-                          }}
-                        >
-                          <TI size={14} /> {TYPE_LABEL[t as keyof typeof TYPE_LABEL] ?? t}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <TypeGrid
+                    list={TYPE_LIST}
+                    current={prop.type}
+                    onPick={(t) => {
+                      if (t !== prop.type) {
+                        withImpactCheck("Change column type", `Changing "${prop.name}" to ${TYPE_LABEL[t]} affects:`, (confirmed) => onType(t, confirmed));
+                      }
+                      setOpen(false);
+                    }}
+                  />
                 )}
               </div>
             </>
