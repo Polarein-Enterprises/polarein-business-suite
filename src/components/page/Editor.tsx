@@ -32,7 +32,7 @@ import { commentSchema, DirectoryContext, pageSchema, type PageEditor } from "@/
 import { COMMENT_BLOCK_EVENT, COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
 import { BlockThreadMarks, CommentsPanel, composerWithAttach, ReadOnlyAuth, resolveUsersFrom, ServerThreadStore, threadWithAttach, type BlockTarget } from "@/components/editor/comments";
 import { PlainGridBars } from "@/components/editor/PlainGridBars";
-import { mentionItems, PbsDragHandleMenu, ProofButton, pbsShortcuts, slashItems, turnIntoItems } from "@/components/editor/menus";
+import { mentionItems, PbsDragHandleMenu, ProofButton, pbsShortcuts, slashItems, turnIntoDatabase, turnIntoItems } from "@/components/editor/menus";
 import { PastePrompt, type Pasted } from "@/components/editor/PastePrompt";
 import { HostPageContext } from "@/components/editor/components/ComponentBlock";
 import { ComponentGallery, type GalleryEditor } from "@/components/editor/components/Gallery";
@@ -313,7 +313,15 @@ function CollabEditor({
           return true;
         }
         const url = bareUrl(text);
+        // Every table is a database: a table in pasted markdown or HTML lands as BlockNote's plain grid, then becomes one.
+        const grids = new Set<string>();
+        editor.forEachBlock((b) => (b.type === "table" && grids.add(b.id), true));
         const handled = defaultPasteHandler();
+        setTimeout(() => {
+          const fresh: { id: string; content?: unknown }[] = [];
+          editor.forEachBlock((b) => (b.type === "table" && !grids.has(b.id) && fresh.push(b), true));
+          for (const b of fresh) turnIntoDatabase(editor as unknown as PageEditor, b);
+        });
         if (url) setTimeout(() => setPasted({ url, blockId: editor.getTextCursorPosition().block.id }));
         return handled;
       },

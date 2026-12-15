@@ -24,7 +24,9 @@ import {
   type DefaultReactSuggestionItem,
 } from "@blocknote/react";
 import { useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
+import { HostPageContext } from "./components/ComponentBlock";
+import { inlineTableToPage, pageToInlineTable } from "@/server/linked-view-actions";
 import { proofHref } from "@/lib/proof";
 import { formatKeys, isMac } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/Kbd";
@@ -438,6 +440,44 @@ function TableToDatabaseItem() {
   );
 }
 
+/** Notion's "Turn into page" / back: an inline database and a link to the same database as a page under this one. Nothing is copied. */
+function TablePageItem() {
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor<any, any, any>() as PageEditor;
+  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block }) as { id: string; type: string; props: Record<string, string> } | undefined;
+  const hostPageId = useContext(HostPageContext);
+  if (!block || !hostPageId || !editor.isEditable) return null;
+  if (block.type === "inlineTable" && block.props.databaseId)
+    return (
+      <Components.Generic.Menu.Item
+        className="bn-menu-item"
+        onClick={() =>
+          void inlineTableToPage({ databaseId: block.props.databaseId, hostPageId }).then((r) => {
+            if (r.ok) editor.updateBlock(block.id, { type: "linkToPage", props: { pageId: block.props.databaseId, title: r.data.title } } as never);
+            else window.alert(r.error);
+          })
+        }
+      >
+        Turn into page
+      </Components.Generic.Menu.Item>
+    );
+  if (block.type === "linkToPage" && block.props.pageId)
+    return (
+      <Components.Generic.Menu.Item
+        className="bn-menu-item"
+        onClick={() =>
+          void pageToInlineTable({ databaseId: block.props.pageId, hostPageId, blockId: block.id }).then((r) => {
+            if (r.ok) editor.updateBlock(block.id, { type: "inlineTable", props: { databaseId: r.data.databaseId, viewId: r.data.viewId, hostBlock: block.id } } as never);
+            else window.alert(r.error);
+          })
+        }
+      >
+        Turn into inline table
+      </Components.Generic.Menu.Item>
+    );
+  return null;
+}
+
 const BLOCK_NAME: Record<string, string> = { image: "image", video: "video", audio: "audio", file: "file", table: "table", board: "board", embed: "embed", columnList: "columns", column: "column", divider: "divider" };
 
 /**
@@ -572,6 +612,7 @@ export function PbsDragHandleMenu() {
     <Components.Generic.Menu.Dropdown className="bn-menu-dropdown bn-drag-handle-menu">
       <TurnIntoItem />
       <TableToDatabaseItem />
+      <TablePageItem />
       <CommentItem />
       <DuplicateItem />
       <MoveItems />

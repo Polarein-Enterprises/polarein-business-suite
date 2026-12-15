@@ -1,20 +1,19 @@
 "use client";
 
 /*
- * 4B Table blocks in pages:
- * - `/table` (`inlineTableBlock`): creates an inline `database` page (`parentId = hostPageId`, hidden
- *   from the sidebar/search/counts) and mounts its embedded `database_views` row.
- * - `/linked view` (`linkedViewBlock`): lets the author pick any readable database and creates an
- *   independent `database_views` row (`hostPageId`, `hostBlockId`).
- * A duplicated block (Cmd+D, paste) gets its own copy of the view on an editor's first load (claimEmbeddedView, M3).
- * A duplicated inline table keeps showing the same table through its own view: copying every row on Cmd+D would
- * be surprising, and Duplicate page already copies the table.
+ * Table blocks in pages, after Notion:
+ * - `/table` (`inlineTableBlock`): an inline database, one object with its full page (`parentId = hostPageId`, hidden
+ *   from the sidebar/search/counts). The block shows the database's own views and remembers which one is open (`viewId`).
+ *   A duplicated block (Cmd+D, copy and paste on the page) duplicates the database too, as Notion does, and says so;
+ *   a block moved to another page takes its database along (claimInlineDatabase).
+ * - `/linked view` (`linkedViewBlock`): lets the author pick any readable database and creates views of its own over it
+ *   (`hostPageId`, `hostBlockId`). A duplicated linked block gets its own copy of the view (claimEmbeddedView, M3).
  */
 import { createReactBlockSpec } from "@blocknote/react";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
 import { EmbeddedDatabaseView } from "@/components/database/EmbeddedDatabaseView";
-import { createInlineTable, createLinkedView, listTablesForLinkedView } from "@/server/linked-view-actions";
+import { claimInlineDatabase, createInlineTable, createLinkedView, listTablesForLinkedView } from "@/server/linked-view-actions";
 import { HostPageContext } from "../components/ComponentBlock";
 
 /** Quick starts for a new inline table: the built-in table templates, Blank first (salary needs its own paired table, so it stays a full-page template). */
@@ -22,13 +21,22 @@ const START = BUILTIN_TEMPLATES.filter((t) => t.key !== "salary");
 
 function InlineTableView({
   blockId,
+  databaseId,
+  hostBlock,
   viewId,
   seed,
   editable,
+  getBlock,
   onReady,
   onView,
+  onClaimed,
 }: {
   blockId: string;
+  databaseId: string;
+  /** The block that made the database (this block's id unless it was copied or moved here). */
+  hostBlock: string;
+  getBlock: (id: string) => unknown;
+  onClaimed: (databaseId: string, viewId: string) => void;
   viewId: string;
   /** JSON { columns, rows } from "Turn into database" on a simple table; empty for a new table. */
   seed: string;
@@ -40,6 +48,8 @@ function InlineTableView({
   const started = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const claimed = useRef(false);
 
   const create = useCallback(
     (template?: string) => {
@@ -61,6 +71,22 @@ function InlineTableView({
   useEffect(() => {
     if (!viewId && editable && seed) create();
   }, [viewId, editable, seed, create]);
+
+  // A copy of the block (hostBlock is another block's id): copy the database, or follow it if the original is gone.
+  useEffect(() => {
+    if (!editable || !hostPageId || !databaseId || !hostBlock || hostBlock === blockId || claimed.current) return;
+    claimed.current = true;
+    void claimInlineDatabase({ databaseId, hostPageId, blockId, original: Boolean(getBlock(hostBlock)) }).then((r) => {
+      if (!r.ok) return setError(r.error);
+      if (r.data.copied) setNote(`Duplicated the database too: “${r.data.title}” is a separate copy with its own rows.`);
+      onClaimed(r.data.databaseId, r.data.viewId);
+    });
+  }, [editable, hostPageId, databaseId, hostBlock, blockId, getBlock, onClaimed]);
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), 8000);
+    return () => clearTimeout(t);
+  }, [note]);
 
   if (error) return <p className="my-1 text-sm text-danger-ink">{error}</p>;
   if (!viewId && (seed || creating || !editable)) return <p className="my-1 text-sm text-ink-3">{editable ? "Creating table…" : "Table not created yet."}</p>;
@@ -88,7 +114,8 @@ function InlineTableView({
     );
   return (
     <div contentEditable={false} className="my-2 w-full min-w-0">
-      <EmbeddedDatabaseView viewId={viewId} compact onSwitch={editable ? onView : undefined} claim={editable && hostPageId ? { hostPageId, blockId, onClaimed: onView } : undefined} />
+      {note ? <p role="status" className="mb-1 text-xs text-ink-3">{note}</p> : null}
+      <EmbeddedDatabaseView key={databaseId} databaseId={databaseId} viewId={viewId} compact onSwitch={editable ? onView : undefined} />
     </div>
   );
 }
@@ -171,6 +198,7 @@ export const inlineTableBlock = createReactBlockSpec(
       databaseId: { default: "" },
       viewId: { default: "" },
       seed: { default: "" },
+      hostBlock: { default: "" },
     },
     content: "none",
   },
@@ -179,11 +207,15 @@ export const inlineTableBlock = createReactBlockSpec(
     render: ({ block, editor }) => (
       <InlineTableView
         blockId={block.id}
+        databaseId={block.props.databaseId}
+        hostBlock={block.props.hostBlock}
         viewId={block.props.viewId}
         seed={block.props.seed}
         editable={editor.isEditable}
-        onReady={(databaseId, viewId) => editor.updateBlock(block, { props: { databaseId, viewId, seed: "" } })}
+        getBlock={(id) => editor.getBlock(id)}
+        onReady={(databaseId, viewId) => editor.updateBlock(block, { props: { databaseId, viewId, seed: "", hostBlock: block.id } })}
         onView={(viewId) => editor.updateBlock(block, { props: { viewId } })}
+        onClaimed={(databaseId, viewId) => editor.updateBlock(block, { props: { databaseId, viewId, hostBlock: block.id } })}
       />
     ),
     toExternalHTML: () => <p>Inline table (open in PBS to view)</p>,

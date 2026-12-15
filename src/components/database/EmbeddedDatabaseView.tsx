@@ -1,9 +1,10 @@
 "use client";
 
 /*
- * 4B Embedded view shell for inline tables (`/table`), linked views (`/linked view`), and linked table components.
- * Reuses the database view components (Table, Board, List, Gallery, Calendar, Timeline, Chart) and toolbar
- * popovers while keeping its own saved `database_views` spec independent from the source table's tabs.
+ * Embedded view shell for inline databases (`/table`), linked views (`/linked view`), and linked table components.
+ * Reuses the database view components (Table, Board, List, Gallery, Calendar, Timeline, Chart) and toolbar popovers.
+ * An inline database shows the database's own views: the tabs of its full page, edited in either place (Notion's model).
+ * A linked view has views of its own over the database, and says so in its header.
  */
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition, type ComponentType } from "react";
@@ -69,10 +70,13 @@ const STACK = 480;
 
 export function EmbeddedDatabaseView({
   viewId: shownId,
+  databaseId,
   compact = false,
   claim,
   onSwitch,
 }: {
+  /** An inline database block: the database to show; `viewId` is only the tab it last showed (the first one if that is gone). */
+  databaseId?: string;
   /** The view the block shows. Picking another tab changes it locally and tells the block (`onSwitch`), which remembers it. */
   viewId: string;
   compact?: boolean;
@@ -116,7 +120,8 @@ export function EmbeddedDatabaseView({
     async (specOverride?: Partial<ViewSpec>, nextShown = shown, q = search) => {
       try {
         const res = await loadLinkedView({
-          viewId,
+          viewId: viewId || undefined,
+          databaseId,
           specOverride,
           opts: { shown: nextShown, search: q, window: win.current },
         });
@@ -133,6 +138,10 @@ export function EmbeddedDatabaseView({
           setStatus("missing");
           return;
         }
+        if (res.data.viewId !== viewId) {
+          setViewId(res.data.viewId); // the remembered tab was deleted elsewhere: the block moves to the database's first view
+          onSwitch?.(res.data.viewId);
+        }
         setPayload(res.data);
         setSpecState(specOverride ? ({ ...res.data.spec, ...specOverride } as ViewSpec) : res.data.spec);
         setViewState({ props: res.data.props, data: res.data.data });
@@ -142,7 +151,7 @@ export function EmbeddedDatabaseView({
         setError("Couldn't load this linked view.");
       }
     },
-    [viewId, shown, search],
+    [viewId, databaseId, shown, search],
   );
 
   useEffect(() => {
@@ -311,16 +320,21 @@ export function EmbeddedDatabaseView({
       <UndoStatus status={toast.status} toast />
       <div className="flex min-w-0 items-center gap-2">
         <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-md font-semibold text-ink">
-          {payload.database.iconEmoji ? <span>{payload.database.iconEmoji}</span> : <IconTable size={15} className="text-ink-4" />}
+          {payload.linked ? <IconArrowUpRight size={14} className="shrink-0 text-ink-3" /> : payload.database.iconEmoji ? <span>{payload.database.iconEmoji}</span> : <IconTable size={15} className="text-ink-4" />}
           <span className="truncate">{payload.database.title || "Untitled"}</span>
         </span>
-        {/* The full page adds forms, templates and sharing on top of these views. */}
+        {payload.linked ? (
+          <span title="A linked view of this database: its views are separate from the database's own" className="shrink-0 rounded-xs bg-hover px-1.5 py-0.5 text-xs text-ink-3">
+            Linked view
+          </span>
+        ) : null}
+        {/* The full page is the same database: the same views, plus forms, templates and sharing. */}
         <Link
           href={`/p/${payload.database.id}`}
-          title={payload.database.isInline ? "Open as a full page: forms and row templates" : undefined}
+          title={payload.linked ? "Open the source database" : payload.database.isInline ? "Open as a full page: the same database and views, plus forms and row templates" : undefined}
           className="inline-flex h-6 items-center gap-0.5 rounded-sm px-1.5 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink"
         >
-          {payload.database.isInline ? "Open as page" : "Open"} <IconArrowUpRight size={12} />
+          {payload.linked ? "Open source" : payload.database.isInline ? "Open as page" : "Open"} <IconArrowUpRight size={12} />
         </Link>
       </div>
 

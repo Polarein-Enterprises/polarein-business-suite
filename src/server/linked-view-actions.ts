@@ -1,14 +1,15 @@
 "use server";
 
 /*
- * 4B Inline tables (`/table`) and Linked views (`/linked view`):
- * - Inline table: creates a hidden `database` page (`parentId = hostPageId`, `props.inline = true`) plus
- *   an initial `database_views` row anchored to `(hostPageId, hostBlockId)`.
- * - Linked view: creates an independent `database_views` row (`hostPageId`, `hostBlockId`) pointing at
- *   any readable table. Editing the linked view's spec never modifies the source table's own views.
+ * Notion's model: a database is one object (columns, rows, named views), full page or inline in a page.
+ * - Inline database (`/table`): a hidden `database` page (`parentId = hostPageId`, `props.inline`) whose views are the
+ *   database's own (`hostPageId` null): the same tabs here and on its full page. The block only remembers which one shows.
+ * - Linked view (`/linked view`): the only thing with views of its own over an existing database: `database_views` rows
+ *   anchored to `(hostPageId, hostBlockId)`. Editing them never changes the source database's views.
+ * The tab actions below work on either kind of view (`scope`).
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
+import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast, type Level } from "@/lib/access";
@@ -17,17 +18,13 @@ import { defaultSpec, kindOf, LOAD_LIMITS, readViewSpec, validateViewSpec, VIEW_
 import { ME, parseConfig, TODAY, type Config } from "@/lib/components";
 import { db, schema } from "./db";
 import { getProps, workspacePeople } from "./databases";
-import { AppError, pageAccess, pageLevels, requirePage, requireUnlockedSchema } from "./pages";
-import { touch } from "./page-data";
-import { compileAll } from "./table-engine";
-import { BUILTIN_TEMPLATES, instantiate } from "@/lib/db-templates";
-import { parseConfig as parsePropConfig, statusDefaults } from "@/lib/props/registry";
+import { AppError, lastSiblingPosition, pageAccess, pageLevels, requirePage, requireUnlockedSchema } from "./pages";
+import { copyPageTree } from "./duplicate";
+import { insertInlineDatabase, startTemplate, type InlineSeed } from "./inline-table";
 import { getCurrentUser } from "./session";
-import { coerceImportedCell } from "./spreadsheet";
-import { seedTypes } from "@/lib/simple-table";
 import { runView, type QueryOpts, type TableRow } from "./views";
 
-const { pages, databaseProps, databaseViews } = schema;
+const { pages, databaseViews } = schema;
 const uuid = z.uuid();
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -44,7 +41,7 @@ async function run<T>(fn: () => Promise<T>, refresh = true): Promise<Result<T>> 
   }
 }
 
-/** Creates an inline database under `hostPageId` (hidden from sidebar) and a host `database_views` row. */
+/** Creates an inline database under `hostPageId` (hidden from the sidebar); the block shows the database's own views. */
 export async function createInlineTable(input: { hostPageId: string; hostBlockId: string; title?: string; template?: string; seed?: InlineSeed }) {
   return run(async () => {
     const user = await getCurrentUser();
@@ -55,152 +52,74 @@ export async function createInlineTable(input: { hostPageId: string; hostBlockId
         title: z.string().trim().max(120).optional(),
         // A quick-start template (db-templates BUILTIN_TEMPLATES key); "blank" or none gives Name, Status and Tags.
         template: z.string().max(40).optional(),
-        // "Turn into database" on a simple table: its first row names the columns, the rest become rows.
+        // A plain grid turned into a database: its first row names the columns, the rest become rows.
         seed: z.object({ columns: z.array(z.string().max(2000)).min(1).max(50), rows: z.array(z.array(z.string().max(10000)).max(50)).max(500) }).optional(),
       })
       .parse(input);
     const host = await requirePage(user, v.hostPageId, "edit");
     if (host.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash first.");
-    const tpl = v.template && v.template !== "blank" && v.template !== "salary" && !v.seed ? BUILTIN_TEMPLATES.find((t) => t.key === v.template) : undefined;
-    if (v.template && v.template !== "blank" && !v.seed && !tpl) throw new AppError("VALIDATION", "Pick one of the listed templates.");
-    const title = v.title || tpl?.name || "Inline table";
-
-    return db.transaction(async (tx) => {
-      const [table] = await tx
-        .insert(pages)
-        .values({
-          workspaceId: host.workspaceId,
-          teamspaceId: host.teamspaceId,
-          ownerId: host.ownerId,
-          parentId: host.id,
-          kind: "database",
-          title,
-          iconEmoji: tpl?.definition.icon ?? "🗃️",
-          position: generateKeyBetween(null, null),
-          props: { inline: true } as unknown as Record<string, unknown>,
-          createdBy: user.id,
-          ...touch(user),
-        })
-        .returning({ id: pages.id });
-
-      const status = { name: "Status", type: "status" as const, options: statusDefaults() };
-      type Col = { id: string; name: string; type: Prop["type"]; options: Prop["options"]; position: string; config?: Prop["config"] };
-      const keyed = (cols: Omit<Col, "position">[]): Col[] => {
-        const keys = generateNKeysBetween(null, null, cols.length);
-        return cols.map((c, i) => ({ ...c, position: keys[i] }));
-      };
-      const seeded = v.seed ? seedColumns(v.seed.columns) : [];
-      const typed = v.seed ? typeSeed(v.seed, seeded) : { cols: [], cells: [] as Record<string, unknown>[] };
-      const propRows: Col[] = v.seed
-        ? keyed([
-            ...typed.cols.map((c, i) => ({ id: c.id, name: seeded[i], type: i ? c.type : ("title" as const), options: c.options })),
-            // A converted grid gets a Status column too, unless it already had one.
-            ...(seeded.some((n) => n.toLowerCase() === "status") ? [] : [{ id: crypto.randomUUID(), ...status }]),
-          ])
-        : tpl
-          ? keyed(compileAll(instantiate(tpl.definition).props).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: parsePropConfig(p.type, p.config) })))
-          : [
-        { id: crypto.randomUUID(), name: "Name", type: "title" as const, options: [], position: "a0" },
-        {
-          id: crypto.randomUUID(),
-          name: "Status",
-          type: "status" as const,
-          options: [
-            { id: "todo", name: "Not started", color: "gray" as const, group: "todo" as const },
-            { id: "doing", name: "In progress", color: "blue" as const, group: "in_progress" as const },
-            { id: "done", name: "Done", color: "green" as const, group: "complete" as const },
-          ],
-          position: "a1",
-        },
-        { id: crypto.randomUUID(), name: "Tags", type: "multi_select" as const, options: [], position: "a2" },
-      ];
-      await tx.insert(databaseProps).values(
-        propRows.map((p) => ({
-          id: p.id,
-          databasePageId: table.id,
-          name: p.name,
-          type: p.type,
-          options: p.options,
-          ...(p.config ? { config: p.config } : {}),
-          position: p.position,
-        })),
-      );
-      const spec = validateViewSpec(defaultSpec("table"), propRows);
-      const [view] = await tx
-        .insert(databaseViews)
-        .values({
-          databasePageId: table.id,
-          hostPageId: host.id,
-          hostBlockId: v.hostBlockId,
-          name: title,
-          spec,
-          position: "a0",
-          createdBy: user.id,
-        })
-        .returning({ id: databaseViews.id });
-
-      const seedRows = v.seed?.rows.filter((r) => r.some((c) => c.trim())) ?? [];
-      if (seedRows.length) {
-        const keys = generateNKeysBetween(null, null, seedRows.length);
-        await tx.insert(pages).values(
-          seedRows.map((r, i) => ({
-            workspaceId: host.workspaceId,
-            teamspaceId: host.teamspaceId,
-            ownerId: host.ownerId,
-            parentId: table.id,
-            title: (r[0] ?? "").trim().slice(0, 2000),
-            props: typed.cells[i] ?? {},
-            position: keys[i],
-            rowNumber: i + 1,
-            createdBy: user.id,
-            ...touch(user),
-          })),
-        );
-      }
-
-      return { databaseId: table.id, viewId: view.id };
-    });
+    if (v.template && v.template !== "blank" && !v.seed && !startTemplate(v.template)) throw new AppError("VALIDATION", "Pick one of the listed templates.");
+    return db.transaction((tx) => insertInlineDatabase(tx, { host, userId: user.id, blockId: v.hostBlockId, title: v.title, template: v.template, seed: v.seed }));
   });
 }
 
-type InlineSeed = { columns: string[]; rows: string[][] };
+const firstViewId = async (databaseId: string) =>
+  (await db.select({ id: databaseViews.id }).from(databaseViews).where(and(eq(databaseViews.databasePageId, databaseId), isNull(databaseViews.hostPageId), isNull(databaseViews.ownerId))).orderBy(sql`${databaseViews.position} collate "C"`).limit(1))[0]?.id ?? "";
 
 /**
- * A converted grid's columns typed from their cells (seedTypes), and each kept row's values coerced to match
- * (`cells[i]` is the i-th non-blank row's props by column id). A column whose cells don't all read as its type stays Text.
+ * An inline database block whose `hostBlock` isn't its own id was copied (Cmd+D, copy and paste) or moved (cut and paste,
+ * drag to another page). `original`: the block that made the database is still in this page, so it is a copy and, like
+ * Notion, duplicating the block duplicates the database (columns, rows, views); the copy is returned for the block to show.
+ * Otherwise the same database follows the block: it moves under this page if it was elsewhere.
  */
-function typeSeed(seed: InlineSeed, names: string[]) {
-  const kept = seed.rows.filter((r) => r.some((c) => c.trim()));
-  const types = seedTypes(seed);
-  const cells: Record<string, unknown>[] = kept.map(() => ({}));
-  const cols = names.map((name, i) => {
-    const col: Prop = { id: crypto.randomUUID(), name, type: types[i] === "select" ? "select" : types[i], options: [], config: {}, description: null } as Prop;
-    if (i === 0) return col;
-    let out: unknown[] = [];
-    try {
-      out = kept.map((r) => coerceImportedCell(col, r[i] ?? ""));
-    } catch {
-      col.type = "text";
-      col.options = [];
-      out = kept.map((r) => coerceImportedCell(col, r[i] ?? ""));
+export async function claimInlineDatabase(input: { databaseId: string; hostPageId: string; blockId: string; original: boolean }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ databaseId: uuid, hostPageId: uuid, blockId: z.string().min(1).max(80), original: z.boolean() }).parse(input);
+    const host = await requirePage(user, v.hostPageId, "edit");
+    const src = await requirePage(user, v.databaseId, v.original ? "view" : "edit");
+    if (src.kind !== "database" || src.deletedAt) throw new AppError("NOT_FOUND", "This table no longer exists.");
+    const props = (src.props ?? {}) as Record<string, unknown>;
+    if (props.block === v.blockId) return { databaseId: src.id, viewId: await firstViewId(src.id), copied: false, title: src.title };
+    if (v.original) {
+      const copy = await db.transaction(async (tx) => {
+        const id = await copyPageTree(tx, user.id, src);
+        await tx.update(pages).set({ props: { ...props, inline: true, block: v.blockId } }).where(eq(pages.id, id));
+        return id;
+      });
+      const [row] = await db.select({ title: pages.title }).from(pages).where(eq(pages.id, copy));
+      return { databaseId: copy, viewId: await firstViewId(copy), copied: true, title: row?.title ?? "" };
     }
-    out.forEach((val, k) => {
-      if (val !== null && val !== undefined) cells[k][col.id] = val;
-    });
-    return col;
+    await db.update(pages).set({ parentId: host.id, teamspaceId: host.teamspaceId, ownerId: host.ownerId, props: { ...props, inline: true, block: v.blockId } }).where(eq(pages.id, src.id));
+    return { databaseId: src.id, viewId: await firstViewId(src.id), copied: false, title: src.title };
   });
-  return { cols, cells };
 }
 
-/** Column names from a simple table's first row: trimmed, no braces (formulas use them), unique ignoring case, "Column N" when blank. */
-function seedColumns(cells: string[]): string[] {
-  const seen = new Set<string>();
-  return cells.map((c, i) => {
-    const base = c.replace(/[{}]/g, "").trim().slice(0, 100) || (i ? `Column ${i + 1}` : "Name");
-    let name = base;
-    for (let n = 2; seen.has(name.toLowerCase()); n++) name = `${base} ${n}`;
-    seen.add(name.toLowerCase());
-    return name;
+/** "Turn into page": the inline database becomes a page under its host in the sidebar. The same database: columns, rows and views stay. */
+export async function inlineTableToPage(input: { databaseId: string; hostPageId: string }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ databaseId: uuid, hostPageId: uuid }).parse(input);
+    const host = await requirePage(user, v.hostPageId, "edit");
+    const table = await requirePage(user, v.databaseId, "edit");
+    if (table.kind !== "database" || table.deletedAt) throw new AppError("NOT_FOUND", "This table no longer exists.");
+    const { inline: _i, block: _b, ...rest } = (table.props ?? {}) as Record<string, unknown>;
+    const last = await lastSiblingPosition(host, host.id);
+    await db.update(pages).set({ props: rest, position: generateKeyBetween(last, null), updatedAt: new Date() }).where(eq(pages.id, table.id));
+    return { title: table.title };
+  });
+}
+
+/** The reverse, for a page-link block that points at a database under this page: it shows inline again, still the same database. */
+export async function pageToInlineTable(input: { databaseId: string; hostPageId: string; blockId: string }) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const v = z.object({ databaseId: uuid, hostPageId: uuid, blockId: z.string().min(1).max(80) }).parse(input);
+    const host = await requirePage(user, v.hostPageId, "edit");
+    const table = await requirePage(user, v.databaseId, "edit");
+    if (table.kind !== "database" || table.deletedAt || table.parentId !== host.id) throw new AppError("VALIDATION", "Only a table inside this page can be shown inline.");
+    await db.update(pages).set({ props: { ...((table.props ?? {}) as Record<string, unknown>), inline: true, block: v.blockId }, updatedAt: new Date() }).where(eq(pages.id, table.id));
+    return { databaseId: table.id, viewId: await firstViewId(table.id) };
   });
 }
 
@@ -249,19 +168,14 @@ export async function createLinkedView(input: { hostPageId: string; hostBlockId:
   });
 }
 
-/** Updates a linked view's saved spec or name without affecting the source database's tabs. */
+/** Updates a view's saved spec or name: a linked view's own, or one of a database's views (shown inline and on its full page). */
 export async function updateLinkedView(viewId: string, patch: { name?: string; spec?: unknown }) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ name: z.string().trim().min(1).max(120).optional(), spec: z.unknown().optional() }).parse(patch);
     const [view] = await db.select().from(databaseViews).where(eq(databaseViews.id, uuid.parse(viewId)));
-    if (!view || !view.hostPageId) throw new AppError("NOT_FOUND", "Linked view not found.");
-    const hostAccess = await pageAccess(user, view.hostPageId);
-    const tableAccess = await pageAccess(user, view.databasePageId);
-    if (!tableAccess?.level) throw new AppError("NOT_FOUND", "No access");
-    if (!hostAccess?.level || (!atLeast(hostAccess.level, "edit") && !atLeast(tableAccess.level, "edit"))) {
-      throw new AppError("FORBIDDEN", "You can't change this linked view.");
-    }
+    if (!view || view.ownerId) throw new AppError("NOT_FOUND", "View not found.");
+    const tableAccess = await viewEditAccess(user, view);
     requireUnlockedSchema(tableAccess.page);
     const props = v.spec !== undefined ? await getProps(view.databasePageId) : [];
     const nextSpec = v.spec !== undefined ? validateViewSpec(v.spec, props) : undefined;
@@ -277,24 +191,42 @@ export async function updateLinkedView(viewId: string, patch: { name?: string; s
   });
 }
 
-/** A block's other views need the same rights as editing one: Can edit on the host page or the table. */
+type ViewRow = typeof databaseViews.$inferSelect;
+
+/**
+ * Editing a view: a linked view needs Can edit on its host page or the table; a database's own view (no host) needs
+ * Can edit on the database, as on its full page.
+ */
+async function viewEditAccess(user: Awaited<ReturnType<typeof getCurrentUser>>, view: ViewRow) {
+  const tableAccess = await pageAccess(user, view.databasePageId);
+  if (!tableAccess?.level) throw new AppError("NOT_FOUND", "No access");
+  const hostLevel = view.hostPageId ? (await pageAccess(user, view.hostPageId))?.level : null;
+  const ok = view.hostPageId ? Boolean(hostLevel && atLeast(hostLevel, "edit")) || atLeast(tableAccess.level, "edit") : atLeast(tableAccess.level, "edit");
+  if (!ok) throw new AppError("FORBIDDEN", view.hostPageId ? "You can't change this linked view." : "You need Can edit on this table to change its views.");
+  return tableAccess;
+}
+
+/** The views that sit side by side as tabs with `view`: the same linked block's, or the database's shared ones. */
+const tabScope = (view: Pick<ViewRow, "hostPageId" | "hostBlockId" | "databasePageId">) =>
+  view.hostPageId
+    ? and(eq(databaseViews.hostPageId, view.hostPageId), eq(databaseViews.hostBlockId, view.hostBlockId ?? ""), eq(databaseViews.databasePageId, view.databasePageId))
+    : and(eq(databaseViews.databasePageId, view.databasePageId), isNull(databaseViews.hostPageId), isNull(databaseViews.ownerId));
+
+/** A block's other views need the same rights as editing one. */
 async function siblingViewAccess(viewId: string) {
   const user = await getCurrentUser();
   const [view] = await db.select().from(databaseViews).where(eq(databaseViews.id, uuid.parse(viewId)));
-  if (!view || !view.hostPageId || !view.hostBlockId) throw new AppError("NOT_FOUND", "Linked view not found.");
-  const hostAccess = await pageAccess(user, view.hostPageId);
-  const tableAccess = await pageAccess(user, view.databasePageId);
-  if (!tableAccess?.level) throw new AppError("NOT_FOUND", "No access");
-  if (!hostAccess?.level || (!atLeast(hostAccess.level, "edit") && !atLeast(tableAccess.level, "edit"))) throw new AppError("FORBIDDEN", "You can't change this linked view.");
+  if (!view || view.ownerId) throw new AppError("NOT_FOUND", "View not found.");
+  const tableAccess = await viewEditAccess(user, view);
   requireUnlockedSchema(tableAccess.page);
   return { user, view };
 }
 
-async function nextPosition(view: { hostPageId: string | null; hostBlockId: string | null; databasePageId: string }, after?: string) {
+async function nextPosition(view: Pick<ViewRow, "hostPageId" | "hostBlockId" | "databasePageId">, after?: string) {
   const sib = await db
     .select({ p: databaseViews.position })
     .from(databaseViews)
-    .where(and(eq(databaseViews.hostPageId, view.hostPageId!), eq(databaseViews.hostBlockId, view.hostBlockId!), eq(databaseViews.databasePageId, view.databasePageId)))
+    .where(tabScope(view))
     .orderBy(sql`${databaseViews.position} collate "C"`);
   const ps = sib.map((x) => x.p);
   if (after) {
@@ -330,14 +262,14 @@ export async function duplicateBlockView(viewId: string) {
   });
 }
 
-/** Deletes a view of a block and returns the id of one that remains; the last view of a block can't go. */
+/** Deletes a view of a block or database and returns the id of one that remains; the last view of a block can't go. */
 export async function deleteBlockView(viewId: string) {
   return run(async () => {
     const { view } = await siblingViewAccess(viewId);
     const sib = await db
       .select({ id: databaseViews.id })
       .from(databaseViews)
-      .where(and(eq(databaseViews.hostPageId, view.hostPageId!), eq(databaseViews.hostBlockId, view.hostBlockId!), eq(databaseViews.databasePageId, view.databasePageId)))
+      .where(tabScope(view))
       .orderBy(sql`${databaseViews.position} collate "C"`);
     const rest = sib.filter((x) => x.id !== view.id);
     if (!rest.length) throw new AppError("CONFLICT", "A table needs at least one view.");
@@ -357,31 +289,34 @@ const queryOpts = z
   });
 
 /** Loads a linked or inline view for rendering inside a page. Returns `{ status: "denied" }` when source table is restricted. */
-export async function loadLinkedView(input: { viewId?: string; opts?: QueryOpts; specOverride?: Partial<ViewSpec> }) {
+export async function loadLinkedView(input: { viewId?: string; databaseId?: string; opts?: QueryOpts; specOverride?: Partial<ViewSpec> }) {
   return run(async () => {
     const user = await getCurrentUser();
-    const v = z.object({ viewId: uuid, opts: queryOpts.optional(), specOverride: z.record(z.string().max(40), z.unknown()).optional() }).parse(input);
-    const [view] = await db.select().from(databaseViews).where(eq(databaseViews.id, v.viewId));
+    const v = z.object({ viewId: uuid.optional(), databaseId: uuid.optional(), opts: queryOpts.optional(), specOverride: z.record(z.string().max(40), z.unknown()).optional() }).parse(input);
+    let [view] = v.viewId ? await db.select().from(databaseViews).where(eq(databaseViews.id, v.viewId)) : [];
+    // An inline database block remembers its current view, but the views belong to the database: when that view is gone
+    // (deleted on the full page) or never set, show the database's first one.
+    if (v.databaseId && (!view || view.databasePageId !== v.databaseId || view.hostPageId || view.ownerId)) {
+      [view] = await db.select().from(databaseViews).where(and(eq(databaseViews.databasePageId, v.databaseId), isNull(databaseViews.hostPageId), isNull(databaseViews.ownerId))).orderBy(sql`${databaseViews.position} collate "C"`).limit(1);
+    }
     if (!view) return { status: "missing" as const };
     const tableAccess = await pageAccess(user, view.databasePageId);
     if (!tableAccess?.level || tableAccess.page.deletedAt || tableAccess.page.kind !== "database") {
       return { status: "denied" as const };
     }
-    const hostLevel = view.hostPageId ? (await pageAccess(user, view.hostPageId))?.level ?? null : tableAccess.level;
+    const hostLevel = view.hostPageId ? (await pageAccess(user, view.hostPageId))?.level ?? null : null;
     const [props, people] = await Promise.all([getProps(view.databasePageId) as Promise<Prop[]>, workspacePeople(user)]);
     const savedSpec = readViewSpec(view.spec, props);
     const effectiveSpec = v.specOverride ? validateViewSpec({ ...savedSpec, ...v.specOverride }, props) : savedSpec;
     const data = await runView(user, view.databasePageId, effectiveSpec, v.opts ?? {}, { props, people });
-    // The block's named views (tabs): every view on the same (host page, block) of this table.
-    const siblings = view.hostPageId && view.hostBlockId
-      ? await db
-          .select({ id: databaseViews.id, name: databaseViews.name, spec: databaseViews.spec })
-          .from(databaseViews)
-          .where(and(eq(databaseViews.hostPageId, view.hostPageId), eq(databaseViews.hostBlockId, view.hostBlockId), eq(databaseViews.databasePageId, view.databasePageId)))
-          .orderBy(sql`${databaseViews.position} collate "C"`)
-      : [];
+    // The tabs: a database's own views (the same as on its full page), or for a linked view the ones on its block.
+    const siblings = await db
+      .select({ id: databaseViews.id, name: databaseViews.name, spec: databaseViews.spec })
+      .from(databaseViews)
+      .where(view.ownerId ? eq(databaseViews.id, view.id) : tabScope(view))
+      .orderBy(sql`${databaseViews.position} collate "C"`);
     const tabs = (siblings.length ? siblings : [{ id: view.id, name: view.name, spec: view.spec }]).map((t) => ({ id: t.id as string | null, name: t.name, personal: false, spec: readViewSpec(t.spec, props) }));
-    const canSaveView = Boolean(hostLevel && atLeast(hostLevel, "edit")) || atLeast(tableAccess.level, "edit");
+    const canSaveView = view.hostPageId ? Boolean(hostLevel && atLeast(hostLevel, "edit")) || atLeast(tableAccess.level, "edit") : atLeast(tableAccess.level, "edit");
     return {
       status: "ready" as const,
       viewId: view.id,
@@ -392,7 +327,11 @@ export async function loadLinkedView(input: { viewId?: string; opts?: QueryOpts;
         iconEmoji: tableAccess.page.iconEmoji,
         dbLocked: Boolean(tableAccess.page.pageOptions?.dbLocked),
         isInline: Boolean((tableAccess.page.props as Record<string, unknown> | null)?.inline),
+        /** The block that made this inline database; a block with another id is a copy (see claimInlineDatabase). */
+        block: ((tableAccess.page.props as Record<string, unknown> | null)?.block as string | undefined) ?? null,
       },
+      /** A linked view of the database (its own views); false for the database's own views. */
+      linked: Boolean(view.hostPageId),
       tableLevel: tableAccess.level as Level,
       canSaveView,
       props,
