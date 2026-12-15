@@ -2018,7 +2018,8 @@ html[data-sidebar-resizing] {
     letter-spacing: 0.05em;
     text-transform: uppercase;
   }
-  .sb-section > :first-child {
+  .sb-section > :first-child:not(.sb-chev),
+  .sb-section > .sb-chev + button {
     flex: 1;
     min-width: 0;
     overflow: hidden;

@@ -10,7 +10,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { createPage, duplicatePage, movePage, setFavorite, trashPage } from "@/server/actions";
 import { IconButton } from "@/components/ui/Button";
-import { IconChevronRight, IconCopy, IconDashboard, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronRight, IconCopy, IconDashboard, IconMore, IconPage, IconPlus, IconStar, IconTable, IconTrash } from "@/components/ui/icons";
 import { AddMenu } from "@/components/database/AddMenu";
 import { cx } from "@/components/ui/cx";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
@@ -399,10 +399,28 @@ const stop = { onMouseDown: (e: SyntheticEvent) => e.stopPropagation(), onTouchS
  */
 export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = false, showProgress }: { label: string; icon?: ReactNode; href?: string; teamspaceId: string | null; roots?: TreeNode[]; sortable?: boolean; showProgress?: boolean }) {
   const pathname = usePathname();
-  const { scope } = useExpansion();
+  const { scope, expanded, toggle, ready } = useExpansion();
   const { trees } = useTree();
   const list = roots ?? trees.get(teamspaceId ? `ts:${teamspaceId}` : "mine") ?? [];
   const active = Boolean(href) && pathname === href;
+  // Notion: a section is open by default; the set remembers the ones the person closed (per tree, in localStorage).
+  const closedKey = `closed:${teamspaceId ?? "mine"}`;
+  const open = !expanded.has(closedKey);
+  // Opening a page inside a closed section opens the section, so the current page is always visible.
+  const holdsActive = useMemo(() => {
+    const id = /^\/p\/([0-9a-f-]{36})/.exec(pathname)?.[1];
+    if (!id) return false;
+    const has = (ns: TreeNode[]): boolean => ns.some((n) => n.id === id || has(n.children));
+    return has(list);
+  }, [pathname, list]);
+  // Only when the current page changes: the person can still close the section while on a page in it.
+  const lastPath = useRef<string | null>(null);
+  useEffect(() => {
+    // Wait for the saved state (localStorage) so a section saved as closed still opens on first load.
+    if (!ready || lastPath.current === pathname || !holdsActive) return;
+    lastPath.current = pathname;
+    if (expanded.has(closedKey)) toggle(closedKey, false);
+  }, [ready, pathname, holdsActive, closedKey, expanded, toggle]);
   const s = useSortable({
     id: `${scope}:ts:${teamspaceId}`,
     disabled: !(sortable && teamspaceId),
@@ -443,24 +461,28 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           )}
         >
           {active ? <ActiveFill /> : null}
+          <button type="button" tabIndex={-1} aria-hidden onClick={() => toggle(closedKey)} className="sb-chev">
+            <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
+          </button>
           {teamspaceId ? <span className="sb-ico">{icon}</span> : null}
-          {href ? (
-            <Link
-              ref={drag ? s.setActivatorNodeRef : undefined}
-              href={href}
-              title={label}
-              aria-current={active ? "page" : undefined}
-              {...(drag ? { "aria-roledescription": "draggable teamspace", "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
-              className="sb-label rounded-xs"
-            >
-              {label}
-            </Link>
-          ) : (
-            <span className={teamspaceId ? "sb-label" : undefined} title={label}>
-              {label}
-            </span>
-          )}
+          {/* Notion: clicking a section's name opens or closes it; the overview is the ↗ action. */}
+          <button
+            type="button"
+            ref={drag ? s.setActivatorNodeRef : undefined}
+            title={label}
+            aria-expanded={open}
+            onClick={() => toggle(closedKey)}
+            {...(drag ? { "aria-roledescription": "draggable teamspace", "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
+            className={cx(teamspaceId && "sb-label", "min-w-0 cursor-pointer truncate rounded-xs text-left")}
+          >
+            {label}
+          </button>
           <span {...stop} data-row-actions className={ACTIONS}>
+            {href ? (
+              <Link href={href} aria-label={`Open ${label}`} title={`Open ${label}`} aria-current={active ? "page" : undefined} className={cx(ACTION_BTN, "grid size-6 place-items-center rounded-xs")}>
+                <IconArrowUpRight size={14} />
+              </Link>
+            ) : null}
             <AddMenu
               teamspaceId={teamspaceId}
               showProgress={showProgress}
@@ -469,7 +491,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           </span>
         </div>
       </TeamspaceDropTarget>
-      {list.length ? (
+      {!open ? null : list.length ? (
         list.map((n) => <Row key={n.id} node={n} depth={0} />)
       ) : (
         <p data-tree-item="empty" data-home={teamspaceId ?? ""} style={{ "--sb-depth": baseOf(teamspaceId) } as CSSProperties} className="sb-row text-sm text-ink-3!">
