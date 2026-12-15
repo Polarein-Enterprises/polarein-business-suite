@@ -46,6 +46,7 @@ import { dangerItem, popClass, typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { tableChanged } from "@/components/editor/components/data";
 import { useRowOpen } from "./cards";
+import { isTypingTarget } from "@/lib/typing-target";
 import { AddColumn, addPropRow, TypeGrid, TYPE_LIST } from "../AddPropertyPopup";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
@@ -362,7 +363,7 @@ export function TableView(view: ViewProps) {
     const target = e.target as HTMLElement;
     // Keys inside a cell's picker (a portal) bubble here through React; the picker handles them (Esc: useGridReturn).
     if (!wrapRef.current?.contains(target)) return;
-    const editing = target.matches("input, textarea, select") && target.getAttribute("type") !== "checkbox";
+    const editing = isTypingTarget(target);
     if (editing) {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -1130,7 +1131,7 @@ function ColumnMenu({
         {sort ? <span className="text-accent" aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={2} collisionPadding={12} className={cx(popClass, "max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain")}>
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} className={cx(popClass, "w-80! max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain")}>
           {!schemaLocked ? (
             <>
               <Input

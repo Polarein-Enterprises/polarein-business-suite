@@ -100,7 +100,7 @@ export function TypeGrid({ list, active, onActive, onPick, current }: { list: Pr
                     onMouseMove={() => onActive?.(i)}
                     onClick={() => onPick(t)}
                     className={cx(
-                      "flex h-10 min-w-0 items-center gap-2.5 rounded-sm px-2.5 text-left text-base text-ink-2 transition-colors outline-none hover:bg-hover hover:text-ink",
+                      "flex h-10 min-w-0 items-center gap-2 rounded-sm px-2 text-left text-sm text-ink-2 transition-colors outline-none hover:bg-hover hover:text-ink",
                       (active === i || t === current) && "bg-hover text-ink",
                     )}
                   >

@@ -14,6 +14,7 @@
  * - Lists that reorder (teamspaces, table columns, home widgets) use @dnd-kit/sortable; the page tree runs its own gap maths
  *   (src/lib/dnd.ts) on top of this context. Files dragged in from the desktop stay native (BlockNote, uploads).
  */
+import { isTypingTarget } from "@/lib/typing-target";
 import {
   DndContext,
   DragOverlay,
@@ -111,6 +112,16 @@ const ApiCtx = createContext<Api>({ announce: () => {} });
 /** `announce` speaks a step the page tree takes (it has no dnd-kit targets for dnd-kit to announce). */
 export const useDnd = () => useContext(ApiCtx);
 
+/** KeyboardSensor, but Space/Enter typed in an input that sits inside a draggable (column name, cell editor in a portal) never picks it up. */
+class SafeKeyboardSensor extends KeyboardSensor {
+  static activators: typeof KeyboardSensor.activators = [
+    {
+      eventName: "onKeyDown",
+      handler: (e, o, ctx) => !isTypingTarget(e.target) && KeyboardSensor.activators[0].handler(e, o, ctx),
+    },
+  ];
+}
+
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
 export function DndProvider({ children }: { children: ReactNode }) {
@@ -123,7 +134,7 @@ export function DndProvider({ children }: { children: ReactNode }) {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates }),
+    useSensor(SafeKeyboardSensor, { coordinateGetter: keyboardCoordinates }),
   );
 
   const api = useMemo<Api>(() => ({ announce: setSaid }), []);
