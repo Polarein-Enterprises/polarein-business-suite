@@ -782,7 +782,12 @@ export const teamMembers = pgTable(
 const inList = (col: unknown, values: readonly string[]) => sql`${col} in (${sql.raw(values.map((v) => `'${v}'`).join(", "))})`;
 export const MEETING_LANGUAGES = ["en", "hi", "hinglish"] as const;
 export const MEETING_MODES = ["in_person", "online", "upload", "phone_call", "notes_only"] as const;
-export const MEETING_STATUSES = ["recording", "paused", "processing", "ready", "failed"] as const;
+export const MEETING_STATUSES = ["scheduled", "recording", "paused", "processing", "ready", "failed", "cancelled"] as const;
+export const MEETING_CONTEXT_TYPES = ["teamspace", "page", "client", "calendar_event", "personal"] as const;
+export const MEETING_PLATFORMS = ["none", "google_meet", "zoom", "teams", "jitsi", "other"] as const;
+export const PLATFORM_STATUSES = ["none", "pending", "ready", "needs_connection", "failed"] as const;
+export type MeetingContextType = (typeof MEETING_CONTEXT_TYPES)[number];
+export type ContextAccess = "follow" | "invitees_only";
 export const JOB_STATUSES = ["none", "queued", "running", "ready", "failed"] as const;
 export type MeetingLanguage = (typeof MEETING_LANGUAGES)[number];
 export type MeetingMode = (typeof MEETING_MODES)[number];
@@ -837,15 +842,33 @@ export const meetings = pgTable(
     stoppedReason: text("stopped_reason").$type<"user" | "auto_stale" | "limit_reached" | "error" | null>(),
     ownerUserId: uuid("owner_user_id").notNull().references(() => users.id),
     linkedPageId: uuid("linked_page_id").references(() => pages.id, { onDelete: "set null" }),
+    /** Where the meeting lives (7.3 build plan section 4): teamspace, page/row, client page, calendar event or personal. context_id is null only for personal. */
+    contextType: text("context_type").notNull().default("personal").$type<MeetingContextType>(),
+    contextId: uuid("context_id"),
+    contextAccess: text("context_access").notNull().default("invitees_only").$type<ContextAccess>(),
+    teamspaceId: uuid("teamspace_id").references(() => teamspaces.id, { onDelete: "set null" }),
     heldAt: timestamp("held_at", { withTimezone: true }).notNull(),
     startedAt: timestamp("started_at", { withTimezone: true }),
     endedAt: timestamp("ended_at", { withTimezone: true }),
+    scheduledEnd: timestamp("scheduled_end", { withTimezone: true }),
+    timeZone: text("time_zone"),
+    agenda: text("agenda"),
+    location: text("location"),
+    platform: text("platform").notNull().default("none").$type<(typeof MEETING_PLATFORMS)[number]>(),
+    joinUrl: text("join_url"),
+    platformMeetingId: text("platform_meeting_id"),
+    platformStatus: text("platform_status").notNull().default("none").$type<(typeof PLATFORM_STATUSES)[number]>(),
+    platformError: text("platform_error"),
+    platformCreatedBy: uuid("platform_created_by").references(() => users.id),
+    externalEventId: text("external_event_id"),
+    externalCalendarId: text("external_calendar_id"),
     recordedMs: bigint("recorded_ms", { mode: "number" }).notNull().default(0),
     lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true }),
-    consentAckBy: uuid("consent_ack_by").notNull().references(() => users.id),
-    consentAckAt: timestamp("consent_ack_at", { withTimezone: true }).notNull(),
-    consentVersion: integer("consent_version").notNull(),
-    consentText: text("consent_text").notNull(),
+    /** Null until recording starts (a scheduled meeting has no consent yet). */
+    consentAckBy: uuid("consent_ack_by").references(() => users.id),
+    consentAckAt: timestamp("consent_ack_at", { withTimezone: true }),
+    consentVersion: integer("consent_version"),
+    consentText: text("consent_text"),
     summaryStatus: text("summary_status").notNull().default("none").$type<JobStatus>(),
     transcriptEditedSinceSummary: boolean("transcript_edited_since_summary").notNull().default(false),
     actionItemsTotal: smallint("action_items_total").notNull().default(0),
@@ -862,6 +885,16 @@ export const meetings = pgTable(
     index("meetings_list").on(t.workspaceId, t.heldAt, t.id),
     index("meetings_status").on(t.workspaceId, t.status),
     index("meetings_linked").on(t.linkedPageId, t.heldAt),
+    index("meetings_teamspace").on(t.teamspaceId, t.heldAt.desc()).where(sql`${t.teamspaceId} is not null`),
+    index("meetings_context").on(t.contextType, t.contextId),
+    uniqueIndex("meetings_external_event").on(t.workspaceId, t.externalEventId).where(sql`${t.externalEventId} is not null`),
+    check("meetings_context_type", inList(t.contextType, MEETING_CONTEXT_TYPES)),
+    check("meetings_context_consistent", sql`(${t.contextType} = 'personal') = (${t.contextId} is null)`),
+    check("meetings_context_access", inList(t.contextAccess, ["follow", "invitees_only"])),
+    check("meetings_platform", inList(t.platform, MEETING_PLATFORMS)),
+    check("meetings_platform_status", inList(t.platformStatus, PLATFORM_STATUSES)),
+    check("meetings_join_url", sql`${t.joinUrl} is null or ${t.joinUrl} ~ '^https://'`),
+    check("meetings_link_ready", sql`${t.platformStatus} <> 'ready' or ${t.joinUrl} is not null`),
     index("meetings_heartbeat").on(t.status, t.lastHeartbeatAt).where(sql`${t.status} in ('recording', 'paused')`),
     check("meetings_mode", inList(t.mode, MEETING_MODES)),
     check("meetings_language", inList(t.language, MEETING_LANGUAGES)),
@@ -880,11 +913,20 @@ export const meetingAttendees = pgTable(
     email: text("email"),
     isExternal: boolean("is_external").notNull().default(false),
     speakerLabel: text("speaker_label"),
+    role: text("role").notNull().default("attendee").$type<"host" | "attendee" | "optional">(),
+    rsvp: text("rsvp").notNull().default("pending").$type<"pending" | "accepted" | "declined" | "tentative">(),
+    invitedAt: timestamp("invited_at", { withTimezone: true }),
+    invitedVia: text("invited_via"),
+    /** A guest/client account (users.role = guest) matched by email. */
+    guestUserId: uuid("guest_user_id").references(() => users.id),
     addedBy: uuid("added_by").notNull().references(() => users.id),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
+    index("meeting_attendees_email").on(sql`lower(${t.email})`).where(sql`${t.email} is not null`),
+    check("meeting_attendees_role", inList(t.role, ["host", "attendee", "optional"])),
+    check("meeting_attendees_rsvp", inList(t.rsvp, ["pending", "accepted", "declined", "tentative"])),
     uniqueIndex("meeting_attendees_user").on(t.meetingId, t.userId).where(sql`${t.userId} is not null`),
     uniqueIndex("meeting_attendees_speaker").on(t.meetingId, t.speakerLabel).where(sql`${t.speakerLabel} is not null`),
     check("meeting_attendees_external", sql`not ${t.isExternal} or ${t.userId} is null`),
@@ -1121,6 +1163,11 @@ export const meetingShareScopes = pgTable("meeting_share_scopes", {
   includeNotes: boolean("include_notes").notNull().default(false),
   includeTranscript: boolean("include_transcript").notNull().default(true),
   includeAudio: boolean("include_audio").notNull().default(false),
+  includeAgenda: boolean("include_agenda").notNull().default(true),
+  includeJoinLink: boolean("include_join_link").notNull().default(true),
+  includeAttendees: boolean("include_attendees").notNull().default(true),
+  isGuest: boolean("is_guest").notNull().default(false),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

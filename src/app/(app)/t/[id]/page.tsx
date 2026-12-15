@@ -49,7 +49,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
           {ts.name}
         </span>
       </nav>
-      <TeamspaceCover teamspaceId={ts.id} url={ts.coverUrl} position={ts.coverPosition} titlePos={ts.coverTitlePos} canEdit={editable} actions={editable ? <EditDetails ts={ts} canManage={canManage} tables={pages.filter((p) => p.kind === "database").map((p) => ({ id: p.id, title: p.title }))} /> : null}>
+      <TeamspaceCover teamspaceId={ts.id} url={ts.coverUrl} position={ts.coverPosition} titlePos={ts.coverTitlePos} canEdit={editable} actions={editable ? <><Link href={`/meetings?new=1&ctx=teamspace:${ts.id}`} className="inline-flex h-8 items-center rounded-sm px-2.5 text-sm text-ink-2 hover:bg-hover">New meeting</Link><EditDetails ts={ts} canManage={canManage} tables={pages.filter((p) => p.kind === "database").map((p) => ({ id: p.id, title: p.title }))} /></> : null}>
         <div className="flex w-fit max-w-full min-w-0 items-center gap-3">
           {/* The logo doubles as a drag handle for putting the header on the cover. */}
           <div data-hero-drag className="shrink-0">

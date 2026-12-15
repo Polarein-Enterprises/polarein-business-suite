@@ -9,6 +9,7 @@ import { z } from "zod";
 import { signStreamToken, type RtRole } from "@/lib/meetings/rt-token";
 import type { MeetingSettings } from "@/lib/meetings/settings";
 import * as admin from "./meetings/admin";
+import * as ctxs from "./meetings/context";
 import { MeetingError } from "./meetings/core";
 import * as svc from "./meetings/service";
 import * as sum from "./meetings/summary";
@@ -62,6 +63,13 @@ export const setMeetingAttendees = async (id: string, list: unknown) => run((u) 
 export const assignSpeaker = async (id: string, label: string, attendeeId: string | null) => run((u) => svc.assignSpeaker(u, id, label, attendeeId));
 export const deleteMeeting = async (id: string) => run((u) => svc.deleteMeeting(u, id), "/meetings");
 export const restoreMeeting = async (id: string) => run((u) => svc.restoreMeeting(u, id), "/meetings");
+export const deleteMeetingForever = async (id: string) => run((u) => svc.deleteMeetingForever(u, id), "/meetings");
+export const scheduleMeeting = async (input: unknown) => run((u) => svc.scheduleMeeting(u, input), "/meetings");
+export const cancelMeeting = async (id: string) => run((u) => svc.cancelMeeting(u, id), "/meetings");
+export const beginScheduledMeeting = async (id: string, input: unknown) => run((u) => svc.beginScheduledMeeting(u, id, input), "/meetings");
+/** Who gains and who loses access if the meeting moves (for the confirm dialog), then the move itself. Owner only. */
+export const previewMoveMeeting = async (id: string, input: unknown) => run((u) => ctxs.previewMoveContext(u, id, input));
+export const moveMeeting = async (id: string, input: unknown) => run((u) => ctxs.moveMeetingContext(u, id, input), "/meetings");
 export const takeOverMeeting = async (id: string) => run((u) => svc.takeOverMeeting(u, id));
 
 /* Transcript ----------------------------------------------------------------------------------------------- */

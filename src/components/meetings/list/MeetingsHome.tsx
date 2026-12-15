@@ -19,7 +19,7 @@ import { dateParts, displayTitle } from "@/lib/meetings/templates";
 import { listMeetings, searchMeetings } from "@/server/meeting-actions";
 import type { MeetingListItem, MeetingSearchHit } from "@/server/meetings/service";
 import { PagePicker } from "../start/PagePicker";
-import { StartDialog, type MeetingFormContext } from "../start/StartDialog";
+import { StartDialog, type MeetingFormContext, type StartContext } from "../start/StartDialog";
 import { UploadDialog } from "../start/UploadDialog";
 import { duration, groupLabel } from "./group";
 
@@ -27,7 +27,7 @@ export type ListFilter = {
   mine?: true;
   templateId?: string;
   personId?: string;
-  status?: "recording" | "paused" | "processing" | "ready" | "failed";
+  status?: "scheduled" | "recording" | "paused" | "processing" | "ready" | "failed" | "cancelled";
   linkedPageId?: string;
   from?: string;
   to?: string;
@@ -40,6 +40,8 @@ const STATUS: Record<string, { label: string; className: string }> = {
   processing: { label: "Processing", className: "bg-info-soft text-info-ink" },
   ready: { label: "Ready", className: "bg-success-soft text-success-ink" },
   failed: { label: "Failed", className: "bg-danger-soft text-danger-ink" },
+  scheduled: { label: "Planned", className: "bg-info-soft text-info-ink" },
+  cancelled: { label: "Cancelled", className: "bg-hover text-ink-3" },
 };
 const filterSelect = cx(fieldClass, "border-line-input h-11 w-auto max-w-44 px-2 text-sm min-[768px]:h-8");
 const rowLink = "rounded-md transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark)";
@@ -64,6 +66,7 @@ export function MeetingsHome({
   consentText,
   maxUploadMb,
   ctx,
+  startContext,
 }: {
   meId: string;
   filter: ListFilter;
@@ -76,10 +79,11 @@ export function MeetingsHome({
   consentText: string;
   maxUploadMb: number;
   ctx: MeetingFormContext;
+  startContext?: StartContext | null;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [dialog, setDialog] = useState<"start" | "upload" | null>(null);
+  const [dialog, setDialog] = useState<"start" | "upload" | null>(startContext ? "start" : null);
   const [page, setPage] = useState(initial);
   const [more, setMore] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const [q, setQ] = useState("");
@@ -294,7 +298,7 @@ export function MeetingsHome({
 
       {canStart && !blocked ? (
         <>
-          <StartDialog open={dialog === "start"} onOpenChange={(o) => setDialog(o ? "start" : null)} consentText={consentText} {...ctx} />
+          <StartDialog open={dialog === "start"} onOpenChange={(o) => setDialog(o ? "start" : null)} consentText={consentText} startContext={startContext} {...ctx} />
           <UploadDialog open={dialog === "upload"} onOpenChange={(o) => setDialog(o ? "upload" : null)} maxUploadMb={maxUploadMb} {...ctx} />
         </>
       ) : null}

@@ -6,6 +6,9 @@ import { aiConfigured } from "@/server/meetings/ai";
 import { workspaceMeta } from "@/server/meetings/core";
 import { configuredProviders } from "@/server/meetings/providers";
 import { getOrgPeople } from "@/server/org";
+import { db, schema } from "@/server/db";
+import { pageLevel } from "@/server/meetings/core";
+import { and, eq } from "drizzle-orm";
 import { getCurrentUser } from "@/server/session";
 
 export const metadata = { title: "Meetings" };
@@ -26,11 +29,28 @@ function filterFrom(sp: Search): ListFilter {
   };
 }
 
+/** "?new=1&ctx=teamspace:<id>" or "page:<id>": the Start dialog opens with that context (checked here; the server checks again on Start). */
+async function startContextFrom(sp: Search, user: Awaited<ReturnType<typeof getCurrentUser>>) {
+  const m = /^(teamspace|page):([0-9a-f-]{36})$/.exec(one(sp.ctx) ?? "");
+  if (sp.new !== "1" || !m) return null;
+  if (m[1] === "teamspace") {
+    const [t] = await db
+      .select({ name: schema.teamspaces.name })
+      .from(schema.teamspaces)
+      .innerJoin(schema.teamspaceMembers, eq(schema.teamspaceMembers.teamspaceId, schema.teamspaces.id))
+      .where(and(eq(schema.teamspaces.id, m[2]), eq(schema.teamspaceMembers.userId, user.id)));
+    return t ? { type: "teamspace" as const, id: m[2], name: t.name } : null;
+  }
+  const p = await pageLevel(user, m[2]);
+  return p?.level && !p.deleted && !p.restricted ? { type: "page" as const, id: m[2], name: p.title } : null;
+}
+
 /** 7.3 Meetings home (MT-1, MT-10, MT-12): the list, search, filters, and the Start and Upload dialogs. */
 export default async function MeetingsPage({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams;
   const user = await getCurrentUser();
   const filter = filterFrom(sp);
+  const startContext = user.role === "guest" ? null : await startContextFrom(sp, user);
   const [list, recording, paused, tpl, org, meta] = await Promise.all([
     listMeetings(filter),
     listMeetings({ status: "recording", limit: 5 }),
@@ -56,7 +76,7 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
 
   return (
     <MeetingsHome
-      key={JSON.stringify(filter)}
+      key={JSON.stringify([filter, startContext])}
       meId={user.id}
       filter={filter}
       pageTitle={one(sp.pt) ?? null}
@@ -65,6 +85,7 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
       live={live}
       canStart={canStart}
       blocked={effectiveProvider(settings, configuredProviders()) ? null : NO_PROVIDER}
+      startContext={startContext}
       consentText={consentFor(settings)}
       maxUploadMb={settings.maxUploadMb}
       ctx={{

@@ -2,7 +2,8 @@
  * 7.3 MT-13/MT-14: what a person may see of a meeting, and audio retention dates. Pure.
  * Levels come from the meeting's page (src/server/meetings/access.ts): owner full, attendees edit, shares as given.
  */
-import type { Level } from "../access";
+import { maxLevel, roleLevel, type Level } from "../access";
+import type { TeamspaceRole } from "../teamspace-roles";
 
 export type Scope = { summary: boolean; action_items: boolean; notes: boolean; transcript: boolean; audio: boolean };
 export const FULL_SCOPE: Scope = { summary: true, action_items: true, notes: true, transcript: true, audio: true };
@@ -11,6 +12,9 @@ export const MEMBER_DEFAULT: Scope = { summary: true, action_items: true, notes:
 /** A guest (client) share's defaults: summary and action items only. */
 export const CLIENT_DEFAULT: Scope = { summary: true, action_items: true, notes: false, transcript: false, audio: false };
 
+/** What page-context "follow" shows: the summary and action items only. */
+export const CONTEXT_VIEW: Scope = { summary: true, action_items: true, notes: false, transcript: false, audio: false };
+
 export type ScopeRow = { includeActionItems: boolean; includeNotes: boolean; includeTranscript: boolean; includeAudio: boolean };
 export const scopeOf = (r: ScopeRow): Scope => ({ summary: true, action_items: r.includeActionItems, notes: r.includeNotes, transcript: r.includeTranscript, audio: r.includeAudio });
 
@@ -18,11 +22,11 @@ export const scopeOf = (r: ScopeRow): Scope => ({ summary: true, action_items: r
  * The parts a person sees. Owner and attendees see everything (their own notepad only — "notes" here means the
  * owner's enhanced notes); share recipients get the union of their shares' scopes.
  */
-export function meetingScope(input: { isOwner: boolean; isAttendee: boolean; shares: (Scope | null)[]; guest: boolean }): Scope | null {
+export function meetingScope(input: { isOwner: boolean; isAttendee: boolean; shares: (Scope | null)[]; guest: boolean; context?: Scope | null }): Scope | null {
   if (input.isOwner || input.isAttendee) return FULL_SCOPE;
-  if (!input.shares.length) return null;
+  if (!input.shares.length && !input.context) return null;
   const out: Scope = { summary: true, action_items: false, notes: false, transcript: false, audio: false };
-  for (const s of input.shares) {
+  for (const s of input.context ? [...input.shares, input.context] : input.shares) {
     const v = s ?? (input.guest ? CLIENT_DEFAULT : MEMBER_DEFAULT);
     out.action_items ||= v.action_items;
     out.notes ||= v.notes;
@@ -33,11 +37,39 @@ export function meetingScope(input: { isOwner: boolean; isAttendee: boolean; sha
 }
 
 /** Owner full; an attendee who is an active member edit; else the page share's level, capped at edit (full is the owner's). */
-export function meetingLevel(input: { isOwner: boolean; isAttendee: boolean; shareLevel: Level | null }): Level | null {
+export function meetingLevel(input: { isOwner: boolean; isAttendee: boolean; shareLevel: Level | null; contextLevel?: Level | null }): Level | null {
   if (input.isOwner) return "full";
   if (input.isAttendee) return "edit";
-  if (!input.shareLevel) return null;
-  return input.shareLevel === "full" ? "edit" : input.shareLevel;
+  const l = maxLevel(input.shareLevel, input.contextLevel);
+  if (!l) return null;
+  return l === "full" ? "edit" : l;
+}
+
+export type ContextType = "teamspace" | "page" | "client" | "calendar_event" | "personal";
+
+/**
+ * What the meeting's context grants (build plan 4.3). Only when context_access is "follow", never to a guest
+ * (users.role = guest) and never to a teamspace guest member. Teamspace: the member's role level capped at edit,
+ * the member-default scope. Page or client: view, summary and action items. Calendar event and personal: nothing.
+ */
+export function contextGrant(input: { type: ContextType; access: "follow" | "invitees_only"; guest: boolean; teamspaceRole?: TeamspaceRole | null; pageLevel?: Level | null }): { level: Level; scope: Scope } | null {
+  if (input.guest || input.access !== "follow") return null;
+  if (input.type === "teamspace") {
+    const l = roleLevel(input.teamspaceRole);
+    return l ? { level: l === "full" ? "edit" : l, scope: MEMBER_DEFAULT } : null;
+  }
+  if ((input.type === "page" || input.type === "client") && input.pageLevel) return { level: "view", scope: CONTEXT_VIEW };
+  return null;
+}
+
+/**
+ * The default for "Everyone with access to <page> can open this meeting" (decision 3): on for internal pages and
+ * rows, off when the page is shared with a guest/client or restricted (salary tables) and for client contexts.
+ */
+export function defaultContextAccess(input: { type: ContextType; sharedWithGuest?: boolean; restricted?: boolean }): "follow" | "invitees_only" {
+  if (input.type === "teamspace") return "follow";
+  if (input.type === "page") return input.sharedWithGuest || input.restricted ? "invitees_only" : "follow";
+  return "invitees_only";
 }
 
 /** YYYY-MM-DD of `at` in a time zone. */
