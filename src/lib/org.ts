@@ -1,6 +1,6 @@
 /*
  * Organisation settings (docs/organisation.md): a workspace is an organisation. Pure: the settings pages,
- * src/server/org-actions.ts and the tests share these schemas and rules.
+ * src/server/org-actions.ts, src/server/org-details-actions.ts and the tests share these schemas and rules.
  * Stored in workspaces.settings: "org" (General) and "org.billing" (Billing details). The time zone and default
  * currency are the existing workspace keys "workspace.timezone" and "tables.currency" (src/lib/appearance.ts).
  */
@@ -319,17 +319,30 @@ export function fyLabel(date: Date, fyStartMonth = 4): string {
 }
 
 export const billingSchema = z
-  .object({ name: opt(200, "the billing name"), email, address: address.optional(), taxId: idField(gstinError) })
+  .object({
+    name: opt(200, "the billing name"),
+    email,
+    /** Bill to the registered address (Company details); on unless stored false. */
+    sameAddress: z.boolean().optional(),
+    address: companyAddress.optional(),
+    /** GSTIN for billing, e.g. a branch in another state; blank means the company GSTIN. */
+    taxId: idField(gstinError),
+  })
   .strict();
 export type Billing = z.infer<typeof billingSchema>;
 
-/** Lenient read of a stored object: invalid stored data shows as empty rather than breaking the page. */
-const readWith = <T>(schema: z.ZodType<T>, raw: unknown): T | Record<string, never> => {
-  const r = schema.safeParse(raw ?? {});
-  return r.success ? r.data : {};
+/** Lenient read of a stored object, field by field: a bad stored value shows as empty and the rest still read. */
+const readEach = (shape: Record<string, z.ZodType>, raw: unknown): Record<string, unknown> => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const r = shape[k]?.safeParse(v);
+    if (r?.success && r.data !== undefined) out[k] = r.data;
+  }
+  return out;
 };
-export const readOrg = (settings: Record<string, unknown> | null | undefined): OrgDetails => readWith(orgDetailsSchema, settings?.org) as OrgDetails;
-export const readBilling = (settings: Record<string, unknown> | null | undefined): Billing => readWith(billingSchema, settings?.["org.billing"]) as Billing;
+export const readOrg = (settings: Record<string, unknown> | null | undefined): OrgDetails => readEach(orgDetailsSchema.shape, settings?.org) as OrgDetails;
+export const readBilling = (settings: Record<string, unknown> | null | undefined): Billing => readEach(billingSchema.shape, settings?.["org.billing"]) as Billing;
 
 /** The organisation's mark for the switcher and sidebar header: its logo, else its icon (else the UI shows its initial). */
 export function orgMark(settings: Record<string, unknown> | null | undefined): { logoUrl?: string; icon?: string } {

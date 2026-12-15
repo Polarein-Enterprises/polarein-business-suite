@@ -138,3 +138,14 @@ test("organisation details: blanks drop, bad values are refused, stored junk rea
   assert.deepEqual(readOrg(null), {});
   assert.equal(readBilling({ "org.billing": billingSchema.parse({ name: "Polarein", email: "billing@example.com" }) }).name, "Polarein");
 });
+
+test("stored settings read field by field: one bad value doesn't hide the rest", () => {
+  const b = readBilling({ "org.billing": { name: "Polarein", taxId: "29ABCDE1234F1Z5X", sameAddress: false, address: { state: "Karnataka", postalCode: "560001" } } });
+  assert.equal(b.name, "Polarein");
+  assert.equal(b.taxId, undefined);
+  assert.equal(b.sameAddress, false);
+  assert.equal(b.address?.country, "India");
+  assert.deepEqual(readBilling({ "org.billing": "junk" }), {});
+  assert.deepEqual(readOrg({ org: { website: 42, legalName: "Polarein Enterprises" } }), { legalName: "Polarein Enterprises" });
+  assert.equal(billingSchema.safeParse({ address: { postalCode: "56001" } }).success, false, "billing addresses are checked like the registered one");
+});
