@@ -74,7 +74,9 @@ export function RowPeek({
             readOnly={readOnly}
             onCommit={onTitle}
             aria-label="Row title"
-            className="h-11 w-full min-w-0 bg-transparent text-2xl font-bold text-ink outline-none placeholder:text-ink-4 min-[640px]:text-3xl"
+            // A long title ends in an ellipsis; hovering shows all of it.
+            title={row.title || undefined}
+            className="h-11 w-full min-w-0 truncate bg-transparent text-2xl font-bold text-ink outline-none placeholder:text-ink-4 min-[640px]:text-3xl"
           />
           <RepeatMenu key={row.id} rowId={row.id} />
         </div>
