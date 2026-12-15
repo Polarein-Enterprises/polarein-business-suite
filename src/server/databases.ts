@@ -65,12 +65,20 @@ export async function getDatabase(user: CurrentUser, page: { id: string; props?:
 
 /**
  * Open comment threads per row, read from each row's stored doc (rows are pages with their own comments).
- * ponytail: decodes every row's Yjs state on each table view; keep a count column updated by collab past a few hundred rows.
+ * Counts are cached per doc by updated_at (in-process, survives HMR), so only docs changed since the last load are decoded:
+ * the cost is one light query (id + updated_at) plus decoding what changed, not every row's Yjs state.
+ * ponytail: per-process cache; a count column kept by collab would also survive restarts.
  */
+const commentCache: Map<string, { at: number; n: number }> = ((globalThis as { __pbsCommentCounts?: Map<string, { at: number; n: number }> }).__pbsCommentCounts ??= new Map());
 export async function rowCommentCounts(rowIds: string[]): Promise<Record<string, number>> {
   if (!rowIds.length) return {};
-  const docs = await db.select({ id: schema.pageDocs.pageId, state: schema.pageDocs.state }).from(schema.pageDocs).where(inArray(schema.pageDocs.pageId, rowIds));
-  return Object.fromEntries(docs.map((d) => [d.id, threadsOf(d.state).filter((t) => !t.resolved).length]).filter(([, n]) => n));
+  const stamps = await db.select({ id: schema.pageDocs.pageId, at: schema.pageDocs.updatedAt }).from(schema.pageDocs).where(inArray(schema.pageDocs.pageId, rowIds));
+  const stale = stamps.filter((d) => commentCache.get(d.id)?.at !== d.at.getTime());
+  if (stale.length) {
+    const docs = await db.select({ id: schema.pageDocs.pageId, state: schema.pageDocs.state, at: schema.pageDocs.updatedAt }).from(schema.pageDocs).where(inArray(schema.pageDocs.pageId, stale.map((d) => d.id)));
+    for (const d of docs) commentCache.set(d.id, { at: d.at.getTime(), n: threadsOf(d.state).filter((t) => !t.resolved).length });
+  }
+  return Object.fromEntries(stamps.map((d) => [d.id, commentCache.get(d.id)?.n ?? 0]).filter(([, n]) => n));
 }
 
 /** When the page is a row of a database: the database's columns and the people to pick from. */
