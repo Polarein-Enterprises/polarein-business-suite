@@ -38,12 +38,12 @@ function People({ title, who }: { title: string; who: Who }) {
 export function MoveDialog({ view, teamspaces, open, onOpenChange, fail, onDone }: { view: View; teamspaces: TeamspaceOption[]; open: boolean; onOpenChange: (o: boolean) => void; fail: (m: string) => void; onDone: () => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Move this meeting" description="Attendees and people you shared it with keep their access." className="max-w-lg">
-      <MoveForm view={view} teamspaces={teamspaces} fail={fail} onDone={() => (onOpenChange(false), onDone())} />
+      <MoveForm view={view} teamspaces={teamspaces} fail={fail} onClose={() => onOpenChange(false)} onDone={onDone} />
     </Dialog>
   );
 }
 
-function MoveForm({ view, teamspaces, fail, onDone }: { view: View; teamspaces: TeamspaceOption[]; fail: (m: string) => void; onDone: () => void }) {
+function MoveForm({ view, teamspaces, fail, onClose, onDone }: { view: View; teamspaces: TeamspaceOption[]; fail: (m: string) => void; onClose: () => void; onDone: () => void }) {
   const start = current(view);
   const [target, setTarget] = useState<ContextValue>(start);
   const [preview, setPreview] = useState<{ gain: Who; lose: Who } | "loading" | null>(null);
@@ -62,6 +62,7 @@ function MoveForm({ view, teamspaces, fail, onDone }: { view: View; teamspaces: 
   const move = async () => {
     if (!input || busy) return;
     setBusy(true);
+    onClose(); // close at once; a failure shows as a message
     const r = await act(moveMeeting(view.id, { context: input }), fail);
     setBusy(false);
     if (r) onDone();

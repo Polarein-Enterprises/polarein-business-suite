@@ -23,12 +23,12 @@ const hm = (d: Date, timeZone: string) => new Intl.DateTimeFormat("en-GB", { hou
 export function RescheduleDialog({ view, open, onOpenChange, fail, onDone }: { view: View; open: boolean; onOpenChange: (o: boolean) => void; fail: (m: string) => void; onDone: () => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Reschedule" className="max-w-md">
-      <RescheduleForm view={view} fail={fail} onDone={() => (onOpenChange(false), onDone())} />
+      <RescheduleForm view={view} fail={fail} onClose={() => onOpenChange(false)} onDone={onDone} />
     </Dialog>
   );
 }
 
-function RescheduleForm({ view, fail, onDone }: { view: View; fail: (m: string) => void; onDone: () => void }) {
+function RescheduleForm({ view, fail, onClose, onDone }: { view: View; fail: (m: string) => void; onClose: () => void; onDone: () => void }) {
   const tz = view.meeting.timeZone ?? view.timeZone;
   const start = new Date(view.meeting.heldAt);
   const len = view.meeting.scheduledEnd ? Math.round((Date.parse(view.meeting.scheduledEnd) - start.getTime()) / 60_000) : 30;
@@ -44,6 +44,7 @@ function RescheduleForm({ view, fail, onDone }: { view: View; fail: (m: string) 
     e.preventDefault();
     if (!at || error || busy) return;
     setBusy(true);
+    onClose(); // close at once; the save and the page refresh follow, and a failure shows as a message
     const r = await act(updateMeetingDetails(view.id, { heldAt: at.toISOString(), scheduledEnd: new Date(at.getTime() + minutes * 60_000).toISOString() }), fail);
     setBusy(false);
     if (r !== undefined) onDone();
