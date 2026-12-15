@@ -14,7 +14,6 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type RefAttributes } from "react";
 import { deleteMeeting, enhanceNotes, getTranscript, requestSummary, setNotesView, takeOverMeeting, updateMeetingDetails } from "@/server/meeting-actions";
 import type { NoteBlock } from "@/lib/meetings/enhance";
-import { ShareButton } from "@/components/share/SharePopover";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Popover } from "@/components/ui/Popover";
@@ -25,7 +24,9 @@ import { IconCheck, IconChevronLeft, IconMore, IconWarning } from "@/components/
 import { LiveMeeting } from "../live/LiveMeeting";
 import { ActionItems } from "./ActionItems";
 import { AudioPlayer, Retention, type AudioHandle } from "./Audio";
+import { AttendeeChips, RsvpBar, TransferOwner } from "./Attendees";
 import { Details } from "./Details";
+import { MeetingShare } from "./MeetingShare";
 import { JoinLink } from "./JoinLink";
 import type { NotesHandle } from "./Notes";
 import { Summary } from "./Summary";
@@ -59,6 +60,7 @@ function Header({ view, me, fail, onChanged }: { view: View; me: Me; fail: (m: s
   const router = useRouter();
   const [title, setTitle] = useState(view.title);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [transfer, setTransfer] = useState(false);
   const canEdit = view.level === "edit" || view.level === "full";
   const saveTitle = () => title.trim() !== view.title && void act(updateMeetingDetails(view.id, { title }), fail).then((r) => r !== undefined && onChanged());
   const m = view.meeting;
@@ -71,12 +73,17 @@ function Header({ view, me, fail, onChanged }: { view: View; me: Me; fail: (m: s
         </Link>
         <span className="ml-auto flex items-center gap-1">
           {canEdit ? null : <span className="text-sm text-ink-3">View only</span>}
-          {view.level === "full" ? <ShareButton pageId={view.id} /> : null}
+          {view.level === "full" ? <MeetingShare view={view} fail={fail} /> : null}
           {view.level === "full" || (me.isAdmin && !view.isOwner) ? (
             <Popover align="end" className="w-56 p-1" trigger={<IconButton label="More" icon={<IconMore size={16} />} />}>
               {me.isAdmin && !view.isOwner ? (
                 <button type="button" onClick={() => confirm("Take over this meeting? You become its owner; this is written to the admin log.") && void act(takeOverMeeting(view.id), fail).then((r) => r !== undefined && onChanged())} className="flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover">
                   Take over this meeting
+                </button>
+              ) : null}
+              {view.isOwner ? (
+                <button type="button" onClick={() => setTransfer(true)} className="flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover">
+                  Transfer ownership…
                 </button>
               ) : null}
               {view.level === "full" ? (
@@ -108,6 +115,9 @@ function Header({ view, me, fail, onChanged }: { view: View; me: Me; fail: (m: s
         {view.attendees.length ? ` · ${view.attendees.length} attendee${view.attendees.length === 1 ? "" : "s"}` : ""}
       </p>
       <JoinLink view={view} isAdmin={me.isAdmin} onChanged={onChanged} fail={fail} />
+      <AttendeeChips view={view} fail={fail} />
+      <RsvpBar view={view} me={me} fail={fail} onChanged={onChanged} />
+      <TransferOwner view={view} open={transfer} onOpenChange={setTransfer} fail={fail} onDone={() => (onChanged(), router.refresh())} />
       <Dialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
@@ -244,7 +254,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
   );
   const detailsPanel = (
     <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto">
-      <Details view={view} people={people} onChanged={refresh} fail={fail} />
+      <Details view={view} onChanged={refresh} fail={fail} />
       {view.recordings.map((r) => <Retention key={r.id} view={view} rec={r} canManage={view.isOwner || me.isAdmin} onChanged={refresh} fail={fail} />)}
     </div>
   );

@@ -348,7 +348,7 @@ export const notifications = pgTable(
     /** Archived (done) in the Inbox: out of All and Unread, kept under Archived. Archiving also marks it read. */
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     /** For sent_to_you and show: what was sent (src/lib/send.ts NotificationDetail). */
-    detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string }>(),
+    detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean }>(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.sourceId] }), index("notifications_inbox").on(t.userId, t.createdAt)],
 );
@@ -913,7 +913,7 @@ export const meetingAttendees = pgTable(
     email: text("email"),
     isExternal: boolean("is_external").notNull().default(false),
     speakerLabel: text("speaker_label"),
-    role: text("role").notNull().default("attendee").$type<"host" | "attendee" | "optional">(),
+    role: text("role").notNull().default("attendee").$type<"host" | "attendee" | "optional" | "viewer">(),
     rsvp: text("rsvp").notNull().default("pending").$type<"pending" | "accepted" | "declined" | "tentative">(),
     invitedAt: timestamp("invited_at", { withTimezone: true }),
     invitedVia: text("invited_via"),
@@ -925,7 +925,7 @@ export const meetingAttendees = pgTable(
   },
   (t) => [
     index("meeting_attendees_email").on(sql`lower(${t.email})`).where(sql`${t.email} is not null`),
-    check("meeting_attendees_role", inList(t.role, ["host", "attendee", "optional"])),
+    check("meeting_attendees_role", inList(t.role, ["host", "attendee", "optional", "viewer"])),
     check("meeting_attendees_rsvp", inList(t.rsvp, ["pending", "accepted", "declined", "tentative"])),
     uniqueIndex("meeting_attendees_user").on(t.meetingId, t.userId).where(sql`${t.userId} is not null`),
     uniqueIndex("meeting_attendees_speaker").on(t.meetingId, t.speakerLabel).where(sql`${t.speakerLabel} is not null`),

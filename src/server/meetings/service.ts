@@ -160,7 +160,7 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
     await tx.insert(meetingNotes).values({ meetingId: page.id, userId: user.id, content: [] });
     const recordingId = notesOnly ? null : await openRecording(tx, page.id, { mode, language: input.language, provider: provider!, now, clientInfo: input.clientInfo, upload: opts.upload });
     if (template) await tx.update(meetingTemplates).set({ useCount: sql`${meetingTemplates.useCount} + 1`, lastUsedAt: now }).where(eq(meetingTemplates.id, template.id));
-    await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-added:${page.id}`, subject: `added you to the meeting ${title}` });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-invite:${page.id}`, subject: `added you to the meeting ${title}`, invite: true });
     await meetingAudit(tx, user, page.id, "created", { context: ctx.contextType, status });
     return { meetingId: page.id, recordingId };
   });
@@ -249,14 +249,14 @@ export async function setMeetingAttendees(user: User, meetingId: string, raw: un
     // The owner always stays. Members keep their rows (and speaker labels); outsiders are matched by name.
     const keepIds = new Set([a.meeting.ownerUserId, ...members.map((m) => m.id)]);
     const keepOutsiders = new Set(outsiders.map((o) => o.name.toLowerCase()));
-    const drop = before.filter((b) => (b.userId ? !keepIds.has(b.userId) : !keepOutsiders.has(b.displayName.toLowerCase())));
+    const drop = before.filter((b) => !b.guestUserId && (b.userId ? !keepIds.has(b.userId) : !keepOutsiders.has(b.displayName.toLowerCase())));
     if (drop.length) await tx.delete(meetingAttendees).where(inArray(meetingAttendees.id, drop.map((d) => d.id)));
     const fresh = [
       ...added.map((m) => ({ meetingId, userId: m.id, displayName: m.name.slice(0, 80), addedBy: user.id })),
       ...outsiders.filter((o) => !before.some((b) => !b.userId && b.displayName.toLowerCase() === o.name.toLowerCase())).map((o) => ({ meetingId, displayName: o.name, email: o.email ?? null, isExternal: true, addedBy: user.id })),
     ];
     if (fresh.length) await tx.insert(meetingAttendees).values(fresh);
-    await notify(tx, { workspaceId: user.workspaceId, userIds: added.map((m) => m.id), actorId: user.id, meetingId, sourceId: `meeting-added:${meetingId}`, subject: `added you to the meeting ${a.title}` });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: added.map((m) => m.id), actorId: user.id, meetingId, sourceId: `meeting-invite:${meetingId}`, subject: `added you to the meeting ${a.title}`, invite: true });
   });
 }
 
@@ -336,7 +336,7 @@ export async function scheduleMeeting(user: User, raw: unknown) {
       ...outsiders.map((o) => ({ meetingId: page.id, displayName: o.name, email: o.email ?? null, isExternal: true, invitedVia: "none", addedBy: user.id })),
     ]);
     await tx.insert(meetingNotes).values({ meetingId: page.id, userId: user.id, content: [] });
-    await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-added:${page.id}`, subject: `invited you to the meeting ${title}` });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-invite:${page.id}`, subject: `invited you to the meeting ${title}`, invite: true });
     await meetingAudit(tx, user, page.id, "scheduled", { context: ctx.contextType, startsAt: input.startsAt.toISOString() });
     return { meetingId: page.id };
   });
@@ -872,12 +872,15 @@ export async function listMeetings(user: User, raw: unknown = {}) {
   }
   const rows = await db.execute<{
     id: string; title: string; icon_emoji: string | null; held_at: Date; status: string; mode: string; type_name: string | null; owner_user_id: string; recorded_ms: number; summary_status: string;
-    action_items_total: number; action_items_sent: number; linked_page_id: string | null; context_type: string; context_id: string | null; context_access: string; teamspace_id: string | null; scheduled_end: Date | null; attendees: { userId: string | null; name: string }[]; attendee_count: number; overview: string | null; failure_reason: string | null;
+    action_items_total: number; action_items_sent: number; linked_page_id: string | null; context_type: string; context_id: string | null; context_access: string; teamspace_id: string | null; scheduled_end: Date | null; show_attendees: boolean; attendees: { userId: string | null; name: string }[]; attendee_count: number; overview: string | null; failure_reason: string | null;
   }>(sql`
     select m.id, p.title, p.icon_emoji, m.held_at, m.status, m.mode, m.template_snapshot->>'name' as type_name, m.owner_user_id, m.recorded_ms, m.summary_status,
       m.action_items_total, m.action_items_sent, m.linked_page_id, m.failure_reason, m.context_type, m.context_id, m.context_access, m.teamspace_id, m.scheduled_end,
       coalesce((select json_agg(json_build_object('userId', a.user_id, 'name', a.display_name) order by a.created_at) from (select * from meeting_attendees a where a.meeting_id = m.id order by a.created_at limit 4) a), '[]') as attendees,
       (select count(*)::int from meeting_attendees a where a.meeting_id = m.id) as attendee_count,
+      (m.owner_user_id = ${user.id}
+        ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
+        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${vis.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${sql.join(vis.tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}) and coalesce(sc.include_attendees, true) and (sc.expires_at is null or sc.expires_at > now()))) as show_attendees,
       (select s.overview from meeting_summaries s where s.meeting_id = m.id and s.is_current) as overview
     from meetings m join pages p on p.id = m.id
     where m.workspace_id = ${user.workspaceId} and ${f.trash ? sql`p.deleted_at is not null and m.owner_user_id = ${user.id}` : sql`p.deleted_at is null`}
@@ -917,8 +920,8 @@ export async function listMeetings(user: User, raw: unknown = {}) {
     contextAccess: r.context_access,
     teamspaceId: r.teamspace_id,
     scheduledEnd: r.scheduled_end ? new Date(r.scheduled_end).toISOString() : null,
-    attendees: r.attendees,
-    attendeeCount: r.attendee_count,
+    attendees: r.show_attendees ? r.attendees : [],
+    attendeeCount: r.show_attendees ? r.attendee_count : 0,
     overview: r.overview,
     failureReason: r.failure_reason,
   }));
@@ -994,10 +997,10 @@ async function contextLabel(user: User, m: typeof meetings.$inferSelect) {
 /** Everything the meeting page shows, clipped to the person's scope on the server (spec Sharing logic 5). */
 export async function getMeeting(user: User, meetingId: string) {
   const a = await requireMeeting(user, meetingId, "view");
-  const { scope, meeting: m } = a;
+  const { scope, reveal, meeting: m } = a;
   const [{ settings, timeZone }, attendees, recs, [transcript], [summary], owner] = await Promise.all([
     workspaceMeta(user.workspaceId),
-    db.select({ id: meetingAttendees.id, userId: meetingAttendees.userId, name: meetingAttendees.displayName, email: meetingAttendees.email, isExternal: meetingAttendees.isExternal, speakerLabel: meetingAttendees.speakerLabel, role: meetingAttendees.role, rsvp: meetingAttendees.rsvp }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId)).orderBy(asc(meetingAttendees.createdAt)),
+    db.select({ id: meetingAttendees.id, userId: meetingAttendees.userId, name: meetingAttendees.displayName, email: meetingAttendees.email, isExternal: meetingAttendees.isExternal, speakerLabel: meetingAttendees.speakerLabel, role: meetingAttendees.role, rsvp: meetingAttendees.rsvp, guestUserId: meetingAttendees.guestUserId }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId)).orderBy(asc(meetingAttendees.createdAt)),
     db.select().from(recordings).where(eq(recordings.meetingId, meetingId)).orderBy(asc(recordings.createdAt)),
     db.select({ id: transcripts.id, status: transcripts.status, provider: transcripts.provider, segmentCount: transcripts.segmentCount, wordCount: transcripts.wordCount, editedSegmentCount: transcripts.editedSegmentCount }).from(transcripts).where(eq(transcripts.meetingId, meetingId)),
     db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true))),
@@ -1006,6 +1009,7 @@ export async function getMeeting(user: User, meetingId: string) {
   const [latest] = await db.select({ status: meetingSummaries.status, error: meetingSummaries.error, id: meetingSummaries.id }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId)).orderBy(desc(meetingSummaries.versionNo)).limit(1);
   const linked = m.linkedPageId ? await pageLevel(user, m.linkedPageId) : null;
   const guest = user.role === "guest";
+  const showLink = reveal.join_link && (!guest || m.status === "scheduled" || m.status === "recording" || m.status === "paused");
   const context = await contextLabel(user, m);
   const notepad = a.isOwner || a.isAttendee ? await getMyNotes(user, meetingId) : null;
   // The owner's enhanced notes, for share recipients whose scope includes notes.
@@ -1039,17 +1043,17 @@ export async function getMeeting(user: User, meetingId: string) {
       phoneNumber: m.phoneNumber,
       scheduledEnd: m.scheduledEnd?.toISOString() ?? null,
       timeZone: m.timeZone,
-      // Guests see agenda, link and place only through a share scope (phase C adds the checkboxes); nothing until then.
-      agenda: guest ? null : m.agenda,
-      location: guest ? null : m.location,
-      platform: m.platform,
-      joinUrl: guest ? null : m.joinUrl,
-      platformStatus: m.platformStatus,
-      platformError: m.platformError,
+      // Agenda, place and link come with the share's checkboxes; a client sees the link only while the meeting is scheduled or live.
+      agenda: reveal.agenda ? m.agenda : null,
+      location: reveal.agenda ? m.location : null,
+      platform: showLink ? m.platform : "none",
+      joinUrl: showLink ? m.joinUrl : null,
+      platformStatus: showLink ? m.platformStatus : "none",
+      platformError: showLink ? m.platformError : null,
     },
     context,
     owner: owner[0] ?? null,
-    attendees: a.isOwner || a.isAttendee ? attendees : attendees.map((x) => ({ ...x, email: null })),
+    attendees: !reveal.attendees ? attendees.filter((x) => x.userId === user.id) : a.isOwner || a.isAttendee ? attendees : attendees.map((x) => ({ ...x, email: null })),
     linkedPage: m.linkedPageId ? (linked?.level && !linked.deleted ? { id: m.linkedPageId, title: linked.title } : { id: null, title: "Page not available" }) : null,
     recordings: recs.map((r) => ({
       id: r.id,

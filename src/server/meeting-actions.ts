@@ -12,6 +12,8 @@ import * as admin from "./meetings/admin";
 import * as ctxs from "./meetings/context";
 import { MeetingError } from "./meetings/core";
 import * as link from "./meetings/link";
+import * as people from "./meetings/people";
+import * as sharing from "./meetings/sharing";
 import * as svc from "./meetings/service";
 import * as sum from "./meetings/summary";
 import * as tpl from "./meetings/templates";
@@ -75,6 +77,39 @@ export const beginScheduledMeeting = async (id: string, input: unknown) => run((
 export const previewMoveMeeting = async (id: string, input: unknown) => run((u) => ctxs.previewMoveContext(u, id, input));
 export const moveMeeting = async (id: string, input: unknown) => run((u) => ctxs.moveMeetingContext(u, id, input), "/meetings");
 export const takeOverMeeting = async (id: string) => run((u) => svc.takeOverMeeting(u, id));
+
+/* People, sharing and invitations (phase C) -------------------------------------------------------------------- */
+
+export const getPickerData = async () => run((u) => people.pickerData(u));
+export const addAttendees = async (id: string, input: unknown) => run((u) => people.addAttendees(u, id, input));
+export const removeAttendee = async (id: string, attendeeId: string) => run(async (u) => (await people.removeAttendee(u, id, attendeeId), true));
+export const setAttendeeRole = async (id: string, attendeeId: string, role: string) => run(async (u) => (await people.setAttendeeRole(u, id, attendeeId, role), true));
+export const respondRsvp = async (id: string, rsvp: string) => run((u) => people.respondRsvp(u, id, rsvp), "/inbox");
+export const transferOwnership = async (id: string, toUserId: string) => run(async (u) => (await people.transferOwnership(u, id, toUserId), true), "/meetings");
+export const inviteClient = async (id: string, input: unknown) => run((u) => people.inviteClient(u, id, input));
+export const getSharing = async (id: string) => run((u) => sharing.getSharing(u, id));
+export const shareMeeting = async (id: string, input: unknown) => run((u) => sharing.shareMeeting(u, id, input));
+export const updateShare = async (id: string, shareId: string, patch: unknown) => run(async (u) => (await sharing.updateShare(u, id, shareId, patch), true));
+export const removeShare = async (id: string, shareId: string) => run(async (u) => (await sharing.removeShare(u, id, shareId), true));
+export const previewAsClient = async (id: string, scope: unknown) => run((u) => sharing.previewAsClient(u, id, scope));
+/** Drop the join link on people, or Share link to…: an in-app note each. Returns needsAdd until the caller confirms adding them. */
+export const shareLinkTo = async (id: string, userIds: string[], addMissing = false) => run((u) => link.shareLinkTo(u, id, userIds, { addMissing }));
+/** Opt-in "Email the link", only when the organisation has email set up (Settings, Email). */
+export const emailJoinLink = async (id: string, userIds: string[]) =>
+  run(async (u) => {
+    const { emailConfig, emailReady, deliver } = await import("./mailer");
+    const { headers } = await import("next/headers");
+    const cfg = await emailConfig(u.workspaceId);
+    const h = await headers();
+    const baseUrl = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host") ?? "localhost:3000"}`;
+    return link.emailLinkTo(u, id, userIds, { ready: emailReady(cfg), mode: cfg.mode, baseUrl, send: (mails, meta) => deliver(cfg, mails, meta) });
+  });
+export const emailReadyState = async () =>
+  run(async (u) => {
+    const { emailConfig, emailReady } = await import("./mailer");
+    const cfg = await emailConfig(u.workspaceId);
+    return { ready: emailReady(cfg) && (cfg.mode === "smtp" || cfg.mode === "log"), mode: cfg.mode };
+  });
 
 /* Transcript ----------------------------------------------------------------------------------------------- */
 

@@ -1,7 +1,7 @@
 /* 7.3 pure rules: settings, templates, transcript helpers, enhanced notes, prompts, access and retention. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contextGrant, CONTEXT_VIEW, defaultContextAccess, deleteAfterDate, MEMBER_DEFAULT, meetingLevel, meetingScope, reminderAction, CLIENT_DEFAULT, FULL_SCOPE } from "./access";
+import { capLevel, clientParts, contextGrant, CONTEXT_VIEW, meetingReveal, REVEAL_ALL, defaultContextAccess, deleteAfterDate, MEMBER_DEFAULT, meetingLevel, meetingScope, reminderAction, CLIENT_DEFAULT, FULL_SCOPE } from "./access";
 import { blockText, fallbackContent, keepBlocks, planErrors, planToContent, removeBlocks, EMPTY_NOTES_LINE, type NoteBlock } from "./enhance";
 import { enhanceRequest, matchActionOwner, parsePlan, parseSummary, summaryRequest, systemBlocks, transcriptLines, type MeetingFacts } from "./prompt";
 import { signStreamToken, verifyStreamToken } from "./rt-token";
@@ -232,4 +232,20 @@ test("stream tokens: signed for one meeting, and never valid as a collab token (
   assert.equal(verifyStreamToken(t, "m2"), null);
   assert.equal(verifyCollabToken(t, process.env.COLLAB_SECRET), null);
   assert.equal(verifyStreamToken(signCollabToken({ u: "u", n: "U", p: "m1", l: "full" }, process.env.COLLAB_SECRET), "m1"), null);
+});
+
+test("phase C: reveal of agenda, join link and attendee names; the client level cap; the client preview parts", () => {
+  const none = { agenda: false, join_link: false, attendees: false };
+  assert.deepEqual(meetingReveal({ isOwner: true, isAttendee: false, shares: [] }), REVEAL_ALL);
+  assert.deepEqual(meetingReveal({ isOwner: false, isAttendee: true, shares: [none] }), REVEAL_ALL);
+  assert.deepEqual(meetingReveal({ isOwner: false, isAttendee: false, shares: [none] }), none);
+  assert.deepEqual(meetingReveal({ isOwner: false, isAttendee: false, shares: [null] }), REVEAL_ALL); // no scope row: everything default-on
+  assert.deepEqual(meetingReveal({ isOwner: false, isAttendee: false, shares: [none, { ...none, join_link: true }] }), { ...none, join_link: true }); // union
+  assert.deepEqual(meetingReveal({ isOwner: false, isAttendee: false, shares: [none], context: true }), REVEAL_ALL);
+  assert.equal(capLevel("edit", "comment"), "comment");
+  assert.equal(capLevel("view", "comment"), "view");
+  assert.equal(capLevel("comment", "view"), "view");
+  assert.equal(capLevel(null, "view"), null);
+  const parts = clientParts(CLIENT_DEFAULT, none).filter((p) => p.on).map((p) => p.id);
+  assert.deepEqual(parts, ["summary", "action_items"]);
 });
