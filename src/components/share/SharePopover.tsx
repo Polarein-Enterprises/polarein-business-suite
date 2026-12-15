@@ -8,7 +8,9 @@
  */
 import { useRouter } from "next/navigation";
 import { Popover as RP } from "radix-ui";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
+import { Avatar } from "@/components/settings/org/TeamChip";
+import { pick, step, type Selection } from "@/components/meetings/start/select";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
@@ -27,39 +29,144 @@ function fromLabel(e: ShareEntry) {
   return e.from.kind === "teamspace" ? "Teamspace" : e.from.kind === "owner" ? "Owner" : "";
 }
 
+type Opt = { kind: "user" | "teamspace"; id: string; name: string; sub: string; guest?: boolean };
+
+/** Substring match ranks first; otherwise the needle's letters in order ("jsm" finds "John Smith"). */
+function score(hay: string, needle: string) {
+  const i = hay.indexOf(needle);
+  if (i >= 0) return i === 0 ? 0 : 1;
+  let at = 0;
+  for (const c of needle) if ((at = hay.indexOf(c, at) + 1) === 0) return -1;
+  return 2;
+}
+
 function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok: boolean; error?: string }>) => void }) {
   const [q, setQ] = useState("");
-  const [picked, setPicked] = useState<{ kind: "user" | "teamspace"; id: string; name: string }[]>([]);
+  const [open, setOpen] = useState(false);
+  const [sel, setSel] = useState<Selection>({ ids: new Set(), anchor: null });
+  const [focus, setFocus] = useState<string | null>(null);
   const [level, setLevel] = useState<Level>("edit");
-  const has = (id: string) => picked.some((p) => p.id === id);
-  const needle = q.trim().toLowerCase();
-  const options = needle
-    ? [
-        ...state.teamspaces.filter((t) => t.name.toLowerCase().includes(needle)).map((t) => ({ kind: "teamspace" as const, id: t.id, name: `${t.name} members`, sub: `Teamspace · ${t.members} people` })),
-        ...state.people.filter((p) => `${p.name} ${p.email}`.toLowerCase().includes(needle)).map((p) => ({ kind: "user" as const, id: p.id, name: p.name, sub: p.email })),
-      ]
-        .filter((o) => !has(o.id))
-        .slice(0, 8)
-    : [];
+  const uid = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const opts = useMemo<Opt[]>(
+    () => [
+      ...state.teamspaces.map((t) => ({ kind: "teamspace" as const, id: t.id, name: `${t.name} members`, sub: `Teamspace · ${t.members} people` })),
+      ...state.people.map((p) => ({ kind: "user" as const, id: p.id, name: p.name, sub: p.email, guest: p.guest })),
+    ],
+    [state.people, state.teamspaces],
+  );
+  const byId = useMemo(() => new Map(opts.map((o) => [o.id, o])), [opts]);
+  // Who already has access, and how: shown in the list but not selectable.
+  const has = useMemo(() => new Map(state.entries.filter((e) => e.kind === "user" || e.kind === "teamspace" || e.kind === "owner").map((e) => [e.id, LEVEL_LABEL[e.level]])), [state.entries]);
+  const shown = useMemo(() => {
+    const n = q.trim().toLowerCase();
+    if (!n) return opts;
+    return opts
+      .map((o) => ({ o, s: Math.min(...[o.name, o.sub].map((h) => score(h.toLowerCase(), n)).filter((x) => x >= 0), 9) }))
+      .filter((x) => x.s < 9)
+      .sort((a, b) => a.s - b.s)
+      .map((x) => x.o);
+  }, [opts, q]);
+  const order = useMemo(() => shown.filter((o) => !has.has(o.id)).map((o) => o.id), [shown, has]);
+  const chips = [...sel.ids].map((id) => byId.get(id)).filter((o): o is Opt => Boolean(o));
+  const toggle = (id: string, range = false) => {
+    setFocus(id);
+    setSel((c) => pick(order, c, id, { toggle: true, range }));
+    setQ("");
+    input.current?.focus();
+  };
+  useEffect(() => {
+    if (open && focus) document.getElementById(`${uid}-${focus}`)?.scrollIntoView({ block: "nearest" });
+  }, [open, focus, uid]);
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setOpen(true);
+      setFocus(step(order, focus, e.key === "ArrowDown" ? 1 : -1));
+    } else if (e.key === "Enter") {
+      if (open && focus) (e.preventDefault(), toggle(focus, e.shiftKey));
+    } else if (e.key === "Escape") {
+      if (open) (e.preventDefault(), e.stopPropagation(), setOpen(false));
+    } else if (e.key === "Backspace" && !q && sel.ids.size) {
+      const last = chips.at(-1);
+      if (last) setSel((c) => ({ ...c, ids: new Set([...c.ids].filter((x) => x !== last.id)) }));
+    }
+  };
+  const invited = Boolean(sel.ids.size);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex gap-2">
-        <div className={cx(fieldClass, "border-line-input flex min-h-8 flex-1 flex-wrap items-center gap-1 px-1.5 py-1")}>
-          {picked.map((p) => (
-            <span key={p.id} className="flex h-5 items-center gap-1 rounded-xs bg-active px-1.5 text-sm font-medium text-ink">
-              {p.name}
-              <button type="button" aria-label={`Remove ${p.name}`} className="rounded-xs text-ink-3 hover:text-ink" onClick={() => setPicked(picked.filter((x) => x.id !== p.id))}>
-                ×
-              </button>
-            </span>
-          ))}
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={picked.length ? "" : "Add people or a teamspace"}
-            aria-label="Add people or a teamspace"
-            className="w-16 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-3"
-          />
+        <div className="relative min-w-0 flex-1" onBlur={(e) => e.currentTarget.contains(e.relatedTarget) || setOpen(false)}>
+          <div className={cx(fieldClass, "border-line-input flex min-h-8 flex-wrap items-center gap-1 px-1.5 py-1")} onClick={() => (input.current?.focus(), setOpen(true))}>
+            {chips.map((p) => (
+              <span key={p.id} className="flex h-5 max-w-full items-center gap-1 rounded-xs bg-active px-1.5 text-sm font-medium text-ink">
+                <span className="truncate">{p.name}</span>
+                <button type="button" aria-label={`Remove ${p.name}`} className="rounded-xs text-ink-3 hover:text-ink" onClick={(e) => (e.stopPropagation(), setSel((c) => ({ ...c, ids: new Set([...c.ids].filter((x) => x !== p.id)) })))}>
+                  ×
+                </button>
+              </span>
+            ))}
+            <input
+              ref={input}
+              role="combobox"
+              aria-expanded={open}
+              aria-controls={`${uid}-list`}
+              aria-activedescendant={open && focus ? `${uid}-${focus}` : undefined}
+              aria-autocomplete="list"
+              value={q}
+              onChange={(e) => (setQ(e.target.value), setOpen(true), setFocus(null))}
+              onFocus={() => setOpen(true)}
+              onKeyDown={onKey}
+              placeholder={invited ? "" : "Add people or a teamspace"}
+              aria-label="Add people or a teamspace"
+              className="w-16 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-3"
+            />
+          </div>
+          {open ? (
+            <ul
+              id={`${uid}-list`}
+              role="listbox"
+              aria-multiselectable="true"
+              aria-label="Workspace members"
+              onMouseDown={(e) => e.preventDefault()}
+              className="absolute inset-x-0 top-full z-10 mt-1 flex max-h-60 flex-col overflow-y-auto rounded-md border border-line bg-overlay p-1 shadow-md"
+            >
+              {(["user", "teamspace"] as const).map((kind) => {
+                const rows = shown.filter((o) => o.kind === kind);
+                return rows.length ? (
+                  <li key={kind} role="presentation" className="flex flex-col">
+                    <span className="px-2 pt-1 pb-0.5 text-xs font-medium text-ink-3">{kind === "user" ? "People" : "Teamspaces"}</span>
+                    <ul role="group" className="flex flex-col">
+                      {rows.map((o) => {
+                        const access = has.get(o.id);
+                        const on = sel.ids.has(o.id);
+                        return (
+                          <li
+                            key={o.id}
+                            id={`${uid}-${o.id}`}
+                            role="option"
+                            aria-selected={on}
+                            aria-disabled={Boolean(access)}
+                            onClick={(e) => (access ? undefined : e.metaKey || e.ctrlKey || e.shiftKey ? toggle(o.id, e.shiftKey) : toggle(o.id))}
+                            className={cx("flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-sm select-none pointer-coarse:min-h-11", access ? "cursor-default opacity-60" : "cursor-pointer", on ? "bg-active" : !access && "hover:bg-hover", focus === o.id && "shadow-[inset_0_0_0_1px_var(--accent-mark)]")}
+                          >
+                            <Avatar name={o.name} />
+                            <span className="flex min-w-0 flex-1 flex-col">
+                              <span className="truncate text-ink">{o.name}</span>
+                              <span className="truncate text-xs text-ink-3">{o.sub}</span>
+                            </span>
+                            {o.guest ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">Guest</span> : null}
+                            {access ? <span className="shrink-0 text-xs text-ink-3">Has access · {access}</span> : on ? <span aria-hidden className="shrink-0 text-xs text-accent">✓</span> : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </li>
+                ) : null;
+              })}
+              {!shown.length ? <li className="px-2 py-1.5 text-sm text-ink-3">No one by that name.</li> : null}
+            </ul>
+          ) : null}
         </div>
         <select aria-label="Level for new people" className={cx(selectClass, "h-8 w-auto")} value={level} onChange={(e) => setLevel(e.target.value as Level)}>
           {[...LEVELS].reverse().map((l) => (
@@ -72,11 +179,11 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
           variant="primary"
           size="sm"
           className="h-8"
-          disabled={!picked.length}
+          disabled={!chips.length}
           onClick={() =>
             run(async () => {
-              const r = await invite(state.pageId, { principals: picked.map(({ kind, id }) => ({ kind, id })), level });
-              if (r.ok) setPicked([]);
+              const r = await invite(state.pageId, { principals: chips.map(({ kind, id }) => ({ kind, id })), level });
+              if (r.ok) setSel({ ids: new Set(), anchor: null });
               return r;
             })
           }
@@ -84,27 +191,6 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
           Invite
         </Button>
       </div>
-      {options.length ? (
-        <ul role="listbox" aria-label="Matches" className="flex max-h-48 flex-col overflow-y-auto rounded-md border border-line p-1">
-          {options.map((o) => (
-            <li key={o.id}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={false}
-                className="flex w-full min-w-0 flex-col rounded-sm px-2.5 py-1.5 text-left transition-colors hover:bg-hover"
-                onClick={() => {
-                  setPicked([...picked, { kind: o.kind, id: o.id, name: o.name }]);
-                  setQ("");
-                }}
-              >
-                <span className="truncate text-sm text-ink">{o.name}</span>
-                <span className="truncate text-xs text-ink-3">{o.sub}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
     </div>
   );
 }
@@ -295,7 +381,7 @@ export function ShareButton({ pageId }: { pageId: string }) {
         </Button>
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="end" sideOffset={6} collisionPadding={12} className="pop-in z-50 w-[440px] max-w-[calc(100vw-24px)] rounded-md bg-overlay p-4">
+        <RP.Content onEscapeKeyDown={(e) => document.querySelector("[role=combobox][aria-expanded=true]") && e.preventDefault()} align="end" sideOffset={6} collisionPadding={12} className="pop-in z-50 w-[440px] max-w-[calc(100vw-24px)] rounded-md bg-overlay p-4">
           {open ? <SharePanel pageId={pageId} /> : null}
         </RP.Content>
       </RP.Portal>
