@@ -23,8 +23,8 @@ export default async function OrgGeneralPage() {
   ]);
   return (
     <div className="flex flex-col gap-10">
-      {/* key: a fresh form per organisation (and after a save), so switching never shows the last one's values. */}
-      <OrgGeneralForm key={user.workspaceId + org.name + JSON.stringify(org.details)} org={org} />
+      {/* key: a fresh form per organisation, so switching never shows the last one's values (not per save: autosave keeps focus). */}
+      <OrgGeneralForm key={user.workspaceId} org={org} />
       <OrgDangerZone
         orgName={org.name}
         isOwner={isOwner}
@@ -32,6 +32,7 @@ export default async function OrgGeneralPage() {
         people={people}
         counts={counts}
         onlyOrg={!mine.some((r) => r.workspaceId !== user.workspaceId)}
+        canExport={org.canManage}
       />
     </div>
   );

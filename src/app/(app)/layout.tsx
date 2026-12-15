@@ -11,6 +11,10 @@ import { LiveToasts } from "@/components/shell/LiveToasts";
 import { OfflineUser } from "@/components/page/OfflineUser";
 import { db, schema } from "@/server/db";
 import { and, eq, isNull } from "drizzle-orm";
+import { DeletedOrgScreen } from "@/components/settings/org/DeletedOrgScreen";
+import type { OrgRole } from "@/lib/org";
+import { deletesOn } from "@/lib/org-lifecycle";
+import { canInvite as canInviteBy, readSecurity } from "@/lib/org-security";
 
 /** The account menu’s links into this workspace: the PBS Bugs "Report a bug" form and the "PBS — Home" page, when they exist. */
 async function accountLinks(workspaceId: string) {
@@ -30,7 +34,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const email = (await getSignedInEmail()) ?? user.email;
   const [sidebar, ws, workspaces, me, links] = await Promise.all([getSidebar(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId)]);
   // The switcher lists the signed-in email's workspaces; under "View as" the current one is still mine.
-  const account = { email, currentId: me?.workspaceId ?? user.workspaceId, workspaces, ...links };
+  // role and canInvite are the effective person's (View as included), so the menus hide what they can't do.
+  const role = user.role as OrgRole;
+  const canInvite = canInviteBy(readSecurity(ws?.settings), role);
+  const account = { email, currentId: me?.workspaceId ?? user.workspaceId, role, canInvite, workspaces, ...links };
+  // Pending deletion (only its owners get here): one screen with Cancel deletion instead of the app.
+  if (ws?.deletedAt) return <DeletedOrgScreen name={ws.name} deletesOn={deletesOn(ws.deletedAt)} account={account} />;
   return (
     <>
       {/* Appearance settings (workspace defaults, then the person's own) as :root variables, server-rendered before the shell so the first paint already uses them. Values are sanitised in appearance.ts. */}
@@ -39,7 +48,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <LiveToasts key={user.id} enabled={readSettings(user.settings)["notifications.toasts"] !== false} />
       {(await getViewAs()) ? <ViewingAsPill name={user.name} /> : null}
       <OfflineUser id={user.id}>
-        <Shell sidebar={sidebar} workspaceName={ws?.name ?? ""} userName={user.name} account={account}>
+        {/* key: switching organisation remounts the shell, so no client state (tree, drafts, open menus) carries over. */}
+        <Shell key={account.currentId} sidebar={sidebar} workspaceName={ws?.name ?? ""} userName={user.name} account={account}>
           <RouteEnter>{children}</RouteEnter>
         </Shell>
       </OfflineUser>
