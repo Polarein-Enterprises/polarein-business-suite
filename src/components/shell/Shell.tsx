@@ -49,6 +49,7 @@ import { byPosition } from "@/lib/tree";
 import { startScrollFadeFallback } from "@/lib/scroll-fade";
 import { ExpansionProvider, HomeSection, SidebarPill, TreeProvider } from "./PageTree";
 import { TrashDrop } from "./TrashDrop";
+import { AccountMenu } from "./AccountMenu";
 import { MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
 import { PALETTE_EVENT } from "@/lib/shortcuts";
 import { SidebarPeople } from "@/components/people/SidebarPeople";
@@ -478,19 +479,11 @@ function SidebarPanel({
         <span className="sb-full:hidden">
           <SidebarLink item={PEOPLE} pill={false} />
         </span>
-        <SidebarLink item={TEMPLATES} />
-        <TrashDrop>
+        {/* Templates, Trash and Settings live in the account menu; Trash shows here only as a drop zone while a page is dragged. */}
+        <TrashDrop whileDragging>
           <SidebarLink item={TRASH} />
         </TrashDrop>
-        <SidebarLink item={SETTINGS} />
-        <div className="sb-row hidden text-ink-3! sb-full:flex" title={userName}>
-          <span className="sb-ico">
-            <span aria-hidden className="grid size-5 place-items-center rounded-full bg-accent-soft text-[11px] font-semibold text-accent uppercase">
-              {userName.trim().charAt(0)}
-            </span>
-          </span>
-          <span className="sb-label text-sm">{userName}</span>
-        </div>
+        <AccountMenu account={account} userName={userName} workspaceName={workspaceName} />
       </div>
     </aside>
   );

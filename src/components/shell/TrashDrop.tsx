@@ -1,18 +1,25 @@
 "use client";
 
-/* Wraps the sidebar Trash link: drop a page (a tree row or a page link) on it to trash it, with Undo for about 5 s. */
+/*
+ * Wraps the sidebar Trash link: drop a page (a tree row or a page link) on it to trash it, with Undo for about 5 s.
+ * `whileDragging`: the link shows only while a page is being dragged (the footer's Trash lives in the account menu).
+ */
 import { usePathname, useRouter } from "next/navigation";
 import { useTransition, type ReactNode } from "react";
 import { restorePage, trashPage } from "@/server/actions";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
-import { useDropTarget } from "@/components/dnd/DndProvider";
+import { useActiveDrag, useDropTarget } from "@/components/dnd/DndProvider";
 
-export function TrashDrop({ children }: { children: ReactNode }) {
+export function TrashDrop({ children, whileDragging = false }: { children: ReactNode; whileDragging?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const { status, show } = useUndo();
   const [, start] = useTransition();
+  const drag = useActiveDrag();
+  // Toggling `disabled` with the drag makes dnd-kit measure the zone once it is on screen.
+  const hidden = whileDragging && drag?.kind !== "page";
   const { setNodeRef, isOver } = useDropTarget({
+    disabled: hidden,
     accepts: ["page"],
     label: "Trash",
     onDrop: ({ page }) => {
@@ -32,9 +39,13 @@ export function TrashDrop({ children }: { children: ReactNode }) {
     },
   });
   return (
-    <div ref={setNodeRef} data-over={isOver || undefined} className="drop-target rounded-sm">
-      {children}
+    <>
+      {hidden ? null : (
+        <div ref={setNodeRef} data-over={isOver || undefined} className="drop-target rounded-sm">
+          {children}
+        </div>
+      )}
       <UndoStatus status={status} toast />
-    </div>
+    </>
   );
 }

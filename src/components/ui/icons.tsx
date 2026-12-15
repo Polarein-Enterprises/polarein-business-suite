@@ -454,3 +454,36 @@ export const IconDashboard = make(
     <rect x="11" y="11" width="6" height="6" rx="1" />
   </>,
 );
+/* Account menu (src/components/shell/AccountMenu.tsx). */
+export const IconBell = make(
+  "IconBell",
+  <>
+    <path d="M5 13.5V9a5 5 0 0110 0v4.5l1.3 1.5H3.7z" />
+    <path d="M8.3 17a1.9 1.9 0 003.4 0" />
+  </>,
+);
+export const IconLogOut = make(
+  "IconLogOut",
+  <>
+    <path d="M8 16.5H4.5a1 1 0 01-1-1v-11a1 1 0 011-1H8" />
+    <path d="M13 6.5l3.5 3.5-3.5 3.5M16.5 10H8" />
+  </>,
+);
+export const IconDownload = make(
+  "IconDownload",
+  <>
+    <path d="M10 3.5v9M6.5 9l3.5 3.5L13.5 9" />
+    <path d="M4 14.5v1.5a1 1 0 001 1h10a1 1 0 001-1v-1.5" />
+  </>,
+);
+export const IconUserPlus = make(
+  "IconUserPlus",
+  <>
+    <circle cx="8.5" cy="7" r="3.2" />
+    <path d="M2.5 16.8c.8-3 3.2-4.8 6-4.8 1.4 0 2.7.4 3.7 1.2M15.5 11v5M13 13.5h5" />
+  </>,
+);
+export const IconMessage = make(
+  "IconMessage",
+  <path d="M3.5 5a1.5 1.5 0 011.5-1.5h10A1.5 1.5 0 0116.5 5v7a1.5 1.5 0 01-1.5 1.5H8.5l-3.5 3v-3a1.5 1.5 0 01-1.5-1.5z" />,
+);

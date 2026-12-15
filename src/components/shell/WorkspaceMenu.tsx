@@ -17,7 +17,17 @@ import { LogoMark } from "@/components/ui/Logo";
 import { IconCheck, IconChevronDown, IconPlus } from "@/components/ui/icons";
 import { itemClass, menuClass } from "@/components/database/AddMenu";
 
-export type Account = { email: string; currentId: string; workspaces: { id: string; name: string; members: number }[] };
+export type Account = {
+  email: string;
+  currentId: string;
+  workspaces: { id: string; name: string; members: number }[];
+  /** The PBS Bugs "Report a bug" form's token, when this workspace has it (the account menu's Report a bug / Send feedback). */
+  bugForm: string | null;
+  /** The "PBS — Home" page (the account menu's What's new). */
+  homeId: string | null;
+};
+/** Opens the Create workspace dialog from elsewhere (the account menu's Switch workspace submenu). */
+export const CREATE_WORKSPACE_EVENT = "pbs:create-workspace";
 
 function Initial({ name, size = 20 }: { name: string; size?: number }) {
   return (
@@ -42,6 +52,12 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
       router.refresh();
     });
   };
+
+  useEffect(() => {
+    const create = () => setCreating(true);
+    window.addEventListener(CREATE_WORKSPACE_EVENT, create);
+    return () => window.removeEventListener(CREATE_WORKSPACE_EVENT, create);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

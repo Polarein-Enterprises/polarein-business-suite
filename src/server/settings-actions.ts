@@ -9,7 +9,8 @@ import { DEFAULTS, normalize, readWorkspaceSettings, resolveSettings, settingsSc
 import { WORKSPACE_KEYS, workspaceSettingsSchema } from "@/lib/workspace-settings";
 import { LAYOUT_KEY } from "@/lib/home-layout";
 import { db, schema } from "./db";
-import { getCurrentUser } from "./session";
+import { z } from "zod";
+import { getBaseUser, getCurrentUser } from "./session";
 
 type Saved = { ok: true } | { ok: false; error: string };
 const firstError = (e: { issues: { message: string }[] }) => e.issues[0]?.message ?? "Check the values and try again.";
@@ -31,6 +32,21 @@ async function store(userId: string, next: Settings) {
     .set({ settings: sql`${JSON.stringify(normalize(next, inherited))}::jsonb || jsonb_strip_nulls(jsonb_build_object(${LAYOUT_KEY}::text, ${u.settings} -> ${LAYOUT_KEY}::text))` })
     .where(eq(u.id, userId));
   revalidatePath("/", "layout");
+}
+
+const profileSchema = z.object({
+  name: z.string().trim().min(1, "Enter your name.").max(80, "Use up to 80 characters for your name."),
+  jobTitle: z.string().trim().max(80, "Use up to 80 characters for the job title."),
+});
+
+/** Settings ▸ Profile: my name and job title in this workspace. Always the signed-in person, never a "View as" one. */
+export async function updateProfile(input: unknown): Promise<Saved> {
+  const r = profileSchema.safeParse(input);
+  if (!r.success) return { ok: false, error: firstError(r.error) };
+  const me = (await getBaseUser()) ?? (await getCurrentUser());
+  await db.update(schema.users).set({ name: r.data.name, jobTitle: r.data.jobTitle || null }).where(eq(schema.users.id, me.id));
+  revalidatePath("/", "layout");
+  return { ok: true };
 }
 
 /** Replace the current person's settings. The whole object is sent, so a reset is just a smaller object. */

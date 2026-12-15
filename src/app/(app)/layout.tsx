@@ -9,6 +9,18 @@ import { SettingsShortcut } from "@/components/settings/SettingsShortcut";
 import { RouteEnter } from "@/components/ui/RouteEnter";
 import { LiveToasts } from "@/components/shell/LiveToasts";
 import { OfflineUser } from "@/components/page/OfflineUser";
+import { db, schema } from "@/server/db";
+import { and, eq, isNull } from "drizzle-orm";
+
+/** The account menu’s links into this workspace: the PBS Bugs "Report a bug" form and the "PBS — Home" page, when they exist. */
+async function accountLinks(workspaceId: string) {
+  const { pages: p, databaseForms: f } = schema;
+  const [[bug], [home]] = await Promise.all([
+    db.select({ token: f.token }).from(f).innerJoin(p, eq(p.id, f.databasePageId)).where(and(eq(p.workspaceId, workspaceId), eq(p.title, "PBS Bugs"), isNull(p.deletedAt), eq(f.enabled, true))).limit(1),
+    db.select({ id: p.id }).from(p).where(and(eq(p.workspaceId, workspaceId), eq(p.title, "PBS — Home"), isNull(p.deletedAt))).limit(1),
+  ]);
+  return { bugForm: bug?.token ?? null, homeId: home?.id ?? null };
+}
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   // Per request, always: in production nothing here reads cookies (View as is dev-only), so without this Next
@@ -16,9 +28,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   await connection();
   const user = await getCurrentUser();
   const email = (await getSignedInEmail()) ?? user.email;
-  const [sidebar, ws, workspaces, me] = await Promise.all([getSidebar(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser()]);
+  const [sidebar, ws, workspaces, me, links] = await Promise.all([getSidebar(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId)]);
   // The switcher lists the signed-in email's workspaces; under "View as" the current one is still mine.
-  const account = { email, currentId: me?.workspaceId ?? user.workspaceId, workspaces };
+  const account = { email, currentId: me?.workspaceId ?? user.workspaceId, workspaces, ...links };
   return (
     <>
       {/* Appearance settings (workspace defaults, then the person's own) as :root variables, server-rendered before the shell so the first paint already uses them. Values are sanitised in appearance.ts. */}
