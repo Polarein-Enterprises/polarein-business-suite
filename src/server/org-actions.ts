@@ -6,14 +6,17 @@
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { allSettingsSchema } from "@/lib/appearance";
-import { normalizeEmail } from "@/lib/auth";
 import { billingSchema, CURRENCIES, ORG_ROLES, orgDetailsSchema, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org";
+import { MAX_INVITES, type InviteResult } from "@/lib/org-invite";
+import { readSecurity } from "@/lib/org-security";
 import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { requestEmailLink } from "./auth-actions";
 import { db, schema } from "./db";
 import { checkIconFile } from "./files";
+import { inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
 import { audit, requireAdmin, run } from "./org-run";
 import { AppError } from "./pages";
+import { getCurrentUser } from "./session";
 
 const { users, workspaces, teams, teamMembers, teamspaces, auditLog } = schema;
 export type { OrgResult } from "./org-run";
@@ -63,33 +66,41 @@ export async function saveOrgBilling(input: z.input<typeof billingSchema>) {
 /* Members ------------------------------------------------------------------------------------------------------ */
 
 const role = z.enum(ORG_ROLES);
+const uuids = z.array(z.uuid()).max(200).default([]);
 const inviteSchema = z.object({
-  email: z
-    .string()
-    .transform(normalizeEmail)
-    .pipe(z.email("Enter a valid email address.").max(254)),
-  name: z.string().trim().max(80, "Keep the name to 80 characters.").default(""),
+  emails: z.array(z.string().max(320)).min(1, "Enter at least one email.").max(MAX_INVITES, `Invite up to ${MAX_INVITES} people at a time.`),
   role: role.default("member"),
+  teamIds: uuids,
+  teamspaceIds: uuids,
 });
 
+/** org.ts refuses with OrgRefusal (it can't import pages.ts, which is server-only); run() shows AppErrors. */
+const refusal = (e: unknown): never => {
+  throw e instanceof OrgRefusal ? new AppError("FORBIDDEN", e.message) : e;
+};
+
+/** What the invite dialog offers the signed-in person (InviteDialogHost loads it when the dialog opens). */
+export async function getInviteOptions() {
+  return inviteOptions(await getCurrentUser());
+}
+
 /**
- * Invite by email: a users row in this organisation (a removed or deactivated one comes back), then the usual
- * sign-in link (emailed when Email is set up; in development, printed in the server log).
+ * Invite by email (inviteInto in org.ts has the rules), then the usual sign-in link for each one invited (emailed
+ * when Email is set up; in development, printed in the server log). One result line per email.
  */
-export async function inviteMember(input: z.input<typeof inviteSchema>) {
-  return run(async () => {
-    const user = await requireAdmin();
+export async function inviteMembers(input: z.input<typeof inviteSchema>): Promise<{ ok: true; results: InviteResult[] } | { ok: false; error: string }> {
+  let results: InviteResult[] = [];
+  const r = await run(async () => {
+    const user = await getCurrentUser();
     const v = inviteSchema.parse(input);
-    if (v.role === "owner" && user.role !== "owner") throw new AppError("FORBIDDEN", "Only owners can make someone owner.");
-    const name = v.name || v.email.split("@")[0];
-    const [existing] = await db.select().from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.email, v.email)));
-    if (existing?.active && !existing.removedAt) throw new AppError("CONFLICT", `${v.email} is already in this organisation.`);
-    if (existing) await db.update(users).set({ active: true, removedAt: null, role: v.role }).where(eq(users.id, existing.id));
-    else await db.insert(users).values({ workspaceId: user.workspaceId, email: v.email, name, role: v.role });
-    await audit(user, "org.invite", { email: v.email, role: v.role });
-    const link = await requestEmailLink(v.email);
-    return link.ok ? `Invited ${v.email}. ${link.message ?? ""}`.trim() : `Invited ${v.email}, but the sign-in link wasn't sent: ${link.error}`;
+    results = await db.transaction((tx) => inviteInto(user, v, tx)).catch(refusal);
+    for (const line of results) {
+      if (line.status !== "invited") continue;
+      const link = await requestEmailLink(line.email);
+      if (!link.ok) line.note = `The sign-in link wasn't sent: ${link.error}`;
+    }
   });
+  return r.ok ? { ok: true, results } : r;
 }
 
 type Change = OrgRole | "deactivate" | "remove" | "activate";
@@ -109,6 +120,10 @@ async function changeMember(userId: string, change: Change) {
     const owners = rows.filter((r) => r.role === "owner" && r.active).length;
     const err = orgMemberError({ actor: user.role, target: target.role, self: id === user.id, change, owners: target.active ? owners : owners + 1 });
     if (err) throw new AppError("FORBIDDEN", err);
+    if (change === "guest" && target.role !== "guest") {
+      const [ws] = await tx.select({ settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, user.workspaceId));
+      if (!readSecurity(ws?.settings).allowGuests) throw new AppError("FORBIDDEN", "Guests are turned off for this organisation. An owner can turn them on in Security.");
+    }
     if (change === "activate" || change === "deactivate") await tx.update(users).set({ active: change === "activate" }).where(eq(users.id, id));
     else if (change === "remove") {
       // Their pages stay where they are; nothing is reassigned. A teamspace they solely own keeps them as owner.
@@ -116,6 +131,8 @@ async function changeMember(userId: string, change: Change) {
       await tx.delete(teamMembers).where(eq(teamMembers.userId, id));
       await tx.execute(sql`delete from teamspace_members m where m.user_id = ${id} and not (m.role = 'owner' and (select count(*) from teamspace_members o where o.teamspace_id = m.teamspace_id and o.role = 'owner') = 1)`);
     } else await tx.update(users).set({ role: change }).where(eq(users.id, id));
+    // Reactivated, or a guest made a member: into every default teamspace (joinDefaultTeamspaces skips guests).
+    if (change === "activate" || (target.role === "guest" && change !== "guest")) await joinDefaultTeamspaces(user.workspaceId, [id], tx);
     await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "org.member", detail: { userId: id, change } });
   });
 }
@@ -196,8 +213,9 @@ export async function updateOrgTeamspace(teamspaceId: string, patch: z.input<typ
     const user = await requireAdmin();
     const id = z.uuid().parse(teamspaceId);
     const v = teamspacePatch.parse(patch);
-    const [ts] = await db.select({ id: teamspaces.id, archivedAt: teamspaces.archivedAt }).from(teamspaces).where(and(eq(teamspaces.id, id), eq(teamspaces.workspaceId, user.workspaceId)));
+    const [ts] = await db.select({ id: teamspaces.id, archivedAt: teamspaces.archivedAt, isDefault: teamspaces.isDefault }).from(teamspaces).where(and(eq(teamspaces.id, id), eq(teamspaces.workspaceId, user.workspaceId)));
     if (!ts) throw new AppError("NOT_FOUND", "This teamspace doesn't exist in this organisation.");
+    if (ts.isDefault && v.visibility && v.visibility !== "open") throw new AppError("VALIDATION", "A default teamspace must be Open. Turn Default off first.");
     const name = v.name;
     if (name || v.archived === false) {
       const [cur] = name ? [{ name }] : await db.select({ name: teamspaces.name }).from(teamspaces).where(eq(teamspaces.id, id));
@@ -209,5 +227,14 @@ export async function updateOrgTeamspace(teamspaceId: string, patch: z.input<typ
       .set({ name, visibility: v.visibility, ...(v.archived === undefined ? {} : { archivedAt: v.archived ? (ts.archivedAt ?? new Date()) : null }), updatedAt: new Date() })
       .where(eq(teamspaces.id, id));
     await audit(user, "org.teamspace", { teamspaceId: id, ...v });
+  });
+}
+
+/** Default teamspace on or off (setDefaultIn in org.ts): on makes it Open and adds every active non-guest person; off removes nobody. */
+export async function setTeamspaceDefault(teamspaceId: string, on: boolean) {
+  return run(async () => {
+    const user = await requireAdmin();
+    const v = z.object({ id: z.uuid(), on: z.boolean() }).parse({ id: teamspaceId, on });
+    await db.transaction((tx) => setDefaultIn(user, v.id, v.on, tx)).catch(refusal);
   });
 }
