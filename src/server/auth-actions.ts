@@ -100,22 +100,22 @@ export async function signOut() {
 export async function switchWorkspace(workspaceId: string): Promise<AuthReply> {
   const email = await getSignedInEmail();
   if (!email) redirect("/login");
-  if (!(await memberships(email)).some((r) => r.workspaceId === workspaceId)) return { ok: false, error: "You're not a member of that workspace." };
+  if (!(await memberships(email)).some((r) => r.workspaceId === workspaceId)) return { ok: false, error: "You're not a member of that organisation." };
   const jar = await cookies();
   jar.set(WORKSPACE_COOKIE, workspaceId, cookieOptions(365 * 86400));
   jar.delete(VIEW_AS_COOKIE);
   return { ok: true };
 }
 
-/** A new workspace with me as its owner (same name as in my current one), then switches to it. */
+/** Create organisation: a new workspace with me as its owner (same name as in my current one), then switches to it. */
 export async function createWorkspace(input: string): Promise<AuthReply> {
   const name = z.string().trim().min(1).max(80).safeParse(input);
-  if (!name.success) return { ok: false, error: "Give the workspace a name (up to 80 characters)." };
+  if (!name.success) return { ok: false, error: "Give the organisation a name (up to 80 characters)." };
   const email = await getSignedInEmail();
   if (!email) redirect("/login");
   const mine = await memberships(email);
   if (!mine.length) return { ok: false, error: NO_WORKSPACE };
-  if (mine.length >= 20) return { ok: false, error: "You can be in up to 20 workspaces." };
+  if (mine.length >= 20) return { ok: false, error: "You can be in up to 20 organisations. Leave one first." };
   const id = await db.transaction(async (tx) => {
     const [ws] = await tx.insert(workspaces).values({ name: name.data }).returning({ id: workspaces.id });
     await tx.insert(users).values({ workspaceId: ws.id, email, name: mine[0].name, role: "owner" });

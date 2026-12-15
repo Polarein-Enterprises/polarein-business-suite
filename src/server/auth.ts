@@ -5,12 +5,14 @@ import "server-only";
  * SHA-256, so a database leak can't be replayed. Who is signed in is an email; the workspaces they can use are
  * every active users row with that email (src/server/session.ts picks one with the pbs_ws cookie).
  */
-import { and, asc, count, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, count, eq, gt, inArray, lt } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { cache } from "react";
 import { hashToken, isToken, newToken, SESSION_COOKIE, SESSION_DAYS } from "@/lib/auth";
 import { orgMark } from "@/lib/org";
+import { deletesOn } from "@/lib/org-lifecycle";
 import { db, schema } from "./db";
+import { membershipRows } from "./org-lifecycle";
 
 const { sessions, users, workspaces } = schema;
 
@@ -55,23 +57,26 @@ export const sessionEmail = cache(async (): Promise<string | null> => {
   return s.email;
 });
 
-/** This email's active users rows (one per workspace), oldest first. */
-export const memberships = cache((email: string) =>
-  db.select().from(users).where(and(eq(users.email, email), eq(users.active, true))).orderBy(asc(users.createdAt)),
-);
+/**
+ * This email's active users rows (one per workspace), oldest first. An organisation pending deletion is hidden from
+ * all but its owners, and listed last (src/server/org-lifecycle.ts). Server actions that change memberships call
+ * membershipRows directly: this one is cached for the request.
+ */
+export const memberships = cache((email: string) => membershipRows(email));
 
-/** The workspace switcher's list: each of this email's workspaces with its name, logo or icon, and active member count. */
+/** The switcher's list: each of this email's organisations with its name, mark, active member count and, when pending deletion, its purge date. */
 export async function workspaceList(email: string) {
   const rows = await memberships(email);
   if (!rows.length) return [];
   const ids = rows.map((r) => r.workspaceId);
   const [names, counts] = await Promise.all([
-    db.select({ id: workspaces.id, name: workspaces.name, settings: workspaces.settings }).from(workspaces).where(inArray(workspaces.id, ids)),
+    db.select({ id: workspaces.id, name: workspaces.name, settings: workspaces.settings, deletedAt: workspaces.deletedAt }).from(workspaces).where(inArray(workspaces.id, ids)),
     db.select({ id: users.workspaceId, n: count() }).from(users).where(and(inArray(users.workspaceId, ids), eq(users.active, true))).groupBy(users.workspaceId),
   ]);
   return rows.map((r) => {
     const w = names.find((x) => x.id === r.workspaceId);
     const name = w?.name ?? "Workspace";
-    return { id: r.workspaceId, name, members: counts.find((c) => c.id === r.workspaceId)?.n ?? 0, ...orgMark(w?.settings) };
+    const deletes = w?.deletedAt ? { deletesOn: deletesOn(w.deletedAt) } : {};
+    return { id: r.workspaceId, name, members: counts.find((c) => c.id === r.workspaceId)?.n ?? 0, ...orgMark(w?.settings), ...deletes };
   });
 }

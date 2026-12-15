@@ -19,7 +19,10 @@ const devEmail = () => process.env.PBS_DEV_USER_EMAIL ?? "aman.raj@polarein.com"
 /** Who is signed in (the session's email, else the dev autologin email), or null. */
 export const getSignedInEmail = cache(async () => (await sessionEmail()) ?? (devAutologin() ? devEmail() : null));
 
-/** The signed-in email's users row in the workspace the pbs_ws cookie picks (validated), before any "View as". */
+/**
+ * The signed-in email's users row in the workspace the pbs_ws cookie picks (validated), before any "View as".
+ * Without the cookie it's the first membership, which is never one pending deletion while a live one exists.
+ */
 export const getBaseUser = cache(async (): Promise<CurrentUser | null> => {
   const email = await getSignedInEmail();
   if (!email) return null;
@@ -43,8 +46,8 @@ export const getSignedInUser = cache(async (): Promise<CurrentUser | null> => (a
 /** The person making the request; nobody signed in goes to /login. Every access check goes through here. */
 export const getCurrentUser = cache(async (): Promise<CurrentUser> => (await getSignedInUser()) ?? redirect("/login"));
 
-/** The workspace's name and settings, once per request (the root layout, the app layout and Home all read it). */
+/** The workspace's name, settings and deletion mark, once per request (the root layout, the app layout and Home all read it). */
 export const getWorkspace = cache(async (workspaceId: string) => {
-  const [ws] = await db.select({ name: schema.workspaces.name, settings: schema.workspaces.settings }).from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId));
+  const [ws] = await db.select({ name: schema.workspaces.name, settings: schema.workspaces.settings, deletedAt: schema.workspaces.deletedAt }).from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId));
   return ws;
 });
