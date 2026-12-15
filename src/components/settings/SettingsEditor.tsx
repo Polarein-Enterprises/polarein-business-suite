@@ -30,18 +30,13 @@ import {
   type SettingKey,
   type Settings,
 } from "@/lib/appearance";
-import { motion } from "motion/react";
-import { useMotionTokens } from "@/lib/motion";
 import { workspaceSettingsSchema } from "@/lib/workspace-settings";
 import { saveSettings, saveWorkspaceSettings } from "@/server/settings-actions";
 import { Button } from "@/components/ui/Button";
 import { Input, Textarea, fieldClass } from "@/components/ui/Input";
-import { Kbd } from "@/components/ui/Kbd";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { IconCheck, IconChevronLeft, IconPage } from "@/components/ui/icons";
+import { IconCheck, IconPage } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
-import Link from "next/link";
-import { ORG_SECTIONS } from "./SettingsNav";
 
 const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace';
 
@@ -52,13 +47,10 @@ function applyPreview(s: Settings) {
   for (const [attr, v] of Object.entries(toDataAttrs(s))) document.documentElement.setAttribute(attr, v);
 }
 
-const navRow =
-  "relative isolate flex h-8 min-w-0 items-center rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink aria-[current=true]:font-medium aria-[current=true]:text-ink";
-const navLabel = "flex h-8 items-center rounded-sm px-2 text-xs font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink";
 
 const familyLabel = (v: string) => (isFamilyId(v) ? FAMILIES[v].label : v);
 type SetFn = (key: SettingKey, value: string | number | boolean | undefined) => void;
-type Scope = "me" | "workspace";
+export type Scope = "me" | "workspace";
 
 /** The Appearance group, in this order; the other theme keys sit under Advanced. */
 const APPEARANCE_KEYS: SettingKey[] = ["ui.theme", "ui.accent", "ui.density", "ui.motion", "ui.sidebarWidth"];
@@ -100,25 +92,18 @@ const SWATCH: Record<string, [bg: string, check: string]> = {
   mono: ["var(--ink)", "var(--canvas)"],
 };
 
-export function SettingsEditor({ initial, workspace: initialWorkspace }: { initial: Settings; workspace: Settings }) {
-  const [scope, setScope] = useState<Scope>("me");
+/**
+ * The settings rows for one scope: "me" (Account ▸ Preferences or Notifications) or "workspace" (Organisation ▸
+ * Defaults). `only` picks the Notifications group, or everything but it.
+ */
+export function SettingsEditor({ initial, workspace: initialWorkspace, scope, only }: { initial: Settings; workspace: Settings; scope: Scope; only?: "notifications" | "preferences" }) {
   const [mine, setMine] = useState(initial);
   const [workspace, setWorkspace] = useState(initialWorkspace);
   const [query, setQuery] = useState("");
   const [json, setJson] = useState<string | null>(null);
   const [jsonErrors, setJsonErrors] = useState<string[]>([]);
   const [status, setStatus] = useState<string>("");
-  // The nav row last clicked (bg-active); the first group until then.
-  const [active, setActive] = useState("theme");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const { move } = useMotionTokens();
-  /** A category link; the active one's fill glides between links (layout spring; instant under reduced motion). */
-  const navItem = (anchor: string, label: string) => (
-    <a key={anchor} href={`#${anchor}`} aria-current={active === anchor ? "true" : undefined} onClick={() => setActive(anchor)} className={navRow}>
-      {active === anchor ? <motion.span layoutId="settings-nav-pill" transition={move.layout} aria-hidden className="absolute inset-0 -z-10 rounded-sm bg-active" /> : null}
-      <span className="truncate">{label}</span>
-    </a>
-  );
 
   // What a value falls back to when unset: built-in for the workspace, built-in + workspace for a person.
   const inherited = resolveSettings(DEFAULTS, workspace, null);
@@ -140,17 +125,9 @@ export function SettingsEditor({ initial, workspace: initialWorkspace }: { initi
   };
   const set: SetFn = (key, value) => commit({ ...settings, [key]: value });
 
-  const switchScope = (s: Scope) => {
-    clearTimeout(timer.current);
-    setScope(s);
-    setJson(null);
-    setJsonErrors([]);
-    setStatus("");
-  };
-
   const q = query.trim().toLowerCase();
   const visible = (scope === "me" ? PERSON_DEFS : WORKSPACE_DEFS).filter((d) => !q || `${d.title} ${d.key} ${d.description}`.toLowerCase().includes(q));
-  const groups = GROUPS.map((g) => ({ ...g, defs: visible.filter((d) => GROUPS.find((x) => x.has(d)) === g).sort((a, b) => groupRank(a) - groupRank(b)) })).filter((g) => g.defs.length);
+  const groups = GROUPS.filter((g) => !only || (only === "notifications") === (g.anchor === "notifications")).map((g) => ({ ...g, defs: visible.filter((d) => GROUPS.find((x) => x.has(d)) === g).sort((a, b) => groupRank(a) - groupRank(b)) })).filter((g) => g.defs.length);
   const modifiedCount = Object.keys(settings).length;
 
   const saveJson = () => {
@@ -162,66 +139,9 @@ export function SettingsEditor({ initial, workspace: initialWorkspace }: { initi
   };
 
   return (
-    <div className="flex max-w-[calc(180px+42rem)] flex-col gap-6">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-title font-semibold">Settings</h1>
-        {/* Phones: the categories are a list and each opens on its own (globals.css "Settings on phones"); this leads back. */}
-        <a href="#" data-settings-back className="-mr-2 hidden h-11 items-center gap-1 rounded-sm px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink">
-          <IconChevronLeft size={16} /> All settings
-        </a>
-        <span className="flex items-center gap-1.5 text-sm text-ink-3 max-[767px]:hidden">
-          Open with <Kbd>⌘,</Kbd>
-        </span>
-      </div>
-      <div className="grid gap-6 min-[900px]:grid-cols-[156px_minmax(0,1fr)]">
-        <nav aria-label="Settings categories" className="flex flex-col gap-px min-[900px]:sticky min-[900px]:top-10 min-[900px]:self-start">
-          <a href="#appearance" className={navLabel}>
-            {scope === "me" ? "For me" : "Workspace defaults"}
-          </a>
-          {[...groups.map((g) => [g.anchor, g.heading]), ["preview", "Preview"]].map(([anchor, label]) => navItem(anchor, label))}
-          <a href="#workspace" className={cx(navLabel, "mt-4")}>
-            Workspace
-          </a>
-          {[
-            ["email", "Email"],
-            ["sent-mail", "Sent mail"],
-          ].map(([anchor, label]) => navItem(anchor, label))}
-          {/* Settings ▸ Organisation: its own routes (src/app/(app)/settings/organisation). */}
-          <Link href="/settings/organisation/general" className={cx(navLabel, "mt-4")}>
-            Organisation
-          </Link>
-          {ORG_SECTIONS.map(([slug, label]) => (
-            <Link key={slug} href={`/settings/organisation/${slug}`} className={navRow}>
-              <span className="truncate">{label}</span>
-            </Link>
-          ))}
-        </nav>
-
-        <div id="appearance" className="flex max-w-2xl min-w-0 flex-col gap-6">
-          <div role="tablist" aria-label="Which settings" className="flex gap-1 border-b border-line">
-            {(
-              [
-                ["me", "For me"],
-                ["workspace", "Workspace defaults"],
-              ] as const
-            ).map(([s, label]) => (
-              <button
-                key={s}
-                type="button"
-                role="tab"
-                aria-selected={scope === s}
-                onClick={() => switchScope(s)}
-                className={cx(
-                  "-mb-px h-9 rounded-t-sm border-b-2 px-2 text-sm font-medium transition-colors hover:bg-hover",
-                  scope === s ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+    <div className="flex min-w-0 flex-col gap-6">
           {scope === "workspace" ? (
-            <p className="-mt-3 text-sm text-ink-3">Everyone in the workspace starts with these. A person’s own setting wins over them, and a page or view’s own choice wins over both.</p>
+            <p className="text-sm text-ink-3">Everyone in the organisation starts with these. A person’s own setting wins over them, and a page or view’s own choice wins over both.</p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <Input
@@ -333,9 +253,7 @@ export function SettingsEditor({ initial, workspace: initialWorkspace }: { initi
             </>
           )}
 
-          <Preview />
-        </div>
-      </div>
+          {only === "notifications" ? null : <Preview />}
     </div>
   );
 }

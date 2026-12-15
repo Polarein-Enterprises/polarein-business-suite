@@ -1,0 +1,22 @@
+import { SettingsShell } from "@/components/settings/SettingsNav";
+import { orgMark } from "@/lib/org";
+import { getBaseUser, getCurrentUser, getWorkspace, viewAsAllowed } from "@/server/session";
+
+/** Settings: Account and Organisation pages beside one left nav. Everything is the current organisation's (pbs_ws). */
+export default async function SettingsLayout({ children }: { children: React.ReactNode }) {
+  const user = await getCurrentUser();
+  const [ws, base] = await Promise.all([getWorkspace(user.workspaceId), getBaseUser()]);
+  const me = base ?? user;
+  return (
+    <SettingsShell
+      // key: switching organisation remounts the shell, so nothing from the last one lingers.
+      key={user.workspaceId}
+      me={{ name: me.name, email: me.email }}
+      org={{ name: ws?.name ?? "Organisation", ...orgMark(ws?.settings) }}
+      role={user.role}
+      developer={viewAsAllowed()}
+    >
+      {children}
+    </SettingsShell>
+  );
+}

@@ -2854,33 +2854,6 @@ body {
   }
 }
 
-/*
- * Settings on phones (< 768 px, /settings): the categories are a list of 44 px rows, and each category opens on
- * its own, CSS-only through the URL hash (:target), so the browser's back button and "All settings" lead back.
- */
-@media (width < 768px) {
-  [data-settings-page] nav[aria-label="Settings categories"] a {
-    height: var(--row-list);
-    border-bottom: 1px solid var(--line);
-  }
-  [data-settings-page]:not(:has(:target)) :is(#appearance, #workspace, [aria-labelledby="settings-view-as"]) {
-    display: none;
-  }
-  [data-settings-page]:has(:target) :is(nav[aria-label="Settings categories"], [aria-labelledby="settings-view-as"]) {
-    display: none;
-  }
-  [data-settings-page]:has(:target) [data-settings-back] {
-    display: flex;
-  }
-  [data-settings-page]:has(#appearance section:target) #appearance > section:not(:target),
-  [data-settings-page]:has(#appearance:target, #appearance section:target) #workspace,
-  [data-settings-page]:has(#workspace:target, #workspace :target) #appearance,
-  [data-settings-page]:has(#email:target) #sent-mail,
-  [data-settings-page]:has(#sent-mail:target) #email {
-    display: none;
-  }
-}
-
 /* Comments panel on phones: a bottom sheet over the bottom bar, scrolling inside 85 % of the screen. */
 @media (width < 640px) {
   .pbs-editor .pbs-comments {

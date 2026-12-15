@@ -13,7 +13,7 @@ export function ProfileSettings({ name, jobTitle, email }: { name: string; jobTi
   const [error, setError] = useState<string>();
   const [saved, setSaved] = useState(false);
   return (
-    <section id="profile" aria-labelledby="settings-profile" className="flex max-w-[calc(180px+42rem)] scroll-mt-10 flex-col gap-6 border-t border-line pt-6 min-[900px]:pl-[180px]">
+    <section id="profile" aria-labelledby="settings-profile" className="flex scroll-mt-10 flex-col gap-6">
       <div className="flex items-center gap-3">
         <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-full bg-accent-soft text-md font-semibold text-accent uppercase">
           {name

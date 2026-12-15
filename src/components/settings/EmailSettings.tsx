@@ -50,7 +50,7 @@ export function EmailSettings({ initial, outbox }: { initial: Settings; outbox: 
   );
 
   return (
-    <section id="workspace" aria-labelledby="settings-workspace" className="flex max-w-[calc(180px+42rem)] flex-col gap-8 border-t border-line pt-6 min-[900px]:pl-[180px]">
+    <section id="workspace" aria-labelledby="settings-workspace" className="flex flex-col gap-8">
       <div className="flex flex-col gap-0.5">
         <h2 id="settings-workspace" className="text-md font-semibold text-ink">
           Workspace

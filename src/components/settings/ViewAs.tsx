@@ -11,7 +11,7 @@ export function ViewAsPicker({ people, current }: { people: { id: string; name: 
   const router = useRouter();
   const [pending, start] = useTransition();
   return (
-    <section aria-labelledby="settings-view-as" className="flex max-w-[calc(180px+42rem)] flex-col gap-3 border-t border-line pt-6 min-[900px]:pl-[180px]">
+    <section aria-labelledby="settings-view-as" className="flex flex-col gap-3">
       <div className="flex flex-col gap-0.5">
         <h2 id="settings-view-as" className="text-md font-semibold text-ink">
           View as (development only)
