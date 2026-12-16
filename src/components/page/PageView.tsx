@@ -8,7 +8,7 @@ import { Popover as RP } from "radix-ui";
 import { Fragment, useEffect, useRef, useState, useTransition, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { restorePage, setFavorite, updatePageMeta } from "@/server/actions";
 import { setPageCover, updatePageOptions } from "@/server/page-tools";
-import { FAMILIES } from "@/lib/appearance";
+import { fontStack } from "@/lib/page-fonts";
 import { patchPageOptions, resolvePageOptions, type PageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
 import { IconLock, IconStar, IconStarFilled } from "@/components/ui/icons";
@@ -159,7 +159,8 @@ function useBlockHash() {
 /** Font style, small text and full width as the editor's own variables (globals.css `.pbs-editor`). */
 function pageStyle(font: PageOptions["font"], small: boolean | undefined): CSSProperties {
   const style: Record<string, string> = {};
-  if (font === "serif" || font === "mono") style["--font-editor"] = style["--font-headings"] = FAMILIES[font].stack;
+  const stack = fontStack(font);
+  if (stack) style["--font-editor"] = style["--font-headings"] = stack;
   // ponytail: small text is the global size (14 px under the 16 px body), so it ignores an Editor font size set in Settings.
   if (small) style["--fs-editor"] = "var(--fs-global, 14px)";
   return style as CSSProperties;

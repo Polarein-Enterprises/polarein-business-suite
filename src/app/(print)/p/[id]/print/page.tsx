@@ -9,7 +9,7 @@ import { stateToHTML } from "@/server/blocknote";
 import { pageSubtree } from "@/server/page-data";
 import { AppError, requirePage } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
-import { FAMILIES } from "@/lib/appearance";
+import { fontStack } from "@/lib/page-fonts";
 import { readPageOptions } from "@/lib/page-options";
 
 const CSS = `
@@ -60,7 +60,7 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
   const font = readPageOptions(page.pageOptions).font;
   const gallery = galleryCover(page.coverUrl);
   return (
-    <main className="pbs-print" style={font === "serif" || font === "mono" ? { fontFamily: FAMILIES[font].stack } : undefined}>
+    <main className="pbs-print" style={fontStack(font) ? { fontFamily: fontStack(font)! } : undefined}>
       <style>{CSS}</style>
       <div className="pbs-print-toolbar">
         <PrintButton />

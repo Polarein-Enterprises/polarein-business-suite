@@ -12,6 +12,7 @@
  * Pure: no React, no server code, so the settings page, the layouts and the tests share it.
  */
 import { z } from "zod";
+import { fontLabel } from "./page-fonts";
 import { FONT_STYLES, PAGE_OPTION_DEFAULTS } from "./page-options";
 import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from "./sidebar";
 
@@ -46,7 +47,7 @@ export const CHOICES = {
   "ui.iconStroke": [["1.6", "Regular (1.6)"], ["1.4", "Light (1.4)"], ["2", "Bold (2)"]],
   "ui.iconSize": [["default", "Default"], ["small", "Small"], ["large", "Large"]],
   "ui.motion": [["full", "Full"], ["reduced", "Reduced (fades only)"], ["off", "Off"]],
-  "pages.fontStyle": FONT_STYLES.map((f) => [f, f[0].toUpperCase() + f.slice(1)] as const),
+  "pages.fontStyle": FONT_STYLES.map((f) => [f, fontLabel(f)] as const),
   "pages.width": [["default", "Default (720 px)"], ["wide", "Wide (960 px)"], ["full", "Full width"]],
   "tables.dateFormat": [["dmy", "14/12/2026"], ["mdy", "12/14/2026"], ["ymd", "2026-12-14"], ["long", "14 Dec 2026"]],
   "tables.timeFormat": [["24h", "24-hour"], ["12h", "12-hour"]],

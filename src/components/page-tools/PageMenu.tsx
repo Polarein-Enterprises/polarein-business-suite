@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { duplicatePage, movePage, trashPage } from "@/server/actions";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
-import { FAMILIES } from "@/lib/appearance";
+import { BASE_FONTS, MORE_FONTS, fontLabel } from "@/lib/page-fonts";
 import { COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
 import type { FontStyle, PageOptionKey, PageWidth, ResolvedPageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -41,7 +41,7 @@ import { Destinations, type Destination } from "./Destinations";
 import { HistoryPanel, formatWhen } from "./HistoryPanel";
 import { VerifyBadge, VerifyMenu } from "./Verify"; // 4C
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
-import { IconActivity, IconMeetings } from "@/components/ui/icons"; // 5B
+import { IconActivity, IconChevronDown, IconMeetings } from "@/components/ui/icons"; // 5B
 import { NotionImport, openNotionImport } from "./NotionImport"; // 5B
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
@@ -52,11 +52,66 @@ const WIDTHS: [PageWidth, string][] = [
   ["wide", "Wide"],
   ["full", "Full"],
 ];
-const STYLES: [FontStyle, string, string][] = [
-  ["default", "Default", "var(--font-global)"],
-  ["serif", "Serif", FAMILIES.serif.stack],
-  ["mono", "Mono", FAMILIES.mono.stack],
-];
+const STYLES = BASE_FONTS.map((b) => [b.id, b.label, b.stack] as [FontStyle, string, string]);
+
+/** "More fonts": a searchable list, each name drawn in its own face (which is what makes the browser fetch that font). */
+function MoreFonts({ value, disabled, onPick }: { value: string; disabled: boolean; onPick: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const list = MORE_FONTS.filter((x) => x.label.toLowerCase().includes(q.trim().toLowerCase()));
+  const groups = (["Sans", "Serif", "Display", "Mono"] as const).map((g) => [g, list.filter((x) => x.group === g)] as const).filter(([, l]) => l.length);
+  const custom = MORE_FONTS.some((x) => x.id === value);
+  return (
+    <div className="px-1 pb-1">
+      <DM.Item
+        disabled={disabled}
+        onSelect={(e) => (e.preventDefault(), setOpen(!open))}
+        className="flex h-8 cursor-default items-center justify-between rounded-sm px-2 text-sm text-ink-2 outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-hover"
+      >
+        <span>More fonts</span>
+        <span className="flex items-center gap-1 text-ink-3">
+          {custom ? <span className="max-w-28 truncate text-xs">{fontLabel(value)}</span> : null}
+          <IconChevronDown size={14} className={open ? "" : "-rotate-90"} />
+        </span>
+      </DM.Item>
+      {open ? (
+        <div className="mt-1 flex flex-col gap-1">
+          {/* Keys typed here are for the search box, not the menu's type-ahead. */}
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}
+            placeholder="Search fonts"
+            aria-label="Search fonts"
+            className="h-7 rounded-sm border border-line-input bg-transparent px-2 text-sm outline-none placeholder:text-ink-3 focus:border-accent"
+          />
+          <div role="radiogroup" aria-label="More fonts" className="max-h-56 overflow-y-auto">
+            {groups.map(([g, l]) => (
+              <div key={g}>
+                <p className="px-2 pt-1.5 pb-0.5 text-xs font-medium text-ink-3">{g}</p>
+                {l.map((x) => (
+                  <button
+                    key={x.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={value === x.id}
+                    disabled={disabled}
+                    onClick={() => onPick(x.id)}
+                    style={{ fontFamily: x.stack }}
+                    className={cx("flex h-8 w-full items-center rounded-sm px-2 text-left text-base outline-none hover:bg-hover focus-visible:bg-hover disabled:opacity-45", value === x.id ? "bg-accent-soft text-ink" : "text-ink-2")}
+                  >
+                    {x.label}
+                  </button>
+                ))}
+              </div>
+            ))}
+            {groups.length ? null : <p className="px-2 py-2 text-sm text-ink-3">No font matches.</p>}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /** Words in the page body as shown (the editor's text, split on whitespace). */
 const wordCount = () => {
@@ -168,6 +223,7 @@ export function PageMenu({
                 </DM.Item>
               ))}
             </div>
+            <MoreFonts value={opts.font} disabled={opts.locked} onPick={(id) => setOption("font", id)} />
             {sep}
             {item(<IconLink size={15} />, "Copy link", () => void actions.copyLink())}
             {item(<IconArrowUpRight size={15} />, "Send…", () => openSend())}
