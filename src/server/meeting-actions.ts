@@ -15,6 +15,7 @@ import * as ask from "./meetings/ask";
 import * as ctxs from "./meetings/context";
 import { MeetingError, workspaceMeta } from "./meetings/core";
 import * as link from "./meetings/link";
+import * as nt from "./meetings/notetaker";
 import * as people from "./meetings/people";
 import * as sharing from "./meetings/sharing";
 import * as svc from "./meetings/service";
@@ -74,6 +75,10 @@ export const shareJoinLink = async (id: string) => run((u) => link.shareJoinLink
 export const startUpload = async (input: unknown) => run((u) => svc.startRecordingUpload(u, input), "/meetings");
 export const completeUpload = async (recordingId: string) => run((u) => svc.completeRecordingUpload(u, recordingId), "/meetings");
 export const uploadProgress = async (recordingId: string) => run((u) => svc.chunkProgress(u, recordingId));
+/** MT-23 Polarein Notetaker: the meeting's switch, Retry and Remove. */
+export const setNotetaker = async (id: string, on: boolean) => run((u) => nt.setMeetingNotetaker(u, id, on));
+export const retryNotetaker = async (id: string) => run(async (u) => (await throttle(u, "notetaker", 10), nt.retryNotetaker(u, id)));
+export const removeNotetaker = async (id: string) => run((u) => nt.removeNotetaker(u, id));
 export const pauseMeeting = async (id: string) => run((u) => svc.pauseMeeting(u, id));
 export const resumeMeeting = async (id: string) => run((u) => svc.resumeMeeting(u, id));
 export const stopMeeting = async (id: string) => run((u) => svc.stopMeeting(u, id, "user"), "/meetings");

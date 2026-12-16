@@ -1,0 +1,73 @@
+/*
+ * 7.3 MT-23: the speech door for Polarein Notetaker. The bot service (Vexa) sends each window of call audio to an
+ * OpenAI-style endpoint, POST /v1/audio/transcriptions (multipart: file, language, ...). This answers it with PBS's own
+ * Whisper (whisper-server.ts), so the notetaker's words come from the same engine as everything else.
+ * Off unless NOTETAKER_STT_TOKEN is set (the bot service sends it as "Authorization: Bearer ..."). Listens on
+ * NOTETAKER_STT_HOST (default 0.0.0.0, because the bot runs in a container) : NOTETAKER_STT_PORT (default 8179).
+ * Never logs audio or text.
+ */
+import { spawn } from 'node:child_process';
+import { timingSafeEqual } from 'node:crypto';
+import { createServer, type IncomingMessage } from 'node:http';
+import { Readable } from 'node:stream';
+import type { Language } from './types';
+import { serverTranscribe } from './whisper-server';
+
+const MAX_BYTES = 25 * 1024 * 1024;
+
+/** Any audio the bot sends (FLAC by default) as a 16 kHz mono WAV, which is what whisper-server reads. */
+export function toWav(audio: Buffer): Promise<Buffer> {
+  if (audio.subarray(0, 4).toString() === 'RIFF') return Promise.resolve(audio); // the bot's own WAV is 16 kHz mono already
+  return new Promise((resolve, reject) => {
+    const p = spawn(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-ar', '16000', '-ac', '1', '-f', 'wav', 'pipe:1']);
+    const out: Buffer[] = [];
+    p.stdout.on('data', (d) => out.push(d));
+    p.on('error', reject);
+    p.on('close', (code) => (code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(`ffmpeg exited ${code}`))));
+    p.stdin.on('error', () => undefined);
+    p.stdin.end(audio);
+  });
+}
+
+export const langOf = (v: unknown): Language => (v === 'en' || v === 'hi' ? v : 'hinglish'); // "auto", missing or anything else: Whisper detects
+
+const bearerOk = (req: IncomingMessage, token: string) => {
+  const got = Buffer.from((req.headers.authorization ?? '').replace(/^Bearer\s+/i, ''));
+  const want = Buffer.from(token);
+  return got.length === want.length && timingSafeEqual(got, want);
+};
+
+export async function handle(req: IncomingMessage, token: string): Promise<{ status: number; body: unknown }> {
+  if (!bearerOk(req, token)) return { status: 401, body: { error: 'unauthorized' } };
+  const url = new URL(req.url ?? '/', 'http://x');
+  if (req.method === 'GET' && url.pathname === '/v1/models') return { status: 200, body: { data: [{ id: 'whisper-1', object: 'model' }] } };
+  if (req.method !== 'POST' || url.pathname !== '/v1/audio/transcriptions') return { status: 404, body: { error: 'not found' } };
+  if (Number(req.headers['content-length'] ?? 0) > MAX_BYTES) return { status: 413, body: { error: 'too large' } };
+  try {
+    const form = await new Request('http://x/', { method: 'POST', headers: { 'content-type': String(req.headers['content-type'] ?? '') }, body: Readable.toWeb(req) as ReadableStream, duplex: 'half' } as RequestInit).formData();
+    const file = form.get('file');
+    if (!(file instanceof Blob)) return { status: 400, body: { error: 'file is required' } };
+    const wav = await toWav(Buffer.from(await file.arrayBuffer()));
+    const segs = await serverTranscribe(wav, langOf(form.get('language')));
+    return {
+      status: 200,
+      body: {
+        text: segs.map((s) => s.text).join(' '),
+        language: segs[0]?.language ?? null,
+        duration: (wav.length - 44) / 32000,
+        segments: segs.map((s, i) => ({ id: i, start: s.startMs / 1000, end: s.endMs / 1000, text: s.text })),
+      },
+    };
+  } catch (e) {
+    return { status: 500, body: { error: `speech failed: ${(e as Error).message.slice(0, 120)}` } };
+  }
+}
+
+export function startBotStt(env = process.env) {
+  const token = env.NOTETAKER_STT_TOKEN;
+  if (!token) return null;
+  const server = createServer((req, res) => void handle(req, token).then((r) => res.writeHead(r.status, { 'content-type': 'application/json' }).end(JSON.stringify(r.body))));
+  const port = Number(env.NOTETAKER_STT_PORT || 8179);
+  server.listen(port, env.NOTETAKER_STT_HOST || '0.0.0.0', () => console.log(`notetaker speech door on :${port}/v1/audio/transcriptions`));
+  return server;
+}

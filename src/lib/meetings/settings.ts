@@ -28,6 +28,10 @@ export const meetingSettingsSchema = z.object({
   defaultPlatform: z.enum(PLATFORM_IDS),
   /** MT-19: lets members ask questions across past meetings. */
   askEnabled: z.boolean(),
+  /** MT-23: Polarein Notetaker joins scheduled online meetings (a meeting can switch it off). */
+  notetakerEnabled: z.boolean(),
+  /** The bot's name in the call: the notice the people there see. */
+  notetakerName: z.string().trim().min(2, "The name needs at least 2 characters.").max(60, "The name can be at most 60 characters."),
 });
 export type MeetingSettings = z.infer<typeof meetingSettingsSchema>;
 
@@ -44,6 +48,8 @@ export const MEETING_DEFAULTS: MeetingSettings = {
   maxUploadMb: 500,
   defaultPlatform: "google_meet",
   askEnabled: true,
+  notetakerEnabled: true,
+  notetakerName: "Polarein Notetaker",
 };
 
 /** The workspace's meeting settings, each bad or missing key falling back to its default. */

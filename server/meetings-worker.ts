@@ -2,7 +2,7 @@
  * PBS-7.3 meetings worker: runs meeting_jobs inside the collab process (started from server/collab.ts), like
  * server/recurrence.ts. Claims due jobs with FOR UPDATE SKIP LOCKED (safe with two processes), runs up to 4 at once,
  * and schedules the periodic ones: the stale check every minute, audio reminders hourly (they only act on dates
- * that are due and repeat per the reminder interval), the Trash purge daily.
+ * that are due and repeat per the reminder interval), the Trash purge daily, the Polarein Notetaker scheduler every 15 s (MT-23).
  * A handler throws RetryLater to run again later; any other error counts a try (1, 5, 15 minutes; failed after 3).
  * A job left "running" for 30 minutes (process died) is queued again.
  */
@@ -93,6 +93,7 @@ export function startMeetingsWorker(every = 2000) {
   let lastStale = 0;
   let lastHourly = 0;
   let lastDaily = 0;
+  let lastNotetaker = 0;
   const tick = async () => {
     if (busy) return;
     busy = true;
@@ -101,6 +102,7 @@ export function startMeetingsWorker(every = 2000) {
       if (now - lastStale >= 60_000) (lastStale = now), await enqueue(db, "stale_check", {}, { dedupe: "stale_check" });
       if (now - lastHourly >= 3600_000) (lastHourly = now), await enqueue(db, "audio_reminders", {}, { dedupe: "audio_reminders" });
       if (now - lastDaily >= 86_400_000) (lastDaily = now), await enqueue(db, "purge", {}, { dedupe: "purge" });
+      if (now - lastNotetaker >= 15_000) (lastNotetaker = now), await (await import("../src/server/meetings/notetaker")).notetakerTick().catch((e) => console.error("[notetaker]", e instanceof Error ? e.message : e));
       await drain();
     } catch (e) {
       console.error("[meetings]", e);

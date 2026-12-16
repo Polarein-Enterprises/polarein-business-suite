@@ -138,6 +138,7 @@ console.log(`collab listening on ws://${process.env.COLLAB_HOST ?? "127.0.0.1"}:
 (await import("./reminders")).startReminders(sql); // 4C: @remind and date reminders, every 60 s (server/reminders.ts)
 (await import("./recurrence")).startRecurrence(); // 7.2.18: recurring rows, every 60 s (server/recurrence.ts)
 (await import("./meetings-worker")).startMeetingsWorker(); // 7.3: meeting jobs (summaries, audio, uploads), server/meetings-worker.ts
+(await import("./stt/bot-stt")).startBotStt(); // 7.3 MT-23: speech door for the Polarein Notetaker bot service (off without NOTETAKER_STT_TOKEN)
 (await import("./realtime")).startRealtime(); // 7.3: live meeting audio gateway on REALTIME_PORT (server/realtime.ts)
 // Keep the Whisper model loaded from the start, so the first live words are not delayed by loading it (restarted on its next use if it dies).
 void import("./stt/whisper-server").then(async (w) => (await import("./stt/whisper")).whisperAvailable() && w.serverPossible() && w.ensureServer().then(() => console.log("whisper-server ready"), (e) => console.warn("[whisper] not started:", String(e.message).slice(0, 160))));

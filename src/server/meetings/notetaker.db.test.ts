@@ -1,0 +1,232 @@
+/*
+ * 7.3 MT-23 Polarein Notetaker against Postgres with a fake bot adapter (no real call is ever joined): dispatch timing,
+ * states, switches, in-person excluded, retries, Remove, lines into the transcript, the meeting's end. Skipped without
+ * DATABASE_URL; run: pnpm exec tsx --env-file=.env --test src/server/meetings/notetaker.db.test.ts
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import path from "node:path";
+import { after, test } from "node:test";
+import { eq } from "drizzle-orm";
+
+const skip = !process.env.DATABASE_URL;
+const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
+process.env.MEETINGS_DATA_DIR = tmp;
+process.env.PBS_STT_FAKE = "1";
+process.env.VEXA_JITSI = "1"; // the test meetings use a Jitsi link (it needs no provider account)
+
+after(async () => {
+  rmSync(tmp, { recursive: true, force: true });
+  await (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end();
+});
+
+test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { skip, timeout: 120_000 }, async () => {
+  const { db, schema } = await import("../db");
+  const svc = await import("./service");
+  const nt = await import("./notetaker");
+  const bot = await import("./notetaker-bot");
+  const { readNt, MAX_AUTO_TRIES } = await import("../../lib/meetings/notetaker");
+  const { workspaces, users, meetings, meetingAttendees, transcriptSegments, transcripts, pages } = schema;
+  const tag = `zz-nt-${Date.now()}`;
+  const [ws] = await db.insert(workspaces).values({ name: `ZZ ${tag}` }).returning();
+
+  // The fake bot service: what it was asked, and what it answers.
+  const fake = {
+    joins: [] as { meetingUrl: string; name: string; platform: string }[],
+    leaves: 0,
+    status: { state: "joining" } as import("./notetaker-bot").BotStatus,
+    lines: [] as import("./notetaker-bot").BotLine[],
+    joinError: null as Error | null,
+  };
+  bot.setBotAdapter({
+    async join(j) {
+      fake.joins.push({ meetingUrl: j.meetingUrl, name: j.name, platform: j.platform });
+      if (fake.joinError) throw fake.joinError;
+      return { platform: j.platform, nativeId: `zz-${fake.joins.length}` };
+    },
+    async poll(_ref, after) {
+      return { bot: fake.status, lines: fake.lines.filter((l) => l.startMs >= after) };
+    },
+    async leave() {
+      fake.leaves++;
+    },
+  });
+  const reset = () => ((fake.joins.length = 0), (fake.leaves = 0), (fake.status = { state: "joining" }), (fake.lines = []), (fake.joinError = null));
+
+  try {
+    await nt.notetakerTick(new Date()); // bots left over from an earlier run are sent away first
+    const [owner] = await db.insert(users).values({ workspaceId: ws.id, email: `owner-${tag}@example.com`, name: "Owner Person", role: "admin" }).returning();
+    const [ana] = await db.insert(users).values({ workspaceId: ws.id, email: `ana-${tag}@example.com`, name: "Ana Rao", role: "member" }).returning();
+    const base = Date.now() + 3600_000; // an hour from now: every tick below passes its own "now"
+    const plan = async (o: { title: string; online?: boolean; options?: Record<string, unknown>; startsInMs?: number; attendees?: { userId: string }[] }) => {
+      const r = await svc.scheduleMeeting(owner, {
+        title: `ZZ ${o.title}`,
+        mode: o.online === false ? "in_person" : "online",
+        platform: o.online === false ? null : "jitsi",
+        startsAt: new Date(base + (o.startsInMs ?? 0)).toISOString(),
+        endsAt: new Date(base + (o.startsInMs ?? 0) + 30 * 60_000).toISOString(),
+        options: o.options,
+        attendees: o.attendees ?? [],
+      });
+      return r.meetingId;
+    };
+    const row = async (id: string) => (await db.select().from(meetings).where(eq(meetings.id, id)))[0];
+    const state = async (id: string) => readNt((await row(id)).options);
+    const at = (ms: number) => new Date(base + ms);
+    const closeTo = (extra: number) => at(-30_000 + extra);
+
+    const a = await plan({ title: "dispatch" });
+    const inPerson = await plan({ title: "in person", online: false });
+    const off = await plan({ title: "switched off", options: { notetaker: false } });
+    const far = await plan({ title: "tomorrow", startsInMs: 24 * 3600_000 });
+
+    // Timing and exclusions
+    assert.deepEqual(await nt.notetakerTick(at(-5 * 60_000)), { dispatched: 0, polled: 0 }, "five minutes early: nothing");
+    assert.equal(fake.joins.length, 0);
+    const first = await nt.notetakerTick(closeTo(0));
+    assert.equal(first.dispatched, 1, "only the due, online, switched-on meeting");
+    assert.equal(fake.joins.length, 1);
+    assert.equal(fake.joins[0].name, "Polarein Notetaker");
+    assert.match(fake.joins[0].meetingUrl, /^https:\/\//);
+    for (const id of [inPerson, off, far]) assert.equal(await state(id), null);
+    const s1 = await state(a);
+    assert.equal(s1?.state, "requested");
+    assert.ok(s1?.announcedAt, "the PBS meeting records that the notetaker was announced");
+    assert.deepEqual(s1?.ref, { platform: "jitsi", nativeId: "zz-1" });
+    await nt.notetakerTick(closeTo(1000));
+    assert.equal(fake.joins.length, 1, "never sent twice");
+
+    // States: lobby -> in call, the meeting becomes the bot's recording, lines are saved
+    fake.status = { state: "lobby" };
+    await nt.notetakerTick(closeTo(2000));
+    assert.equal((await state(a))?.state, "lobby");
+    assert.equal((await row(a)).status, "scheduled");
+    const [anaA] = await db.insert(meetingAttendees).values({ meetingId: a, userId: ana.id, displayName: "Ana Rao", addedBy: owner.id }).returning();
+    fake.status = { state: "active" };
+    fake.lines = [
+      { speaker: "Ana Rao", text: "Let's start.", startMs: 1000, endMs: 3000 },
+      { speaker: "Visitor Vik", text: "Hello all.", startMs: 4000, endMs: 5000 },
+      { speaker: "", text: "Unattributed line.", startMs: 6000, endMs: 7000 },
+    ];
+    await nt.notetakerTick(closeTo(3000));
+    await nt.notetakerTick(closeTo(4000)); // the same lines again: saved once
+    const m = await row(a);
+    assert.equal(m.status, "recording");
+    assert.match(m.consentText ?? "", /Polarein Notetaker joined the call as a visible participant/);
+    assert.equal((await state(a))?.state, "in_call");
+    assert.equal((await state(a))?.capture, true);
+    const [t] = await db.select().from(transcripts).where(eq(transcripts.meetingId, a));
+    const segs = await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, t.id));
+    assert.equal(segs.length, 3);
+    const label = (txt: string) => segs.find((s) => s.text === txt)!.speakerLabel;
+    assert.equal(label("Unattributed line."), "them");
+    const people = await db.select().from(meetingAttendees).where(eq(meetingAttendees.meetingId, a));
+    assert.equal(people.find((p) => p.id === anaA.id)?.speakerLabel, label("Let's start."), "a call name that matches an attendee names that attendee");
+    const vik = people.find((p) => p.displayName === "Visitor Vik");
+    assert.equal(vik?.isExternal, true);
+    assert.equal(vik?.speakerLabel, label("Hello all."));
+
+    // The meeting ends: the bot left on its own
+    fake.lines.push({ speaker: "Ana Rao", text: "Bye.", startMs: 9000, endMs: 9500 });
+    fake.status = { state: "left" };
+    await nt.notetakerTick(closeTo(5000));
+    assert.equal((await state(a))?.state, "left");
+    assert.equal((await row(a)).status, "processing", "the meeting is stopped and goes on to its summary");
+    assert.equal((await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, t.id))).length, 4);
+
+    // Retries
+    reset();
+    const r = await plan({ title: "retry" });
+    fake.joinError = new Error("The notetaker service refused the join (500).");
+    await nt.notetakerTick(closeTo(0));
+    let s = await state(r);
+    assert.equal(s?.state, "failed");
+    assert.equal(s?.attempts, 1);
+    assert.match(s?.error ?? "", /refused/);
+    await nt.notetakerTick(closeTo(10_000));
+    assert.equal(fake.joins.length, 1, "waits before trying again");
+    await nt.notetakerTick(closeTo(70_000));
+    assert.equal(fake.joins.length, 2);
+    await nt.notetakerTick(closeTo(140_000));
+    assert.equal(fake.joins.length, 3);
+    assert.equal((await state(r))?.attempts, MAX_AUTO_TRIES);
+    await nt.notetakerTick(closeTo(300_000));
+    assert.equal(fake.joins.length, 3, "gives up after three tries");
+    fake.joinError = null;
+    await nt.retryNotetaker(owner, r); // the person's Retry works at once
+    assert.equal(fake.joins.length, 4);
+    assert.equal((await state(r))?.state, "requested");
+    assert.equal((await state(r))?.attempts, 1);
+
+    // Remove notetaker: it leaves and is not sent again
+    await assert.rejects(() => nt.removeNotetaker(owner, a), /over/);
+    await nt.removeNotetaker(owner, r);
+    assert.equal(fake.leaves, 1);
+    assert.equal((await state(r))?.state, "removed");
+    await nt.notetakerTick(closeTo(400_000));
+    assert.equal(fake.joins.length, 4);
+
+    // A service that isn't set up is not retried by itself; Retry says why when it is still not
+    reset();
+    const u = await plan({ title: "unavailable" });
+    fake.joinError = new bot.BotUnavailable("The notetaker service isn't set up on this server.");
+    await nt.notetakerTick(closeTo(0));
+    assert.equal((await state(u))?.attempts, MAX_AUTO_TRIES);
+    await nt.notetakerTick(closeTo(200_000));
+    assert.equal(fake.joins.length, 1);
+
+    // The switch: off removes a waiting bot, on lets the scheduler send one
+    reset();
+    const sw = await plan({ title: "switch" });
+    await nt.notetakerTick(closeTo(0));
+    fake.status = { state: "lobby" };
+    await nt.notetakerTick(closeTo(1000));
+    await nt.setMeetingNotetaker(owner, sw, false);
+    assert.equal(fake.leaves, 1);
+    assert.equal((await state(sw))?.state, "removed");
+    assert.equal((await row(sw)).options.notetaker, false);
+    await nt.setMeetingNotetaker(owner, sw, true);
+    assert.equal(await state(sw), null, "switching on again clears a removed bot");
+    await nt.notetakerTick(closeTo(2000));
+    assert.equal(fake.joins.length, 2);
+
+    // Cancelled or trashed meetings send the bot away; one that never gets in gives up after the end
+    reset();
+    const c = await plan({ title: "cancel" });
+    await nt.notetakerTick(closeTo(0));
+    fake.status = { state: "lobby" };
+    await svc.cancelMeeting(owner, c);
+    await nt.notetakerTick(closeTo(1000));
+    assert.equal(fake.leaves, 1);
+    assert.equal((await state(c))?.state, "left");
+    reset();
+    const late = await plan({ title: "never admitted" });
+    await nt.notetakerTick(closeTo(0));
+    fake.status = { state: "lobby" };
+    await nt.notetakerTick(at(30 * 60_000 + 16 * 60_000));
+    assert.equal((await state(late))?.state, "failed");
+    assert.match((await state(late))?.error ?? "", /ended before/);
+
+    // Someone already records in the browser: the bot joins as a presence only and saves no second transcript
+    reset();
+    const human = await plan({ title: "human records" });
+    await nt.notetakerTick(closeTo(0));
+    await svc.beginScheduledMeeting(owner, human, { mode: "online", consent: true });
+    fake.status = { state: "active" };
+    fake.lines = [{ speaker: "Ana Rao", text: "From the bot.", startMs: 1000, endMs: 2000 }];
+    await nt.notetakerTick(closeTo(1000));
+    const hs = await state(human);
+    assert.equal(hs?.state, "in_call");
+    assert.equal(hs?.capture, false);
+    const [ht] = await db.select().from(transcripts).where(eq(transcripts.meetingId, human));
+    assert.equal((await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, ht.id))).length, 0);
+  } finally {
+    // Scratch data: the meetings' pages go to the Trash, the scratch workspace stays marked "ZZ".
+    const ids = (await db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ws.id))).map((x) => x.id);
+    for (const id of ids) await db.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, id));
+    const trashed = await db.select({ d: pages.deletedAt }).from(pages).where(eq(pages.workspaceId, ws.id));
+    assert.ok(trashed.every((p) => p.d), "every scratch page is trashed");
+    await nt.notetakerTick(new Date()); // a trashed meeting sends its bot away
+    bot.setBotAdapter(null);
+  }
+});

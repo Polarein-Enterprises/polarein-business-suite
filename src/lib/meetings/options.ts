@@ -19,6 +19,8 @@ export const optionsSchema = z.object({
   reminderMinutes: z.number().refine((n) => (REMINDER_MINUTES as readonly number[]).includes(n), "Pick a reminder time from the list.").optional(),
   dialIn: z.string().trim().max(80).optional(),
   seriesId: z.uuid().optional(),
+  /** MT-23: false keeps Polarein Notetaker out of this meeting; missing follows the organisation's setting. */
+  notetaker: z.boolean().optional(),
 });
 export type MeetingOptions = z.infer<typeof optionsSchema>;
 

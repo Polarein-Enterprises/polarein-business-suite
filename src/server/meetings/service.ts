@@ -16,6 +16,7 @@ import { delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, splitLong, word
 import { db, schema } from "../db";
 import { MEETING_CONTEXT_TYPES, MEETING_STATUSES, type RecordingChannel, type TemplateSnapshot } from "../db/schema";
 import { PLATFORM_IDS } from "../../lib/integrations";
+import { notetakerView } from "../../lib/meetings/notetaker";
 import { occurrenceStarts, optionsSchema, recurrenceSchema } from "../../lib/meetings/options";
 import { zonedToUtc } from "../../lib/reminders";
 import { attachLink } from "./link";
@@ -184,9 +185,9 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
 }
 
 /** The recording and its transcript for a meeting that starts capturing now (live) or was uploaded. */
-async function openRecording(tx: Q, meetingId: string, o: { mode: string; language: MeetingLanguageT; provider: SttProviderId; now: Date; clientInfo?: Record<string, unknown>; upload?: { sourceName: string; declaredBytes: number } }) {
+export async function openRecording(tx: Q, meetingId: string, o: { mode: string; language: MeetingLanguageT; provider: SttProviderId; now: Date; clientInfo?: Record<string, unknown>; upload?: { sourceName: string; declaredBytes: number }; /** The Polarein Notetaker bot captures: no audio pieces here (the bot service keeps its own), so no channels to finalize or repair. */ bot?: boolean }) {
   const kind = o.upload ? "upload" : o.mode === "online" ? "live_tab_and_mic" : "live_mic";
-  const channels: RecordingChannel[] = o.upload ? ["upload"] : o.mode === "online" ? ["mic", "tab"] : ["mic"];
+  const channels: RecordingChannel[] = o.bot ? [] : o.upload ? ["upload"] : o.mode === "online" ? ["mic", "tab"] : ["mic"];
   const [rec] = await tx
     .insert(recordings)
     .values({ meetingId, kind, status: "open", channels, sourceName: o.upload?.sourceName ?? null, declaredBytes: o.upload?.declaredBytes ?? null, clientInfo: o.clientInfo ?? {}, startedAt: o.now })
@@ -1131,6 +1132,7 @@ export async function getMeeting(user: User, meetingId: string) {
       agenda: reveal.agenda ? m.agenda : null,
       location: reveal.agenda ? m.location : null,
       dialIn: reveal.agenda && typeof m.options.dialIn === "string" ? m.options.dialIn : null,
+      notetaker: notetakerView(m, settings),
       options: { waitingRoom: m.options.waitingRoom === true, autoTranscribe: m.options.autoTranscribe === true, reminderMinutes: typeof m.options.reminderMinutes === "number" ? m.options.reminderMinutes : null, seriesId: typeof m.options.seriesId === "string" ? m.options.seriesId : null },
       platform: showLink ? m.platform : "none",
       joinUrl: showLink ? m.joinUrl : null,

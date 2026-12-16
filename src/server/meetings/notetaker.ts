@@ -1,0 +1,250 @@
+/*
+ * 7.3 MT-23 Polarein Notetaker, server side: the scheduler tick (run by server/meetings-worker.ts every 15 s), the
+ * bot's lines into the meeting's transcript, and the person's actions (switch, Retry, Remove). The bot service is behind
+ * notetaker-bot.ts. Spec: docs/spec/7.3.md "MT-23". State is meetings.options.nt (lib/meetings/notetaker.ts).
+ * A meeting the bot took from "scheduled" is recorded by the bot (no audio pieces; its recording row has no channels);
+ * a meeting someone already records in the browser only gets the bot's presence, never a second transcript.
+ * Never logs transcript text.
+ */
+import { and, eq, isNull, lte, sql } from "drizzle-orm";
+import { botConsentText, dueForDispatch, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
+import { db, schema } from "../db";
+import { MeetingError, requireMeeting, workspaceMeta } from "./core";
+import { botAdapter, BotUnavailable, type BotLine } from "./notetaker-bot";
+import { appendTranscriptSegments, heartbeatMeeting, openRecording, providerFor, stopMeeting } from "./service";
+
+const { meetings, pages, recordings, meetingAttendees } = schema;
+type MeetingRow = typeof meetings.$inferSelect;
+
+const nowIso = () => new Date().toISOString();
+
+/** Reads the meeting row under lock, lets `fn` decide the new state (undefined: no change, null: clear), writes it. True if changed. */
+async function mutate(id: string, fn: (m: MeetingRow, nt: Nt | null) => Nt | null | undefined, opts: { options?: (o: Record<string, unknown>) => Record<string, unknown> } = {}) {
+  return db.transaction(async (tx) => {
+    const [m] = await tx.select().from(meetings).where(eq(meetings.id, id)).for("update");
+    if (!m) return false;
+    const next = fn(m, readNt(m.options));
+    if (next === undefined && !opts.options) return false;
+    let options = { ...m.options } as Record<string, unknown>;
+    if (next === null) delete options.nt;
+    else if (next) options.nt = next;
+    if (opts.options) options = opts.options(options);
+    await tx.update(meetings).set({ options, updatedAt: new Date() }).where(eq(meetings.id, id));
+    return true;
+  });
+}
+
+const audit = (m: Pick<MeetingRow, "id" | "workspaceId">, actorId: string | null, action: string, detail: Record<string, unknown> = {}) =>
+  db.insert(schema.auditLog).values({ workspaceId: m.workspaceId, actorId, pageId: m.id, action, detail }).catch(() => undefined);
+
+/* Scheduler ------------------------------------------------------------------------------------------------ */
+
+/** One pass: send bots that are due, then look after the ones in or heading for a call. Returns what it did (for tests). */
+export async function notetakerTick(now = new Date()) {
+  const out = { dispatched: 0, polled: 0 };
+  const settings = new Map<string, Awaited<ReturnType<typeof workspaceMeta>>["settings"]>();
+  const settingsOf = async (ws: string) => settings.get(ws) ?? (settings.set(ws, (await workspaceMeta(ws)).settings), settings.get(ws)!);
+  // Candidates: planned online meetings starting within a minute (or running) that are not over.
+  const planned = await db
+    .select({ m: meetings })
+    .from(meetings)
+    .innerJoin(pages, eq(pages.id, meetings.id))
+    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, lte(meetings.heldAt, new Date(now.getTime() + 60_000)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt)));
+  for (const { m } of planned) {
+    if (!dueForDispatch(now, m, await settingsOf(m.workspaceId))) continue;
+    if (await dispatch(m, (await settingsOf(m.workspaceId)).notetakerName, now)) out.dispatched++;
+  }
+  const active = await db
+    .select({ m: meetings, gone: pages.deletedAt })
+    .from(meetings)
+    .innerJoin(pages, eq(pages.id, meetings.id))
+    .where(sql`${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call')`);
+  for (const { m, gone } of active) {
+    await follow(m, Boolean(gone), (await settingsOf(m.workspaceId)).notetakerName, now).catch((e) => console.error("[notetaker]", m.id, e instanceof Error ? e.message : e));
+    out.polled++;
+  }
+  return out;
+}
+
+/** Sends the bot: the state goes to "requested" first (so two workers never both send), then the service is called. */
+export async function dispatch(m: MeetingRow, name: string, now = new Date(), opts: { manual?: boolean } = {}) {
+  const claimed = await mutate(m.id, (cur, nt) => {
+    if (nt && !["failed", "left", "removed", "skipped"].includes(nt.state)) return undefined; // already on its way
+    if (!opts.manual && cur.status !== "scheduled") return undefined;
+    // The notice: the bot's name in the participant list. PBS keeps the time it was announced.
+    return { state: "requested", since: now.toISOString(), attempts: opts.manual ? 1 : (nt?.attempts ?? 0) + 1, announcedAt: now.toISOString(), name, capture: nt?.capture, speakers: nt?.speakers };
+  });
+  if (!claimed) return false;
+  await audit(m, null, "notetaker.join", { name, manual: Boolean(opts.manual) });
+  const language = m.language;
+  try {
+    const ref = await botAdapter().join({ meetingUrl: m.joinUrl!, platform: m.platform, name, language });
+    await mutate(m.id, (_c, nt) => (nt && nt.state === "requested" ? { ...nt, ref } : undefined));
+  } catch (e) {
+    await fail(m.id, e, now);
+  }
+  return true;
+}
+
+/** A failed join: tried again a minute later, up to MAX_AUTO_TRIES; a service that isn't set up is not retried by itself. */
+async function fail(id: string, e: unknown, now: Date) {
+  const unavailable = e instanceof BotUnavailable;
+  const msg = (e instanceof Error ? e.message : "The notetaker couldn't join.").slice(0, 300);
+  await mutate(id, (_c, nt) => {
+    if (!nt) return undefined;
+    const attempts = unavailable ? MAX_AUTO_TRIES : nt.attempts;
+    return { ...nt, state: "failed" as const, error: msg, attempts, retryAt: attempts < MAX_AUTO_TRIES ? new Date(now.getTime() + RETRY_MS).toISOString() : undefined, since: now.toISOString() };
+  });
+}
+
+/** Looks after one bot: its state, the meeting it belongs to, the lines it has heard. */
+async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) {
+  const nt = readNt(m.options);
+  if (!nt) return;
+  const live = ["scheduled", "recording", "paused"].includes(m.status) && !trashed;
+  if (!nt.ref) {
+    // The join call never came back (the process stopped between claiming and calling): start over.
+    if (now.getTime() - Date.parse(nt.since) > 2 * 60_000) await fail(m.id, new Error("The join request got lost. Try again."), now);
+    return;
+  }
+  const ref = nt.ref;
+  const leave = async (state: NtState, error?: string) => {
+    await botAdapter().leave(ref).catch(() => undefined);
+    await mutate(m.id, (_c, cur) => (cur ? { ...cur, state, error, since: nowIso(), retryAt: undefined, attempts: state === "failed" ? MAX_AUTO_TRIES : cur.attempts } : undefined));
+  };
+  // The meeting was cancelled, trashed or stopped by a person, or it ran long past its end without the bot being let in.
+  if (!live) return leave("left");
+  if (nt.state !== "in_call" && overdue(now, m)) return leave("failed", "The meeting ended before the notetaker was let in.");
+
+  const poll = await botAdapter().poll(ref, nt.cursorMs ?? 0, nt.name ?? name).catch(() => null);
+  if (!poll) return; // the service is busy; the next tick asks again
+  const { bot, lines } = poll;
+
+  if (bot.state === "joining") return;
+  if (bot.state === "lobby") return void (await mutate(m.id, (_c, cur) => (cur && cur.state !== "lobby" ? { ...cur, state: "lobby", since: nowIso(), error: undefined } : undefined)));
+
+  let cur = nt;
+  if (bot.state === "active" || lines.length || nt.state === "in_call") {
+    cur = await enterCall(m, nt, now);
+    await ingest(m, cur, lines);
+    await heartbeatMeeting(m.id);
+  }
+  if (bot.state === "active") return;
+  // The bot left (everyone else left, or the meeting ended) or failed.
+  const captured = cur.capture;
+  if (bot.state === "left") {
+    if (captured) await stopMeeting(null, m.id, "user").catch((e) => console.error("[notetaker] stop", e instanceof Error ? e.message : e));
+    return void (await mutate(m.id, (_c, c) => (c ? { ...c, state: "left", since: nowIso(), error: undefined } : undefined)));
+  }
+  await mutate(m.id, (_c, c) => (c ? { ...c, state: "failed", error: bot.reason ?? "The notetaker couldn't join.", since: nowIso(), retryAt: c.state === "in_call" || c.capture ? undefined : c.attempts < MAX_AUTO_TRIES ? new Date(now.getTime() + RETRY_MS).toISOString() : undefined } : undefined));
+}
+
+/** The bot is in the call: first time, it takes the meeting from "scheduled" and opens the transcript. */
+async function enterCall(m: MeetingRow, nt: Nt, now: Date): Promise<Nt> {
+  if (nt.state === "in_call") return nt;
+  let capture = nt.capture;
+  let offsetMs = nt.offsetMs;
+  if (m.status === "scheduled") {
+    const provider = await providerFor(m.workspaceId);
+    const { settings } = await workspaceMeta(m.workspaceId);
+    const took = await db.transaction(async (tx) => {
+      const moved = await tx
+        .update(meetings)
+        .set({ status: "recording", startedAt: now, heldAt: now, lastHeartbeatAt: now, consentAckBy: m.ownerUserId, consentAckAt: now, consentVersion: settings.consentVersion, consentText: botConsentText(nt.name ?? settings.notetakerName), updatedAt: now })
+        .where(and(eq(meetings.id, m.id), eq(meetings.status, "scheduled")))
+        .returning({ id: meetings.id });
+      if (!moved.length) return false;
+      await openRecording(tx, m.id, { mode: "online", language: m.language, provider, now, clientInfo: { source: "notetaker" }, bot: true });
+      return true;
+    });
+    capture = took;
+    offsetMs = 0;
+  } else if (capture === undefined) capture = false; // someone already records this meeting: presence only
+  if (capture && offsetMs === undefined) {
+    // A second session (Retry mid-meeting): its clock starts at 0, the recording's does not.
+    const [rec] = await db.select({ startedAt: recordings.startedAt }).from(recordings).where(eq(recordings.meetingId, m.id)).limit(1);
+    offsetMs = rec ? Math.max(0, now.getTime() - rec.startedAt.getTime()) : 0;
+  }
+  const next: Nt = { ...nt, state: "in_call", capture, offsetMs, cursorMs: nt.cursorMs ?? 0, since: nowIso(), error: undefined, retryAt: undefined };
+  await mutate(m.id, (_c, cur) => (cur ? next : undefined));
+  return next;
+}
+
+/* Lines into the transcript ---------------------------------------------------------------------------------- */
+
+/**
+ * Saves the bot's confirmed lines on the "tab" channel (everyone else in the call), speakers named after the call's
+ * own display names: a name that matches an attendee names that attendee's label, others become outside attendees.
+ * Idempotent: the transcript ignores a line it already has (same recording, channel and start).
+ */
+export async function ingest(m: Pick<MeetingRow, "id" | "ownerUserId" | "workspaceId">, nt: Nt, lines: BotLine[]) {
+  if (!nt.capture || !lines.length) return;
+  const [rec] = await db.select({ id: recordings.id }).from(recordings).where(and(eq(recordings.meetingId, m.id), sql`${recordings.kind} <> 'upload'`)).limit(1);
+  if (!rec) return;
+  const speakers = { ...(nt.speakers ?? {}) };
+  for (const name of new Set(lines.map((l) => l.speaker).filter(Boolean))) if (!speakers[name]) speakers[name] = await labelSpeaker(m, name, `speaker_${Object.keys(speakers).length + 1}`);
+  await appendTranscriptSegments(m.id, rec.id, "tab", lines.map((l) => ({ startMs: l.startMs, endMs: Math.max(l.endMs, l.startMs + 1), text: l.text, speaker: l.speaker ? speakers[l.speaker] : undefined, language: l.language })), "live", { mode: "online", offsetMs: nt.offsetMs ?? 0 });
+  const cursorMs = Math.max(nt.cursorMs ?? 0, ...lines.map((l) => l.startMs));
+  await mutate(m.id, (_c, cur) => (cur ? { ...cur, speakers, cursorMs } : undefined));
+}
+
+/** Gives a call speaker a transcript label and an attendee to carry it (an existing one with that name, else a new outside one). */
+async function labelSpeaker(m: Pick<MeetingRow, "id" | "ownerUserId">, name: string, label: string) {
+  const people = await db.select({ id: meetingAttendees.id, name: meetingAttendees.displayName, label: meetingAttendees.speakerLabel }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, m.id));
+  const hit = people.find((p) => p.name.trim().toLowerCase() === name.trim().toLowerCase());
+  if (hit?.label) return hit.label; // already named (by a person or an earlier session)
+  if (hit) await db.update(meetingAttendees).set({ speakerLabel: label, updatedAt: new Date() }).where(eq(meetingAttendees.id, hit.id));
+  else await db.insert(meetingAttendees).values({ meetingId: m.id, displayName: name.slice(0, 80), isExternal: true, speakerLabel: label, invitedVia: "none", addedBy: m.ownerUserId });
+  return label;
+}
+
+/* People's actions ------------------------------------------------------------------------------------------- */
+
+const OVER = "This meeting is over; the notetaker can't join it.";
+async function editable(user: Parameters<typeof requireMeeting>[0], id: string) {
+  const a = await requireMeeting(user, id, "edit");
+  if (!["scheduled", "recording", "paused"].includes(a.meeting.status)) throw new MeetingError("CONFLICT", OVER);
+  return a.meeting;
+}
+
+/** The per-meeting switch. Off removes a bot that is waiting or in the call; on again lets the scheduler send one. */
+export async function setMeetingNotetaker(user: Parameters<typeof requireMeeting>[0], id: string, on: boolean) {
+  const m = await editable(user, id);
+  if (!on) await leaveNow(m);
+  await mutate(id, (_c, nt) => (on && nt && ["removed", "skipped"].includes(nt.state) ? null : !on && nt && ["requested", "lobby", "in_call"].includes(nt.state) ? { ...nt, state: "removed", since: nowIso() } : undefined), { options: (o) => ({ ...o, notetaker: on }) });
+  await audit(m, user.id, on ? "notetaker.on" : "notetaker.off");
+}
+
+async function leaveNow(m: MeetingRow) {
+  const nt = readNt(m.options);
+  if (!nt?.ref || !["requested", "lobby", "in_call"].includes(nt.state)) return;
+  try {
+    await botAdapter().leave(nt.ref);
+  } catch {
+    throw new MeetingError("CONFLICT", "Couldn't reach the notetaker service to remove it. Try again.");
+  }
+}
+
+/** "Remove notetaker": the bot leaves now; the meeting keeps what it already heard. */
+export async function removeNotetaker(user: Parameters<typeof requireMeeting>[0], id: string) {
+  const m = await editable(user, id);
+  const nt = readNt(m.options);
+  if (!nt || !["requested", "lobby", "in_call"].includes(nt.state)) throw new MeetingError("CONFLICT", "The notetaker isn't in this call.");
+  await leaveNow(m);
+  await mutate(id, (_c, cur) => (cur ? { ...cur, state: "removed", error: undefined, since: nowIso() } : undefined));
+  await audit(m, user.id, "notetaker.remove");
+}
+
+/** "Retry": sends a bot now, whatever the start time. The meeting's switch goes on if it was off. */
+export async function retryNotetaker(user: Parameters<typeof requireMeeting>[0], id: string) {
+  const m = await editable(user, id);
+  const { settings } = await workspaceMeta(m.workspaceId);
+  const why = noBotReason({ ...m, options: { ...m.options, notetaker: true } }, settings);
+  if (why) throw new MeetingError("VALIDATION", why);
+  await mutate(id, () => undefined, { options: (o) => ({ ...o, notetaker: true }) });
+  const [fresh] = await db.select().from(meetings).where(eq(meetings.id, id));
+  const nt = readNt(fresh.options);
+  if (nt && ["requested", "lobby", "in_call"].includes(nt.state)) throw new MeetingError("CONFLICT", "The notetaker is already in this call.");
+  await dispatch(fresh, settings.notetakerName, new Date(), { manual: true });
+}
+

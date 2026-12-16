@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BotUnavailable, mapVexaStatus, vexaAdapter, vexaLines } from "./notetaker-bot";
+
+test("Vexa statuses map to ours", () => {
+  const s = (x: string, data?: Record<string, unknown>) => mapVexaStatus(x, data);
+  assert.deepEqual(["requested", "joining", "awaiting_admission", "active", "stopping", "completed"].map((x) => s(x).state), ["joining", "joining", "lobby", "active", "left", "left"]);
+  assert.deepEqual(s("failed", { error_details: "admission rejected" }), { state: "failed", reason: "admission rejected" });
+  assert.equal(s("needs_help").state, "failed");
+});
+
+test("only confirmed spoken lines are kept; the bot's own and chat lines are not", () => {
+  const lines = vexaLines([{ speaker: "Ana", text: " Hi ", start: 1.5, end: 2, completed: true }, { speaker: "Ana", text: "draft", start: 3, end: 4, completed: false }, { speaker: "Polarein Notetaker", text: "x", start: 5, end: 6 }, { speaker: "Bo", text: "chat", start: 7, end: 8, source: "chat" }, { speaker: "Cy", text: "", start: 9, end: 10 }], "Polarein Notetaker");
+  assert.deepEqual(lines, [{ speaker: "Ana", text: "Hi", startMs: 1500, endMs: 2000, language: undefined }]);
+});
+
+test("the Vexa adapter sends the link and the bot's name, and says plainly when it isn't set up", async () => {
+  const calls: { method: string; url: string; body: string }[] = [];
+  const f = (async (url: string, init?: RequestInit) => {
+    calls.push({ method: init?.method ?? "GET", url, body: String(init?.body ?? "") });
+    return new Response(JSON.stringify({ native_meeting_id: "abc-defg-hij", platform: "google_meet", status: "active", segments: [{ speaker: "Ana", text: "Hi", start: 1, end: 2, completed: true }] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const a = vexaAdapter({ VEXA_API_URL: "http://127.0.0.1:18056/", VEXA_API_KEY: "k" }, f);
+  const ref = await a.join({ meetingUrl: "https://meet.google.com/abc-defg-hij", platform: "google_meet", name: "Polarein Notetaker", language: "hinglish" });
+  assert.deepEqual(ref, { platform: "google_meet", nativeId: "abc-defg-hij" });
+  assert.equal(calls[0].url, "http://127.0.0.1:18056/bots");
+  assert.deepEqual(JSON.parse(calls[0].body), { platform: "google_meet", meeting_url: "https://meet.google.com/abc-defg-hij", bot_name: "Polarein Notetaker", language: "auto", transcribe_enabled: true });
+  const p = await a.poll(ref, 0, "Polarein Notetaker");
+  assert.equal(p.bot.state, "active");
+  assert.equal(p.lines.length, 1);
+  await a.leave(ref);
+  assert.equal(calls[2].method, "DELETE");
+  await assert.rejects(() => vexaAdapter({}, f).join({ meetingUrl: "https://meet.google.com/x", platform: "google_meet", name: "n", language: "en" }), BotUnavailable);
+});
