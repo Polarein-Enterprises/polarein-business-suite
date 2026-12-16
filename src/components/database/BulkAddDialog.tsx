@@ -16,6 +16,8 @@ import { RowTemplateItems } from "./RowTemplates";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
+import { pick } from "@/components/meetings/start/select";
+import { rankPeople } from "@/lib/people-search";
 
 type Options = Awaited<ReturnType<typeof bulkAddOptions>>;
 type Summary = { people: number; months: number; added: number; skipped: number };
@@ -44,6 +46,8 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
   const [source, setSource] = useState<"teamspace" | "workspace" | "people">("teamspace");
   const [teamspaceId, setTeamspaceId] = useState("");
   const [userIds, setUserIds] = useState<string[]>([]);
+  const [q, setQ] = useState("");
+  const [anchor, setAnchor] = useState<string | null>(null);
   const [personPropId, setPersonPropId] = useState("");
   const [perMonth, setPerMonth] = useState(false);
   const [monthPropId, setMonthPropId] = useState("");
@@ -102,6 +106,7 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
       onClose();
     });
 
+  const shownPeople = rankPeople(opts?.people ?? [], q, (p) => [p.name]);
   const noPersonProp = opts && !opts.personProps.length;
   return (
     <Dialog
@@ -151,27 +156,37 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
               </select>
             ) : null}
             {source === "people" ? (
-              <div className="flex max-h-48 flex-col overflow-y-auto rounded-sm border border-line-input bg-field p-1">
-                <label className="mb-1 flex min-h-8 items-center gap-2 rounded-sm border-b border-line px-2 text-sm text-ink-3 hover:bg-hover">
-                  <input
-                    type="checkbox"
-                    checked={userIds.length === opts.people.length}
-                    onChange={(e) => setUserIds(e.target.checked ? opts.people.map((p) => p.id) : [])}
-                    className="size-4 accent-(--accent)"
-                  />
-                  Everyone ({opts.people.length})
-                </label>
-                {opts.people.map((p) => (
-                  <label key={p.id} className="flex min-h-8 items-center gap-2 rounded-sm px-2 text-base text-ink-2 hover:bg-hover">
+              <div className="flex flex-col gap-1.5">
+                <input type="search" aria-label="Search people" placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} className={fieldClass} />
+                <div className="flex max-h-48 flex-col overflow-y-auto rounded-sm border border-line-input bg-field p-1">
+                  <label className="mb-1 flex min-h-8 items-center gap-2 rounded-sm border-b border-line px-2 text-sm text-ink-3 hover:bg-hover">
                     <input
                       type="checkbox"
-                      checked={userIds.includes(p.id)}
-                      onChange={(e) => setUserIds(e.target.checked ? [...userIds, p.id] : userIds.filter((x) => x !== p.id))}
+                      checked={userIds.length === opts.people.length}
+                      onChange={(e) => setUserIds(e.target.checked ? opts.people.map((p) => p.id) : [])}
                       className="size-4 accent-(--accent)"
                     />
-                    {p.name}
+                    Everyone ({opts.people.length})
                   </label>
-                ))}
+                  {shownPeople.map((p) => (
+                    <label key={p.id} className="flex min-h-8 items-center gap-2 rounded-sm px-2 text-base text-ink-2 hover:bg-hover">
+                      <input
+                        type="checkbox"
+                        checked={userIds.includes(p.id)}
+                        onChange={() => undefined}
+                        // Shift-click selects the range from the last one clicked; a plain or Cmd/Ctrl click toggles one.
+                        onClick={(e) => {
+                          const next = pick(shownPeople.map((x) => x.id), { ids: new Set(userIds), anchor }, p.id, { toggle: true, range: e.shiftKey });
+                          setUserIds([...next.ids]);
+                          setAnchor(next.anchor);
+                        }}
+                        className="size-4 accent-(--accent)"
+                      />
+                      {p.name}
+                    </label>
+                  ))}
+                  {!shownPeople.length ? <p className="px-2 py-1.5 text-sm text-ink-3">No one by that name.</p> : null}
+                </div>
               </div>
             ) : null}
           </fieldset>

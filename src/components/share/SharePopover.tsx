@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
 import { LEVEL_LABEL, LEVELS, type Level } from "@/lib/access";
+import { rankPeople } from "@/lib/people-search";
 import { getShareState, invite, setGeneralAccess, setRestricted, setShare, type ShareEntry, type ShareState } from "@/server/share-actions";
 
 /** Opens the Share popover from elsewhere on the page (the public-link banner's "Manage"). */
@@ -30,15 +31,6 @@ function fromLabel(e: ShareEntry) {
 }
 
 type Opt = { kind: "user" | "teamspace"; id: string; name: string; sub: string; guest?: boolean };
-
-/** Substring match ranks first; otherwise the needle's letters in order ("jsm" finds "John Smith"). */
-function score(hay: string, needle: string) {
-  const i = hay.indexOf(needle);
-  if (i >= 0) return i === 0 ? 0 : 1;
-  let at = 0;
-  for (const c of needle) if ((at = hay.indexOf(c, at) + 1) === 0) return -1;
-  return 2;
-}
 
 function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok: boolean; error?: string }>) => void }) {
   const [q, setQ] = useState("");
@@ -59,13 +51,7 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
   // Who already has access, and how: shown in the list but not selectable.
   const has = useMemo(() => new Map(state.entries.filter((e) => e.kind === "user" || e.kind === "teamspace" || e.kind === "owner").map((e) => [e.id, LEVEL_LABEL[e.level]])), [state.entries]);
   const shown = useMemo(() => {
-    const n = q.trim().toLowerCase();
-    if (!n) return opts;
-    return opts
-      .map((o) => ({ o, s: Math.min(...[o.name, o.sub].map((h) => score(h.toLowerCase(), n)).filter((x) => x >= 0), 9) }))
-      .filter((x) => x.s < 9)
-      .sort((a, b) => a.s - b.s)
-      .map((x) => x.o);
+    return rankPeople(opts, q, (o) => [o.name, o.sub]);
   }, [opts, q]);
   const order = useMemo(() => shown.filter((o) => !has.has(o.id)).map((o) => o.id), [shown, has]);
   const chips = [...sel.ids].map((id) => byId.get(id)).filter((o): o is Opt => Boolean(o));
