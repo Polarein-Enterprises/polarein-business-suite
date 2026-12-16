@@ -66,6 +66,22 @@ Jitsi has no Test button.
 
 ## Setting up each provider
 
+### Local Whisper (free, on this server)
+
+Speech to text without a paid service or a key: whisper.cpp (MIT) runs on the server and PBS separates speakers with sherpa-onnx (Apache-2.0). Nothing leaves the server.
+
+1. Run `scripts/setup-transcription.sh` on the server. On a Mac it uses Homebrew; on Ubuntu/Debian (x86_64 or arm64, also in Docker) it builds whisper.cpp from tag v1.9.6 and installs `ffmpeg`. Models are checked against pinned SHA-256 values.
+2. Put the four lines it prints into the server's `.env`, then restart the web and worker processes:
+   - `WHISPER_BIN` (optional if `whisper-cli` is on PATH), `WHISPER_MODEL` (ggml-large-v3-turbo-q5_0.bin, 574 MB)
+   - `SHERPA_SEGMENTATION_MODEL` (pyannote segmentation-3.0, MIT), `SHERPA_EMBEDDING_MODEL` (3D-Speaker ERes2Net, Apache-2.0). Without these two the transcript has no speaker names.
+3. Settings, Organisation, Meetings: the speech service list shows "Local Whisper" as set up. Press Test Local Whisper; it transcribes 2 seconds of generated sound. With no Deepgram or Sarvam key it is chosen automatically; keys still work and are picked first when set.
+
+How it behaves: uploads are transcribed one at a time in the background. Live meetings show text in about 15-second pieces (expect roughly 20-25 seconds from speech to text). When you stop, the call's audio (the meeting tab online, the room microphone in person) is separated into Speaker 1, 2 and so on; the microphone of the recorder stays their own name. Rename a speaker once and it applies to the whole meeting.
+
+Sizing (CPU only, one transcription at a time): 4 cores and 4 GB RAM free as a floor, 8 cores and 8 GB for comfortable use; about 1 GB for the whisper model in memory, 0.5 GB for the speaker models, 1 GB disk for models plus temporary audio. Measured on an Apple M-series Mac (4 threads, Metal): an 18.7 s English and Hindi clip took 8.5 s end to end including speaker separation, about 2.2 times faster than real time. A plain x86 server without a GPU is slower; expect roughly real time with 4 cores, so a 1-hour upload may take 40-70 minutes. Use `ggml-small-q5_1` (set `WHISPER_MODEL`) on weak hardware: about 3 times faster, less accurate on Hindi.
+
+Limits: no word-level speaker split (a line that two people share goes to the louder one), more than about 6 speakers or similar voices can merge, and Whisper may write Hindi in Roman letters. Languages: English, Hindi and mixed (the language is detected for each piece).
+
 ### Anthropic (AI notes)
 
 1. Sign in to the Anthropic console with the organisation's account.
