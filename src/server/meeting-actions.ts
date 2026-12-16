@@ -86,6 +86,7 @@ export const reportGap = async (recordingId: string, gap: { channel: string; sta
 export const updateMeetingDetails = async (id: string, patch: unknown) => run((u) => svc.updateMeetingDetails(u, id, patch), "/meetings");
 export const setMeetingAttendees = async (id: string, list: unknown) => run((u) => svc.setMeetingAttendees(u, id, list));
 export const assignSpeaker = async (id: string, label: string, attendeeId: string | null) => run((u) => svc.assignSpeaker(u, id, label, attendeeId));
+export const assignSpeakerByName = async (id: string, label: string, name: string) => run((u) => svc.assignSpeakerByName(u, id, label, name));
 export const deleteMeeting = async (id: string) => run((u) => svc.deleteMeeting(u, id), "/meetings");
 export const restoreMeeting = async (id: string) => run((u) => svc.restoreMeeting(u, id), "/meetings");
 export const deleteMeetingForever = async (id: string) => run((u) => svc.deleteMeetingForever(u, id), "/meetings");

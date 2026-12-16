@@ -34,7 +34,7 @@ export class RetryLater extends Error {
   }
 }
 const SUMMARY_DELAYS = [30_000, 120_000, 600_000];
-const WAIT_FOR_REPAIRS_MS = 60_000;
+const WAIT_FOR_REPAIRS_MS = 5 * 60_000; // gap repair and speaker separation of a long recording
 
 /* Context ---------------------------------------------------------------------------------------------- */
 

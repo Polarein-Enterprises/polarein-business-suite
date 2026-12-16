@@ -138,7 +138,12 @@ export async function repairGaps(recordingId: string, attempt: number) {
  * online, the room mic in person) is separated over its whole file and its lines become speaker_1, speaker_2...
  * The "us" mic line stays the recorder. Echo is suppressed first, because it needs the "us"/"them" labels.
  */
-async function relabelSpeakers(meetingId: string) {
+export async function relabelSpeakers(meetingId: string) {
+  await relabelSharedChannel(meetingId);
+  await relabelMic(meetingId);
+}
+
+async function relabelSharedChannel(meetingId: string) {
   const { diarizationAvailable, diarize, assignSpeakers } = await import("../../../server/stt/diarize");
   const [row] = await db.select({ m: meetings, t: transcripts }).from(meetings).innerJoin(transcripts, eq(transcripts.meetingId, meetings.id)).where(eq(meetings.id, meetingId));
   if (!row || row.t.provider !== "whisper" || !diarizationAvailable()) return;
@@ -160,6 +165,54 @@ async function relabelSpeakers(meetingId: string) {
     for (const [i, x] of segs.entries()) {
       const label = keep.get(out[i].speaker!)!;
       if (label !== x.speakerLabel) await db.update(schema.transcriptSegments).set({ speakerLabel: label }).where(eq(schema.transcriptSegments.id, x.id));
+    }
+  } finally {
+    await rm(wav, { force: true });
+  }
+}
+
+/**
+ * A live recording's mic is labelled "us" line by line, but one mic often carries several people. At Stop the whole mic
+ * file is separated; the owner's voice (matched to their voice profile) stays "us", every other voice becomes mic_1,
+ * mic_2... by first appearance ("Speaker 1", "Speaker 2"), and suggestSpeakers then names the ones with a profile.
+ * One voice only: nothing changes. Safe to run again (it starts from "us" and mic_N lines).
+ */
+export async function relabelMic(meetingId: string) {
+  const { diarizationAvailable, diarize, assignSpeakers } = await import("../../../server/stt/diarize");
+  if (!diarizationAvailable()) return;
+  const [row] = await db.select({ m: meetings, t: transcripts }).from(meetings).innerJoin(transcripts, eq(transcripts.meetingId, meetings.id)).where(eq(meetings.id, meetingId));
+  if (!row || row.m.mode !== "online") return;
+  const [rec] = await db.select().from(recordings).where(and(eq(recordings.meetingId, meetingId), sql`${recordings.kind} <> 'upload'`)).limit(1);
+  const file = rec?.finalFiles.mic;
+  if (!file) return;
+  const { suppressEchoSegments } = await import("./service");
+  await suppressEchoSegments(db, row.t.id);
+  const all = await db.select().from(schema.transcriptSegments).where(and(eq(schema.transcriptSegments.transcriptId, row.t.id), eq(schema.transcriptSegments.channel, "mic"), eq(schema.transcriptSegments.isSuppressed, false)));
+  const segs = all.filter((x) => x.speakerLabel === "us" || /^mic_\d+$/.test(x.speakerLabel));
+  if (!segs.length) return;
+  const wav = path.join(recordingDir(row.m.workspaceId, rec.id), "diarize-mic.wav");
+  try {
+    await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
+    const turns = await diarize(wav, rec.durationMs ?? row.m.recordedMs);
+    const out = assignSpeakers(segs.map((x) => ({ startMs: x.startMs, endMs: x.endMs, text: x.text })), turns);
+    const cluster = segs.map((_, i) => out[i].speaker!);
+    let label = new Map<string, string>(); // cluster -> final label
+    if (new Set(cluster).size < 2) label = new Map(cluster.map((c) => [c, "us"]));
+    else {
+      // The owner's own voice stays "us" when their voice profile matches one of the clusters.
+      let ownerCluster: string | null = null;
+      const owner = (await attendeeProfiles(meetingId, row.m.ownerUserId))[0];
+      if (owner && embeddingAvailable()) {
+        const pcm = wavPcm(await readFile(wav));
+        const vecs = await clusterVectors(pcm, segs.map((x, i) => ({ label: cluster[i], start_ms: x.startMs, end_ms: x.endMs })));
+        ownerCluster = assignProfiles(vecs, [owner])[0]?.label ?? null;
+      }
+      let n = 0;
+      for (const c of new Set(cluster)) label.set(c, c === ownerCluster ? "us" : `mic_${++n}`);
+    }
+    for (const [i, x] of segs.entries()) {
+      const to = label.get(cluster[i])!;
+      if (to !== x.speakerLabel) await db.update(schema.transcriptSegments).set({ speakerLabel: to }).where(eq(schema.transcriptSegments.id, x.id));
     }
   } finally {
     await rm(wav, { force: true });
@@ -292,9 +345,9 @@ export async function embedVoiceProfile(profileId: string) {
 }
 
 /** Invited people with a ready voice profile: [{ id: attendee id, vec }]. */
-export async function attendeeProfiles(meetingId: string): Promise<Profile[]> {
+export async function attendeeProfiles(meetingId: string, onlyUserId?: string): Promise<Profile[]> {
   const { readEmbedding } = await import("./admin");
-  const rows = await db.select({ a: meetingAttendees, p: voiceProfiles }).from(meetingAttendees).innerJoin(voiceProfiles, eq(voiceProfiles.userId, meetingAttendees.userId)).where(and(eq(meetingAttendees.meetingId, meetingId), eq(voiceProfiles.status, "ready")));
+  const rows = await db.select({ a: meetingAttendees, p: voiceProfiles }).from(meetingAttendees).innerJoin(voiceProfiles, eq(voiceProfiles.userId, meetingAttendees.userId)).where(and(eq(meetingAttendees.meetingId, meetingId), eq(voiceProfiles.status, "ready"), onlyUserId ? eq(meetingAttendees.userId, onlyUserId) : undefined));
   return rows.filter((r) => r.p.embedding && r.p.modelVersion === MODEL_VERSION).map((r) => ({ id: r.a.id, vec: readEmbedding(r.p.embedding!) }));
 }
 
@@ -316,32 +369,40 @@ export async function suggestSpeakers(meetingId: string) {
   const profiles = await attendeeProfiles(meetingId);
   const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
   const [rec] = await db.select().from(recordings).where(eq(recordings.meetingId, meetingId)).limit(1);
-  const channel = m?.mode === "online" ? "tab" : "mic";
-  const file = rec && (rec.kind === "upload" ? rec.finalFiles.upload : rec.finalFiles[channel] ?? rec.finalFiles.mic);
-  if (!profiles.length || !file) return;
-  const segs = await db.execute<{ speaker_label: string; start_ms: number; end_ms: number }>(sql`select s.speaker_label, s.start_ms, s.end_ms from transcript_segments s join transcripts t on t.id = s.transcript_id where t.meeting_id = ${meetingId} and s.speaker_label like 'speaker\_%' and not s.is_suppressed order by s.start_ms`);
+  if (!profiles.length || !rec) return;
+  // Separated voices: speaker_N (the shared channel) and mic_N (people at the recorder's microphone).
+  const segs = await db.execute<{ speaker_label: string; channel: string; start_ms: number; end_ms: number }>(sql`select s.speaker_label, s.channel, s.start_ms, s.end_ms from transcript_segments s join transcripts t on t.id = s.transcript_id where t.meeting_id = ${meetingId} and s.speaker_label ~ '^(speaker|mic)_[0-9]+$' and not s.is_suppressed order by s.start_ms`);
   const rows = [...segs];
-  if (!rows.length) return;
-  const wav = path.join(recordingDir(m.workspaceId, rec.id), "match.wav");
-  try {
-    await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
-    const pcm = wavPcm(await readFile(wav));
-    const vecs: { label: string; vec: number[] }[] = [];
-    for (const label of new Set(rows.map((r) => r.speaker_label))) {
-      // up to 40 s of that speaker's own lines, joined
-      const parts: Buffer[] = [];
-      let have = 0;
-      for (const r of rows.filter((x) => x.speaker_label === label)) {
-        if (have >= 40_000) break;
-        const piece = pcm.subarray(Math.max(0, Math.round(r.start_ms * 32)) & ~1, Math.round(r.end_ms * 32) & ~1);
-        parts.push(piece);
-        have += piece.length / 32;
-      }
-      const e = have >= 1500 ? await embedPcm(Buffer.concat(parts)) : null;
-      if (e) vecs.push({ label, vec: e });
+  const vecs: { label: string; vec: number[] }[] = [];
+  for (const channel of new Set(rows.map((r) => r.channel))) {
+    const file = rec.kind === "upload" ? rec.finalFiles.upload : rec.finalFiles[channel as RecordingChannel];
+    if (!file) continue;
+    const wav = path.join(recordingDir(m.workspaceId, rec.id), `match-${channel}.wav`);
+    try {
+      await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
+      vecs.push(...(await clusterVectors(wavPcm(await readFile(wav)), rows.filter((r) => r.channel === channel))));
+    } finally {
+      await rm(wav, { force: true });
     }
-    for (const mt of assignProfiles(vecs, profiles)) await nameSpeaker(meetingId, mt.id, mt.label);
-  } finally {
-    await rm(wav, { force: true });
   }
+  for (const mt of assignProfiles(vecs, profiles)) await nameSpeaker(meetingId, mt.id, mt.label);
+}
+
+/** One voice vector per label from up to 40 s of that label's own lines (16 kHz mono PCM); labels with under 1.5 s are left out. */
+async function clusterVectors(pcm: Buffer, rows: { label?: string; speaker_label?: string; start_ms: number; end_ms: number }[]): Promise<{ label: string; vec: number[] }[]> {
+  const lab = (r: (typeof rows)[number]) => (r.label ?? r.speaker_label)!;
+  const vecs: { label: string; vec: number[] }[] = [];
+  for (const label of new Set(rows.map(lab))) {
+    const parts: Buffer[] = [];
+    let have = 0;
+    for (const r of rows.filter((x) => lab(x) === label)) {
+      if (have >= 40_000) break;
+      const piece = pcm.subarray(Math.max(0, Math.round(r.start_ms * 32)) & ~1, Math.round(r.end_ms * 32) & ~1);
+      parts.push(piece);
+      have += piece.length / 32;
+    }
+    const e = have >= 1500 ? await embedPcm(Buffer.concat(parts)) : null;
+    if (e) vecs.push({ label, vec: e });
+  }
+  return vecs;
 }

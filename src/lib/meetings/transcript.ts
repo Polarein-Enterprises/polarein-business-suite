@@ -99,6 +99,8 @@ export function speakerName(label: string, owners: Map<string, string>, mode: st
   if (label === "us") return recorderName ?? "Us";
   if (label === "them") return "Them";
   if (label === "room") return "Room";
+  const mic = /^mic_(\d+)$/.exec(label)?.[1]; // another voice at the recorder's own microphone
+  if (mic) return `Speaker ${mic}`;
   const n = /^speaker_(\d+)$/.exec(label)?.[1];
   if (n) return mode === "online" || mode === "phone_call" ? `Client speaker ${n}` : `Speaker ${n}`;
   return "Unknown speaker";

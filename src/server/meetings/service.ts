@@ -293,6 +293,20 @@ export async function assignSpeaker(user: User, meetingId: string, speakerLabel:
   });
 }
 
+/** "Who is this?" for someone who isn't on the list: the attendee with that name (else a new outside one) owns the label. */
+export async function assignSpeakerByName(user: User, meetingId: string, speakerLabel: string, rawName: string) {
+  await requireMeeting(user, meetingId, "edit");
+  const label = z.string().trim().min(1).max(40).parse(speakerLabel);
+  const name = z.string().trim().min(1, "Type a name.").max(80).parse(rawName);
+  await db.transaction(async (tx) => {
+    const people = await tx.select({ id: meetingAttendees.id, name: meetingAttendees.displayName }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId));
+    const hit = people.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+    await tx.update(meetingAttendees).set({ speakerLabel: null, updatedAt: new Date() }).where(and(eq(meetingAttendees.meetingId, meetingId), eq(meetingAttendees.speakerLabel, label)));
+    if (hit) await tx.update(meetingAttendees).set({ speakerLabel: label, updatedAt: new Date() }).where(eq(meetingAttendees.id, hit.id));
+    else await tx.insert(meetingAttendees).values({ meetingId, displayName: name, isExternal: true, speakerLabel: label, invitedVia: "none", addedBy: user.id });
+  });
+}
+
 /* Scheduled meetings (plan phase A): planned before they are held, no consent or recording until started ---------- */
 
 export const scheduleSchema = z.object({
