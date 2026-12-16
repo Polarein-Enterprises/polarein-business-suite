@@ -30,6 +30,8 @@ import { ContextChip } from "../list/MeetingRow";
 import { statusChip, timeText, type Tone } from "../list/sections";
 import { BeginDialog, RescheduleDialog } from "./Planned";
 import { MoveDialog } from "./MoveDialog";
+import { HistoryPanel } from "@/components/page-tools/HistoryPanel";
+import { AskBox } from "@/components/meetings/list/AskBox";
 import { LiveMeeting } from "../live/LiveMeeting";
 import { ActionItems } from "./ActionItems";
 import { AudioPlayer, Retention, type AudioHandle } from "./Audio";
@@ -57,7 +59,7 @@ export function MeetingPage({ view, people, me, initial, teamspaces, consentText
   const { status: toast, show } = useUndo(6000);
   const fail = (m: string) => show(m);
   const live = view.meeting.status === "recording" || view.meeting.status === "paused";
-  const header = <Header view={view} me={me} teamspaces={teamspaces} consentText={consentText} fail={fail} onChanged={() => router.refresh()} />;
+  const header = <Header view={view} me={me} teamspaces={teamspaces} consentText={consentText} notify={show} fail={fail} onChanged={() => router.refresh()} />;
   return (
     <div className="mx-auto w-full max-w-[1200px]">
       {live ? <LiveMeeting view={view} header={header} fail={fail} /> : <Finished view={view} header={header} people={people} me={me} initial={initial} notify={show} fail={fail} />}
@@ -69,10 +71,10 @@ export function MeetingPage({ view, people, me, initial, teamspaces, consentText
 type Teamspaces = { id: string; name: string; canAdd: boolean }[];
 const menuItem = "flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11";
 
-function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: View; me: Me; teamspaces: Teamspaces; consentText: string; fail: (m: string) => void; onChanged: () => void }) {
+function Header({ view, me, teamspaces, consentText, notify, fail, onChanged }: { view: View; me: Me; teamspaces: Teamspaces; consentText: string; notify: (m: string) => void; fail: (m: string) => void; onChanged: () => void }) {
   const router = useRouter();
   const [title, setTitle] = useState(view.title);
-  const [dialog, setDialog] = useState<"trash" | "transfer" | "move" | "reschedule" | "cancel" | "begin" | null>(null);
+  const [dialog, setDialog] = useState<"trash" | "transfer" | "move" | "reschedule" | "cancel" | "begin" | "history" | "ask" | null>(null);
   // "?begin=1" (the Record this? pop-up) opens Begin recording; it still asks for the consent tick.
   useEffect(() => {
     if (view.meeting.status === "scheduled" && view.level === "full" && new URLSearchParams(window.location.search).get("begin") === "1") (setDialog("begin"), window.history.replaceState(null, "", window.location.pathname));
@@ -100,7 +102,16 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
           {view.level === "full" ? <MeetingShare view={view} fail={fail} /> : null}
           {menu ? (
             <Popover align="end" className="w-60 p-1" trigger={<IconButton label="More" icon={<IconMore size={16} />} />}>
+              {view.summary && view.scope.summary ? (
+                <>
+                  <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((t) => navigator.clipboard.writeText(t)).then(() => notify("Copied as Markdown"), () => fail("Couldn't copy the notes."))} className={menuItem}>Copy as Markdown</button>
+                  <a href={`/api/meetings/${view.id}/notes?format=file`} className={menuItem}>Export Markdown</a>
+                  <a href={`/api/meetings/${view.id}/notes?format=doc`} className={menuItem}>Export Word</a>
+                </>
+              ) : null}
               <a href={`/meetings/${view.id}/export`} target="_blank" rel="noopener" className={menuItem}>Export PDF…</a>
+              {view.summary && view.scope.summary && view.level === "full" ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>Version history</button> : null}
+              {view.summary && view.scope.summary ? <button type="button" onClick={() => setDialog("ask")} className={menuItem}>Ask about this meeting…</button> : null}
               {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void navigator.clipboard.writeText("This meeting is being recorded")} className={menuItem}>Copy recording notice for the call chat</button> : null}
               {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>Add to calendar (.ics)</a> : null}
               {planned && view.level === "full" ? (
@@ -187,6 +198,8 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
       <TransferOwner view={view} open={dialog === "transfer"} onOpenChange={(o) => setDialog(o ? "transfer" : null)} fail={fail} onDone={() => (onChanged(), router.refresh())} />
       <MoveDialog view={view} teamspaces={teamspaces} open={dialog === "move"} onOpenChange={(o) => setDialog(o ? "move" : null)} fail={fail} onDone={onChanged} />
       <RescheduleDialog view={view} open={dialog === "reschedule"} onOpenChange={(o) => setDialog(o ? "reschedule" : null)} fail={fail} onDone={onChanged} />
+      <HistoryPanel pageId={view.id} open={dialog === "history"} onOpenChange={(o) => setDialog(o ? "history" : null)} locked={false} />
+      <Dialog open={dialog === "ask"} onOpenChange={(o) => setDialog(o ? "ask" : null)} title="Ask about this meeting"><AskBox meetingId={view.id} /></Dialog>
       <BeginDialog view={view} consentText={consentText} open={dialog === "begin"} onOpenChange={(o) => setDialog(o ? "begin" : null)} />
       <Dialog
         open={dialog === "cancel"}

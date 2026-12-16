@@ -13,7 +13,8 @@ import { serviceToken } from "../lib/collab-token";
 export type AppendBlock =
   | { type: "paragraph"; text: string; href?: string; children?: AppendBlock[] }
   | { type: "heading"; text: string; level?: 1 | 2 | 3; children?: AppendBlock[] }
-  | { type: "bulletListItem" | "quote" | "toggleListItem"; text: string; children?: AppendBlock[] }
+  /** `suffix`: a linked clock time after the text (the notes link each point to the transcript). */
+  | { type: "bulletListItem" | "quote" | "toggleListItem"; text: string; suffix?: { text: string; href: string }; children?: AppendBlock[] }
   | { type: "checkListItem"; text: string; checked?: boolean; children?: AppendBlock[] }
   | { type: "divider" }
   | { type: "image" | "audio" | "video" | "file"; url: string; name: string }
@@ -32,6 +33,7 @@ function containerOf(b: AppendBlock): Y.XmlElement {
   } else if ("text" in b) {
     const text = new Y.XmlText();
     text.insert(0, b.text, b.type === "paragraph" && b.href ? { link: { href: b.href } } : undefined);
+    if ("suffix" in b && b.suffix) text.insert(b.text.length, ` ${b.suffix.text}`, { link: { href: b.suffix.href } });
     node.insert(0, [text]);
     // ProseMirror attrs keep their JS types (level is a number, checked a boolean).
     if (b.type === "heading") node.setAttribute("level", (b.level ?? 2) as never);

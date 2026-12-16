@@ -16,7 +16,7 @@ export const MAX_POINTS = 25;
 export const MAX_ACTIONS = 40;
 export const MAX_HEADLINES = 6;
 export const MAX_HEADLINE_BULLETS = 2;
-export const MAX_FACTS = 80;
+export const MAX_FACTS = 300;
 export const NEXT_STEPS = 3;
 
 export type PromptSegment = { id: string; startMs: number; speaker: string; text: string };
@@ -42,7 +42,8 @@ The notes have these parts:
 - headlines: 3 to 6 takeaways, each a heading that is itself a short sentence stating the takeaway (for example "All task tracking stays in Notion" or "Note taker isn't configured for clients yet"), never a topic label like "Current status" or "Feedback". Under each, 1 or 2 short bullets of at most 25 words. This is the summary.
 - action_items: every action item in the meeting, the most important first (the first three become the Next steps). Give at least the owner and due date whenever they were said.
 - decisions: each decision, one line.
-- key_facts: 10 to 30 concrete statements in the order they came up, each naming who said or did what, with the numbers, names, dates, tools and amounts. Not vague summaries: "@Kasif said Whisper Flow connects to WhatsApp, Gmail and a CRM", not "Tools were compared".
+- key_facts: the complete chronological record, the most complete part of the notes, two to four times as long as the headlines. One short sentence per fact, in the order they came up: every point raised, who said it, every number, name, tool, date, amount, example, objection and question. Roughly one fact per 20 to 30 seconds of conversation (15 to 40 for a six-minute talk, 60 or more for an hour). Not vague summaries: "@Kasif said Whisper Flow connects to WhatsApp, Gmail and a CRM", not "Tools were compared". Never stop early to save space.
+- open_questions: questions raised and left unanswered.
 Rules:
 1. Use only what the transcript and notes support. Never invent facts, names, numbers, owners or dates. If a word is uncertain, say so inline, for example "(name unclear)".
 2. Plain, short sentences. No filler, no praise, no remarks about the meeting itself.
@@ -127,7 +128,8 @@ export const NOTES_TOOL = {
         },
       },
       decisions: { type: "array", maxItems: MAX_POINTS, items: { type: "object", properties: { text: { type: "string" }, segment_ids: refs, decided_by: nullableStr }, required: ["text", "segment_ids"] } },
-      key_facts: { type: "array", maxItems: MAX_FACTS, description: "10 to 30 concrete statements in chronological order, each naming who said or did what.", items: { type: "object", properties: { text: { type: "string" }, segment_ids: refs }, required: ["text"] } },
+      key_facts: { type: "array", maxItems: MAX_FACTS, description: "The complete chronological record: one short sentence per point raised, example, number, name, tool, objection, naming who said it. About one per 20 to 30 seconds of conversation; 15 to 40 for a six-minute talk.", items: { type: "object", properties: { text: { type: "string" }, segment_ids: refs }, required: ["text"] } },
+      open_questions: { type: "array", maxItems: MAX_POINTS, description: "Questions left unanswered.", items: { type: "object", properties: { text: { type: "string" }, segment_ids: refs }, required: ["text"] } },
       language: { type: "string", enum: ["en", "hi"] },
     },
     required: ["headlines", "action_items", "decisions", "key_facts"],
@@ -190,7 +192,7 @@ export function notesRequest(model: string, system: ReturnType<typeof systemBloc
     messages: [
       {
         role: "user" as const,
-        content: `Call the ${NOTES_TOOL.name} tool: a title, 3 to 6 headlines (the summary${notesOnly ? ", written from the notes only: say so in the first bullet" : ""}), every action item with owner and due date as said (up to ${MAX_ACTIONS}), the decisions, and 10 to 30 concrete key facts in chronological order.`,
+        content: `Call the ${NOTES_TOOL.name} tool: a title, 3 to 6 headlines (the summary${notesOnly ? ", written from the notes only: say so in the first bullet" : ""}), every action item with owner and due date as said (up to ${MAX_ACTIONS}), the decisions, the complete chronological key facts (every point, who said it, every number and name; two to four times as long as the headlines), and any open questions.`,
       },
     ],
   };
@@ -247,7 +249,7 @@ export function parseNotes(input: unknown, refs: Map<string, string>) {
     keyPoints,
     keyFacts,
     decisions: o.decisions.slice(0, MAX_POINTS).map((d, i) => ({ id: `d${i + 1}`, text: str(rec(d).text, 500), segment_ids: refsTo(rec(d).segment_ids, refs) })).filter((d) => d.text),
-    openQuestions: [] as { id: string; text: string; segment_ids: string[]; by: string | null; when: string | null }[],
+    openQuestions: arr(o.open_questions).slice(0, MAX_POINTS).map((q, i) => ({ ...point(q, `q${i + 1}`), by: null as string | null, when: null as string | null })).filter((q) => q.text),
     followUps: [] as { id: string; text: string; segment_ids: string[]; by: string | null; when: string | null }[],
     sections: keyFacts.length ? [{ id: "kf", title: "Key facts", items: keyFacts.map((f) => ({ ...f, by: null, when: null })) }] : [],
     actionItems: o.action_items

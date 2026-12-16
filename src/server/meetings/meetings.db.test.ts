@@ -42,6 +42,7 @@ const claude = createServer((req, res) => {
               { heading: "Version 2 ships on Monday", bullets: [{ text: "The banner goes to the client first", segment_ids: refs.slice(1, 2) }] },
               { heading: "Tracking stays in the tasks table", bullets: [{ text: "Nothing moves to email", segment_ids: [] }] },
             ],
+            open_questions: [{ text: "Who tests the banner?", segment_ids: [] }],
             key_facts: [{ text: "Member said the login key expired (name unclear)", segment_ids: refs.slice(0, 1) }, { text: "Owner Person will send the banner by Friday", segment_ids: [] }],
             decisions: [{ text: "Ship v2 on Monday", segment_ids: refs.slice(1, 2) }],
             action_items: [
@@ -255,7 +256,9 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.ok(blocks1.some((b) => b.type === "divider"));
     const toggle1 = blocks1.find((b) => b.type === "toggleListItem");
     assert.equal(text(toggle1), "Full notes");
-    assert.deepEqual(toggle1.children.map(text), ["Action items", "Fix the login bug · @Member · Dec 16, 2026", "Send the revised banner to the client · @Owner Person · by Friday", "Detailed notes", "Decisions", "Ship v2 on Monday", "Key facts", "Member said the login key expired (name unclear)", "Owner Person will send the banner by Friday"]);
+    assert.deepEqual(toggle1.children.map(text), ["Action items", "Fix the login bug · @Member · Dec 16, 2026", "Send the revised banner to the client · @Owner Person · by Friday", "Detailed notes", "Decisions", "Ship v2 on Monday", "Key facts", "Member said the login key expired (name unclear)", "Owner Person will send the banner by Friday", "Open questions", "Who tests the banner?"]);
+    const linked = toggle1.children.find((b: any) => text(b).startsWith("Member said"));
+    assert.match(JSON.stringify(linked.content), /"type":"link","href":"\/meetings\/[0-9a-f-]+\?seg=[0-9a-f-]+"/, "a fact that cites a line links to the transcript at that moment");
     const enhanced = view.notepad!.enhancedContent as { id: string; ai?: boolean }[];
     assert.deepEqual(enhanced.filter((b) => b.id === "n1"), [notes[0]]);
     assert.ok(enhanced.some((b) => b.ai));

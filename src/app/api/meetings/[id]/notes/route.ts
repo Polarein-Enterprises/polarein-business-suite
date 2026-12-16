@@ -1,0 +1,27 @@
+/*
+ * GET /api/meetings/<id>/notes?format=md (text, for Copy) | file (Markdown download) | doc: the meeting's notes page (its own body) as Markdown, or as an HTML file Word opens.
+ * Who may: whoever the meeting's notes are shared with (scope.summary), unless Settings ▸ Security limits export.
+ */
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/server/db";
+import { stateToHTML, stateToMarkdown } from "@/server/blocknote";
+import { meetingAccess } from "@/server/meetings/core";
+import { EXPORT_OFF, exportAllowed } from "@/server/org-security";
+import { getCurrentUser } from "@/server/session";
+import { fileName } from "@/lib/md-tree";
+
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const user = await getCurrentUser();
+  const a = await meetingAccess(user, id);
+  if (!a || a.deletedAt || !a.scope.summary) return Response.json({ error: "Not found" }, { status: 404 });
+  const format = new URL(request.url).searchParams.get("format");
+  if (!(await exportAllowed(user))) return Response.json({ error: EXPORT_OFF }, { status: 403 });
+  const [doc] = await db.select({ state: schema.pageDocs.state }).from(schema.pageDocs).where(eq(schema.pageDocs.pageId, id));
+  const name = fileName(a.title || "Meeting notes");
+  const send = (body: string, ext: string, type: string, inline = false) =>
+    new Response(body, { headers: { "content-type": type, "cache-control": "no-store", ...(inline ? {} : { "content-disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]|"/g, "_")}.${ext}"; filename*=UTF-8''${encodeURIComponent(`${name}.${ext}`)}` }) } });
+  if (format === "doc") return send(`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${name}</title></head><body>${await stateToHTML(doc?.state)}</body></html>`, "doc", "application/msword");
+  const md = await stateToMarkdown(doc?.state);
+  return format === "md" ? send(md, "md", "text/markdown; charset=utf-8", true) : send(md, "md", "text/markdown; charset=utf-8");
+}

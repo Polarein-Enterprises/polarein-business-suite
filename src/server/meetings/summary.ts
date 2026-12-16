@@ -172,7 +172,7 @@ export async function runSummary(summaryId: string, attempt: number) {
 export async function writeNotesPage(meetingId: string, ctx: Awaited<ReturnType<typeof contextFor>>, parsed: ReturnType<typeof parseNotes>) {
   try {
     const [row] = await db.select({ title: pages.title, props: pages.props }).from(pages).where(eq(pages.id, meetingId));
-    const blocks = notesBlocks(parsed, { title: row?.title || parsed.title || "", heldAt: ctx.m.heldAt, timeZone: ctx.facts.timeZone });
+    const blocks = notesBlocks(parsed, { title: row?.title || parsed.title || "", heldAt: ctx.m.heldAt, timeZone: ctx.facts.timeZone, link: { meetingId, startOf: (id) => ctx.segs.find((x) => x.id === id)?.startMs } });
     await db.execute(sql`insert into page_versions (page_id, state, editor_ids) select page_id, state, '{}'::uuid[] from page_docs where page_id = ${meetingId}`);
     await appendBlocks(meetingId, blocks, true);
     await db.update(pages).set({ props: { ...(row?.props ?? {}), notesAt: Date.now() } }).where(eq(pages.id, meetingId));
@@ -193,9 +193,11 @@ export async function backfillNotesPages() {
   for (const r of rows) {
     const items = await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, r.s.meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`);
     const { timeZone } = await workspaceMeta(r.ws);
-    const facts = [...r.s.sections.flatMap((x) => x.items), ...r.s.openQuestions.map((q) => ({ ...q, text: `Open question: ${q.text}` })), ...r.s.followUps.map((q) => ({ ...q, text: `Follow-up: ${q.text}` }))];
+    const facts = [...r.s.sections.flatMap((x) => x.items), ...r.s.followUps.map((q) => ({ ...q, text: `Follow-up: ${q.text}` }))];
+    const segs = await db.select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, r.s.meetingId));
+    const starts = new Map(segs.map((x) => [x.id, x.startMs]));
     const topics = r.s.topics.length ? r.s.topics : [{ title: "Summary", points: r.s.keyPoints }];
-    const blocks = notesBlocks({ topics, decisions: r.s.decisions, keyFacts: facts, actionItems: items.map((i) => ({ text: i.text, ownerName: i.ownerName, dueText: i.dueText, dueDate: i.dueDate })) }, { title: r.title, heldAt: r.heldAt, timeZone });
+    const blocks = notesBlocks({ topics, decisions: r.s.decisions, keyFacts: facts, openQuestions: r.s.openQuestions, actionItems: items.map((i) => ({ text: i.text, ownerName: i.ownerName, dueText: i.dueText, dueDate: i.dueDate })) }, { title: r.title, heldAt: r.heldAt, timeZone, link: { meetingId: r.s.meetingId, startOf: (id) => starts.get(id) } });
     await appendBlocks(r.s.meetingId, blocks, true);
     await db.update(pages).set({ props: sql`coalesce(${pages.props}, '{}'::jsonb) || ${JSON.stringify({ notesAt: Date.now() })}::jsonb` }).where(eq(pages.id, r.s.meetingId));
   }

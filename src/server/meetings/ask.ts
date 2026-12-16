@@ -12,7 +12,7 @@ import { db } from "../db";
 import { aiConfigured, callTool, ClaudeError } from "./ai";
 import { MeetingError, meetingAccess, pageLevel, visibilityOf, visibleSql, workspaceMeta, type User } from "./core";
 
-export const askSchema = z.object({ question: z.string().trim().min(3, "Ask a question of at least a few words.").max(300), from: z.iso.date().optional(), to: z.iso.date().optional() });
+export const askSchema = z.object({ question: z.string().trim().min(3, "Ask a question of at least a few words.").max(300), from: z.iso.date().optional(), to: z.iso.date().optional(), meetingId: z.uuid().optional() });
 
 export type AskResult =
   | { status: "answer"; answer: string; sources: Passage[] }
@@ -23,14 +23,14 @@ export type AskResult =
 const MAX_PASSAGES = 20;
 
 export async function askMeetings(user: User, raw: unknown, fetchImpl?: typeof fetch): Promise<AskResult> {
-  const { question, from, to } = askSchema.parse(raw);
+  const { question, from, to, meetingId } = askSchema.parse(raw);
   if (user.role === "guest") throw new MeetingError("FORBIDDEN", "Asking across meetings isn't available to guests.");
   const { settings, timeZone } = await workspaceMeta(user.workspaceId);
   if (settings.askEnabled === false) throw new MeetingError("FORBIDDEN", "An admin turned off asking across meetings.");
   const terms = askTerms(question);
   if (!terms.length) return { status: "none", message: NOT_FOUND_ANSWER };
   const vis = await visibilityOf(user);
-  const range = sql`${from ? sql`and m.held_at >= (${from}::date)::timestamp at time zone ${timeZone}` : sql``} ${to ? sql`and m.held_at < (${to}::date + 1)::timestamp at time zone ${timeZone}` : sql``}`;
+  const range = sql`${from ? sql`and m.held_at >= (${from}::date)::timestamp at time zone ${timeZone}` : sql``} ${to ? sql`and m.held_at < (${to}::date + 1)::timestamp at time zone ${timeZone}` : sql``} ${meetingId ? sql`and m.id = ${meetingId}` : sql``}`;
   const likes = (col: ReturnType<typeof sql.raw>) => sql.join(terms.map((t) => sql`${col} ilike ${`%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`), sql` or `);
   const score = sql.join(terms.map((t) => sql`(s.text ilike ${`%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`})::int`), sql` + `);
   const [segs, sums] = await Promise.all([
@@ -42,10 +42,10 @@ export async function askMeetings(user: User, raw: unknown, fetchImpl?: typeof f
       order by score desc, m.held_at desc, s.start_ms limit 60`),
     db.execute<{ meeting_id: string; title: string; held_at: Date; body: string }>(sql`
       select m.id as meeting_id, p.title, m.held_at,
-        concat_ws(' ', x.tldr, x.overview, (select string_agg(e->>'text', ' ') from jsonb_array_elements(x.key_points || x.decisions) e)) as body
+        concat_ws(' ', x.tldr, x.overview, (select string_agg(e->>'text', ' ') from jsonb_array_elements(x.key_points || x.decisions) e), (select string_agg(i->>'text', ' ') from jsonb_array_elements(x.sections) sc, jsonb_array_elements(sc->'items') i)) as body
       from meeting_summaries x join meetings m on m.id = x.meeting_id join pages p on p.id = m.id
       where x.is_current and m.workspace_id = ${user.workspaceId} and p.deleted_at is null and ${visibleSql(user, vis)} ${range}
-        and (${likes(sql.raw("concat_ws(' ', x.tldr, x.overview, x.key_points::text, x.decisions::text)"))})
+        and (${likes(sql.raw("concat_ws(' ', x.tldr, x.overview, x.key_points::text, x.decisions::text, x.sections::text)"))})
       order by m.held_at desc limit 30`),
   ]);
   const cands = [

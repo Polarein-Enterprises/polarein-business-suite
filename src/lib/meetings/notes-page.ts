@@ -5,10 +5,14 @@
  */
 import type { AppendBlock } from "../../server/collab-append";
 import { NEXT_STEPS } from "./prompt";
+import { clock } from "./transcript";
 
 type Action = { text: string; ownerName: string | null; dueText: string | null; dueDate: string | null };
 /** What parseNotes returns, or the same read back from a stored summary. */
-export type NotesInput = { title?: string | null; topics: { title: string; points: { text: string }[] }[]; actionItems: Action[]; decisions: { text: string }[]; keyFacts: { text: string }[] };
+type Pt = { text: string; segment_ids?: string[] };
+export type NotesInput = { title?: string | null; topics: { title: string; points: Pt[] }[]; actionItems: Action[]; decisions: Pt[]; keyFacts: Pt[]; openQuestions?: Pt[] };
+/** `link`: each point that cites a transcript line ends in its clock time, a link that opens the transcript there. */
+type Meeting = { title: string; heldAt: Date; timeZone: string; link?: { meetingId: string; startOf: (segmentId: string) => number | undefined } };
 
 export const dayLabel = (d: Date, timeZone: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone }).format(d);
 const isoLabel = (iso: string) => dayLabel(new Date(`${iso}T12:00:00Z`), "UTC");
@@ -19,8 +23,12 @@ export function actionLine(a: Pick<Action, "text" | "ownerName" | "dueText" | "d
   return [a.text, a.ownerName ? `@${a.ownerName}` : null, due].filter(Boolean).join(" · ");
 }
 
-export function notesBlocks(n: NotesInput, meeting: { title: string; heldAt: Date; timeZone: string }): AppendBlock[] {
-  const bullets = (xs: { text: string }[]): AppendBlock[] => xs.map((x) => ({ type: "bulletListItem", text: x.text }));
+export function notesBlocks(n: NotesInput, meeting: Meeting): AppendBlock[] {
+  const bullets = (xs: Pt[]): AppendBlock[] =>
+    xs.map((x) => {
+      const id = x.segment_ids?.find((i) => meeting.link?.startOf(i) !== undefined);
+      return { type: "bulletListItem", text: x.text, ...(id && meeting.link ? { suffix: { text: clock(meeting.link.startOf(id)!), href: `/meetings/${meeting.link.meetingId}?seg=${id}` } } : {}) };
+    });
   const todo = (xs: Action[]): AppendBlock[] => xs.map((a) => ({ type: "checkListItem", text: actionLine(a) }));
   const next = n.actionItems.slice(0, NEXT_STEPS);
   const facts = n.keyFacts;
@@ -31,6 +39,7 @@ export function notesBlocks(n: NotesInput, meeting: { title: string; heldAt: Dat
     { type: "heading", level: 2, text: "Detailed notes" },
     ...(n.decisions.length ? [{ type: "heading" as const, level: 3 as const, text: "Decisions" }, ...bullets(n.decisions)] : []),
     ...(facts.length ? [{ type: "heading" as const, level: 3 as const, text: "Key facts" }, ...bullets(facts)] : []),
+    ...(n.openQuestions?.length ? [{ type: "heading" as const, level: 3 as const, text: "Open questions" }, ...bullets(n.openQuestions)] : []),
   ];
   return [
     { type: "heading", level: 1, text: `${named ? `${named} ` : ""}Meeting Notes - ${dayLabel(meeting.heldAt, meeting.timeZone)}` },
