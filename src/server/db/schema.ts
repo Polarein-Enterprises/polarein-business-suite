@@ -262,6 +262,22 @@ export const databaseProps = pgTable(
   (t) => [index("database_props_order").on(t.databasePageId, t.position)],
 );
 
+/** Workspace option library (docs/migrations/7.2-workspace-options.sql): options created in any Select, Multi-select ('select') or Status column, offered to every table in the workspace. */
+export const workspaceOptions = pgTable(
+  "workspace_options",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().$type<"select" | "status">(),
+    name: text("name").notNull(),
+    color: text("color").notNull(),
+    grp: text("grp").$type<"todo" | "in_progress" | "complete">(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("workspace_options_name").on(t.workspaceId, t.kind, sql`lower(${t.name})`)],
+);
+
 /* 1D: saved views (workspace-plan §3.4, §3.7) */
 /**
  * A table's saved views. host_page_id null: a tab on the table's own page; set: a linked view placed on
@@ -695,25 +711,9 @@ export const databaseForms = pgTable(
     description: text("description"),
     fields: jsonb("fields").$type<Record<string, unknown>[]>().notNull().default([]),
     thankYou: text("thank_you").notNull().default("Thanks, your response has been recorded."),
+    /** Legacy mirror of status = 'open'; status is what is read. */
     enabled: boolean("enabled").notNull().default(true),
     notifyOwners: boolean("notify_owners").notNull().default(true),
-    createdBy: uuid("created_by").notNull().references(() => users.id),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-  },
-  (t) => [index("database_forms_db").on(t.databasePageId, t.createdAt)],
-);
-/* end 7.2.11 */
-
-/* forms-fix: public form rate limits (H3) */
-/**
- * Submission counts per bucket per one-minute window: "ip:<sha256>:<formId>" or "form:<formId>". Upserted by
- * POST /api/forms/[token]/submit; rows older than a few minutes are deleted on the way.
- */
-export const formRateLimits = pgTable(
-    /** Legacy mirror of status = 'open'; status is what is read. */
-  "form_rate_limits",
-  {
     /** PRD forms: name in the list, who may open it, draft/open/closed, button text, redirect (https), limits, row template, people told. */
     name: text("name").notNull(),
     access: text("access").notNull().default("public").$type<"members" | "public">(),
@@ -726,13 +726,13 @@ export const formRateLimits = pgTable(
     rowTemplateId: uuid("row_template_id").references(() => rowTemplates.id, { onDelete: "set null" }),
     notifyUserIds: uuid("notify_user_ids").array().notNull().default(sql`'{}'::uuid[]`),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
-    bucket: text("bucket").notNull(),
-    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
-    hits: integer("hits").notNull().default(0),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
   },
-  (t) => [primaryKey({ columns: [t.bucket, t.windowStart] }), index("form_rate_limits_window").on(t.windowStart)],
+  (t) => [index("database_forms_db").on(t.databasePageId, t.createdAt)],
 );
-/* end forms-fix */
+/* end 7.2.11 */
 
 /** One row per answer: counts and abuse limits. ip_hash = sha256(ip + daily salt); the address is never stored. */
 export const formSubmissions = pgTable(
@@ -748,6 +748,22 @@ export const formSubmissions = pgTable(
   },
   (t) => [index("form_submissions_form").on(t.formId, t.createdAt.desc()), index("form_submissions_ip").on(t.ipHash, t.createdAt)],
 );
+
+/* forms-fix: public form rate limits (H3) */
+/**
+ * Submission counts per bucket per one-minute window: "ip:<sha256>:<formId>" or "form:<formId>". Upserted by
+ * POST /api/forms/[token]/submit; rows older than a few minutes are deleted on the way.
+ */
+export const formRateLimits = pgTable(
+  "form_rate_limits",
+  {
+    bucket: text("bucket").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    hits: integer("hits").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.bucket, t.windowStart] }), index("form_rate_limits_window").on(t.windowStart)],
+);
+/* end forms-fix */
 
 /* 7.2.18: recurring rows (TB-19) */
 /**

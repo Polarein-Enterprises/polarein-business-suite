@@ -3,7 +3,9 @@ export type PropType = "title"|"text"|"number"|"select"|"multi_select"|"status"|
   |"url"|"email"|"phone"|"duration"|"formula"|"relation"|"rollup"|"created_time"|"created_by"|"edited_time"|"edited_by"|"unique_id"|"button"|"subtable"
   |"rating"|"progress"|"currency"|"time"|"place"|"verification"|"approval"|"sla"|"status_history"|"color"|"icon"|"barcode"|"signature"|"vote";
 export type OptionColor = "gray"|"blue"|"pink"|"olive"|"teal"|"green"|"amber"|"red"|"purple"|"orange";
-export type PropOption = { id: string; name: string; color: OptionColor; group?: "todo"|"in_progress"|"complete" };
+export type PropOption = { id: string; name: string; color: OptionColor; group?: "todo"|"in_progress"|"complete";
+  /** Who created the option and when (set by the server; absent on options made before the workspace library: shown as Unknown). */
+  createdBy?: string|null; createdAt?: string };
 export type NumberFormat = { kind: "number"|"commas"|"percent"|"currency"; currency?: string /* ISO 4217 */; decimals?: number|null /* null = auto */;
   grouping?: "indian"|"international"|"none"; display?: "number"|"bar"|"ring"; divideBy?: number; color?: OptionColor };
 export type FType = "number"|"text"|"boolean"|"date"|"person"|"page"|"list"|"empty";

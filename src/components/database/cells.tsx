@@ -51,6 +51,8 @@ import { isMore } from "@/lib/props/more";
 import { MoreCell } from "./more/MoreCells";
 import { MORE_ICON } from "./more/icons";
 import { Avatar } from "@/components/ui/Avatar";
+import type { LibraryOption } from "@/server/workspace-options";
+import { createdText, useLibrary } from "./option-library";
 
 export type Person = { id: string; name: string };
 type Prop = AnyProp;
@@ -459,10 +461,13 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
     }
     setQ("");
   };
-  const create = async () => {
-    const name = q.trim();
-    if (!name) return;
-    const option: PropOption = { id: crypto.randomUUID().slice(0, 8), name, color: nextColor(prop.options), ...(prop.type === "status" ? { group: "todo" as const } : {}) };
+  const lib = useLibrary(open);
+  const kind = prop.type === "status" ? "status" : "select";
+  const query = q.trim().toLowerCase();
+  const inColumn = new Set(prop.options.map((o) => o.name.toLowerCase()));
+  const offered = lib.options.filter((l) => l.kind === kind && !inColumn.has(l.name.toLowerCase()) && l.name.toLowerCase().includes(query));
+  const known = lib.options.find((l) => l.kind === kind && l.name.toLowerCase() === query);
+  const add = async (option: PropOption) => {
     setQ("");
     await onOptions([...prop.options, option]);
     if (multi) onChange([...selected, option.id]);
@@ -470,6 +475,14 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
       onChange(option.id);
       setOpen(false);
     }
+  };
+  // A workspace option is added to this column under a new id with its name, colour, group and creator.
+  const fromLibrary = (l: LibraryOption) => add({ id: crypto.randomUUID().slice(0, 8), name: l.name, color: l.color, ...(l.group ? { group: l.group } : {}), createdBy: l.createdBy, createdAt: l.createdAt });
+  const create = async () => {
+    const name = q.trim();
+    if (!name) return;
+    if (known) return fromLibrary(known);
+    await add({ id: crypto.randomUUID().slice(0, 8), name, color: nextColor(prop.options), ...(prop.type === "status" ? { group: "todo" as const } : {}) });
   };
   return (
     <Picker
@@ -497,12 +510,12 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
               ))
             : undefined
         }
-        placeholder={prop.options.length ? "Search or create an option" : "Type to create an option"}
+        placeholder={prop.options.length || offered.length ? "Search or create an option" : "Type to create an option"}
         label="Search or create an option"
       />
       <div className="flex max-h-64 flex-col overflow-y-auto">
         {shown.map((o) => (
-          <button key={o.id} type="button" className={pickItem} onClick={() => pick(o.id)} aria-pressed={selected.includes(o.id)}>
+          <button key={o.id} type="button" className={pickItem} title={createdText(o, lib.names)} onClick={() => pick(o.id)} aria-pressed={selected.includes(o.id)}>
             <span className="flex min-w-0 flex-1">
               <OptionMenu prop={prop as AnyProp} option={o} onOptions={onOptions}>
                 <OptionChip option={o} />
@@ -511,12 +524,20 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
             {selected.includes(o.id) ? <IconCheck size={14} className="text-accent-text" /> : null}
           </button>
         ))}
-        {q.trim() && !exact ? (
+        {offered.length ? <p className="px-2 pt-2 pb-1 text-xs font-medium text-ink-3">Workspace</p> : null}
+        {offered.map((l) => (
+          <button key={l.id} type="button" className={pickItem} title={createdText(l, lib.names)} onClick={() => void fromLibrary(l)}>
+            <span className="flex min-w-0 flex-1">
+              <OptionChip option={{ id: l.id, name: l.name, color: l.color }} />
+            </span>
+          </button>
+        ))}
+        {q.trim() && !exact && !known ? (
           <button type="button" className={pickItem} onClick={() => void create()}>
             Create <OptionChip option={{ id: "new", name: q.trim(), color: nextColor(prop.options) }} />
           </button>
         ) : null}
-        {!shown.length && !q.trim() ? <p className="px-2 py-1.5 text-sm text-ink-3">No options yet.</p> : null}
+        {!shown.length && !offered.length && !q.trim() ? <p className="px-2 py-1.5 text-sm text-ink-3">No options yet.</p> : null}
       </div>
     </Picker>
   );

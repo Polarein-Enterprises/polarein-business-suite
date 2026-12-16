@@ -178,6 +178,7 @@ Every table is a database, and every cell can be a page, as in Notion.
 | 4.20 | Research how Notion builds tables and each cell, and prepare a detailed document, in tables. | 15 Dec (11:05) | Unverified (no such document found in `docs/`) | "Gimme complete detailed comprehensive explanation with each point in tabular format" |
 | 4.21 | Cover all of Notion, not only tables. | 15 Dec (11:06) | Partly | "Not only tables but the complete notion for everything" |
 | 4.22 | Table data and option loading must be fast. | 15 Dec (15:01) | Partly (65e2a27, ae5b7e1, cee5e7c) | "data loading and option loading is too slow" |
+| 4.23 | Workspace option library: every option created in a Select, Multi-select or Status column is saved for that workspace, offered in every table of the workspace (a "Workspace" group in the option picker), reused when the name already exists, and shows who created it and when (right-click a tag, picker tooltip, Edit options). Only workspace members see it. Migration `7.2-workspace-options.sql`. | 17 Dec | Done | "Whatever options anyone creates get saved for that particular workspace, and anyone can see who created it by right-clicking or any method — easy, smooth and clear." |
 
 ## 5. Page analytics
 

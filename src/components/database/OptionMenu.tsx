@@ -12,12 +12,14 @@ import { IconPencil, IconTrash } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 // Lazy: PropEditor → cell-registry → cells → OptionMenu would be an import cycle.
 const PropEditor = lazy(() => import("./PropEditor").then((m) => ({ default: m.PropEditor })));
+import { CreatedBy, useLibrary } from "./option-library";
 import { popClass, typeItem, dangerItem } from "./toolbar/styles";
 
 export function OptionMenu({ prop, option, onOptions, children }: { prop: AnyProp; option: PropOption; onOptions?: (o: PropOption[]) => Promise<unknown>; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(option.name);
   const [editing, setEditing] = useState(false);
+  const { names } = useLibrary(open);
   if (!onOptions) return <>{children}</>;
   const put = (patch: Partial<PropOption>) => void onOptions(prop.options.map((o) => (o.id === option.id ? { ...o, ...patch } : o)));
   const commit = () => name.trim() && name.trim() !== option.name && put({ name: name.trim() });
@@ -38,7 +40,8 @@ export function OptionMenu({ prop, option, onOptions, children }: { prop: AnyPro
           </span>
         </RP.Anchor>
         <RP.Portal>
-          <RP.Content align="start" sideOffset={4} collisionPadding={12} className={cx(popClass, "w-64!")} onClick={(e) => e.stopPropagation()}>
+          <RP.Content align="start" sideOffset={4} collisionPadding={12} className={cx(popClass, "w-72!")} onClick={(e) => e.stopPropagation()}>
+            <CreatedBy option={option} names={names} />
             <input
               autoFocus
               value={name}

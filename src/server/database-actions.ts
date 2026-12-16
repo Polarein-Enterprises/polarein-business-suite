@@ -31,6 +31,7 @@ import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
 import { linkPayrollMonthRows, onlyViewable } from "./relations";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
+import { readLibrary, stampOptions } from "./workspace-options";
 import { compileAll, compileFormula, crossCycleMessage, crossRels, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute, syncTitles, tableNotify } from "./table-engine";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
@@ -58,6 +59,9 @@ const options = z
       name: z.string().trim().min(1, "Give the option a name.").max(100),
       color: z.enum(OPTION_COLORS),
       group: z.enum(["todo", "in_progress", "complete"]).optional(),
+      // Creator stamps are the server's: read leniently so a round trip doesn't fail, then replaced (stampOptions).
+      createdBy: z.string().nullable().optional(),
+      createdAt: z.string().optional(),
     }),
   )
   .max(200);
@@ -379,7 +383,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
       const all = await loadProps(tx, database.id);
       const set: Partial<typeof databaseProps.$inferInsert> = {};
       if (v.name !== undefined) set.name = v.name;
-      if (v.options !== undefined) set.options = v.options;
+      if (v.options !== undefined) set.options = v.options = await stampOptions(tx, database.workspaceId, user.id, prop.type, prop.options, v.options);
       if (v.description !== undefined) set.description = v.description;
       if (v.config !== undefined) {
         const others = all.map((p) => (p.id === prop.id ? { ...p, name: v.name ?? p.name } : p));
@@ -426,6 +430,11 @@ export async function updateProp(propId: string, patch: { name?: string; options
       await recompute(tx, database, changed, [prop.id]);
     });
   });
+}
+
+/** The workspace's saved options (every Select, Multi-select and Status option made in any table) with creators' names. A read. */
+export async function optionLibrary() {
+  return run(async () => readLibrary(await getCurrentUser()), false);
 }
 
 /** Copies a column (name "<name> copy", unique) beside the original, with its icon, options and values (not relations). Returns the new id. */
