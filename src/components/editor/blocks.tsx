@@ -277,7 +277,10 @@ export const commentSchema = BlockNoteSchema.create({
 function codeBlockSpec() {
   const langs = codeBlockOptions.supportedLanguages as Record<string, { aliases?: string[] }>;
   const canonical = (id: string) => (id in langs ? id : Object.keys(langs).find((k) => langs[k].aliases?.includes(id)) ?? "text");
-  const spec = createCodeBlockSpec({ ...codeBlockOptions, defaultLanguage: "text" }) as unknown as { implementation: { render: (b: { props: { language: string } }, e: unknown) => unknown } };
-  const render = spec.implementation.render;
-  return { ...spec, implementation: { ...spec.implementation, render: (b: { props: { language: string } }, e: unknown) => render({ ...b, props: { ...b.props, language: canonical(b.props.language) } }, e) } } as unknown as ReturnType<typeof createCodeBlockSpec>;
+  type Fn = (this: unknown, b: { props: { language: string } }, ...rest: unknown[]) => unknown;
+  const spec = createCodeBlockSpec({ ...codeBlockOptions, defaultLanguage: "text" }) as unknown as { implementation: { render: Fn; toExternalHTML?: Fn } };
+  // BlockNote calls these with `this` bound (blockContentDOMAttributes etc.), so wrap with regular functions and forward `this`.
+  const wrap = (f: Fn): Fn => function (this: unknown, b, ...rest) { return f.call(this, { ...b, props: { ...b.props, language: canonical(b.props.language) } }, ...rest); };
+  const { render, toExternalHTML } = spec.implementation;
+  return { ...spec, implementation: { ...spec.implementation, render: wrap(render), ...(toExternalHTML && { toExternalHTML: wrap(toExternalHTML) }) } } as unknown as ReturnType<typeof createCodeBlockSpec>;
 }
