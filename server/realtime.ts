@@ -16,6 +16,7 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { eq, sql } from "drizzle-orm";
 import { WebSocketServer, type WebSocket } from "ws";
+import { Sentry } from "./sentry";
 import { verifyStreamToken } from "../src/lib/meetings/rt-token";
 import { db, schema } from "../src/server/db";
 import { meetingAccess } from "../src/server/meetings/core";
@@ -240,7 +241,7 @@ async function onConnection(ws: WebSocket, req: IncomingMessage) {
 export function startRealtime(port = Number(process.env.REALTIME_PORT ?? 1235), host = process.env.COLLAB_HOST ?? "127.0.0.1") {
   const server = createServer((_, res) => res.writeHead(404).end());
   const wss = new WebSocketServer({ server, maxPayload: 1 << 20 });
-  wss.on("connection", (ws, req) => void onConnection(ws, req).catch(() => ws.close(1011, "Server error")));
+  wss.on("connection", (ws, req) => void onConnection(ws, req).catch((e) => (Sentry.captureException(e, { tags: { service: "realtime" } }), ws.close(1011, "Server error"))));
   setInterval(() => {
     const now = Date.now();
     for (const [t, exp] of usedTokens) if (exp < now) usedTokens.delete(t);
