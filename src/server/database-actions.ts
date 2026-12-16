@@ -77,7 +77,7 @@ const touch = (user: CurrentUser) => ({ lastEditedBy: user.id, lastEditedAt: new
 function compiledConfig(type: Prop["type"], config: PropConfig | undefined, props: (Pick<Prop, "id" | "name" | "type"> & { config?: PropConfig })[], selfId: string): PropConfig {
   const c = { ...(config ?? {}) } as PropConfig;
   if (type === "formula" && c.formula?.text !== undefined) {
-    c.formula = { ...compileFormula(c.formula.text, props, selfId), ...(c.formula.format ? { format: c.formula.format } : {}) };
+    c.formula = { ...compileFormula(c.formula.text, props, selfId), ...(c.formula.format ? { format: c.formula.format } : {}), ...(c.formula.latex ? { latex: true } : {}) };
     // The editor won't save a broken formula; refuse one sent anyway (this is also where cycles are refused).
     if (c.formula.error) throw new AppError("VALIDATION", c.formula.error);
   }

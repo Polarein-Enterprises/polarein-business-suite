@@ -392,3 +392,12 @@ test("every function in the table has at least one test", () => {
   const missing = Object.keys(FUNCS).filter((n) => !covered.has(n)).filter((name) => !tested.some((t) => new RegExp(`\\b${name}\\(`).test(t)));
   assert.deepEqual(missing, []);
 });
+
+test("formulaToLatex: display-only equation from the AST", async () => {
+  const { formulaToLatex } = await import("./latex");
+  const tex = (t: string) => formulaToLatex(compile(t, []).ast!);
+  assert.equal(tex("1 + 2 * 3"), "1 + 2 \\cdot 3");
+  assert.equal(tex("(1 + 2) * 3"), "\\left(1 + 2\\right) \\cdot 3");
+  assert.equal(tex("sqrt(2) / 4"), "\\frac{\\sqrt{2}}{4}");
+  assert.equal(tex("2 ^ 3"), "2^{3}");
+});

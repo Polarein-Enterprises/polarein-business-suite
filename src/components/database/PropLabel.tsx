@@ -189,7 +189,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
   return (
     <>
       <RP.Root open={open} onOpenChange={(o) => (o ? startOpen() : close(true))}>
-        <RP.Trigger title={prop.description ?? "Edit property"} className="-mx-1.5 flex h-7 min-w-0 items-center gap-2 rounded-sm px-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:outline-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+        <RP.Trigger title={prop.description ?? "Edit property"} onContextMenu={(e) => (e.preventDefault(), startOpen())} className="-mx-1.5 flex h-7 min-w-0 items-center gap-2 rounded-sm px-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:outline-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
           {label}
         </RP.Trigger>
         <RP.Portal>

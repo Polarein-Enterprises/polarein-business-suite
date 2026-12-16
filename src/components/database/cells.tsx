@@ -6,6 +6,10 @@ import { useRouter } from "next/navigation";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PropOption, PropType } from "@/lib/props/types";
 import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
+import katex from "katex";
+import "katex/dist/katex.min.css";
+import { formulaToLatex } from "@/lib/formula/latex";
+import type { FormulaAst } from "@/lib/formula";
 import { fillOf, formatDuration, formatNumber, parseDuration, parseNumber } from "@/lib/number-format";
 import { uploadFile } from "@/lib/upload-client";
 import {
@@ -36,6 +40,7 @@ import {
 } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { DatePicker } from "@/components/ui/DatePicker";
+import { OptionMenu } from "./OptionMenu";
 import { DateReminder } from "./DateReminder"; // 4C
 import { RelationCell, RelationDisplay, useGridReturn } from "./RelationCell"; // 3C
 import type { LinkItem } from "@/server/relations";
@@ -278,12 +283,31 @@ export const Cell = memo(function Cell({
   }
 });
 
+/** Display-only: the formula set as an equation, then its result. */
+function FormulaEquation({ ast, result }: { ast: FormulaAst; result: string }) {
+  const html = useMemo(() => {
+    try {
+      return katex.renderToString(formulaToLatex(ast), { throwOnError: true });
+    } catch {
+      return null;
+    }
+  }, [ast]);
+  return (
+    <span className="flex h-9 min-w-0 items-center gap-2 overflow-hidden px-2 text-ink-2">
+      {html ? <span className="shrink-0" dangerouslySetInnerHTML={{ __html: html }} /> : null}
+      <span className="num truncate">= {result}</span>
+    </span>
+  );
+}
+
 /** A value shown read-only: computed and automatic types, and any type where editing isn't allowed. */
 export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
   if (err) return <span className="flex h-9 items-center px-2 text-sm text-danger-ink" title={err}>Error</span>;
   if (prop.type === "relation") return <span className="flex h-9 min-w-0 items-center px-2"><RelationDisplay value={value} /></span>;
+  const f = prop.type === "formula" ? prop.config?.formula : undefined;
+  if (f?.latex && f.ast) return <FormulaEquation ast={f.ast as FormulaAst} result={typeof value === "number" ? formatNumber(value, f.format) : textOf(prop, value, { people: map })} />;
   if (prop.type === "number" || ((prop.type === "formula" || prop.type === "rollup") && typeof value === "number")) return <span className="flex h-9 items-center justify-end px-2"><NumberDisplay prop={prop} value={value} /></span>;
   if (prop.type === "formula" && typeof value === "boolean")
     return (
@@ -452,7 +476,11 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
       label={label}
       open={open}
       setOpen={(o) => (setOpen(o), setQ(""))}
-      display={selected.map((id) => prop.options.find((o) => o.id === id)).filter((o): o is PropOption => Boolean(o)).map((o) => <OptionChip key={o.id} option={o} />)}
+      display={selected.map((id) => prop.options.find((o) => o.id === id)).filter((o): o is PropOption => Boolean(o)).map((o) => (
+        <OptionMenu key={o.id} prop={prop as AnyProp} option={o} onOptions={onOptions}>
+          <OptionChip option={o} />
+        </OptionMenu>
+      ))}
     >
       <PickSearch
         q={q}
@@ -476,7 +504,9 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
         {shown.map((o) => (
           <button key={o.id} type="button" className={pickItem} onClick={() => pick(o.id)} aria-pressed={selected.includes(o.id)}>
             <span className="flex min-w-0 flex-1">
-              <OptionChip option={o} />
+              <OptionMenu prop={prop as AnyProp} option={o} onOptions={onOptions}>
+                <OptionChip option={o} />
+              </OptionMenu>
             </span>
             {selected.includes(o.id) ? <IconCheck size={14} className="text-accent-text" /> : null}
           </button>

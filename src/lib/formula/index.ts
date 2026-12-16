@@ -31,9 +31,10 @@ export function compile(text: string, props: Prop[], opts: CheckOpts = {}): Comp
 }
 
 /** The config to store on a formula property (config.formula). */
-export function formulaConfig(c: Compiled, format?: NumberFormat): NonNullable<PropConfig["formula"]> {
+export function formulaConfig(c: Compiled, format?: NumberFormat, latex?: boolean): NonNullable<PropConfig["formula"]> {
   const cfg: NonNullable<PropConfig["formula"]> = { text: c.text, ast: c.ast, deps: c.deps, type: c.type, volatile: c.volatile, error: c.errors[0]?.message ?? null };
   if (format) cfg.format = format;
+  if (latex) cfg.latex = true;
   return cfg;
 }
 

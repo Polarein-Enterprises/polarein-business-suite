@@ -168,7 +168,7 @@ export function compileAll<T extends { id: string; name: string; type: Prop["typ
     out = out.map((p) => {
       const f = p.config.formula;
       if (p.type !== "formula" || f?.text === undefined) return p;
-      return { ...p, config: { ...p.config, formula: { ...compileFormula(f.text, out, p.id), ...(f.format ? { format: f.format } : {}) } } };
+      return { ...p, config: { ...p.config, formula: { ...compileFormula(f.text, out, p.id), ...(f.format ? { format: f.format } : {}), ...(f.latex ? { latex: true } : {}) } } };
     });
     if (pass > 0 && JSON.stringify(out.map((p) => p.config.formula?.type)) === before) break;
   }
