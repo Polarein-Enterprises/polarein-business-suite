@@ -13,4 +13,5 @@ alter table integration_credentials drop constraint if exists integration_creden
 alter table integration_credentials add constraint integration_credentials_provider check (provider in ('anthropic','google','zoom','microsoft','email','storage','jitsi','webex','other'));
 -- Voice profiles made for the old service have no usable embedding format; keep consent, ask people to record again.
 update voice_profiles set status = 'failed', error = 'Voice profiles now run on this server. Record again.', embedding = null, model_version = null where model_version is not null and model_version not like '3dspeaker-%';
+update meeting_jobs set kind = 'voice_profile' where kind = 'voice_embed';
 commit;

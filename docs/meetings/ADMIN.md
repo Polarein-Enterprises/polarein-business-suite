@@ -2,7 +2,7 @@
 
 Status as of 16 Dec 2026. Meeting providers: see also `PROVIDERS.md`.
 
-**No keys are configured yet.** No Anthropic, Deepgram, Sarvam, Google, Zoom, Microsoft, Webex or voice-service values are set in this environment. Every provider path has been tested only with fakes. Nothing has been checked against a live provider. The steps below come from the code and from each provider's own console. Check them against the live console when you set up each provider.
+**No keys are configured yet.** No Anthropic, Google, Zoom, Microsoft or Webex values are set in this environment. Speech to text needs no key: it is local Whisper + sherpa, tested end to end on this Mac (16 Dec 2026). Every provider path has been tested only with fakes. Nothing has been checked against a live provider. The steps below come from the code and from each provider's own console. Check them against the live console when you set up each provider.
 
 **Never commit keys.** Do not put keys in the repo, `.env` files committed to git, commit messages, docs, tickets or chat. Enter them only in the app.
 
@@ -30,8 +30,6 @@ Status as of 16 Dec 2026. Meeting providers: see also `PROVIDERS.md`.
 | Card | Field | Used for | Environment fallback |
 |---|---|---|---|
 | AI notes (Anthropic) | API key | AI notes, Ask across meetings, routing help | `ANTHROPIC_API_KEY` |
-| Transcription: Deepgram | API key | Live and uploaded transcripts | `DEEPGRAM_API_KEY` |
-| Transcription: Sarvam | API key | Indian-language transcripts | `SARVAM_API_KEY` |
 | Google Meet and Calendar | OAuth client ID | Google Meet links | `GOOGLE_CLIENT_ID` |
 | Google Meet and Calendar | OAuth client secret | Google Meet links | `GOOGLE_CLIENT_SECRET` |
 | Zoom | Account ID | Zoom links | `ZOOM_ACCOUNT_ID` |
@@ -45,7 +43,6 @@ Status as of 16 Dec 2026. Meeting providers: see also `PROVIDERS.md`.
 | Jitsi | Server address (optional) | Jitsi links. Empty means `https://meet.jit.si`. | `JITSI_BASE_URL` |
 | Jitsi | JWT app ID and app secret (optional) | Self-hosted Jitsi with token login | `JITSI_APP_ID`, `JITSI_APP_SECRET` |
 | Other link | Nothing | Pasted links. Only an on/off switch. | - |
-| Voice profiles | Service address | Speaker embeddings | `VOICE_EMBED_URL` |
 | Email | Link to the Email card | Invitations by email (opt-in) | Workspace email setting (not an environment variable) |
 | Recording storage | Shows the disk path | Audio files | `MEETINGS_DATA_DIR` sets the path |
 | Default video platform | Dropdown | The platform the main New meeting button uses | Not an environment variable (starts as Jitsi) |
@@ -59,12 +56,9 @@ Each card with a test has a **Test connection** button. It appears only once a k
 | Card | What the test does |
 |---|---|
 | Anthropic | Sends one short request |
-| Deepgram | Checks the key with a small call |
-| Sarvam | Detects the language of one word; only a refused key fails |
 | Google | Checks the client ID and secret with Google's token endpoint |
 | Zoom | Gets a token with the app credentials |
 | Microsoft Teams | Gets a token from Microsoft with the app credentials |
-| Voice service | Calls the service's health address |
 
 | Webex | Calls Webex `people/me` with the signed-in admin's own connection (connect first) |
 | Jitsi | Checks that the server address answers |
@@ -75,21 +69,53 @@ Each person can set their own default platform (it is saved on their account); u
 
 ## Setting up each provider
 
-### Local Whisper (free, on this server)
+### Local speech to text (Whisper + sherpa-onnx, the only engine)
 
-Speech to text without a paid service or a key: whisper.cpp (MIT) runs on the server and PBS separates speakers with sherpa-onnx (Apache-2.0). Nothing leaves the server.
+Free, on this server, no key, nothing leaves the machine. whisper.cpp (MIT) transcribes; sherpa-onnx (Apache-2.0) cuts the live stream at pauses (Silero VAD, MIT), tells voices apart and makes voice profiles. Decision of 16 Dec 2026: the paid services are gone (`DECISIONS.md`).
 
-1. Run `scripts/setup-transcription.sh` on the server. On a Mac it uses Homebrew; on Ubuntu/Debian (x86_64 or arm64, also in Docker) it builds whisper.cpp from tag v1.9.6 and installs `ffmpeg`. Models are checked against pinned SHA-256 values.
-2. Put the four lines it prints into the server's `.env`, then restart the web and worker processes:
-   - `WHISPER_BIN` (optional if `whisper-cli` is on PATH), `WHISPER_MODEL` (ggml-large-v3-turbo-q5_0.bin, 574 MB)
-   - `SHERPA_SEGMENTATION_MODEL` (pyannote segmentation-3.0, MIT), `SHERPA_EMBEDDING_MODEL` (3D-Speaker ERes2Net, Apache-2.0). Without these two the transcript has no speaker names.
-3. Settings, Organisation, Meetings: the speech service list shows "Local Whisper" as set up. Press Test Local Whisper; it transcribes 2 seconds of generated sound. With no Deepgram or Sarvam key it is chosen automatically; keys still work and are picked first when set.
+**Install (once per server)**
 
-How it behaves: uploads are transcribed one at a time in the background. Live meetings show text in about 15-second pieces (expect roughly 20-25 seconds from speech to text). When you stop, the call's audio (the meeting tab online, the room microphone in person) is separated into Speaker 1, 2 and so on; the microphone of the recorder stays their own name. Rename a speaker once and it applies to the whole meeting.
+1. Run `scripts/setup-transcription.sh`. On a Mac it uses Homebrew (`whisper-cpp`, `ffmpeg`). On Ubuntu/Debian (x86_64 or arm64, also in Docker) it builds whisper.cpp tag v1.9.6 (`whisper-cli` and `whisper-server`, static, CPU only) and installs `ffmpeg`. Every model is checked against a pinned SHA-256. Safe to run again.
+2. Put the lines it prints into the server's `.env` and restart the web and worker processes (`pnpm dev` runs both):
 
-Sizing (CPU only, one transcription at a time): 4 cores and 4 GB RAM free as a floor, 8 cores and 8 GB for comfortable use; about 1 GB for the whisper model in memory, 0.5 GB for the speaker models, 1 GB disk for models plus temporary audio. Measured on an Apple M-series Mac (4 threads, Metal): an 18.7 s English and Hindi clip took 8.5 s end to end including speaker separation, about 2.2 times faster than real time. A plain x86 server without a GPU is slower; expect roughly real time with 4 cores, so a 1-hour upload may take 40-70 minutes. Use `ggml-small-q5_1` (set `WHISPER_MODEL`) on weak hardware: about 3 times faster, less accurate on Hindi.
+| Variable | What |
+|---|---|
+| `WHISPER_BIN` | `whisper-cli` (fallback and tests; optional if on PATH) |
+| `WHISPER_SERVER_BIN` | `whisper-server`, keeps the model loaded (optional if on PATH or next to `WHISPER_BIN`) |
+| `WHISPER_MODEL` | `ggml-large-v3-turbo-q5_0.bin`, 574 MB |
+| `SHERPA_VAD_MODEL` | Silero VAD, 1 MB: live text is cut at pauses. Missing: cut every 6 s |
+| `SHERPA_EMBEDDING_MODEL` | 3D-Speaker ERes2Net, 40 MB: live speaker labels and voice profiles. Missing: neither |
+| `SHERPA_SEGMENTATION_MODEL` | pyannote segmentation-3.0, 6 MB: whole-file speaker clean-up at Stop and for uploads |
+| `WHISPER_SERVER_URL` | Optional. Use a Whisper server on another machine (then nothing is started here) |
+| `WHISPER_SERVER_PORT`, `WHISPER_THREADS`, `WHISPER_AUDIO_CTX` | Optional: port (8178), threads (4), window (640 = up to 12 s per piece, fast; 1500 = 30 s, slower) |
+| `SPEAKER_LIVE_THRESHOLD` | Optional, 0.5: cosine similarity above which a live voice joins an existing speaker. Raise for fewer merges, lower for fewer splits |
+| `VOICE_MATCH_THRESHOLD` | Optional, 0.55: similarity needed to name a speaker after a voice profile |
+| `LIVE_PARTIAL_MS` | Optional, 2500: how often the draft of the sentence in progress is refreshed |
 
-Limits: no word-level speaker split (a line that two people share goes to the louder one), more than about 6 speakers or similar voices can merge, and Whisper may write Hindi in Roman letters. Languages: English, Hindi and mixed (the language is detected for each piece).
+**Check and test.** Settings, Organisation, Meetings, Speech service lists each part (program, model, server, voice-activity model, speaker models) with sizes and versions; anything missing says what is wrong and to run `scripts/setup-transcription.sh`. **Test** starts the server if needed and runs 2 seconds of sound through Whisper and the sherpa models (about 1-3 s once loaded).
+
+**How it runs.** The worker process (`pnpm collab`, started with `pnpm dev`) starts `whisper-server` at boot and keeps it loaded; one instance per machine on port 8178 (anyone who needs it first starts it, everyone else finds it). If it dies, the next request starts it again; if it cannot start, `whisper-cli` is used (much slower: the model loads every time). A sherpa helper process holds the VAD and speaker models.
+
+**Live meetings.** First words appear about 3.5-4 s after someone starts talking (a draft of the sentence so far, refreshed every 2.5 s while a sentence runs longer), and the settled line replaces the draft 1-3 s after the pause. Voices are labelled Speaker 1, 2, ... as they appear (the room microphone in person, the meeting tab online; the recorder stays "us"). If an invited person has a voice profile, their name replaces their label as soon as the voice is recognised (about 3 s of speech). At Stop the whole recording is separated again (pyannote) and the labels are tidied; each person keeps the number they had live.
+
+**Uploads.** Same engine: speech is cut at pauses, packed into windows of up to 12 s and transcribed; then the whole file is separated into speakers and matched against the invited people's voice profiles. About 20-35 s of processing per minute of audio on an Apple M2 (Whisper 12-14 s per minute is the floor; speaker separation adds the rest).
+
+**Languages.** English, Hindi, and Hinglish (automatic: Whisper detects the language for each piece). Hindi is written in Devanagari and English words in Hinglish speech usually come out in Devanagari too (Whisper's default; there is no script setting).
+
+**Voice profiles (MT-21).** A person records about 20-30 s in Settings, Account, Voice profile. The sherpa speaker model turns it into a 512-number vector, stored encrypted; the recording is deleted. Profiles only name speakers on meetings the person is invited to. Matching uses cosine similarity (`VOICE_MATCH_THRESHOLD`).
+
+**Production on a Linux server.** Run `scripts/setup-transcription.sh` (needs `sudo` for apt, build tools, cmake, about 10 minutes to build). Everything runs from one account; models live in `$PBS_MODELS` (default `~/.local/share/pbs`, 1 GB). Resources, CPU only with the default model (`large-v3-turbo` q5_0):
+
+| Per server | RAM | CPU |
+|---|---|---|
+| Whisper server (loaded once, shared by all meetings) | about 0.7 GB | 4 threads while transcribing; a piece of speech costs about 4-8 CPU-seconds on x86 without a GPU |
+| Sherpa helper (VAD, speaker model) | about 0.4 GB | about 1 core while a meeting streams |
+| Whole-file speaker separation (Stop, uploads) | about 0.25 GB for the minute it runs | 4 cores for roughly the length of the file divided by 10 |
+| Per concurrent live meeting | a few MB of audio buffers | the work is shared by one Whisper queue |
+
+Whisper transcribes one piece at a time (one queue per server). On a 4-core CPU-only box a piece takes longer than the speech lasts, so live text would fall behind in more than one meeting at once; plan about 1 live meeting per 8 cores with `large-v3-turbo`, or use the `small` model (`ggml-small-q5_1.bin`, about 3 times faster, less accurate in Hindi) for 3-4 meetings, or run `whisper-server` on a GPU machine and point `WHISPER_SERVER_URL` at it. On Apple Silicon the server uses the GPU (Metal): this Mac measured 1.3-1.5 s per piece of speech, 691 MB for the server, about 380 MB for the sherpa helper and 4 cores for 8 s at Stop.
+
+Limits: no word-level speaker split (a line two people share goes to the louder one), more than about 6 speakers or similar voices can merge, short interjections under about 1 s inherit the previous speaker, and the first 0.3-0.5 s of a sentence can be missed by the VAD (the engine adds a margin).
 
 ### Anthropic (AI notes)
 
@@ -101,13 +127,6 @@ Limits: no word-level speaker split (a line that two people share goes to the lo
 The model is set in Settings, Organisation, Meetings, under AI summaries. It is pinned to the repo default. Do not switch it without a test.
 
 Developers: do not put a key in this repo for development. Tests use stubs.
-
-### Deepgram and Sarvam (speech)
-
-1. Create a key in each provider's dashboard.
-2. Paste it in the matching card and press Save.
-3. Press Test connection on each card.
-4. Choose the provider under Settings, Organisation, Meetings, Speech service.
 
 ### Google (Meet links and Calendar)
 
@@ -194,9 +213,9 @@ Email is set up under Settings, Organisation, Email. It is separate from Keys an
 
 Email is never automatic. People get "Email the link" only when email is in SMTP or Log mode, and only for people who already have access.
 
-### Voice profiles (speaker embedding service)
+### Voice profiles
 
-PBS calls a speaker-embedding service that the organisation runs. PBS does not include it. Enter its address in Keys and connections, Voice profiles, as `VOICE_EMBED_URL`. Press Test connection to check the health address. Until it is set, voice profiles show their own unavailable message.
+They run on this server with the sherpa speaker model (see Local speech to text above). Nothing to set up in Keys and connections. Without `SHERPA_EMBEDDING_MODEL`, recording a profile is off and the page says why.
 
 ## Scheduling from PBS
 
@@ -206,7 +225,7 @@ Meetings, Schedule a meeting: kind (video, in person, phone with dial-in), platf
 
 | Section | What it controls |
 |---|---|
-| Speech service | Which transcription provider is used |
+| Speech service | Status of local Whisper + sherpa, with a Test button (no choice: there is one engine) |
 | AI summaries | The model and the notes behaviour |
 | Consent notice | The text shown before recording starts |
 | Audio retention | How long audio is kept before deletion is due |

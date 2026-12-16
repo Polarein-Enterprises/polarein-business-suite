@@ -27,7 +27,7 @@ Marks: **Present** (built as the PRD says), **Built now** (was missing, built in
 | MT-18 | Prompt to record when a planned meeting begins | Present | In-app prompt for PBS-planned meetings (7.4 synced events arrive with 7.4) |
 | MT-19 | Ask across past meetings | Present | `list/AskBox.tsx`; key-gated |
 | MT-20 | Phone app | Excluded | Separate native project (decision D8); web app works in phone browsers |
-| MT-21 | Voice profiles | Excluded | Enrolment and matching are built; the embedding service (`VOICE_EMBED_URL`) is not set up |
+| MT-21 | Voice profiles | Done | Enrolment and matching run locally on the sherpa speaker model; live and uploaded transcripts name matched people |
 | MT-22 | Calls on company numbers become meetings | Excluded | Stub only (`POST /api/meetings/phone` answers 501); the phone connector is 7.9 AU-10 |
 
 Counts: Present 17, Excluded 5 (MT-9, MT-15, MT-20, MT-21 service, MT-22 connector).

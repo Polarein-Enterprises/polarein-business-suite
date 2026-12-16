@@ -1,6 +1,6 @@
 # Brand assets
 
-Every third-party service PBS shows is drawn by `ServiceLogo` (`src/components/ui/ServiceLogo.tsx`) from the inline SVGs in `src/components/ui/serviceLogos.ts`. Rules for all of them: use the mark as published (no stretching, recolouring or cropping beyond the tight viewBox), keep clear space around it (the buttons around each logo give at least 6 px), never place one so it suggests the vendor endorses PBS, and always give it an accessible name (the service name) unless the name is written beside it. Sizes: 16, 20 and 24 px high (word-shaped marks Zoom and Sarvam are drawn at 60 % of that height so they don't outweigh the symbols). Marks that are black or near-black in the vendor's palette (Webex, Sentry, Anthropic, OpenAI, Sarvam) take the text colour, so they are black on light and white on dark, which each vendor's guidelines allow. Coloured marks keep their official colours on both themes.
+Every third-party service PBS shows is drawn by `ServiceLogo` (`src/components/ui/ServiceLogo.tsx`) from the inline SVGs in `src/components/ui/serviceLogos.ts`. Rules for all of them: use the mark as published (no stretching, recolouring or cropping beyond the tight viewBox), keep clear space around it (the buttons around each logo give at least 6 px), never place one so it suggests the vendor endorses PBS, and always give it an accessible name (the service name) unless the name is written beside it. Sizes: 16, 20 and 24 px high (the word-shaped Zoom mark is drawn at 60 % of that height so they don't outweigh the symbols). Marks that are black or near-black in the vendor's palette (Webex, Sentry, Anthropic, OpenAI, Zoom) take the text colour, so they are black on light and white on dark, which each vendor's guidelines allow. Coloured marks keep their official colours on both themes.
 
 Trademarks belong to their owners. The licence below is the licence of the *file* where one exists; it does not grant trademark rights.
 
@@ -18,9 +18,7 @@ Trademarks belong to their owners. The licence below is the licence of the *file
 | sentry | Sentry | Simple Icons `sentry` | CC0-1.0; https://sentry.io/branding/ |
 | anthropic | Anthropic (AI notes key) | Simple Icons `anthropic` | CC0-1.0; https://www.anthropic.com/brand |
 | claude | Claude | SVG Logos `claude-icon`, colour D97757 | CC0-1.0; https://www.anthropic.com/brand |
-| deepgram | Deepgram | Simple Icons `deepgram`, colour 13EF93 | CC0-1.0; https://deepgram.com/company/newsroom |
 | openai | Local Whisper (OpenAI model) | SVG Logos `openai-icon` | CC0-1.0; https://openai.com/brand/ (shown only to name the Whisper model, not as a partnership) |
-| sarvam | Sarvam | Vendor brand asset https://assets.sarvam.ai/assets/brand/logos/sarvam-wordmark-black.svg (the wordmark is their only published mark; a white variant exists, we use the text colour) | Vendor-published brand asset; no licence file found, used to name the service only. Replace if Sarvam objects or publishes guidelines |
 | link | Other link | `IconLink` from the app icon set | Own |
 | phone | Dial-in | Own 20 px handset on the app icon grid | Own |
 
