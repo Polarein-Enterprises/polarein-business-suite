@@ -1,14 +1,14 @@
 /*
  * 7.3 phase F: keeping the provider's calendar event in step with a planned meeting, and the in-app "record this?"
- * prompt (MT-18). Changes are pushed with sendUpdates=none (nobody is emailed by Google) unless the meeting has Email invitations on (sendUpdates=all) and never throw: when the
+ * prompt (MT-18). Changes are pushed with sendUpdates=none (Google emails nobody; with Email invitations on, PBS sends the invitation, update or cancellation from the organiser's own Gmail) and never throw: when the
  * provider can't be reached or isn't connected, the meeting still changes here and `platform_error` says what
  * wasn't updated. Without the 7.4 calendar tables the only calendar events are the ones PBS made on Google for a
  * Meet meeting; calendar_event contexts wait for 7.4 (resolveContext refuses them).
  */
 import { and, asc, between, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db";
-import { meetingAudit, workspaceMeta, type User } from "./core";
-import { attendeeEmails } from "./link";
+import { MeetingError, meetingAudit, requireMeeting, workspaceMeta, type User } from "./core";
+import { attendeeEmails, pbsUrl } from "./link";
 import { PLATFORMS, type EventRef, type PlatformCtx } from "./platforms";
 import type { PlatformId } from "../../lib/integrations";
 
@@ -41,7 +41,7 @@ export async function pushProviderChange(actor: User, meetingId: string, kind: "
     const r =
       kind === "cancel"
         ? await (adapter.cancelLink?.(ctx, ref, f) ?? Promise.resolve({ ok: true as const }))
-        : await (adapter.updateLink?.(ctx, ref, { title: row.title || "Meeting", startsAt: row.m.heldAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: notify ? (await attendeeEmails(meetingId)).filter((e) => e !== actor.email) : [], notify, waitingRoom: row.m.options.waitingRoom === true, agenda: row.m.agenda }, f) ?? Promise.resolve({ ok: true as const }));
+        : await (adapter.updateLink?.(ctx, ref, { title: row.title || "Meeting", startsAt: row.m.heldAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: notify ? (await attendeeEmails(meetingId)).filter((e) => e !== actor.email) : [], notify, pbsUrl: pbsUrl(meetingId), waitingRoom: row.m.options.waitingRoom === true, agenda: row.m.agenda }, f) ?? Promise.resolve({ ok: true as const }));
     if (!r.ok) {
       await note(meetingId, r.message);
       await meetingAudit(db, actor, meetingId, "provider_sync_failed", { kind, platform: row.m.platform });
@@ -54,6 +54,26 @@ export async function pushProviderChange(actor: User, meetingId: string, kind: "
     await note(meetingId, "The calendar event couldn't be updated. The meeting changed here but not there.");
     return false;
   }
+}
+
+/** "Send invitation": (re)sends the invitation email for a planned Google Meet meeting to every attendee, from the organiser's own Gmail. */
+export async function sendInvitation(actor: User, meetingId: string, f?: Fetch): Promise<{ sent: number }> {
+  await requireMeeting(actor, meetingId, "edit");
+  const [row] = await db.select({ m: meetings, title: pages.title }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(eq(meetings.id, meetingId));
+  if (!row || row.m.status !== "scheduled" || row.m.platform !== "google_meet" || row.m.platformStatus !== "ready" || !row.m.externalEventId) throw new MeetingError("CONFLICT", "Only a planned Google Meet meeting can be sent as an invitation.");
+  const ctx = await eventCtx(actor, row.m.platformCreatedBy);
+  const to = (await attendeeEmails(meetingId)).filter((e) => e !== actor.email && e !== ctx.email);
+  if (!to.length) throw new MeetingError("CONFLICT", "Add attendees with an email address first.");
+  const { timeZone } = await workspaceMeta(actor.workspaceId);
+  const endsAt = row.m.scheduledEnd ?? new Date(row.m.heldAt.getTime() + 60 * 60_000);
+  const r = await PLATFORMS.google_meet.sendInvite!(ctx, { externalEventId: row.m.externalEventId, platformMeetingId: row.m.platformMeetingId, notify: true }, { title: row.title || "Meeting", startsAt: row.m.heldAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: to, notify: true, pbsUrl: pbsUrl(meetingId), agenda: row.m.agenda }, f);
+  if (!r.ok) {
+    await note(meetingId, r.message);
+    throw new MeetingError("CONFLICT", r.message);
+  }
+  if (row.m.platformError) await note(meetingId, null);
+  await meetingAudit(db, actor, meetingId, "invitation_sent", { count: to.length });
+  return { sent: to.length };
 }
 
 /**

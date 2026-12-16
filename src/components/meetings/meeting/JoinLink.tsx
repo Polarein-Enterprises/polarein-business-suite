@@ -104,6 +104,14 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
             </Button>
           </div>
         ) : null}
+        {canEdit && m.platformError?.startsWith("Reconnect Google") ? (
+          <>
+            <span className="text-sm text-danger-ink">{m.platformError}</span>
+            <a href={`/api/connections/google?return=${encodeURIComponent(`/meetings/${view.id}`)}`} className="text-sm font-medium text-accent-text underline-offset-4 hover:underline">
+              Reconnect Google
+            </a>
+          </>
+        ) : null}
         {shared ? <span role="status" className="text-sm text-ink-3">{shared}</span> : null}
       </div>
     );
@@ -116,6 +124,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
         ? (m.platformError ?? "The link couldn't be created.")
         : "No video link yet.";
   const needsConnect = m.platformStatus === "needs_connection" && m.platform === "google_meet" && !m.platformError?.includes("Keys & connections");
+  const reconnect = m.platformError?.startsWith("Reconnect Google");
   return (
     <div className={cx("mt-1 flex flex-wrap items-center gap-2 text-sm", m.platformStatus === "failed" ? "text-danger-ink" : "text-ink-3")}>
       <IconLink size={14} className="shrink-0" />
@@ -127,7 +136,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
       ) : null}
       {needsConnect ? (
         <a href={`/api/connections/google?return=${encodeURIComponent(`/meetings/${view.id}`)}`} className="font-medium text-accent-text underline-offset-4 hover:underline">
-          Connect Google
+          {reconnect ? "Reconnect Google" : "Connect Google"}
         </a>
       ) : null}
       {canEdit && m.platformStatus === "failed" && m.platform !== "none" ? (

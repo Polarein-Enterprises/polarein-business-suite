@@ -23,6 +23,9 @@ export async function attendeeEmails(meetingId: string): Promise<string[]> {
   return [...new Set(rows.flatMap((r) => (r.u ?? r.a ? [(r.u ?? r.a)!] : [])))];
 }
 
+/** The meeting's page, for emails; null when APP_URL isn't set. */
+export const pbsUrl = (meetingId: string) => (process.env.APP_URL ? `${process.env.APP_URL.replace(/\/+$/, "")}/meetings/${meetingId}` : null);
+
 /** Creates the link on `platform` for a saved meeting and stores the outcome. Never throws. */
 export async function attachLink(user: User, meetingId: string, platform: PlatformId, f?: Fetch, extra: { customUrl?: string | null } = {}): Promise<LinkResult> {
   const set = (v: Partial<typeof meetings.$inferInsert>) => db.update(meetings).set({ ...v, updatedAt: new Date() }).where(eq(meetings.id, meetingId));
@@ -35,11 +38,11 @@ export async function attachLink(user: User, meetingId: string, platform: Platfo
     const emails = await attendeeEmails(meetingId);
     const startsAt = row.m.status === "scheduled" ? row.m.heldAt : new Date();
     const endsAt = row.m.scheduledEnd ?? new Date(startsAt.getTime() + 60 * 60_000);
-    r = await PLATFORMS[platform].createLink({ workspaceId: user.workspaceId, userId: user.id, email: user.email }, { title: row.title || "Meeting", startsAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: emails.filter((e) => e !== user.email), instant: row.m.status !== "scheduled", waitingRoom: row.m.options.waitingRoom === true, notify: row.m.options.emailInvites === true, agenda: row.m.agenda, customUrl: extra.customUrl }, f);
+    r = await PLATFORMS[platform].createLink({ workspaceId: user.workspaceId, userId: user.id, email: user.email }, { title: row.title || "Meeting", startsAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: emails.filter((e) => e !== user.email), instant: row.m.status !== "scheduled", waitingRoom: row.m.options.waitingRoom === true, notify: row.m.options.emailInvites === true, pbsUrl: pbsUrl(meetingId), agenda: row.m.agenda, customUrl: extra.customUrl }, f);
   } catch (e) {
     r = { ok: false, reason: "failed", message: e instanceof Error && e.message === "off" ? `${PLATFORM_LABEL[platform]} is switched off by an admin (Settings ▸ Keys & connections). Pick another platform.` : `${PLATFORM_LABEL[platform]} couldn't create the link. Try again.` };
   }
-  if (r.ok) await set({ platform, platformStatus: "ready", joinUrl: r.joinUrl, platformMeetingId: r.platformMeetingId, externalEventId: r.externalEventId ?? null, externalCalendarId: r.externalCalendarId ?? null, platformCreatedBy: user.id, platformError: null });
+  if (r.ok) await set({ platform, platformStatus: "ready", joinUrl: r.joinUrl, platformMeetingId: r.platformMeetingId, externalEventId: r.externalEventId ?? null, externalCalendarId: r.externalCalendarId ?? null, platformCreatedBy: user.id, platformError: r.warning ?? null });
   else await set({ platform, platformStatus: r.reason === "failed" ? "failed" : "needs_connection", platformError: r.message, joinUrl: null });
   await meetingAudit(db, user, meetingId, "link", { platform, status: r.ok ? "ready" : r.reason });
   return r;

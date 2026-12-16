@@ -1,0 +1,86 @@
+/*
+ * 7.3: the invitation email PBS sends itself through the organiser's Gmail (so it sits in their Sent folder): HTML and
+ * text bodies plus a text/calendar METHOD:REQUEST (or CANCEL) part and the same .ics as an attachment. UID is the Google
+ * Calendar event's iCalUID, so Gmail and Calendar merge it with the existing event and RSVP works. Pure builders.
+ */
+import { esc as icsEsc, fold, utc } from "../../lib/meetings/ics";
+
+export type Invite = {
+  method: "REQUEST" | "CANCEL";
+  uid: string;
+  sequence: number;
+  /** The organiser's Google account address. */
+  from: string;
+  to: string[];
+  title: string;
+  startsAt: Date;
+  endsAt: Date;
+  timeZone: string;
+  meetUrl?: string | null;
+  pbsUrl?: string | null;
+  agenda?: string | null;
+};
+
+const h = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const b64 = (t: string) => (Buffer.from(t).toString("base64").match(/.{1,76}/g) ?? []).join("\r\n");
+/** RFC 2047 encoded words of at most ~42 bytes each, so every header line stays short. */
+function encodeHeader(t: string): string {
+  if (/^[\x20-\x7e]*$/.test(t)) return t;
+  const words: string[] = [];
+  let cur = "";
+  for (const ch of t) {
+    if (Buffer.byteLength(cur + ch) > 42) (words.push(cur), (cur = ""));
+    cur += ch;
+  }
+  words.push(cur);
+  return words.map((w) => `=?UTF-8?B?${Buffer.from(w).toString("base64")}?=`).join("\r\n ");
+}
+
+/** "Thu 17 Dec 2026, 14:00–14:30 (CET)" in the meeting's own time zone. */
+export function whenText(s: Date, e: Date, tz: string): string {
+  const part = (d: Date, o: Intl.DateTimeFormatOptions, type: string) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, ...o }).formatToParts(d).find((p) => p.type === type)?.value ?? "";
+  const date = `${part(s, { weekday: "short" }, "weekday")} ${part(s, { day: "numeric" }, "day")} ${part(s, { month: "short" }, "month")} ${part(s, { year: "numeric" }, "year")}`;
+  const time = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+  return `${date}, ${time(s)}–${time(e)} (${part(s, { timeZoneName: "short" }, "timeZoneName")})`;
+}
+
+export function inviteSubject(i: Invite): string {
+  return `${i.method === "CANCEL" ? "Canceled" : "Invitation"}: ${i.title} @ ${whenText(i.startsAt, i.endsAt, i.timeZone)}`;
+}
+
+export function buildIcsRequest(i: Invite, now = new Date()): string {
+  const lines = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//PBS//Meetings//EN", "CALSCALE:GREGORIAN", `METHOD:${i.method}`, "BEGIN:VEVENT",
+    `UID:${i.uid}`, `SEQUENCE:${i.sequence}`, `DTSTAMP:${utc(now)}`, `DTSTART:${utc(i.startsAt)}`, `DTEND:${utc(i.endsAt)}`,
+    `SUMMARY:${icsEsc(i.title)}`,
+    ...(i.meetUrl ? [`LOCATION:${icsEsc(i.meetUrl)}`] : []),
+    `DESCRIPTION:${icsEsc([i.agenda, i.meetUrl ? `Join: ${i.meetUrl}` : null, i.pbsUrl ? `Meeting page: ${i.pbsUrl}` : null].filter(Boolean).join("\n"))}`,
+    `ORGANIZER:mailto:${i.from}`,
+    ...i.to.map((a) => `ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${a}`),
+    `STATUS:${i.method === "CANCEL" ? "CANCELLED" : "CONFIRMED"}`, "TRANSP:OPAQUE", "END:VEVENT", "END:VCALENDAR",
+  ];
+  return lines.map(fold).join("\r\n") + "\r\n";
+}
+
+/** The whole RFC 822 message, base64url-encoded as Gmail's users.messages.send wants it. */
+export function buildInviteRaw(i: Invite, now = new Date()): string {
+  const when = whenText(i.startsAt, i.endsAt, i.timeZone);
+  const cancel = i.method === "CANCEL";
+  const text = [cancel ? "This meeting was canceled." : "You are invited to a meeting.", "", i.title, when, i.meetUrl ? `Google Meet: ${i.meetUrl}` : "", i.pbsUrl ? `Meeting page: ${i.pbsUrl}` : "", i.agenda ? `\nAgenda\n${i.agenda}` : "", `\nOrganiser: ${i.from}`, `Guests: ${i.to.join(", ")}`].filter((l, n, a) => l !== "" || a[n - 1] !== "").join("\n");
+  const row = (k: string, v: string) => `<tr><td style="padding:2px 16px 2px 0;color:#666;vertical-align:top">${k}</td><td style="padding:2px 0">${v}</td></tr>`;
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#202124;max-width:560px"><p style="margin:0 0 4px;color:#666">${cancel ? "This meeting was canceled" : "You are invited to a meeting"}</p><h2 style="margin:0 0 12px;font-size:20px${cancel ? ";text-decoration:line-through" : ""}">${h(i.title)}</h2><table style="border-collapse:collapse">${row("When", h(when))}${i.meetUrl ? row("Google Meet", `<a href="${h(i.meetUrl)}">${h(i.meetUrl)}</a>`) : ""}${i.pbsUrl ? row("Meeting page", `<a href="${h(i.pbsUrl)}">${h(i.pbsUrl)}</a>`) : ""}${row("Organiser", h(i.from))}${row("Guests", i.to.map(h).join("<br>"))}</table>${i.agenda ? `<h3 style="margin:16px 0 4px;font-size:14px">Agenda</h3><div style="white-space:pre-wrap">${h(i.agenda)}</div>` : ""}</div>`;
+  const ics = buildIcsRequest(i, now);
+  const [mixed, alt] = [`pbs-m-${now.getTime().toString(36)}`, `pbs-a-${now.getTime().toString(36)}`];
+  const part = (type: string, body: string, extra = "") => `Content-Type: ${type}\r\nContent-Transfer-Encoding: base64\r\n${extra}\r\n${b64(body)}\r\n`;
+  const msg = [
+    `From: ${i.from}`, `To: ${i.to.join(", ")}`, `Subject: ${encodeHeader(inviteSubject(i))}`, "MIME-Version: 1.0", `Content-Type: multipart/mixed; boundary="${mixed}"`, "",
+    `--${mixed}`, `Content-Type: multipart/alternative; boundary="${alt}"`, "",
+    `--${alt}`, part("text/plain; charset=UTF-8", text),
+    `--${alt}`, part("text/html; charset=UTF-8", html),
+    `--${alt}`, part(`text/calendar; charset=UTF-8; method=${i.method}`, ics),
+    `--${alt}--`, "",
+    `--${mixed}`, part('application/ics; name="invite.ics"', ics, 'Content-Disposition: attachment; filename="invite.ics"\r\n'),
+    `--${mixed}--`, "",
+  ].join("\r\n");
+  return Buffer.from(msg).toString("base64url");
+}

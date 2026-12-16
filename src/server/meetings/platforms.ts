@@ -10,12 +10,13 @@ import { jitsiUrl, PLATFORM_LABEL, type PlatformId } from "../../lib/integration
 import { db, schema } from "../db";
 import { ENDPOINTS, getCredential, isEnabled, msToken, zoomToken } from "../integrations";
 import { open, seal } from "../secret-box";
+import { buildInviteRaw, type Invite } from "./invite";
 
 type Fetch = typeof fetch;
 export type PlatformCtx = { workspaceId: string; userId: string; email: string };
-export type LinkInput = { title: string; startsAt: Date; endsAt: Date; timeZone: string; attendeeEmails: string[]; /** Started now (not planned): Google Meet then makes a bare space instead of a calendar event. */ instant?: boolean; /** Hold people in a lobby until the host lets them in (Zoom, Teams, Webex). */ waitingRoom?: boolean; /** Google Meet: put the attendees on the Calendar event and let Google email them (sendUpdates=all). */ notify?: boolean; agenda?: string | null; /** For "Other link": the pasted https link. */ customUrl?: string | null };
+export type LinkInput = { title: string; startsAt: Date; endsAt: Date; timeZone: string; attendeeEmails: string[]; /** Started now (not planned): Google Meet then makes a bare space instead of a calendar event. */ instant?: boolean; /** Hold people in a lobby until the host lets them in (Zoom, Teams, Webex). */ waitingRoom?: boolean; /** Google Meet: email the attendees the invitation from the organiser's own Gmail (Calendar itself always uses sendUpdates=none). */ notify?: boolean; /** The meeting's page in PBS, for the invitation email. */ pbsUrl?: string | null; agenda?: string | null; /** For "Other link": the pasted https link. */ customUrl?: string | null };
 export type LinkResult =
-  | { ok: true; joinUrl: string; platformMeetingId: string; externalEventId?: string; externalCalendarId?: string }
+  | { ok: true; joinUrl: string; platformMeetingId: string; externalEventId?: string; externalCalendarId?: string; /** The link is made but something after it failed (the invitation email). */ warning?: string }
   | { ok: false; reason: "needs_key" | "needs_connection" | "failed"; message: string };
 export type Availability = { state: "ready" | "needs_key" | "needs_connection"; hint: string };
 
@@ -27,7 +28,9 @@ const { userConnections: uc } = schema;
 /* Google: the person's connection ------------------------------------------------------------------------------ */
 
 export const MEET_SPACE_SCOPE = "https://www.googleapis.com/auth/meetings.space.created";
-export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/calendar.events", MEET_SPACE_SCOPE];
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/calendar.events", MEET_SPACE_SCOPE, GMAIL_SEND_SCOPE];
+export const RECONNECT_GOOGLE = "Reconnect Google to send invitations from your email";
 const connection = async (ctx: PlatformCtx) => (await db.select().from(uc).where(and(eq(uc.userId, ctx.userId), eq(uc.provider, "google"))))[0] ?? null;
 
 /** A valid access token for the person, refreshed when it is about to expire; marks the connection expired on invalid_grant. */
@@ -89,13 +92,13 @@ async function graphFor(ctx: PlatformCtx, f: Fetch): Promise<{ ok: true; base: s
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-type GEvent = { id?: string; hangoutLink?: string; conferenceData?: { conferenceId?: string; entryPoints?: { entryPointType?: string; uri?: string }[]; createRequest?: { status?: { statusCode?: string } } } };
+type GEvent = { id?: string; iCalUID?: string; sequence?: number; hangoutLink?: string; conferenceData?: { conferenceId?: string; entryPoints?: { entryPointType?: string; uri?: string }[]; createRequest?: { status?: { statusCode?: string } } } };
 const meetUrl = (e: GEvent) => e.hangoutLink ?? e.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri;
 
 /* Adapters ------------------------------------------------------------------------------------------------------ */
 
 /** The provider-side ids stored on the meeting, needed to change or cancel what createLink made. */
-export type EventRef = { externalEventId: string | null; platformMeetingId: string | null; /** Google emails the attendees about the change (sendUpdates=all). */ notify?: boolean };
+export type EventRef = { externalEventId: string | null; platformMeetingId: string | null; /** The meeting sends invitation emails (from the organiser's Gmail) for changes and cancellation. */ notify?: boolean };
 export type SyncResult = { ok: true } | { ok: false; message: string };
 /** What the provider says about the event now: active, deleted/cancelled there, or declined by the organiser. */
 export type EventState = { ok: true; state: "active" | "cancelled" | "declined" } | { ok: false; message: string };
@@ -108,6 +111,8 @@ export interface MeetingPlatform {
   /** Moves or renames the provider's event (emails attendees only when the meeting has Email invitations on). Missing for platforms with nothing to update. */
   updateLink?(ctx: PlatformCtx, ref: EventRef, m: LinkInput, f?: Fetch): Promise<SyncResult>;
   cancelLink?(ctx: PlatformCtx, ref: EventRef, f?: Fetch): Promise<SyncResult>;
+  /** (Re)sends the invitation email to every attendee from the organiser's own mailbox. */
+  sendInvite?(ctx: PlatformCtx, ref: EventRef, m: LinkInput, f?: Fetch): Promise<SyncResult>;
   eventState?(ctx: PlatformCtx, ref: EventRef, f?: Fetch): Promise<EventState>;
 }
 
@@ -147,6 +152,21 @@ const other: MeetingPlatform = {
   },
 };
 
+/** Sends one invitation email as the organiser (Gmail users.messages.send on "me"), so it lands in their Sent folder. */
+async function sendMail(ctx: PlatformCtx, token: string, i: Omit<Invite, "from">, f: Fetch): Promise<SyncResult> {
+  const c = await connection(ctx);
+  if (!c?.scopes.includes(GMAIL_SEND_SCOPE)) return { ok: false, message: RECONNECT_GOOGLE };
+  if (!i.to.length) return { ok: true };
+  try {
+    const r = await f("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ raw: buildInviteRaw({ ...i, from: c.accountEmail ?? ctx.email }) }), signal: AbortSignal.timeout(20_000) });
+    if (r.ok) return { ok: true };
+    return { ok: false, message: r.status === 401 || r.status === 403 ? `${RECONNECT_GOOGLE} (Gmail refused to send; check the Gmail API is enabled for the OAuth client).` : "Gmail couldn't send the invitation. Use Send invitation in the meeting menu to try again." };
+  } catch {
+    return { ok: false, message: "Gmail couldn't be reached, so the invitation wasn't sent. Use Send invitation in the meeting menu to try again." };
+  }
+}
+const requestOf = (e: GEvent, m: LinkInput, bump: boolean): Omit<Invite, "from"> => ({ method: "REQUEST", uid: e.iCalUID ?? "", sequence: (e.sequence ?? 0) + (bump ? 1 : 0), to: m.attendeeEmails, title: m.title, startsAt: m.startsAt, endsAt: m.endsAt, timeZone: m.timeZone, meetUrl: meetUrl(e), pbsUrl: m.pbsUrl, agenda: m.agenda });
+
 const google: MeetingPlatform = {
   id: "google_meet",
   label: PLATFORM_LABEL.google_meet,
@@ -159,6 +179,8 @@ const google: MeetingPlatform = {
     const t = await googleAccessToken(ctx, f);
     if (!t.ok) return t;
     const auth = { authorization: `Bearer ${t.token}`, "content-type": "application/json" };
+    // Email invitations go out from the organiser's own Gmail: without that permission nothing is created and nobody falls back to Google's notification emails.
+    if (m.notify && m.attendeeEmails.length && !(await connection(ctx))?.scopes.includes(GMAIL_SEND_SCOPE)) return { ok: false, reason: "needs_connection", message: RECONNECT_GOOGLE };
     // A meeting started now needs no calendar event: a Meet space (no entry in anyone's calendar). Connections made before this scope existed, and any Meet API refusal, use the Calendar path below.
     if (m.instant && (await connection(ctx))?.scopes.includes(MEET_SPACE_SCOPE)) {
       try {
@@ -175,9 +197,9 @@ const google: MeetingPlatform = {
         attendees: m.attendeeEmails.map((email) => ({ email })),
         conferenceData: { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: "hangoutsMeet" } } },
       };
-      // sendUpdates=none unless "Email invitations" is on: Google would otherwise email every attendee address, clients included.
+      // sendUpdates=none always: with Email invitations on, PBS emails the attendees itself from the organiser's Gmail below.
       const base = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
-      const r = await f(`${base}?conferenceDataVersion=1&sendUpdates=${m.notify && m.attendeeEmails.length ? "all" : "none"}`, { method: "POST", headers: auth, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+      const r = await f(`${base}?conferenceDataVersion=1&sendUpdates=none`, { method: "POST", headers: auth, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
       if (r.status === 401 || r.status === 403) return failed("Google refused to create the event. Connect Google again, and check the Calendar API is enabled for the OAuth client.");
       if (!r.ok) return failed("Google couldn't create the Meet link. Try again.");
       let e = (await r.json()) as GEvent;
@@ -188,7 +210,8 @@ const google: MeetingPlatform = {
       }
       const url = meetUrl(e);
       if (!url || !e.id) return failed("Google didn't return a Meet link. Try again.");
-      return { ok: true, joinUrl: url, platformMeetingId: e.conferenceData?.conferenceId ?? e.id, externalEventId: e.id, externalCalendarId: "primary" };
+      const sent = m.notify && m.attendeeEmails.length ? await sendMail(ctx, t.token, requestOf(e, m, false), f) : { ok: true as const };
+      return { ok: true, joinUrl: url, platformMeetingId: e.conferenceData?.conferenceId ?? e.id, externalEventId: e.id, externalCalendarId: "primary", ...(sent.ok ? {} : { warning: sent.message }) };
     } catch {
       return failed("Google couldn't be reached. Try again.");
     }
@@ -199,9 +222,10 @@ const google: MeetingPlatform = {
     if (!t.ok) return { ok: false, message: t.message };
     try {
       const body = { summary: m.title, start: { dateTime: m.startsAt.toISOString(), timeZone: m.timeZone }, end: { dateTime: m.endsAt.toISOString(), timeZone: m.timeZone }, ...(m.notify ? { attendees: m.attendeeEmails.map((email) => ({ email })) } : {}) };
-      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=${m.notify ? "all" : "none"}`, { method: "PATCH", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=none`, { method: "PATCH", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
       if (r.status === 404 || r.status === 410) return { ok: false, message: "The Google Calendar event was deleted there, so it wasn't updated." };
-      return r.ok ? { ok: true } : { ok: false, message: "Google Calendar didn't accept the change. The meeting changed here but not there." };
+      if (!r.ok) return { ok: false, message: "Google Calendar didn't accept the change. The meeting changed here but not there." };
+      return m.notify ? await sendMail(ctx, t.token, requestOf((await r.json().catch(() => ({}))) as GEvent, m, true), f) : { ok: true };
     } catch {
       return unreachable("Google");
     }
@@ -211,8 +235,31 @@ const google: MeetingPlatform = {
     const t = await googleAccessToken(ctx, f);
     if (!t.ok) return { ok: false, message: t.message };
     try {
-      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=${ref.notify ? "all" : "none"}`, { method: "DELETE", headers: { authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(20_000) });
-      return r.ok || r.status === 404 || r.status === 410 ? { ok: true } : { ok: false, message: "Google Calendar didn't remove the event. Remove it there by hand." };
+      const url = `${GCAL}/${encodeURIComponent(ref.externalEventId)}`;
+      const h = { authorization: `Bearer ${t.token}` };
+      // Read the event first: the cancellation email needs its iCalUID, time and guests.
+      const g = ref.notify ? await f(url, { headers: h, signal: AbortSignal.timeout(15_000) }) : null;
+      const e = g?.ok ? ((await g.json().catch(() => null)) as (GEvent & { summary?: string; start?: { dateTime?: string; timeZone?: string }; end?: { dateTime?: string }; attendees?: { email?: string; self?: boolean; organizer?: boolean }[] }) | null) : null;
+      const r = await f(`${url}?sendUpdates=none`, { method: "DELETE", headers: h, signal: AbortSignal.timeout(20_000) });
+      if (!(r.ok || r.status === 404 || r.status === 410)) return { ok: false, message: "Google Calendar didn't remove the event. Remove it there by hand." };
+      const to = (e?.attendees ?? []).filter((a) => a.email && !a.self && !a.organizer).map((a) => a.email!);
+      if (!e?.iCalUID || !e.start?.dateTime || !e.end?.dateTime) return { ok: true };
+      return await sendMail(ctx, t.token, { method: "CANCEL", uid: e.iCalUID, sequence: (e.sequence ?? 0) + 1, to, title: e.summary ?? "Meeting", startsAt: new Date(e.start.dateTime), endsAt: new Date(e.end.dateTime), timeZone: e.start.timeZone ?? "UTC" }, f);
+    } catch {
+      return unreachable("Google");
+    }
+  },
+  async sendInvite(ctx, ref, m, f = fetch) {
+    if (!ref.externalEventId) return { ok: false, message: "This meeting has no Google Calendar event to invite people to." };
+    if (!(await connection(ctx))?.scopes.includes(GMAIL_SEND_SCOPE)) return { ok: false, message: RECONNECT_GOOGLE };
+    const t = await googleAccessToken(ctx, f);
+    if (!t.ok) return { ok: false, message: t.message };
+    try {
+      // Put the guests on the event too (no Google email), so their replies reach the organiser's calendar.
+      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=none`, { method: "PATCH", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify({ attendees: m.attendeeEmails.map((email) => ({ email })) }), signal: AbortSignal.timeout(20_000) });
+      if (r.status === 404 || r.status === 410) return { ok: false, message: "The Google Calendar event was deleted there, so nothing was sent." };
+      if (!r.ok) return { ok: false, message: "Google Calendar didn't accept the guest list. Nothing was sent." };
+      return await sendMail(ctx, t.token, requestOf((await r.json().catch(() => ({}))) as GEvent, m, true), f);
     } catch {
       return unreachable("Google");
     }

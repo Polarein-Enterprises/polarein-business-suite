@@ -12,6 +12,7 @@ import { signStreamToken, type RtRole } from "@/lib/meetings/rt-token";
 import type { MeetingSettings } from "@/lib/meetings/settings";
 import * as admin from "./meetings/admin";
 import * as ask from "./meetings/ask";
+import * as cal from "./meetings/calendar";
 import * as ctxs from "./meetings/context";
 import { MeetingError, workspaceMeta } from "./meetings/core";
 import * as link from "./meetings/link";
@@ -71,6 +72,8 @@ export const getMeeting = async (id: string) => run((u) => svc.getMeeting(u, id)
 export const startMeeting = async (input: unknown) => run(async (u) => (await throttle(u, "create", 30), svc.startMeeting(u, input)), "/meetings");
 export const regenerateJoinLink = async (id: string, platform?: PlatformId, customUrl?: string) => run(async (u) => { await throttle(u, "link", 10); const r = await link.regenerateLink(u, id, platform, customUrl); return r.ok ? { ok: true as const } : { ok: false as const, message: r.message }; }, "/meetings");
 export const removeJoinLink = async (id: string) => run((u) => link.removeLink(u, id), "/meetings");
+/** "Send invitation": emails every attendee the invitation from the organiser's own Gmail (planned Google Meet meetings). */
+export const sendInvitation = async (id: string) => run(async (u) => (await throttle(u, "invite", 10), cal.sendInvitation(u, id)));
 export const shareJoinLink = async (id: string) => run((u) => link.shareJoinLink(u, id));
 export const startUpload = async (input: unknown) => run((u) => svc.startRecordingUpload(u, input), "/meetings");
 export const completeUpload = async (recordingId: string) => run((u) => svc.completeRecordingUpload(u, recordingId), "/meetings");

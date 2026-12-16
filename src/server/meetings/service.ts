@@ -395,7 +395,7 @@ async function scheduleOne(user: User, input: z.infer<typeof scheduleSchema>) {
     return { meetingId: page.id };
   });
   const link = input.platform && input.mode !== "in_person" ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
-  return { ...out, link: link && (link.ok ? { ok: true as const } : { ok: false as const, message: link.message }) };
+  return { ...out, link: link && (link.ok && !link.warning ? { ok: true as const } : { ok: false as const, message: link.ok ? link.warning! : link.message }) };
 }
 
 /** Cancels a planned meeting (owner only); attendees with accounts get an in-app note. The meeting stays in the list, struck through. */

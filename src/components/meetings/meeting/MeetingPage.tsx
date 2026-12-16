@@ -12,7 +12,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type RefAttributes } from "react";
-import { cancelMeeting, deleteMeeting, enhanceNotes, getTranscript, requestSummary, setNotesView, takeOverMeeting, updateMeetingDetails } from "@/server/meeting-actions";
+import { cancelMeeting, deleteMeeting, enhanceNotes, getTranscript, requestSummary, sendInvitation, setNotesView, takeOverMeeting, updateMeetingDetails } from "@/server/meeting-actions";
 import type { NoteBlock } from "@/lib/meetings/enhance";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Segmented } from "@/components/ui/Segmented";
@@ -117,6 +117,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged }: 
               {planned && view.level === "full" ? (
                 <>
                   <button type="button" onClick={() => setDialog("reschedule")} className={menuItem}>Reschedule…</button>
+                  {m.platform === "google_meet" && m.platformStatus === "ready" ? <button type="button" onClick={() => void act(sendInvitation(view.id), fail).then((r) => (r ? notify(`Invitation sent to ${r.sent} ${r.sent === 1 ? "person" : "people"}`) : onChanged()))} className={menuItem}>Send invitation</button> : null}
                 </>
               ) : null}
               {view.isOwner ? <button type="button" onClick={() => setDialog("transfer")} className={menuItem}>Transfer ownership…</button> : null}
