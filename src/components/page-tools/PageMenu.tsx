@@ -44,7 +44,6 @@ import { HistoryPanel, formatWhen } from "./HistoryPanel";
 import { VerifyBadge, VerifyMenu } from "./Verify"; // 4C
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
 import { IconActivity, IconChevronDown, IconMeetings } from "@/components/ui/icons"; // 5B
-import { NotionImport, openNotionImport } from "./NotionImport"; // 5B
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
 type Notify = (text: string, undo?: () => void) => void;
@@ -288,7 +287,6 @@ export function PageMenu({
             </DM.Sub>
             {sep}
             {item(<IconUpload size={15} />, "Import Markdown", () => setDialog("import"), { disabled: opts.locked })}
-            {item(<IconUpload size={15} />, "Import from Notion", openNotionImport, { disabled: opts.locked }) /* 5B */}
             {copyOff ? null : <DM.Sub>
               {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
               <DM.SubTrigger disabled={exportOff} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
@@ -354,7 +352,6 @@ export function PageMenu({
       {dialog === "customize" ? <CustomizeDialog opts={opts} setOption={setOption} onClose={() => setDialog(null)} /> : null}
       <HistoryPanel pageId={page.id} open={dialog === "history"} onOpenChange={close} locked={opts.locked} />
       <PageAnalytics pageId={page.id} /* 5B */ />
-      <NotionImport pageId={page.id} notify={notify} /* 5B */ />
     </>
   );
 }

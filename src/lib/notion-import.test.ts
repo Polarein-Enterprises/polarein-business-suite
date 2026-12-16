@@ -52,61 +52,8 @@ test("notionToMarkdown drops table columns whose body cells are all empty", () =
   assert.match(md, /^\| Only \| Header \|\n\| --- \| --- \|$/m);
 });
 
-/* 5B: Notion export zip planned for the in-app import. */
-import { FILE_TOKEN, isNotionExport, PAGE_TOKEN, parseCsv, planNotionImport } from "./notion-import";
-
-const enc = (s: string) => new TextEncoder().encode(s);
-const H = (n: number) => String(n).repeat(32).slice(0, 32);
-const notionZip = [
-  { name: `Export/Home ${H(1)}.md`, data: enc(`# Home\n\nIntro ![shot](Home%20${H(1)}/shot.png)\n\n[Zeta](Home%20${H(1)}/Zeta%20${H(2)}.md)\n\n[Alpha](Home%20${H(1)}/Alpha%20${H(3)}.md)\n\n[Job Applications](Home%20${H(1)}/Job%20Applications%20${H(4)}.csv)`) },
-  { name: `Export/Home ${H(1)}/shot.png`, data: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) },
-  { name: `Export/Home ${H(1)}/Zeta ${H(2)}.md`, data: enc(`# Zeta\n\nBack to [Home](../Home%20${H(1)}.md)`) },
-  { name: `Export/Home ${H(1)}/Alpha ${H(3)}.md`, data: enc(`# Alpha\n\nA`) },
-  { name: `Export/Home ${H(1)}/Job Applications ${H(4)}.csv`, data: enc(`Name,Email\nRavi,r@x.test\n`) },
-  { name: `Export/Home ${H(1)}/Job Applications ${H(4)}_all.csv`, data: enc(`﻿Name,Email\nRavi,r@x.test\nSita,s@x.test\n`) },
-  { name: `Export/Home ${H(1)}/Job Applications ${H(4)}/Ravi ${H(5)}.md`, data: enc(`# Ravi\n\nEmail: r@x.test`) },
-  { name: `Export/Home ${H(1)}/Books ${H(6)}.csv`, data: enc(`Name,Notes\n"Dune","Sand, ""spice"""\n`) },
-  { name: "__MACOSX/._x", data: enc("") },
-];
-
-test("a Notion export is told apart from plain Markdown", () => {
-  assert.equal(isNotionExport(notionZip), true);
-  assert.equal(isNotionExport([{ name: "Notes/Plan.md", data: enc("# Plan") }]), false);
-});
+import { parseCsv } from "./notion-import";
 
 test("parseCsv reads quotes, doubled quotes and CRLF", () => {
-  assert.deepEqual(parseCsv('﻿a,b\r\n"x, y","say ""hi"""\r\n\r\n'), [["a", "b"], ["x, y", 'say "hi"']]);
-});
-
-test("Notion zip: pages nest, siblings keep the parent's order, images become file tokens, personal tables stay out", () => {
-  const plan = planNotionImport(notionZip, null);
-  assert.deepEqual(plan.tables.map((t) => [t.title, t.rows, t.personal]), [["Books", 1, false], ["Job Applications", 2, true]]);
-  assert.deepEqual(plan.skipped, ["Job Applications"]);
-  assert.deepEqual(plan.pages.map((p) => p.title), ["Home", "Zeta", "Alpha", "Books"]);
-  const home = plan.pages[0];
-  const ref = (t: string) => plan.pages.find((p) => p.title === t)!.ref;
-  assert.equal(home.parent, null);
-  assert.ok(plan.pages.slice(1).every((p) => p.parent === home.key));
-  assert.deepEqual(plan.files, [`Export/Home ${H(1)}/shot.png`]);
-  assert.match(home.markdown, new RegExp(`!\\[shot\\]\\(${FILE_TOKEN}0/\\)`));
-  assert.match(home.markdown, new RegExp(`\\[Zeta\\]\\(${PAGE_TOKEN}${ref("Zeta")}/\\)`));
-  assert.match(home.markdown, /^Job Applications$/m); // a link to a table left out keeps only its text
-  assert.match(plan.pages.find((p) => p.title === "Zeta")!.markdown, new RegExp(`\\[Home\\]\\(${PAGE_TOKEN}${home.ref}/\\)`));
-  assert.match(plan.pages.find((p) => p.title === "Books")!.markdown, /\| Dune \| Sand, "spice" \|/);
-  assert.ok(!plan.pages.some((p) => p.title === "Ravi"));
-});
-
-test("Notion zip: a personal table ticked in comes with its rows", () => {
-  const plan = planNotionImport(notionZip, [`Export/Home ${H(1)}/Job Applications ${H(4)}`]);
-  assert.deepEqual(plan.skipped, ["Books"]);
-  const jobs = plan.pages.find((p) => p.title === "Job Applications")!;
-  assert.equal(plan.pages.find((p) => p.title === "Ravi")!.parent, jobs.key);
-  assert.match(jobs.markdown, /\| Sita \| s@x.test \|/);
-});
-
-test("front-matter export: databases that look personal are left out with their rows", () => {
-  const file = (id: string, parent: string, kind: string, title: string, body = "") => ({ name: `hq/${id}.md`, data: enc(`---\nid: ${id}\nparent: ${parent}\nkind: ${kind}\ntitle: ${title}\n---\n${body}`) });
-  const plan = planNotionImport([file(H(1), "root", "page", "HQ", `<page url="https://www.notion.so/${H(2)}">Website Enquiries</page>`), file(H(2), H(1), "database", "Website Enquiries"), file(H(3), H(2), "page", "Enquiry 1")], null);
-  assert.deepEqual(plan.pages.map((p) => p.title), ["HQ"]);
-  assert.deepEqual(plan.skipped, ["Website Enquiries"]);
+  assert.deepEqual(parseCsv('\ufeffa,b\r\n"x, y","say ""hi"""\r\n\r\n'), [["a", "b"], ["x, y", 'say "hi"']]);
 });
