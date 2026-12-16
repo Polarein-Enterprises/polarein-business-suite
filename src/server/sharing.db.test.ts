@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
 import { eq, inArray } from "drizzle-orm";
-import { auditLog, notifications, pageAccessRequests, pageShares, pages, shareLinks, users, workspaces } from "./db/schema";
+import { auditLog, shareLinkRedemptions, notifications, pageAccessRequests, pageShares, pages, shareLinks, users, workspaces } from "./db/schema";
 
 after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
 
@@ -82,10 +82,19 @@ test("against the database: role x general access x action, expiry, settings, tr
 
     // Anyone with the link: signed-in members get the link's level on the page, Editor included; revoked or ended links give nothing.
     assert.equal((await setGeneral(page.id, { mode: "link", level: "edit" })).ok, true);
-    assert.deepEqual([await level(fresh), await level(guest)], ["edit", "edit"]);
+    // The link lifts only people who opened it with its token (/s/<token> records that); the page id alone gives nothing.
+    assert.deepEqual([await level(fresh), await level(guest)], [null, null]);
+    const [live] = await db.select().from(shareLinks).where(eq(shareLinks.pageId, page.id));
+    await db.insert(shareLinkRedemptions).values([{ linkId: live.id, userId: fresh.id }, { linkId: live.id, userId: guest.id }]);
+    const guestLevel = await level(guest);
+    assert.equal(await level(fresh), "edit");
+    assert.equal(guestLevel === null || guestLevel === "view" || guestLevel === "comment", true); // a guest never gets more than the client maximum
     await db.update(shareLinks).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(shareLinks.pageId, page.id));
     assert.equal(await level(fresh), null);
     await setGeneral(page.id, { mode: "link", level: "view" });
+    assert.equal(await level(fresh), null); // a new link needs its own redemption
+    const [live2] = (await db.select().from(shareLinks).where(eq(shareLinks.pageId, page.id))).filter((l) => !l.revokedAt && l.id !== live.id);
+    await db.insert(shareLinkRedemptions).values({ linkId: live2.id, userId: fresh.id });
     assert.equal(await level(fresh), "view");
     await setGeneral(page.id, { mode: "restricted" });
     assert.equal(await level(fresh), null);

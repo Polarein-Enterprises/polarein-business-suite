@@ -26,17 +26,23 @@ export type CopyOptions = {
   subpages?: boolean;
   comments?: boolean;
   sharing?: boolean;
+  /** The person copying. With it, every page they couldn't open at view is left out together with its branch. */
+  viewer?: import("./session").CurrentUser;
+  /** "Share with the same people": the highest role the copier may hand out, and whether guests may be included (and up to which role). */
+  grant?: { full: boolean; guestMax: "view" | "comment" | "edit" | null };
 };
 
 /** Copies the page and its live subpages (titles, icons, covers, options, bodies, tables with their columns and rows) right after the original. Returns the copy's id. */
 export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$inferSelect, opts: CopyOptions = {}): Promise<string> {
   const subpages = opts.subpages !== false;
-  const tree = await tx.execute<{ id: string }>(sql`
-    with recursive sub as (select id, kind, 0 as d from pages where id = ${root.id}
-      union all select p.id, p.kind, sub.d + 1 from pages p join sub on p.parent_id = sub.id
-        where p.deleted_at is null and (${subpages} or p.kind in ('database', 'synced') or (sub.d > 0 and sub.kind in ('database', 'synced'))))
-    select id from sub order by d`);
-  const ids = [...tree].map((r) => r.id);
+  // Without subpages only the page itself is copied (a table's rows, child tables and synced blocks stay behind).
+  const tree = await tx.execute<{ id: string; parent_id: string | null }>(sql`
+    with recursive sub as (select id, parent_id, 0 as d from pages where id = ${root.id}
+      union all select p.id, p.parent_id, sub.d + 1 from pages p join sub on p.parent_id = sub.id where ${subpages} and p.deleted_at is null)
+    select id, parent_id from sub order by d`);
+  const all = [...tree];
+  const keep = opts.viewer ? await (await import("./relations")).pruneToViewable(opts.viewer, all.map((r) => ({ id: r.id, parentId: r.parent_id })), root.id) : null;
+  const ids = all.map((r) => r.id).filter((id) => !keep || keep.has(id));
   const src = await tx.select().from(pages).where(inArray(pages.id, ids));
   const docs = await tx.select().from(pageDocs).where(inArray(pageDocs.pageId, ids));
   const newId = new Map(ids.map((id) => [id, crypto.randomUUID()]));
@@ -112,7 +118,15 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
   if (opts.sharing) {
     // The same people at the same roles (ended shares stay behind); the copier owns the copy, so no share for them.
     const shares = await tx.select().from(schema.pageShares).where(and(inArray(schema.pageShares.pageId, ids), sql`(${schema.pageShares.expiresAt} is null or ${schema.pageShares.expiresAt} > now())`));
-    const rows = shares.filter((x) => x.userId !== userId);
+    // Not the copier, not guests unless the organisation allows them (and then within its client maximum), nothing above the copier's own reach.
+    const guests = new Set(shares.length ? (await tx.select({ id: schema.users.id }).from(schema.users).where(and(inArray(schema.users.id, shares.map((x) => x.userId).filter((u): u is string => Boolean(u))), eq(schema.users.role, "guest")))).map((g) => g.id) : []);
+    const order = ["view", "comment", "edit", "full"];
+    const rows = shares.filter(
+      (x) =>
+        x.userId !== userId &&
+        (opts.grant?.full || x.level !== "full") &&
+        !(x.userId && guests.has(x.userId) && (!opts.grant?.guestMax || order.indexOf(x.level) > order.indexOf(opts.grant.guestMax))),
+    );
     if (rows.length) await tx.insert(schema.pageShares).values(rows.map((x) => ({ pageId: newId.get(x.pageId)!, userId: x.userId, teamspaceId: x.teamspaceId, workspaceWide: x.workspaceWide, level: x.level, expiresAt: x.expiresAt, createdBy: userId }))).onConflictDoNothing();
   }
   if (hosted.length)

@@ -93,15 +93,27 @@ function sharesFor(user: CurrentUser, tsIds: string[], pageIds?: string[], works
     .where(and(pageIds ? inArray(s.pageId, pageIds) : undefined, mine, shareLive()));
 }
 
-/** The level a live "Anyone with the link" gives a signed-in member of the workspace: the page's own link, or its table's for a row. */
-async function linkLevelFor(workspaceId: string, chain: ChainRow[]): Promise<Level | null> {
-  const ids = [chain[0].id, ...(chain[1]?.kind === "database" ? [chain[1].id] : [])];
+/**
+ * The level a live link gives this signed-in person: only if they opened it with its token (/s/<token> records a
+ * redemption), never from the page id alone. It is the page's own link, or its table's for a row that doesn't stop
+ * inheriting. Organisation guests get it only where the organisation allows guests, capped at its client maximum.
+ */
+async function linkLevelFor(user: CurrentUser, chain: ChainRow[]): Promise<Level | null> {
+  const ids = [chain[0].id, ...(chain[1]?.kind === "database" && !chain[0].access_restricted ? [chain[1].id] : [])];
   const l = schema.shareLinks;
-  const rows = await db.select({ level: l.level }).from(l).where(and(inArray(l.pageId, ids), isNull(l.revokedAt), or(isNull(l.expiresAt), sql`${l.expiresAt} > now()`)));
+  const rows = await db
+    .select({ level: l.level })
+    .from(l)
+    .innerJoin(schema.shareLinkRedemptions, and(eq(schema.shareLinkRedemptions.linkId, l.id), eq(schema.shareLinkRedemptions.userId, user.id)))
+    .where(and(inArray(l.pageId, ids), isNull(l.revokedAt), or(isNull(l.expiresAt), sql`${l.expiresAt} > now()`)));
   if (!rows.length) return null;
   const { orgSecurity } = await import("./org-security");
-  if (!(await orgSecurity(workspaceId)).publicLinks) return null;
-  return rows.reduce<Level | null>((m, r) => maxLevel(m, r.level), null);
+  const sec = await orgSecurity(user.workspaceId);
+  if (!sec.publicLinks) return null;
+  const top = rows.reduce<Level | null>((m, r) => maxLevel(m, r.level), null);
+  if (user.role !== "guest") return top;
+  if (!sec.allowGuests) return null;
+  return top && !atLeast(sec.clientMaxLevel, top) ? sec.clientMaxLevel : top;
 }
 
 /** The person's level on a page in their workspace (live or in Trash) and where it comes from; null level = no access. Once per render per page (cache). */
@@ -114,11 +126,12 @@ export const pageAccess = cache(async function pageAccess(user: CurrentUser, pag
   const own = !page.teamspaceId && page.ownerId === user.id;
   let a = effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : roleLevel(role), keepsBase: own || role === "owner", baseSource: own ? "owner" : "teamspace" });
   // 7.1: a live "Anyone with the link" lifts a signed-in member to the link's level, whatever their other access.
-  const viaLink = page.deletedAt ? null : await linkLevelFor(user.workspaceId, chain);
+  const viaLink = page.deletedAt ? null : await linkLevelFor(user, chain);
   if (viaLink && atLeast(viaLink, "view") && (!a.level || maxLevel(a.level, viaLink) !== a.level)) a = { level: viaLink, source: "link" };
   // 7.1 settings: a row follows its table (either one turning a thing off, or on for sharing, counts).
   const table = chain[1]?.kind === "database" ? (await db.select({ e: pages.editorsCanShare, v: pages.viewersCanDownload }).from(pages).where(eq(pages.id, chain[1].id)))[0] : undefined;
-  const editorsCanShare = page.editorsCanShare || Boolean(table?.e);
+  // A row follows its table's sharing rule (its own flag isn't settable); either can switch download off.
+  const editorsCanShare = table ? table.e : page.editorsCanShare;
   const viewersCanDownload = page.viewersCanDownload && (table?.v ?? true);
   const owner = page.teamspaceId ? (page.pageOwnerId ?? page.createdBy) : page.ownerId;
   return { page, role, ...a, editorsCanShare, viewersCanDownload, canShare: canShare(a.level, editorsCanShare), canDownload: canDownload(a.level, viewersCanDownload), ownerId: owner, isOwner: owner === user.id };

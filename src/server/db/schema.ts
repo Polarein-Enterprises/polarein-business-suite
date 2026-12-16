@@ -483,7 +483,18 @@ export const pageAccessRequests = pgTable(
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("page_access_requests_pending").on(t.pageId, t.userId).where(sql`${t.status} = 'pending'`)],
+  (t) => [uniqueIndex("page_access_requests_pending").on(t.pageId, t.userId).where(sql`${t.status} = 'pending'`), check("page_access_requests_status_check", sql`${t.status} in ('pending', 'approved', 'denied')`)],
+);
+
+/** 7.1: who opened a link with its token. Only they get the link's level inside the app (src/server/pages.ts linkLevelFor). */
+export const shareLinkRedemptions = pgTable(
+  "share_link_redemptions",
+  {
+    linkId: uuid("link_id").notNull().references(() => shareLinks.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    redeemedAt: timestamp("redeemed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.linkId, t.userId] })],
 );
 
 /**

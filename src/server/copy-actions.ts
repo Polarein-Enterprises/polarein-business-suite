@@ -8,7 +8,10 @@
 import { and, count, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { atLeast } from "@/lib/access";
+import { canShareWithClients } from "@/lib/org-security";
 import { db, schema } from "./db";
+import { orgSecurity } from "./org-security";
 import { copyPageTree } from "./duplicate";
 import { AppError, NOT_ALLOWED_DOWNLOAD, pageAccess, requirePage, requireTeamspace } from "./pages";
 import { getCurrentUser } from "./session";
@@ -67,7 +70,11 @@ export async function makeCopy(pageId: string, raw: z.input<typeof input>) {
     const root = a.page;
     const [parent] = root.parentId ? await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, root.parentId)) : [];
     let dest: { teamspaceId: string | null; parentId: string | null };
-    if (parent?.kind === "database") dest = { teamspaceId: root.teamspaceId, parentId: root.parentId }; // a row stays in its table
+    if (parent?.kind === "database") {
+      // A row's copy is a new row in its table: that needs Can edit on the table, not just on the row.
+      await requirePage(user, root.parentId!, "edit");
+      dest = { teamspaceId: root.teamspaceId, parentId: root.parentId }; // a row stays in its table
+    }
     else if (v.destination.parentId) {
       const into = await requirePage(user, v.destination.parentId);
       if (into.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
@@ -79,8 +86,10 @@ export async function makeCopy(pageId: string, raw: z.input<typeof input>) {
       dest = { teamspaceId: v.destination.teamspaceId, parentId: null };
     } else dest = { teamspaceId: null, parentId: null };
     if (v.shareWithSame && !a.canShare) throw new AppError("FORBIDDEN", "Only people who can share this page can share the copy with the same people.");
+    const sec = await orgSecurity(user.workspaceId);
+    const grant = { full: atLeast(a.level, "full"), guestMax: canShareWithClients(sec, user.role) ? sec.clientMaxLevel : null };
     const id = await db.transaction(async (tx) => {
-      const copy = await copyPageTree(tx, user.id, root, { title: v.title, dest, subpages: v.includeSubpages, comments: v.includeComments, sharing: v.shareWithSame });
+      const copy = await copyPageTree(tx, user.id, root, { title: v.title, dest, subpages: v.includeSubpages, comments: v.includeComments, sharing: v.shareWithSame, viewer: user, grant });
       await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: root.id, action: "page.copy", detail: { copy, ...v } });
       return copy;
     });

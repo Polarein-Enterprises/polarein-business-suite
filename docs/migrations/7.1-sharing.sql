@@ -29,3 +29,11 @@ create table if not exists page_access_requests (
   created_at timestamptz not null default now()
 );
 create unique index if not exists page_access_requests_pending on page_access_requests (page_id, user_id) where status = 'pending';
+
+-- Security review: a link lifts a signed-in member only after they opened it with its token (/s/<token>).
+create table if not exists share_link_redemptions (
+  link_id uuid not null references share_links(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  redeemed_at timestamptz not null default now(),
+  primary key (link_id, user_id)
+);

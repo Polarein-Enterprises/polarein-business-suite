@@ -11,6 +11,7 @@ import { stateToHTML, stateToMarkdown } from "@/server/blocknote";
 import { openFile, requireFile } from "@/server/files";
 import { EXPORT_OFF, exportAllowed } from "@/server/org-security";
 import { pageSubtree } from "@/server/page-data";
+import { pruneToViewable } from "@/server/relations";
 import { AppError, requireDownload } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
 
@@ -29,7 +30,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const page = await requireDownload(user, id);
     if (!(await exportAllowed(user))) return Response.json({ error: EXPORT_OFF }, { status: 403 });
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to export it.");
-    const tree = await pageSubtree(page.id);
+    // Only what this person can open: a subpage they can't read stays out, with everything under it.
+    const all = await pageSubtree(page.id);
+    const kept = await pruneToViewable(user, all.map((p) => ({ id: p.id, parentId: p.parentId })), page.id);
+    const tree = all.filter((p) => kept.has(p.id));
     const format = new URL(request.url).searchParams.get("format") === "html" ? "html" : "markdown";
     if (new URL(request.url).searchParams.get("format") === "html") {
       const pages = await Promise.all(tree.map(async (p) => ({ key: p.id, parent: p.id === page.id ? null : p.parentId, title: p.title, icon: p.iconEmoji, cover: p.coverUrl, html: await stateToHTML(p.state) })));

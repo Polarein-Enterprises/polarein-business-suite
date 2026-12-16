@@ -12,6 +12,7 @@ import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
 import { AppError, chainOf, pageAccess, requireSharer } from "./pages";
 import { hit } from "./rate-limit";
+import { grantableUsers } from "./share-policy";
 import { getCurrentUser } from "./session";
 
 const { pages, pageShares, pageAccessRequests, notifications, users, teamspaceMembers, auditLog } = schema;
@@ -37,6 +38,8 @@ export async function setShareSettings(pageId: string, input: { editorsCanShare?
     const user = await getCurrentUser();
     const a = await requireSharer(user, uuid.parse(pageId));
     const v = z.object({ editorsCanShare: z.boolean().optional(), viewersCanDownload: z.boolean().optional() }).strict().parse(input);
+    if (!Object.keys(v).length) return;
+    if (v.editorsCanShare !== undefined && (await chainOf(a.page.id))[1]?.kind === "database") throw new AppError("VALIDATION", "A row follows its table's sharing rule. Change it on the table.");
     if (v.editorsCanShare !== undefined && !atLeast(a.level, "full")) throw new AppError("FORBIDDEN", "Only people with Full access can change whether editors can share.");
     await db.update(pages).set(v).where(eq(pages.id, a.page.id));
     await db.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: a.page.id, action: "share.settings", detail: v });
@@ -53,7 +56,8 @@ export async function transferOwnership(pageId: string, toUserId: string) {
     const user = await getCurrentUser();
     const a = await pageAccess(user, uuid.parse(pageId));
     if (!a?.level) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
-    if (!(a.isOwner || canManageOrg(user.role) || a.role === "owner")) throw new AppError("FORBIDDEN", "Only the owner can transfer ownership.");
+    // Being listed as the owner isn't enough: whoever transfers must still have Full access (a demoted creator doesn't).
+    if (!atLeast(a.level, "full") || !(a.isOwner || canManageOrg(user.role) || a.role === "owner")) throw new AppError("FORBIDDEN", "Only the owner can transfer ownership.");
     const { page } = a;
     const to = uuid.parse(toUserId);
     if (to === a.ownerId) throw new AppError("VALIDATION", "They already own this page.");
@@ -74,7 +78,8 @@ export async function transferOwnership(pageId: string, toUserId: string) {
         await tx.update(pages).set({ pageOwnerId: to }).where(eq(pages.id, page.id));
         await tx.insert(pageShares).values({ pageId: page.id, userId: to, level: "full", createdBy: user.id }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.userId], set: { level: "full", expiresAt: null } });
       }
-      if (prev && prev !== to) await tx.insert(pageShares).values({ pageId: page.id, userId: prev, level: "edit", createdBy: user.id }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.userId], set: { level: "edit", expiresAt: null } });
+      // My pages: the old owner loses their implicit Full access and stays as Editor. A teamspace page's old owner keeps whatever they had (no upgrade).
+      if (!page.teamspaceId && prev && prev !== to) await tx.insert(pageShares).values({ pageId: page.id, userId: prev, level: "edit", createdBy: user.id }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.userId], set: { level: "edit", expiresAt: null } });
       await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: page.id, action: "owner.transfer", detail: { from: prev, to } });
       if (to !== user.id)
         await tx.insert(notifications).values({ workspaceId: user.workspaceId, userId: to, actorId: user.id, pageId: page.id, kind: "access_granted", sourceId: `owner:${randomUUID()}`, detail: { subject: `${user.name} made you the owner of ‘${page.title || "Untitled"}’`, label: "Owner" } });
@@ -93,7 +98,11 @@ async function approvers(pageId: string, ownerId: string | null, teamspaceId: st
     db.select({ userId: s.userId }).from(s).where(and(inArray(s.pageId, chain.map((c) => c.id)), inArray(s.level, levels), sql`${s.userId} is not null`, sql`(${s.expiresAt} is null or ${s.expiresAt} > now())`)),
     teamspaceId ? db.select({ userId: teamspaceMembers.userId }).from(teamspaceMembers).where(and(eq(teamspaceMembers.teamspaceId, teamspaceId), eq(teamspaceMembers.role, "owner"))) : [],
   ]);
-  return [...new Set([ownerId, ...direct.map((d) => d.userId), ...owners.map((o) => o.userId)].filter((x): x is string => Boolean(x)))];
+  const candidates = [...new Set([ownerId, ...direct.map((d) => d.userId), ...owners.map((o) => o.userId)].filter((x): x is string => Boolean(x)))];
+  // Only people who can really share the page are told it exists (a demoted creator or a lapsed share isn't one).
+  const people = candidates.length ? await db.select().from(users).where(and(inArray(users.id, candidates), eq(users.active, true))) : [];
+  const ok = await Promise.all(people.map(async (u) => ((await pageAccess(u, pageId))?.canShare ? u.id : null)));
+  return ok.filter((x): x is string => Boolean(x));
 }
 
 /** Someone without access asks for it: an Inbox notification to the people who can grant it. */
@@ -128,6 +137,7 @@ export async function resolveRequest(requestId: string, level: Level | null) {
     const a = await requireSharer(user, req.pageId);
     if (req.status !== "pending") throw new AppError("CONFLICT", "That request was already answered.");
     if (lv === "full" && !atLeast(a.level, "full")) throw new AppError("FORBIDDEN", "Only people with Full access can give Full access.");
+    if (lv) await grantableUsers(user, [req.userId], lv); // still active; guests only where the organisation allows, within its client maximum
     await db.transaction(async (tx) => {
       if (lv) {
         await tx.insert(pageShares).values({ pageId: req.pageId, userId: req.userId, level: lv, createdBy: user.id }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.userId], set: { level: lv, expiresAt: null } });
