@@ -19,7 +19,8 @@ import { TEAM_COLORS, type TeamColor } from "@/lib/org";
 import { COLOR_VAR, TAG_BG } from "@/lib/props/registry";
 import { deleteTeam, saveTeam } from "@/server/org-actions";
 import type { OrgPerson, OrgTeam } from "@/server/org";
-import { Avatar, TeamChip } from "./TeamChip";
+import { TeamChip } from "./TeamChip";
+import { Avatar } from "@/components/ui/Avatar";
 
 type Draft = { id?: string; name: string; description: string; leadUserId: string; color: TeamColor; emoji: string | null; memberIds: string[] };
 const blank: Draft = { name: "", description: "", leadUserId: "", color: "gray", emoji: null, memberIds: [] };
@@ -234,7 +235,7 @@ function TeamDialog({ draft, people, onClose, onSaved }: { draft: Draft; people:
                   onChange={(e) => set({ memberIds: e.target.checked ? [...d.memberIds, p.id] : d.memberIds.filter((id) => id !== p.id) })}
                   className="size-4 shrink-0 accent-(--accent)"
                 />
-                <Avatar name={p.name} className="size-5 text-[9px]" />
+                <Avatar name={p.name} size="xs" />
                 <span className="truncate">{p.name}</span>
                 <span className="ml-auto truncate text-ink-3">{p.email}</span>
               </label>

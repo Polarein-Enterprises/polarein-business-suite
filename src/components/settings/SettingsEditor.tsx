@@ -33,10 +33,11 @@ import {
 import { workspaceSettingsSchema } from "@/lib/workspace-settings";
 import { saveSettings, saveWorkspaceSettings } from "@/server/settings-actions";
 import { Button } from "@/components/ui/Button";
-import { Input, Textarea, fieldClass } from "@/components/ui/Input";
+import { Input, Textarea, fieldClass, selectClass as sharedSelect } from "@/components/ui/Input";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { IconCheck, IconPage } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { Switch } from "@/components/ui/Switch";
 
 const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace';
 
@@ -80,12 +81,12 @@ const SEGMENTED: Partial<Record<SettingKey, string[]>> = {
 /** "Reduced (fades only)" → "Reduced": short labels for cards, swatches and segments. */
 const short = (label: string) => label.replace(/\s*\(.*\)$/, "");
 
-/** Swatch colours: the light-theme accent of each data-accent in globals.css (lightness 0.55, chroma 0.2 unless overridden). */
+/** Swatch colours: the light-theme accent of each data-accent in globals.css (lightness 0.57, chroma 0.19 unless overridden). */
 const SWATCH: Record<string, [bg: string, check: string]> = {
-  blue: ["oklch(0.55 0.2 262)", "white"],
-  indigo: ["oklch(0.55 0.2 277)", "white"],
-  purple: ["oklch(0.55 0.2 300)", "white"],
-  pink: ["oklch(0.55 0.2 355)", "white"],
+  blue: ["oklch(0.57 0.19 254)", "white"],
+  indigo: ["oklch(0.57 0.19 277)", "white"],
+  purple: ["oklch(0.57 0.19 300)", "white"],
+  pink: ["oklch(0.57 0.19 355)", "white"],
   teal: ["oklch(0.55 0.11 195)", "white"],
   green: ["oklch(0.55 0.15 152)", "white"],
   amber: ["oklch(0.74 0.15 70)", "oklch(0.2 0.02 70)"],
@@ -347,14 +348,15 @@ function Row({
 type Value = string | number | boolean | undefined;
 type ControlProps = { id: string; def: SettingDef; value: Value; fallback: Value; set: SetFn; describedBy: string; labelledBy: string };
 
-const selectClass = cx(fieldClass, "h-8 w-full border-line-input px-2 text-base min-[640px]:w-56");
+/** Fits its longest option on wide screens, up to 18 rem; full width on phones. */
+const selectClass = cx(sharedSelect, "min-[640px]:w-auto min-[640px]:max-w-72");
 /** Focus ring for a visually hidden radio, drawn on the visible element that wraps it. */
 const radioFocus = "has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--accent-mark)";
 
 /** Fixed colours for the theme cards, so each card shows its theme whatever the current one is. */
 const MOCK = {
-  light: { canvas: "oklch(1 0 0)", sidebar: "oklch(0.975 0.002 265)", line: "oklch(0.925 0.003 265)", title: "oklch(0.35 0.005 265)", bar: "oklch(0.88 0.004 265)" },
-  dark: { canvas: "oklch(0.2 0.004 265)", sidebar: "oklch(0.18 0.004 265)", line: "oklch(0.28 0.005 265)", title: "oklch(0.85 0.004 265)", bar: "oklch(0.36 0.006 265)" },
+  light: { canvas: "oklch(1 0 0)", sidebar: "oklch(0.97 0.002 286)", line: "oklch(0.93 0 0)", title: "oklch(0.35 0.004 286)", bar: "oklch(0.88 0.003 286)" },
+  dark: { canvas: "oklch(0 0 0)", sidebar: "oklch(0.22 0.004 286)", line: "oklch(0.3 0.004 286)", title: "oklch(0.85 0.004 286)", bar: "oklch(0.38 0.005 286)" },
   black: { canvas: "oklch(0 0 0)", sidebar: "oklch(0.09 0.002 265)", line: "oklch(0.25 0.004 265)", title: "oklch(0.85 0.004 265)", bar: "oklch(0.32 0.005 265)" },
 };
 
@@ -444,13 +446,13 @@ function SegmentedControl({ id, def, value, fallback, set, describedBy, labelled
   const current = String(value ?? fallback);
   const choices = [...(def.choices ?? [])].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   return (
-    <div role="radiogroup" aria-labelledby={labelledBy} aria-describedby={describedBy} className="inline-flex max-w-full rounded-sm bg-active p-0.5">
+    <div role="radiogroup" aria-labelledby={labelledBy} aria-describedby={describedBy} className="inline-flex max-w-full rounded-full bg-active p-0.5">
       {choices.map(([v, label]) => (
         <label
           key={v}
           className={cx(
-            "flex h-7 min-w-0 cursor-pointer items-center truncate rounded-xs px-3 text-sm transition-colors",
-            current === v ? "bg-surface-raised font-medium text-ink shadow-xs" : "text-ink-2 hover:text-ink",
+            "flex h-7 min-w-0 cursor-pointer items-center truncate rounded-full px-3 text-sm transition-colors",
+            current === v ? "bg-surface-raised font-medium text-ink shadow-sm" : "text-ink-2 hover:text-ink",
             radioFocus,
           )}
         >
@@ -500,14 +502,11 @@ function ChoiceControl({ id, def, value, fallback, set, describedBy }: ControlPr
 function ToggleControl({ id, def, value, fallback, set, describedBy }: ControlProps) {
   const on = typeof value === "boolean" ? value : Boolean(fallback);
   return (
-    <input
+    <Switch
       id={id}
-      type="checkbox"
-      role="switch"
       aria-describedby={describedBy}
       checked={on}
       onChange={(e) => set(def.key, e.target.checked)}
-      className="relative block h-5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-line-strong transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-4 before:rounded-full before:bg-white before:shadow-xs before:transition-transform checked:bg-accent checked:before:translate-x-3 hover:bg-line-input checked:hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-mark)"
     />
   );
 }
@@ -519,7 +518,7 @@ function FamilyControl({ id, def, value, set, describedBy, global }: ControlProp
   const [text, setText] = useState(stored && !isFamilyId(stored) ? stored : "");
   const [error, setError] = useState("");
   const selected = customMode ? "custom" : (stored ?? (isGlobal ? DEFAULTS["global.fontFamily"] : ""));
-  const inherited = def.section === "code" ? "Default (Mono)" : `Inherited (${familyLabel(global)})`;
+  const inherited = def.section === "code" ? "Default · Mono" : `Inherited · ${short(familyLabel(global))}`;
   return (
     <div className="flex flex-col gap-1.5">
       <select
@@ -581,9 +580,11 @@ function NumberControl({ id, def, value, fallback: fb, set, describedBy }: Contr
     setDraft((d) => (d !== "" && Number(d) === shown ? d : (shown?.toString() ?? "")));
   }, [shown]);
   const [min, max, step] = lh ? [LH_MIN, LH_MAX, 0.1] : def.kind === "number" ? [def.min ?? 0, def.max ?? 9999, 1] : [SIZE_MIN, SIZE_MAX, 1];
+  const unit = def.unit ?? "px";
   const valid = (n: number) => Number.isFinite(n) && n >= min && n <= max && (lh || Number.isInteger(n));
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-[640px]:max-w-56">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="relative w-24" title={`${min} to ${max}${lh ? "" : ` ${unit}`}`}>
       <Input
         id={id}
         type="number"
@@ -592,7 +593,7 @@ function NumberControl({ id, def, value, fallback: fb, set, describedBy }: Contr
         max={max}
         step={step}
         value={draft}
-        placeholder={fallback === undefined ? "Inherited" : undefined}
+        placeholder={fallback === undefined ? "Auto" : String(fallback)}
         aria-describedby={describedBy}
         aria-invalid={draft !== "" && !valid(Number(draft)) ? true : undefined}
         onChange={(e) => {
@@ -603,12 +604,10 @@ function NumberControl({ id, def, value, fallback: fb, set, describedBy }: Contr
           } else if (valid(Number(v))) set(def.key, lh ? Math.round(Number(v) * 100) / 100 : Number(v));
         }}
         onBlur={() => setDraft(shown?.toString() ?? "")}
-        className="num max-w-24"
+        className={cx("num [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none", !lh && "pr-8")}
       />
-      <span className="text-sm text-ink-3">
-        {lh ? `${min} to ${max}` : `${def.unit ?? "px"}, ${min} to ${max}`}
-        {fallback === undefined && value === undefined ? " · inherited" : ""}
-      </span>
+      {lh ? null : <span aria-hidden className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-sm text-ink-3">{unit}</span>}
+      </div>
       {def.key === "ui.sidebarWidth" ? <span className="basis-full text-xs text-ink-3">Or drag the sidebar edge to resize.</span> : null}
     </div>
   );

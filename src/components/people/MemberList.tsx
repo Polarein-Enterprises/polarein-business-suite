@@ -12,7 +12,7 @@ import { useEffect, useId, useState, type ComponentProps, type KeyboardEvent } f
 import { useDndMonitor, useDraggable } from "@dnd-kit/core";
 import { Button } from "@/components/ui/Button";
 import { IconChevronDown } from "@/components/ui/icons";
-import { cx } from "@/components/ui/cx";
+import { chevTrigger, cx } from "@/components/ui/cx";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { emptySelection, select, type Selection } from "@/lib/people-selection";
 import { DragStack, handles, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
@@ -188,8 +188,8 @@ export function MemberList({
             ) : (
             <DM.Root>
               <DM.Trigger asChild>
-                <Button size="sm" disabled={!teamspaces.length}>
-                  Add to teamspace <IconChevronDown size={14} />
+                <Button size="sm" disabled={!teamspaces.length} className={chevTrigger}>
+                  Add to teamspace <IconChevronDown size={16} className="shrink-0" />
                 </Button>
               </DM.Trigger>
               <DM.Portal>

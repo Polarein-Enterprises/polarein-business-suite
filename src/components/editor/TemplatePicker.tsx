@@ -121,7 +121,7 @@ export function TemplatePicker({
               }
             }}
             placeholder="Search templates"
-            className="h-9 w-full rounded-sm border border-line-input bg-field pl-8 pr-2 text-base text-ink shadow-xs outline-none placeholder:text-ink-3 focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-accent-soft @lg:h-8"
+            className="h-9 w-full rounded-sm border border-line-input bg-field pl-8 pr-2 text-base text-ink shadow-xs outline-none placeholder:text-ink-3 focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-(--accent-ring) @lg:h-8"
           />
         </label>
         <div role="group" aria-label="Category" className="flex min-w-0 gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none]">

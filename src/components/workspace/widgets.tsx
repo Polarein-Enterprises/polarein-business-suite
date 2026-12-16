@@ -14,14 +14,12 @@ import type { HomeExtras, WorkspaceHome } from "@/server/workspace";
 import { Row, Segmented, Select, Settings as ComponentSettings } from "@/components/editor/components/Settings";
 import { MemberList } from "@/components/people/MemberList";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
-import { NewTeamspace } from "@/components/shell/Shell";
-import { Button } from "@/components/ui/Button";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass, checkClass } from "@/components/ui/Input";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SkeletonText } from "@/components/ui/Skeleton";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { cx } from "@/components/ui/cx";
-import { IconPage, IconPlus, IconTable, IconTemplate, IconWorkspace } from "@/components/ui/icons";
+import { IconPage, IconTable, IconTemplate, IconWorkspace } from "@/components/ui/icons";
 import { NewPage } from "./NewPage";
 import { PageLink } from "./PageLink";
 import { CATALOGUE, parseConfig, stringifyConfig } from "@/lib/components";
@@ -50,8 +48,8 @@ export const FrameCtx = createContext<{ grip: ReactNode; controls: ReactNode } |
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const ago = (d: Date | null) => (d ? timeAgo(d) : "Never");
-export const control = cx(fieldClass, "border-line-input h-8 px-2 text-base");
-const check = "size-4";
+export const control = selectClass;
+const check = checkClass;
 /** A list row's hover fill, bled 8 px past the column so the glyphs stay on the column's edge. */
 export const ROW_HOVER = "-mx-2 rounded-sm px-2 transition-colors hover:bg-hover";
 /** A quiet text link in a section header ("Open Inbox"). */
@@ -158,16 +156,6 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
     <Section
       title="Teamspaces"
       count={rows.length}
-      action={
-        <NewTeamspace
-          cant={data.cantCreateTeamspace}
-          trigger={
-            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />}  disabled={Boolean(data.cantCreateTeamspace)}>
-              New teamspace
-            </Button>
-          }
-        />
-      }
     >
       {!rows.length ? (
         <Empty>{data.teamspaces.length ? "No teamspace matches this widget's filters." : "You're not in any teamspace yet."}</Empty>

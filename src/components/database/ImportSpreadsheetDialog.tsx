@@ -12,7 +12,7 @@ import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectAutoClass } from "@/components/ui/Input";
 import { TYPE_LABEL } from "@/lib/db-props";
 import { defaultTarget, MAPPABLE_TYPES } from "@/lib/import-mapping";
 import {
@@ -40,7 +40,7 @@ type ImportResult = {
 };
 
 // Fields: 44 px and 16 px text on phones (no iOS zoom), compact from 768 px, as Input.
-const selectClass = cx(fieldClass.replace("w-full ", ""), "h-11 min-w-0 border-line-input px-3 text-base min-[768px]:h-7 min-[768px]:px-2 min-[768px]:text-sm");
+const selectClass = selectAutoClass;
 /** Each step's buttons: pinned to the bottom of the scrolling body so they stay reachable on a phone. */
 const actionsClass = "sticky bottom-0 flex justify-end gap-2 bg-overlay pt-3";
 

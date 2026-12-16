@@ -10,7 +10,7 @@ import { DropdownMenu as DM } from "radix-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import { createWorkspace, signOut, switchWorkspace } from "@/server/auth-actions";
+import { createWorkspace, switchWorkspace } from "@/server/auth-actions";
 import { canManageOrg, ORG_ROLE_LABEL, type OrgRole } from "@/lib/org";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -100,12 +100,12 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
       <DM.Root>
         {/* The rail shows only the mark; the tooltip names it. */}
         <Tooltip content={workspaceName} side="right">
-          <DM.Trigger className="sb-row h-8! flex-1 text-ink! outline-none hover:bg-hover data-[state=open]:bg-hover" aria-label={`${workspaceName}: switch organisation`} aria-busy={pending || undefined}>
+          <DM.Trigger className="sb-row h-8! flex-1 pr-4! text-ink! outline-none hover:bg-hover data-[state=open]:bg-hover" aria-label={`${workspaceName}: switch organisation`} aria-busy={pending || undefined}>
             <span className="sb-ico">
               <OrgMark name={workspaceName} logoUrl={current?.logoUrl} icon={current?.icon} />
             </span>
             <span className="sb-label font-semibold">{workspaceName}</span>
-            <IconChevronDown size={14} className="sb-label ml-auto shrink-0 text-ink-4" />
+            <IconChevronDown size={16} className="sb-label ml-auto shrink-0 text-ink-4" />
           </DM.Trigger>
         </Tooltip>
         <DM.Portal>
@@ -153,9 +153,6 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
             <DM.Separator className="my-1 h-px bg-line" />
             <DM.Item className={itemClass} onSelect={() => setCreating(true)}>
               <IconPlus size={15} /> Create organisation
-            </DM.Item>
-            <DM.Item className={itemClass} onSelect={() => start(() => signOut())}>
-              <span className="w-[15px]" aria-hidden /> Log out
             </DM.Item>
           </DM.Content>
         </DM.Portal>

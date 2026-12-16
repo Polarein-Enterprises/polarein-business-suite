@@ -64,3 +64,44 @@ test("a row follows its table and can only add people, never fewer", () => {
 test("atLeast orders the levels", () => {
   assert.ok(atLeast("full", "edit") && atLeast("comment", "view") && !atLeast("view", "comment") && !atLeast(null, "view"));
 });
+
+/* 7.1 Google-style sharing */
+import { canDownload, canExpire, canShare, expiryFor, isLive, LINK_LEVELS, ROLE_LABEL } from "./access";
+
+test("Google role names; links can be Viewer, Commenter or Editor", () => {
+  assert.deepEqual([ROLE_LABEL.view, ROLE_LABEL.comment, ROLE_LABEL.edit], ["Viewer", "Commenter", "Editor"]);
+  assert.deepEqual([...LINK_LEVELS], ["view", "comment", "edit"]);
+});
+
+test("who may share: Full access always, Editors only when the page allows it, never Commenters or Viewers", () => {
+  assert.equal(canShare("full", false), true);
+  assert.equal(canShare("edit", false), false);
+  assert.equal(canShare("edit", true), true);
+  assert.equal(canShare("comment", true), false);
+  assert.equal(canShare(null, true), false);
+});
+
+test("who may download, print and copy: Editors always, Viewers and Commenters while the page allows it, nobody without access", () => {
+  assert.equal(canDownload("edit", false), true);
+  assert.equal(canDownload("view", false), false);
+  assert.equal(canDownload("comment", false), false);
+  assert.equal(canDownload("view", true), true);
+  assert.equal(canDownload(null, true), false);
+});
+
+test("only Viewer and Commenter shares can end; an ended share isn't live", () => {
+  assert.deepEqual((["view", "comment", "edit", "full"] as const).map(canExpire), [true, true, false, false]);
+  assert.equal(isLive({ expiresAt: null }), true);
+  assert.equal(isLive({ expiresAt: new Date(Date.now() + 1000) }), true);
+  assert.equal(isLive({ expiresAt: new Date(Date.now() - 1000) }), false);
+  assert.equal(expiryFor(null), null);
+  assert.equal(expiryFor("2030-05-06")!.getFullYear(), 2030);
+});
+
+test("a workspace-wide share is one more principal: it adds to what a person has, a closer share on a subpage replaces it", () => {
+  const ws = (l: Level) => node("p", [["ws", l]]);
+  assert.equal(effectiveAccess({ chain: [ws("comment")], base: null, keepsBase: false }).level, "comment");
+  assert.equal(effectiveAccess({ chain: [ws("comment")], base: "view", keepsBase: false }).level, "comment");
+  assert.equal(effectiveAccess({ chain: [node("child", [["ws", "view"]]), ws("edit")], base: null, keepsBase: false }).level, "view");
+  assert.equal(effectiveAccess({ chain: [node("p", [["ws", "edit"]], { restricted: true })], base: "edit", keepsBase: false }).level, "edit");
+});

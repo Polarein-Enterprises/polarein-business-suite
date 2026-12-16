@@ -561,6 +561,8 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
         P={P}
         ts={{ id: info.id, name, canManage: info.canManage }}
         isAdmin={isAdmin}
+        open={open}
+        onToggle={() => toggle(closedKey)}
         onRename={() => (handoff(), setRenaming(true))}
         onIcon={() => (handoff(), setIconOpen(true))}
         onLeave={() => {
@@ -599,9 +601,11 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           )}
         >
           {active ? <ActiveFill /> : null}
-          <button type="button" tabIndex={-1} aria-hidden onClick={() => toggle(closedKey)} className={cx("sb-chev", !teamspaceId && SECTION_CHEV)}>
-            <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
-          </button>
+          {teamspaceId ? null : (
+            <button type="button" tabIndex={-1} aria-hidden onClick={() => toggle(closedKey)} className={cx("sb-chev", SECTION_CHEV)}>
+              <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
+            </button>
+          )}
           {teamspaceId ? <span className="sb-ico">{icon}</span> : null}
           {/* Notion: clicking a section's name opens or closes it; the overview is the ↗ action. */}
           {renaming && info ? (
@@ -616,6 +620,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
             {...(drag ? { "aria-roledescription": "draggable teamspace", "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
             onKeyDown={(e) => {
               if (e.key === "F2" && info?.canManage) (e.preventDefault(), setRenaming(true));
+              else if (teamspaceId && !s.isDragging && ((e.key === "ArrowRight" && !open) || (e.key === "ArrowLeft" && open))) (e.preventDefault(), toggle(closedKey));
               else if (drag) h.keys.onKeyDown(e);
             }}
             onDoubleClick={() => info?.canManage && setRenaming(true)}

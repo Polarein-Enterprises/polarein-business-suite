@@ -15,6 +15,7 @@
  * sweep over page_versions if that matters. No thinning (hourly, then daily) yet.
  * ponytail: editors are matched to users by name, because connections carry no user id until sign-in (7.6).
  */
+import "./sentry";
 import { Server, type Connection, type Document } from "@hocuspocus/server";
 import postgres from "postgres";
 import * as Y from "yjs";

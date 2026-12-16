@@ -23,11 +23,6 @@ export const initials = (name: string) =>
     .join("")
     .toUpperCase() || "?";
 
-/** Initials in a soft accent circle (as the account menu's avatar). */
-export function Avatar({ name, className }: { name: string; className?: string }) {
-  return (
-    <span aria-hidden className={cx("grid size-6 shrink-0 place-items-center rounded-full bg-accent-soft text-[10px] font-semibold text-accent", className)}>
-      {initials(name)}
-    </span>
-  );
-}
+
+/** Kept for the meetings screens; new code imports it from ui/Avatar. */
+export { Avatar } from "@/components/ui/Avatar";

@@ -31,7 +31,7 @@ import { normalizeLinks } from "../RelationCell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconComments, IconCopy, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
 import { formatDay } from "@/lib/recurrence";
 import { convertColumn, TYPE_LABEL } from "@/lib/db-props";
 import { explainError, parseTSV, planPaste, toTSV, type LinkWrite } from "@/lib/grid-clipboard";
@@ -145,7 +145,7 @@ const OVERSCAN = 12;
 const STEP = 8;
 
 export function TableView(view: ViewProps) {
-  const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, meetingOrigins = {}, newRow, adding, loadMore } = view;
+  const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, meetingOrigins = {}, loadMore } = view;
   // The primary column names the rows (src/lib/title.ts). A table view may hide it or pin it first; the Open button sits on the chosen or first visible column.
   const primary = primaryOf(state.props);
   const derived = isDerived(primary);
@@ -667,9 +667,7 @@ export function TableView(view: ViewProps) {
                 aria-label={commentCounts[r.id] ? `${commentCounts[r.id]} comment${commentCounts[r.id] === 1 ? "" : "s"} on ${r.title || "Untitled"}` : `Comment on ${r.title || "Untitled"}`}
                 className={"num mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink"}
               >
-                <svg width={13} height={13} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  <path d="M3.6 4.4h12.8v9H9.2l-3.6 2.8v-2.8h-2z" />
-                </svg>
+                <IconComments size={13} />
                 {commentCounts[r.id] || null}
               </a>
             ) : null;
@@ -1001,20 +999,8 @@ export function TableView(view: ViewProps) {
         ],
       };
     }
-    const nextH = { compact: "default", default: "tall", tall: "compact" } as const;
-    return {
-      scope: "Table",
-      actions: [
-        ...(ro ? [] : [A("new", "New row", <IconPlus size={14} />, () => newRow())]),
-        ...(schemaLocked ? [] : [A("addcol", "Add column", <IconPlus size={14} />, () => clickIn("[data-add-col] button"))]),
-        ...(specReadOnly ? [] : [
-          A("wrapall", "Wrap all", <IconText size={14} />, () => setSpec({ wrapAll: !spec.wrapAll }), { on: spec.wrapAll }),
-          A("lines", "Grid lines", <IconTable size={14} />, () => setSpec({ lines: spec.lines === "grid" ? "rows" : "grid" }), { on: spec.lines === "grid" }),
-          A("height", `Row height: ${spec.rowHeight}`, <IconMenu size={14} />, () => setSpec({ rowHeight: nextH[spec.rowHeight] })),
-        ]),
-        A("csv", "Export CSV", <IconDownload size={14} />, () => window.location.assign(`/api/databases/${databaseId}/export?${new URLSearchParams({ ...(new URLSearchParams(window.location.search).get("v") ? { view: new URLSearchParams(window.location.search).get("v")! } : {}), values: "raw" })}`)),
-      ],
-    };
+    // Nothing selected: the bar stays empty (hidden). New (toolbar), the + column header, the view settings and ••• ▸ Export already do what it used to repeat.
+    return { scope: "Table", actions: [] as BarAction[] };
   })();
 
   const cmds: CellCommands = {
@@ -1076,7 +1062,7 @@ export function TableView(view: ViewProps) {
     <div className="flex flex-col">
       <div className="pbs-collapse" inert={present || undefined}>
         <div className="min-h-0 overflow-hidden">
-          <TableActionBar scope={bar.scope} actions={bar.actions} />
+          {bar.actions.length ? <TableActionBar scope={bar.scope} actions={bar.actions} /> : null}
         </div>
       </div>
       <div
@@ -1207,13 +1193,6 @@ export function TableView(view: ViewProps) {
                     {more(data.groups[0], ALL)}
                   </>
                 )}
-            <tr hidden={ro && !present} data-edit-only>
-              <td colSpan={cols.length + 2} className="p-0">
-                <button type="button" onClick={() => newRow()} disabled={adding} style={{ paddingLeft: GUTTER + 8 }} className="flex h-9 w-full items-center gap-2 pr-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-45">
-                  <IconPlus size={14} /> New
-                </button>
-              </td>
-            </tr>
           </tbody>
           <tfoot className="sticky bottom-0 bg-canvas">{calcRow(data.calcs, "calc:all")}</tfoot>
         </table>

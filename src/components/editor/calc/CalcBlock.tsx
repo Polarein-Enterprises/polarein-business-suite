@@ -11,14 +11,15 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { NumberFormatEditor } from "@/components/database/cell-registry";
 import { cx } from "@/components/ui/cx";
 import { IconSliders } from "@/components/ui/icons";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass } from "@/components/ui/Input";
 import { parseCalc, showValue, stringifyCalc, type CalcConfig, type InputKind } from "@/lib/calc";
 import type { FValue } from "@/lib/formula";
 import { ExprInput } from "./ExprInput";
 import { setLive, usePageCalc } from "./store";
+import { Switch as SwitchControl } from "@/components/ui/Switch";
 
 type Ed = Parameters<typeof usePageCalc>[0];
-const field = cx(fieldClass, "h-8 border-line-input px-2.5 text-base");
+const field = selectClass;
 
 /** What is kept as the "last result": lists cut to 20 items, so a 500-item list doesn't bloat the page. */
 const trim = (v: FValue): FValue => (Array.isArray(v) ? v.slice(0, 20).map(trim) : v);
@@ -31,18 +32,14 @@ export function saveCalc(editor: Ed, id: string, patch: Partial<CalcConfig>) {
 }
 
 function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
-  return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} className={cx("press relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-60", on ? "bg-accent" : "bg-line-strong")}>
-      <span className={cx("absolute top-0.5 size-4 rounded-full bg-white shadow-xs transition-[left]", on ? "left-[18px]" : "left-0.5")} />
-    </button>
-  );
+  return <SwitchControl aria-label={label} disabled={disabled} checked={on} onChange={(e) => onChange(e.target.checked)} />;
 }
 
 function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-0.5 rounded-sm bg-hover p-0.5">
+    <div role="radiogroup" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-0.5 rounded-full bg-active p-0.5">
       {options.map(([v, text]) => (
-        <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => onChange(v)} className={cx("h-7 rounded-xs px-2 text-sm font-medium transition-colors", v === value ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}>
+        <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => onChange(v)} className={cx("h-7 rounded-full px-2 text-sm font-medium transition-colors", v === value ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>
           {text}
         </button>
       ))}
@@ -204,7 +201,7 @@ function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) 
           onChange={(e) => setNameDraft(e.target.value)}
           onBlur={commitName}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          className="h-8 w-28 min-w-0 shrink-0 rounded-sm border border-transparent bg-transparent px-1.5 text-base font-medium text-ink hover:border-line-input focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-accent-soft read-only:hover:border-transparent aria-invalid:border-danger"
+          className="h-8 w-28 min-w-0 shrink-0 rounded-sm border border-transparent bg-transparent px-1.5 text-base font-medium text-ink hover:border-line-input focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-(--accent-ring) read-only:hover:border-transparent aria-invalid:border-danger"
         />
         {control}
         <output aria-live="polite" className={cx("num ml-auto min-w-0 max-w-full break-words text-right text-md font-semibold", cfg.mode === "input" && cfg.input !== "slider" && "sr-only", cfg.mode === "input" && cfg.input === "slider" && "font-medium text-ink-2")}>

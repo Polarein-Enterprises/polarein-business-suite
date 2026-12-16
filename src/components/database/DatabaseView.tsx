@@ -8,6 +8,7 @@
  * each goes through one server action, whose refresh brings the re-run view.
  * The table itself (columns, column menu, cells) is views/TableView.tsx; other view types plug into VIEW_COMPONENTS.
  */
+import type { LinkLevel } from "@/lib/access";
 import { MeetingStrip, type StripRow } from "./MeetingStrip";
 import { DropdownMenu as DM, Popover as RP } from "radix-ui";
 import { motion } from "motion/react";
@@ -38,7 +39,7 @@ import { parentItemProp } from "@/lib/views/apply";
 import type { ViewSpec, ViewType } from "@/lib/views/spec";
 import { CommentsButton } from "@/components/editor/CommentsButton";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
-import { SendButton } from "@/components/share/SendDialog";
+import { SendHost } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
 import { PageModeProvider, PageModeToggle, usePageMode } from "@/components/page/PageMode";
 import { itemClass, menuClass } from "./AddMenu";
@@ -171,7 +172,7 @@ function DatabaseViewInner({
   note?: string | null;
   /** My access (7.6): below edit the table is read-only; rows still open and take comments. */
   level?: Level;
-  publicLink?: "view" | "comment" | null;
+  publicLink?: LinkLevel | null;
   userName?: string;
   dbLocked?: boolean;
   showDescription?: boolean;
@@ -336,7 +337,7 @@ function DatabaseViewInner({
             {lvlRo ? <span className="mr-1 text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span> : null}
             <PageModeToggle />
             <ShareButton pageId={page.id} />
-            <SendButton pageId={page.id} />
+            <SendHost pageId={page.id} />
             <CommentsButton />
           </>
         }
@@ -435,22 +436,6 @@ function DatabaseViewInner({
               onRename={(name) => start(async () => void (await updateView(page.id, active.id, { name }).then((r) => !r.ok && toast.show(r.error))))}
               onSpec={setSpec}
               onPersonal={(personal) => active.id && start(async () => void (await setViewPersonal(active.id!, personal).then((r) => !r.ok && toast.show(r.error))))}
-              onDuplicate={() =>
-                active.id &&
-                start(async () => {
-                  const r = await duplicateView(active.id!);
-                  if (!r.ok) return toast.show(r.error);
-                  setParams((q) => (q.delete("more"), q.set("v", r.data)));
-                })
-              }
-              onDelete={() =>
-                active.id &&
-                start(async () => {
-                  const r = await deleteView(active.id!);
-                  if (!r.ok) return toast.show(r.error);
-                  setParams((q) => (q.delete("more"), q.delete("v")));
-                })
-              }
             />
             </span>
             {lvlRo ? null : <span data-edit-only className="inline-flex"><FormsDialog databaseId={page.id} props={state.props} readOnly={ro} /></span>}
@@ -777,7 +762,7 @@ function Header({
                 {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
                 {exportOff ? (
                   <DM.Item className={itemClass} disabled>
-                    <IconUpload size={15} /> <span className="flex-1">Export</span> <span className="text-xs text-ink-3">Owners and admins only</span>
+                    <IconUpload size={15} /> <span className="flex-1">Export</span> <span className="text-xs text-ink-3">Not available to you</span>
                   </DM.Item>
                 ) : null}
                 {/* 1D: CSV of the open view (?v=), raw values or as shown. */}

@@ -10,8 +10,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { duplicatePage, movePage, trashPage } from "@/server/actions";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
-import { FAMILIES } from "@/lib/appearance";
-import { COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
+import { BASE_FONTS, MORE_FONTS, fontLabel } from "@/lib/page-fonts";
+import { UNDO_EVENT } from "@/components/editor/CommentsButton";
 import type { FontStyle, PageOptionKey, PageWidth, ResolvedPageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
@@ -32,18 +32,19 @@ import {
   IconUpload,
   IconArrowUpRight,
   IconPlay,
-  IconUsers,
   IconPage,
 } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { openSend } from "@/components/share/SendDialog";
+import { MakeCopyDialog } from "@/components/share/MakeCopy";
+import { OPEN_HISTORY_EVENT } from "@/components/share/SharePopover";
 import { menuClass, itemClass } from "@/components/database/AddMenu";
 import { Destinations, type Destination } from "./Destinations";
 import { HistoryPanel, formatWhen } from "./HistoryPanel";
 import { VerifyBadge, VerifyMenu } from "./Verify"; // 4C
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
-import { IconActivity, IconMeetings } from "@/components/ui/icons"; // 5B
-import { NotionImport, openNotionImport } from "./NotionImport"; // 5B
+import { IconActivity, IconChevronDown, IconMeetings } from "@/components/ui/icons"; // 5B
+import { SwitchTrack } from "@/components/ui/Switch";
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
 type Notify = (text: string, undo?: () => void) => void;
@@ -53,11 +54,66 @@ const WIDTHS: [PageWidth, string][] = [
   ["wide", "Wide"],
   ["full", "Full"],
 ];
-const STYLES: [FontStyle, string, string][] = [
-  ["default", "Default", "var(--font-global)"],
-  ["serif", "Serif", FAMILIES.serif.stack],
-  ["mono", "Mono", FAMILIES.mono.stack],
-];
+const STYLES = BASE_FONTS.map((b) => [b.id, b.label, b.stack] as [FontStyle, string, string]);
+
+/** "More fonts": a searchable list, each name drawn in its own face (which is what makes the browser fetch that font). */
+function MoreFonts({ value, disabled, onPick }: { value: string; disabled: boolean; onPick: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const list = MORE_FONTS.filter((x) => x.label.toLowerCase().includes(q.trim().toLowerCase()));
+  const groups = (["Sans", "Serif", "Display", "Mono"] as const).map((g) => [g, list.filter((x) => x.group === g)] as const).filter(([, l]) => l.length);
+  const custom = MORE_FONTS.some((x) => x.id === value);
+  return (
+    <div className="px-1 pb-1">
+      <DM.Item
+        disabled={disabled}
+        onSelect={(e) => (e.preventDefault(), setOpen(!open))}
+        className="flex h-8 cursor-default items-center justify-between rounded-sm px-2 text-sm text-ink-2 outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-hover"
+      >
+        <span>More fonts</span>
+        <span className="flex items-center gap-1 text-ink-3">
+          {custom ? <span className="max-w-28 truncate text-xs">{fontLabel(value)}</span> : null}
+          <IconChevronDown size={14} className={open ? "" : "-rotate-90"} />
+        </span>
+      </DM.Item>
+      {open ? (
+        <div className="mt-1 flex flex-col gap-1">
+          {/* Keys typed here are for the search box, not the menu's type-ahead. */}
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}
+            placeholder="Search fonts"
+            aria-label="Search fonts"
+            className="h-7 rounded-sm border border-line-input bg-transparent px-2 text-sm outline-none placeholder:text-ink-3 focus:border-accent"
+          />
+          <div role="radiogroup" aria-label="More fonts" className="max-h-56 overflow-y-auto">
+            {groups.map(([g, l]) => (
+              <div key={g}>
+                <p className="px-2 pt-1.5 pb-0.5 text-xs font-medium text-ink-3">{g}</p>
+                {l.map((x) => (
+                  <button
+                    key={x.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={value === x.id}
+                    disabled={disabled}
+                    onClick={() => onPick(x.id)}
+                    style={{ fontFamily: x.stack }}
+                    className={cx("flex h-8 w-full items-center rounded-sm px-2 text-left text-base outline-none hover:bg-hover focus-visible:bg-hover disabled:opacity-45", value === x.id ? "bg-accent-soft text-ink" : "text-ink-2")}
+                  >
+                    {x.label}
+                  </button>
+                ))}
+              </div>
+            ))}
+            {groups.length ? null : <p className="px-2 py-2 text-sm text-ink-3">No font matches.</p>}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /** Words in the page body as shown (the editor's text, split on whitespace). */
 const wordCount = () => {
@@ -106,6 +162,8 @@ export function PageMenu({
   lastEdited,
   notify,
   exportOff = false,
+  copyOff = false,
+  canEdit = true,
 }: {
   page: { id: string; title: string };
   homeHref: string;
@@ -117,14 +175,22 @@ export function PageMenu({
   notify: Notify;
   /** Settings ▸ Security "Allow page export" is off and I'm not an owner or admin. */
   exportOff?: boolean;
+  /** 7.1: download, print and copy are off for me (a viewer or commenter, and the page turned them off). */
+  copyOff?: boolean;
+  canEdit?: boolean;
 }) {
   const router = useRouter();
-  const [dialog, setDialog] = useState<null | "move" | "import" | "template" | "customize" | "history">(null);
+  const [dialog, setDialog] = useState<null | "move" | "import" | "template" | "customize" | "history" | "copy">(null);
   const [words, setWords] = useState(0);
+  useEffect(() => {
+    const open = () => setDialog("history");
+    window.addEventListener(OPEN_HISTORY_EVENT, open);
+    return () => window.removeEventListener(OPEN_HISTORY_EVENT, open);
+  }, []);
   const actions = usePageActions(page.id, homeHref, notify);
   const close = (o: boolean) => !o && setDialog(null);
-  const item = (icon: ReactNode, label: ReactNode, onSelect: () => void, opts?: { disabled?: boolean; hint?: string }) => (
-    <DM.Item className={itemClass} disabled={opts?.disabled} onSelect={onSelect}>
+  const item = (icon: ReactNode, label: ReactNode, onSelect: () => void, opts?: { disabled?: boolean; hint?: string; phoneOnly?: boolean }) => (
+    <DM.Item className={cx(itemClass, opts?.phoneOnly && "min-[640px]:hidden")} disabled={opts?.disabled} onSelect={onSelect}>
       {icon} <span className="flex-1">{label}</span>
       {opts?.hint ? <span className="text-xs text-ink-3">{opts.hint}</span> : null}
     </DM.Item>
@@ -132,9 +198,7 @@ export function PageMenu({
   const toggle = (label: string, key: PageOptionKey, on: boolean, disabled = false) => (
     <DM.CheckboxItem className={itemClass} checked={on} disabled={disabled} onSelect={(e) => e.preventDefault()} onCheckedChange={(v) => setOption(key, v === true)}>
       <span className="flex-1">{label}</span>
-      <span aria-hidden className={cx("relative h-4 w-7 rounded-full transition-colors", on ? "bg-accent" : "bg-line-strong")}>
-        <span className={cx("absolute top-1/2 size-3 -translate-y-1/2 rounded-full bg-white shadow-xs transition-[left]", on ? "left-3.5" : "left-0.5")} />
-      </span>
+      <SwitchTrack on={on} />
     </DM.CheckboxItem>
   );
   const sep = <DM.Separator className="my-1 h-px bg-line" />;
@@ -169,12 +233,13 @@ export function PageMenu({
                 </DM.Item>
               ))}
             </div>
+            <MoreFonts value={opts.font} disabled={opts.locked} onPick={(id) => setOption("font", id)} />
             {sep}
             {item(<IconLink size={15} />, "Copy link", () => void actions.copyLink())}
             {item(<IconArrowUpRight size={15} />, "Send…", () => openSend())}
-            {item(<IconUsers size={15} />, "Show to…", () => openSend({ mode: "show" }))}
             {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: "Full screen" })}
-            {item(<IconCopy size={15} />, "Duplicate", actions.duplicate)}
+            {canEdit && !copyOff ? item(<IconCopy size={15} />, "Duplicate", actions.duplicate) : null}
+            {copyOff ? null : item(<IconCopy size={15} />, "Make a copy…", () => setDialog("copy"))}
             {item(<IconMeetings size={15} />, "New meeting", () => router.push(`/meetings?new=1&ctx=page:${page.id}`))}
             {item(<IconArrowUpRight size={15} />, "Move to…", () => setDialog("move"))}
             {item(<IconTrash size={15} />, "Move to Trash", actions.trash)}
@@ -199,9 +264,11 @@ export function PageMenu({
             </div>
             {item(<IconSliders size={15} />, "Customize page", () => setDialog("customize"))}
             {sep}
-            {toggle("Lock page", "locked", opts.locked)}
+            {/* While locked the top bar shows an "Unlock" button, so the toggle waits until then. */}
+            {opts.locked && canEdit ? null : toggle("Lock page", "locked", opts.locked)}
             <VerifyMenu pageId={page.id} notify={notify} />
-            {item(<IconStar size={15} />, fav ? "Remove from Favorites" : "Add to Favorites", toggleFav)}
+            {/* The top-bar star is the canonical place; the menu entry is only for phones, where the star is hidden. */}
+            {item(<IconStar size={15} />, fav ? "Remove from Favorites" : "Add to Favorites", toggleFav, { phoneOnly: true })}
             {sep}
             {item(<IconUndo size={15} />, "Undo", undoInEditor, { disabled: opts.locked, hint: /Mac/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘Z" : "Ctrl+Z" })}
             {item(<IconClock size={15} />, "Page history", () => setDialog("history"))}
@@ -212,16 +279,14 @@ export function PageMenu({
               </DM.SubTrigger>
               <DM.Portal>
                 <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-60`}>
-                  {item(<IconEye size={15} />, "Open comments", () => window.dispatchEvent(new Event(COMMENTS_EVENT)))}
                   {toggle("Page comments", "showComments", opts.showComments)}
                   {toggle("Inline comments", "showInlineComments", opts.showInlineComments)}
                 </DM.SubContent>
               </DM.Portal>
             </DM.Sub>
             {sep}
-            {item(<IconUpload size={15} />, "Import", () => setDialog("import"), { disabled: opts.locked })}
-            {item(<IconUpload size={15} />, "Import from Notion", openNotionImport, { disabled: opts.locked }) /* 5B */}
-            <DM.Sub>
+            {item(<IconUpload size={15} />, "Import Markdown", () => setDialog("import"), { disabled: opts.locked })}
+            {copyOff ? null : <DM.Sub>
               {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
               <DM.SubTrigger disabled={exportOff} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
                 <IconDocument size={15} /> <span className="flex-1">Export</span>
@@ -250,7 +315,7 @@ export function PageMenu({
                   </DM.Item>
                 </DM.SubContent>
               </DM.Portal>
-            </DM.Sub>
+            </DM.Sub>}
             {item(<IconPage size={15} />, "Save as template", () => setDialog("template"))}
             {/* ponytail: no page notification settings yet; they come with the Inbox and alerts (7.8). */}
             {sep}
@@ -280,12 +345,12 @@ export function PageMenu({
           />
         </Dialog>
       ) : null}
+      {dialog === "copy" ? <MakeCopyDialog pageId={page.id} onClose={() => setDialog(null)} /> : null}
       {dialog === "import" ? <ImportDialog pageId={page.id} onClose={() => setDialog(null)} notify={notify} /> : null}
       {dialog === "template" ? <TemplateDialog page={page} onClose={() => setDialog(null)} notify={notify} /> : null}
       {dialog === "customize" ? <CustomizeDialog opts={opts} setOption={setOption} onClose={() => setDialog(null)} /> : null}
       <HistoryPanel pageId={page.id} open={dialog === "history"} onOpenChange={close} locked={opts.locked} />
       <PageAnalytics pageId={page.id} /* 5B */ />
-      <NotionImport pageId={page.id} notify={notify} /* 5B */ />
     </>
   );
 }

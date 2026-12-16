@@ -31,6 +31,8 @@
     "@hocuspocus/server": "^4.10.0",
     "@mantine/core": "^9.9.1",
     "@mantine/hooks": "^9.9.1",
+    "@sentry/nextjs": "^11.27.0",
+    "@sentry/node": "^11.27.0",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
     "fractional-indexing": "^4.0.0",

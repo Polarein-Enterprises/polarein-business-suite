@@ -399,14 +399,14 @@ export async function narrowerAccess(tx: Tx, hostId: string, targetId: string): 
   if (host[0].teamspace_id !== target[0].teamspace_id || (!host[0].teamspace_id && host[0].owner_id !== target[0].owner_id)) return true;
   const [shares, [restrictedRow]] = await Promise.all([
     tx
-      .select({ pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level, parentId: pages.parentId })
+      .select({ pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level, workspaceWide: pageShares.workspaceWide, parentId: pages.parentId })
       .from(pageShares)
       .innerJoin(pages, eq(pages.id, pageShares.pageId))
       .where(or(inArray(pageShares.pageId, chain.map((c) => c.id)), and(eq(pages.parentId, hostId), isNull(pages.deletedAt)))),
     tx.select({ id: pages.id }).from(pages).where(and(eq(pages.parentId, targetId), eq(pages.accessRestricted, true), isNull(pages.deletedAt))).limit(1),
   ]);
   if (restrictedRow) return true;
-  const principal = (s: { userId: string | null; teamspaceId: string | null }) => (s.userId ? `user:${s.userId}` : `ts:${s.teamspaceId}`);
+  const principal = (s: { userId: string | null; teamspaceId: string | null; workspaceWide?: boolean }) => (s.workspaceWide ? "ws" : s.userId ? `user:${s.userId}` : `ts:${s.teamspaceId}`);
   const levels = (nodes: Node[]) =>
     principalLevels(nodes.map((c, i) => ({ id: c.id, restricted: c.access_restricted, isRow: nodes[i + 1]?.kind === "database", shares: shares.filter((s) => s.pageId === c.id).map((s) => ({ principal: principal(s), level: s.level as Level })) })));
   const h = levels(host);

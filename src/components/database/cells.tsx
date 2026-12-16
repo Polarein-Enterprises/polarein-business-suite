@@ -45,6 +45,7 @@ import { SubtableCell, useSlash } from "./SubtableCell";
 import { isMore } from "@/lib/props/more";
 import { MoreCell } from "./more/MoreCells";
 import { MORE_ICON } from "./more/icons";
+import { Avatar } from "@/components/ui/Avatar";
 
 export type Person = { id: string; name: string };
 type Prop = AnyProp;
@@ -80,18 +81,6 @@ export const TYPE_ICON: Record<PropType, (p: IconProps) => ReactNode> = {
 // Editing (focus): the cell lifts into a small overlay with the accent ring, like a popover over the grid.
 const inputClass =
   "h-9 w-full min-w-0 bg-transparent px-2 text-ink-2 outline-none placeholder:text-ink-4 focus:rounded-sm focus:bg-overlay focus:text-ink focus:shadow-md focus:outline-1 focus:-outline-offset-1 focus:outline-(--accent-mark)";
-
-/** A person's initials on a soft avatar tint (--avatar-1…4, picked by id so it stays put). */
-const AVATAR_INK = ["--tag-blue-ink", "--tag-green-ink", "--tag-amber-ink", "--tag-purple-ink"];
-function Avatar({ id, name }: { id: string; name: string }) {
-  const n = [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % 4;
-  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
-  return (
-    <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-full text-[10px] leading-none font-semibold" style={{ background: `var(--avatar-${n + 1})`, color: `var(${AVATAR_INK[n]})` }}>
-      {initials}
-    </span>
-  );
-}
 
 /** An option: a soft tag-palette chip (fill + text at 4.5:1 or more), the same in every view. */
 export function OptionChip({ option }: { option: PropOption }) {
@@ -533,7 +522,7 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
               onClick={(e) => (e.stopPropagation(), router.push(`/people/${id}`))}
               className="flex min-w-0 items-center gap-1.5 underline-offset-2 hover:text-ink hover:underline"
             >
-              <Avatar id={id} name={names[i]} />
+              <Avatar seed={id} name={names[i]} size="xs" />
               <span className="truncate">{names[i]}</span>
             </span>
           ))}
@@ -551,7 +540,7 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
             ? value.map((id, i) => (
                 <PickChip key={id} name={names[i]} onRemove={() => onChange(value.length > 1 ? value.filter((x) => x !== id) : null)}>
                   <span className="inline-flex h-6 min-w-0 items-center gap-1.5 rounded-xs bg-hover pr-1.5 pl-0.5 text-sm text-ink">
-                    <Avatar id={id} name={names[i]} />
+                    <Avatar seed={id} name={names[i]} size="xs" />
                     <span className="truncate">{names[i]}</span>
                   </span>
                 </PickChip>
@@ -566,7 +555,7 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
           const on = value.includes(p.id);
           return (
             <button key={p.id} type="button" className={pickItem} aria-pressed={on} onClick={() => pick(p.id)}>
-              <Avatar id={p.id} name={p.name} />
+              <Avatar seed={p.id} name={p.name} size="xs" />
               <span className="flex-1 truncate">{p.name}</span>
               {on ? <IconCheck size={14} className="text-accent" /> : null}
             </button>

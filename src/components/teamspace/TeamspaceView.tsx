@@ -8,7 +8,7 @@ import type { TeamspaceOverview } from "@/server/pages";
 import { ExpansionProvider, HomeSection, useTree } from "@/components/shell/PageTree";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
+import { Field, Input, Textarea, fieldClass, selectClass } from "@/components/ui/Input";
 import { IconClose, IconLink, IconPlus } from "@/components/ui/icons";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { cx } from "@/components/ui/cx";
@@ -33,7 +33,7 @@ export function Section({ title, action, children }: { title: string; action?: R
   );
 }
 
-const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8");
+
 const optional = <span className="text-xs font-normal text-ink-3">Optional</span>;
 
 const OWNERS_ONLY = "Only teamspace owners and organisation admins can change this.";

@@ -7,10 +7,10 @@
 import { useEffect, useState } from "react";
 import { DATE_OFFSETS } from "@/lib/reminders";
 import { getDateReminder, setDateReminder } from "@/server/reminder-actions";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 
-const field = cx(fieldClass, "h-8 min-w-0 border-line-input px-2 text-base");
+const field = selectClass;
 
 export function DateReminder({ rowId, propId, timed, hasDate }: { rowId: string; propId: string; timed: boolean; hasDate: boolean }) {
   const [offset, setOffset] = useState<number | null | undefined>(undefined);

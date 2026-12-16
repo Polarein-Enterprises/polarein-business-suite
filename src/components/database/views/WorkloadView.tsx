@@ -84,7 +84,7 @@ export function WorkloadView(v: ViewProps) {
           <Button size="sm" onClick={() => setPage(0)} className="ml-1">
             Today
           </Button>
-          <div role="radiogroup" aria-label="Columns" className="ml-2 flex rounded-sm bg-hover p-0.5">
+          <div role="radiogroup" aria-label="Columns" className="ml-2 flex rounded-full bg-active p-0.5">
             {(["day", "week"] as const).map((u) => (
               <button
                 key={u}
@@ -92,7 +92,7 @@ export function WorkloadView(v: ViewProps) {
                 role="radio"
                 aria-checked={w.unit === u}
                 onClick={() => (setPage(0), setW({ unit: u }))}
-                className={cx("h-6 rounded-xs px-2 text-xs font-medium transition-colors", w.unit === u ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}
+                className={cx("h-6 rounded-full px-2 text-xs font-medium transition-colors", w.unit === u ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
               >
                 {u === "day" ? "Days" : "Weeks"}
               </button>

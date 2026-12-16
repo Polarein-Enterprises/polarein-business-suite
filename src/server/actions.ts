@@ -418,7 +418,9 @@ export async function duplicatePage(pageId: string) {
     const user = await getCurrentUser();
     const root = await requirePage(user, uuid.parse(pageId));
     if (root.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
-    const copy = await db.transaction((tx) => copyPageTree(tx, user.id, root));
+    // A row is a new row in its table: Can edit on the table is needed too.
+    if (root.parentId && (await db.select({ k: pages.kind }).from(pages).where(eq(pages.id, root.parentId)))[0]?.k === "database") await requirePage(user, root.parentId, "edit");
+    const copy = await db.transaction((tx) => copyPageTree(tx, user.id, root, { viewer: user }));
     return copy;
   });
 }

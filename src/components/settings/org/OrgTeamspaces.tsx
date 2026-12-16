@@ -20,14 +20,13 @@ import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { IconChevronRight, IconMore, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { itemClass, menuClass } from "@/components/database/AddMenu";
+import { Switch } from "@/components/ui/Switch";
 
 type Visibility = "open" | "closed" | "private";
 const VISIBILITY: Record<Visibility, string> = { open: "Open", closed: "Closed", private: "Private" };
 type Patch = Parameters<typeof updateOrgTeamspace>[1];
 type Result = { ok: true; message?: string } | { ok: false; error: string };
 const created = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
-const switchClass =
-  "relative block h-5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-line-strong transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-4 before:rounded-full before:bg-white before:shadow-xs before:transition-transform checked:bg-accent checked:before:translate-x-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-mark) disabled:cursor-default disabled:opacity-45";
 
 export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }: { teamspaces: OrgTeamspace[]; canManage: boolean; canCreate: boolean; memberCount: number }) {
   const router = useRouter();
@@ -95,14 +94,11 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
                 <td className="px-2 text-ink-2">{VISIBILITY[t.visibility as Visibility] ?? t.visibility}</td>
                 <td className="px-2">
                   {canManage && !t.archived ? (
-                    <input
-                      type="checkbox"
-                      role="switch"
+                    <Switch
                       aria-label={`${t.name} is a default teamspace`}
                       checked={t.isDefault}
                       disabled={pending}
                       onChange={(e) => (e.target.checked ? setDefaulting(t) : act(() => setTeamspaceDefault(t.id, false)))}
-                      className={switchClass}
                     />
                   ) : (
                     <span className="text-ink-2">{t.isDefault ? "Yes" : "—"}</span>

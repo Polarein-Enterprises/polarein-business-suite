@@ -5,6 +5,7 @@
  * figures from several tables in a 2-column grid. Each change saves one widget by id (dashboard-actions.ts),
  * so co-editors don't overwrite each other and the other widgets keep their data.
  */
+import type { LinkLevel } from "@/lib/access";
 import { PageModeProvider, PageModeToggle, usePageMode } from "@/components/page/PageMode";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -22,7 +23,7 @@ import { Settings } from "@/components/editor/components/Settings";
 import { Destinations } from "@/components/page-tools/Destinations";
 import { usePageActions } from "@/components/page-tools/PageMenu";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
-import { SendButton } from "@/components/share/SendDialog";
+import { SendHost } from "@/components/share/SendDialog";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
@@ -59,7 +60,7 @@ function DashboardPageViewInner({
   initialWidgets: DashboardWidget[];
   userName: string;
   level?: Level;
-  publicLink?: "view" | "comment" | null;
+  publicLink?: LinkLevel | null;
 }) {
   const router = useRouter();
   const { editing } = usePageMode();
@@ -177,7 +178,7 @@ function DashboardPageViewInner({
           {mayEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
           <PageModeToggle />
           <ShareButton pageId={page.id} />
-          <SendButton pageId={page.id} notify={show} />
+          <SendHost pageId={page.id} notify={show} />
           <IconButton
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
             icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />}
@@ -271,9 +272,8 @@ function DashboardPageViewInner({
               className={cx(
                 "group/component flex min-w-0 flex-col gap-3 rounded-md border border-line bg-surface-raised p-4 max-sm:p-3",
                 w.span === 2 ? "md:col-span-2" : "md:col-span-1",
-                // Linked views keep still (a translate would trap their fixed toasts); charts and numbers lift 1 px, numbers sheen once.
-                w.kind === "view" ? "shadow-xs" : "lift [--lift:-1px]",
-                w.kind === "kpi" && "sheen",
+                // Linked views keep still (a translate would trap their fixed toasts); charts and numbers get a hairline that darkens on hover.
+                w.kind === "view" ? "shadow-xs" : "lift",
               )}
             >
               <div className="-my-1 flex min-h-7 items-center justify-between gap-2">

@@ -44,6 +44,26 @@ export async function viewableRowIds(user: CurrentUser, targetRows: { id: string
 }
 
 /**
+ * `rows` is a page tree (root first, each with its parent): the ids that stay when everything the person can't open at
+ * view is pruned together with its whole branch. Used by Make a copy and page export, so neither carries out what the
+ * person couldn't read in the app.
+ */
+export async function pruneToViewable(user: CurrentUser, rows: { id: string; parentId: string | null }[], rootId: string): Promise<Set<string>> {
+  const ok = await viewableRowIds(user, rows.map((r) => ({ id: r.id, parentId: r.parentId, accessRestricted: false })));
+  const kept = new Set<string>([rootId]);
+  const parent = new Map(rows.map((r) => [r.id, r.parentId]));
+  const keep = (id: string): boolean => {
+    if (kept.has(id)) return true;
+    const p = parent.get(id);
+    if (!ok.has(id) || !p || !keep(p)) return false;
+    kept.add(id);
+    return true;
+  };
+  for (const r of rows) keep(r.id);
+  return new Set(rows.map((r) => r.id).filter((id) => kept.has(id)));
+}
+
+/**
  * recompute() returns rows in every table a change cascaded to; a reply to the client keeps only the ones `user`
  * can open (a rollup elsewhere may sit in a table they can't see). viewableRowIds loads each row's chain itself.
  */

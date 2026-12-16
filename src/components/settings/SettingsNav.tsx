@@ -14,8 +14,8 @@ import { OrgMark } from "@/components/shell/WorkspaceMenu";
 import { IconChevronLeft } from "@/components/ui/icons";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { Avatar } from "./ProfileSettings";
 import { SETTINGS_FROM } from "./SettingsShortcut";
+import { Avatar } from "@/components/ui/Avatar";
 
 const row =
   "flex h-8 min-w-0 items-center rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) aria-[current=page]:bg-active aria-[current=page]:font-medium aria-[current=page]:text-ink max-[767px]:h-11 max-[767px]:border-b max-[767px]:border-line max-[767px]:rounded-none";
@@ -103,16 +103,14 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
           aria-label="Settings"
           className={cx("flex flex-col gap-px min-[768px]:sticky min-[768px]:top-10 min-[768px]:self-start", !root && "max-[767px]:hidden")}
         >
-          <Link
-            href="/settings/account"
-            className="mb-3 flex min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark)"
-          >
-            <Avatar name={me.name} url={me.avatarUrl} size={28} />
+          {/* Plain identity card: the Account link below already goes to /settings/account. */}
+          <div className="mb-3 flex min-w-0 items-center gap-2 px-2 py-1.5">
+            <Avatar name={me.name} url={me.avatarUrl} size="md" />
             <span className="flex min-w-0 flex-col">
               <span className="truncate text-sm font-medium text-ink">{me.name}</span>
               <span className="truncate text-xs text-ink-3">{me.email}</span>
             </span>
-          </Link>
+          </div>
           <Input
             type="search"
             value={query}
