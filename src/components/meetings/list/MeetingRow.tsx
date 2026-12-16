@@ -29,7 +29,7 @@ const TONE: Record<Tone, string> = {
   success: "bg-success-soft text-success-ink",
   warning: "bg-warning-soft text-warning-ink",
   danger: "bg-danger-soft text-danger-ink",
-  neutral: "bg-hover text-ink-3",
+  neutral: "bg-hover text-ink-2",
 };
 
 export function StatusChip({ m, now, className }: { m: MeetingListItem; now: Date; className?: string }) {
