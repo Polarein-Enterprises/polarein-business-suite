@@ -125,17 +125,17 @@ test("task table: detection by name, column mapping, priority and status options
   assert.equal(dayIn(new Date("2026-12-15T20:00:00Z"), "Asia/Kolkata"), "2026-12-16", "the workspace's day, not UTC's");
 });
 
-test("notes page: Claude's layout, top three as Next steps, the rest and the facts in the Full notes toggle", async () => {
+test("notes page: Claude's layout, top five as Next steps, the rest and the facts in the Full notes toggle", async () => {
   const { notesBlocks, actionLine } = await import("./notes-page");
   const n = parseNotes({ ...fake, action_items: ["A", "B", "C", "D", "E"].map((t, i) => ({ text: `Task ${t}`, owner_name: i ? "Priya" : null, due_date: i === 1 ? "2026-12-16" : null, due_text: i === 2 ? "tonight" : null, segment_ids: [] })) }, refs);
   const b = notesBlocks(n, { title: "Weekly sync", heldAt: new Date("2026-12-16T05:00:00Z"), timeZone: "Asia/Kolkata", link: { meetingId: "m1", startOf: (id) => (id === "seg-1" ? 42_000 : undefined) } });
   assert.deepEqual(b[0], { type: "heading", level: 1, text: "Weekly sync Meeting Notes - Dec 16, 2026" });
   assert.deepEqual(b.slice(1, 4), [{ type: "heading", level: 3, text: "Login bug blocks sign-in" }, { type: "bulletListItem", text: "@Priya found it on Monday", suffix: { text: "0:42", href: "/meetings/m1?seg=seg-1" } }, { type: "heading", level: 3, text: "Release ships Monday" }]);
   const i = b.findIndex((x) => x.type === "heading" && x.text === "Next steps");
-  assert.deepEqual(b.slice(i + 1, i + 4).map((x) => (x as { text: string }).text), ["Task A", "Task B · @Priya · Dec 16, 2026", "Task C · @Priya · tonight"]);
-  assert.ok(b.slice(i + 1, i + 4).every((x) => x.type === "checkListItem"));
-  assert.equal(b[i + 4].type, "divider");
-  const toggle = b[i + 5] as { type: string; text: string; children: { type: string; text?: string }[] };
+  assert.deepEqual(b.slice(i + 1, i + 6).map((x) => (x as { text: string }).text), ["Task A", "Task B · @Priya · Dec 16, 2026", "Task C · @Priya · tonight", "Task D · @Priya", "Task E · @Priya"]);
+  assert.ok(b.slice(i + 1, i + 6).every((x) => x.type === "checkListItem"));
+  assert.equal(b[i + 6].type, "divider");
+  const toggle = b[i + 7] as { type: string; text: string; children: { type: string; text?: string }[] };
   assert.equal(toggle.type, "toggleListItem");
   assert.equal(toggle.text, "Full notes");
   assert.deepEqual(toggle.children.map((x) => x.text), ["Action items", "Task A", "Task B · @Priya · Dec 16, 2026", "Task C · @Priya · tonight", "Task D · @Priya", "Task E · @Priya", "Detailed notes", "Decisions", "Ship on Monday", "Key facts", "Priya (name unclear) said the key expired", "Open questions", "Who owns QA?"]);
