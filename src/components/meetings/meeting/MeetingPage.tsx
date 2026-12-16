@@ -20,7 +20,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Popover } from "@/components/ui/Popover";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
-import { cx } from "@/components/ui/cx";
+import { chevTrigger, cx } from "@/components/ui/cx";
 import { IconCalendar, IconCheck, IconChevronDown, IconChevronLeft, IconCopy, IconMeetings, IconMore, IconVideo, IconWarning } from "@/components/ui/icons";
 import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 import { ContextChip } from "../list/MeetingRow";
@@ -137,9 +137,9 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
           <span className="truncate">{when}</span>
         </span>
         {view.isOwner && m.status !== "recording" && m.status !== "paused" ? (
-          <button type="button" onClick={() => setDialog("move")} title="Move to another place" aria-label={`Where it lives: ${view.context.name ?? view.context.type}. Move to another place`} className={cx(chip, "hover:bg-hover")}>
+          <button type="button" onClick={() => setDialog("move")} title="Move to another place" aria-label={`Where it lives: ${view.context.name ?? view.context.type}. Move to another place`} className={cx(chip, chevTrigger, "hover:bg-hover")}>
             <ContextChip type={view.context.type} name={view.context.name} className="h-auto bg-transparent px-0" />
-            <IconChevronDown size={12} className="shrink-0 text-ink-3" />
+            <IconChevronDown size={16} className="shrink-0 text-ink-3" />
           </button>
         ) : (
           <span className={chip}>

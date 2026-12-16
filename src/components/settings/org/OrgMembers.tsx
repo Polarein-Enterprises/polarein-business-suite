@@ -13,7 +13,7 @@ import { PersonPanel } from "@/components/people/PersonPanel";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { IconChevronDown, IconMore } from "@/components/ui/icons";
-import { cx } from "@/components/ui/cx";
+import { chevTrigger, cx } from "@/components/ui/cx";
 import { ORG_ROLES, ORG_ROLE_HINT, ORG_ROLE_LABEL, type OrgRole } from "@/lib/org";
 import { removeMember, setMemberActive, setMemberRole } from "@/server/org-actions";
 import type { OrgPerson } from "@/server/org";
@@ -283,9 +283,9 @@ function RoleMenu({ person, meRole, allowGuests, disabled, onPick }: { person: O
       <DM.Trigger
         disabled={disabled}
         aria-label={`Role for ${person.name}: ${ORG_ROLE_LABEL[person.role]}`}
-        className="inline-flex h-7 items-center gap-1 rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) aria-expanded:bg-hover disabled:opacity-45"
+        className={cx(chevTrigger, "inline-flex h-7 items-center rounded-sm pl-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) aria-expanded:bg-hover disabled:opacity-45")}
       >
-        {ORG_ROLE_LABEL[person.role]} <IconChevronDown size={16} className="text-ink-3" />
+        <span className="truncate">{ORG_ROLE_LABEL[person.role]}</span> <IconChevronDown size={16} className="shrink-0 text-ink-3" />
       </DM.Trigger>
       <DM.Portal>
         <DM.Content align="start" sideOffset={4} collisionPadding={12} className={cx(menuClass, "w-72")}>

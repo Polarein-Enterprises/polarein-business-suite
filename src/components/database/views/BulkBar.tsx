@@ -20,7 +20,7 @@ import { bulkValues, canAdd, nextSelection, type BulkMode, type CellSnap } from 
 import { tableChanged } from "@/components/editor/components/data";
 import { Button } from "@/components/ui/Button";
 import { IconChevronDown, IconChevronLeft, IconClose, IconCopy, IconPencil, IconText, IconTrash } from "@/components/ui/icons";
-import { cx } from "@/components/ui/cx";
+import { chevTrigger, cx } from "@/components/ui/cx";
 import { Cell, TYPE_ICON } from "../cells";
 import { typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
@@ -243,7 +243,7 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
   return (
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setPropId(null))}>
       <RP.Trigger asChild>
-        <Button variant="ghost" size="sm">
+        <Button variant="ghost" size="sm" className={chevTrigger}>
           <IconPencil size={14} /> Edit property <IconChevronDown size={16} />
         </Button>
       </RP.Trigger>

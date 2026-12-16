@@ -100,7 +100,7 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
       <DM.Root>
         {/* The rail shows only the mark; the tooltip names it. */}
         <Tooltip content={workspaceName} side="right">
-          <DM.Trigger className="sb-row h-8! flex-1 text-ink! outline-none hover:bg-hover data-[state=open]:bg-hover" aria-label={`${workspaceName}: switch organisation`} aria-busy={pending || undefined}>
+          <DM.Trigger className="sb-row h-8! flex-1 pr-4! text-ink! outline-none hover:bg-hover data-[state=open]:bg-hover" aria-label={`${workspaceName}: switch organisation`} aria-busy={pending || undefined}>
             <span className="sb-ico">
               <OrgMark name={workspaceName} logoUrl={current?.logoUrl} icon={current?.icon} />
             </span>

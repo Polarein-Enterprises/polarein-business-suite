@@ -233,7 +233,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         }}
       >
         <Tooltip content={userName} side="right">
-          <DM.Trigger className="sb-row h-10! w-full rounded-sm! outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+          <DM.Trigger className="sb-row h-10! w-full rounded-sm! pr-4! outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
             <span className="sb-ico">
               <Avatar name={userName} size="xs" />
             </span>
@@ -241,7 +241,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
               <span className="font-medium text-ink">{userName}</span>
               {workspaceName ? <span className="text-ink-3"> · {workspaceName}</span> : null}
             </span>
-            <IconChevronDown size={16} className="sb-label ml-1.5! flex-none! text-ink-4" />
+            <IconChevronDown size={16} className="sb-label ml-2! flex-none! text-ink-4" />
           </DM.Trigger>
         </Tooltip>
         <DM.Portal>
