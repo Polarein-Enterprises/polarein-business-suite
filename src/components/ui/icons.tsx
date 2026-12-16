@@ -346,6 +346,13 @@ export const IconWorkspace = make(
     <path d="M8 10.5h4M8 13.5h4" />
   </>,
 );
+export const IconHome = make(
+  "IconHome",
+  <>
+    <path d="M3.25 9.25L10 3.5l6.75 5.75" />
+    <path d="M5 8.1V16.5h3.75v-4.25h2.5v4.25H15V8.1" />
+  </>,
+);
 export const IconMeetings = make(
   "IconMeetings",
   <>

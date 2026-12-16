@@ -1778,6 +1778,7 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
  * Unlayered, so these win over the Tailwind grid classes on .app-frame.
  */
 .app-sidebar-open,
+.app-sidebar-notify,
 .app-sidebar-edge,
 .app-sidebar-resizer {
   display: none;
@@ -1822,6 +1823,13 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
     z-index: 41;
     top: 8px;
     left: 8px;
+  }
+  html[data-sidebar="collapsed"] .app-sidebar-notify {
+    display: grid;
+    position: fixed;
+    z-index: 41;
+    top: 8px;
+    left: 44px;
   }
   html[data-sidebar="collapsed"] .app-sidebar-edge {
     display: block;
