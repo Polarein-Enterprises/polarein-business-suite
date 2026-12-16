@@ -7,7 +7,7 @@
  *   x "list":   x is a list (a page calculation, `sequence(1, 10)`, `column("Expenses", "Month")`); each series y is a
  *               formula that gives a list of the same length, where `x` is that list: `map(x, current ^ 2)`.
  */
-import { compile, evaluate, isError, toText, type FValue } from "../formula";
+import { compile, evaluate, isError, toText, type FResult, type FValue } from "../formula";
 import { ANY, N, list } from "../formula/functions";
 import type { Cx } from "../formula/functions";
 import { parse } from "../formula/parser";
@@ -15,7 +15,14 @@ import { pageScope, tableRefs, type CalcBlock, type Solved } from "./index";
 
 export type GraphType = "line" | "bar" | "scatter" | "area";
 export type GraphSeries = { name: string; y: string };
+/** What a data graph plots: columns of a table on the page (or elsewhere), optionally worked out per x label. */
+export type GraphOp = "none" | "sum" | "avg" | "min" | "max" | "count";
+export type GraphSource = { table: string; x: string; ys: string[]; op: GraphOp; /** A calculation over columns, as {Price} * {Qty}; plotted as one more series. */ expr: string };
+export const OPS: [GraphOp, string][] = [["none", "No operation"], ["sum", "Sum"], ["avg", "Average"], ["min", "Min"], ["max", "Max"], ["count", "Count"]];
 export type GraphConfig = {
+  /** "data" (the default) plots `source`; "function" plots formulas of x (older graphs, and the Function option). */
+  mode: "data" | "function";
+  source: GraphSource;
   title: string;
   type: GraphType;
   xLabel: string;
@@ -26,7 +33,10 @@ export type GraphConfig = {
 export const MAX_POINTS = 500;
 export const MAX_SERIES = 8;
 
+export const DEFAULT_SOURCE: GraphSource = { table: "", x: "", ys: [], op: "none", expr: "" };
 export const DEFAULT_GRAPH: GraphConfig = {
+  mode: "data",
+  source: DEFAULT_SOURCE,
   title: "",
   type: "line",
   xLabel: "",
@@ -44,8 +54,19 @@ export function parseGraph(raw: string | undefined): GraphConfig {
   } catch {}
   const x = (j.x && typeof j.x === "object" ? j.x : {}) as Record<string, unknown>;
   const d = DEFAULT_GRAPH;
+  const src = (j.source && typeof j.source === "object" ? j.source : {}) as Record<string, unknown>;
+  const source: GraphSource = {
+    table: s(src.table, "", 80),
+    x: s(src.x, "", 120),
+    ys: Array.isArray(src.ys) ? src.ys.filter((y): y is string => typeof y === "string").slice(0, MAX_SERIES).map((y) => y.slice(0, 120)) : [],
+    op: (["none", "sum", "avg", "min", "max", "count"] as const).find((o) => o === src.op) ?? "none",
+    expr: s(src.expr, "", 500),
+  };
   const series = Array.isArray(j.series) ? (j.series as Record<string, unknown>[]).slice(0, MAX_SERIES).map((r) => ({ name: s(r?.name, "", 80), y: s(r?.y, "") })) : d.series;
   return {
+    // A graph saved before data graphs has no mode: it stays the formula graph it was.
+    mode: j.mode === "data" || (j.mode === undefined && j.source !== undefined) ? "data" : "function",
+    source,
     title: s(j.title, "", 120),
     type: (["line", "bar", "scatter", "area"] as const).find((t) => t === j.type) ?? "line",
     xLabel: s(j.xLabel, "", 80),
@@ -92,6 +113,7 @@ export function buildGraph(cfg: GraphConfig, blocks: CalcBlock[], solved: Solved
     return typeof v === "number" ? v : ((out.error = `${what} needs a number.`), null);
   };
 
+  if (cfg.mode === "data") return finish(buildSource(cfg, out, tables, run), refs);
   const started = Date.now();
   let xs: (number | string)[] = [];
   if (cfg.x.mode === "range") {
@@ -151,6 +173,86 @@ export function buildGraph(cfg: GraphConfig, blocks: CalcBlock[], solved: Solved
   return finish(out, refs);
 }
 
+type Runner = (text: string, vars: Record<string, FValue>, types: Record<string, typeof N>) => { error?: string; run?: (v: Record<string, FValue>) => FResult };
+const AGG: Record<Exclude<GraphOp, "none" | "count">, (a: number[]) => number> = {
+  sum: (a) => a.reduce((x, y) => x + y, 0),
+  avg: (a) => a.reduce((x, y) => x + y, 0) / a.length,
+  min: (a) => Math.min(...a),
+  max: (a) => Math.max(...a),
+};
+
+/** Data graph: one series per chosen column (plus the calculation), one point per row, or per x label when an operation is chosen. */
+function buildSource(cfg: GraphConfig, out: GraphData, tables: Cx["tables"] | undefined, run: Runner): GraphData {
+  const src = cfg.source;
+  out.series = [];
+  if (!src.table) return out;
+  out.tables = [src.table];
+  try {
+    if (!tables) throw new Error('Loading "table"…');
+    const col = (name: string) => tables.column(src.table, name);
+    const asList = (v: FValue, name: string): FValue[] => (Array.isArray(v) ? v : (() => { throw new Error(`"${name}" isn't a column.`); })());
+    const cols = new Map<string, FValue[]>();
+    const get = (name: string) => cols.get(name) ?? (cols.set(name, asList(col(name), name)), cols.get(name)!);
+    const n = tables.rows(src.table);
+    const label = (i: number): number | string => {
+      if (!src.x) return i + 1;
+      const v = get(src.x)[i];
+      return typeof v === "number" ? v : v === null || v === undefined ? "–" : toText(v);
+    };
+    const defs: { name: string; at: (i: number) => number | null; count: (i: number) => boolean }[] = src.ys.map((name) => ({
+      name,
+      at: (i) => {
+        const v = get(name)[i];
+        return typeof v === "number" && Number.isFinite(v) ? v : null;
+      },
+      count: (i) => get(name)[i] !== null && get(name)[i] !== undefined,
+    }));
+    if (src.expr.trim()) {
+      // {Price} * {Qty}: each {Column} becomes a variable, worked out for every row.
+      const used: string[] = [];
+      const text = src.expr.replace(/\{([^}]+)\}/g, (_, c: string) => `c${used.includes(c) ? used.indexOf(c) : used.push(c) - 1}`);
+      const r = run(text, {}, Object.fromEntries(used.map((_, i) => [`c${i}`, N])));
+      if (!r.run) throw new Error(`Calculation: ${r.error}`);
+      defs.push({
+        name: src.expr.trim(),
+        at: (i) => {
+          const v = r.run!(Object.fromEntries(used.map((c, k) => [`c${k}`, get(c)[i]])));
+          return !isError(v) && typeof v === "number" && Number.isFinite(v) ? v : null;
+        },
+        count: () => true,
+      });
+    }
+    if (!defs.length && src.op !== "count") return out; // nothing chosen yet
+    if (!defs.length) defs.push({ name: "Count", at: () => 1, count: () => true });
+    out.series = defs.map((d, i) => ({ key: `s${i}`, name: src.op === "none" || src.op === "count" ? d.name : `${OPS.find((o) => o[0] === src.op)![1]} of ${d.name}`, error: null }));
+    const idx = Array.from({ length: Math.min(n, MAX_POINTS * 20) }, (_, i) => i);
+    if (src.op === "none") {
+      out.xKind = idx.every((i) => typeof label(i) === "number") ? "number" : "category";
+      out.rows = idx.slice(0, MAX_POINTS).map((i) => ({ x: label(i), ...Object.fromEntries(defs.map((d, k) => [`s${k}`, d.at(i)])) }));
+      return out;
+    }
+    const groups = new Map<string, number[]>();
+    for (const i of idx) {
+      const k = String(label(i));
+      (groups.get(k) ?? groups.set(k, []).get(k)!).push(i);
+    }
+    out.xKind = "category";
+    out.rows = [...groups].slice(0, MAX_POINTS).map(([x, is]) => ({
+      x,
+      ...Object.fromEntries(
+        defs.map((d, k) => {
+          if (src.op === "count") return [`s${k}`, is.filter(d.count).length];
+          const v = is.map(d.at).filter((y): y is number => y !== null);
+          return [`s${k}`, v.length ? AGG[src.op as keyof typeof AGG](v) : null];
+        }),
+      ),
+    }));
+  } catch (e) {
+    out.error = e instanceof Error ? e.message : "This graph can't be drawn.";
+  }
+  return out;
+}
+
 function finish(out: GraphData, refs: Set<string>) {
   out.tables = [...refs];
   return out;
@@ -159,6 +261,7 @@ function finish(out: GraphData, refs: Set<string>) {
 /** Table names a graph config reads, found in the formula text alone (the page loads these before the first draw). */
 export function graphTableRefs(cfg: GraphConfig): string[] {
   const refs = new Set<string>();
+  if (cfg.mode === "data") return cfg.source.table ? [cfg.source.table] : [];
   for (const t of [cfg.x.mode === "list" ? cfg.x.expr : "", ...cfg.series.map((g) => g.y)])
     if (t.trim())
       try {
