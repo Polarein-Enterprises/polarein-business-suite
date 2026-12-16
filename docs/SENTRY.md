@@ -35,4 +35,4 @@ Then run `/mcp` in Claude Code and sign in to Sentry once. Claude can then list 
 
 ## Checking it
 
-`/api/sentry-test-error` throws on purpose (temporary route, to be removed after the first event is seen). In Sentry, Issues should show "Sentry test error <time>" with the tag `service:web`.
+To verify the setup, temporarily add a route handler that throws (e.g. `src/app/api/sentry-test-error/route.ts` with `throw new Error("Sentry test error")`), open it, and look for the issue with the tag `service:web` in Sentry. Remove the route afterwards.
