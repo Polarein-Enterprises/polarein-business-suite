@@ -18,6 +18,8 @@ import { Popover } from "@/components/ui/Popover";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk, IconCalendar, IconChevronDown, IconClose, IconFilter, IconPlus, IconSearch, IconUpload } from "@/components/ui/icons";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 import { dateParts, displayTitle } from "@/lib/meetings/templates";
 import type { HomeRails } from "@/server/meetings/home";
@@ -305,14 +307,15 @@ export function MeetingsHome({
                       </select>
                     </MoreField>
                     <MoreField label="Video platform">
-                      <select value={filter.platform ?? ""} onChange={(e) => setFilter({ platform: (e.target.value || undefined) as PlatformId | undefined })} className={moreSelect}>
-                        <option value="">Any platform</option>
+                      <div role="group" aria-label="Video platform" className="flex flex-wrap gap-1.5">
                         {PLATFORM_IDS.map((p) => (
-                          <option key={p} value={p}>
-                            {PLATFORM_LABEL[p]}
-                          </option>
+                          <Tooltip key={p} content={PLATFORM_LABEL[p]}>
+                            <button type="button" aria-pressed={filter.platform === p} aria-label={PLATFORM_LABEL[p]} onClick={() => setFilter({ platform: filter.platform === p ? undefined : p })} className={cx("inline-flex h-8 min-w-9 items-center justify-center rounded-sm border px-2", filter.platform === p ? "border-(--accent-mark) bg-hover" : "border-line-input hover:bg-hover")}>
+                              <ServiceLogo id={SERVICE_FOR[p]} size={16} decorative />
+                            </button>
+                          </Tooltip>
                         ))}
-                      </select>
+                      </div>
                     </MoreField>
                     <MoreField label="Type">
                       <select value={filter.templateId ?? ""} onChange={(e) => setFilter({ templateId: e.target.value || undefined })} className={moreSelect}>

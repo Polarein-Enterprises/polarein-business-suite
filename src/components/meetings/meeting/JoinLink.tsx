@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Popover } from "@/components/ui/Popover";
 import { cx } from "@/components/ui/cx";
 import { IconCheck, IconCopy, IconLink } from "@/components/ui/icons";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import { PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 import { meetingPlatformStates } from "@/server/integration-actions";
 import { regenerateJoinLink, removeJoinLink, shareJoinLink } from "@/server/meeting-actions";
@@ -46,8 +47,9 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
       {PLATFORM_IDS.filter((p) => !states || states.some((s) => s.id === p)).map((p) => {
         const st = states?.find((s) => s.id === p);
         return (
-          <button key={p} type="button" role="menuitem" onClick={() => void create(p)} className="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover">
-            <span className="flex-1">{PLATFORM_LABEL[p]}</span>
+          <button key={p} type="button" role="menuitem" aria-label={PLATFORM_LABEL[p]} onClick={() => void create(p)} className="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover">
+            <ServiceLogo id={SERVICE_FOR[p]} size={20} />
+            <span className="flex-1" />
             {st ? <span className="text-xs text-ink-3">{stateText(st)}</span> : null}
           </button>
         );
@@ -70,8 +72,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
           onDragStart={(e) => (e.dataTransfer.setData(JOIN_LINK_DRAG_TYPE, view.id), (e.dataTransfer.effectAllowed = "copy"))}
           className="flex min-w-0 max-w-full cursor-grab items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-sm active:cursor-grabbing"
         >
-          <IconLink size={14} className="shrink-0 text-ink-3" />
-          <span className="shrink-0 font-medium text-ink">{PLATFORM_LABEL[m.platform as PlatformId] ?? "Video call"}</span>
+          {m.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[m.platform]} size={20} /> : <IconLink size={14} className="shrink-0 text-ink-3" />}
           <a href={url} target="_blank" rel="noopener noreferrer" className="num min-w-0 truncate text-ink-2 hover:underline">
             {url.replace(/^https:\/\//, "")}
           </a>

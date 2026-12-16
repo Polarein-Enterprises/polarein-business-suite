@@ -11,6 +11,8 @@ import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { maskedHint, PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 import { disconnectGoogle, disconnectMicrosoft, disconnectWebex, removeKeys, saveKeys, setProviderEnabled, testKeys } from "@/server/integration-actions";
 import type { IntegrationView } from "@/server/integrations";
@@ -76,16 +78,18 @@ export function KeysConnections({ initial, email, storageDir, redirectUri, googl
               ))}
             {g === "video" ? (
               <div className="flex flex-col gap-2 py-4">
-                <label htmlFor="default-platform" className="text-sm font-medium text-ink">
+                <span id="default-platform-l" className="text-sm font-medium text-ink">
                   Default video platform
-                </label>
-                <select id="default-platform" value={platform} disabled={pending} onChange={(e) => savePlatform(e.target.value as PlatformId)} className={cx(fieldClass, "border-line-input h-11 max-w-xs px-2 text-base min-[768px]:h-8")}>
+                </span>
+                <div id="default-platform" role="radiogroup" aria-labelledby="default-platform-l" className="flex flex-wrap gap-1.5">
                   {PLATFORM_IDS.filter((p) => views.find((v) => v.id === (p === "google_meet" ? "google" : p === "teams" ? "microsoft" : p))?.enabled !== false).map((p) => (
-                    <option key={p} value={p}>
-                      {PLATFORM_LABEL[p]}
-                    </option>
+                    <Tooltip key={p} content={PLATFORM_LABEL[p]}>
+                      <button type="button" role="radio" aria-checked={platform === p} aria-label={PLATFORM_LABEL[p]} disabled={pending} onClick={() => savePlatform(p)} className={cx("inline-flex h-8 min-w-9 items-center justify-center rounded-sm border px-2.5 disabled:opacity-50", platform === p ? "border-(--accent-mark) bg-hover" : "border-line-input hover:bg-hover")}>
+                        <ServiceLogo id={SERVICE_FOR[p]} size={20} decorative />
+                      </button>
+                    </Tooltip>
                   ))}
-                </select>
+                </div>
                 <p className="text-sm text-ink-3">What Start and Schedule use until a person picks another. Each person&rsquo;s own choice is kept on their account. Only providers that are switched on are offered.</p>
               </div>
             ) : null}
@@ -149,7 +153,17 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
   return (
     <div className="flex flex-col gap-3 py-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <h4 className="text-sm font-semibold text-ink">{v.label}</h4>
+        <h4 className="flex items-center gap-2 text-sm font-semibold text-ink">
+          {v.id === "google" ? (
+            <>
+              <ServiceLogo id="google_meet" size={20} />
+              <ServiceLogo id="google_calendar" size={20} />
+            </>
+          ) : SERVICE_FOR[v.id] ? (
+            <ServiceLogo id={SERVICE_FOR[v.id]} size={20} />
+          ) : null}
+          {v.label}
+        </h4>
         <span className={cx("text-xs", v.state === "empty" ? "text-ink-3" : v.state === "unreadable" ? "text-danger-ink" : "text-ink-2")}>
           {STATE[v.state]}
           {v.lastTestedAt ? (v.lastTestOk ? " · test passed" : " · test failed") : ""}
@@ -199,7 +213,7 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
           <div className="flex flex-wrap items-center gap-2">
             {google?.status === "connected" ? (
               <>
-                <span className="text-ink-2">Your account{google.email ? `: ${google.email}` : ""} is connected.</span>
+                <span className="inline-flex items-center gap-1.5 text-ink-2"><ServiceLogo id="google" size={16} decorative />Your account{google.email ? `: ${google.email}` : ""} is connected.</span>
                 <Button size="sm" variant="secondary" onClick={() => start(async () => void (await disconnectGoogle(), onDone()))}>
                   Disconnect
                 </Button>
@@ -223,7 +237,7 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
           <div className="flex flex-wrap items-center gap-2">
             {microsoft?.status === "connected" ? (
               <>
-                <span className="text-ink-2">Your account{microsoft.email ? `: ${microsoft.email}` : ""} is connected.</span>
+                <span className="inline-flex items-center gap-1.5 text-ink-2"><ServiceLogo id="microsoft" size={16} decorative />Your account{microsoft.email ? `: ${microsoft.email}` : ""} is connected.</span>
                 <Button size="sm" variant="secondary" onClick={() => start(async () => void (await disconnectMicrosoft(), onDone()))}>
                   Disconnect
                 </Button>
@@ -247,7 +261,7 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
           <div className="flex flex-wrap items-center gap-2">
             {webex?.status === "connected" ? (
               <>
-                <span className="text-ink-2">Your account{webex.email ? `: ${webex.email}` : ""} is connected.</span>
+                <span className="inline-flex items-center gap-1.5 text-ink-2"><ServiceLogo id="webex" size={16} decorative />Your account{webex.email ? `: ${webex.email}` : ""} is connected.</span>
                 <Button size="sm" variant="secondary" onClick={() => start(async () => void (await disconnectWebex(), onDone()))}>
                   Disconnect
                 </Button>

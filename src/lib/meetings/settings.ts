@@ -42,7 +42,7 @@ export const MEETING_DEFAULTS: MeetingSettings = {
   consentVersion: 1,
   maxMeetingMinutes: 240,
   maxUploadMb: 500,
-  defaultPlatform: "jitsi",
+  defaultPlatform: "google_meet",
   askEnabled: true,
 };
 

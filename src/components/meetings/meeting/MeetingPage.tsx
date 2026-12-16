@@ -24,6 +24,7 @@ import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { cx } from "@/components/ui/cx";
 import { Avatar } from "@/components/settings/org/TeamChip";
 import { IconCalendar, IconCheck, IconChevronDown, IconChevronLeft, IconMeetings, IconMore, IconVideo, IconWarning } from "@/components/ui/icons";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 import { ContextChip } from "../list/MeetingRow";
 import { statusChip, timeText, type Tone } from "../list/sections";
@@ -161,8 +162,8 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
         <div className="flex flex-wrap items-center gap-2">
           {joinable ? (
             <Button asChild variant={planned && view.level === "full" ? "secondary" : "primary"}>
-              <a href={m.joinUrl!} target="_blank" rel="noopener noreferrer">
-                <IconVideo size={14} /> Join {PLATFORM_LABEL[m.platform as PlatformId] ?? "call"}
+              <a href={m.joinUrl!} target="_blank" rel="noopener noreferrer" aria-label={`Join ${PLATFORM_LABEL[m.platform as PlatformId] ?? "call"}`}>
+                {m.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[m.platform]} size={16} decorative /> : <IconVideo size={14} />} Join
               </a>
             </Button>
           ) : null}

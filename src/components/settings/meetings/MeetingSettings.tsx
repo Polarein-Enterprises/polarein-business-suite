@@ -10,6 +10,8 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { consentFor, DEFAULT_MODEL, LANGUAGE_LABEL, RETENTION_DAYS, type MeetingSettings, type SttProviderId } from "@/lib/meetings/settings";
 import type { TaskFieldMap, TemplateSection } from "@/server/db/schema";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { confirmAudioDeletion, extendAudioRetention, testLocalWhisper, updateMeetingSettings } from "@/server/meeting-actions";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -126,14 +128,19 @@ export function MeetingSettingsPage({
         <Section title="Speech service" hint="Turns the audio into a transcript. API keys live on the server and are never shown here.">
           <AutoField label="Service" status={status("sttProvider")} className="max-w-sm">
             {(p) => (
-              <select {...p} value={chosen ?? ""} className={selectClass} onChange={(e) => put("sttProvider", (e.target.value || null) as SttProviderId | null)}>
-                <option value="">Automatic (first one set up)</option>
-                {providers.map((id) => (
-                  <option key={id} value={id}>
-                    {PROVIDERS[id]}
-                  </option>
-                ))}
-              </select>
+              <div {...p} role="radiogroup" aria-label="Service" className="flex flex-wrap gap-1.5">
+                {[null, ...providers].map((id) => {
+                  const name = id ? PROVIDERS[id] : "Automatic (first one set up)";
+                  const on = (chosen ?? null) === id;
+                  return (
+                    <Tooltip key={id ?? "auto"} content={name}>
+                      <button type="button" role="radio" aria-checked={on} aria-label={name} onClick={() => put("sttProvider", id)} className={cx("inline-flex h-8 min-w-9 items-center justify-center rounded-sm border px-2.5 text-sm", on ? "border-(--accent-mark) bg-hover" : "border-line-input hover:bg-hover")}>
+                        {id && id !== "dev-fake" ? <ServiceLogo id={SERVICE_FOR[id]} size={20} decorative /> : id ? "Fake" : "Automatic"}
+                      </button>
+                    </Tooltip>
+                  );
+                })}
+              </div>
             )}
           </AutoField>
           <ul className="flex flex-col gap-1 text-sm">
@@ -142,8 +149,9 @@ export function MeetingSettingsPage({
               return (
                 <li key={id} className="flex items-center gap-2">
                   <span aria-hidden className={cx("size-2 shrink-0 rounded-full", ok ? "bg-success" : "bg-line-strong")} />
+                  {id !== "dev-fake" ? <ServiceLogo id={SERVICE_FOR[id]} size={16} label={PROVIDERS[id]} /> : null}
                   <span className="text-ink-2">
-                    {PROVIDERS[id]}: {ok ? (id === "dev-fake" ? "turned on (PBS_STT_FAKE=1)" : "key set up on the server") : <>not set up (the server needs <code className="num">{PROVIDER_KEY[id]}</code>)</>}
+                    {id === "dev-fake" ? `${PROVIDERS[id]}: ` : ""}{ok ? (id === "dev-fake" ? "turned on (PBS_STT_FAKE=1)" : "key set up on the server") : <>not set up (the server needs <code className="num">{PROVIDER_KEY[id]}</code>)</>}
                   </span>
                 </li>
               );

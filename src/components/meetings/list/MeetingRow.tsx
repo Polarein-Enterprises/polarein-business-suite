@@ -18,7 +18,8 @@ import {
   IconUsers,
   IconVideo,
 } from "@/components/ui/icons";
-import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import type { PlatformId } from "@/lib/integrations";
 import { dateParts, displayTitle } from "@/lib/meetings/templates";
 import type { MeetingListItem } from "@/server/meetings/service";
 import { canJoin, statusChip, timeText, type Tone } from "./sections";
@@ -108,8 +109,7 @@ export function MeetingRow({
   const join = canJoin(m, now);
   const cancelled = m.status === "cancelled";
   const { date, time } = dateParts(at, timeZone);
-  const platform =
-    m.platform !== "none" ? PLATFORM_LABEL[m.platform as PlatformId] : null;
+  const platform = m.platform !== "none" ? SERVICE_FOR[m.platform as PlatformId] : null;
   return (
     <li style={{ "--i": Math.min(i, 12) } as CSSProperties} className="enter">
       <div className="group flex items-center gap-3 rounded-sm px-2 transition-colors hover:bg-hover has-focus-visible:bg-hover">
@@ -145,8 +145,8 @@ export function MeetingRow({
                 <ContextChip type={m.contextType} name={m.contextName} />
               ) : null}
               {platform ? (
-                <span title={platform} className="inline-flex shrink-0 items-center text-ink-3">
-                  <IconVideo size={14} label={platform} />
+                <span className="inline-flex shrink-0 items-center">
+                  <ServiceLogo id={platform} size={16} />
                 </span>
               ) : null}
             </span>
@@ -187,7 +187,7 @@ export function MeetingRow({
                 rel="noopener noreferrer"
                 aria-label={`Join ${title}`}
               >
-                <IconVideo size={14} />
+                {m.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[m.platform]} size={16} decorative /> : <IconVideo size={14} />}
                 Join
               </a>
             </Button>

@@ -4,7 +4,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { cx } from "@/components/ui/cx";
-import { fieldClass } from "@/components/ui/Input";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { updateSettings } from "@/server/settings-actions";
 import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 
@@ -19,17 +20,24 @@ export function usePlatformChoice(initial: PlatformChoice): [PlatformChoice, (p:
   return [p, (v) => (setP(v), void updateSettings({ "meetings.platform": v }))];
 }
 
+/** The platforms as logo-only choices: the name is each one's accessible name and tooltip; "needs a key / connection" shows as a dot. */
 export function PlatformSelect({ value, onChange, platforms, id }: { value: PlatformChoice; onChange: (p: PlatformChoice) => void; platforms: PlatformState[]; id?: string }) {
   return (
-    <select id={id} value={value} onChange={(e) => onChange(e.target.value as PlatformChoice)} className={cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8")}>
-      {platforms.map((p) => (
-        <option key={p.id} value={p.id}>
-          {PLATFORM_LABEL[p.id]}
-          {p.state === "ready" ? "" : ` (${stateText(p).toLowerCase()})`}
-        </option>
-      ))}
-      <option value="none">No video link (in person)</option>
-    </select>
+    <div id={id} role="radiogroup" aria-label="Video platform" className="flex flex-wrap gap-1.5">
+      {platforms.map((p) => {
+        const name = PLATFORM_LABEL[p.id];
+        const full = p.state === "ready" ? name : `${name} (${stateText(p).toLowerCase()})`;
+        const on = value === p.id;
+        return (
+          <Tooltip key={p.id} content={full}>
+            <button type="button" role="radio" aria-checked={on} aria-label={full} onClick={() => onChange(p.id)} className={cx("relative inline-flex h-11 min-w-11 items-center justify-center rounded-sm border px-2.5 min-[768px]:h-8 min-[768px]:min-w-9", on ? "border-(--accent-mark) bg-hover" : "border-line-input hover:bg-hover")}>
+              <ServiceLogo id={SERVICE_FOR[p.id]} size={20} decorative />
+              {p.state === "ready" ? null : <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-ink-3" />}
+            </button>
+          </Tooltip>
+        );
+      })}
+    </div>
   );
 }
 
@@ -42,11 +50,11 @@ export function PlatformNote({ choice, platforms, isAdmin }: { choice: PlatformC
     <p className="text-sm text-ink-3">
       {p.state === "needs_connection" ? (
         <>
-          {p.label} needs your account.{" "}
-          <a href={`/api/connections/google?return=${encodeURIComponent("/meetings")}`} className={link}>
-            Connect Google
+          <a href={`/api/connections/${p.id === "webex" ? "webex" : "google"}?return=${encodeURIComponent("/meetings")}`} className={cx(link, "inline-flex items-center gap-1.5")}>
+            <ServiceLogo id={p.id === "webex" ? "webex" : "google"} size={16} decorative />
+            Connect {p.id === "webex" ? "Webex" : "Google"}
           </a>
-          . Without it the meeting is created with no link.
+          <span className="sr-only"> to create {p.label} links</span>
         </>
       ) : (
         <>
