@@ -3,6 +3,8 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 
 const nextConfig: NextConfig = {
   devIndicators: false,
+  // The dev log would print Server Function arguments (saved keys and secrets): off (docs: logging.serverFunctions).
+  logging: { serverFunctions: false },
   // `NEXT_DIST_DIR=.next-build pnpm build` checks a production build without touching the running dev server's .next.
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   // Open the dev server from phones and laptops on the office network (private ranges only).
