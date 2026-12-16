@@ -1079,6 +1079,8 @@ select:not([multiple], [size]) {
   font-size: var(--text-xs);
   font-weight: 500;
 }
+/* Block menus and submenus (Colors, Turn into) never grow past the screen: they flip and shift, and scroll when still too tall. */
+.bn-menu-dropdown { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
 /* The block menu (drag handle, Mod-/) follows the density's menu row like the app's own menus (DESIGN.md 5C). */
 .pbs-editor .bn-drag-handle-menu .mantine-Menu-item {
   min-height: var(--row-menu);

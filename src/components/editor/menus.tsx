@@ -18,6 +18,7 @@ import {
   TableColumnHeaderItem,
   TableRowHeaderItem,
   useBlockNoteEditor,
+  ComponentsContext,
   useComponentsContext,
   useEditorState,
   useExtensionState,
@@ -26,7 +27,7 @@ import {
   type DefaultReactSuggestionItem,
 } from "@blocknote/react";
 import { useRouter } from "next/navigation";
-import { useContext, type ReactNode } from "react";
+import { forwardRef, useContext, useMemo, type ReactNode } from "react";
 import { HostPageContext } from "./components/ComponentBlock";
 import { inlineTableToPage, pageToInlineTable } from "@/server/linked-view-actions";
 import { proofHref } from "@/lib/proof";
@@ -705,8 +706,24 @@ function MoveItems() {
   );
 }
 
+/** The block menu's Colors list stays open after a pick, so a text colour and a background can both be set. */
+function useKeepColorsOpen() {
+  const base = useComponentsContext()!;
+  return useMemo(() => {
+    const Item = base.Generic.Menu.Item;
+    const KeepOpen = forwardRef<HTMLElement, Record<string, unknown>>((p, ref) => {
+      const props: Record<string, unknown> = { ...p, ref };
+      if (/^(text|background)-color-/.test(String(p["data-test"]))) props.closeMenuOnClick = false;
+      return <Item {...(props as object as React.ComponentProps<typeof Item>)} />;
+    });
+    KeepOpen.displayName = "KeepColorsOpen";
+    return { ...base, Generic: { ...base.Generic, Menu: { ...base.Generic.Menu, Item: KeepOpen } } } as typeof base;
+  }, [base]);
+}
+
 export function PbsDragHandleMenu() {
   const Components = useComponentsContext()!;
+  const colors = useKeepColorsOpen();
   return (
     <Components.Generic.Menu.Dropdown className="bn-menu-dropdown bn-drag-handle-menu">
       <TurnIntoItem />
@@ -717,7 +734,9 @@ export function PbsDragHandleMenu() {
       <MoveItems />
       <SendBlockItems />
       <SaveComponentItem />
-      <BlockColorsItem>Colors</BlockColorsItem>
+      <ComponentsContext.Provider value={colors}>
+        <BlockColorsItem>Colors</BlockColorsItem>
+      </ComponentsContext.Provider>
       <TableRowHeaderItem>Header row</TableRowHeaderItem>
       <TableColumnHeaderItem>Header column</TableColumnHeaderItem>
       <RemoveBlockItem>Delete</RemoveBlockItem>
