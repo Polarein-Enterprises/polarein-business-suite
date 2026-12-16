@@ -63,7 +63,7 @@ export function TaskTargets({ targets }: { targets: TargetRow[] }) {
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="truncate font-medium text-ink">{t.name}</span>
-                  {t.isDefault ? <span className="shrink-0 rounded-xs bg-accent-soft px-1.5 text-xs font-medium text-accent-ink">Default</span> : null}
+                  {t.isDefault ? <span className="shrink-0 rounded-xs bg-accent-soft px-1.5 text-xs font-medium text-accent">Default</span> : null}
                 </span>
                 <span className="truncate text-ink-3">Adds rows to {t.tableTitle || "Untitled"}</span>
                 {t.problems.map((p) => (

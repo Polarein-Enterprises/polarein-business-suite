@@ -532,7 +532,16 @@ textarea,
 optgroup {
   font: inherit;
   letter-spacing: inherit;
-  color: inherit;
+}
+/* Colour lives in @layer base: an unlayered `color: inherit` beats every Tailwind utility (text-accent-ink, text-white) on a button. */
+@layer base {
+  button,
+  input,
+  select,
+  textarea,
+  optgroup {
+    color: inherit;
+  }
 }
 input,
 select,
