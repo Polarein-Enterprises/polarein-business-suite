@@ -92,7 +92,7 @@ export async function dueRecordPrompts(user: User, now = new Date(), opts: { onl
     .select({ id: meetings.id, title: pages.title, heldAt: meetings.heldAt })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(and(eq(meetings.ownerUserId, user.id), isNull(pages.deletedAt), eq(meetings.status, "scheduled"), ...(opts.onlyAuto ? [sql`${meetings.options}->>'autoTranscribe' = 'true\``] : []), between(meetings.heldAt, new Date(now.getTime() - 10 * 60_000), new Date(now.getTime() + 60_000))))
+    .where(and(eq(meetings.ownerUserId, user.id), isNull(pages.deletedAt), eq(meetings.status, "scheduled"), ...(opts.onlyAuto ? [sql`${meetings.options}->>'autoTranscribe' = 'true'`] : []), between(meetings.heldAt, new Date(now.getTime() - 10 * 60_000), new Date(now.getTime() + 60_000))))
     .orderBy(asc(meetings.heldAt))
     .limit(3);
   return rows.filter(() => user.role !== "guest").map((r) => ({ id: r.id, title: r.title || "Meeting", startsAt: r.heldAt.toISOString() }));

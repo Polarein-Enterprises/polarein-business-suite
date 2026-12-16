@@ -156,6 +156,12 @@ test("providers: jitsi, webex, zoom, other, switch, settings, options and repeat
     await meetingReminders(pg);
     const due2 = await db.execute(sql`select count(*)::int as n from notifications where workspace_id = ${ws.id} and kind = 'reminder' and page_id = ${rows[0].id}`);
     assert.equal((due2 as unknown as { n: number }[])[0].n, 1);
+    // The record pop-up: with the general setting off, only meetings planned with "Ask me to start transcribing" appear.
+    const soon = (await svc.scheduleMeeting(owner, { title: "ZZ soon", startsAt: new Date(Date.now() + 30_000).toISOString(), options: { autoTranscribe: true } })).meetingId;
+    const plain = (await svc.scheduleMeeting(owner, { title: "ZZ plain", startsAt: new Date(Date.now() + 30_000).toISOString() })).meetingId;
+    const { dueRecordPrompts } = await import("./calendar");
+    assert.deepEqual((await dueRecordPrompts(owner, new Date(), { onlyAuto: true })).map((p) => p.id), [soon]);
+    assert.deepEqual((await dueRecordPrompts(owner)).map((p) => p.id).sort(), [soon, plain].sort());
     // An in-person meeting with a place and no link.
     const mi = (await svc.scheduleMeeting(owner, { title: "ZZ room", startsAt: at.toISOString(), mode: "in_person", location: "Boardroom 2" })).meetingId;
     assert.deepEqual([(await row(mi)).platform, (await row(mi)).location], ["none", "Boardroom 2"]);
