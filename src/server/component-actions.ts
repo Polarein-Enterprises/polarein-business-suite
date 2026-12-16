@@ -59,7 +59,13 @@ export async function listComponentSources() {
       visibleTables(user),
       tsIds.length ? db.select({ id: teamspaces.id, name: teamspaces.name, reckonProject: teamspaces.reckonProject }).from(teamspaces).where(inArray(teamspaces.id, tsIds)).orderBy(asc(teamspaces.name)) : [],
     ]);
-    return { me: user.id, tables: tables.map((t) => ({ id: t.id, title: t.title || "Untitled", iconEmoji: t.iconEmoji })), teamspaces: ts.map((t) => ({ id: t.id, name: t.name, reckon: Boolean(t.reckonProject) })) };
+    // Where each table lives: the page it sits on (inline tables), else its teamspace.
+    const parentIds = [...new Set(tables.map((t) => t.parentId).filter((x): x is string => Boolean(x)))];
+    const parents = parentIds.length ? await db.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, parentIds)) : [];
+    const parentTitle = new Map(parents.map((p) => [p.id, p.title || "Untitled"]));
+    const tsName = new Map(ts.map((t) => [t.id, t.name]));
+    const where = (t: (typeof tables)[number]) => (t.parentId && parentTitle.get(t.parentId)) || (t.teamspaceId && tsName.get(t.teamspaceId)) || "Private";
+    return { me: user.id, tables: tables.map((t) => ({ id: t.id, title: t.title || "Untitled", iconEmoji: t.iconEmoji, parentId: t.parentId, where: where(t) })), teamspaces: ts.map((t) => ({ id: t.id, name: t.name, reckon: Boolean(t.reckonProject) })) };
   });
 }
 

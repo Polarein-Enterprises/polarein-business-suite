@@ -8,16 +8,18 @@
 import { createReactBlockSpec } from "@blocknote/react";
 import dynamic from "next/dynamic";
 import { Popover as RP } from "radix-ui";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { IconClose, IconPlus, IconSliders } from "@/components/ui/icons";
 import { fieldClass } from "@/components/ui/Input";
 import { Skeleton } from "@/components/ui/Skeleton";
+import type { TableSource } from "@/lib/calc";
 import { buildGraph, MAX_POINTS, MAX_SERIES, parseGraph, type GraphConfig, type GraphType } from "@/lib/calc/graph";
 import { toText } from "@/lib/formula";
 import { listComponentSources } from "@/server/component-actions";
 import { fetchTable } from "../components/data";
+import { HostPageContext } from "../components/ComponentBlock";
 import { ExprInput } from "./ExprInput";
 import { Labeled } from "./CalcBlock";
 import { usePageCalc } from "./store";
@@ -33,8 +35,9 @@ function save(editor: Ed, id: string, next: GraphConfig) {
 
 /** Fills the x list and a series from a table: pick the table, the column for the labels and the column for the values. */
 function TablePicker({ onPick }: { onPick: (table: string, x: string, y: string) => void }) {
-  const [tables, setTables] = useState<{ id: string; title: string }[] | null>(null);
-  const [table, setTable] = useState("");
+  const host = useContext(HostPageContext);
+  const [tables, setTables] = useState<TableSource[] | null>(null);
+  const [table, setTable] = useState(""); // table id
   const [props, setProps] = useState<{ name: string; type: string }[]>([]);
   const [x, setX] = useState("");
   const [y, setY] = useState("");
@@ -43,9 +46,8 @@ function TablePicker({ onPick }: { onPick: (table: string, x: string, y: string)
     void listComponentSources().then((r) => setTables(r.ok ? r.data.tables : []));
   }, []);
   useEffect(() => {
-    const t = tables?.find((x) => x.title === table);
-    if (!t) return setProps([]);
-    void fetchTable(t.id).then((r) => {
+    if (!table) return setProps([]);
+    void fetchTable(table).then((r) => {
       if (!r.ok) return setProps([]);
       setProps(r.data.props.map((p) => ({ name: p.name, type: p.type })));
       const first = r.data.props[0]?.name ?? "";
@@ -53,15 +55,24 @@ function TablePicker({ onPick }: { onPick: (table: string, x: string, y: string)
       setX(first);
       setY(num);
     });
-  }, [table, tables]);
+  }, [table]);
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-line p-2.5">
       <p className="text-sm font-medium text-ink-2">Plot a table column</p>
       <select id={tid} aria-label="Table" value={table} onChange={(e) => setTable(e.target.value)} className={field}>
         <option value="">{tables ? "Choose a table…" : "Loading tables…"}</option>
-        {tables?.map((t) => (
-          <option key={t.id}>{t.title}</option>
-        ))}
+        {tables && host && tables.some((t) => t.parentId === host) ? (
+          <>
+            <optgroup label="On this page">{tables.filter((t) => t.parentId === host).map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</optgroup>
+            <optgroup label="Elsewhere">{tables.filter((t) => t.parentId !== host).map((t) => <option key={t.id} value={t.id}>{t.title} — {t.where}</option>)}</optgroup>
+          </>
+        ) : (
+          tables?.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.title} — {t.where}
+            </option>
+          ))
+        )}
       </select>
       {table ? (
         <div className="grid grid-cols-2 gap-2">

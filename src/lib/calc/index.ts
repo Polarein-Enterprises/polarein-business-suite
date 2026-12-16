@@ -74,6 +74,18 @@ export function nextName(taken: string[]): string {
   for (let i = 1; ; i++) if (!t.has(`calc${i}`)) return `Calc${i}`;
 }
 
+export type TableSource = { id: string; title: string; where?: string; parentId?: string | null };
+const lc = (s: string) => s.trim().toLowerCase();
+/** A table reference is its id (what the graph picker writes) or, for older formulas, its title if only one table has it. */
+export function resolveTable<T extends { id: string; title: string }>(sources: T[], ref: string): { table: T } | { error: string } | null {
+  const byId = sources.find((s) => lc(s.id) === lc(ref));
+  if (byId) return { table: byId };
+  const hits = sources.filter((s) => lc(s.title) === lc(ref));
+  if (hits.length === 1) return { table: hits[0] };
+  if (hits.length > 1) return { error: `More than one table is called ${ref.trim()} — pick it from the list.` };
+  return null;
+}
+
 /** Table names a compiled formula reads through column() and rowCount(), so the page can load them first. */
 export function tableRefs(ast: unknown, out = new Set<string>()): string[] {
   if (Array.isArray(ast)) ast.forEach((a) => tableRefs(a, out));

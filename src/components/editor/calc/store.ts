@@ -14,7 +14,7 @@ import { fail, LIST_CAP, type Cx, type FValue } from "@/lib/formula/functions";
 import { propValue } from "@/lib/formula";
 import { parse } from "@/lib/formula/parser";
 import { graphTableRefs, parseGraph } from "@/lib/calc/graph";
-import { parseCalc, solveCalcs, tableRefs, type CalcBlock, type Solved } from "@/lib/calc";
+import { parseCalc, resolveTable, solveCalcs, tableRefs, type CalcBlock, type Solved, type TableSource } from "@/lib/calc";
 import { listComponentSources } from "@/server/component-actions";
 import { CHANGED_EVENT, fetchTable, type TableData } from "../components/data";
 
@@ -46,7 +46,7 @@ type Store = {
   snap: PageCalc;
   subs: Set<() => void>;
   live: Map<string, number | string | boolean>;
-  sources: { id: string; title: string }[] | null;
+  sources: TableSource[] | null;
   data: Map<string, TableData>;
   pending: Set<string>;
   missing: Set<string>;
@@ -65,14 +65,16 @@ function reader(st: Store): Cx["tables"] {
     const k = key(name);
     const d = st.data.get(k);
     if (d) return d;
-    if (st.missing.has(k) || (st.sources && !st.sources.some((x) => key(x.title) === k))) return fail(`There is no table called "${name}" that you can open.`);
+    const hit = st.sources ? resolveTable(st.sources, name) : undefined;
+    if (hit && "error" in hit) return fail(hit.error);
+    if (st.missing.has(k) || (st.sources && !hit)) return fail(`There is no table called "${name}" that you can open.`);
     return fail(`Loading "${name}"…`);
   };
   return {
     column: (t, prop) => {
       const d = table(t);
       const p = d.props.find((x) => x.name === prop) ?? d.props.find((x) => key(x.name) === key(prop));
-      if (!p) return fail(`"${t}" has no property called "${prop}".`);
+      if (!p) return fail(`"${st.sources?.find((x) => key(x.id) === key(t))?.title ?? t}" has no property called "${prop}".`);
       const people = new Map(d.people.map((x) => [x.id, { name: x.name }]));
       return d.rows.slice(0, LIST_CAP).map((r) => propValue(p as never, r as never, { row: r as never, props: d.props as never, people })) as FValue;
     },
@@ -109,12 +111,12 @@ async function ensure(st: Store, names: string[]) {
   try {
     if (!st.sources) {
       const r = await listComponentSources();
-      st.sources = r.ok ? r.data.tables.map((t) => ({ id: t.id, title: t.title })) : [];
+      st.sources = r.ok ? r.data.tables : [];
     }
     await Promise.all(
       todo.map(async (n) => {
-        const src = st.sources!.find((s) => key(s.title) === key(n));
-        const r = src ? await fetchTable(src.id) : null;
+        const hit = resolveTable(st.sources!, n);
+        const r = hit && "table" in hit ? await fetchTable(hit.table.id) : null;
         if (r?.ok) st.data.set(key(n), r.data);
         else st.missing.add(key(n));
       }),
@@ -132,8 +134,8 @@ async function refresh(st: Store) {
   const names = [...st.data.keys()];
   await Promise.all(
     names.map(async (n) => {
-      const src = st.sources?.find((s) => key(s.title) === n);
-      const r = src ? await fetchTable(src.id) : null;
+      const hit = st.sources ? resolveTable(st.sources, n) : null;
+      const r = hit && "table" in hit ? await fetchTable(hit.table.id) : null;
       if (r?.ok) st.data.set(n, r.data);
     }),
   );
