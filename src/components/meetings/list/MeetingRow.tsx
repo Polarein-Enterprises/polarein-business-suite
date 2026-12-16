@@ -38,7 +38,7 @@ export function StatusChip({ m, now, className }: { m: MeetingListItem; now: Dat
     <span
       title={m.status === "failed" ? (m.failureReason ?? undefined) : undefined}
       className={cx(
-        "inline-flex h-5 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium sm:min-w-24",
+        "inline-flex h-5 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium",
         TONE[c.tone],
         className,
       )}
@@ -93,7 +93,7 @@ export function MeetingRow({
   timeZone,
   now,
   withDate = false,
-  showContext = true,
+  showContext = false,
 }: {
   m: MeetingListItem;
   i?: number;
@@ -145,14 +145,8 @@ export function MeetingRow({
                 <ContextChip type={m.contextType} name={m.contextName} />
               ) : null}
               {platform ? (
-                <span className="hidden shrink-0 items-center gap-1 text-xs sm:inline-flex">
-                  <IconVideo size={12} />
-                  {platform}
-                </span>
-              ) : null}
-              {m.actionItemsTotal ? (
-                <span className="num hidden shrink-0 text-xs md:inline">
-                  {m.actionItemsSent} of {m.actionItemsTotal} sent
+                <span title={platform} className="inline-flex shrink-0 items-center text-ink-3">
+                  <IconVideo size={14} label={platform} />
                 </span>
               ) : null}
             </span>
@@ -179,7 +173,7 @@ export function MeetingRow({
           </span>
         ) : null}
         <StatusChip m={m} now={now} className="max-sm:hidden" />
-        <span className="flex shrink-0 justify-end sm:w-18">
+        <span className="flex shrink-0 justify-end">
           {join ? (
             <Button
               asChild

@@ -96,7 +96,8 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
 
   return (
     <MeetingsHome
-      key={JSON.stringify([filter, startContext, scheduleContext])}
+      key={JSON.stringify([filter, startContext, scheduleContext, sp.new, sp.schedule])}
+      openDialog={canStart ? (sp.new === "1" ? "start" : sp.schedule === "1" ? "schedule" : null) : null}
       meId={user.id}
       filter={filter}
       pageTitle={one(sp.pt) ?? null}
