@@ -5,6 +5,7 @@
 import { getCredential } from "../integrations";
 import { createDeepgram } from "../../../server/stt/deepgram";
 import { createSarvam } from "../../../server/stt/sarvam";
+import { whisperAvailable } from "../../../server/stt/whisper";
 import { fakeAllowed, getSpeechProvider as envProvider, type ProviderId } from "../../../server/stt";
 export { fakeAllowed, SttError, type ProviderId, type SttSegment } from "../../../server/stt";
 
@@ -12,6 +13,7 @@ export async function configuredProviders(workspaceId: string): Promise<Provider
   const out: ProviderId[] = [];
   if (await getCredential(workspaceId, "deepgram")) out.push("deepgram");
   if (await getCredential(workspaceId, "sarvam")) out.push("sarvam");
+  if (whisperAvailable()) out.push("whisper"); // free, on this server: after the paid ones so a saved key wins
   if (fakeAllowed()) out.push("dev-fake");
   return out;
 }

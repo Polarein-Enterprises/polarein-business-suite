@@ -3,7 +3,7 @@
 
 export type Channel = 'mic' | 'tab' | 'upload';
 export type Language = 'en' | 'hi' | 'hinglish';
-export type ProviderId = 'sarvam' | 'deepgram' | 'dev-fake';
+export type ProviderId = 'sarvam' | 'deepgram' | 'whisper' | 'dev-fake';
 
 export interface SttSegment {
   startMs: number; // relative to the start of this audio stream

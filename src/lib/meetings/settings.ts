@@ -9,7 +9,7 @@ export const RETENTION_DAYS = [7, 14, 30, 60, 90, 180, 365] as const;
 export const DEFAULT_CONSENT =
   "This meeting will be recorded and turned into a transcript and notes. Please tell everyone who is here or on the call. The audio is kept for {days} days and then deleted once the owner or an Admin confirms. The transcript and notes are kept.";
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
-export const STT_PROVIDERS = ["deepgram", "sarvam", "dev-fake"] as const;
+export const STT_PROVIDERS = ["deepgram", "sarvam", "whisper", "dev-fake"] as const;
 export type SttProviderId = (typeof STT_PROVIDERS)[number];
 export const LANGUAGE_LABEL = { en: "English", hi: "Hindi", hinglish: "Hindi and English mixed" } as const;
 

@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { consentFor, DEFAULT_MODEL, LANGUAGE_LABEL, RETENTION_DAYS, type MeetingSettings, type SttProviderId } from "@/lib/meetings/settings";
 import type { TaskFieldMap, TemplateSection } from "@/server/db/schema";
-import { confirmAudioDeletion, extendAudioRetention, updateMeetingSettings } from "@/server/meeting-actions";
+import { confirmAudioDeletion, extendAudioRetention, testLocalWhisper, updateMeetingSettings } from "@/server/meeting-actions";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input, Textarea } from "@/components/ui/Input";
@@ -39,8 +39,24 @@ type AudioDue = {
   recordings: number;
 };
 
-const PROVIDERS: Record<SttProviderId, string> = { deepgram: "Deepgram", sarvam: "Sarvam", "dev-fake": "Fake (development only)" };
-const PROVIDER_KEY: Record<SttProviderId, string> = { deepgram: "DEEPGRAM_API_KEY", sarvam: "SARVAM_API_KEY", "dev-fake": "PBS_STT_FAKE=1" };
+function WhisperTest() {
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  return (
+    <div className="flex items-center gap-3 text-sm">
+      <Button type="button" variant="secondary" disabled={pending} onClick={() => start(async () => {
+        const r = await testLocalWhisper();
+        setMsg(r.ok ? { ok: r.data.ok, text: r.data.message } : { ok: false, text: r.error });
+      })}>
+        {pending ? "Testing…" : "Test Local Whisper"}
+      </Button>
+      {msg ? <span role="status" className={msg.ok ? "text-success-ink" : "text-danger-ink"}>{msg.text}</span> : null}
+    </div>
+  );
+}
+
+const PROVIDERS: Record<SttProviderId, string> = { deepgram: "Deepgram", sarvam: "Sarvam", whisper: "Local Whisper (free, on this server)", "dev-fake": "Fake (development only)" };
+const PROVIDER_KEY: Record<SttProviderId, string> = { deepgram: "DEEPGRAM_API_KEY", sarvam: "SARVAM_API_KEY", whisper: "WHISPER_BIN and WHISPER_MODEL", "dev-fake": "PBS_STT_FAKE=1" };
 /** Current Claude models; a stored id that isn't listed still shows. */
 const MODELS = [
   ["claude-sonnet-5-5", "Claude Sonnet 5.5 (recommended)"],
@@ -133,9 +149,10 @@ export function MeetingSettingsPage({
               );
             })}
           </ul>
+          {server.configured.includes("whisper") ? <WhisperTest /> : null}
           {!effective ? (
             <p role="alert" className="text-sm text-danger-ink">
-              No speech service is set up on this server, so recording and uploads are off. Ask whoever runs the server to add a Deepgram or Sarvam key.
+              No speech service is set up on this server, so recording and uploads are off. Ask whoever runs the server to add a Deepgram or Sarvam key, or to install Local Whisper (free).
             </p>
           ) : chosen && chosen !== effective ? (
             <p className="text-sm text-warning-ink">
