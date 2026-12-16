@@ -74,7 +74,7 @@ export function ReviewTasks({ view, onClose, onDone, fail }: { view: View; onClo
       open
       onOpenChange={(o) => !o && !busy && onClose()}
       title="Create tasks from this meeting"
-      description="Check who does what and where it goes. Each task lands in its team's Tasks table, linked back to this meeting."
+      description="Check who does what and where it goes."
       className="sm:max-w-3xl"
       footer={
         <>
@@ -125,7 +125,7 @@ export function ReviewTasks({ view, onClose, onDone, fail }: { view: View; onClo
           })}
         </ul>
         {used.length ? (
-          <div className="flex flex-col gap-1.5 rounded-sm bg-surface-sunken px-3 py-2.5 text-sm">
+          <div className="flex flex-col gap-1.5 border-t border-line pt-3 text-sm">
             {used.map((t) => (
               <div key={t.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="font-medium text-ink">{t.name}</span>

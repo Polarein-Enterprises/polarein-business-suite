@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconAtRisk } from "@/components/ui/icons";
+import { IconAtRisk, IconChevronDown } from "@/components/ui/icons";
 import { addAttendees, scheduleMeeting } from "@/server/meeting-actions";
 import { dayKey } from "../list/group";
 import { zonedToUtc } from "../list/sections";
@@ -113,7 +113,6 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
       <Field label="Title">{(f) => <Input {...f} value={shown} maxLength={200} onChange={(e) => setTitle(e.target.value)} />}</Field>
-      <Field label="Where it lives" hint={contextHint(context)}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
 
       <div className="flex flex-col gap-1.5">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_7.5rem_7.5rem]">
@@ -141,20 +140,6 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
         )}
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Type">{(f) => <TemplateSelect {...f} templates={templates} value={templateId} onChange={pickTemplate} />}</Field>
-        <Field label="Kind of meeting">
-          {(f) => (
-            <select {...f} value={kind} onChange={(e) => setKind(e.target.value as MeetingKind)} className={selectClass}>
-              {MEETING_KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {kindLabel[k]}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
-      </div>
       {kind === "video" ? (
         <>
           <Field label="Video platform">{(f) => <PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} />}</Field>
@@ -162,72 +147,91 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
           {platform === "other" ? <Field label="Meeting link">{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
         </>
       ) : null}
-      {kind === "phone" ? <Field label="Dial-in number and PIN">{(f) => <Input {...f} value={dialIn} maxLength={80} placeholder="+91 80 1234 5678, PIN 4321#" onChange={(e) => setDialIn(e.target.value)} />}</Field> : null}
-      {kind !== "video" || platform === "none" ? <Field label={kind === "in_person" ? "Room or address" : "Place (optional)"}>{(f) => <Input {...f} value={location} maxLength={300} placeholder="Room, address or phone" onChange={(e) => setLocation(e.target.value)} />}</Field> : null}
-
-      <fieldset className="flex flex-col gap-3 rounded-md border border-line p-3">
-        <legend className="px-1 text-sm font-medium text-ink-2">Options</legend>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Repeat">
-            {(f) => (
-              <select {...f} value={repeat} onChange={(e) => setRepeat(e.target.value as keyof typeof REPEATS)} className={selectClass}>
-                {Object.entries(REPEATS).map(([k, l]) => (
-                  <option key={k} value={k}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
-          <Field label="Reminder">
-            {(f) => (
-              <select {...f} value={reminder} onChange={(e) => setReminder(Number(e.target.value))} className={selectClass}>
-                <option value={0}>None</option>
-                {REMINDER_MINUTES.map((n) => (
-                  <option key={n} value={n}>
-                    {n >= 1440 ? "1 day before" : `${n} min before`}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
-        </div>
-        {repeat !== "none" ? (
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={`Every (${repeat === "day" ? "days" : repeat === "week" ? "weeks" : "months"})`}>{(f) => <Input {...f} type="number" min={1} max={30} value={every} onChange={(e) => setEvery(Math.max(1, Number(e.target.value) || 1))} className="num" />}</Field>
-            <Field label="Number of meetings" hint={`Up to ${MAX_OCCURRENCES}. Each is planned (and gets its own link) now.`}>{(f) => <Input {...f} type="number" min={2} max={MAX_OCCURRENCES} value={times} onChange={(e) => setTimes(Math.min(MAX_OCCURRENCES, Math.max(2, Number(e.target.value) || 2)))} className="num" />}</Field>
-          </div>
-        ) : null}
-        <Field label="Time zone">
-          {(f) => (
-            <select {...f} value={tz} onChange={(e) => setTz(e.target.value)} className={selectClass}>
-              {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map((z) => (
-                <option key={z} value={z}>
-                  {z.replace(/_/g, " ")}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
-        {video && ["zoom", "teams", "webex"].includes(platform) ? (
-          <label className="flex items-start gap-2 text-sm text-ink-2">
-            <input type="checkbox" className={checkboxClass} checked={waitingRoom} onChange={(e) => setWaitingRoom(e.target.checked)} />
-            Waiting room: people wait until the host lets them in
-          </label>
-        ) : null}
-        <label className="flex items-start gap-2 text-sm text-ink-2">
-          <input type="checkbox" className={checkboxClass} checked={autoTranscribe} onChange={(e) => setAutoTranscribe(e.target.checked)} />
-          Ask me to start transcribing when it begins (you still confirm the recording notice)
-        </label>
-      </fieldset>
 
       <div className="flex flex-col gap-1.5">
         <span id={`${ids}-att`} className="text-sm font-medium text-ink-2">Attendees</span>
         <AttendeePicker people={people} value={attendees} onChange={setAttendees} />
-        <p className="text-sm text-ink-3">People in the firm get a note in their Inbox. Nothing is emailed.</p>
       </div>
-      <ClientPicker value={clients} onChange={setClients} />
-      <Field label="Agenda (optional)">{(f) => <Textarea {...f} value={agenda} maxLength={5000} rows={3} placeholder="What to cover" onChange={(e) => setAgenda(e.target.value)} />}</Field>
+
+      <details className="group border-t border-line pt-3">
+        <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-ink-2 outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) [&::-webkit-details-marker]:hidden">
+          <IconChevronDown size={14} className="-rotate-90 transition-transform group-open:rotate-0" />
+          More options
+        </summary>
+        <div className="flex flex-col gap-4 pt-3">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Kind of meeting">
+              {(f) => (
+                <select {...f} value={kind} onChange={(e) => setKind(e.target.value as MeetingKind)} className={selectClass}>
+                  {MEETING_KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {kindLabel[k]}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Type">{(f) => <TemplateSelect {...f} templates={templates} value={templateId} onChange={pickTemplate} />}</Field>
+          </div>
+          {kind === "phone" ? <Field label="Dial-in number and PIN">{(f) => <Input {...f} value={dialIn} maxLength={80} placeholder="+91 80 1234 5678, PIN 4321#" onChange={(e) => setDialIn(e.target.value)} />}</Field> : null}
+          {kind !== "video" || platform === "none" ? <Field label={kind === "in_person" ? "Room or address" : "Place (optional)"}>{(f) => <Input {...f} value={location} maxLength={300} placeholder="Room, address or phone" onChange={(e) => setLocation(e.target.value)} />}</Field> : null}
+          <Field label="Where it lives" hint={contextHint(context)}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
+          <Field label="Agenda">{(f) => <Textarea {...f} value={agenda} maxLength={5000} rows={3} placeholder="What to cover" onChange={(e) => setAgenda(e.target.value)} />}</Field>
+          <ClientPicker value={clients} onChange={setClients} />
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Repeat">
+              {(f) => (
+                <select {...f} value={repeat} onChange={(e) => setRepeat(e.target.value as keyof typeof REPEATS)} className={selectClass}>
+                  {Object.entries(REPEATS).map(([k, l]) => (
+                    <option key={k} value={k}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Reminder">
+              {(f) => (
+                <select {...f} value={reminder} onChange={(e) => setReminder(Number(e.target.value))} className={selectClass}>
+                  <option value={0}>None</option>
+                  {REMINDER_MINUTES.map((n) => (
+                    <option key={n} value={n}>
+                      {n >= 1440 ? "1 day before" : `${n} min before`}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          </div>
+          {repeat !== "none" ? (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label={`Every (${repeat === "day" ? "days" : repeat === "week" ? "weeks" : "months"})`}>{(f) => <Input {...f} type="number" min={1} max={30} value={every} onChange={(e) => setEvery(Math.max(1, Number(e.target.value) || 1))} className="num" />}</Field>
+              <Field label="Number of meetings" hint={`Up to ${MAX_OCCURRENCES}. Each is planned (and gets its own link) now.`}>{(f) => <Input {...f} type="number" min={2} max={MAX_OCCURRENCES} value={times} onChange={(e) => setTimes(Math.min(MAX_OCCURRENCES, Math.max(2, Number(e.target.value) || 2)))} className="num" />}</Field>
+            </div>
+          ) : null}
+          <Field label="Time zone">
+            {(f) => (
+              <select {...f} value={tz} onChange={(e) => setTz(e.target.value)} className={selectClass}>
+                {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map((z) => (
+                  <option key={z} value={z}>
+                    {z.replace(/_/g, " ")}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          {video && ["zoom", "teams", "webex"].includes(platform) ? (
+            <label className="flex items-start gap-2 text-sm text-ink-2">
+              <input type="checkbox" className={checkboxClass} checked={waitingRoom} onChange={(e) => setWaitingRoom(e.target.checked)} />
+              Waiting room: people wait until the host lets them in
+            </label>
+          ) : null}
+          <label className="flex items-start gap-2 text-sm text-ink-2">
+            <input type="checkbox" className={checkboxClass} checked={autoTranscribe} onChange={(e) => setAutoTranscribe(e.target.checked)} />
+            Ask me to start transcribing when it begins (you still confirm the recording notice)
+          </label>
+        </div>
+      </details>
 
       {error ? (
         <p role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger-ink">
