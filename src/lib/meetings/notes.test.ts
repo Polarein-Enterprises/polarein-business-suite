@@ -78,10 +78,17 @@ test("notes request: one tool call, the Claude-style parts, tools identical acro
   assert.match(text, /ZZ team A/);
   assert.match(text, /headlines/);
   assert.match(text, /key_facts/);
+  assert.match(text, /0\.7 facts per minute/);
+  assert.match(text, /Tentative:/);
+  assert.match(text, /### Open questions/);
+  assert.equal(JSON.stringify(NOTES_TOOL).includes("maxItems\":4"), false);
+  for (const k of ["action_items", "decisions", "key_facts", "open_questions"] as const) assert.equal("maxItems" in NOTES_TOOL.input_schema.properties[k], false, `${k} is not capped`);
   const r = notesRequest("claude-opus-5-5", system, false);
   assert.equal(r.tool, NOTES_TOOL.name);
   assert.equal(r.model, "claude-opus-5-5");
   assert.match(r.messages[0].content, /3 to 6 headlines/);
+  assert.equal(r.max_tokens, 32000);
+  assert.equal(r.stream, true);
   assert.ok(NOTES_TOOL.input_schema.properties.action_items.items.properties.priority.enum.includes("urgent"));
   assert.deepEqual(NOTES_TOOL.input_schema.required, ["headlines", "action_items", "decisions", "key_facts"]);
   assert.deepEqual(Object.keys(NOTES_TOOL.input_schema.properties), ["title", "headlines", "action_items", "decisions", "key_facts", "open_questions", "language"]);
@@ -127,7 +134,7 @@ test("task table: detection by name, column mapping, priority and status options
 
 test("notes page: Claude's layout, top five as Next steps, the rest and the facts in the Full notes toggle", async () => {
   const { notesBlocks, actionLine } = await import("./notes-page");
-  const n = parseNotes({ ...fake, action_items: ["A", "B", "C", "D", "E"].map((t, i) => ({ text: `Task ${t}`, owner_name: i ? "Priya" : null, due_date: i === 1 ? "2026-12-16" : null, due_text: i === 2 ? "tonight" : null, segment_ids: [] })) }, refs);
+  const n = parseNotes({ ...fake, action_items: ["A", "B", "C", "D", "E", "F", "G"].map((t, i) => ({ text: `Task ${t}`, owner_name: i ? "Priya" : null, due_date: i === 1 ? "2026-12-16" : null, due_text: i === 2 ? "tonight" : null, segment_ids: [] })) }, refs);
   const b = notesBlocks(n, { title: "Weekly sync", heldAt: new Date("2026-12-16T05:00:00Z"), timeZone: "Asia/Kolkata", link: { meetingId: "m1", startOf: (id) => (id === "seg-1" ? 42_000 : undefined) } });
   assert.deepEqual(b[0], { type: "heading", level: 1, text: "Weekly sync Meeting Notes - Dec 16, 2026" });
   assert.deepEqual(b.slice(1, 4), [{ type: "heading", level: 3, text: "Login bug blocks sign-in" }, { type: "bulletListItem", text: "@Priya found it on Monday", suffix: { text: "0:42", href: "/meetings/m1?seg=seg-1" } }, { type: "heading", level: 3, text: "Release ships Monday" }]);
@@ -138,7 +145,7 @@ test("notes page: Claude's layout, top five as Next steps, the rest and the fact
   const toggle = b[i + 7] as { type: string; text: string; children: { type: string; text?: string }[] };
   assert.equal(toggle.type, "toggleListItem");
   assert.equal(toggle.text, "Full notes");
-  assert.deepEqual(toggle.children.map((x) => x.text), ["Action items", "Task A", "Task B · @Priya · Dec 16, 2026", "Task C · @Priya · tonight", "Task D · @Priya", "Task E · @Priya", "Detailed notes", "Decisions", "Ship on Monday", "Key facts", "Priya (name unclear) said the key expired", "Open questions", "Who owns QA?"]);
+  assert.deepEqual(toggle.children.map((x) => x.text), ["Action items", "Task A", "Task B · @Priya · Dec 16, 2026", "Task C · @Priya · tonight", "Task D · @Priya", "Task E · @Priya", "Task F · @Priya", "Task G · @Priya", "Detailed notes", "Decisions", "Ship on Monday", "Key facts", "Priya (name unclear) said the key expired", "Open questions", "Who owns QA?"]);
   const fact = toggle.children.find((x) => (x as { text?: string }).text?.startsWith("Priya (name")) as { suffix?: { text: string; href: string } };
   assert.deepEqual(fact.suffix, { text: "0:42", href: "/meetings/m1?seg=seg-1" });
   const def = notesBlocks(n, { title: "Meeting, 16 Dec", heldAt: new Date("2026-12-16T05:00:00Z"), timeZone: "Asia/Kolkata" });

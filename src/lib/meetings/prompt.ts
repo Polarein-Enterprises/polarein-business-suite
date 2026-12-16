@@ -208,6 +208,7 @@ export function notesRequest(model: string, system: ReturnType<typeof systemBloc
     model,
     tool: NOTES_TOOL.name,
     max_tokens: 32000,
+    stream: true, // a long note takes minutes; the answer is read as it streams (src/server/meetings/ai.ts)
     system,
     tools: [NOTES_TOOL, ENHANCE_TOOL],
     tool_choice: { type: "auto" as const, disable_parallel_tool_use: true },
@@ -225,7 +226,7 @@ export function enhanceRequest(model: string, system: ReturnType<typeof systemBl
   return {
     model,
     tool: ENHANCE_TOOL.name,
-    max_tokens: 32000,
+    max_tokens: 16000,
     system,
     tools: [NOTES_TOOL, ENHANCE_TOOL],
     tool_choice: { type: "auto" as const, disable_parallel_tool_use: true },

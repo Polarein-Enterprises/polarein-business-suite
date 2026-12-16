@@ -61,6 +61,19 @@ const claude = createServer((req, res) => {
               },
             ],
           };
+    if (j.stream) {
+      // The notes request streams: the tool input arrives as JSON pieces (the real API's event shapes).
+      const json = JSON.stringify(input);
+      const ev = (type: string, d: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`;
+      res.writeHead(200, { "content-type": "text/event-stream" }).end(
+        ev("message_start", { message: { usage: { input_tokens: 100, cache_read_input_tokens: 80 } } }) +
+          ev("content_block_start", { index: 0, content_block: { type: "tool_use", name: tool, input: {} } }) +
+          [json.slice(0, 40), json.slice(40, 300), json.slice(300)].map((p) => ev("content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: p } })).join("") +
+          ev("content_block_stop", { index: 0 }) +
+          ev("message_delta", { usage: { output_tokens: 20 } }),
+      );
+      return;
+    }
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: tool, input }], usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 80 } }));
   });
 });
@@ -264,6 +277,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.ok(enhanced.some((b) => b.ai));
     // Prompts: transcript cached, salary title never sent.
     assert.ok(seen.length >= 2);
+    assert.ok(JSON.parse(seen.find((x) => x.tool === "submit_meeting_notes")!.body).stream === true && JSON.parse(seen[0].body).max_tokens >= 32000, "the notes request streams with room for a long answer");
     for (const s of seen) {
       assert.ok(!s.body.includes("Team Salaries"));
       assert.match(s.body, /"cache_control":\{"type":"ephemeral"\}/);
