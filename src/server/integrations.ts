@@ -150,6 +150,8 @@ export async function removeIntegration(workspaceId: string, actorId: string, pr
 export const ENDPOINTS = {
   anthropicModels: () => (process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com/v1/messages").replace(/\/messages$/, "/models"),
   deepgram: "https://api.deepgram.com/v1/projects",
+  // Sarvam has no account endpoint; language detection of one word is the cheapest authenticated call.
+  sarvam: "https://api.sarvam.ai/text-lid",
   googleToken: "https://oauth2.googleapis.com/token",
   zoomToken: "https://zoom.us/oauth/token",
   msToken: (tenant: string) => `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`,
@@ -196,6 +198,10 @@ export async function testIntegration(workspaceId: string, provider: string, f: 
     } else if (provider === "deepgram") {
       const r = await f(ENDPOINTS.deepgram, { headers: { authorization: `Token ${c.apiKey}` }, signal: AbortSignal.timeout(15_000) });
       out = r.ok ? { ok: true, message: "The key works." } : { ok: false, message: r.status === 401 || r.status === 403 ? "Deepgram refused this key." : "Deepgram didn't answer as expected. Try again." };
+    } else if (provider === "sarvam") {
+      const r = await f(ENDPOINTS.sarvam, { method: "POST", headers: { "api-subscription-key": c.apiKey, "content-type": "application/json" }, body: JSON.stringify({ input: "hello" }), signal: AbortSignal.timeout(15_000) });
+      // Only a refusal of the key is a failure; a 4xx about the request body still means Sarvam accepted the key.
+      out = r.status === 401 || r.status === 403 ? { ok: false, message: "Sarvam refused this key." } : r.status < 500 ? { ok: true, message: "The key works." } : { ok: false, message: "Sarvam didn't answer as expected. Try again." };
     } else if (provider === "google") {
       // A made-up code: "invalid_grant" means Google accepted the client, "invalid_client" means it did not.
       const r = await f(ENDPOINTS.googleToken, { method: "POST", headers: FORM, body: form({ grant_type: "authorization_code", code: "pbs-connection-test", client_id: c.clientId, client_secret: c.clientSecret, redirect_uri: "http://localhost/test" }), signal: AbortSignal.timeout(15_000) });

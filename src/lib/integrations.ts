@@ -8,7 +8,7 @@ export type ProviderDef = { id: string; label: string; group: "ai" | "speech" | 
 export const PROVIDERS: ProviderDef[] = [
   { id: "anthropic", label: "AI notes (Anthropic)", group: "ai", blurb: "Writes summaries, enhanced notes and action items.", usedBy: "Summaries, enhanced notes", fields: [{ key: "apiKey", label: "API key", secret: true, env: "ANTHROPIC_API_KEY", placeholder: "sk-ant-…" }], testable: true },
   { id: "deepgram", label: "Transcription: Deepgram", group: "speech", blurb: "Live and uploaded transcripts.", usedBy: "Transcripts", fields: [{ key: "apiKey", label: "API key", secret: true, env: "DEEPGRAM_API_KEY" }], testable: true },
-  { id: "sarvam", label: "Transcription: Sarvam", group: "speech", blurb: "Indian-language live and uploaded transcripts.", usedBy: "Transcripts", fields: [{ key: "apiKey", label: "API key", secret: true, env: "SARVAM_API_KEY" }], testable: false },
+  { id: "sarvam", label: "Transcription: Sarvam", group: "speech", blurb: "Indian-language live and uploaded transcripts.", usedBy: "Transcripts", fields: [{ key: "apiKey", label: "API key", secret: true, env: "SARVAM_API_KEY" }], testable: true },
   {
     id: "google",
     label: "Google Meet and Calendar",

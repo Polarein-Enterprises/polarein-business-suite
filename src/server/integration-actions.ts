@@ -83,3 +83,23 @@ export async function myGoogleConnection() {
   const [c] = await db.select({ email: uc.accountEmail, status: uc.status }).from(uc).where(and(eq(uc.userId, u.id), eq(uc.provider, "google")));
   return c ?? null;
 }
+
+/** Disconnect my Microsoft account: deletes the stored tokens (Microsoft has no revoke call for them). */
+export async function disconnectMicrosoft(): Promise<R<null>> {
+  try {
+    const u = await getCurrentUser();
+    const uc = schema.userConnections;
+    await db.delete(uc).where(and(eq(uc.userId, u.id), eq(uc.provider, "microsoft")));
+    revalidatePath(PATH);
+    return { ok: true, data: null };
+  } catch {
+    return { ok: false, error: "Couldn't disconnect. Try again." };
+  }
+}
+
+export async function myMicrosoftConnection() {
+  const u = await getCurrentUser();
+  const uc = schema.userConnections;
+  const [c] = await db.select({ email: uc.accountEmail, status: uc.status }).from(uc).where(and(eq(uc.userId, u.id), eq(uc.provider, "microsoft")));
+  return c ?? null;
+}

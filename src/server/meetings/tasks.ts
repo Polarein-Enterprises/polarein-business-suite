@@ -8,12 +8,13 @@ import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { z } from "zod";
 import { BUILTIN_TEMPLATES, instantiate } from "../../lib/db-templates";
-import { autoFieldMap, dayIn, pickTasksTable, priorityOption, routeItem, startStatus } from "../../lib/meetings/routing";
+import { autoFieldMap, dayIn, parseTieBreak, pickTasksTable, priorityOption, routeItem, startStatus, tieBreakRequest } from "../../lib/meetings/routing";
 import { cleanValue } from "../../lib/props/registry";
 import type { Prop } from "../../lib/props/types";
 import { appendBlocks } from "../collab-append";
 import { db, schema } from "../db";
 import { loadProps, nextRowNumbers, recompute } from "../table-engine";
+import { aiConfigured, callTool } from "./ai";
 import { MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type Tx, type User } from "./core";
 
 const { meetings, meetingActionItems, pages, users, teamspaces, teamspaceMembers, teamspaceTaskTables, pageOrigins, databaseProps, transcriptSegments } = schema;
@@ -119,7 +120,7 @@ async function meetingTeamspace(m: typeof meetings.$inferSelect): Promise<string
  * The review step's data: each live item with its team suggestion (saved, else the heuristic, then saved), every team the
  * person can route to with the state of its task table and what they may do there, and who can be assigned.
  */
-export async function reviewActionItems(user: User, meetingId: string) {
+export async function reviewActionItems(user: User, meetingId: string, fetchImpl?: typeof fetch) {
   const a = await requireMeeting(user, meetingId, "edit", "action_items");
   const items = (await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`)) as ItemRow[];
   const teams = await candidateTeamspaces(user);
@@ -142,6 +143,8 @@ export async function reviewActionItems(user: User, meetingId: string) {
     }),
   );
   const withTable = new Set([...tables].filter(([, v]) => v).map(([k]) => k));
+  const ai = teams.length > 1 && (await aiConfigured(user.workspaceId));
+  const model = ai ? (await workspaceMeta(user.workspaceId)).settings.summaryModel : "";
   const out = [];
   for (const i of items) {
     let ts = i.teamspaceId ?? i.suggestedTeamspaceId;
@@ -158,6 +161,11 @@ export async function reviewActionItems(user: User, meetingId: string) {
       });
       ts = r.teamspaceId;
       reason = r.reason;
+      if (!ts && ai) {
+        // The rules found no team: ask Claude (item text and team names only). Any failure leaves "Pick a team".
+        const t = await callTool(user.workspaceId, tieBreakRequest(model, { text: i.text, projectHint: i.projectHint }, teams), fetchImpl).then((x) => parseTieBreak(x.input, teams), () => null);
+        if (t) [ts, reason] = [t.teamspaceId, t.reason];
+      }
       await db.update(meetingActionItems).set({ suggestedTeamspaceId: ts, suggestionReason: reason }).where(eq(meetingActionItems.id, i.id));
     }
     out.push({ ...i, teamspaceId: ts, suggestionReason: reason });

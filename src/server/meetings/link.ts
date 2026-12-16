@@ -5,6 +5,8 @@
  */
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { PLATFORM_LABEL, type PlatformId } from "../../lib/integrations";
+import { buildIcs } from "../../lib/meetings/ics";
+import { rateLimit } from "../../lib/send";
 import { db, schema } from "../db";
 import { z } from "zod";
 import { MeetingError, meetingAccess, meetingAudit, notify, requireMeeting, workspaceMeta, type User } from "./core";
@@ -26,7 +28,7 @@ export async function attachLink(user: User, meetingId: string, platform: Platfo
     const emails = await db.select({ email: users.email }).from(meetingAttendees).innerJoin(users, eq(users.id, meetingAttendees.userId)).where(and(eq(meetingAttendees.meetingId, meetingId), isNotNull(meetingAttendees.userId)));
     const startsAt = row.m.status === "scheduled" ? row.m.heldAt : new Date();
     const endsAt = row.m.scheduledEnd ?? new Date(startsAt.getTime() + 60 * 60_000);
-    r = await PLATFORMS[platform].createLink({ workspaceId: user.workspaceId, userId: user.id, email: user.email }, { title: row.title || "Meeting", startsAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: emails.map((e) => e.email).filter((e) => e !== user.email) }, f);
+    r = await PLATFORMS[platform].createLink({ workspaceId: user.workspaceId, userId: user.id, email: user.email }, { title: row.title || "Meeting", startsAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: emails.map((e) => e.email).filter((e) => e !== user.email), instant: row.m.status !== "scheduled" }, f);
   } catch {
     r = { ok: false, reason: "failed", message: `${PLATFORM_LABEL[platform]} couldn't create the link. Try again.` };
   }
@@ -90,30 +92,58 @@ export async function shareLinkTo(user: User, meetingId: string, rawIds: unknown
   return { ...r, added: missing.length, needsAdd: [] as typeof missing };
 }
 
-export type EmailDeps = { ready: boolean; mode: string; baseUrl: string; send: (mails: { to: string; subject: string; html: string; text: string }[], meta: { workspaceId: string; senderId: string; pageId: string; itemRef: string }) => Promise<{ to: string; status: string; error: string | null }[]> };
+export type OutMail = { to: string; subject: string; html: string; text: string; attachments?: { filename: string; content: string; contentType: string }[] };
+export type EmailDeps = {
+  ready: boolean;
+  mode: string;
+  baseUrl: string;
+  send: (mails: OutMail[], meta: { workspaceId: string; senderId: string; pageId: string; itemRef: string }) => Promise<{ to: string; status: string; error: string | null }[]>;
+  /** Emails this person already sent in the last hour (the outbox); with it, the Send dialog's hourly limit applies here too. */
+  sentLastHour?: () => Promise<number>;
+};
 
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 /**
  * "Email the link": an opt-in, per click send to people who already have access, only when email is set up (smtp, or the
  * log-only mode that writes to the outbox). Never automatic and never to anyone without an account on the meeting.
- * ponytail: 25 recipients per click; the Send dialog's hourly limit isn't applied here.
+ * 25 recipients per click and, when `deps.sentLastHour` is given, the hourly email limit of the Send dialog.
+ * `opts.invite` (planned meetings only) sends an invitation with an .ics file; the file lists no attendees, so no calendar app invites anyone else.
  */
-export async function emailLinkTo(user: User, meetingId: string, rawIds: unknown, deps: EmailDeps) {
+export async function emailLinkTo(user: User, meetingId: string, rawIds: unknown, deps: EmailDeps, opts: { invite?: boolean } = {}) {
   const a = await requireMeeting(user, meetingId, "edit");
   if (!deps.ready || (deps.mode !== "smtp" && deps.mode !== "log")) throw new MeetingError("CONFLICT", "Email isn't set up. An admin can set it up in Settings, Email.");
-  if (!a.meeting.joinUrl) throw new MeetingError("CONFLICT", "This meeting has no link to send yet.");
+  const invite = Boolean(opts.invite);
+  if (invite && a.meeting.status !== "scheduled") throw new MeetingError("CONFLICT", "Only a planned meeting can be sent as an invitation.");
+  if (!a.meeting.joinUrl && !invite) throw new MeetingError("CONFLICT", "This meeting has no link to send yet.");
   const ids = [...new Set(z.array(uuid).min(1, "Pick someone to email.").max(25, "Email up to 25 people at a time.").parse(rawIds))].filter((i) => i !== user.id);
   const people = await db.select({ u: users }).from(users).where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt)));
-  const mails: { to: string; subject: string; html: string; text: string }[] = [];
+  const { timeZone } = await workspaceMeta(user.workspaceId);
+  const mails: OutMail[] = [];
   for (const { u } of people) {
     const acc = await meetingAccess(u, meetingId);
     if (!acc) continue; // only people who already have access
     const page = `${deps.baseUrl}/meetings/${meetingId}`;
     const url = acc.reveal.join_link ? a.meeting.joinUrl : null;
     const title = a.title || "Meeting";
+    if (invite) {
+      const when = new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeStyle: "short", timeZone: a.meeting.timeZone || timeZone }).format(a.meeting.heldAt);
+      const ics = buildIcs({ id: meetingId, title, startsAt: a.meeting.heldAt, endsAt: a.meeting.scheduledEnd, joinUrl: url, location: acc.reveal.agenda ? a.meeting.location : null, agenda: acc.reveal.agenda ? a.meeting.agenda : null, cancelled: false, appUrl: deps.baseUrl });
+      mails.push({
+        to: u.email,
+        subject: `Invitation: ${title}`,
+        text: `${user.name} invited you to "${title}".\nWhen: ${when}\n${url ? `Join: ${url}\n` : ""}Meeting page: ${page}\n`,
+        html: `<p>${esc(user.name)} invited you to <b>${esc(title)}</b>.</p><p>${esc(when)}</p>${url ? `<p><a href="${esc(url)}">Join the call</a></p>` : ""}<p><a href="${esc(page)}">Open the meeting in PBS</a></p>`,
+        attachments: [{ filename: "invite.ics", content: ics, contentType: "text/calendar; charset=utf-8; method=PUBLISH" }],
+      });
+      continue;
+    }
     const text = `${user.name} shared ${url ? "the join link for" : ""} "${title}".\n${url ? `Join: ${url}\n` : ""}Meeting page: ${page}\n`;
     mails.push({ to: u.email, subject: `${title}${url ? ": join link" : ""}`, text, html: `<p>${esc(user.name)} shared ${url ? "the join link for " : ""}<b>${esc(title)}</b>.</p>${url ? `<p><a href="${esc(url)}">Join the call</a></p>` : ""}<p><a href="${esc(page)}">Open the meeting in PBS</a></p>` });
+  }
+  if (deps.sentLastHour && mails.length) {
+    const r = rateLimit(await deps.sentLastHour(), mails.length);
+    if (!r.ok) throw new MeetingError("LIMIT", r.left ? `You can send ${r.left} more ${r.left === 1 ? "email" : "emails"} this hour. Pick fewer people, or try later.` : "You've sent 30 emails this hour. Try again later.");
   }
   const sent = mails.length ? await deps.send(mails, { workspaceId: user.workspaceId, senderId: user.id, pageId: meetingId, itemRef: `meeting-link:${meetingId}` }) : [];
   await meetingAudit(db, user, meetingId, "link_emailed", { count: sent.length });
