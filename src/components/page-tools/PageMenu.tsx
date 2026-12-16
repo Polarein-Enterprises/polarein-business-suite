@@ -44,7 +44,6 @@ import { Destinations, type Destination } from "./Destinations";
 import { HistoryPanel, formatWhen } from "./HistoryPanel";
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
 import { IconActivity, IconChevronDown, IconTable } from "@/components/ui/icons"; // 5B
-import { formatKeys, isMac, keysOf } from "@/lib/shortcuts";
 import { SwitchTrack } from "@/components/ui/Switch";
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
@@ -239,7 +238,7 @@ export function PageMenu({
             {sep}
             {item(<IconLink size={15} />, "Copy link", () => void actions.copyLink())}
             {item(<IconArrowUpRight size={15} />, "Send…", () => openSend())}
-            {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: formatKeys(keysOf("present"), isMac()) })}
+            {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: "Full screen" })}
             {copyOff ? null : item(<IconCopy size={15} />, "Duplicate…", () => setDialog("copy"))}
             {item(<IconArrowUpRight size={15} />, "Move to…", () => setDialog("move"))}
             {item(<IconTrash size={15} />, "Move to Trash", actions.trash)}
@@ -387,6 +386,7 @@ function ImportDialog({ pageId, onClose, notify }: { pageId: string; onClose: ()
       open
       onOpenChange={(o) => !o && onClose()}
       title="Import Markdown"
+      description="A Markdown file, or a .zip of them (folders become subpages), as PBS or Notion exports them."
       footer={
         <>
           {error ? (

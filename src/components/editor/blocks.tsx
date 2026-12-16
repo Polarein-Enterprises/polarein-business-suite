@@ -23,6 +23,7 @@ import { meetingListBlock } from "./blocks/meetingList";
 import { equationBlock, inlineEquationSpec } from "./blocks/equation";
 import { linkToPageBlock } from "./blocks/linkToPage";
 import { meetingLinkBlock } from "./blocks/meetingLink";
+import { fileBlock } from "./blocks/fileBlock";
 import { linkMentionSpec } from "./blocks/linkMention"; // 4C
 import { reminderSpec } from "./blocks/reminder"; // 4C
 import { buttonBlock } from "./blocks/button"; // 4B
@@ -238,6 +239,7 @@ export const mentionSpec = createReactInlineContentSpec(
 export const pageSchema = BlockNoteSchema.create({
   blockSpecs: {
     ...defaultBlockSpecs,
+    file: fileBlock(),
     video: videoBlock(),
     board: boardBlock(),
     callout: calloutBlock(),

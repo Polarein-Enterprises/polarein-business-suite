@@ -22,7 +22,7 @@ export const SHORTCUTS = [
   { id: "parent", keys: "Mod+Shift+U", label: "Go to the parent page", group: "Page" },
   { id: "copyLink", keys: "Mod+L", label: "Copy link to the page", group: "Page" },
   { id: "comments", keys: "Mod+Shift+M", label: "Comment on the selected text; with nothing selected, show or hide comments", group: "Page" },
-  { id: "present", keys: "Mod+Shift+P", label: "Present", group: "Page" },
+  { id: "present", keys: "Mod+Shift+P", alt: "Mod+Alt+P", label: "Present", group: "Page" },
   { id: "slash", keys: "/", label: "Insert a block", group: "Editor" },
   { id: "bold", keys: "Mod+B", label: "Bold", group: "Editor" },
   { id: "italic", keys: "Mod+I", label: "Italic", group: "Editor" },
