@@ -64,10 +64,13 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
     setStatus("Saving…");
     void saveHomeLayout(next).then((r) => {
       setStatus(r.ok ? "Saved" : r.error);
-      // Shared with me and Today's meetings are only loaded when showing; fetch them once switched on.
-      const on = (t: string) => next.widgets.some((w) => w.type === t && !w.hidden);
-      if (r.ok && ((data.shared === null && on("shared")) || (data.meetings === null && on("meetings")))) router.refresh();
+      if (r.ok) refreshIfMissing(next);
     });
+  };
+  /** Shared with me and Today's meetings are only loaded when showing; a layout that switches one on needs the page's data again. */
+  const refreshIfMissing = (l: Layout) => {
+    const on = (t: string) => l.widgets.some((w) => w.type === t && !w.hidden);
+    if ((data.shared === null && on("shared")) || (data.meetings === null && on("meetings"))) router.refresh();
   };
   // Leaving the page (or a hot reload) mid-debounce still saves.
   useEffect(() => {
@@ -115,7 +118,10 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
       setFrom(wsLayout ? "workspace" : "default");
     });
     setStatus("Saving…");
-    void saveHomeLayout(null).then((r) => setStatus(r.ok ? "Reset" : r.error));
+    void saveHomeLayout(null).then((r) => {
+      setStatus(r.ok ? "Reset" : r.error);
+      if (r.ok) refreshIfMissing(wsLayout ?? DEFAULT_LAYOUT);
+    });
   };
   const saveAsDefault = () => {
     setStatus("Saving…");
@@ -130,7 +136,10 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
     void saveWorkspaceHomeLayout(null).then((r) => {
       if (!r.ok) return setStatus(r.error);
       setWsLayout(null);
-      if (from === "workspace") morph(() => (setLayout(DEFAULT_LAYOUT), setFrom("default")));
+      if (from === "workspace") {
+        morph(() => (setLayout(DEFAULT_LAYOUT), setFrom("default")));
+        refreshIfMissing(DEFAULT_LAYOUT);
+      }
       setStatus("Workspace default cleared");
     });
   };

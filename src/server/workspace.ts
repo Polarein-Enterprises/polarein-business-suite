@@ -3,7 +3,7 @@ import "server-only";
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, max, notInArray, or, sql } from "drizzle-orm";
 import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { db, schema } from "./db";
-import { emailFor, getSidebar, myTeamspaceIds } from "./pages";
+import { emailFor, getSidebar, myTeamspaceIds, pageLevels } from "./pages";
 import { createTeamspaceError, listsTeamspace } from "./teamspace-access";
 import { notARow, realPage } from "./page-filters";
 import type { CurrentUser } from "./session";
@@ -14,6 +14,23 @@ const { pages, teamspaces, teamspaceMembers, users, workspaces, favorites } = sc
 export function visibleTo(user: CurrentUser, tsIds: string[]) {
   const mine = and(isNull(pages.teamspaceId), eq(pages.ownerId, user.id));
   return tsIds.length ? or(inArray(pages.teamspaceId, tsIds), mine)! : mine!;
+}
+
+/**
+ * Keeps the rows whose page I can open: teamspace membership (visibleTo) is not enough, a restricted page (or one under a
+ * restricted parent) is hidden from members who weren't given access. Loads the ancestors and asks pageLevels, as the sidebar does.
+ */
+async function openable<T extends { id: string }>(user: CurrentUser, rows: T[]): Promise<T[]> {
+  if (!rows.length) return rows;
+  const ids = sql.join(rows.map((r) => sql`${r.id}::uuid`), sql`, `);
+  const chain = await db.execute<{ id: string; parentId: string | null; teamspaceId: string | null; ownerId: string | null; kind: string; accessRestricted: boolean }>(sql`
+    with recursive up as (
+      select id, parent_id, teamspace_id, owner_id, kind, access_restricted, 0 as depth from pages where id in (${ids})
+      union
+      select p.id, p.parent_id, p.teamspace_id, p.owner_id, p.kind, p.access_restricted, up.depth + 1 from pages p join up on p.id = up.parent_id where up.depth < 100
+    ) select distinct id, parent_id as "parentId", teamspace_id as "teamspaceId", owner_id as "ownerId", kind, access_restricted as "accessRestricted" from up`);
+  const levels = await pageLevels(user, [...chain]);
+  return rows.filter((r) => levels.get(r.id));
 }
 
 /** Everything the Workspace home (/) shows: counts, my teamspaces with their stats, recent pages, My pages, Favorites, people. */
@@ -93,9 +110,9 @@ export async function getWorkspaceHome(user: CurrentUser) {
       pageCount: agg.get(t.id)?.n ?? 0,
       lastEditedAt: agg.get(t.id)?.lastEditedAt ?? null,
     }))),
-    recent,
+    recent: await openable(user, recent),
     myPages,
-    favorites: favs,
+    favorites: await openable(user, favs),
     /** Active people, for the Members list (drag people into a teamspace). */
     people,
   };
@@ -107,14 +124,15 @@ export async function getWorkspaceHome(user: CurrentUser) {
 export async function recentlyVisited(user: CurrentUser, limit = 15) {
   const tsIds = await myTeamspaceIds(user);
   const s = schema.pagePersonStats;
-  return db
+  const rows = await db
     .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, kind: pages.kind, teamspaceId: pages.teamspaceId, teamspace: teamspaces.name, visitedAt: s.lastViewedAt })
     .from(s)
     .innerJoin(pages, eq(pages.id, s.pageId))
     .leftJoin(teamspaces, eq(teamspaces.id, pages.teamspaceId))
     .where(and(eq(s.userId, user.id), isNotNull(s.lastViewedAt), isNull(pages.deletedAt), notARow, visibleTo(user, tsIds)))
     .orderBy(desc(s.lastViewedAt))
-    .limit(limit);
+    .limit(limit * 3); // over-fetch: restricted pages are dropped below
+  return (await openable(user, rows)).slice(0, limit);
 }
 
 /** Meetings held today (workspace day) that I may see, earliest first. Same rule as the Meetings list (listMeetings). */

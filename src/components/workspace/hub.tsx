@@ -91,7 +91,7 @@ export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & 
           </Button>
           <Button size="md" variant="secondary" icon={<IconSearch size={14} />} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))}>
             Search
-            <Kbd suppressHydrationWarning>{formatKeys("Mod+K", mounted && isMac())}</Kbd>
+            <Kbd suppressHydrationWarning className="max-md:hidden!">{formatKeys("Mod+K", mounted && isMac())}</Kbd>
           </Button>
           {error ? (
             <span role="alert" className="text-sm text-danger-ink">
