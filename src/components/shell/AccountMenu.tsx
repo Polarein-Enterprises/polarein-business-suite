@@ -35,26 +35,10 @@ import {
 } from "@/components/ui/icons";
 import { setDrawer } from "./SidebarCollapse";
 import type { Account } from "./WorkspaceMenu";
+import { Avatar } from "@/components/ui/Avatar";
 
 type Row = { label: string; icon?: ReactNode; hint?: string; href?: string; newTab?: boolean; checked?: boolean; run?: () => void; sub?: Row[] };
 type InstallPrompt = Event & { prompt: () => Promise<void> };
-
-const initials = (name: string) =>
-  name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase() || "?";
-
-function Avatar({ name }: { name: string }) {
-  return (
-    <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-full bg-accent-soft text-[9px] font-semibold text-accent">
-      {initials(name)}
-    </span>
-  );
-}
 
 /** Icon · label · the right-hand hint (check, shortcut, submenu chevron or external-link arrow). */
 function Body({ r, inSheet }: { r: Row; inSheet?: boolean }) {
@@ -252,7 +236,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         <Tooltip content={userName} side="right">
           <DM.Trigger className="sb-row h-10! w-full rounded-[10px]! outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
             <span className="sb-ico">
-              <Avatar name={userName} />
+              <Avatar name={userName} size="xs" />
             </span>
             <span className="sb-label text-left">
               <span className="font-medium text-ink">{userName}</span>

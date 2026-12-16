@@ -8,7 +8,7 @@ import { useState, type ReactNode } from "react";
 import { listComponentSources } from "@/server/component-actions";
 import { IconButton } from "@/components/ui/Button";
 import { Popover } from "@/components/ui/Popover";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconClose, IconGear, IconPlus } from "@/components/ui/icons";
 import { hasOptions, OP_LABEL, opsFor, type Filter, type Prop } from "@/lib/db-props";
@@ -16,7 +16,7 @@ import { isMeasurable, ME, TODAY, type Config, type Kind } from "@/lib/component
 import type { Person } from "@/components/database/cells";
 import { fetchTable, useLoad, type TableData } from "./data";
 
-const control = cx(fieldClass, "border-line-input h-8 px-2 text-base");
+const control = selectClass;
 const small = "text-xs font-medium text-ink-3";
 const linkBtn = "-ml-1.5 inline-flex h-7 items-center gap-1 self-start rounded-sm px-1.5 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink";
 

@@ -33,10 +33,11 @@ import {
 import { workspaceSettingsSchema } from "@/lib/workspace-settings";
 import { saveSettings, saveWorkspaceSettings } from "@/server/settings-actions";
 import { Button } from "@/components/ui/Button";
-import { Input, Textarea, fieldClass } from "@/components/ui/Input";
+import { Input, Textarea, fieldClass, selectClass as sharedSelect } from "@/components/ui/Input";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { IconCheck, IconPage } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { Switch } from "@/components/ui/Switch";
 
 const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace';
 
@@ -347,7 +348,7 @@ function Row({
 type Value = string | number | boolean | undefined;
 type ControlProps = { id: string; def: SettingDef; value: Value; fallback: Value; set: SetFn; describedBy: string; labelledBy: string };
 
-const selectClass = cx(fieldClass, "h-8 w-full border-line-input px-2 text-base min-[640px]:w-56");
+const selectClass = cx(sharedSelect, "min-[640px]:w-56");
 /** Focus ring for a visually hidden radio, drawn on the visible element that wraps it. */
 const radioFocus = "has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--accent-mark)";
 
@@ -500,14 +501,11 @@ function ChoiceControl({ id, def, value, fallback, set, describedBy }: ControlPr
 function ToggleControl({ id, def, value, fallback, set, describedBy }: ControlProps) {
   const on = typeof value === "boolean" ? value : Boolean(fallback);
   return (
-    <input
+    <Switch
       id={id}
-      type="checkbox"
-      role="switch"
       aria-describedby={describedBy}
       checked={on}
       onChange={(e) => set(def.key, e.target.checked)}
-      className="relative block h-5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-line-strong transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-4 before:rounded-full before:bg-white before:shadow-xs before:transition-transform checked:bg-accent checked:before:translate-x-3 hover:bg-line-input checked:hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-mark)"
     />
   );
 }

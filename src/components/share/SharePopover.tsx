@@ -9,12 +9,12 @@
 import { useRouter } from "next/navigation";
 import { Popover as RP } from "radix-ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
-import { Avatar } from "@/components/settings/org/TeamChip";
+import { Avatar } from "@/components/ui/Avatar";
 import { pick, step, type Selection } from "@/components/meetings/start/select";
 import { Button } from "@/components/ui/Button";
 import { IconSliders } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectAutoClass } from "@/components/ui/Input";
 import { canExpire, LEVELS, LINK_LEVELS, ROLE_LABEL, type Level, type LinkLevel } from "@/lib/access";
 import { setShareSettings, transferOwnership, resolveRequest } from "@/server/access-actions";
 import { rankPeople } from "@/lib/people-search";
@@ -26,7 +26,7 @@ export const OPEN_HISTORY_EVENT = "pbs:open-history";
 export const OPEN_SHARE_EVENT = "pbs:open-share";
 
 // fieldClass without its w-full, so selects size to their text.
-const selectClass = cx(fieldClass.replace("w-full ", ""), "border-line-input h-7 shrink-0 px-1.5 text-sm");
+const selectClass = selectAutoClass;
 const DESC: Record<Level, string> = { full: "Edit, comment and share", edit: "Edit and comment", comment: "Comment, not edit", view: "Read only" };
 /** Roles in the picker, highest first; Full access only for people who have it themselves (or already hold it). */
 const rolesFor = (state: ShareState, current?: Level): Level[] => (LEVELS.filter((l) => l !== "full" || state.isFull || current === "full") as Level[]).reverse();

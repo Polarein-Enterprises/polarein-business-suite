@@ -7,10 +7,11 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { INDIAN_STATES, pinError, type OrgAddress } from "@/lib/org";
 import type { OrgResult } from "@/server/org-run";
-import { Field, Input, fieldClass } from "@/components/ui/Input";
+import { Field, Input, fieldClass, selectClass as sharedSelect } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
+import { Switch as SwitchControl } from "@/components/ui/Switch";
 
-export const selectClass = cx(fieldClass, "border-line-input h-11 px-2 text-base min-[768px]:h-8");
+export const selectClass = sharedSelect;
 export const READ_ONLY_NOTE = "Only organisation owners and admins can change these.";
 
 /** A titled block of the form, hairline above, like ProfileSettings. */
@@ -88,19 +89,9 @@ export function AutoField({ status, className, ...p }: Omit<Parameters<typeof Fi
   );
 }
 
-/** On/off switch: a native checkbox (role="switch") drawn as a track and knob, as in SettingsEditor. */
+/** On/off switch with a boolean callback (the ui Switch underneath). */
 export function Switch(p: { id?: string; checked: boolean; onChange: (on: boolean) => void; "aria-describedby"?: string }) {
-  return (
-    <input
-      id={p.id}
-      type="checkbox"
-      role="switch"
-      aria-describedby={p["aria-describedby"]}
-      checked={p.checked}
-      onChange={(e) => p.onChange(e.target.checked)}
-      className="relative block h-5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-line-strong transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-4 before:rounded-full before:bg-white before:shadow-xs before:transition-transform checked:bg-accent checked:before:translate-x-3 hover:bg-line-input checked:hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-mark) disabled:pointer-events-none disabled:opacity-50"
-    />
-  );
+  return <SwitchControl id={p.id} aria-describedby={p["aria-describedby"]} checked={p.checked} onChange={(e) => p.onChange(e.target.checked)} />;
 }
 
 export type Address = OrgAddress;

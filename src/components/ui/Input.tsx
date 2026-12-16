@@ -4,7 +4,13 @@ import { cx } from "./cx";
 
 /* Fields: the field fill, a hairline border, and on focus an accent border with a soft 3 px accent ring. */
 export const fieldClass =
-  "w-full rounded-sm border bg-field text-ink shadow-xs placeholder:text-ink-3 transition-[border-color,box-shadow,background-color] hover:border-ink-4 focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-accent-soft disabled:opacity-50 aria-invalid:border-danger aria-invalid:focus-visible:outline-danger-soft";
+  "w-full rounded-sm border bg-field text-ink placeholder:text-ink-3 transition-[border-color,box-shadow,background-color] focus-visible:border-accent focus-visible:bg-canvas focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-(--accent-ring) disabled:opacity-50 aria-invalid:border-danger aria-invalid:focus-visible:outline-danger-soft";
+
+/** A native select or compact field: 32 px (44 on phones), the field look. Auto-width callers add `selectAutoClass`. */
+export const selectClass = cx(fieldClass, "h-11 border-line-input px-2 text-base min-[768px]:h-8");
+export const selectAutoClass = selectClass.replace("w-full ", "min-w-0 ");
+/** A checkbox or radio: 16 px in the accent. */
+export const checkClass = "size-4 shrink-0 accent-(--accent)";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className, ...rest },

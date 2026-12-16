@@ -12,7 +12,7 @@ import { useContext, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { IconClose, IconPlus, IconSliders } from "@/components/ui/icons";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass } from "@/components/ui/Input";
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { TableSource } from "@/lib/calc";
 import { buildGraph, MAX_POINTS, MAX_SERIES, parseGraph, type GraphConfig, type GraphType } from "@/lib/calc/graph";
@@ -26,7 +26,7 @@ import { usePageCalc } from "./store";
 
 const GraphChart = dynamic(() => import("./GraphChart"), { ssr: false, loading: () => <Skeleton w="100%" style={{ height: 300 }} /> });
 type Ed = Parameters<typeof usePageCalc>[0];
-const field = cx(fieldClass, "h-8 border-line-input px-2.5 text-base");
+const field = selectClass;
 const TYPES: [GraphType, string][] = [["line", "Line"], ["bar", "Bar"], ["scatter", "Scatter"], ["area", "Area"]];
 
 function save(editor: Ed, id: string, next: GraphConfig) {

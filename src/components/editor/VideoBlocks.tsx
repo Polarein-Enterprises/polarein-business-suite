@@ -130,7 +130,7 @@ function Poster({ src, title, duration, onPlay }: { src: string; title: string; 
 }
 
 const row = "flex items-center justify-between gap-3 text-sm text-ink-2";
-const field = "h-7 rounded-sm border border-line-input bg-field px-2 text-sm text-ink transition-[border-color,box-shadow] focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-accent-soft";
+const field = "h-7 rounded-sm border border-line-input bg-field px-2 text-sm text-ink transition-[border-color,box-shadow] focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-(--accent-ring)";
 
 function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (

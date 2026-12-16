@@ -18,6 +18,7 @@ import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-
 import { acceptSuggestion, dismissSuggestion, respondRsvp } from "@/server/meeting-actions";
 import { resolveRequest } from "@/server/access-actions";
 import type { Level } from "@/lib/access";
+import { Avatar } from "@/components/ui/Avatar";
 
 type Item = { id: string; kind: string; createdAt: string; readAt: string | null; archivedAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorId: string | null; actorName: string | null; detail?: InboxDetail };
 type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
@@ -187,7 +188,7 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
         className="flex min-w-0 flex-1 items-start gap-3 rounded-md py-3 pr-3 pl-4 outline-none transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_1px_var(--accent-mark)] pointer-coarse:pr-0"
       >
         <span aria-hidden className={cx("absolute top-[26px] left-1.5 size-2 rounded-full transition-opacity", unread ? "bg-accent" : "opacity-0")} />
-        <Avatar i={i} />
+        <Who i={i} />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className={cx("text-base", unread ? "text-ink" : "text-ink-2")}>
             {s.actor ? <span className={cx(unread ? "font-semibold" : "font-medium", "text-ink")}>{s.actor} </span> : null}
@@ -299,12 +300,6 @@ function InviteReply({ meetingId }: { meetingId: string }) {
 }
 
 /* Who: the actor's initials on a tint picked from their id; a small badge says what kind of notification it is. */
-const TINTS = [
-  ["--avatar-1", "--tag-blue-ink"],
-  ["--avatar-2", "--tag-green-ink"],
-  ["--avatar-3", "--tag-amber-ink"],
-  ["--avatar-4", "--tag-purple-ink"],
-];
 const BADGE: Record<string, React.ReactNode> = {
   mention: <span className="text-[10px] leading-none font-semibold">@</span>,
   comment_mention: <IconMessage size={10} />,
@@ -313,7 +308,7 @@ const BADGE: Record<string, React.ReactNode> = {
   meeting: <IconMeetings size={10} />,
 };
 
-function Avatar({ i }: { i: Item }) {
+function Who({ i }: { i: Item }) {
   if (!i.actorName) {
     return (
       <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-hover text-ink-2">
@@ -321,13 +316,9 @@ function Avatar({ i }: { i: Item }) {
       </span>
     );
   }
-  const seed = i.actorId ?? i.actorName;
-  const [bg, ink] = TINTS[[...seed].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % TINTS.length];
-  const initials = i.actorName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
   return (
-    <span aria-hidden className="relative grid size-8 shrink-0 place-items-center rounded-full text-xs font-semibold" style={{ background: `var(${bg})`, color: `var(${ink})` }}>
-      {initials}
+    <Avatar name={i.actorName} seed={i.actorId ?? i.actorName} size="lg">
       {BADGE[i.kind] ? <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-canvas text-ink-2 ring-2 ring-canvas">{BADGE[i.kind]}</span> : null}
-    </span>
+    </Avatar>
   );
 }

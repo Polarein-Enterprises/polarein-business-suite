@@ -10,7 +10,7 @@ import { ALL_TYPES, CALC_FNS, DATE_DEFAULT, OPTION_COLORS, type AnyProp } from "
 import { CALC_LABEL, type FilterGroup } from "@/lib/views/spec";
 import { CURRENCIES, currencyName, formatNumber } from "@/lib/number-format";
 import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation-actions";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { Cell, CellDisplay, type Person } from "./cells";
 import { FilterEditor } from "./toolbar/FilterEditor";
@@ -22,7 +22,7 @@ import { MORE_CONFIG } from "./more/config";
 export type ConfigEditorProps = { prop: AnyProp; config: PropConfig; set: (c: PropConfig) => void; props?: AnyProp[]; people?: Person[] };
 type CellUI = { Display: typeof CellDisplay; Editor: typeof Cell; ConfigEditor: ((p: ConfigEditorProps) => ReactNode) | null };
 
-export const control = cx(fieldClass, "border-line-input h-8 px-2 text-base");
+export const control = selectClass;
 
 export function Row({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId();

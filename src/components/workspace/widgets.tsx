@@ -16,7 +16,7 @@ import { MemberList } from "@/components/people/MemberList";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
 import { NewTeamspace } from "@/components/shell/Shell";
 import { Button } from "@/components/ui/Button";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass, checkClass } from "@/components/ui/Input";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SkeletonText } from "@/components/ui/Skeleton";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
@@ -50,8 +50,8 @@ export const FrameCtx = createContext<{ grip: ReactNode; controls: ReactNode } |
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const ago = (d: Date | null) => (d ? timeAgo(d) : "Never");
-export const control = cx(fieldClass, "border-line-input h-8 px-2 text-base");
-const check = "size-4";
+export const control = selectClass;
+const check = checkClass;
 /** A list row's hover fill, bled 8 px past the column so the glyphs stay on the column's edge. */
 export const ROW_HOVER = "-mx-2 rounded-sm px-2 transition-colors hover:bg-hover";
 /** A quiet text link in a section header ("Open Inbox"). */

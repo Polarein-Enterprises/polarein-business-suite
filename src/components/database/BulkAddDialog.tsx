@@ -14,7 +14,7 @@ import { IconChevronDown, IconPlus, IconUsers } from "@/components/ui/icons";
 import { itemClass, menuClass } from "./AddMenu";
 import { RowTemplateItems } from "./RowTemplates";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { pick } from "@/components/meetings/start/select";
 import { rankPeople } from "@/lib/people-search";
@@ -37,7 +37,7 @@ export function monthRange(from: string, to: string): string[] {
   return out;
 }
 
-const selectClass = cx(fieldClass, "h-8 border-line-input px-2 text-base");
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { databaseId: string; open: boolean; onClose: () => void; onAdded?: () => void }) {

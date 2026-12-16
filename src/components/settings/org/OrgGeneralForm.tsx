@@ -94,7 +94,7 @@ export function OrgGeneralForm({ org }: { org: OrgGeneral }) {
                 <button
                   type="button"
                   aria-label="Change logo or icon"
-                  className="grid size-14 shrink-0 place-items-center rounded-md border border-line-input bg-field transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-3 focus-visible:outline-accent-soft disabled:pointer-events-none disabled:opacity-50"
+                  className="grid size-14 shrink-0 place-items-center rounded-md border border-line-input bg-field transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-3 focus-visible:outline-(--accent-ring) disabled:pointer-events-none disabled:opacity-50"
                 >
                   <OrgMark name={v.name} logoUrl={v.logoUrl ?? undefined} icon={v.icon ?? undefined} size={32} />
                 </button>
@@ -197,7 +197,7 @@ export function OrgGeneralForm({ org }: { org: OrgGeneral }) {
               {WEEKDAYS.map(([day, label]) => (
                 <label
                   key={day}
-                  className="inline-flex h-8 min-w-12 cursor-pointer items-center justify-center rounded-sm border border-line-input px-2.5 text-sm text-ink-2 transition-colors select-none hover:bg-hover has-checked:border-accent has-checked:bg-accent-soft has-checked:text-ink has-focus-visible:outline-3 has-focus-visible:outline-accent-soft has-disabled:pointer-events-none has-disabled:opacity-50"
+                  className="inline-flex h-8 min-w-12 cursor-pointer items-center justify-center rounded-sm border border-line-input px-2.5 text-sm text-ink-2 transition-colors select-none hover:bg-hover has-checked:border-accent has-checked:bg-accent-soft has-checked:text-ink has-focus-visible:outline-3 has-focus-visible:outline-(--accent-ring) has-disabled:pointer-events-none has-disabled:opacity-50"
                 >
                   <input
                     type="checkbox"

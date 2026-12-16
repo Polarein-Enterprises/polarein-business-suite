@@ -44,6 +44,7 @@ import { HistoryPanel, formatWhen } from "./HistoryPanel";
 import { VerifyBadge, VerifyMenu } from "./Verify"; // 4C
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
 import { IconActivity, IconChevronDown, IconMeetings } from "@/components/ui/icons"; // 5B
+import { SwitchTrack } from "@/components/ui/Switch";
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
 type Notify = (text: string, undo?: () => void) => void;
@@ -197,9 +198,7 @@ export function PageMenu({
   const toggle = (label: string, key: PageOptionKey, on: boolean, disabled = false) => (
     <DM.CheckboxItem className={itemClass} checked={on} disabled={disabled} onSelect={(e) => e.preventDefault()} onCheckedChange={(v) => setOption(key, v === true)}>
       <span className="flex-1">{label}</span>
-      <span aria-hidden className={cx("relative h-4 w-7 rounded-full transition-colors", on ? "bg-accent" : "bg-line-strong")}>
-        <span className={cx("absolute top-1/2 size-3 -translate-y-1/2 rounded-full bg-white shadow-xs transition-[left]", on ? "left-3.5" : "left-0.5")} />
-      </span>
+      <SwitchTrack on={on} />
     </DM.CheckboxItem>
   );
   const sep = <DM.Separator className="my-1 h-px bg-line" />;

@@ -17,7 +17,9 @@ import { cx } from "@/components/ui/cx";
 import { ORG_ROLES, ORG_ROLE_HINT, ORG_ROLE_LABEL, type OrgRole } from "@/lib/org";
 import { removeMember, setMemberActive, setMemberRole } from "@/server/org-actions";
 import type { OrgPerson } from "@/server/org";
-import { Avatar, TeamChip } from "./TeamChip";
+import { TeamChip } from "./TeamChip";
+import { Switch } from "@/components/ui/Switch";
+import { Avatar } from "@/components/ui/Avatar";
 
 type Result = { ok: true; message?: string } | { ok: false; error: string };
 const RANK: Record<OrgRole, number> = { owner: 3, admin: 2, member: 1, guest: 0 };
@@ -84,12 +86,9 @@ export function OrgMembers({
     <div className="flex flex-col gap-3">
       {!guests && deactivated ? (
         <label className="flex w-fit cursor-pointer items-center gap-2 text-sm text-ink-2">
-          <input
-            type="checkbox"
-            role="switch"
+          <Switch
             checked={showDeactivated}
             onChange={(e) => setShowDeactivated(e.target.checked)}
-            className="relative block h-5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-line-strong transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-4 before:rounded-full before:bg-white before:shadow-xs before:transition-transform checked:bg-accent checked:before:translate-x-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-mark)"
           />
           Show deactivated <span className="num text-ink-3">{deactivated}</span>
         </label>
@@ -132,7 +131,7 @@ export function OrgMembers({
                   <tr key={p.id} className="h-12 border-b border-line-faint align-middle">
                     <td className="max-w-64 pr-3">
                       <span className={cx("flex min-w-0 items-center gap-2.5", !p.active && "opacity-60")}>
-                        <Avatar name={p.name} className="size-7 text-[11px]" />
+                        <Avatar name={p.name} size="md" />
                         <span className="flex min-w-0 flex-col">
                           <span className="flex min-w-0 items-center gap-1.5">
                             <a
