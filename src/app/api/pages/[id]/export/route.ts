@@ -11,7 +11,7 @@ import { stateToHTML, stateToMarkdown } from "@/server/blocknote";
 import { openFile, requireFile } from "@/server/files";
 import { EXPORT_OFF, exportAllowed } from "@/server/org-security";
 import { pageSubtree } from "@/server/page-data";
-import { AppError, requirePage } from "@/server/pages";
+import { AppError, requireDownload } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
 
 const download = (body: Uint8Array | string, name: string, type: string) =>
@@ -26,7 +26,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const { id } = await params;
   try {
     const user = await getCurrentUser();
-    const page = await requirePage(user, id, "view");
+    const page = await requireDownload(user, id);
     if (!(await exportAllowed(user))) return Response.json({ error: EXPORT_OFF }, { status: 403 });
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to export it.");
     const tree = await pageSubtree(page.id);

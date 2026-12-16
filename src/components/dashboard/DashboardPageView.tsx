@@ -5,6 +5,7 @@
  * figures from several tables in a 2-column grid. Each change saves one widget by id (dashboard-actions.ts),
  * so co-editors don't overwrite each other and the other widgets keep their data.
  */
+import type { LinkLevel } from "@/lib/access";
 import { PageModeProvider, PageModeToggle, usePageMode } from "@/components/page/PageMode";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -59,7 +60,7 @@ function DashboardPageViewInner({
   initialWidgets: DashboardWidget[];
   userName: string;
   level?: Level;
-  publicLink?: "view" | "comment" | null;
+  publicLink?: LinkLevel | null;
 }) {
   const router = useRouter();
   const { editing } = usePageMode();

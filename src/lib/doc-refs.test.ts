@@ -32,3 +32,23 @@ test("M3: a duplicated body points its linked views, inline tables, synced block
   const same = Y.encodeStateAsUpdate(doc);
   assert.equal(remapDocRefs(same, new Map([["zz", "yy"]])), same, "nothing to remap: the state is returned untouched");
 });
+
+import { stripComments } from "./doc-refs";
+
+test("Make a copy without comments empties the threads and removes the comment highlight, keeping the text", () => {
+  const doc = new Y.Doc();
+  const frag = doc.getXmlFragment("document-store");
+  const p = new Y.XmlElement("paragraph");
+  const t = new Y.XmlText();
+  frag.insert(0, [p]);
+  p.insert(0, [t]);
+  t.insert(0, "hello world", { comment: { orphan: false, threadId: "t1" } });
+  t.insert(11, "!", { bold: true });
+  doc.getMap("threads").set("t1", new Y.Map());
+  const out = new Y.Doc();
+  Y.applyUpdate(out, stripComments(Y.encodeStateAsUpdate(doc)));
+  assert.equal(out.getMap("threads").size, 0);
+  const text = (out.getXmlFragment("document-store").get(0) as Y.XmlElement).get(0) as Y.XmlText;
+  assert.equal(text.toString().includes("hello world"), true);
+  assert.deepEqual(text.toDelta().map((d: { attributes?: object }) => Object.keys(d.attributes ?? {})), [[], ["bold"]]);
+});

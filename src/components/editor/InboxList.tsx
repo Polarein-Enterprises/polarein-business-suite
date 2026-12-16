@@ -16,6 +16,8 @@ import { useMotionTokens } from "@/lib/motion";
 import { timeAgo } from "@/lib/teamspace";
 import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-actions";
 import { acceptSuggestion, dismissSuggestion, respondRsvp } from "@/server/meeting-actions";
+import { resolveRequest } from "@/server/access-actions";
+import type { Level } from "@/lib/access";
 
 type Item = { id: string; kind: string; createdAt: string; readAt: string | null; archivedAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorId: string | null; actorName: string | null; detail?: InboxDetail };
 type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
@@ -213,6 +215,7 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
       </div>
       {i.kind === "meeting" && i.detail?.invite && !i.archivedAt ? <InviteReply meetingId={i.pageId} /> : null}
       {i.kind === "meeting" && i.detail?.suggestion && !i.archivedAt ? <SuggestionReply itemId={i.detail.suggestion} /> : null}
+      {i.kind === "access_request" && i.detail?.requestId && !i.archivedAt ? <AccessReply requestId={i.detail.requestId} /> : null}
     </li>
   );
 }
@@ -235,6 +238,33 @@ function SuggestionReply({ itemId }: { itemId: string }) {
         <>
           <Button size="sm" variant="secondary" onClick={() => void go(true)}>Accept</Button>
           <Button size="sm" variant="ghost" onClick={() => void go(false)}>Dismiss</Button>
+        </>
+      )}
+      {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
+    </div>
+  );
+}
+
+/** 7.1 Request access: approve as Viewer, Commenter or Editor, or deny (src/server/access-actions.ts resolveRequest). */
+function AccessReply({ requestId }: { requestId: string }) {
+  const [state, setState] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const go = async (level: Level | null, label: string) => {
+    setError(null);
+    const r = await resolveRequest(requestId, level);
+    if (r.ok) setState(label);
+    else setError(r.error);
+  };
+  return (
+    <div role="group" aria-label="Answer the access request" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+      {state ? (
+        <span role="status" className="text-sm text-ink-3">{state}</span>
+      ) : (
+        <>
+          <Button size="sm" variant="secondary" onClick={() => void go("view", "Gave Viewer access.")}>Viewer</Button>
+          <Button size="sm" variant="secondary" onClick={() => void go("comment", "Gave Commenter access.")}>Commenter</Button>
+          <Button size="sm" variant="secondary" onClick={() => void go("edit", "Gave Editor access.")}>Editor</Button>
+          <Button size="sm" variant="ghost" onClick={() => void go(null, "Denied.")}>Deny</Button>
         </>
       )}
       {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}

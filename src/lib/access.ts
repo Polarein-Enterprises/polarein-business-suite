@@ -14,18 +14,31 @@ import type { TeamspaceRole } from "./teamspace-roles";
 export const LEVELS = ["view", "comment", "edit", "full"] as const;
 export type Level = (typeof LEVELS)[number];
 export const LEVEL_LABEL: Record<Level, string> = { full: "Full access", edit: "Can edit", comment: "Can comment", view: "Can view" };
-export const LINK_LEVELS = ["view", "comment"] as const satisfies readonly Level[];
+/** 7.1 Google-style names for the picker (Full access stays for people who already have it). */
+export const ROLE_LABEL: Record<Level, string> = { full: "Full access", edit: "Editor", comment: "Commenter", view: "Viewer" };
+/** What "Anyone with the link" and "Anyone in the workspace" can be. Signed-out visitors never get more than comment. */
+export const LINK_LEVELS = ["view", "comment", "edit"] as const satisfies readonly Level[];
 export type LinkLevel = (typeof LINK_LEVELS)[number];
 
 export const rank = (l: Level | null | undefined) => (l ? LEVELS.indexOf(l) + 1 : 0);
 export const atLeast = (have: Level | null | undefined, need: Level) => rank(have) >= rank(need);
 export const maxLevel = (a: Level | null | undefined, b: Level | null | undefined): Level | null => (rank(a) >= rank(b) ? (a ?? null) : (b ?? null));
 
+/** 7.1: who may change sharing. Full access always; Editors when the page's "Editors can change permissions and share" is on. */
+export const canShare = (level: Level | null | undefined, editorsCanShare: boolean) => atLeast(level, "full") || (atLeast(level, "edit") && editorsCanShare);
+/** 7.1: export, print and make a copy. Editors always; Viewers and Commenters while "can see the option to download, print, and copy" is on. */
+export const canDownload = (level: Level | null | undefined, viewersCanDownload: boolean) => atLeast(level, "edit") || (atLeast(level, "view") && viewersCanDownload);
+/** 7.1: a share on Viewer or Commenter may end on a day; Editor and Full access never expire. */
+export const canExpire = (l: Level) => l === "view" || l === "comment";
+/** A share's end moment: the end of the chosen day, or null. Stored as timestamptz. */
+export const expiryFor = (day: string | null | undefined) => (day ? new Date(`${day}T23:59:59`) : null);
+export const isLive = (s: { expiresAt: Date | null }, now = Date.now()) => !s.expiresAt || s.expiresAt.getTime() > now;
+
 export function roleLevel(role: TeamspaceRole | null | undefined): Level | null {
   return role === "owner" ? "full" : role === "member" ? "edit" : role === "viewer" ? "view" : null;
 }
 
-/** One page of the chain, page first then its ancestors. `principal` is "user:<id>" or "ts:<id>". */
+/** One page of the chain, page first then its ancestors. `principal` is "user:<id>", "ts:<id>" or "ws" (anyone in the workspace). */
 export type ChainNode = { id: string; restricted: boolean; isRow: boolean; shares: { principal: string; level: Level }[] };
 export type Grant = { level: Level; pageId: string };
 
@@ -53,7 +66,7 @@ export function principalLevels(chain: ChainNode[]): { grants: Map<string, Grant
   return { grants, cut };
 }
 
-export type AccessSource = "teamspace" | "owner" | "direct" | "inherited";
+export type AccessSource = "teamspace" | "owner" | "direct" | "inherited" | "link";
 
 /**
  * The person's level on chain[0]. `chain` holds only shares that apply to them; `base` is their teamspace role's

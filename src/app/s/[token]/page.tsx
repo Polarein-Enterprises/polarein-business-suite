@@ -8,7 +8,9 @@ import type { Metadata } from "next";
 import { galleryCover } from "@/lib/page-options";
 import { PublicBody } from "@/components/share/PublicPage";
 import { HeroBox } from "@/components/page-tools/Cover";
-import { loadPublicPage } from "@/server/public-share";
+import { redirect } from "next/navigation";
+import { liveLink, loadPublicPage } from "@/server/public-share";
+import { getSignedInUser } from "@/server/session";
 
 const ROBOTS = { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } };
 
@@ -18,7 +20,14 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
 }
 
 export default async function SharedPage({ params }: { params: Promise<{ token: string }> }) {
-  const data = await loadPublicPage((await params).token);
+  const { token } = await params;
+  // 7.1: an Editor link opens in the app for signed-in members of the workspace (that is where they can edit).
+  const link = /^[A-Za-z0-9_-]{16,64}$/.test(token) ? await liveLink(null, token) : null;
+  if (link?.level === "edit") {
+    const me = await getSignedInUser();
+    if (me && me.workspaceId === link.workspaceId) redirect(`/p/${link.pageId}`);
+  }
+  const data = await loadPublicPage(token);
   if (!data)
     return (
       <main className="grid min-h-dvh place-items-center bg-canvas p-6 text-ink">

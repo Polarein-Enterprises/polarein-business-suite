@@ -176,6 +176,10 @@ export const pages = pgTable(
     coverPosition: integer("cover_position").notNull().default(50),
     /** 7.6 "stop inheriting": parent shares and the teamspace role stop applying here (src/lib/access.ts). */
     accessRestricted: boolean("access_restricted").notNull().default(false),
+    /** 7.1 Google-style sharing: editors may share (src/lib/access.ts canShare); viewers and commenters may export, print and copy; owner after a transfer (teamspace pages). */
+    editorsCanShare: boolean("editors_can_share").notNull().default(false),
+    viewersCanDownload: boolean("viewers_can_download").notNull().default(true),
+    pageOwnerId: uuid("page_owner_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     /* 1D: table engine (workspace-plan §3.7) */
     /** A row's stored formula/rollup results keyed by database_props.id (src/server/table-engine.ts). Volatile formulas are not stored. */
     computed: jsonb("computed").$type<Record<string, unknown>>(),
@@ -341,14 +345,14 @@ export const notifications = pgTable(
     actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
     pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
     /** sent_to_you: someone sent this page, block, row or comment (Send dialog); show: "Show to…", which also toasts. */
-    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting">(),
+    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted">(),
     sourceId: text("source_id").notNull(),
     createdAt: createdAt(),
     readAt: timestamp("read_at", { withTimezone: true }),
     /** Archived (done) in the Inbox: out of All and Unread, kept under Archived. Archiving also marks it read. */
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     /** For sent_to_you and show: what was sent (src/lib/send.ts NotificationDetail). */
-    detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string }>(),
+    detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string; requestId?: string }>(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.sourceId] }), index("notifications_inbox").on(t.userId, t.createdAt)],
 );
@@ -431,9 +435,14 @@ export const pageShares = pgTable(
     level: pageLevel("level").notNull(),
     createdBy: uuid("created_by").notNull().references(() => users.id),
     createdAt: createdAt(),
+    /** 7.1: the share stops applying at this moment (Viewer and Commenter only). */
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    /** 7.1 "Anyone in the workspace": no person or teamspace. */
+    workspaceWide: boolean("workspace_wide").notNull().default(false),
   },
   (t) => [
-    check("page_shares_one_principal", sql`(${t.userId} is null) <> (${t.teamspaceId} is null)`),
+    check("page_shares_one_principal", sql`(${t.userId} is not null)::int + (${t.teamspaceId} is not null)::int + ${t.workspaceWide}::int = 1`),
+    uniqueIndex("page_shares_workspace").on(t.pageId).where(sql`${t.workspaceWide}`),
     uniqueIndex("page_shares_user").on(t.pageId, t.userId),
     uniqueIndex("page_shares_teamspace").on(t.pageId, t.teamspaceId),
     index("page_shares_user_id").on(t.userId),
@@ -457,7 +466,24 @@ export const shareLinks = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
-  (t) => [index("share_links_page").on(t.pageId), check("share_links_level", sql`${t.level} in ('view', 'comment')`)],
+  (t) => [index("share_links_page").on(t.pageId), check("share_links_level", sql`${t.level} in ('view', 'comment', 'edit')`)],
+);
+
+/** 7.1 Request access: pending until an owner or sharer approves (creates the share) or denies. */
+export const pageAccessRequests = pgTable(
+  "page_access_requests",
+  {
+    id: id(),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    message: text("message").notNull().default(""),
+    status: text("status").notNull().default("pending").$type<"pending" | "approved" | "denied">(),
+    level: pageLevel("level"),
+    resolvedBy: uuid("resolved_by").references(() => users.id, { onDelete: "set null" }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("page_access_requests_pending").on(t.pageId, t.userId).where(sql`${t.status} = 'pending'`)],
 );
 
 /**

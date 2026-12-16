@@ -8,6 +8,7 @@
  * each goes through one server action, whose refresh brings the re-run view.
  * The table itself (columns, column menu, cells) is views/TableView.tsx; other view types plug into VIEW_COMPONENTS.
  */
+import type { LinkLevel } from "@/lib/access";
 import { MeetingStrip, type StripRow } from "./MeetingStrip";
 import { DropdownMenu as DM, Popover as RP } from "radix-ui";
 import { motion } from "motion/react";
@@ -171,7 +172,7 @@ function DatabaseViewInner({
   note?: string | null;
   /** My access (7.6): below edit the table is read-only; rows still open and take comments. */
   level?: Level;
-  publicLink?: "view" | "comment" | null;
+  publicLink?: LinkLevel | null;
   userName?: string;
   dbLocked?: boolean;
   showDescription?: boolean;
@@ -777,7 +778,7 @@ function Header({
                 {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
                 {exportOff ? (
                   <DM.Item className={itemClass} disabled>
-                    <IconUpload size={15} /> <span className="flex-1">Export</span> <span className="text-xs text-ink-3">Owners and admins only</span>
+                    <IconUpload size={15} /> <span className="flex-1">Export</span> <span className="text-xs text-ink-3">Not available to you</span>
                   </DM.Item>
                 ) : null}
                 {/* 1D: CSV of the open view (?v=), raw values or as shown. */}

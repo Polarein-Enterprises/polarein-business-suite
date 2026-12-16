@@ -1,5 +1,6 @@
 "use client";
 
+import type { LinkLevel } from "@/lib/access";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -181,6 +182,7 @@ function PageViewInner({
   level = "edit",
   publicLink = null,
   exportOff = false,
+  copyOff = false,
   titleLock,
   titleAdornment,
 }: {
@@ -204,9 +206,11 @@ function PageViewInner({
   /** My access (7.6): below edit the page is read-only; comment keeps commenting. */
   level?: Level;
   /** The live public link's level, for the "anyone with the link" banner (7.6.12). */
-  publicLink?: "view" | "comment" | null;
+  publicLink?: LinkLevel | null;
   /** Export is limited to owners and admins (Settings ▸ Security) and I'm neither. */
   exportOff?: boolean;
+  /** 7.1: the page turned off download, print and copy for viewers and commenters, and I am one. */
+  copyOff?: boolean;
 }) {
   const router = useRouter();
   const [title, setTitle] = useState(page.title);
@@ -279,7 +283,15 @@ function PageViewInner({
   const canEdit = atLeast(level, "edit");
   const locked = opts.locked || !canEdit || !editing; // Present is read-only too (PageMode.tsx)
   return (
-    <div className="flex flex-col" style={pageStyle(opts.font, opts.smallText)} data-page-font={opts.font}>
+    <div
+      className={cx("flex flex-col", copyOff && "select-none")}
+      style={pageStyle(opts.font, opts.smallText)}
+      data-page-font={opts.font}
+      // 7.1: with download, print and copy off the browser's copy and cut are refused here (the server refuses export, print and Make a copy).
+      onCopy={copyOff ? (e) => e.preventDefault() : undefined}
+      onCut={copyOff ? (e) => e.preventDefault() : undefined}
+      onDragStart={copyOff ? (e) => e.preventDefault() : undefined}
+    >
       <div className={cx("mx-auto flex w-full items-center gap-2", width)}>
         <Crumbs home={home} crumbs={crumbs} title={title} />
         <span className="ml-auto flex items-center gap-1">
@@ -298,7 +310,7 @@ function PageViewInner({
             <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
           </span>
           {opts.showComments ? <CommentsButton /> : null}
-          <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} exportOff={exportOff} />
+          <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} exportOff={exportOff} copyOff={copyOff} canEdit={canEdit} />
         </span>
       </div>
       {publicLink ? (

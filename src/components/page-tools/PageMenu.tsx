@@ -36,6 +36,8 @@ import {
 } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { openSend } from "@/components/share/SendDialog";
+import { MakeCopyDialog } from "@/components/share/MakeCopy";
+import { OPEN_HISTORY_EVENT } from "@/components/share/SharePopover";
 import { menuClass, itemClass } from "@/components/database/AddMenu";
 import { Destinations, type Destination } from "./Destinations";
 import { HistoryPanel, formatWhen } from "./HistoryPanel";
@@ -160,6 +162,8 @@ export function PageMenu({
   lastEdited,
   notify,
   exportOff = false,
+  copyOff = false,
+  canEdit = true,
 }: {
   page: { id: string; title: string };
   homeHref: string;
@@ -171,10 +175,18 @@ export function PageMenu({
   notify: Notify;
   /** Settings ▸ Security "Allow page export" is off and I'm not an owner or admin. */
   exportOff?: boolean;
+  /** 7.1: download, print and copy are off for me (a viewer or commenter, and the page turned them off). */
+  copyOff?: boolean;
+  canEdit?: boolean;
 }) {
   const router = useRouter();
-  const [dialog, setDialog] = useState<null | "move" | "import" | "template" | "customize" | "history">(null);
+  const [dialog, setDialog] = useState<null | "move" | "import" | "template" | "customize" | "history" | "copy">(null);
   const [words, setWords] = useState(0);
+  useEffect(() => {
+    const open = () => setDialog("history");
+    window.addEventListener(OPEN_HISTORY_EVENT, open);
+    return () => window.removeEventListener(OPEN_HISTORY_EVENT, open);
+  }, []);
   const actions = usePageActions(page.id, homeHref, notify);
   const close = (o: boolean) => !o && setDialog(null);
   const item = (icon: ReactNode, label: ReactNode, onSelect: () => void, opts?: { disabled?: boolean; hint?: string; phoneOnly?: boolean }) => (
@@ -228,7 +240,8 @@ export function PageMenu({
             {item(<IconLink size={15} />, "Copy link", () => void actions.copyLink())}
             {item(<IconArrowUpRight size={15} />, "Send…", () => openSend())}
             {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: "Full screen" })}
-            {item(<IconCopy size={15} />, "Duplicate", actions.duplicate)}
+            {canEdit && !copyOff ? item(<IconCopy size={15} />, "Duplicate", actions.duplicate) : null}
+            {copyOff ? null : item(<IconCopy size={15} />, "Make a copy…", () => setDialog("copy"))}
             {item(<IconMeetings size={15} />, "New meeting", () => router.push(`/meetings?new=1&ctx=page:${page.id}`))}
             {item(<IconArrowUpRight size={15} />, "Move to…", () => setDialog("move"))}
             {item(<IconTrash size={15} />, "Move to Trash", actions.trash)}
@@ -276,7 +289,7 @@ export function PageMenu({
             {sep}
             {item(<IconUpload size={15} />, "Import Markdown", () => setDialog("import"), { disabled: opts.locked })}
             {item(<IconUpload size={15} />, "Import from Notion", openNotionImport, { disabled: opts.locked }) /* 5B */}
-            <DM.Sub>
+            {copyOff ? null : <DM.Sub>
               {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
               <DM.SubTrigger disabled={exportOff} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
                 <IconDocument size={15} /> <span className="flex-1">Export</span>
@@ -305,7 +318,7 @@ export function PageMenu({
                   </DM.Item>
                 </DM.SubContent>
               </DM.Portal>
-            </DM.Sub>
+            </DM.Sub>}
             {item(<IconPage size={15} />, "Save as template", () => setDialog("template"))}
             {/* ponytail: no page notification settings yet; they come with the Inbox and alerts (7.8). */}
             {sep}
@@ -335,6 +348,7 @@ export function PageMenu({
           />
         </Dialog>
       ) : null}
+      {dialog === "copy" ? <MakeCopyDialog pageId={page.id} onClose={() => setDialog(null)} /> : null}
       {dialog === "import" ? <ImportDialog pageId={page.id} onClose={() => setDialog(null)} notify={notify} /> : null}
       {dialog === "template" ? <TemplateDialog page={page} onClose={() => setDialog(null)} notify={notify} /> : null}
       {dialog === "customize" ? <CustomizeDialog opts={opts} setOption={setOption} onClose={() => setDialog(null)} /> : null}

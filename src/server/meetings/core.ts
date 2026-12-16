@@ -187,7 +187,7 @@ export async function pageLevel(user: User, pageId: string): Promise<{ level: Le
   const shares = await db
     .select({ pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level })
     .from(pageShares)
-    .where(and(inArray(pageShares.pageId, chain.map((c) => c.id)), tsIds.length ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds)) : eq(pageShares.userId, user.id)));
+    .where(and(or(isNull(pageShares.expiresAt), sql`${pageShares.expiresAt} > now()`), inArray(pageShares.pageId, chain.map((c) => c.id)), tsIds.length ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds)) : eq(pageShares.userId, user.id)));
   const nodes: ChainNode[] = chain.map((c, i) => ({
     id: c.id,
     restricted: c.access_restricted,
