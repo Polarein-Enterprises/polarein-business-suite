@@ -83,6 +83,33 @@ function NumField({ value, onValue, id, className, min, max, step }: { value: nu
   );
 }
 
+/** A number field that also takes an expression: "12*4+3" turns the block into a formula, no input variables needed. */
+function ValueOrExpr({ value, onValue, onExpr, className }: { value: number; onValue: (n: number) => void; onExpr: (formula: string) => void; className?: string }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText((t) => (Number(t) === value ? t : String(value))), [value]);
+  const finish = () => {
+    const t = text.trim();
+    if (t && !Number.isFinite(Number(t))) onExpr(t);
+  };
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={text}
+      aria-label="Value or expression"
+      placeholder="12*4+3"
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value.trim() && Number.isFinite(n)) onValue(n);
+      }}
+      onBlur={finish}
+      onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), finish())}
+      className={cx(field, "num", className)}
+    />
+  );
+}
+
 function Settings({ cfg, save }: { cfg: CalcConfig; save: (p: Partial<CalcConfig>) => void }) {
   return (
     <div className="flex flex-col gap-3">
@@ -182,7 +209,7 @@ function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) 
       <input aria-label={`${cfg.name || "Value"} text`} value={String(shown.value)} onChange={(e) => setValue(e.target.value)} className={cx(field, "min-w-[160px] flex-1")} />
     ) : (
       <div className="flex min-w-[140px] flex-1 items-center gap-2">
-        <NumField value={typeof shown.value === "number" ? shown.value : 0} onValue={setValue} className="max-w-48 flex-1" />
+        <ValueOrExpr value={typeof shown.value === "number" ? shown.value : 0} onValue={setValue} onExpr={(formula) => editable && save({ mode: "formula", formula })} className="max-w-48 flex-1" />
         {cfg.unit ? <span className="text-sm text-ink-3">{cfg.unit}</span> : null}
       </div>
     );
