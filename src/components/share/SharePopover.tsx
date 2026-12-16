@@ -152,7 +152,7 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
                               <span className="truncate text-xs text-ink-3">{o.sub}</span>
                             </span>
                             {o.guest ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">Guest</span> : null}
-                            {access ? <span className="shrink-0 text-xs text-ink-3">Has access · {access}</span> : on ? <span aria-hidden className="shrink-0 text-xs text-accent">✓</span> : null}
+                            {access ? <span className="shrink-0 text-xs text-ink-3">Has access · {access}</span> : on ? <span aria-hidden className="shrink-0 text-xs text-accent-text">✓</span> : null}
                           </li>
                         );
                       })}

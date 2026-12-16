@@ -1421,7 +1421,7 @@ function ColumnMenu({
       <RP.Trigger data-col-menu={prop.id} title={prop.description ?? undefined} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
         <PropGlyph prop={prop} />
         <span className="truncate">{prop.name}</span>
-        {sort ? <span className="text-accent" aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
+        {sort ? <span className="text-accent-text" aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
       </RP.Trigger>
       <RP.Portal>
         <RP.Content align="start" sideOffset={2} collisionPadding={12} onEscapeKeyDown={() => (cancelled.current = true)} className={cx(popClass, "w-80! max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain")}>

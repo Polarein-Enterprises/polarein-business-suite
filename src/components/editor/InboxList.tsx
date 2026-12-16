@@ -125,7 +125,7 @@ export function InboxList({ items }: { items: Item[] }) {
             >
               <span className="flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover">
                 {t.label}
-                {t.id === "unread" && unread ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent">{unread}</span> : null}
+                {t.id === "unread" && unread ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent-text">{unread}</span> : null}
               </span>
               {on ? <motion.span layoutId="inbox-tab" transition={move.layout} aria-hidden className="absolute inset-x-0 -bottom-px h-0.5 bg-accent" /> : null}
             </button>

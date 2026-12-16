@@ -45,7 +45,7 @@ export function PlatformNote({ choice, platforms, isAdmin }: { choice: PlatformC
   const p = platforms.find((x) => x.id === choice);
   if (!p) return <p className="text-sm text-ink-3">No link is created. Add one later from the meeting page.</p>;
   if (p.state === "ready") return <p className="text-sm text-ink-3">A {p.label} link is created with the meeting and can be shared.</p>;
-  const link = "font-medium text-accent underline-offset-4 hover:underline";
+  const link = "font-medium text-accent-text underline-offset-4 hover:underline";
   return (
     <p className="text-sm text-ink-3">
       {p.state === "needs_connection" ? (

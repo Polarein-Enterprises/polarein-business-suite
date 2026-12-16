@@ -478,7 +478,7 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
             <span className="flex min-w-0 flex-1">
               <OptionChip option={o} />
             </span>
-            {selected.includes(o.id) ? <IconCheck size={14} className="text-accent" /> : null}
+            {selected.includes(o.id) ? <IconCheck size={14} className="text-accent-text" /> : null}
           </button>
         ))}
         {q.trim() && !exact ? (
@@ -557,7 +557,7 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
             <button key={p.id} type="button" className={pickItem} aria-pressed={on} onClick={() => pick(p.id)}>
               <Avatar seed={p.id} name={p.name} size="xs" />
               <span className="flex-1 truncate">{p.name}</span>
-              {on ? <IconCheck size={14} className="text-accent" /> : null}
+              {on ? <IconCheck size={14} className="text-accent-text" /> : null}
             </button>
           );
         })}

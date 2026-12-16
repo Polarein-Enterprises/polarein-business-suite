@@ -71,7 +71,7 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
           {canEdit ? (
             <PagePicker value={view.linkedPage?.id ? { id: view.linkedPage.id, title: view.linkedPage.title } : null} onChange={(p) => void save({ linkedPageId: p?.id ?? null })} className="-ml-1.5" />
           ) : view.linkedPage?.id ? (
-            <Link href={`/p/${view.linkedPage.id}`} className="text-accent hover:underline">{view.linkedPage.title || "Untitled"}</Link>
+            <Link href={`/p/${view.linkedPage.id}`} className="text-accent-text hover:underline">{view.linkedPage.title || "Untitled"}</Link>
           ) : (
             (view.linkedPage?.title ?? <span className="text-ink-3">None</span>)
           )}

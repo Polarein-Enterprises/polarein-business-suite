@@ -26,7 +26,7 @@ export function Chips({ ids, startOf, onJump }: { ids: string[]; startOf: (id: s
   return (
     <>
       {known.map((id) => (
-        <button key={id} type="button" onClick={() => onJump(id)} className="ml-1.5 inline-flex h-5 items-center rounded-full bg-surface-sunken px-1.5 align-[1px] text-xs text-ink-3 num transition-colors hover:bg-accent-soft hover:text-accent" aria-label={`Open the transcript at ${clock(startOf(id)!)}`}>
+        <button key={id} type="button" onClick={() => onJump(id)} className="ml-1.5 inline-flex h-5 items-center rounded-full bg-surface-sunken px-1.5 align-[1px] text-xs text-ink-3 num transition-colors hover:bg-accent-soft hover:text-accent-text" aria-label={`Open the transcript at ${clock(startOf(id)!)}`}>
           {clock(startOf(id)!)}
         </button>
       ))}
@@ -48,7 +48,7 @@ export function Summary({ view, startOf, onJump, onChanged, notify, fail }: { vi
   const status = view.meeting.summaryStatus;
   const latest = view.latestSummary;
   const aiNotes = s && s.trigger !== "manual";
-  const keyLink = <a href="/settings/organisation/keys" className="font-medium text-accent underline-offset-4 hover:underline">Settings ▸ Keys &amp; connections</a>;
+  const keyLink = <a href="/settings/organisation/keys" className="font-medium text-accent-text underline-offset-4 hover:underline">Settings ▸ Keys &amp; connections</a>;
 
   const regenerate = async (trigger: "regenerate" | "retry") => {
     setConfirmRegen(false);

@@ -130,7 +130,7 @@ function DeleteDialog({ open, onOpenChange, orgName, counts, onlyOrg }: { open: 
         ) : null}
         <p>
           Any owner can cancel within 7 days. After that it's gone.{" "}
-          <a href={EXPORT_URL} download className="font-medium text-accent underline-offset-2 hover:underline">
+          <a href={EXPORT_URL} download className="font-medium text-accent-text underline-offset-2 hover:underline">
             Export all content
           </a>
         </p>

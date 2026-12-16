@@ -187,7 +187,7 @@ export function Meetings({ w, data }: Omit<Props<"meetings">, "set">) {
       ) : !list.length ? (
         <div className="flex flex-col items-start gap-2 py-3">
           <p className="text-sm text-ink-3">Nothing on today. Record or schedule one and it shows here with its join link.</p>
-          <Link href="/meetings" className="text-sm font-medium text-accent hover:underline hover:underline-offset-4">
+          <Link href="/meetings" className="text-sm font-medium text-accent-text hover:underline hover:underline-offset-4">
             Open Meetings
           </Link>
         </div>
@@ -203,7 +203,7 @@ export function Meetings({ w, data }: Omit<Props<"meetings">, "set">) {
                   <Title>{m.title || "Untitled meeting"}</Title>
                   <span className="truncate text-sm text-ink-3">{[m.contextName, m.attendeeCount ? plural(m.attendeeCount, "person") : null].filter(Boolean).join(" · ") || m.typeName || ""}</span>
                 </span>
-                {LIVE.has(m.status) ? <span className="shrink-0 text-sm font-medium text-accent">Live</span> : m.status === "scheduled" ? <span className="shrink-0 text-sm text-ink-2">Upcoming</span> : null}
+                {LIVE.has(m.status) ? <span className="shrink-0 text-sm font-medium text-accent-text">Live</span> : m.status === "scheduled" ? <span className="shrink-0 text-sm text-ink-2">Upcoming</span> : null}
               </Link>
             </li>
           ))}

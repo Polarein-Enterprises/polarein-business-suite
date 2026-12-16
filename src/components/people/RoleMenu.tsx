@@ -71,7 +71,7 @@ export function RoleMenu({
               }}
               className="flex cursor-default gap-2 rounded-sm px-2.5 py-1.5 text-ink-2 outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-hover data-[highlighted]:text-ink"
             >
-              <span className="flex w-4 shrink-0 justify-center pt-0.5 text-accent">{r === role ? <IconCheck size={14} /> : null}</span>
+              <span className="flex w-4 shrink-0 justify-center pt-0.5 text-accent-text">{r === role ? <IconCheck size={14} /> : null}</span>
               <span className="flex flex-col">
                 <span className={cx("text-sm", r === role && "font-medium text-ink")}>{ROLE_LABEL[r]}</span>
                 <span className="text-sm text-ink-3">{ROLE_HINT[r]}</span>

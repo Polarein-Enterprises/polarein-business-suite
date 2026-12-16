@@ -39,7 +39,7 @@ export function TableActionBar({ scope, actions }: { scope: string; actions: Bar
       <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
       {shown.map((a) => (
         <Tooltip key={a.id} content={a.label} shortcut={a.shortcut}>
-          <button type="button" aria-label={a.label} aria-pressed={a.on} onClick={a.onClick} className={cx(btn, a.danger ? "text-danger-ink hover:bg-danger-soft hover:text-danger-ink" : a.on ? "bg-accent-soft text-accent" : "text-ink-2", compact && "px-1.5")}>
+          <button type="button" aria-label={a.label} aria-pressed={a.on} onClick={a.onClick} className={cx(btn, a.danger ? "text-danger-ink hover:bg-danger-soft hover:text-danger-ink" : a.on ? "bg-accent-soft text-accent-text" : "text-ink-2", compact && "px-1.5")}>
             {a.icon}
             {compact ? null : <span>{a.label}</span>}
           </button>

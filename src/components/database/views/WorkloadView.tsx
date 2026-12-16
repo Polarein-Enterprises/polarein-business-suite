@@ -115,7 +115,7 @@ export function WorkloadView(v: ViewProps) {
                   {w.person.name}
                 </th>
                 {cols.map((c) => (
-                  <th key={c.key} scope="col" className={cx("h-(--row-table) border-b border-line px-1 py-1 text-center text-xs font-medium", c.start === today || (c.start <= today && today <= c.end) ? "text-accent" : "text-ink-3", w.unit === "day" && isWeekend(c.start) && "bg-surface")}>
+                  <th key={c.key} scope="col" className={cx("h-(--row-table) border-b border-line px-1 py-1 text-center text-xs font-medium", c.start === today || (c.start <= today && today <= c.end) ? "text-accent-text" : "text-ink-3", w.unit === "day" && isWeekend(c.start) && "bg-surface")}>
                     {w.unit === "day" ? (
                       <span className="num flex flex-col items-center gap-0.5 leading-tight">
                         <span>{DOW[new Date(`${c.start}T00:00:00Z`).getUTCDay()]}</span>

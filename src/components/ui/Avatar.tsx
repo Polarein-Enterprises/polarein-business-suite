@@ -15,7 +15,7 @@ export function Avatar({ name, url, size = "sm", seed, className, children }: { 
   if (url) return <img src={url} alt="" className={cx(box, "object-cover")} />;
   const [bg, ink] = seed === undefined ? [] : TINTS[[...seed].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % TINTS.length];
   return (
-    <span aria-hidden className={cx(box, !bg && "bg-accent-soft text-accent")} style={bg ? { background: `var(${bg})`, color: `var(${ink})` } : undefined}>
+    <span aria-hidden className={cx(box, !bg && "bg-accent-soft text-accent-text")} style={bg ? { background: `var(${bg})`, color: `var(${ink})` } : undefined}>
       {initialsOf(name) || "?"}
       {children}
     </span>

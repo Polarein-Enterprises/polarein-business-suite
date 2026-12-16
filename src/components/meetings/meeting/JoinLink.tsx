@@ -114,12 +114,12 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
       <IconLink size={14} className="shrink-0" />
       <span>{text}</span>
       {m.platformStatus === "needs_connection" && !needsConnect && isAdmin ? (
-        <a href="/settings/organisation/keys" className="font-medium text-accent underline-offset-4 hover:underline">
+        <a href="/settings/organisation/keys" className="font-medium text-accent-text underline-offset-4 hover:underline">
           Open Keys &amp; connections
         </a>
       ) : null}
       {needsConnect ? (
-        <a href={`/api/connections/google?return=${encodeURIComponent(`/meetings/${view.id}`)}`} className="font-medium text-accent underline-offset-4 hover:underline">
+        <a href={`/api/connections/google?return=${encodeURIComponent(`/meetings/${view.id}`)}`} className="font-medium text-accent-text underline-offset-4 hover:underline">
           Connect Google
         </a>
       ) : null}

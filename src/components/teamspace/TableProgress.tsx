@@ -6,7 +6,7 @@ import type { TableSync } from "@/server/teamspace-progress";
 /** Headline %, bar, counts per status option, and the "Open <table>" link. Same layout as ReckonSummary. */
 export function TableSummary({ sync, statusLabel, showProgress = true }: { sync: TableSync; statusLabel: string; showProgress?: boolean }) {
   const link = sync.table ? (
-    <Link href={`/p/${sync.table.id}`} className="text-accent underline decoration-(--link-line) underline-offset-2 hover:decoration-current">
+    <Link href={`/p/${sync.table.id}`} className="text-accent-text underline decoration-(--link-line) underline-offset-2 hover:decoration-current">
       Open {sync.table.title}
     </Link>
   ) : null;

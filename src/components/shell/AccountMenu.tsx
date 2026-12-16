@@ -46,7 +46,7 @@ function Body({ r, inSheet }: { r: Row; inSheet?: boolean }) {
     <>
       {r.icon ? <span className="grid size-5 shrink-0 place-items-center text-ink-2">{r.icon}</span> : null}
       <span className="min-w-0 flex-1 truncate">{r.label}</span>
-      {r.checked ? <IconCheck size={16} className="shrink-0 text-accent" /> : r.hint && !inSheet ? <span className="num shrink-0 text-xs text-ink-3">{r.hint}</span> : null}
+      {r.checked ? <IconCheck size={16} className="shrink-0 text-accent-text" /> : r.hint && !inSheet ? <span className="num shrink-0 text-xs text-ink-3">{r.hint}</span> : null}
       {r.sub && !inSheet ? <IconChevronRight size={16} className="shrink-0 text-ink-3" /> : null}
       {r.newTab ? <IconArrowUpRight size={16} className="shrink-0 text-ink-3" /> : null}
     </>

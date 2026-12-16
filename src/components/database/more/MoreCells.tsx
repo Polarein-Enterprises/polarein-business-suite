@@ -293,7 +293,7 @@ function PlaceCell({ value, label, onChange }: Props) {
               <button type="submit" className={btnPrimary}>Save</button>
               <button type="button" className={btnSoft} onClick={() => (onChange(null), setAddress(""), setLat(""), setLng(""), close())}>Clear</button>
               {url ? (
-                <a href={url} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-sm text-accent underline-offset-2 hover:underline">
+                <a href={url} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-sm text-accent-text underline-offset-2 hover:underline">
                   Open in Maps <IconArrowUpRight size={12} />
                 </a>
               ) : null}
@@ -669,7 +669,7 @@ function VoteCell({ value, label, onChange }: Props) {
           const next = mine ? list.filter((x) => x !== me!.id) : [...list, me!.id];
           onChange(next.length ? next : null);
         }}
-        className={cx("inline-flex h-6 items-center gap-1 rounded-sm border px-1.5 text-sm font-medium outline-none transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)", mine ? "border-accent bg-accent-soft text-accent" : "border-line text-ink-3 hover:bg-hover hover:text-ink")}
+        className={cx("inline-flex h-6 items-center gap-1 rounded-sm border px-1.5 text-sm font-medium outline-none transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)", mine ? "border-accent bg-accent-soft text-accent-text" : "border-line text-ink-3 hover:bg-hover hover:text-ink")}
       >
         <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" fill={mine ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
           <path d="M5 1.5 9 8H1z" />

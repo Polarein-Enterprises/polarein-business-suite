@@ -202,7 +202,7 @@ export function Transcript(p: Props) {
                   type="button"
                   disabled={!p.onSeek}
                   onClick={() => p.onSeek?.(s.startMs)}
-                  className="w-12 shrink-0 pt-0.5 text-left text-xs text-ink-3 num enabled:hover:text-accent disabled:cursor-default"
+                  className="w-12 shrink-0 pt-0.5 text-left text-xs text-ink-3 num enabled:hover:text-accent-text disabled:cursor-default"
                   aria-label={p.onSeek ? `Play from ${clock(s.startMs)}` : undefined}
                 >
                   {clock(s.startMs)}
@@ -299,7 +299,7 @@ function Speaker({ label, name, meetingId, attendees, canName, fail, onChanged }
     >
       <p className="px-2 py-1.5 text-xs text-ink-3">Who is this?</p>
       {attendees.map((a) => (
-        <button key={a.id} type="button" onClick={() => void pick(a.id)} className={cx("flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11", a.speakerLabel === label && "font-medium text-accent")}>
+        <button key={a.id} type="button" onClick={() => void pick(a.id)} className={cx("flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11", a.speakerLabel === label && "font-medium text-accent-text")}>
           {a.name}
         </button>
       ))}

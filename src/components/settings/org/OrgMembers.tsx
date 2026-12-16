@@ -294,7 +294,7 @@ function RoleMenu({ person, meRole, allowGuests, disabled, onPick }: { person: O
               const off = r === "guest" && !allowGuests && person.role !== "guest";
               return (
                 <DM.RadioItem key={r} value={r} disabled={off} className={cx(itemClass, "items-start py-1.5")}>
-                  <span className="mt-0.5 w-4 shrink-0 text-accent" aria-hidden>
+                  <span className="mt-0.5 w-4 shrink-0 text-accent-text" aria-hidden>
                     <DM.ItemIndicator>✓</DM.ItemIndicator>
                   </span>
                   <span className="flex min-w-0 flex-col">

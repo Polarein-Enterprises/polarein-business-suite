@@ -89,7 +89,7 @@ export function TitleSettings({
           <p className={label}>Source</p>
           <div className="flex gap-1" role="radiogroup" aria-label="Title source">
             {(["column", "template"] as const).map((m) => (
-              <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)} className={cx("h-8 rounded-sm px-3", mode === m ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-hover")}>
+              <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)} className={cx("h-8 rounded-sm px-3", mode === m ? "bg-accent-soft font-medium text-accent-text" : "text-ink-2 hover:bg-hover")}>
                 {m === "column" ? "One column" : "Template"}
               </button>
             ))}

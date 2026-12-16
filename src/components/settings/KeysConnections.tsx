@@ -92,7 +92,7 @@ export function KeysConnections({ initial, email, storageDir, redirectUri, googl
                     <span className="text-sm font-medium text-ink">Email</span>
                     <span className="text-sm text-ink-3">Invitations by email are opt-in. {email.mode === "off" ? "Not set up." : email.mode === "smtp" ? "SMTP is set up." : "Log only (development)."}</span>
                   </div>
-                  <Link href="/settings/organisation/email" className="text-sm font-medium text-accent underline-offset-4 hover:underline">
+                  <Link href="/settings/organisation/email" className="text-sm font-medium text-accent-text underline-offset-4 hover:underline">
                     Open Email settings
                   </Link>
                 </div>

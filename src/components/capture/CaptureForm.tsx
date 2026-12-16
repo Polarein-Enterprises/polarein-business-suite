@@ -175,7 +175,7 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
         {status.kind === "done" && (
           <>
             Saved to{" "}
-            <Link href={`/p/${status.pageId}`} className="font-medium text-accent underline-offset-4 hover:underline">
+            <Link href={`/p/${status.pageId}`} className="font-medium text-accent-text underline-offset-4 hover:underline">
               {status.title}
             </Link>
           </>

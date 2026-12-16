@@ -43,7 +43,7 @@ export default async function MeetingsCalendar({ searchParams }: { searchParams:
           const list = byDay.get(d) ?? [];
           return (
             <section key={d} aria-label={fmt.format(new Date(`${d}T00:00:00Z`))} className="flex flex-col border-t border-line py-2">
-              <h2 className={`px-2 text-sm font-medium ${d === today ? "text-accent" : "text-ink-3"}`}>
+              <h2 className={`px-2 text-sm font-medium ${d === today ? "text-accent-text" : "text-ink-3"}`}>
                 {fmt.format(new Date(`${d}T00:00:00Z`))}
                 {d === today ? " · Today" : ""}
               </h2>
