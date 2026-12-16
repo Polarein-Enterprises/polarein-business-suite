@@ -69,7 +69,8 @@ export const startSchema = z.object({
   templateId: z.uuid().nullable().optional(),
   title: z.string().trim().max(200).optional(),
   mode: z.enum(["in_person", "online", "notes_only"]),
-  language: LANG,
+  /** Left out: the type's language, else the workspace default (Hindi and English mixed = the speech service detects it). */
+  language: LANG.optional(),
   attendees: z.array(attendeeInput).max(50, "A meeting has at most 50 attendees.").default([]),
   linkedPageId: z.uuid().nullable().optional(),
   /** Where the meeting lives; without it a linkedPageId makes a page context, else personal. */
@@ -117,7 +118,8 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
   const provider = notesOnly ? null : await providerFor(user.workspaceId);
   const ctx = await resolveContext(user, input.context ?? (input.linkedPageId ? { type: "page", id: input.linkedPageId } : undefined), input.contextAccess);
   const linked = await checkLinkedPage(user, ctx.linkedPageId);
-  const template = await templateFor(user, input.templateId);
+  const template = input.templateId === undefined ? await defaultTemplate(user) : await templateFor(user, input.templateId);
+  const language = input.language ?? template?.defaultLanguage ?? settings.defaultLanguage;
   const snapshot: TemplateSnapshot = template ? { name: template.name, sections: template.sections, summaryInstructions: template.summaryInstructions, iconEmoji: template.iconEmoji } : BLANK_SNAPSHOT;
   const memberIds = input.attendees.flatMap((a) => ("userId" in a ? [a.userId] : []));
   const members = await activeMembers(user, [...new Set([...memberIds, ...(template?.defaultAttendeeIds ?? [])])].filter((id) => id !== user.id));
@@ -146,7 +148,7 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
       templateId: template?.id ?? null,
       templateSnapshot: snapshot,
       mode,
-      language: input.language,
+      language,
       status,
       ownerUserId: user.id,
       linkedPageId: ctx.linkedPageId,
@@ -170,7 +172,7 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
       ...outsiders.map((o) => ({ meetingId: page.id, displayName: o.name, email: o.email ?? null, isExternal: true, addedBy: user.id })),
     ]);
     await tx.insert(meetingNotes).values({ meetingId: page.id, userId: user.id, content: [] });
-    const recordingId = notesOnly ? null : await openRecording(tx, page.id, { mode, language: input.language, provider: provider!, now, clientInfo: input.clientInfo, upload: opts.upload });
+    const recordingId = notesOnly ? null : await openRecording(tx, page.id, { mode, language, provider: provider!, now, clientInfo: input.clientInfo, upload: opts.upload });
     if (template) await tx.update(meetingTemplates).set({ useCount: sql`${meetingTemplates.useCount} + 1`, lastUsedAt: now }).where(eq(meetingTemplates.id, template.id));
     await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-invite:${page.id}`, subject: `added you to the meeting ${title}`, invite: true });
     await meetingAudit(tx, user, page.id, "created", { context: ctx.contextType, status });
@@ -296,7 +298,7 @@ export const scheduleSchema = z.object({
   title: z.string().trim().max(200).optional(),
   templateId: z.uuid().nullable().optional(),
   mode: z.enum(["in_person", "online"]).optional(),
-  language: LANG.default("en"),
+  language: LANG.optional(),
   attendees: z.array(attendeeInput).max(50, "A meeting has at most 50 attendees.").default([]),
   context: contextSchema.optional(),
   contextAccess: accessSchema.optional(),
@@ -331,10 +333,11 @@ export async function scheduleMeeting(user: User, raw: unknown) {
 
 async function scheduleOne(user: User, input: z.infer<typeof scheduleSchema>) {
   if (input.endsAt && input.endsAt <= input.startsAt) throw new MeetingError("VALIDATION", "The end must be after the start.");
-  const { timeZone } = await workspaceMeta(user.workspaceId);
+  const { settings, timeZone } = await workspaceMeta(user.workspaceId);
   const ctx = await resolveContext(user, input.context, input.contextAccess);
   const linked = await checkLinkedPage(user, ctx.linkedPageId);
   const template = input.templateId === undefined ? await defaultTemplate(user) : await templateFor(user, input.templateId);
+  const language = input.language ?? template?.defaultLanguage ?? settings.defaultLanguage;
   const snapshot: TemplateSnapshot = template ? { name: template.name, sections: template.sections, summaryInstructions: template.summaryInstructions, iconEmoji: template.iconEmoji } : BLANK_SNAPSHOT;
   const members = await activeMembers(user, [...new Set([...input.attendees.flatMap((a) => ("userId" in a ? [a.userId] : [])), ...(template?.defaultAttendeeIds ?? [])])].filter((id) => id !== user.id));
   const outsiders = input.attendees.flatMap((a) => ("name" in a ? [a] : []));
@@ -351,7 +354,7 @@ async function scheduleOne(user: User, input: z.infer<typeof scheduleSchema>) {
       templateId: template?.id ?? null,
       templateSnapshot: snapshot,
       mode: input.mode ?? (input.platform ? "online" : "in_person"),
-      language: input.language,
+      language,
       status: "scheduled",
       ownerUserId: user.id,
       linkedPageId: ctx.linkedPageId,

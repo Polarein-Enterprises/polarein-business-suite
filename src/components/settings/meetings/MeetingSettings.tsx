@@ -169,7 +169,7 @@ export function MeetingSettingsPage({
           ) : (
             <p className="text-sm text-ink-3">New meetings use {PROVIDERS[effective]}.</p>
           )}
-          <AutoField label="Default language" status={status("defaultLanguage")} hint="What people speak in most meetings. Templates and the Start dialog can change it." className="max-w-sm">
+          <AutoField label="Default language" status={status("defaultLanguage")} hint="What people speak in most meetings. Templates and the meeting page can change it." className="max-w-sm">
             {(p) => (
               <select {...p} value={v.defaultLanguage} className={selectClass} onChange={(e) => put("defaultLanguage", e.target.value as MeetingSettings["defaultLanguage"])}>
                 {Object.entries(LANGUAGE_LABEL).map(([k, label]) => (

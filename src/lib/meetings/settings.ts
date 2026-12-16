@@ -11,7 +11,7 @@ export const DEFAULT_CONSENT =
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
 export const STT_PROVIDERS = ["deepgram", "sarvam", "whisper", "dev-fake"] as const;
 export type SttProviderId = (typeof STT_PROVIDERS)[number];
-export const LANGUAGE_LABEL = { en: "English", hi: "Hindi", hinglish: "Hindi and English mixed" } as const;
+export const LANGUAGE_LABEL = { en: "English", hi: "Hindi", hinglish: "Automatic (English, Hindi or both)" } as const;
 
 export const meetingSettingsSchema = z.object({
   sttProvider: z.enum(STT_PROVIDERS).nullable(),
@@ -33,7 +33,7 @@ export type MeetingSettings = z.infer<typeof meetingSettingsSchema>;
 
 export const MEETING_DEFAULTS: MeetingSettings = {
   sttProvider: null,
-  defaultLanguage: "en",
+  defaultLanguage: "hinglish", // the speech service detects the language
   summaryLanguage: "english",
   summaryModel: DEFAULT_MODEL,
   audioRetentionDays: 30,

@@ -48,7 +48,6 @@ export const stickyFooter = "sticky -bottom-5 z-10 -mx-5 -mb-5 flex flex-wrap it
 export { InfoTip };
 
 const CAPTURE_HELP = "Join Meet, Teams or Zoom in a Chrome or Edge tab, pick that tab and tick “Also share tab audio”. Desktop apps: share the screen with system audio (Windows, ChromeOS; not Mac). Safari and Firefox can't share sound: use Chrome or Edge, or upload a recording. Your mic is saved as you; others are split into Speaker 1, 2 … when you stop.";
-const RECORDING_MESSAGE = "This meeting is being recorded";
 
 export const attendeesFor = (t: TemplateOption | undefined, people: Person[]): Attendee[] => (t?.defaultAttendeeIds ?? []).filter((id) => people.some((p) => p.id === id)).map((userId) => ({ userId }));
 
@@ -93,14 +92,11 @@ export function StartDialog({ open, onOpenChange, consentText, startContext, pla
   );
 }
 
-function StartForm({ templates, people, defaultLanguage, timeZone, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
+function StartForm({ people, timeZone, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
   const router = useRouter();
-  const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
-  const t = templates.find((x) => x.id === templateId);
   const [online] = useState(canRecordOnline);
   const [mode, setMode] = useState<CaptureMode>(online ? "online" : "in_person");
-  const [language, setLanguage] = useState<Language>(t?.defaultLanguage ?? defaultLanguage);
-  const [attendees, setAttendees] = useState<Attendee[]>(() => attendeesFor(t, people));
+  const [attendees, setAttendees] = useState<Attendee[]>([]);
   const [context, setContext] = useState<ContextValue>(startContext?.type === "teamspace" ? { type: "teamspace", id: startContext.id, name: startContext.name } : startContext?.type === "page" ? { type: "page", id: startContext.id, title: startContext.name } : { type: "personal" });
   const page: PageRef | null = context.type === "page" && context.id ? { id: context.id, title: context.title } : null;
   const [clients, setClients] = useState<string[]>([]);
@@ -112,19 +108,12 @@ function StartForm({ templates, people, defaultLanguage, timeZone, platforms, is
   const [noMic, setNoMic] = useState(false);
   const [micFailed, setMicFailed] = useState(false); // refused, missing or silent mic: offer notes only
   const [busy, setBusy] = useState<"start" | "notes" | null>(null);
-  const [copied, setCopied] = useState(false);
   const skipped = useRef(false); // "Notes only" chosen while the microphone prompt was still open
 
   useEffect(() => void hasMicrophone().then((has) => !has && setNoMic(true)), []);
 
-  const pickTemplate = (id: string) => {
-    const next = templates.find((x) => x.id === id);
-    setTemplateId(id);
-    setLanguage(next?.defaultLanguage ?? defaultLanguage);
-    setAttendees(attendeesFor(next, people));
-  };
-  const shownTitle = title ?? autoTitle(t, page, new Date(), timeZone);
-  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, context: contextInput(context), platform: platform === "none" || mode === "in_person" ? null : platform, customUrl: platform === "other" ? customUrl.trim() : undefined, options: waitingRoom && mode === "online" ? { waitingRoom: true } : undefined, consent: true });
+  const shownTitle = title ?? autoTitle(undefined, page, new Date(), timeZone);
+  const input = (m: CaptureMode | "notes_only") => ({ title: shownTitle.trim(), mode: m, attendees, context: contextInput(context), platform: platform === "none" || mode === "in_person" ? null : platform, customUrl: platform === "other" ? customUrl.trim() : undefined, options: waitingRoom && mode === "online" ? { waitingRoom: true } : undefined, consent: true });
   /** Clients are added once the meeting exists (the owner may); a refusal doesn't undo the meeting. */
   const addClients = (meetingId: string) => (clients.length ? addAttendees(meetingId, { userIds: clients }).then(() => undefined) : Promise.resolve());
 
@@ -195,10 +184,6 @@ function StartForm({ templates, people, defaultLanguage, timeZone, platforms, is
         
       </fieldset>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Type">{(f) => <TemplateSelect {...f} templates={templates} value={templateId} onChange={pickTemplate} />}</Field>
-        <Field label="Language">{(f) => <LanguageSelect {...f} value={language} onChange={setLanguage} />}</Field>
-      </div>
       <div className="flex flex-col gap-1.5">
         <span className="text-sm font-medium text-ink-2">Attendees</span>
         <AttendeePicker people={people} value={attendees} onChange={setAttendees} />
@@ -211,18 +196,6 @@ function StartForm({ templates, people, defaultLanguage, timeZone, platforms, is
           Waiting room: people wait until the host lets them in
         </label>
       ) : null}
-      {mode === "online" ? (
-        <Button
-          size="sm"
-          variant="secondary"
-          className="self-start"
-          icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-          onClick={() => void navigator.clipboard.writeText(RECORDING_MESSAGE).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
-        >
-          {copied ? "Copied" : "Copy recording notice for the call chat"}
-        </Button>
-      ) : null}
-
       <label title={consentText} className="flex cursor-pointer items-start gap-2.5 text-sm font-medium text-ink">
         <input type="checkbox" required className={checkboxClass} checked={consent} onChange={(e) => setConsent(e.target.checked)} />
         Everyone knows this is recorded

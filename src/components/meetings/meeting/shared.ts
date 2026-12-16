@@ -20,7 +20,7 @@ export const GAP_REASON: Record<string, string> = { network: "connection lost", 
 export const LANGUAGES: { id: "en" | "hi" | "hinglish"; label: string }[] = [
   { id: "en", label: "English" },
   { id: "hi", label: "Hindi" },
-  { id: "hinglish", label: "Hindi and English" },
+  { id: "hinglish", label: "Automatic (English, Hindi or both)" },
 ];
 
 export const fmtDate = (iso: string | Date, timeZone: string, opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" }) => new Intl.DateTimeFormat("en-GB", { ...opts, timeZone }).format(new Date(iso));

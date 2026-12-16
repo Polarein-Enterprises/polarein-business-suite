@@ -62,7 +62,7 @@ Scheduling before a meeting is held, guests and clients as invitees, context mod
 |---|---|---|
 | Meetings list | Search, Upcoming / Past, Mine / All, Teamspace, New meeting, Calendar | More filters (Context, Platform, Type, Person, Status, Project or client, dates, Clear); Trash at the bottom |
 | Schedule dialog | Title, date, start, length, video platform (and link for "Other"), attendees | More options: kind, type, place or dial-in, where it lives, agenda, clients, repeat, reminder, time zone, waiting room, transcribe prompt |
-| Start dialog | Title, video link, how it is recorded, consent | More options: type, language, attendees, clients, where it lives, waiting room, capture help |
+| Start dialog | Title, video link, how it is recorded, consent | More options: attendees, clients, where it lives, waiting room, capture help |
 | Meeting page | Title, time, place, avatars, Join, Start transcribing, Share, ••• | Tabs: Notes, Transcript, Action items, Details (agenda, join link, type, language, project, owner, attendees, audio retention). Link options and ••• hold the rare actions. |
 
 ## One create entry point, no duplicate actions (PBS-7.3)
@@ -72,4 +72,6 @@ Scheduling before a meeting is held, guests and clients as invitees, context mod
 - Meeting page Details tab: removed "Open" on the video link (the header "Join" button opens it).
 - Meeting page More menu: removed "Move to another place..." (the where-it-lives chip in the header moves it).
 - Schedule dialog: removed "Type" select (server uses the workspace default type when none is sent; the type stays editable in the meeting page Details tab).
-- Schedule dialog: removed "Copy recording notice for the call chat"; it now lives once in the meeting page More menu (Start dialog keeps its own).
+- Schedule dialog: removed "Copy recording notice for the call chat"; it now lives once in the meeting page More menu.
+- Start dialog: removed "Type" and "Language" selects (server uses the workspace's most used type, same rule as Schedule, and the template or workspace default language; the default is now "Automatic", which Whisper detects for English, Hindi and Hinglish). Both stay editable on the meeting page and in Settings.
+- Start dialog: removed "Copy recording notice for the call chat"; it lives once in the meeting page More menu.

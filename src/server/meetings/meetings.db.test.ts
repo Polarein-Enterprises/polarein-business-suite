@@ -157,6 +157,14 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     await svc.resumeMeeting(owner, meetingId);
     await svc.stopMeeting(owner, meetingId);
     assert.equal((await svc.stopMeeting(owner, meetingId)).already, true);
+
+    // Start without type or language (the dialog sends neither): the most used type and the workspace default language.
+    const bare = await svc.startMeeting(owner, { mode: "in_person", attendees: [], consent: true });
+    const [bm] = await db.select().from(meetings).where(eq(meetings.id, bare.meetingId));
+    assert.equal(bm.language, "hinglish");
+    assert.ok(bm.templateId);
+    await svc.stopMeeting(owner, bare.meetingId);
+    await svc.deleteMeeting(owner, bare.meetingId);
     const [rec] = await db.select().from(recordings).where(eq(recordings.id, recordingId!));
     assert.equal(rec.status, "finalizing");
     assert.ok(rec.deleteAfter);
