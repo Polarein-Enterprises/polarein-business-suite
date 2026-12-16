@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pbs
+          POSTGRES_PASSWORD: pbs
+          POSTGRES_DB: pbs
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pbs" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # CI-only throwaway values; no real secrets.
+      DATABASE_URL: postgres://pbs:pbs@localhost:5432/pbs
+      APP_SECRET: ci-dummy-app-secret
+      COLLAB_SECRET: ci-dummy-collab-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Database schema and seed (for the *.db.test.ts files)
+        run: |
+          pnpm exec drizzle-kit push --force
+          pnpm exec tsx scripts/seed.ts
+      - run: pnpm test
+      - run: pnpm build
