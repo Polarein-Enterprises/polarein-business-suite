@@ -42,14 +42,14 @@ import {
   IconTemplate,
   IconTrash,
   IconGear,
-  IconWorkspace,
+  IconHome,
 } from "@/components/ui/icons";
 import { byPosition } from "@/lib/tree";
 import { startScrollFadeFallback } from "@/lib/scroll-fade";
 import { ExpansionProvider, HomeSection, SectionLabel, SidebarPill, TreeProvider } from "./PageTree";
 import { TrashDrop } from "./TrashDrop";
 import { AccountMenu } from "./AccountMenu";
-import { MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
+import { InboxButton, MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
 import { PALETTE_EVENT } from "@/lib/shortcuts";
 // Loaded right after hydration instead of in the first-load JS: nothing of it shows until Cmd+K, and it pulled in
 // the settings schema (zod), Send and Share. Shortcuts start working a moment after the page does.
@@ -63,11 +63,11 @@ type NavItem = {
 
 /** The apps, shown side by side at the top of the sidebar (Notion-style switcher). */
 const APPS: NavItem[] = [
-  { href: "/", label: "Workspace", icon: IconWorkspace },
+  { href: "/", label: "Workspace", icon: IconHome },
   { href: "/meetings", label: "Meetings", icon: IconMeetings },
   { href: "/calendar", label: "Calendar", icon: IconCalendar },
 ];
-const INBOX: NavItem = { href: "/inbox", label: "Inbox", icon: IconInbox };
+const INBOX: NavItem = { href: "/inbox", label: "Inbox", icon: IconInbox }; /* Phone "More" menu; elsewhere the Inbox is the bell beside the sidebar button. */
 const MY_DAY: NavItem = { href: "/my-day", label: "My day", icon: IconMyDay };
 const TEMPLATES: NavItem = { href: "/templates", label: "Templates", icon: IconTemplate };
 const TRASH: NavItem = { href: "/trash", label: "Trash", icon: IconTrash };
@@ -443,6 +443,7 @@ function SidebarPanel({
       <div className="flex flex-col items-center gap-1 sb-full:flex-row sb-full:items-center sb-full:gap-0.5">
         <WorkspaceMenu account={account} workspaceName={workspaceName} />
         <span className="hidden min-[768px]:contents">
+          <InboxButton />
           <SidebarToggle />
         </span>
         {/* Phones: the drawer's own close button (the collapse toggle is a desktop control). */}
@@ -458,7 +459,6 @@ function SidebarPanel({
         ))}
         <SearchRow />
         <SidebarLink item={MY_DAY} />
-        <SidebarLink item={INBOX} />
       </nav>
       {/* layoutScroll: the gliding current-page fill measures rows correctly while the tree is scrolled. */}
       <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-y-auto px-(--sb-x) sb-full:block">

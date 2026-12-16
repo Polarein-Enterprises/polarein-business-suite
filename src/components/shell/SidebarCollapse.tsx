@@ -13,7 +13,9 @@
  * from the top bar's menu button and closed by its backdrop, ×, Escape, a swipe to the left or any navigation.
  */
 import { usePathname } from "next/navigation";
+import Link from "next/link";
 import { useEffect, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
+import { IconBell } from "@/components/ui/icons";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { SIDEBAR_DEFAULT as DEFAULT, SIDEBAR_KEY as KEY, SIDEBAR_MAX as MAX, SIDEBAR_MIN as MIN, SIDEBAR_WIDTH_KEY as WIDTH_KEY } from "@/lib/sidebar";
 
@@ -131,6 +133,31 @@ export function SidebarToggle() {
 }
 
 /**
+ * Notifications (the Inbox), right beside the sidebar button: in the sidebar header while it is open, and
+ * floating next to the open button while it is collapsed (`floating`), so it never moves out of reach.
+ */
+export function InboxButton({ floating = false }: { floating?: boolean }) {
+  const pathname = usePathname();
+  const active = pathname === "/inbox" || pathname.startsWith("/inbox/");
+  return (
+    <Tooltip content="Inbox" side={floating ? "bottom" : "right"}>
+      <Link
+        href="/inbox"
+        aria-label="Inbox"
+        aria-current={active ? "page" : undefined}
+        className={
+          floating
+            ? "app-sidebar-notify size-8 place-items-center rounded-sm border border-line bg-surface-raised text-ink-3 shadow-xs transition-colors hover:bg-hover hover:text-ink"
+            : `grid size-7 shrink-0 place-items-center rounded-sm transition-colors hover:bg-hover hover:text-ink ${active ? "text-ink" : "text-ink-3"}`
+        }
+      >
+        <IconBell size={16} />
+      </Link>
+    </Tooltip>
+  );
+}
+
+/**
  * Once per frame: the shortcut, the floating open button, the hover strip at the left edge,
  * and hover tracking on the sidebar itself while it peeks.
  */
@@ -196,6 +223,7 @@ export function SidebarControls() {
           <SidebarGlyph />
         </button>
       </Tooltip>
+      <InboxButton floating />
     </>
   );
 }
