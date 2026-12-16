@@ -6,6 +6,7 @@
  * A card's title is a link stretched over the whole card, so a card opens like a page, Cmd+click opens a new tab,
  * Enter follows the view's "open in", and Space peeks. Empty values stay off cards, as in Notion.
  */
+import { PropGlyph } from "../PropLabel";
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
@@ -14,7 +15,7 @@ import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import { textOf, valueOf } from "@/lib/props/registry";
 import { galleryCover } from "@/lib/page-options";
-import type { ViewSpec } from "@/lib/views/spec";
+import { hideProp, type ViewSpec } from "@/lib/views/spec";
 import { IconButton } from "@/components/ui/Button";
 import { IconSliders } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
@@ -33,11 +34,12 @@ export const allRows = (s: ViewState) => s.data.groups.flatMap((g) => [...g.rows
 
 /* ---------- opening a row ---------- */
 
+
 /**
  * How a view's rows open. `link(row)` goes on each row's title link; `peek` is the open sheet or dialog (render
  * it once). The peek keeps the last copy of its row, so it stays open if an edit moves the row out of the view.
  */
-export function useRowOpen(v: Pick<ViewProps, "spec" | "state" | "act" | "mapRow" | "people" | "readOnly"> & Partial<Pick<ViewProps, "databaseId" | "dbLocked">>) {
+export function useRowOpen(v: Pick<ViewProps, "spec" | "state" | "act" | "mapRow" | "people" | "readOnly"> & Partial<Pick<ViewProps, "databaseId" | "dbLocked" | "setSpec" | "specReadOnly">>) {
   const [open, setOpen] = useState<{ row: TableRow; mode: "side" | "center" } | null>(null);
   const live = open ? (allRows(v.state).find((r) => r.id === open.row.id) ?? open.row) : null;
   const link = (row: TableRow) => ({
@@ -63,12 +65,13 @@ export function useRowOpen(v: Pick<ViewProps, "spec" | "state" | "act" | "mapRow
         readOnly={v.readOnly}
         onTitle={(title) => v.act(v.mapRow(live.id, (x) => ({ ...x, title })), () => updatePageMeta(live.id, { title }))}
         onClose={() => setOpen(null)}
+        onHideProp={v.setSpec && !v.specReadOnly ? (id) => v.setSpec!({ props: hideProp(v.spec.props, id) }) : undefined}
         rows={allRows(v.state)}
         onNav={(row) => setOpen({ row, mode: open.mode })}
         onMode={(mode) => setOpen({ row: live, mode })}
         addProp={
           v.databaseId && !v.readOnly && !v.dbLocked ? (
-            <AddColumn label="Add a property" props={v.state.props} onAdd={(name, type) => addPropRow(v.act, v.databaseId!, name, type)} />
+            <AddColumn label="Add a property" props={v.state.props} onAdd={(name, type, hint) => addPropRow(v.act, v.databaseId!, name, type, hint)} />
           ) : undefined
         }
       />
@@ -110,7 +113,7 @@ export function CardFields({ row, props, people, inline = false }: { row: TableR
     if (!chips?.length && !text) return [];
     return [
       <span key={p.id} title={p.name} className={cx("flex min-w-0 items-center gap-1", inline ? "shrink-0" : "flex-wrap")}>
-        {chips?.length ? chips.map((o) => <OptionChip key={o.id} option={o} />) : <span className={cx("truncate text-sm text-ink-2", typeof v === "number" && "num")}>{text}</span>}
+        {chips?.length ? chips.map((o) => <OptionChip key={o.id} option={o} />) : <>{p.type === "checkbox" ? <PropGlyph prop={p} size={12} /> : null}<span className={cx("truncate text-sm text-ink-2", typeof v === "number" && "num")}>{text}</span></>}
       </span>,
     ];
   });

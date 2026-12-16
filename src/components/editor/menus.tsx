@@ -7,6 +7,8 @@
 import { createExtension, insertOrUpdateBlockForSlashMenu, type BlockNoteEditor } from "@blocknote/core";
 import { CommentsExtension } from "@blocknote/core/comments";
 import { SideMenuExtension } from "@blocknote/core/extensions";
+import { isTypingTarget } from "@/lib/typing-target";
+import { editorStep, inlineText } from "@/lib/select-all";
 import { stripBlockIds } from "@/lib/synced-blocks";
 import {
   BlockColorsItem,
@@ -38,6 +40,9 @@ import type { EditorDirectory } from "@/server/editor-actions";
 import { dateLabel, todayISO, type PageEditor } from "./blocks";
 import { reminderItems } from "./blocks/reminder"; // 4C
 import { insertColumns } from "./columns";
+import { DEFAULT_CALC, nextName, stringifyCalc } from "@/lib/calc";
+import { DEFAULT_GRAPH } from "@/lib/calc/graph";
+import { calcBlocksOf } from "./calc/store";
 import { tableSeed, type SimpleTableContent } from "@/lib/simple-table";
 
 /* Icons, drawn on Reckon's 20 × 20 grid with a 1.6 stroke ------------------------------------------- */
@@ -142,6 +147,42 @@ function openBlockMenu(editor: BlockNoteEditor<any, any, any>) {
   return true;
 }
 
+/** Selects every block of the page (one multi-block selection: Delete, Cut, Copy, Mod-D and drag act on all of them). */
+export function selectAllBlocks(editor: BlockNoteEditor<any, any, any>) {
+  const ids: string[] = [];
+  editor.forEachBlock((b) => (ids.push(b.id), true));
+  if (!ids.length) return false;
+  editor.focus();
+  editor.setSelection(ids[0], ids[ids.length - 1]);
+  return true;
+}
+
+/** Mod-A in the editor: the block's text, then every block (see src/lib/select-all.ts). Typing fields inside a block (a table cell input) keep their native select-all. */
+function progressiveSelectAll(editor: BlockNoteEditor<any, any, any>) {
+  const active = document.activeElement as HTMLElement | null;
+  if (active && isTypingTarget(active) && !active.classList.contains("ProseMirror") && !active.closest(".bn-inline-content")) return false;
+  const doc = editor.document;
+  if (!doc.length) return false;
+  const first = doc[0].id;
+  const blocks = editor.getSelection()?.blocks ?? [];
+  const ids: string[] = [];
+  editor.forEachBlock((b) => (ids.push(b.id), true));
+  const cursor = editor.getTextCursorPosition().block;
+  const step = editorStep({
+    blockText: inlineText(cursor.content),
+    selectedText: editor.getSelectedText(),
+    multiBlock: blocks.length > 1,
+    allBlocks: blocks.some((b) => b.id === first) && blocks.some((b) => b.id === ids[ids.length - 1]),
+  });
+  if (step === "text") {
+    // setSelection refuses one block as both ends; select the block's own inline content (its first, before any children's) through the DOM.
+    const el = editor.domElement?.querySelector(`.bn-block-outer[data-id="${CSS.escape(cursor.id)}"] .bn-inline-content`);
+    if (el) window.getSelection()?.selectAllChildren(el);
+  }
+  else if (step === "all") selectAllBlocks(editor);
+  return true;
+}
+
 export const pbsShortcuts = createExtension(({ editor }) => ({
   key: "pbsShortcuts",
   // Mod-Shift-H re-applies the last colour, including one picked in the toolbar: every colour applied goes through addStyles.
@@ -154,6 +195,14 @@ export const pbsShortcuts = createExtension(({ editor }) => ({
     { find: /^!>\s$/, replace: () => ({ type: "callout", props: {} }) },
   ],
   keyboardShortcuts: {
+    "Mod-a": () => progressiveSelectAll(editor),
+    // Esc clears a multi-block selection (select all), leaving the caret at its end.
+    Escape: () => {
+      const picked = editor.getSelection()?.blocks;
+      if (!picked || picked.length < 2) return false;
+      editor.setTextCursorPosition(picked[picked.length - 1], "end");
+      return true;
+    },
     "Mod-d": () => editor.isEditable && duplicateBlocks(editor),
     "Mod-/": () => editor.isEditable && openBlockMenu(editor),
     "Mod-Shift-h": () => {
@@ -291,6 +340,13 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     icon: icons4A.breadcrumb,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "breadcrumb" }),
   });
+  add("Advanced", {
+    title: "Meeting list",
+    subtext: "Meetings linked to this page",
+    aliases: ["meetings", "meeting list", "calls", "schedule"],
+    icon: icons4A.meetings,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "meeting_list" }),
+  });
   // 4B: synced blocks, action buttons, inline tables and linked views.
   add("Advanced", {
     title: "Synced block",
@@ -305,6 +361,20 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     aliases: ["button", "action", "automate", "workflow"],
     icon: icons4B.button,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "button" }),
+  });
+  add("Basic blocks", {
+    title: "Calculation",
+    subtext: "A named number, slider or formula that other blocks can use, so changing one updates the rest",
+    aliases: ["calc", "math", "formula", "calculation", "calculate", "variable", "input", "slider", "number"],
+    icon: icons4A.calc,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "calc", props: { config: stringifyCalc({ ...DEFAULT_CALC, name: nextName(calcBlocksOf(editor).map((b) => b.cfg.name)) }) } }),
+  });
+  add("Basic blocks", {
+    title: "Graph",
+    subtext: "Plot a formula of x, a list from a calculation, or a table column",
+    aliases: ["graph", "plot", "chart", "function", "line chart", "bar chart", "scatter"],
+    icon: icons4A.graph,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "graph", props: { config: JSON.stringify(DEFAULT_GRAPH) } }),
   });
   add("Database", {
     title: "Linked view of database",
@@ -323,9 +393,27 @@ const icons4A = {
       <path d="M13.8 4.2H6.2l4.4 5.8-4.4 5.8h7.6" />
     </Svg>
   ),
+  calc: (
+    <Svg>
+      <rect x="4" y="3.2" width="12" height="13.6" rx="2" />
+      <path d="M7 6.8h6M7.2 10.2h.01M10 10.2h.01M12.8 10.2h.01M7.2 13h.01M10 13h.01M12.8 13h.01" />
+    </Svg>
+  ),
+  graph: (
+    <Svg>
+      <path d="M3.5 3.5v13h13" />
+      <path d="M6 13l3-4 2.5 2 4-5.5" />
+    </Svg>
+  ),
   breadcrumb: (
     <Svg>
       <path d="M3 10h3.4M8.6 7.4 11 10l-2.4 2.6M13.4 10H17" />
+    </Svg>
+  ),
+  meetings: (
+    <Svg>
+      <rect x="3" y="5" width="10" height="10" rx="2" />
+      <path d="M13 8.4l4-2.2v7.6l-4-2.2" />
     </Svg>
   ),
 };

@@ -7,18 +7,22 @@
  * with each open.
  */
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk, IconCheck, IconCopy } from "@/components/ui/icons";
+import type { PlatformId } from "@/lib/integrations";
 import { LANGUAGE_LABEL, NO_AI_KEY } from "@/lib/meetings/settings";
 import { titleFromPattern } from "@/lib/meetings/templates";
-import { startMeeting } from "@/server/meeting-actions";
+import { addAttendees, startMeeting } from "@/server/meeting-actions";
 import { acquireCapture, canRecordOnline, hasMicrophone, NO_MIC, ONLINE_NEEDS_CHROME, setPendingCapture, type CaptureMode } from "../live/capture";
 import { AttendeePicker, type Attendee, type Person } from "./AttendeePicker";
-import { PagePicker, type PageRef } from "./PagePicker";
+import type { PageRef } from "./PagePicker";
+import { ClientPicker } from "./ClientPicker";
+import { ContextPicker, contextHint, contextInput, type ContextValue } from "./ContextPicker";
+import { PlatformNote, PlatformSelect, type PlatformChoice, type PlatformState } from "./PlatformPicker";
 
 export type Language = keyof typeof LANGUAGE_LABEL;
 export type TemplateOption = {
@@ -31,7 +35,7 @@ export type TemplateOption = {
   defaultAttendeeIds: string[];
 };
 /** What both dialogs need from the page. Templates come most used first. */
-export type MeetingFormContext = { templates: TemplateOption[]; people: Person[]; defaultLanguage: Language; timeZone: string; aiReady: boolean };
+export type MeetingFormContext = { templates: TemplateOption[]; people: Person[]; defaultLanguage: Language; timeZone: string; aiReady: boolean; platforms: PlatformState[]; defaultPlatform: PlatformId; isAdmin: boolean; teamspaces: { id: string; name: string; canAdd: boolean }[] };
 
 export const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8");
 export const checkboxClass = "mt-0.5 size-4 shrink-0 accent-(--accent)";
@@ -69,15 +73,18 @@ export function LanguageSelect({ value, onChange, id }: { value: Language; onCha
   );
 }
 
-export function StartDialog({ open, onOpenChange, consentText, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (open: boolean) => void; consentText: string }) {
+/** Where "New meeting" was pressed: inside a teamspace or on a page or row. Sent as the meeting's context. */
+export type StartContext = { type: "teamspace" | "page"; id: string; name: string };
+
+export function StartDialog({ open, onOpenChange, consentText, startContext, platform, onPlatform, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (open: boolean) => void; consentText: string; startContext?: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Start new meeting" className="max-w-xl">
-      <StartForm {...ctx} consentText={consentText} />
+      <StartForm {...ctx} consentText={consentText} startContext={startContext ?? null} platform={platform} onPlatform={onPlatform} />
     </Dialog>
   );
 }
 
-function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, consentText }: MeetingFormContext & { consentText: string }) {
+function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
   const router = useRouter();
   const ids = useId();
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
@@ -86,13 +93,17 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
   const [mode, setMode] = useState<CaptureMode>(t?.defaultMode === "online" && online ? "online" : "in_person");
   const [language, setLanguage] = useState<Language>(t?.defaultLanguage ?? defaultLanguage);
   const [attendees, setAttendees] = useState<Attendee[]>(() => attendeesFor(t, people));
-  const [page, setPage] = useState<PageRef | null>(null);
+  const [context, setContext] = useState<ContextValue>(startContext?.type === "teamspace" ? { type: "teamspace", id: startContext.id, name: startContext.name } : startContext?.type === "page" ? { type: "page", id: startContext.id, title: startContext.name } : { type: "personal" });
+  const page: PageRef | null = context.type === "page" && context.id ? { id: context.id, title: context.title } : null;
+  const [clients, setClients] = useState<string[]>([]);
   const [title, setTitle] = useState<string | null>(null); // null: follows the template's pattern
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noMic, setNoMic] = useState(false);
+  const [micFailed, setMicFailed] = useState(false); // refused, missing or silent mic: offer notes only
   const [busy, setBusy] = useState<"start" | "notes" | null>(null);
   const [copied, setCopied] = useState(false);
+  const skipped = useRef(false); // "Notes only" chosen while the microphone prompt was still open
 
   useEffect(() => void hasMicrophone().then((has) => !has && setNoMic(true)), []);
 
@@ -104,7 +115,9 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
     setAttendees(attendeesFor(next, people));
   };
   const shownTitle = title ?? autoTitle(t, page, new Date(), timeZone);
-  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, linkedPageId: page?.id ?? null, consent: true });
+  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, context: contextInput(context), platform: platform === "none" ? null : platform, consent: true });
+  /** Clients are added once the meeting exists (the owner may); a refusal doesn't undo the meeting. */
+  const addClients = (meetingId: string) => (clients.length ? addAttendees(meetingId, { userIds: clients }).then(() => undefined) : Promise.resolve());
 
   const start = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,11 +128,14 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
     try {
       handle = await acquireCapture(mode);
     } catch (err) {
+      if (skipped.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === NO_MIC) setNoMic(true);
+      setMicFailed(true);
       setError(msg);
       return setBusy(null);
     }
+    if (skipped.current) return handle.stop();
     const r = await startMeeting({ ...input(mode), clientInfo: { userAgent: navigator.userAgent } });
     if (!r.ok) {
       handle.stop();
@@ -127,14 +143,18 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
       return setBusy(null);
     }
     setPendingCapture(r.data.meetingId, handle);
+    await addClients(r.data.meetingId);
     router.push(`/meetings/${r.data.meetingId}`);
   };
 
   const notesOnly = async () => {
+    if (busy === "notes") return;
+    skipped.current = true;
     setBusy("notes");
     setError(null);
     const r = await startMeeting(input("notes_only"));
-    if (!r.ok) return (setError(r.error), setBusy(null));
+    if (!r.ok) return (setError(r.error), setBusy(null), void (skipped.current = false));
+    await addClients(r.data.meetingId);
     router.push(`/meetings/${r.data.meetingId}`);
   };
 
@@ -145,6 +165,11 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
         <Field label="Language">{(f) => <LanguageSelect {...f} value={language} onChange={setLanguage} />}</Field>
       </div>
       <Field label="Title">{(f) => <Input {...f} value={shownTitle} maxLength={200} onChange={(e) => setTitle(e.target.value)} />}</Field>
+
+      <div className="flex flex-col gap-1.5">
+        <Field label="Video link">{(f) => <PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} />}</Field>
+        <PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} />
+      </div>
 
       <fieldset className="flex flex-col gap-1.5">
         <legend className="mb-1.5 text-sm font-medium text-ink-2">How it&rsquo;s recorded</legend>
@@ -173,10 +198,8 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
         <span className="text-sm font-medium text-ink-2">Attendees</span>
         <AttendeePicker people={people} value={attendees} onChange={setAttendees} />
       </div>
-      <div className="flex flex-col items-start gap-1.5">
-        <span className="text-sm font-medium text-ink-2">Project or client</span>
-        <PagePicker value={page} onChange={setPage} />
-      </div>
+      <ClientPicker value={clients} onChange={setClients} />
+      <Field label="Where it lives" hint={contextHint(context)}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
 
       <div className="flex flex-col gap-3 rounded-md border border-line bg-surface p-3">
         <p className="text-sm text-ink-2">{consentText}</p>
@@ -191,7 +214,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
           <IconAtRisk size={16} className="mt-px shrink-0" />
           <div className="flex flex-col items-start gap-2">
             <span>{error ?? NO_MIC}</span>
-            {noMic ? (
+            {noMic || micFailed ? (
               <Button size="sm" onClick={() => void notesOnly()} disabled={Boolean(busy)}>
                 Take notes without recording
               </Button>
@@ -201,17 +224,18 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, cons
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        <button type="button" onClick={() => void notesOnly()} disabled={Boolean(busy)} className="text-sm font-medium text-ink-2 underline-offset-4 hover:text-ink hover:underline disabled:opacity-50">
+        <button type="button" onClick={() => void notesOnly()} disabled={busy === "notes"} className="text-sm font-medium text-ink-2 underline-offset-4 hover:text-ink hover:underline disabled:opacity-50">
           {busy === "notes" ? "Opening…" : "Notes only"}
         </button>
         <span className="flex-1" />
         <DialogClose asChild>
           <Button variant="ghost">Cancel</Button>
         </DialogClose>
-        <Button type="submit" variant="primary" disabled={!consent || Boolean(busy)}>
+        <Button type="submit" variant="primary" disabled={!consent || Boolean(busy) || (context.type === "page" && !context.id)}>
           {busy === "start" ? "Starting…" : "Start meeting"}
         </Button>
       </div>
+      {busy === "start" ? <p className="text-sm text-ink-3">Waiting for the microphone. Allow it in the browser prompt, or choose Notes only.</p> : null}
     </form>
   );
 }
@@ -228,7 +252,7 @@ function ModeOption({ name, value, checked, onSelect, label, hint, disabled }: {
       <input type="radio" name={name} value={value} checked={checked} disabled={disabled} onChange={() => onSelect(value)} className="mt-0.5 size-4 shrink-0 accent-(--accent)" />
       <span className="flex flex-col">
         <span className="text-sm font-medium text-ink">{label}</span>
-        <span className="text-sm text-ink-3">{hint}</span>
+        <span className={cx("text-sm", checked ? "text-ink-2" : "text-ink-3")}>{hint}</span>
       </span>
     </label>
   );

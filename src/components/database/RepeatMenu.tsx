@@ -85,7 +85,7 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
           size="sm"
           label={tip}
           icon={<IconRefresh size={16} />}
-          className={cx("shrink-0", state.pausedReason ? "text-danger-ink!" : repeating ? "text-ink-2" : "text-ink-3 opacity-60 hover:opacity-100")}
+          className={cx("shrink-0", state.pausedReason ? "text-danger-ink!" : repeating ? "text-ink-2" : "text-ink-3 opacity-40 hover:opacity-100 focus-visible:opacity-100")}
         />
       }
     >

@@ -19,12 +19,15 @@ import { codeBlockOptions, syntaxHighlighter } from "@blocknote/code-block";
 import { createCodeBlockSpec } from "@blocknote/core";
 import { columnBlock, columnListBlock } from "./columns";
 import { breadcrumbBlock } from "./blocks/breadcrumb";
+import { meetingListBlock } from "./blocks/meetingList";
 import { equationBlock, inlineEquationSpec } from "./blocks/equation";
 import { linkToPageBlock } from "./blocks/linkToPage";
 import { linkMentionSpec } from "./blocks/linkMention"; // 4C
 import { reminderSpec } from "./blocks/reminder"; // 4C
 import { buttonBlock } from "./blocks/button"; // 4B
 import { syncedBlock } from "./blocks/synced"; // 4B
+import { calcBlock } from "./calc/CalcBlock";
+import { graphBlock } from "./calc/GraphBlock";
 import { inlineTableBlock, linkedViewBlock } from "./blocks/tableBlock"; // 4B
 
 /* Directory: people and pages for mention chips, provided by the Editor ---------------------------- */
@@ -245,12 +248,16 @@ export const pageSchema = BlockNoteSchema.create({
     codeBlock: { ...createCodeBlockSpec({ ...codeBlockOptions, defaultLanguage: "text" }), extensions: [syntaxHighlighter] },
     equation: equationBlock(),
     breadcrumb: breadcrumbBlock(),
+    meeting_list: meetingListBlock(),
     linkToPage: linkToPageBlock(),
     // 4B: synced blocks, interactive buttons, inline tables and linked database views.
     synced: syncedBlock(),
     button: buttonBlock(),
     inlineTable: inlineTableBlock(),
     linkedView: linkedViewBlock(),
+    // Page calculations and graphs (src/lib/calc): named values that chain, and plots of them.
+    calc: calcBlock(),
+    graph: graphBlock(),
   },
   inlineContentSpecs: { ...defaultInlineContentSpecs, mention: mentionSpec, inlineEquation: inlineEquationSpec, reminder: reminderSpec, linkMention: linkMentionSpec },
 });

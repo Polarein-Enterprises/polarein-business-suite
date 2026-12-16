@@ -23,8 +23,8 @@ export async function searchPages(q: unknown): Promise<SearchHit[]> {
   if (!query) return pageHits;
   // 7.3 MT-12: meetings the person can open, by title, notes, summary or transcript (/p/<id> opens them in Meetings).
   const meetings = await searchMeetings(user, query, 5).catch(() => []);
-  const where = (m: (typeof meetings)[number]) => (m.where === "Transcript" && m.atMs !== null ? `Meeting · Transcript at ${clock(m.atMs)}` : `Meeting · ${m.where}`);
-  return [...pageHits, ...meetings.map((m) => ({ id: m.id, title: m.title, iconEmoji: "🎙️", kind: "meeting", parent: where(m) }))];
+  const where = (m: (typeof meetings)[number]) => ((m.where === "Transcript" || m.where === "Speaker") && m.atMs !== null ? `Meeting · ${m.where} at ${clock(m.atMs)}` : `Meeting · ${m.where}`);
+  return [...pageHits, ...meetings.map((m) => ({ id: m.id, title: m.title, iconEmoji: "🎙️", kind: "meeting", parent: where(m), href: m.segmentId ? `/meetings/${m.id}?seg=${m.segmentId}&q=${encodeURIComponent(query)}` : `/meetings/${m.id}` }))];
 }
 
 async function searchPageTitles(query: string, user: Awaited<ReturnType<typeof getCurrentUser>>): Promise<SearchHit[]> {

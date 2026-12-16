@@ -1,13 +1,13 @@
 /* 7.3 pure rules: settings, templates, transcript helpers, enhanced notes, prompts, access and retention. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deleteAfterDate, meetingLevel, meetingScope, reminderAction, CLIENT_DEFAULT } from "./access";
+import { capLevel, clientParts, contextGrant, CONTEXT_VIEW, meetingReveal, REVEAL_ALL, defaultContextAccess, deleteAfterDate, MEMBER_DEFAULT, meetingLevel, meetingScope, reminderAction, CLIENT_DEFAULT, FULL_SCOPE } from "./access";
 import { blockText, fallbackContent, keepBlocks, planErrors, planToContent, removeBlocks, EMPTY_NOTES_LINE, type NoteBlock } from "./enhance";
-import { enhanceRequest, matchActionOwner, parsePlan, parseSummary, summaryRequest, systemBlocks, transcriptLines, type MeetingFacts } from "./prompt";
+import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, systemBlocks, transcriptLines, type MeetingFacts } from "./prompt";
 import { signStreamToken, verifyStreamToken } from "./rt-token";
 import { consentFor, effectiveProvider, patchMeetingSettings, readMeetingSettings, MEETING_DEFAULTS } from "./settings";
 import { templateInputSchema, titleFromPattern, STARTER_TEMPLATES } from "./templates";
-import { clock, coverageHoles, delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, speakerName, splitLong } from "./transcript";
+import { clock, companyOf, coverageHoles, delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, speakerName, splitLong } from "./transcript";
 import { signCollabToken, verifyCollabToken } from "../collab-token";
 
 test("settings: defaults for missing or bad keys; consent edits bump the version; {days} is filled", () => {
@@ -124,29 +124,30 @@ test("prompts: cached transcript block, both tools on both calls, forced tool; p
   const system = systemBlocks(facts, text, [{ author: "Aman Raj", text: "login bug" }]);
   assert.deepEqual(system.at(-1)!.cache_control, { type: "ephemeral" });
   assert.match(system.at(-1)!.text, /Tuesday, 1 December 2026 \(2026-12-01\)/);
-  const s = summaryRequest("claude-sonnet-5-5", system, false);
+  const s = notesRequest("claude-sonnet-5-5", system, false);
   const e = enhanceRequest("claude-sonnet-5-5", system, "Aman Raj", [userBlock(1)], [{ title: "Action items" }]);
   assert.deepEqual(s.tools, e.tools);
   assert.deepEqual(s.system, e.system);
-  assert.equal(s.tool, "submit_meeting_summary");
+  assert.equal(s.tool, "submit_meeting_notes");
   assert.equal(e.tool, "submit_enhanced_notes");
   assert.match(e.messages[0].content, /\[b1\] Note 1/);
-  const parsed = parseSummary(
+  const parsed = parseNotes(
     {
       overview: "Daily scrum.",
-      key_points: Array.from({ length: 20 }, (_, i) => ({ text: `Point ${i}`, segment_ids: ["t1", "t9"] })),
+      topics: [{ title: "Work", points: Array.from({ length: 6 }, (_, i) => ({ text: `Point ${i}`, segment_ids: ["t1", "t9"] })) }, { title: "More", points: Array.from({ length: 6 }, (_, i) => ({ text: `More ${i}`, segment_ids: [] })) }, { title: "", points: [{ text: "dropped", segment_ids: [] }] }],
       decisions: [{ text: "Ship Monday", segment_ids: ["[t2]"] }],
       action_items: [{ text: "Fix login bug", owner_name: "Priya", due_text: "tomorrow", due_date: "2026-12-02", segment_ids: ["t1"] }, { text: "", segment_ids: [] }, { text: "Bad date", due_date: "Friday", segment_ids: [] }],
     },
     refs,
   );
-  assert.equal(parsed.keyPoints.length, 15);
+  assert.equal(parsed.topics.length, 2);
+  assert.equal(parsed.keyPoints.length, 12);
   assert.deepEqual(parsed.keyPoints[0].segment_ids, ["seg-a"]);
   assert.deepEqual(parsed.decisions[0].segment_ids, ["seg-b"]);
   assert.equal(parsed.actionItems.length, 2);
   assert.equal(parsed.actionItems[0].dueDate, "2026-12-02");
   assert.equal(parsed.actionItems[1].dueDate, null);
-  assert.throws(() => parseSummary({ overview: 1 }, refs));
+  assert.throws(() => parseNotes({ overview: 1 }, refs));
   const plan = parsePlan({ sections: [{ title: "A", items: [{ type: "user_block", block_id: "b1" }, { type: "ai_block", kind: "weird", text: "x", segment_ids: ["t2"] }, { type: "junk" }] }] }, refs);
   assert.deepEqual(plan.sections[0].items, [{ type: "user_block", block_id: "b1" }, { type: "ai_block", kind: "paragraph", text: "x", segment_ids: ["seg-b"] }]);
 });
@@ -176,6 +177,45 @@ test("access: owner full, attendee edit, shares capped at edit with the union of
   assert.equal(u.audio && u.transcript && !u.notes, true);
 });
 
+test("context precedence (plan 4.3): each row of the matrix", () => {
+  const g = (o: Partial<Parameters<typeof contextGrant>[0]>) => contextGrant({ type: "teamspace", access: "follow", guest: false, teamspaceRole: "member", pageLevel: null, ...o });
+  // teamspace follow: owner/member edit, viewer view, member-default scope; teamspace guest role and org guests nothing
+  assert.deepEqual(g({}), { level: "edit", scope: MEMBER_DEFAULT });
+  assert.equal(g({ teamspaceRole: "owner" })?.level, "edit"); // full is the meeting owner's
+  assert.equal(g({ teamspaceRole: "viewer" })?.level, "view");
+  assert.equal(g({ teamspaceRole: "guest" }), null);
+  assert.equal(g({ teamspaceRole: null }), null);
+  assert.equal(g({ guest: true }), null);
+  assert.equal(g({ access: "invitees_only" }), null);
+  // page and client: view, summary and action items; needs page access; never for guests
+  assert.deepEqual(g({ type: "page", pageLevel: "edit" }), { level: "view", scope: CONTEXT_VIEW });
+  assert.deepEqual(g({ type: "client", pageLevel: "view" }), { level: "view", scope: CONTEXT_VIEW });
+  assert.equal(g({ type: "page", pageLevel: null }), null);
+  assert.equal(g({ type: "page", pageLevel: "view", guest: true }), null);
+  assert.equal(g({ type: "page", pageLevel: "view", access: "invitees_only" }), null);
+  assert.equal(g({ type: "personal", pageLevel: "full" }), null);
+  assert.equal(g({ type: "calendar_event", pageLevel: "full" }), null);
+  // combined with the rest: max level, union of scopes, owner and attendees full
+  const ctx = g({ teamspaceRole: "viewer" });
+  assert.equal(meetingLevel({ isOwner: false, isAttendee: false, shareLevel: "edit", contextLevel: ctx?.level }), "edit");
+  assert.equal(meetingLevel({ isOwner: false, isAttendee: false, shareLevel: null, contextLevel: ctx?.level }), "view");
+  assert.equal(meetingLevel({ isOwner: false, isAttendee: false, shareLevel: null, contextLevel: null }), null);
+  assert.equal(meetingLevel({ isOwner: false, isAttendee: true, shareLevel: null, contextLevel: "view" }), "edit");
+  assert.deepEqual(meetingScope({ isOwner: false, isAttendee: false, guest: false, shares: [], context: ctx?.scope }), MEMBER_DEFAULT);
+  assert.deepEqual(meetingScope({ isOwner: false, isAttendee: false, guest: false, shares: [], context: CONTEXT_VIEW }), CONTEXT_VIEW);
+  const both = meetingScope({ isOwner: false, isAttendee: false, guest: false, shares: [{ ...CLIENT_DEFAULT, audio: true }], context: CONTEXT_VIEW })!;
+  assert.equal(both.audio && both.summary && both.action_items && !both.transcript, true);
+  assert.deepEqual(meetingScope({ isOwner: true, isAttendee: false, guest: false, shares: [], context: null }), FULL_SCOPE);
+  assert.equal(meetingScope({ isOwner: false, isAttendee: false, guest: false, shares: [], context: null }), null);
+  // defaults for "Everyone with access can open this meeting"
+  assert.equal(defaultContextAccess({ type: "teamspace" }), "follow");
+  assert.equal(defaultContextAccess({ type: "page" }), "follow");
+  assert.equal(defaultContextAccess({ type: "page", sharedWithGuest: true }), "invitees_only");
+  assert.equal(defaultContextAccess({ type: "page", restricted: true }), "invitees_only");
+  assert.equal(defaultContextAccess({ type: "client" }), "invitees_only");
+  assert.equal(defaultContextAccess({ type: "personal" }), "invitees_only");
+});
+
 test("retention: due date in the workspace time zone; reminders repeat per interval; nothing before the date", () => {
   assert.equal(deleteAfterDate(new Date("2026-12-31T20:00:00Z"), 30, "Asia/Kolkata"), "2027-01-31");
   const now = new Date("2027-02-01T04:00:00Z");
@@ -193,4 +233,28 @@ test("stream tokens: signed for one meeting, and never valid as a collab token (
   assert.equal(verifyStreamToken(t, "m2"), null);
   assert.equal(verifyCollabToken(t, process.env.COLLAB_SECRET), null);
   assert.equal(verifyStreamToken(signCollabToken({ u: "u", n: "U", p: "m1", l: "full" }, process.env.COLLAB_SECRET), "m1"), null);
+});
+
+test("phase C: reveal of agenda, join link and attendee names; the client level cap; the client preview parts", () => {
+  const none = { agenda: false, join_link: false, attendees: false };
+  assert.deepEqual(meetingReveal({ isOwner: true, isAttendee: false, shares: [] }), REVEAL_ALL);
+  assert.deepEqual(meetingReveal({ isOwner: false, isAttendee: true, shares: [none] }), REVEAL_ALL);
+  assert.deepEqual(meetingReveal({ isOwner: false, isAttendee: false, shares: [none] }), none);
+  assert.deepEqual(meetingReveal({ isOwner: false, isAttendee: false, shares: [null] }), REVEAL_ALL); // no scope row: everything default-on
+  assert.deepEqual(meetingReveal({ isOwner: false, isAttendee: false, shares: [none, { ...none, join_link: true }] }), { ...none, join_link: true }); // union
+  assert.deepEqual(meetingReveal({ isOwner: false, isAttendee: false, shares: [none], context: true }), REVEAL_ALL);
+  assert.equal(capLevel("edit", "comment"), "comment");
+  assert.equal(capLevel("view", "comment"), "view");
+  assert.equal(capLevel("comment", "view"), "view");
+  assert.equal(capLevel(null, "view"), null);
+  const parts = clientParts(CLIENT_DEFAULT, none).filter((p) => p.on).map((p) => p.id);
+  assert.deepEqual(parts, ["summary", "action_items"]);
+});
+
+test("phase F: company from an email domain (MT-7)", () => {
+  assert.equal(companyOf("neha@acme.com"), "Acme");
+  assert.equal(companyOf("neha@mail.acme-labs.co.in"), "Acme Labs");
+  assert.equal(companyOf("neha@gmail.com"), null);
+  assert.equal(companyOf(null), null);
+  assert.equal(companyOf("no-at-sign"), null);
 });

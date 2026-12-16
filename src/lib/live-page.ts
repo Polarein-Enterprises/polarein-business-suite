@@ -34,11 +34,22 @@ function useProviderFor(pageId: string) {
 /** Tell other windows the title changed. */
 export function shareTitle(pageId: string, title: string) {
   providers.get(pageId)?.document.getMap("pbs").set("title", title);
+  // Same window: the sidebar renames a page that is open here (the doc's own change only reaches other windows).
+  window.dispatchEvent(new CustomEvent("pbs:title", { detail: { pageId, title } }));
 }
 
 /** Calls `onTitle` when someone else renames this page (after the first sync, so a stale copy never wins). */
 export function useLiveTitle(pageId: string, onTitle: (t: string) => void) {
   const provider = useProviderFor(pageId);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ pageId: string; title: string }>).detail;
+      if (d.pageId === pageId) onTitle(d.title);
+    };
+    window.addEventListener("pbs:title", on);
+    return () => window.removeEventListener("pbs:title", on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageId]);
   useEffect(() => {
     if (!provider) return;
     const map = provider.document.getMap("pbs");

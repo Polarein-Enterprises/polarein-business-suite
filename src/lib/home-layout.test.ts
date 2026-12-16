@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_LAYOUT, newWidget, readLayout, resolveLayout } from "./home-layout";
 
-test("default layout: today's sections visible, the new ones hidden, ids unique", () => {
+test("default layout: the work hub visible, the rest hidden, ids unique", () => {
   const ids = DEFAULT_LAYOUT.widgets.map((w) => w.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.deepEqual(DEFAULT_LAYOUT.widgets.filter((w) => !w.hidden).map((w) => w.type), ["greeting", "teamspaces", "members", "recent", "mypages", "favorites"]);
+  assert.deepEqual(DEFAULT_LAYOUT.widgets.filter((w) => !w.hidden).map((w) => w.type), ["greeting", "tasks", "meetings", "teamspaces", "inbox", "visited", "favorites", "capture", "recent", "activity"]);
   assert.deepEqual(readLayout(DEFAULT_LAYOUT), DEFAULT_LAYOUT, "the default survives its own read");
 });
 
@@ -57,4 +57,18 @@ test("new widgets get sensible widths", () => {
   assert.equal(newWidget("component", "x", "kpi").size, 4);
   assert.equal(newWidget("component", "y", "chart").size, 8);
   assert.equal(newWidget("greeting", "z").size, 12);
+});
+
+test("old layouts migrate: widths kept, S/M/L names read, My tasks component becomes the widget, unknown types dropped", () => {
+  const l = readLayout({
+    widgets: [
+      { id: "a", type: "teamspaces", size: 8 },
+      { id: "b", type: "recent", size: "M" },
+      { id: "c", type: "members", size: "L" },
+      { id: "d", type: "component", size: 4, settings: { kind: "mytasks", config: "{}" } },
+      { id: "e", type: "calendar2" },
+    ],
+  })!;
+  assert.deepEqual(l.widgets.map((w) => [w.id, w.type, w.size]), [["a", "teamspaces", 8], ["b", "recent", 6], ["c", "members", 8], ["d", "tasks", 4]]);
+  assert.deepEqual(l.widgets[3].settings, { count: 8, undated: true });
 });

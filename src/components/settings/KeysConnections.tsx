@@ -1,0 +1,227 @@
+"use client";
+
+/*
+ * Settings ▸ Organisation ▸ Keys & connections (7.3 phase B). One hairline-divided list: AI, speech, video platforms,
+ * the rest. Secrets are write-only: the server sends "set" and the last 4 characters, never the value. Server:
+ * src/server/integration-actions.ts, lookup src/server/integrations.ts.
+ */
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { Button } from "@/components/ui/Button";
+import { Input, fieldClass } from "@/components/ui/Input";
+import { cx } from "@/components/ui/cx";
+import { maskedHint, PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
+import { disconnectGoogle, removeKeys, saveKeys, testKeys } from "@/server/integration-actions";
+import type { IntegrationView } from "@/server/integrations";
+import { updateMeetingSettings } from "@/server/meeting-actions";
+
+export type KeysProps = {
+  initial: IntegrationView[];
+  email: { mode: "off" | "smtp" | "log" };
+  storageDir: string;
+  redirectUri: string;
+  google: { email: string | null; status: string } | null;
+  defaultPlatform: PlatformId;
+  connect: string | null;
+};
+
+const GROUPS: [IntegrationView["group"], string][] = [
+  ["ai", "AI"],
+  ["speech", "Speech to text"],
+  ["video", "Video meetings"],
+  ["other", "Other"],
+];
+const STATE: Record<IntegrationView["state"], string> = { empty: "Not set up", saved: "Saved", env: "Environment variable", unreadable: "Enter again" };
+
+export function KeysConnections({ initial, email, storageDir, redirectUri, google, defaultPlatform, connect }: KeysProps) {
+  const router = useRouter();
+  const [views, setViews] = useState(initial);
+  const [platform, setPlatform] = useState(defaultPlatform);
+  const [pending, start] = useTransition();
+  const [note, setNote] = useState<string | null>(connect === "google" ? "Google connected." : connect === "failed" ? "Google didn't connect. Try again." : connect === "no-key" ? "Add the Google OAuth client first." : null);
+  const savePlatform = (p: PlatformId) => {
+    setPlatform(p);
+    start(async () => {
+      const r = await updateMeetingSettings({ defaultPlatform: p });
+      setNote(r.ok ? "Default saved." : r.error);
+    });
+  };
+  return (
+    <section aria-labelledby="keys-h" className="flex max-w-3xl flex-col gap-8">
+      <div className="flex flex-col gap-1">
+        <h2 id="keys-h" className="text-md font-semibold text-ink">
+          Keys &amp; connections
+        </h2>
+        <p className="text-sm text-ink-3">Everything PBS needs from outside services. Fields start empty; nothing is created until a key is added. Saved values are encrypted and can&rsquo;t be read back here. An environment variable is used when nothing is saved.</p>
+        {note ? (
+          <p role="status" className="text-sm text-ink-2">
+            {note}
+          </p>
+        ) : null}
+      </div>
+
+      {GROUPS.map(([g, title]) => (
+        <div key={g} className="flex flex-col">
+          <h3 className="pb-2 text-xs font-medium tracking-wide text-ink-3 uppercase">{title}</h3>
+          <div className="divide-y divide-line border-y border-line">
+            {views
+              .filter((v) => v.group === g)
+              .map((v) => (
+                <Provider key={v.id} v={v} onViews={setViews} redirectUri={redirectUri} google={google} onDone={() => router.refresh()} />
+              ))}
+            {g === "video" ? (
+              <div className="flex flex-col gap-2 py-4">
+                <label htmlFor="default-platform" className="text-sm font-medium text-ink">
+                  Default video platform
+                </label>
+                <select id="default-platform" value={platform} disabled={pending} onChange={(e) => savePlatform(e.target.value as PlatformId)} className={cx(fieldClass, "border-line-input h-11 max-w-xs px-2 text-base min-[768px]:h-8")}>
+                  {PLATFORM_IDS.map((p) => (
+                    <option key={p} value={p}>
+                      {PLATFORM_LABEL[p]}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-sm text-ink-3">What New meeting uses until a person picks another. It remembers each person&rsquo;s last choice.</p>
+              </div>
+            ) : null}
+            {g === "other" ? (
+              <>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 py-4">
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="text-sm font-medium text-ink">Email</span>
+                    <span className="text-sm text-ink-3">Invitations by email are opt-in. {email.mode === "off" ? "Not set up." : email.mode === "smtp" ? "SMTP is set up." : "Log only (development)."}</span>
+                  </div>
+                  <Link href="/settings/organisation/email" className="text-sm font-medium text-accent underline-offset-4 hover:underline">
+                    Open Email settings
+                  </Link>
+                </div>
+                <div className="flex flex-col gap-0.5 py-4">
+                  <span className="text-sm font-medium text-ink">Recording storage</span>
+                  <span className="text-sm text-ink-3">
+                    Audio is stored on this server&rsquo;s disk at <code className="rounded-xs bg-hover px-1 text-xs">{storageDir}</code>. Change it with MEETINGS_DATA_DIR in .env.
+                  </span>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function Provider({ v, onViews, redirectUri, google, onDone }: { v: IntegrationView; onViews: (v: IntegrationView[]) => void; redirectUri: string; google: KeysProps["google"]; onDone: () => void }) {
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(v.fields.filter((f) => !f.secret).map((f) => [f.key, f.value])));
+  const [replacing, setReplacing] = useState<Record<string, boolean>>({});
+  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  const [pending, start] = useTransition();
+  const set = (k: string, x: string) => setVals((s) => ({ ...s, [k]: x }));
+  const anySaved = v.state === "saved" || v.state === "unreadable";
+  const run = (f: () => Promise<{ ok: true; data: IntegrationView[] | { result: { ok: boolean; message: string }; views: IntegrationView[] } } | { ok: false; error: string }>, done: string) =>
+    start(async () => {
+      setStatus(null);
+      const r = await f();
+      if (!r.ok) return setStatus({ text: r.error, error: true });
+      const views = Array.isArray(r.data) ? r.data : r.data.views;
+      onViews(views);
+      const nv = views.find((x) => x.id === v.id);
+      if (nv) setVals(Object.fromEntries(nv.fields.filter((x) => !x.secret).map((x) => [x.key, x.value])));
+      setReplacing({});
+      setStatus(Array.isArray(r.data) ? { text: done } : { text: r.data.result.message, error: !r.data.result.ok });
+      onDone();
+    });
+  const save = () => {
+    const body: Record<string, string> = {};
+    for (const f of v.fields) {
+      const x = (vals[f.key] ?? "").trim();
+      if (x) body[f.key] = x;
+    }
+    run(() => saveKeys(v.id, body), "Saved");
+  };
+  const secretInputs = v.fields.filter((f) => f.secret);
+  const hasNewSecret = secretInputs.some((f) => (vals[f.key] ?? "").trim());
+  const hasNewPublic = v.fields.some((f) => !f.secret && (vals[f.key] ?? "") !== f.value);
+  return (
+    <div className="flex flex-col gap-3 py-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <h4 className="text-sm font-semibold text-ink">{v.label}</h4>
+        <span className={cx("text-xs", v.state === "empty" ? "text-ink-3" : v.state === "unreadable" ? "text-danger-ink" : "text-ink-2")}>
+          {STATE[v.state]}
+          {v.lastTestedAt ? (v.lastTestOk ? " · test passed" : " · test failed") : ""}
+        </span>
+      </div>
+      <p className="text-sm text-ink-3">
+        {v.blurb} <span className="whitespace-nowrap">Used for: {v.usedBy}.</span>
+      </p>
+      {v.state === "unreadable" ? <p className="text-sm text-danger-ink">The saved value can&rsquo;t be read because APP_SECRET changed. Enter it again.</p> : null}
+      <div className="grid gap-3 min-[640px]:grid-cols-2">
+        {v.fields.map((f) => {
+          const id = `k-${v.id}-${f.key}`;
+          const showMask = f.secret && f.set && !replacing[f.key] && !(vals[f.key] ?? "");
+          return (
+            <div key={f.key} className="flex min-w-0 flex-col gap-1.5">
+              <label htmlFor={id} className="text-sm font-medium text-ink-2">
+                {f.label}
+              </label>
+              {showMask ? (
+                <div className="flex items-center gap-2">
+                  <span id={id} className="num flex h-8 min-w-0 flex-1 items-center rounded-sm border border-line bg-hover px-2.5 text-sm text-ink-2">
+                    {maskedHint(f.hint)}
+                  </span>
+                  <Button size="sm" variant="secondary" onClick={() => setReplacing((s) => ({ ...s, [f.key]: true }))}>
+                    Replace
+                  </Button>
+                </div>
+              ) : (
+                <Input id={id} type={f.secret ? "password" : "text"} value={vals[f.key] ?? ""} onChange={(e) => set(f.key, e.target.value)} placeholder={f.placeholder ?? ""} autoComplete="off" spellCheck={false} data-1p-ignore />
+              )}
+              {f.env && v.state === "env" && f.set ? <p className="text-xs text-ink-3">Using environment variable {f.env}.</p> : f.env ? <p className="text-xs text-ink-3">Falls back to {f.env}.</p> : null}
+            </div>
+          );
+        })}
+      </div>
+      {v.id === "google" ? (
+        <div className="flex flex-col gap-2 text-sm text-ink-3">
+          <p>
+            Redirect address to register in Google Cloud Console: <code className="rounded-xs bg-hover px-1 text-xs break-all">{redirectUri}</code>
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {google?.status === "connected" ? (
+              <>
+                <span className="text-ink-2">Your account{google.email ? `: ${google.email}` : ""} is connected.</span>
+                <Button size="sm" variant="secondary" onClick={() => start(async () => void (await disconnectGoogle(), onDone()))}>
+                  Disconnect
+                </Button>
+              </>
+            ) : v.state === "saved" || v.state === "env" ? (
+              <Button size="sm" variant="secondary" onClick={() => (window.location.href = "/api/connections/google?return=/settings/organisation/keys")}>
+                Connect my Google account
+              </Button>
+            ) : (
+              <span>Save the client ID and secret to connect your Google account.</span>
+            )}
+          </div>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="primary" onClick={save} disabled={pending || !(hasNewSecret || hasNewPublic)}>
+          Save
+        </Button>
+        {v.testable ? (
+          <Button size="sm" variant="secondary" onClick={() => run(() => testKeys(v.id), "")} disabled={pending || v.state === "empty"} title={v.state === "empty" ? "Add a key first" : undefined}>
+            Test connection
+          </Button>
+        ) : null}
+        {anySaved ? (
+          <Button size="sm" variant="ghost" onClick={() => run(() => removeKeys(v.id), "Removed")} disabled={pending}>
+            Remove
+          </Button>
+        ) : null}
+        <p role="status" aria-live="polite" className={cx("text-sm", status?.error ? "text-danger-ink" : "text-ink-3")}>
+          {status?.text ?? (v.lastTestError && !v.lastTestOk ? v.lastTestError : "")}
+        </p>
+      </div>
+    </div>
+  );
+}

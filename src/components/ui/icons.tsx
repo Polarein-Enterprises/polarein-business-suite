@@ -354,6 +354,13 @@ export const IconMeetings = make(
     <path d="M10 14.75v2.5" />
   </>,
 );
+export const IconVideo = make(
+  "IconVideo",
+  <>
+    <rect x="2.75" y="5.25" width="10.5" height="9.5" rx="2" />
+    <path d="M13.25 8.6l4-2.35v7.5l-4-2.35" />
+  </>,
+);
 export const IconInbox = make(
   "IconInbox",
   <>

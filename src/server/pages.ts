@@ -6,6 +6,7 @@ import { pageStats } from "@/lib/teamspace";
 import { atLeast, effectiveAccess, roleLevel, type ChainNode, type Level } from "@/lib/access";
 import { canEdit, type TeamspaceRole } from "@/lib/teamspace-roles";
 import { canManageTeamspace } from "@/lib/access";
+import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
 import { createTeamspaceError, manageTeamspaceError, teamsForTeamspace } from "./teamspace-access";
 import type { CurrentUser } from "./session";
@@ -172,7 +173,7 @@ export async function getSidebar(user: CurrentUser) {
   const [tsRows, pageRows, favRows, people, cantCreate] = await Promise.all([
     tsIds.length
       ? db
-          .select({ id: teamspaces.id, name: teamspaces.name, iconEmoji: teamspaces.iconEmoji, iconUrl: teamspaces.iconUrl, position: teamspaceMembers.sidebarPosition, showProgress: teamspaces.showProgress })
+          .select({ id: teamspaces.id, name: teamspaces.name, iconEmoji: teamspaces.iconEmoji, iconUrl: teamspaces.iconUrl, position: teamspaceMembers.sidebarPosition, showProgress: teamspaces.showProgress, role: teamspaceMembers.role })
           .from(teamspaces)
           .innerJoin(teamspaceMembers, and(eq(teamspaceMembers.teamspaceId, teamspaces.id), eq(teamspaceMembers.userId, user.id)))
           .where(inArray(teamspaces.id, tsIds))
@@ -202,11 +203,15 @@ export async function getSidebar(user: CurrentUser) {
   const open = pageRows.filter((p) => levels.get(p.id));
   const openIds = new Set(open.map((p) => p.id));
   const inSidebar = (p: (typeof open)[number]) => (p.teamspaceId ? tsIds.includes(p.teamspaceId) : p.ownerId === user.id);
-  const list = open.filter(inSidebar).map(({ ownerId: _o, accessRestricted: _r, ...p }) => ({ ...p, parentId: p.parentId && openIds.has(p.parentId) ? p.parentId : null }));
+  const list = open.filter(inSidebar).map(({ ownerId: _o, accessRestricted: _r, ...p }) => ({ ...p, canEdit: atLeast(levels.get(p.id), "edit"), parentId: p.parentId && openIds.has(p.parentId) ? p.parentId : null }));
   const shared = open.filter((p) => !inSidebar(p) && !(p.parentId && openIds.has(p.parentId))).map((p) => ({ id: p.id, title: p.title, iconEmoji: p.iconEmoji, position: p.position, kind: p.kind }));
   return {
-    teamspaces: tsRows,
+    /** `canManage`: rename, change icon, settings (teamspace owner, or organisation owner/admin). */
+    teamspaces: tsRows.map(({ role, ...t }) => ({ ...t, canManage: canManageTeamspace(user.role, role), canEdit: canEdit(role) })),
     pages: list,
+    meId: user.id,
+    /** Organisation owner/admin: may archive a teamspace (updateOrgTeamspace). */
+    isAdmin: canManageOrg(user.role),
     shared,
     favorites: favRows,
     people,

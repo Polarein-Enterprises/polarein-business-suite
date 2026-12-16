@@ -220,6 +220,13 @@ export function MeetingSettingsPage({
           <p className="text-sm text-ink-3">Backups taken before audio is deleted keep it until they expire.</p>
         </Section>
 
+        <Section title="Ask across meetings" hint="A search box on the Meetings page that answers questions from past meetings the person can open, with links to where it was said. Needs an Anthropic key to write the answer. Clients never see it.">
+          <label className="flex items-center gap-2 text-base text-ink">
+            <input type="checkbox" checked={v.askEnabled} onChange={(e) => put("askEnabled", e.target.checked)} className="size-4 accent-(--accent)" />
+            Let members ask questions across meetings
+          </label>
+        </Section>
+
         <Section title="Limits">
           <div className="grid gap-4 min-[640px]:grid-cols-2">
             {num("maxMeetingMinutes", "Longest recording (minutes)", 30, 360, "Recording stops by itself after this.")}

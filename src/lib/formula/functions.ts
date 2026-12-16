@@ -191,10 +191,10 @@ export function num(v: FValue, fn: string): number {
   return fail(`${fn} needs a number, but got ${kindOf(v)}.${isText(v) ? " Use toNumber() to turn text into a number." : ""}`);
 }
 const txt = (v: FValue, fn: string): string => (v === null ? "" : isText(v) ? toText(v) : fail(`${fn} needs text, but got ${kindOf(v)}. Use format() to turn it into text.`));
-const arr = (v: FValue, fn: string): FValue[] => (v === null ? [] : Array.isArray(v) ? v : fail(`${fn} needs a list, but got ${kindOf(v)}.`));
+export const arr = (v: FValue, fn: string): FValue[] => (v === null ? [] : Array.isArray(v) ? v : fail(`${fn} needs a list, but got ${kindOf(v)}.`));
 const date = (v: FValue, fn: string): FDate | null => (v === null ? null : isDate(v) ? v : fail(`${fn} needs a date, but got ${kindOf(v)}.`));
-const checkNum = (n: number): number => (Number.isFinite(n) ? n : fail(Number.isNaN(n) ? "The result isn't a number." : "The result is too large."));
-const nums = (args: FValue[], fn: string): number[] => args.flatMap((a): number[] => (Array.isArray(a) ? nums(a, fn) : a === null ? [] : [num(a, fn)]));
+export const checkNum = (n: number): number => (Number.isFinite(n) ? n : fail(Number.isNaN(n) ? "The result isn't a number." : "The result is too large."));
+export const nums = (args: FValue[], fn: string): number[] => args.flatMap((a): number[] => (Array.isArray(a) ? nums(a, fn) : a === null ? [] : [num(a, fn)]));
 
 /* comparison and equality */
 export function eq(a: FValue, b: FValue): boolean {
@@ -262,7 +262,15 @@ const styleArgs = (a: FValue[], fn: string) =>
 /* ---------- the function table ---------- */
 
 /** Runtime context the impls can read. */
-export type Cx = { now: number; tz: string; rowId: string };
+export type Cx = {
+  now: number;
+  tz: string;
+  rowId: string;
+  /** Work left for this run (every lambda call spends one) and the time it must finish by; see eval.ts. */
+  budget?: { left: number; until: number };
+  /** Page calculations only: a table's column by table and property name, and its row count. */
+  tables?: { column: (table: string, prop: string) => FValue; rows: (table: string) => number };
+};
 type Lambda = (current: FValue, index: number) => FValue;
 type Thunk = () => FValue;
 export type ParamKind = Exclude<Kind, "empty" | "any"> | "list" | "any";
@@ -274,21 +282,23 @@ export type Fn = {
   /** Every arg arrives as a thunk (if, ifs, and, or). */
   lazy?: true;
   volatile?: true;
+  /** Only page calculations can use it (column, rowCount); hidden from table formulas. */
+  pageOnly?: true;
   help: string;
   returns: (args: T[]) => T;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   impl: (args: any[], cx: Cx) => FValue;
 };
 
-const p = (name: string, ...t: ParamKind[]): Param => ({ name, t: t.length ? t : ["any"] });
-const opt = (name: string, ...t: ParamKind[]): Param => ({ ...p(name, ...t), optional: true });
-const lam = (name: string): Param => ({ name, t: ["any"], lambda: true });
-const ret = (t: T) => () => t;
+export const p = (name: string, ...t: ParamKind[]): Param => ({ name, t: t.length ? t : ["any"] });
+export const opt = (name: string, ...t: ParamKind[]): Param => ({ ...p(name, ...t), optional: true });
+export const lam = (name: string): Param => ({ name, t: ["any"], lambda: true });
+export const ret = (t: T) => () => t;
 const elem = (args: T[]): T => (args[0]?.k === "list" ? args[0].of : ANY);
 const same = (args: T[]): T => args[0] ?? ANY;
 const firstNonEmpty = (args: T[], from = 0): T => args.slice(from).reduce<T>((acc, t) => unify(acc, t) ?? ANY, EMPTY);
 
-const numFn = (help: string, f: (n: number) => number): Fn => ({
+export const numFn = (help: string, f: (n: number) => number): Fn => ({
   params: [p("number", "number")],
   help,
   returns: ret(N),
@@ -303,14 +313,14 @@ const datePart = (help: string, f: (d: Date) => number): Fn => ({
     return d ? f(new Date(ms(d.start))) : null;
   },
 });
-const aggregate = (help: string, f: (xs: number[]) => number | null): Fn => ({
+export const aggregate = (help: string, f: (xs: number[]) => number | null): Fn => ({
   params: [p("numbers", "number", "list")],
   variadic: true,
   help,
   returns: ret(N),
   impl: (args) => f(nums(args, help.split("(")[0])),
 });
-const listFn = (help: string, returns: (args: T[]) => T, f: (xs: FValue[], fn: Lambda) => FValue): Fn => ({
+export const listFn = (help: string, returns: (args: T[]) => T, f: (xs: FValue[], fn: Lambda) => FValue): Fn => ({
   params: [p("list", "list"), lam("condition")],
   help,
   returns,
@@ -331,7 +341,8 @@ const dateShift = (sign: 1 | -1, help: string): Fn => ({
   },
 });
 
-export const FUNCS: Record<string, Fn> = {
+/** The base table; the maths functions are added in funcs.ts (import FUNCS from there). */
+export const BASE_FUNCS: Record<string, Fn> = {
   /* logic */
   if: {
     params: [p("condition", "boolean"), p("then"), opt("else")],

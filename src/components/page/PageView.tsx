@@ -19,6 +19,7 @@ import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButt
 import { PageMenu, type SetOption } from "@/components/page-tools/PageMenu";
 import { PagePresence } from "@/components/page-tools/PagePresence";
 import { PageStats } from "@/components/page-tools/PageStats";
+import { SELECT_ALL_BLOCKS_EVENT, titleStep } from "@/lib/select-all";
 import { shareTitle, useLiveTitle } from "@/lib/live-page";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendButton } from "@/components/share/SendDialog";
@@ -180,6 +181,7 @@ function PageViewInner({
   publicLink = null,
   exportOff = false,
   titleLock,
+  titleAdornment,
 }: {
   page: { id: string; title: string; iconEmoji: string | null; inTrash: boolean };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -196,6 +198,8 @@ function PageViewInner({
   properties?: ReactNode;
   /** The row's title is derived from the table's title column or template: read-only here; `raw` is the unformatted values to show instead. */
   titleLock?: { from: string; raw: string | null };
+  /** Sits right after the title, on its first line (a row's Repeat button). */
+  titleAdornment?: ReactNode;
   /** My access (7.6): below edit the page is read-only; comment keeps commenting. */
   level?: Level;
   /** The live public link's level, for the "anyone with the link" banner (7.6.12). */
@@ -356,6 +360,15 @@ function PageViewInner({
               readOnly={locked || Boolean(titleLock)}
               onChange={(e) => saveTitle(e.target.value)}
               onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a") {
+                  // First press: the title's text (native). Second: every block of the page, the title copied with them.
+                  const t = e.currentTarget;
+                  if (titleStep({ value: t.value, start: t.selectionStart, end: t.selectionEnd }) === "text") return;
+                  e.preventDefault();
+                  t.blur();
+                  window.dispatchEvent(new CustomEvent(SELECT_ALL_BLOCKS_EVENT, { detail: { title: t.value } }));
+                  return;
+                }
                 if (e.key === "Enter") {
                   e.preventDefault();
                   document.querySelector<HTMLElement>("[data-page-body] .bn-editor")?.focus();
@@ -367,6 +380,7 @@ function PageViewInner({
               style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
               className="min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
             />
+            {titleAdornment ? <div className="flex h-[1lh] shrink-0 items-center text-page-title"><span className="text-base">{titleAdornment}</span></div> : null}
             </div>
           </CoverHero>
           {titleLock ? <p className="text-sm text-ink-3">This title comes from {titleLock.from}. {titleLock.raw ? "Showing the unformatted values. " : ""}Edit it there.</p> : null}
@@ -390,10 +404,10 @@ function PageViewInner({
   );
 }
 
-/** A new, untitled page opens in Edit (there is nothing to present yet); every other page opens in Present. */
+/** Every page opens in Edit; View (Present) is one E away. */
 export function PageView(props: Parameters<typeof PageViewInner>[0]) {
   return (
-    <PageModeProvider canEdit={atLeast(props.level ?? "edit", "edit")} initial={props.page.title || props.page.inTrash ? "present" : "edit"}>
+    <PageModeProvider canEdit={atLeast(props.level ?? "edit", "edit")}>
       <PageViewInner {...props} />
     </PageModeProvider>
   );
