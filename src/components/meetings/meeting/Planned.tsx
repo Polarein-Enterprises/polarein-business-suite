@@ -163,7 +163,7 @@ function BeginForm({ view, consentText, onDone }: { view: View; consentText: str
           <Button variant="ghost">Cancel</Button>
         </DialogClose>
         <Button type="submit" variant="primary" disabled={!consent || Boolean(busy)}>
-          {busy === "rec" ? "Starting…" : "Begin recording"}
+          {busy === "rec" ? "Starting…" : "Start recording"}
         </Button>
       </div>
     </form>

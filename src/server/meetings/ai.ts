@@ -36,6 +36,7 @@ export async function callTool(workspaceId: string, { tool, ...body }: { tool: s
   const json = (await res.json().catch(() => ({}))) as { content?: { type: string; name?: string; input?: unknown }[]; usage?: ClaudeUsage; error?: { type?: string; message?: string } };
   if (!res.ok) {
     const msg = json.error?.message ?? "";
+    console.error(`[meetings] Claude ${res.status} ${json.error?.type ?? ""}: ${msg.slice(0, 300)}`); // the API's error text only, never the request
     if (res.status === 401 || res.status === 403) throw new ClaudeError("The AI key was refused. An Admin should check the key in Settings ▸ Keys & connections.", false);
     if (/credit|billing/i.test(msg)) throw new ClaudeError("The AI service is not available right now. An Admin should check the Claude account.", false);
     if (res.status === 404 || (res.status === 400 && /model/i.test(msg))) throw new ClaudeError("The AI model in Settings ▸ Meetings isn't available. An Admin should pick another.", false);

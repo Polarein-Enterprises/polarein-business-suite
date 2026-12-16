@@ -80,7 +80,8 @@ export function Summary({ view, startOf, onJump, onChanged, notify, fail }: { vi
   };
 
   const pending = status === "queued" || status === "running";
-  const failed = status === "failed" || latest?.status === "failed";
+  const tooShort = latest?.status === "failed" && latest.error === "Not enough conversation to summarize." && !s;
+  const failed = !tooShort && (status === "failed" || latest?.status === "failed");
   const canWrite = canEdit && view.meeting.status === "ready";
   const header = (
     <div className="flex flex-wrap items-center gap-2">
@@ -167,6 +168,7 @@ export function Summary({ view, startOf, onJump, onChanged, notify, fail }: { vi
         </div>
       ) : null}
       {pending ? <p className="flex items-center gap-2 text-sm text-ink-3"><span className="size-2 animate-pulse rounded-full bg-accent" />Writing the notes…</p> : null}
+      {tooShort ? <p className="text-sm text-ink-3">Too short to summarise.</p> : null}
       {failed && !pending ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-sm bg-danger-soft px-3 py-2 text-sm text-danger-ink">
           <span className="min-w-0 flex-1">{latest?.error ?? "The notes couldn't be written."}</span>

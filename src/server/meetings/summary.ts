@@ -122,7 +122,8 @@ export async function requestSummary(user: User | null, meetingId: string, trigg
       requestedBy,
     })
     .returning();
-  await db.update(meetings).set({ summaryStatus: short ? "failed" : "queued" }).where(eq(meetings.id, meetingId));
+  // Too short is a quiet note on the page, not a failed meeting: the meeting keeps summary_status none.
+  await db.update(meetings).set({ summaryStatus: short ? "none" : "queued" }).where(eq(meetings.id, meetingId));
   if (!short) await enqueue(db, "summarize", { summaryId: row.id }, { dedupe: `summarize:${meetingId}` });
   return { status: short ? ("too_short" as const) : ("queued" as const), summaryId: row.id };
 }

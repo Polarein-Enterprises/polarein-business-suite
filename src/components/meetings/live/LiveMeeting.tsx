@@ -115,22 +115,29 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
     setCapturing(true);
     try {
       await r.start(view.meeting.status === "paused");
-    } catch {
+    } catch (e) {
+      console.error("[meetings] recorder start failed", e);
       fail("Couldn't start recording in this browser.");
     }
   }, [rec, view.id, view.meeting.status, onMessage, onSocket, fail]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Owner with a handle from the Start dialog records at once; everyone else watches.
+  // Owner with a handle from the Start dialog records at once; everyone else watches. React's development double
+  // mount runs this effect twice: the handle is kept in a ref and the recorder is only disposed when the view is
+  // really gone (a deferred check), or the first cleanup would stop the microphone the recorder just started.
+  const taken = useRef<ReturnType<typeof takePendingCapture> | undefined>(undefined);
+  const alive = useRef(false);
   useEffect(() => {
-    const handle = owner ? takePendingCapture(view.id) : null;
-    if (handle) {
-      void startCapture(handle);
-      return () => recorder.current?.dispose();
+    alive.current = true;
+    if (taken.current === undefined) taken.current = owner ? takePendingCapture(view.id) : null;
+    const gone = () => void setTimeout(() => !alive.current && recorder.current?.dispose(), 0);
+    if (taken.current) {
+      if (!recorder.current) void startCapture(taken.current);
+      return () => { alive.current = false; gone(); };
     }
     if (!canWatch) return;
     const w = connectGateway(view.id, "watch", { onMessage, onState: onSocket });
     const poll = setInterval(() => router.refresh(), 20_000); // pause/resume by the owner
-    return () => (w.close(), clearInterval(poll), recorder.current?.dispose());
+    return () => { alive.current = false; w.close(); clearInterval(poll); gone(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

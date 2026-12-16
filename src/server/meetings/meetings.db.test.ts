@@ -303,7 +303,8 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
       await db.update(meetingJobs).set({ runAt: new Date() }).where(eq(meetingJobs.status, "queued"));
       await drain();
       const [um] = await db.select().from(meetings).where(eq(meetings.id, up.meetingId));
-      if (um.status === "ready" && ["ready", "failed"].includes(um.summaryStatus)) break;
+      const [us] = await db.select().from(meetingSummaries).where(eq(meetingSummaries.meetingId, up.meetingId));
+      if (um.status === "ready" && us && ["ready", "failed"].includes(us.status)) break;
       await new Promise((r) => setTimeout(r, 300));
     }
     const uv = await svc.getMeeting(owner, up.meetingId);
@@ -311,7 +312,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.equal(uv.meeting.status, "ready");
     assert.ok((uv.transcript?.segmentCount ?? 0) > 0);
     // A few seconds of tone is under 30 s of speech with no notes: the summary is refused as too short (Summary logic 3).
-    assert.equal(uv.meeting.summaryStatus, "failed");
+    assert.equal(uv.meeting.summaryStatus, "none"); // quiet: the page says "Too short to summarise", the meeting is not "Summary failed"
     assert.equal((await db.select().from(meetingSummaries).where(eq(meetingSummaries.meetingId, up.meetingId)))[0].error, "Not enough conversation to summarize.");
     assert.ok(uv.recordings[0].deleteAfter);
   } finally {
