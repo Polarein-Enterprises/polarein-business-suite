@@ -6,6 +6,7 @@
  */
 import type { PartialBlock } from "@blocknote/core";
 import type { PageOptions } from "./page-options";
+import { uuid } from "./uuid";
 
 export type TemplatePage = {
   key: string;
@@ -63,7 +64,7 @@ export const BUILTIN_PAGE_TEMPLATES: BuiltinPageTemplate[] = [
  * Nodes in parent-before-child order with fresh ids, ready to insert. A node whose parent isn't in the list
  * is a top-level page; nodes caught in a parent cycle are dropped. Used for templates and Markdown import.
  */
-export function instantiatePages<T extends { key: string; parent: string | null }>(nodes: T[], newId: () => string = () => crypto.randomUUID()) {
+export function instantiatePages<T extends { key: string; parent: string | null }>(nodes: T[], newId: () => string = () => uuid()) {
   const ids = new Map(nodes.map((n) => [n.key, newId()]));
   const kids = new Map<string | null, T[]>();
   for (const n of nodes) {

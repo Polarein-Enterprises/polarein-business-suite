@@ -44,6 +44,7 @@ import { DEFAULT_CALC, nextName, stringifyCalc } from "@/lib/calc";
 import { DEFAULT_GRAPH } from "@/lib/calc/graph";
 import { calcBlocksOf } from "./calc/store";
 import { tableSeed, type SimpleTableContent } from "@/lib/simple-table";
+import { uuid } from "@/lib/uuid";
 
 /* Icons, drawn on Reckon's 20 × 20 grid with a 1.6 stroke ------------------------------------------- */
 
@@ -448,7 +449,7 @@ export function mentionItems(editor: PageEditor | BlockNoteEditor<any, any, any>
   const q = norm(query.trim());
   const hit = (...s: (string | null | undefined)[]) => !q || s.some((x) => x && norm(x).includes(q));
   const insert = (kind: "user" | "page" | "date", id: string, label: string) => () =>
-    editor.insertInlineContent([{ type: "mention", props: { kind, id, label, mid: crypto.randomUUID(), by: dir.me.id } } as never, " "]);
+    editor.insertInlineContent([{ type: "mention", props: { kind, id, label, mid: uuid(), by: dir.me.id } } as never, " "]);
 
   const people = dir.people
     .filter((p) => hit(p.name, p.email))

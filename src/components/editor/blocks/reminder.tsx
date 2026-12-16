@@ -10,6 +10,7 @@ import { createReactInlineContentSpec, type DefaultReactSuggestionItem } from "@
 import { useEffect, useRef } from "react";
 import { IconClock } from "@/components/ui/icons";
 import { parseRemind, remindLabel } from "@/lib/reminders";
+import { uuid } from "@/lib/uuid";
 
 /** "2026-12-14T15:30" in local time, for a datetime-local input. */
 const toLocalInput = (iso: string) => {
@@ -63,7 +64,7 @@ export function reminderItems(editor: BlockNoteEditor<any, any, any>, me: string
   const m = /^rem(?:i(?:n(?:d(?:\s+(.*))?)?)?)?$/i.exec(query.trim());
   if (!m || !("reminder" in editor.schema.inlineContentSchema)) return [];
   const now = new Date();
-  const insert = (at: string) => () => editor.insertInlineContent([{ type: "reminder", props: { at, mid: crypto.randomUUID(), by: me } } as never, " "]);
+  const insert = (at: string) => () => editor.insertInlineContent([{ type: "reminder", props: { at, mid: uuid(), by: me } } as never, " "]);
   const parsed = m[1] ? parseRemind(m[1], now) : null;
   const tomorrow9 = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9);
   const presets = parsed

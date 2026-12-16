@@ -25,6 +25,7 @@ import { useMotionPref } from "@/lib/motion";
 import type { Kind } from "@/lib/components";
 import { FrameCtx, Section, type HomeData } from "./widgets";
 import { WidgetBody, widgetSettings, widgetTitle } from "./registry";
+import { uuid } from "@/lib/uuid";
 
 /** Width on the grid (container queries on it): phone, one column; tablet, two (S and M side by side, L and Full alone); desktop, the 12 columns. */
 const SPAN: Record<Size, string> = {
@@ -104,7 +105,7 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
 
   const add = (type: WidgetType, kind?: Kind) => {
     const hidden = type !== "component" ? layout.widgets.find((w) => w.type === type && w.hidden) : undefined;
-    const w = hidden ? { ...hidden, hidden: false } : newWidget(type, crypto.randomUUID().slice(0, 8), kind);
+    const w = hidden ? { ...hidden, hidden: false } : newWidget(type, uuid().slice(0, 8), kind);
     change({ widgets: hidden ? layout.widgets.map((x) => (x.id === w.id ? w : x)) : [...layout.widgets, w] });
     requestAnimationFrame(() => document.getElementById(`widget-${w.id}`)?.scrollIntoView({ block: "nearest", behavior: motion === "full" ? "smooth" : "auto" }));
   };

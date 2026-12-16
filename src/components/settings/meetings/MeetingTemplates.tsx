@@ -22,10 +22,11 @@ import { cx } from "@/components/ui/cx";
 import { Section, selectClass } from "../org/autosave";
 import type { TargetRow, TemplateRow } from "./MeetingSettings";
 import { sortIds, useSortEnd, useSortRow } from "./sortable";
+import { uuid } from "@/lib/uuid";
 
 const KINDS: Record<TemplateSection["kind"], string> = { text: "Paragraph", list: "Bullets", decisions: "Decisions", action_items: "Action items" };
 const TOKENS = ["{template}", "{date}", "{time}", "{project}"];
-const newId = () => `s${crypto.randomUUID().slice(0, 8)}`;
+const newId = () => `s${uuid().slice(0, 8)}`;
 type Draft = Omit<TemplateRow, "id" | "useCount"> & { id?: string };
 const blank: Draft = {
   name: "",

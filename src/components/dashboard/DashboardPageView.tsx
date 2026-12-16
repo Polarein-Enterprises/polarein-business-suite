@@ -35,6 +35,7 @@ import { atLeast, type Level } from "@/lib/access";
 import { useLiveTitle } from "@/lib/live-page";
 import { DEFAULTS } from "@/lib/components";
 import type { DashboardWidget } from "@/lib/dashboards";
+import { uuid } from "@/lib/uuid";
 
 const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level; commentsOnly?: boolean }>;
 
@@ -102,7 +103,7 @@ function DashboardPageViewInner({
   const fail = (error: string) => show(error);
 
   const addWidget = (kind: DashboardWidget["kind"]) => {
-    const widget: DashboardWidget = { id: crypto.randomUUID().slice(0, 8), kind, span: kind === "view" ? 2 : 1, config: { ...DEFAULTS } };
+    const widget: DashboardWidget = { id: uuid().slice(0, 8), kind, span: kind === "view" ? 2 : 1, config: { ...DEFAULTS } };
     setWidgets((ws) => [...ws, widget]);
     start(async () => {
       const r = await addDashboardWidget(page.id, widget);

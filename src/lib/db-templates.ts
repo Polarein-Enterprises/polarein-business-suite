@@ -12,6 +12,7 @@ import type { OptionColor, PropConfig, PropOption, PropType } from "./props/type
 import type { ViewSpec } from "./views/spec";
 import { SALARY_TEMPLATE } from "./templates/salary";
 import { CATEGORIES, CLASSIC, LIBRARY, type TemplateCategory } from "./templates/library";
+import { uuid } from "./uuid";
 
 export { CATEGORIES, type TemplateCategory };
 
@@ -165,7 +166,7 @@ export type Instantiated = { icon: string | null; props: (DefProp & { options: P
  * Option ids stay as they are: they only need to be unique within their column. Values for columns that no
  * longer exist are dropped.
  */
-export function instantiate(def: Definition, newId: () => string = () => crypto.randomUUID()): Instantiated {
+export function instantiate(def: Definition, newId: () => string = () => uuid()): Instantiated {
   const ids = new Map(def.props.map((p) => [p.id, newId()]));
   return {
     icon: def.icon,
