@@ -138,15 +138,15 @@ test("prompts: cached transcript block, both tools on both calls, forced tool; p
   assert.match(e.messages[0].content, /\[b1\] Note 1/);
   const parsed = parseNotes(
     {
-      overview: "Daily scrum.",
-      topics: [{ title: "Work", points: Array.from({ length: 6 }, (_, i) => ({ text: `Point ${i}`, segment_ids: ["t1", "t9"] })) }, { title: "More", points: Array.from({ length: 6 }, (_, i) => ({ text: `More ${i}`, segment_ids: [] })) }, { title: "", points: [{ text: "dropped", segment_ids: [] }] }],
+      headlines: [{ heading: "Work is on track", bullets: Array.from({ length: 5 }, (_, i) => ({ text: `Point ${i}`, segment_ids: ["t1", "t9"] })) }, { heading: "", bullets: [{ text: "dropped", segment_ids: [] }] }],
       decisions: [{ text: "Ship Monday", segment_ids: ["[t2]"] }],
       action_items: [{ text: "Fix login bug", owner_name: "Priya", due_text: "tomorrow", due_date: "2026-12-02", segment_ids: ["t1"] }, { text: "", segment_ids: [] }, { text: "Bad date", due_date: "Friday", segment_ids: [] }],
+      key_facts: [],
     },
     refs,
   );
-  assert.equal(parsed.topics.length, 2);
-  assert.equal(parsed.keyPoints.length, 12);
+  assert.equal(parsed.topics.length, 1);
+  assert.equal(parsed.keyPoints.length, 2, "two bullets per headline at most");
   assert.deepEqual(parsed.keyPoints[0].segment_ids, ["seg-a"]);
   assert.deepEqual(parsed.decisions[0].segment_ids, ["seg-b"]);
   assert.equal(parsed.actionItems.length, 2);

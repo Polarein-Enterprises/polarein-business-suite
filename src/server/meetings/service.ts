@@ -1093,6 +1093,8 @@ export async function getMeeting(user: User, meetingId: string) {
     db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true))),
     db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, m.ownerUserId)),
   ]);
+  const [pg] = await db.select({ editedAt: pages.lastEditedAt, props: pages.props }).from(pages).where(eq(pages.id, meetingId));
+  const notesAt = typeof pg?.props?.notesAt === "number" ? pg.props.notesAt : null;
   const [latest] = await db.select({ status: meetingSummaries.status, error: meetingSummaries.error, id: meetingSummaries.id }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId)).orderBy(desc(meetingSummaries.versionNo)).limit(1);
   const linked = m.linkedPageId ? await pageLevel(user, m.linkedPageId) : null;
   const guest = user.role === "guest";
@@ -1174,6 +1176,8 @@ export async function getMeeting(user: User, meetingId: string) {
       ? { id: summary.id, versionNo: summary.versionNo, overview: summary.overview, keyPoints: summary.keyPoints, decisions: summary.decisions, noteKind: summary.noteKind, title: summary.title, tldr: summary.tldr, topics: summary.topics, openQuestions: summary.openQuestions, followUps: summary.followUps, sections: summary.sections, trigger: summary.trigger, edited: summary.edited, editedBy: summary.editedBy, model: summary.model, finishedAt: summary.finishedAt?.toISOString() ?? null }
       : null,
     latestSummary: latest ?? null,
+    /** Someone typed in the notes page after the AI wrote it (the editor saves a few seconds after the write, hence the margin). */
+    notesEdited: notesAt !== null && Boolean(pg?.editedAt) && pg!.editedAt!.getTime() > notesAt + 30_000,
     notepad: notepad && { version: notepad.version, content: notepad.content, enhancedContent: notepad.enhancedContent, enhanceStatus: notepad.enhanceStatus, enhanceError: notepad.enhanceError, enhancedFromVersion: notepad.enhancedFromVersion, viewMode: notepad.viewMode },
     ownerNotes,
     aiConfigured: await aiConfigured(user.workspaceId),

@@ -111,5 +111,7 @@ export function startMeetingsWorker(every = 2000) {
     }
   };
   void tick();
+  // Notes written before they were pages get their page once (the collab server is listening by now).
+  setTimeout(() => void import("../src/server/meetings/summary").then((m) => m.backfillNotesPages()).catch((e) => console.error("[meetings] notes pages:", e instanceof Error ? e.message : e)), 15_000);
   return setInterval(tick, every);
 }

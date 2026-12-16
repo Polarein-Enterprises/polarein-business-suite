@@ -39,7 +39,7 @@ import { MeetingShare } from "./MeetingShare";
 import { JoinLink } from "./JoinLink";
 import { Notetaker } from "./Notetaker";
 import type { NotesHandle } from "./Notes";
-import { NotesFormatDialog, Summary } from "./Summary";
+import { Summary } from "./Summary";
 import { Transcript } from "./Transcript";
 import { act, fmtDate, speakerNamer, type Gap, type Me, type Pause, type Person, type Segment, type View } from "./shared";
 
@@ -72,7 +72,7 @@ const menuItem = "flex min-h-8 w-full items-center rounded-sm px-2 text-left tex
 function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: View; me: Me; teamspaces: Teamspaces; consentText: string; fail: (m: string) => void; onChanged: () => void }) {
   const router = useRouter();
   const [title, setTitle] = useState(view.title);
-  const [dialog, setDialog] = useState<"trash" | "transfer" | "move" | "reschedule" | "cancel" | "begin" | "format" | null>(null);
+  const [dialog, setDialog] = useState<"trash" | "transfer" | "move" | "reschedule" | "cancel" | "begin" | null>(null);
   // "?begin=1" (the Record this? pop-up) opens Begin recording; it still asks for the consent tick.
   useEffect(() => {
     if (view.meeting.status === "scheduled" && view.level === "full" && new URLSearchParams(window.location.search).get("begin") === "1") (setDialog("begin"), window.history.replaceState(null, "", window.location.pathname));
@@ -102,7 +102,6 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
             <Popover align="end" className="w-60 p-1" trigger={<IconButton label="More" icon={<IconMore size={16} />} />}>
               <a href={`/meetings/${view.id}/export`} target="_blank" rel="noopener" className={menuItem}>Export PDF…</a>
               {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void navigator.clipboard.writeText("This meeting is being recorded")} className={menuItem}>Copy recording notice for the call chat</button> : null}
-              {canEdit && view.aiConfigured && m.status === "ready" ? <button type="button" onClick={() => setDialog("format")} className={menuItem}>Notes format…</button> : null}
               {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>Add to calendar (.ics)</a> : null}
               {planned && view.level === "full" ? (
                 <>
@@ -188,7 +187,6 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
       <TransferOwner view={view} open={dialog === "transfer"} onOpenChange={(o) => setDialog(o ? "transfer" : null)} fail={fail} onDone={() => (onChanged(), router.refresh())} />
       <MoveDialog view={view} teamspaces={teamspaces} open={dialog === "move"} onOpenChange={(o) => setDialog(o ? "move" : null)} fail={fail} onDone={onChanged} />
       <RescheduleDialog view={view} open={dialog === "reschedule"} onOpenChange={(o) => setDialog(o ? "reschedule" : null)} fail={fail} onDone={onChanged} />
-      <NotesFormatDialog view={view} open={dialog === "format"} onOpenChange={(o) => setDialog(o ? "format" : null)} onChanged={onChanged} fail={fail} />
       <BeginDialog view={view} consentText={consentText} open={dialog === "begin"} onOpenChange={(o) => setDialog(o ? "begin" : null)} />
       <Dialog
         open={dialog === "cancel"}
@@ -368,7 +366,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} tabIndex={-1} className="min-w-0 outline-none">
         {tab === "notes" ? (
           <div className="flex flex-col gap-8">
-            {!planned && !notRecorded && view.scope.summary ? <Summary view={view} startOf={startOf} onJump={jumpTo} onChanged={refresh} notify={notify} fail={fail} /> : null}
+            {!planned && !notRecorded && view.scope.summary ? <Summary view={view} userName={me.name} onChanged={refresh} fail={fail} /> : null}
             {view.notepad || view.ownerNotes ? <NotesTab view={view} onJump={jumpTo} onChanged={refresh} fail={fail} /> : null}
           </div>
         ) : null}

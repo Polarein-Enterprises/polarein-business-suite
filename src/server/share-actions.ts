@@ -24,6 +24,7 @@ import { grantableUsers } from "./share-policy";
 import { readSettings } from "@/lib/appearance";
 import { canManageOrg } from "@/lib/org";
 import { oneLine, rateLimit, renderEmail } from "@/lib/send";
+import { meetingAccess } from "./meetings/core";
 import { deliver, emailConfig, emailReady, sentLastHour } from "./mailer";
 import { getCurrentUser, type CurrentUser } from "./session";
 
@@ -389,6 +390,12 @@ export async function collabToken(pageId: string): Promise<TokenReply> {
   const user = await getCurrentUser();
   const id = uuid.safeParse(pageId);
   const a = id.success ? await pageAccess(user, id.data) : null;
+  // 7.3: a meeting's page body holds its notes; who may open it follows the meeting's rules (attendees, scope), not page shares.
+  const meeting = id.success ? await meetingAccess(user, id.data) : null;
+  if (meeting) {
+    if (!meeting.scope.summary || meeting.deletedAt) return { ok: false, reason: "denied" };
+    return { ok: true, token: signCollabToken({ u: user.id, n: user.name, p: meeting.meeting.id, l: meeting.level }, process.env.COLLAB_SECRET ?? "") };
+  }
   if (!a?.level || a.page.deletedAt) return { ok: false, reason: "denied" };
   return { ok: true, token: signCollabToken({ u: user.id, n: user.name, p: a.page.id, l: a.level }, process.env.COLLAB_SECRET ?? "") };
 }

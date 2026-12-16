@@ -23,7 +23,6 @@ process.env.PBS_STT_FAKE = "1";
 process.env.PBS_STT_POLL_MS = "200";
 process.env.ANTHROPIC_API_KEY = "test-key";
 process.env.COLLAB_SECRET ??= "y".repeat(40);
-process.env.NEXT_PUBLIC_COLLAB_URL = "ws://127.0.0.1:9"; // body writes fail fast; tasks are still created
 
 const seen: { tool: string; body: string }[] = [];
 const claude = createServer((req, res) => {
@@ -37,8 +36,13 @@ const claude = createServer((req, res) => {
     const input =
       tool === "submit_meeting_notes"
         ? {
-            overview: "The team went through the day's work.",
-            topics: [{ title: "Blockers", points: [{ text: "Login bug is the main blocker", segment_ids: refs.slice(0, 1) }] }],
+            title: "Daily sync",
+            headlines: [
+              { heading: "The login bug is the main blocker", bullets: [{ text: "@Member owns the fix", segment_ids: refs.slice(0, 1) }] },
+              { heading: "Version 2 ships on Monday", bullets: [{ text: "The banner goes to the client first", segment_ids: refs.slice(1, 2) }] },
+              { heading: "Tracking stays in the tasks table", bullets: [{ text: "Nothing moves to email", segment_ids: [] }] },
+            ],
+            key_facts: [{ text: "Member said the login key expired (name unclear)", segment_ids: refs.slice(0, 1) }, { text: "Owner Person will send the banner by Friday", segment_ids: [] }],
             decisions: [{ text: "Ship v2 on Monday", segment_ids: refs.slice(1, 2) }],
             action_items: [
               { text: "Fix the login bug", owner_name: "Member", due_text: "tomorrow", due_date: "2026-12-16", segment_ids: refs.slice(0, 1) },
@@ -60,13 +64,38 @@ const claude = createServer((req, res) => {
   });
 });
 
+// The collab server in miniature: stores each page body in page_docs like server/collab.ts, so the notes page can be read back.
+let collab: { destroy(): Promise<void> } | null = null;
 before(async () => {
   if (skip) return;
+  const { Server } = await import("@hocuspocus/server");
+  const Y = await import("yjs");
+  const { db } = await import("../db");
+  const port = 18_000 + Math.floor(Math.random() * 1000);
+  const server = new Server({
+    port,
+    address: "127.0.0.1",
+    quiet: true,
+    debounce: 50,
+    async onLoadDocument({ documentName, document }) {
+      const r = await db.execute<{ state: Buffer }>(sql`select state from page_docs where page_id = ${documentName}`);
+      if (r[0]) Y.applyUpdate(document, new Uint8Array(r[0].state));
+      return document;
+    },
+    async onStoreDocument({ documentName, document }) {
+      const state = Buffer.from(Y.encodeStateAsUpdate(document));
+      await db.execute(sql`insert into page_docs (page_id, state, updated_at) values (${documentName}, ${state}, now()) on conflict (page_id) do update set state = excluded.state`);
+    },
+  });
+  await server.listen();
+  collab = server;
+  process.env.NEXT_PUBLIC_COLLAB_URL = `ws://127.0.0.1:${port}`;
   await new Promise<void>((r) => claude.listen(0, "127.0.0.1", r));
   const a = claude.address();
   process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${typeof a === "object" && a ? a.port : 0}/v1/messages`;
 });
 after(async () => {
+  await collab?.destroy();
   claude.close();
   rmSync(tmp, { recursive: true, force: true });
   await (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end();
@@ -188,13 +217,45 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.deepEqual(view.recordings[0].audio, ["mic"]);
     assert.ok(existsSync(path.join(tmp, (await db.select().from(recordings).where(eq(recordings.id, recordingId!)))[0].finalFiles.mic!.storage_key)));
     assert.equal((await db.select().from(recordingChunks).where(eq(recordingChunks.recordingId, recordingId!))).length, 0);
-    assert.equal(view.summary?.overview, "The team went through the day's work.");
+    assert.equal(view.summary?.overview, "The login bug is the main blocker. Version 2 ships on Monday. Tracking stays in the tasks table");
     const segIds = new Set((await svc.getTranscript(owner, meetingId)).segments.map((s) => s.id)); // this meeting only (other runs may leave rows)
     assert.ok(view.summary!.keyPoints[0].segment_ids.every((s) => segIds.has(s)));
     const items = await db.select().from(meetingActionItems).where(eq(meetingActionItems.meetingId, meetingId));
     assert.equal(items.length, 2);
     assert.equal(items.find((i) => i.text === "Fix the login bug")?.ownerUserId, member.id);
     assert.equal(view.meeting.actionItemsTotal, 2);
+    // The notes are the meeting's own page body, in Claude's layout (read back from page_docs, which the stand-in collab server wrote).
+    const { getDocument } = await import("@blocknote/server-util/dom");
+    const win = getDocument().defaultView!;
+    Object.assign(globalThis, { window: win, document: win.document });
+    for (const k of ["Node", "HTMLElement", "Element", "DOMParser", "MutationObserver", "getComputedStyle", "Text"] as const) (globalThis as any)[k] ??= (win as any)[k];
+    const { ServerBlockNoteEditor } = await import("@blocknote/server-util");
+    const Y = await import("yjs");
+    const pageBlocks = async (wantIn?: (b: any[]) => boolean) => {
+      for (let i = 0; i < 40; i++) {
+        const r = await db.execute<{ state: Buffer }>(sql`select state from page_docs where page_id = ${meetingId}`);
+        if (r[0]) {
+          const doc = new Y.Doc();
+          Y.applyUpdate(doc, new Uint8Array(r[0].state));
+          const blocks = ServerBlockNoteEditor.create().yDocToBlocks(doc, "document-store") as any[];
+          if (!wantIn || wantIn(blocks)) return blocks;
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error("the notes page was not written");
+    };
+    const text = (b: any) => (Array.isArray(b.content) ? b.content.map((c: any) => c.text ?? "").join("") : "");
+    const blocks1 = await pageBlocks((b) => b.some((x) => x.type === "toggleListItem"));
+    assert.match(text(blocks1[0]), /Meeting Notes - [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+    assert.equal(blocks1[0].type, "heading");
+    assert.deepEqual(blocks1.filter((b) => b.type === "heading" && b.props.level === 3).map(text), ["The login bug is the main blocker", "Version 2 ships on Monday", "Tracking stays in the tasks table", "Next steps"]);
+    const steps = blocks1.filter((b) => b.type === "checkListItem").map(text);
+    assert.equal(steps.length, 2, "every action item is on the page");
+    assert.ok(steps.some((t) => t.startsWith("Fix the login bug · @Member")) && steps.some((t) => t.startsWith("Send the revised banner to the client · @Owner Person · by Friday")));
+    assert.ok(blocks1.some((b) => b.type === "divider"));
+    const toggle1 = blocks1.find((b) => b.type === "toggleListItem");
+    assert.equal(text(toggle1), "Full notes");
+    assert.deepEqual(toggle1.children.map(text), ["Action items", "Fix the login bug · @Member · Dec 16, 2026", "Send the revised banner to the client · @Owner Person · by Friday", "Detailed notes", "Decisions", "Ship v2 on Monday", "Key facts", "Member said the login key expired (name unclear)", "Owner Person will send the banner by Friday"]);
     const enhanced = view.notepad!.enhancedContent as { id: string; ai?: boolean }[];
     assert.deepEqual(enhanced.filter((b) => b.id === "n1"), [notes[0]]);
     assert.ok(enhanced.some((b) => b.ai));
@@ -245,6 +306,9 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     await sum.requestSummary(owner, meetingId, "regenerate");
     await db.update(meetingJobs).set({ runAt: new Date() }).where(eq(meetingJobs.status, "queued"));
     await drain();
+    const blocks2 = await pageBlocks();
+    assert.equal(blocks2.filter((b) => b.type === "heading" && b.props.level === 1).length, 1, "regenerate replaces the notes, it doesn't add a second copy");
+    assert.equal((await db.execute(sql`select 1 from page_versions where page_id = ${meetingId}`)).length, 1, "the earlier body is kept as a page version");
     const versions = await sum.listSummaryVersions(owner, meetingId);
     assert.equal(versions.length, 2);
     assert.equal(versions.find((v) => v.isCurrent)?.versionNo, 2);
