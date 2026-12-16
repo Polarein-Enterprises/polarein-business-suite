@@ -27,7 +27,7 @@ test("against the database: public links and forms stop resolving while their to
         const link = `zzlink${stamp}${name}`.padEnd(24, "x");
         const form = `zzform${stamp}${name}`.padEnd(24, "x");
         await tx.insert(shareLinks).values({ token: link, pageId: page.id, level: "view", createdBy: u.id });
-        await tx.insert(databaseForms).values({ databasePageId: table.id, token: form, title: "ZZ form", createdBy: u.id });
+        await tx.insert(databaseForms).values({ databasePageId: table.id, token: form, name: "ZZ form", title: "ZZ form", createdBy: u.id });
         return { ws, page, link, form };
       };
       const a = await org("A");

@@ -22,7 +22,7 @@ import { canInvite as canInviteBy, readSecurity } from "@/lib/org-security";
 async function accountLinks(workspaceId: string) {
   const { pages: p, databaseForms: f } = schema;
   const [[bug], [home]] = await Promise.all([
-    db.select({ token: f.token }).from(f).innerJoin(p, eq(p.id, f.databasePageId)).where(and(eq(p.workspaceId, workspaceId), eq(p.title, "PBS Bugs"), isNull(p.deletedAt), eq(f.enabled, true))).limit(1),
+    db.select({ token: f.token }).from(f).innerJoin(p, eq(p.id, f.databasePageId)).where(and(eq(p.workspaceId, workspaceId), eq(p.title, "PBS Bugs"), isNull(p.deletedAt), eq(f.enabled, true), isNull(f.deletedAt))).limit(1),
     db.select({ id: p.id }).from(p).where(and(eq(p.workspaceId, workspaceId), eq(p.title, "PBS — Home"), isNull(p.deletedAt))).limit(1),
   ]);
   return { bugForm: bug?.token ?? null, homeId: home?.id ?? null };

@@ -711,8 +711,21 @@ export const databaseForms = pgTable(
  * POST /api/forms/[token]/submit; rows older than a few minutes are deleted on the way.
  */
 export const formRateLimits = pgTable(
+    /** Legacy mirror of status = 'open'; status is what is read. */
   "form_rate_limits",
   {
+    /** PRD forms: name in the list, who may open it, draft/open/closed, button text, redirect (https), limits, row template, people told. */
+    name: text("name").notNull(),
+    access: text("access").notNull().default("public").$type<"members" | "public">(),
+    status: text("status").notNull().default("open").$type<"draft" | "open" | "closed">(),
+    submitLabel: text("submit_label").notNull().default("Submit"),
+    redirectUrl: text("redirect_url"),
+    acceptUntil: timestamp("accept_until", { withTimezone: true }),
+    maxSubmissions: integer("max_submissions"),
+    submissionsCount: integer("submissions_count").notNull().default(0),
+    rowTemplateId: uuid("row_template_id").references(() => rowTemplates.id, { onDelete: "set null" }),
+    notifyUserIds: uuid("notify_user_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     bucket: text("bucket").notNull(),
     windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
     hits: integer("hits").notNull().default(0),
@@ -720,6 +733,21 @@ export const formRateLimits = pgTable(
   (t) => [primaryKey({ columns: [t.bucket, t.windowStart] }), index("form_rate_limits_window").on(t.windowStart)],
 );
 /* end forms-fix */
+
+/** One row per answer: counts and abuse limits. ip_hash = sha256(ip + daily salt); the address is never stored. */
+export const formSubmissions = pgTable(
+  "form_submissions",
+  {
+    id: id(),
+    formId: uuid("form_id").notNull().references(() => databaseForms.id, { onDelete: "cascade" }),
+    rowId: uuid("row_id").references(() => pages.id, { onDelete: "set null" }),
+    submittedBy: uuid("submitted_by").references(() => users.id),
+    ipHash: text("ip_hash"),
+    outcome: text("outcome").notNull().$type<"accepted" | "spam_blocked">(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("form_submissions_form").on(t.formId, t.createdAt.desc()), index("form_submissions_ip").on(t.ipHash, t.createdAt)],
+);
 
 /* 7.2.18: recurring rows (TB-19) */
 /**
@@ -1231,7 +1259,7 @@ export const pageOrigins = pgTable(
   "page_origins",
   {
     pageId: uuid("page_id").primaryKey().references(() => pages.id, { onDelete: "cascade" }),
-    source: text("source").notNull().$type<"meeting">(),
+    source: text("source").notNull().$type<"meeting" | "form">(),
     sourceId: uuid("source_id").notNull(),
     sourceItemId: uuid("source_item_id"),
     createdOn: date("created_on", { mode: "string" }).notNull(),

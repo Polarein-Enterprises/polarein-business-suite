@@ -5,14 +5,29 @@
  * customize thank-you text, and copy public `/f/[token]` share links.
  */
 import { useEffect, useState, useTransition } from "react";
-import { createDatabaseForm, deleteDatabaseForm, listDatabaseForms, regenerateFormToken, updateDatabaseForm, type DatabaseForm } from "@/server/form-actions";
+import { createDatabaseForm, deleteDatabaseForm, formChoices, listDatabaseForms, regenerateFormToken, updateDatabaseForm, type DatabaseForm } from "@/server/form-actions";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { Segmented } from "@/components/ui/Segmented";
 import { cx } from "@/components/ui/cx";
-import { checkClass, inputClass, selectClass } from "./toolbar/styles";
+import { checkClass, inputClass, moveItem, selectClass } from "./toolbar/styles";
 import { IconCheck, IconCopy, IconDocument, IconPlus, IconRefresh, IconTrash } from "@/components/ui/icons";
 import { isFormEligibleProp, optionValue, type FormFieldConfig } from "@/lib/forms";
 import type { Prop } from "@/lib/props/types";
+
+const toLocalInput = (iso: string) => {
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
+function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid gap-1.5">
+      <label htmlFor={id} className="text-xs font-medium text-ink-3">{label}</label>
+      {children}
+    </div>
+  );
+}
 
 export function FormsDialog({
   databaseId,
@@ -32,6 +47,8 @@ export function FormsDialog({
   const [canManage, setCanManage] = useState(false);
   const [restricted, setRestricted] = useState(false);
   const readOnly = notEditor || !canManage;
+  const [choices, setChoices] = useState<{ people: { id: string; name: string }[]; templates: { id: string; name: string }[] }>({ people: [], templates: [] });
+  const [dragId, setDragId] = useState<string | null>(null);
 
   const load = () => {
     void listDatabaseForms(databaseId).then((r) => {
@@ -40,6 +57,7 @@ export function FormsDialog({
       setForms(list);
       setCanManage(r.data.canManage);
       setRestricted(r.data.restricted);
+      if (r.data.canManage) void formChoices(databaseId).then((c) => c.ok && setChoices(c.data));
       setSelectedId((prev) => (prev && list.some((f) => f.id === prev) ? prev : list[0]?.id ?? null));
     });
   };
@@ -50,7 +68,12 @@ export function FormsDialog({
   }, [open, databaseId]);
 
   const active = forms.find((f) => f.id === selectedId) ?? null;
-  const eligibleProps = props.filter(isFormEligibleProp);
+  const access = active?.access ?? "public";
+  const eligibleProps = props.filter((p) => isFormEligibleProp(p, access));
+  // Asked questions first, in form order (drag to change it); the rest below.
+  const orderedProps = active
+    ? [...active.fields.map((f) => eligibleProps.find((p) => p.id === f.propId)).filter((p): p is Prop => Boolean(p)), ...eligibleProps.filter((p) => !active.fields.some((f) => f.propId === p.id))]
+    : [];
 
   const patchLocal = (id: string, patch: Partial<DatabaseForm>) => {
     setForms((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
@@ -63,8 +86,16 @@ export function FormsDialog({
         description: f.description,
         thankYou: f.thankYou,
         fields: f.fields,
-        enabled: f.enabled,
         notifyOwners: f.notifyOwners,
+        name: f.name,
+        status: f.status,
+        access: f.access,
+        submitLabel: f.submitLabel,
+        redirectUrl: f.redirectUrl || null,
+        acceptUntil: f.acceptUntil,
+        maxSubmissions: f.maxSubmissions,
+        rowTemplateId: f.rowTemplateId,
+        notifyUserIds: f.notifyUserIds,
       });
       if (!r.ok) alert(r.error);
     });
@@ -80,7 +111,7 @@ export function FormsDialog({
   };
 
   const remove = (f: DatabaseForm) => {
-    if (!confirm(`Delete “${f.title}”? Its link stops working at once. Rows it already created stay in the table.`)) return;
+    if (!confirm(`Delete “${f.name}”? Its link stops working at once. Rows it already created stay in the table.`)) return;
     const id = f.id;
     start(async () => {
       const r = await deleteDatabaseForm(id);
@@ -117,7 +148,6 @@ export function FormsDialog({
         </Button>
       }
       title="Table forms"
-      description="Shareable public intake links that create rows without signing in."
     >
       <div className="flex flex-col gap-3">
         {restricted ? (
@@ -138,7 +168,7 @@ export function FormsDialog({
                 f.id === active?.id ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink",
               )}
             >
-              {f.title || "Untitled form"}
+              {f.name || "Untitled form"}
             </button>
           ))}
           {!readOnly ? (
@@ -170,7 +200,7 @@ export function FormsDialog({
                 {!readOnly ? (
                   <>
                     <Button size="sm" variant="ghost" disabled={pending} onClick={() => regenerate(active)} icon={<IconRefresh size={13} />}>
-                      Regenerate link
+                      New link
                     </Button>
                     <IconButton label="Delete form" size="sm" disabled={pending} onClick={() => remove(active)} icon={<IconTrash size={14} />} className="text-ink-3 hover:bg-danger-soft hover:text-danger-ink" />
                   </>
@@ -179,33 +209,63 @@ export function FormsDialog({
             </div> : null}
 
             <div className="grid gap-3">
-              <div className="grid gap-1.5">
-                <label htmlFor="fb-title" className="text-xs font-medium text-ink-3">Form title</label>
-                <input id="fb-title" disabled={readOnly} value={active.title} onChange={(e) => patchLocal(active.id, { title: e.target.value })} className={inputClass} />
+              <Field id="fb-name" label="Form name"><input id="fb-name" maxLength={80} disabled={readOnly} value={active.name} onChange={(e) => patchLocal(active.id, { name: e.target.value })} className={inputClass} /></Field>
+              <Field id="fb-title" label="Heading"><input id="fb-title" maxLength={120} disabled={readOnly} value={active.title} onChange={(e) => patchLocal(active.id, { title: e.target.value })} className={inputClass} /></Field>
+              <Field id="fb-desc" label="Intro"><textarea id="fb-desc" rows={2} maxLength={2000} disabled={readOnly} value={active.description ?? ""} onChange={(e) => patchLocal(active.id, { description: e.target.value || null })} className={cx(inputClass, "h-auto py-1.5")} /></Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field id="fb-btn" label="Button text"><input id="fb-btn" maxLength={30} disabled={readOnly} value={active.submitLabel} onChange={(e) => patchLocal(active.id, { submitLabel: e.target.value })} className={inputClass} /></Field>
+                <Field id="fb-redirect" label="Go to this address after sending (https)"><input id="fb-redirect" type="url" disabled={readOnly} placeholder="https://" value={active.redirectUrl ?? ""} onChange={(e) => patchLocal(active.id, { redirectUrl: e.target.value || null })} className={inputClass} /></Field>
               </div>
-              <div className="grid gap-1.5">
-                <label htmlFor="fb-desc" className="text-xs font-medium text-ink-3">Description</label>
-                <input
-                  id="fb-desc"
-                  disabled={readOnly}
-                  value={active.description ?? ""}
-                  placeholder="Instructions for respondents (optional)"
-                  onChange={(e) => patchLocal(active.id, { description: e.target.value || null })}
-                  className={inputClass}
-                />
-              </div>
-              <div className="grid gap-1.5">
-                <label htmlFor="fb-thanks" className="text-xs font-medium text-ink-3">Thank-you message</label>
-                <input id="fb-thanks" disabled={readOnly} value={active.thankYou} onChange={(e) => patchLocal(active.id, { thankYou: e.target.value })} className={inputClass} />
-              </div>
+              <Field id="fb-thanks" label="Thank-you message"><input id="fb-thanks" maxLength={500} disabled={readOnly} value={active.thankYou} onChange={(e) => patchLocal(active.id, { thankYou: e.target.value })} className={inputClass} /></Field>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-ink-2">
-              <label className="flex items-center gap-2">
-                <input type="checkbox" disabled={readOnly} checked={active.enabled} onChange={(e) => patchLocal(active.id, { enabled: e.target.checked })} className={checkClass} />
-                Accepting responses
-              </label>
-              <label className="flex items-center gap-2">
+            <div className="grid gap-3 border-t border-line pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-ink-2">
+                <Segmented label="Status" value={active.status} onChange={(status) => patchLocal(active.id, { status })} options={[{ value: "draft", label: "Draft", disabled: readOnly }, { value: "open", label: "Open", disabled: readOnly }, { value: "closed", label: "Closed", disabled: readOnly }]} />
+                <Segmented
+                  label="Who can open it"
+                  value={active.access}
+                  onChange={(a) => patchLocal(active.id, { access: a })}
+                  options={[{ value: "members", label: "Signed-in people", disabled: readOnly }, { value: "public", label: "Anyone with the link", disabled: readOnly }]}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field id="fb-until" label="Close on">
+                  <input id="fb-until" type="datetime-local" disabled={readOnly} value={active.acceptUntil ? toLocalInput(active.acceptUntil) : ""} onChange={(e) => patchLocal(active.id, { acceptUntil: e.target.value ? new Date(e.target.value).toISOString() : null })} className={inputClass} />
+                </Field>
+                <Field id="fb-max" label="Close after N answers">
+                  <input id="fb-max" type="number" min={1} disabled={readOnly} value={active.maxSubmissions ?? ""} onChange={(e) => patchLocal(active.id, { maxSubmissions: e.target.value ? Math.max(1, Math.floor(Number(e.target.value))) : null })} className={inputClass} />
+                </Field>
+              </div>
+              <Field id="fb-template" label="Template for new rows">
+                <select id="fb-template" disabled={readOnly} value={active.rowTemplateId ?? ""} onChange={(e) => patchLocal(active.id, { rowTemplateId: e.target.value || null })} className={selectClass}>
+                  <option value="">None</option>
+                  {choices.templates.map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </Field>
+              <div className="grid gap-1.5">
+                <span className="text-xs font-medium text-ink-3">Tell these people ({active.notifyUserIds.length}/20)</span>
+                <div role="group" aria-label="Tell these people" className="flex flex-wrap gap-1">
+                  {choices.people.map((u) => {
+                    const on = active.notifyUserIds.includes(u.id);
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        disabled={readOnly || (!on && active.notifyUserIds.length >= 20)}
+                        aria-pressed={on}
+                        onClick={() => patchLocal(active.id, { notifyUserIds: on ? active.notifyUserIds.filter((x) => x !== u.id) : [...active.notifyUserIds, u.id] })}
+                        className={cx("h-7 rounded-sm border px-2 text-sm font-medium transition-colors disabled:opacity-45", on ? "border-accent bg-accent-soft text-ink" : "border-line-strong bg-surface-raised text-ink-2 shadow-xs hover:bg-hover hover:text-ink")}
+                      >
+                        {u.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-sm text-ink-2">
                 <input type="checkbox" disabled={readOnly} checked={active.notifyOwners} onChange={(e) => patchLocal(active.id, { notifyOwners: e.target.checked })} className={checkClass} />
                 Notify table owners on submit
               </label>
@@ -213,7 +273,7 @@ export function FormsDialog({
 
             <div className="flex flex-col gap-0.5 border-t border-line pt-3">
               <p className="mb-1 text-xs font-medium text-ink-3">Fields</p>
-              {eligibleProps.map((prop) => {
+              {orderedProps.map((prop) => {
                 const f = active.fields.find((x) => x.propId === prop.id);
                 const included = Boolean(f);
                 const setField = (next: Partial<FormFieldConfig>) => {
@@ -228,7 +288,21 @@ export function FormsDialog({
                 };
 
                 return (
-                  <div key={prop.id} className="flex min-h-(--row-menu) flex-wrap items-center gap-x-3 gap-y-1 rounded-sm px-2 py-1 text-sm transition-colors hover:bg-hover">
+                  <div
+                    key={prop.id}
+                    draggable={included && !readOnly}
+                    onDragStart={() => setDragId(prop.id)}
+                    onDragOver={(e) => included && dragId && e.preventDefault()}
+                    onDrop={() => {
+                      if (!dragId || dragId === prop.id || !included) return;
+                      const from = active.fields.findIndex((x) => x.propId === dragId);
+                      const to = active.fields.findIndex((x) => x.propId === prop.id);
+                      if (from >= 0 && to >= 0) patchLocal(active.id, { fields: moveItem(active.fields, from, to) });
+                      setDragId(null);
+                    }}
+                    onDragEnd={() => setDragId(null)}
+                    className={cx("flex min-h-(--row-menu) flex-wrap items-center gap-x-3 gap-y-1 rounded-sm px-2 py-1 text-sm transition-colors hover:bg-hover", included && !readOnly && "cursor-grab", dragId === prop.id && "opacity-50")}
+                  >
                     <label className="flex min-w-28 flex-1 items-center gap-2 text-ink">
                       <input type="checkbox" disabled={readOnly} checked={included} onChange={(e) => toggleInclude(e.target.checked)} className={checkClass} />
                       <span className="truncate">{prop.name}</span>

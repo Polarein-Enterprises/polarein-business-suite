@@ -1,0 +1,274 @@
+/*
+ * Submitting a form (PRD 7.2 TB-11), shared by POST /api/forms/[token]/submit and the db tests (the route only
+ * works out who is signed in). Order: form found (unknown or regenerated token: 404), open? (status, close date,
+ * answer limit, table in Trash: "no longer taking answers"), who may answer (members forms: signed in with view
+ * access), public abuse limits (per minute and per day, per daily-salted ip hash), body read through a byte cap,
+ * spam check (honeypot, or sooner than 3 s after the page loaded: counted as spam_blocked, thank-you, no row),
+ * fields validated before any file is written, then files saved under "forms/" and the row, its origin, the
+ * count and the form_submissions row written in one transaction. If anything after saving fails, the saved
+ * files are deleted. Alerts to the "Tell these people" list (and table owners) never quote the answers.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { and, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
+import { generateKeyBetween } from "fractional-indexing";
+import { atLeast } from "@/lib/access";
+import { cleanName, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
+import {
+  buildFormRowPayload,
+  capStream,
+  checkFormRateLimit,
+  clientIp,
+  FORM_CLOSED,
+  FORM_DAILY_PER_IP,
+  FORM_MAX_FILES,
+  formIsOpen,
+  isAllowedFormUpload,
+  isFormEligibleProp,
+  isSpamAnswer,
+  TooLargeError,
+  type FormFieldConfig,
+} from "@/lib/forms";
+import type { Prop } from "@/lib/props/types";
+import { resolveDefaults } from "@/lib/row-templates";
+import { db, schema } from "./db";
+import { getProps } from "./databases";
+import { deleteFiles, saveFileBytes, sweepFormUploads } from "./files";
+import { normalizeImage } from "./heic";
+import { findForm } from "./org-security";
+import { pageAccess } from "./pages";
+import { hit } from "./rate-limit";
+import type { CurrentUser } from "./session";
+import { rowWritten } from "./table-engine";
+
+const { auditLog, files, formRateLimits, formSubmissions, databaseForms, notifications, pageDocs, pageOrigins, pageShares, pages, rowTemplates, teamspaceMembers, users } = schema;
+
+const fail = (status: number, error: string) => Response.json({ error }, { status });
+const MAX_BODY = MAX_UPLOAD_BYTES + 256 * 1024;
+const PLACEHOLDER_URL = "/api/files/00000000-0000-4000-8000-000000000000";
+const TZ = "Asia/Kolkata";
+
+const todayIn = (now: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+
+/** sha256 of the address plus a salt that changes every day (UTC); the address itself is never stored. */
+export const dailyIpHash = (ip: string, secret: string, now = new Date()) =>
+  createHash("sha256").update(`${secret}:${now.toISOString().slice(0, 10)}:${ip}`).digest("hex").slice(0, 32);
+
+class ClosedError extends Error {}
+
+export async function submitForm(req: Request, token: string, user: CurrentUser | null, opts: { now?: Date } = {}): Promise<Response> {
+  const now = opts.now ?? new Date();
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) return fail(404, "This form link isn't valid.");
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, `Submission exceeds ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
+
+  const row = await findForm(token); // null too while Settings ▸ Security "Allow public forms" is off
+  if (!row) return fail(404, "This form link isn't valid.");
+  const isMembers = row.form.access === "members";
+  if (!formIsOpen(row.form, { now, tableDeleted: Boolean(row.table.deletedAt) })) return fail(403, FORM_CLOSED);
+
+  let submitter: CurrentUser | null = null;
+  if (isMembers) {
+    if (!user) return fail(401, "Sign in to answer this form.");
+    if (user.workspaceId !== row.table.workspaceId || !(await pageAccess(user, row.table.id))?.level) return fail(403, "You can't open this form.");
+    submitter = user;
+  } else {
+    // Rows from public forms are added as the form's creator: once they can no longer edit the table, the form is closed.
+    const [creator] = await db.select().from(users).where(eq(users.id, row.form.createdBy));
+    if (!creator?.active || !atLeast((await pageAccess(creator, row.table.id))?.level ?? null, "edit")) return fail(403, FORM_CLOSED);
+  }
+
+  let ipHash: string | null = null;
+  if (!isMembers) {
+    const ip = clientIp(req.headers);
+    ipHash = ip ? dailyIpHash(ip, process.env.APP_SECRET ?? "", now) : null;
+    await db.delete(formRateLimits).where(lt(formRateLimits.windowStart, new Date(now.getTime() - 5 * 60_000)));
+    if (!(await checkFormRateLimit({ ipHash, formId: row.form.id }, hit, now.getTime()))) return fail(429, "Too many submissions. Please wait a minute and try again.");
+    if (ipHash) {
+      const dayStart = new Date(`${now.toISOString().slice(0, 10)}T00:00:00Z`);
+      const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(formSubmissions).where(and(eq(formSubmissions.ipHash, ipHash), gte(formSubmissions.createdAt, dayStart)));
+      if (n >= FORM_DAILY_PER_IP) return fail(429, "Too many submissions today. Please try again tomorrow.");
+    }
+    void sweepFormUploads().catch(() => {});
+  }
+
+  if (!req.body) return fail(400, "Invalid form payload.");
+  let formData: FormData;
+  try {
+    formData = await new Response(capStream(req.body, MAX_BODY), { headers: { "content-type": req.headers.get("content-type") ?? "" } }).formData();
+  } catch (e) {
+    if (e instanceof TooLargeError || (e as { cause?: unknown })?.cause instanceof TooLargeError) return fail(413, `Submission exceeds ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
+    return fail(400, "Invalid form payload.");
+  }
+
+  const done = (extra: Record<string, unknown> = {}, status = 200) =>
+    Response.json({ ok: true, thankYou: row.form.thankYou, redirectUrl: row.form.redirectUrl, ...extra }, { status });
+
+  // Bots: thank-you page, no row, counted as spam_blocked (public forms only: members are known people).
+  if (!isMembers && isSpamAnswer(formData.get("_hp"), Number(formData.get("_t")), now.getTime())) {
+    await db.insert(formSubmissions).values({ formId: row.form.id, ipHash, outcome: "spam_blocked" });
+    return done();
+  }
+
+  const payloadJson = formData.get("payload");
+  let submitted: Record<string, unknown> = {};
+  if (typeof payloadJson === "string" && payloadJson.length <= 200_000) {
+    try {
+      const p = JSON.parse(payloadJson);
+      if (p && typeof p === "object" && !Array.isArray(p)) submitted = p as Record<string, unknown>;
+    } catch {
+      return fail(400, "Malformed submission data.");
+    }
+  }
+
+  const props = (await getProps(row.table.id)) as Prop[];
+  // Fields not on the form are ignored; fields whose column was deleted or can't be asked here drop out.
+  const fields = ((row.form.fields as unknown as FormFieldConfig[]) ?? []).filter((f) => {
+    const p = props.find((x) => x.id === f.propId);
+    return p && isFormEligibleProp(p, row.form.access);
+  });
+
+  // Read and check every upload before writing anything.
+  const pendingFiles: { propId: string; bytes: Uint8Array; name: string; mime: string }[] = [];
+  let totalBytes = 0;
+  for (const f of fields) {
+    const p = props.find((x) => x.id === f.propId);
+    if (f.hidden || p?.type !== "files") continue;
+    const entries = formData.getAll(`file:${f.propId}`).filter((x): x is File => x instanceof File && x.size > 0);
+    const cap = Math.min(p.config?.files?.max ?? FORM_MAX_FILES, FORM_MAX_FILES);
+    if (entries.length > cap) return fail(400, `${f.label || p.name}: attach up to ${cap} files.`);
+    for (const file of entries) {
+      totalBytes += file.size;
+      if (totalBytes > MAX_UPLOAD_BYTES) return fail(413, `Uploaded files exceed ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const name = cleanName(file.name);
+      const mime = resolveMime(bytes, file.type);
+      if (!isAllowedFormUpload(name, mime, bytes)) return fail(400, `${name}: this file type can't be uploaded. Use an image, PDF, office document, text, CSV or zip file.`);
+      pendingFiles.push({ propId: f.propId, bytes, name, mime });
+    }
+  }
+
+  const base = { fields, props, submitted, todayISO: todayIn(now), access: row.form.access };
+  const placeholders: Record<string, { name: string; url: string }[]> = {};
+  for (const pf of pendingFiles) (placeholders[pf.propId] ??= []).push({ name: pf.name, url: PLACEHOLDER_URL });
+  const precheck = buildFormRowPayload({ ...base, uploadedFiles: placeholders });
+  if (!precheck.ok) return fail(400, precheck.error);
+
+  // Who is told: the "Tell these people" list and (while on) the table's owners, only people who can open the table.
+  const ids = new Set<string>(row.form.notifyUserIds);
+  if (row.form.notifyOwners) {
+    ids.add(row.table.createdBy);
+    ids.add(row.form.createdBy);
+    if (row.table.ownerId) ids.add(row.table.ownerId);
+    if (row.table.teamspaceId) {
+      const tsOwners = await db
+        .select({ userId: teamspaceMembers.userId })
+        .from(teamspaceMembers)
+        .where(and(eq(teamspaceMembers.teamspaceId, row.table.teamspaceId), eq(teamspaceMembers.role, "owner")));
+      for (const o of tsOwners) ids.add(o.userId);
+    }
+    const fullShares = await db
+      .select({ userId: pageShares.userId })
+      .from(pageShares)
+      .where(and(eq(pageShares.pageId, row.table.id), sql`${pageShares.userId} is not null`, eq(pageShares.level, "full")));
+    for (const s of fullShares) if (s.userId) ids.add(s.userId);
+  }
+  let recipients: string[] = [];
+  if (ids.size) {
+    const people = await db.select().from(users).where(and(inArray(users.id, [...ids]), eq(users.workspaceId, row.table.workspaceId), eq(users.active, true)));
+    const levels = await Promise.all(people.map((u) => pageAccess(u, row.table.id)));
+    recipients = people.filter((_, i) => levels[i]?.level).map((u) => u.id);
+  }
+
+  const [template] = row.form.rowTemplateId ? await db.select().from(rowTemplates).where(and(eq(rowTemplates.id, row.form.rowTemplateId), eq(rowTemplates.databasePageId, row.table.id))) : [];
+  const creatorId = submitter?.id ?? row.form.createdBy;
+
+  const savedIds: string[] = [];
+  try {
+    const uploadedFiles: Record<string, { name: string; url: string }[]> = {};
+    for (const pf of pendingFiles) {
+      const norm = await normalizeImage({ bytes: pf.bytes, name: pf.name, mime: pf.mime }).catch(() => null);
+      if (!norm) throw new Error(`Could not read ${pf.name}.`, { cause: "user" });
+      const stored = await saveFileBytes(row.table.workspaceId, row.form.createdBy, { ...norm, pageId: null }, "forms/");
+      savedIds.push(stored.id);
+      (uploadedFiles[pf.propId] ??= []).push({ name: stored.name, url: `/api/files/${stored.id}` });
+    }
+    const cleaned = buildFormRowPayload({ ...base, uploadedFiles });
+    if (!cleaned.ok) throw new Error(cleaned.error, { cause: "user" });
+    // The template's defaults first, then what the form collected on top.
+    const cells = { ...(template ? resolveDefaults(template.defaults, props, { me: creatorId, now, timeZone: TZ }) : {}), ...cleaned.cells };
+
+    const createdId = await db.transaction(async (tx) => {
+      // Lock the form (limits can't be overrun by two answers at once) and the table row (positions are taken one after another).
+      const [locked] = await tx.select().from(databaseForms).where(eq(databaseForms.id, row.form.id)).for("update");
+      if (!locked || !formIsOpen(locked, { now })) throw new ClosedError();
+      await tx.execute(sql`select 1 from pages where id = ${row.table.id} for update`);
+      const last = await tx
+        .select({ position: pages.position })
+        .from(pages)
+        .where(and(eq(pages.parentId, row.table.id), isNull(pages.deletedAt)))
+        .orderBy(sql`${pages.position} collate "C" desc`)
+        .limit(20);
+      let pos = generateKeyBetween(null, null);
+      for (const l of last) {
+        try {
+          pos = generateKeyBetween(l.position, null);
+          break;
+        } catch {
+          // skip keys fractional-indexing can't extend
+        }
+      }
+      const [created] = await tx
+        .insert(pages)
+        .values({
+          workspaceId: row.table.workspaceId,
+          teamspaceId: row.table.teamspaceId,
+          ownerId: row.table.ownerId,
+          parentId: row.table.id,
+          title: cleaned.title || "Form response",
+          props: cells,
+          position: pos,
+          createdBy: creatorId,
+          lastEditedBy: creatorId,
+          lastEditedAt: now,
+          updatedAt: now,
+        })
+        .returning({ id: pages.id });
+
+      if (template?.contentPageId) {
+        const [doc] = await tx.select({ state: pageDocs.state }).from(pageDocs).where(eq(pageDocs.pageId, template.contentPageId));
+        if (doc?.state) await tx.insert(pageDocs).values({ pageId: created.id, state: doc.state });
+      }
+      if (savedIds.length) await tx.update(files).set({ pageId: created.id }).where(inArray(files.id, savedIds));
+      await rowWritten(tx, created.id);
+      await tx.insert(pageOrigins).values({ pageId: created.id, source: "form", sourceId: row.form.id, createdOn: todayIn(now) });
+      await tx.update(databaseForms).set({ submissionsCount: sql`${databaseForms.submissionsCount} + 1` }).where(eq(databaseForms.id, row.form.id));
+      await tx.insert(formSubmissions).values({ formId: row.form.id, rowId: created.id, submittedBy: submitter?.id ?? null, ipHash, outcome: "accepted" });
+      await tx.insert(auditLog).values({
+        workspaceId: row.table.workspaceId,
+        actorId: submitter?.id ?? null,
+        pageId: created.id,
+        action: "form.submit",
+        detail: { formId: row.form.id, databasePageId: row.table.id, formTitle: row.form.name, ipHash, userAgent: (req.headers.get("user-agent") ?? "").slice(0, 300) },
+      });
+      if (recipients.length) {
+        await tx.insert(notifications).values(
+          recipients.map((uid) => ({
+            workspaceId: row.table.workspaceId,
+            userId: uid,
+            actorId: null,
+            pageId: created.id,
+            kind: "sent_to_you" as const,
+            sourceId: `form:${created.id}:${randomUUID()}`,
+            detail: { subject: row.form.name, label: `New answer on ‘${row.form.name}’`, message: "New answer" },
+          })),
+        );
+      }
+      return created.id;
+    });
+    return done({ id: createdId }, 201);
+  } catch (e) {
+    await deleteFiles(savedIds).catch(() => {});
+    if (e instanceof ClosedError) return fail(403, FORM_CLOSED);
+    if (e instanceof Error && e.cause === "user") return fail(400, e.message);
+    throw e;
+  }
+}
