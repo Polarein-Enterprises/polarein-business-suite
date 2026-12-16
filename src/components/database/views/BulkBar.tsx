@@ -244,7 +244,7 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setPropId(null))}>
       <RP.Trigger asChild>
         <Button variant="ghost" size="sm">
-          <IconPencil size={14} /> Edit property <IconChevronDown size={12} />
+          <IconPencil size={14} /> Edit property <IconChevronDown size={16} />
         </Button>
       </RP.Trigger>
       <RP.Portal>

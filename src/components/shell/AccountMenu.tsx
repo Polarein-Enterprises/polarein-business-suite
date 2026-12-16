@@ -242,7 +242,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
               <span className="font-medium text-ink">{userName}</span>
               {workspaceName ? <span className="text-ink-3"> · {workspaceName}</span> : null}
             </span>
-            <IconChevronDown size={14} className="sb-label ml-1.5! flex-none! text-ink-4" />
+            <IconChevronDown size={16} className="sb-label ml-1.5! flex-none! text-ink-4" />
           </DM.Trigger>
         </Tooltip>
         <DM.Portal>

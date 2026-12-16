@@ -285,7 +285,7 @@ function RoleMenu({ person, meRole, allowGuests, disabled, onPick }: { person: O
         aria-label={`Role for ${person.name}: ${ORG_ROLE_LABEL[person.role]}`}
         className="inline-flex h-7 items-center gap-1 rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) aria-expanded:bg-hover disabled:opacity-45"
       >
-        {ORG_ROLE_LABEL[person.role]} <IconChevronDown size={14} className="text-ink-3" />
+        {ORG_ROLE_LABEL[person.role]} <IconChevronDown size={16} className="text-ink-3" />
       </DM.Trigger>
       <DM.Portal>
         <DM.Content align="start" sideOffset={4} collisionPadding={12} className={cx(menuClass, "w-72")}>

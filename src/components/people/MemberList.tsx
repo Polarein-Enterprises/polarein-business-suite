@@ -189,7 +189,7 @@ export function MemberList({
             <DM.Root>
               <DM.Trigger asChild>
                 <Button size="sm" disabled={!teamspaces.length}>
-                  Add to teamspace <IconChevronDown size={14} />
+                  Add to teamspace <IconChevronDown size={16} />
                 </Button>
               </DM.Trigger>
               <DM.Portal>

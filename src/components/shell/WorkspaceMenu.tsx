@@ -105,7 +105,7 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
               <OrgMark name={workspaceName} logoUrl={current?.logoUrl} icon={current?.icon} />
             </span>
             <span className="sb-label font-semibold">{workspaceName}</span>
-            <IconChevronDown size={14} className="sb-label ml-auto shrink-0 text-ink-4" />
+            <IconChevronDown size={16} className="sb-label ml-auto shrink-0 text-ink-4" />
           </DM.Trigger>
         </Tooltip>
         <DM.Portal>

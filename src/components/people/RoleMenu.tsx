@@ -56,7 +56,7 @@ export function RoleMenu({
       <DM.Trigger asChild {...stop}>
         <button type="button" aria-label={`Role: ${ROLE_LABEL[role]}. Change role`} className={cx(badge, "transition-colors hover:bg-active hover:text-ink aria-expanded:bg-active", className)}>
           {ROLE_LABEL[role]}
-          <IconChevronDown size={12} />
+          <IconChevronDown size={16} />
         </button>
       </DM.Trigger>
       <DM.Portal>
