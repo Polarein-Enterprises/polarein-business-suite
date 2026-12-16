@@ -84,6 +84,12 @@ export const startSchema = z.object({
   clientInfo: z.record(z.string(), z.unknown()).optional(),
 });
 
+/** No type sent (the Schedule dialog has none): the workspace's most used type, else blank, so notes and summaries still work. */
+async function defaultTemplate(user: User) {
+  const [t] = await db.select().from(meetingTemplates).where(and(eq(meetingTemplates.workspaceId, user.workspaceId), isNull(meetingTemplates.deletedAt))).orderBy(desc(meetingTemplates.useCount), asc(meetingTemplates.position)).limit(1);
+  return t ?? null;
+}
+
 async function templateFor(user: User, templateId: string | null | undefined, q: Q = db) {
   if (!templateId) return null;
   const [t] = await q.select().from(meetingTemplates).where(and(eq(meetingTemplates.id, templateId), eq(meetingTemplates.workspaceId, user.workspaceId), isNull(meetingTemplates.deletedAt)));
@@ -328,7 +334,7 @@ async function scheduleOne(user: User, input: z.infer<typeof scheduleSchema>) {
   const { timeZone } = await workspaceMeta(user.workspaceId);
   const ctx = await resolveContext(user, input.context, input.contextAccess);
   const linked = await checkLinkedPage(user, ctx.linkedPageId);
-  const template = await templateFor(user, input.templateId);
+  const template = input.templateId === undefined ? await defaultTemplate(user) : await templateFor(user, input.templateId);
   const snapshot: TemplateSnapshot = template ? { name: template.name, sections: template.sections, summaryInstructions: template.summaryInstructions, iconEmoji: template.iconEmoji } : BLANK_SNAPSHOT;
   const members = await activeMembers(user, [...new Set([...input.attendees.flatMap((a) => ("userId" in a ? [a.userId] : [])), ...(template?.defaultAttendeeIds ?? [])])].filter((id) => id !== user.id));
   const outsiders = input.attendees.flatMap((a) => ("name" in a ? [a] : []));

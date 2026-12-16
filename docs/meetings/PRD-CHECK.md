@@ -71,3 +71,5 @@ Scheduling before a meeting is held, guests and clients as invitees, context mod
 - /meetings filtered-empty state: removed "Clear filters" button (the "Clear" button sits in the filter bar).
 - Meeting page Details tab: removed "Open" on the video link (the header "Join" button opens it).
 - Meeting page More menu: removed "Move to another place..." (the where-it-lives chip in the header moves it).
+- Schedule dialog: removed "Type" select (server uses the workspace default type when none is sent; the type stays editable in the meeting page Details tab).
+- Schedule dialog: removed "Copy recording notice for the call chat"; it now lives once in the meeting page More menu (Start dialog keeps its own).

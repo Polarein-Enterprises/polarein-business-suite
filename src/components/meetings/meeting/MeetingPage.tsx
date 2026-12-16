@@ -98,6 +98,7 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
           {menu ? (
             <Popover align="end" className="w-60 p-1" trigger={<IconButton label="More" icon={<IconMore size={16} />} />}>
               <a href={`/meetings/${view.id}/export`} target="_blank" rel="noopener" className={menuItem}>Export PDF…</a>
+              {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void navigator.clipboard.writeText("This meeting is being recorded")} className={menuItem}>Copy recording notice for the call chat</button> : null}
               {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>Add to calendar (.ics)</a> : null}
               {planned && view.level === "full" ? (
                 <>

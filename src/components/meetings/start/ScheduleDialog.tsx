@@ -5,7 +5,7 @@
  * attendees and an agenda. Nothing is recorded and no consent is asked until someone begins it. Times are typed in
  * the workspace's time zone and the dialog says so. It can repeat; each repeat is its own planned meeting.
  */
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
@@ -20,7 +20,7 @@ import { ContextPicker, contextHint, contextInput, type ContextValue } from "./C
 import { kindLabel, MAX_OCCURRENCES, MEETING_KINDS, REMINDER_MINUTES, type MeetingKind } from "@/lib/meetings/options";
 import { PlatformNote, PlatformSelect, type PlatformChoice } from "./PlatformPicker";
 import { InfoTip } from "@/components/ui/InfoTip";
-import { TemplateSelect, attendeesFor, autoTitle, checkboxClass, selectClass, stickyFooter, type MeetingFormContext, type StartContext } from "./StartDialog";
+import { attendeesFor, checkboxClass, selectClass, stickyFooter, type MeetingFormContext, type StartContext } from "./StartDialog";
 
 const REPEATS = { none: "Does not repeat", day: "Daily", week: "Weekly", month: "Monthly" } as const;
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180];
@@ -45,15 +45,13 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const now = useMemo(() => new Date(), []);
   const today = dayKey(now, timeZone);
   const ids = useId();
-  const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
-  const t = templates.find((x) => x.id === templateId);
-  const [title, setTitle] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
   const [context, setContext] = useState<ContextValue>(startContext?.type === "teamspace" ? { type: "teamspace", id: startContext.id, name: startContext.name } : startContext?.type === "page" ? { type: "page", id: startContext.id, title: startContext.name } : { type: "personal" });
   const slot = useMemo(() => nextSlot(now, timeZone), [now, timeZone]);
   const [date, setDate] = useState(slot.day);
   const [time, setTime] = useState(slot.time);
   const [minutes, setMinutes] = useState(30);
-  const [attendees, setAttendees] = useState<Attendee[]>(() => attendeesFor(t, people));
+  const [attendees, setAttendees] = useState<Attendee[]>(() => attendeesFor(templates[0], people));
   const [clients, setClients] = useState<string[]>([]);
   const [agenda, setAgenda] = useState("");
   const [location, setLocation] = useState("");
@@ -76,21 +74,22 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const past = startsAt !== null && startsAt.getTime() < Date.now() - 60_000;
   const timeError = !startsAt ? "Pick a date and a start time." : past ? "That time has already passed. Pick a later time." : undefined;
   const pageNeeded = context.type === "page" && !context.id;
-  const shown = title ?? autoTitle(t, context.type === "page" && context.id ? { id: context.id, title: context.title } : null, startsAt ?? now, tz);
+  const form = useRef<HTMLFormElement>(null);
+  // The menu that opened this dialog hands focus back to its button as it closes; take it again for the title.
+  useEffect(() => {
+    const id = setTimeout(() => form.current?.querySelector("input")?.focus(), 120);
+    return () => clearTimeout(id);
+  }, []);
+  const missingTitle = !title.trim();
 
-  const pickTemplate = (id: string) => {
-    setTemplateId(id);
-    setAttendees(attendeesFor(templates.find((x) => x.id === id), people));
-  };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy || !startsAt || timeError || pageNeeded) return;
+    if (busy || !startsAt || timeError || pageNeeded || missingTitle) return;
     if (video && platform === "other" && !/^https:\/\/\S+$/.test(customUrl.trim())) return setError("Paste the meeting link (it must start with https://).");
     setBusy(true);
     setError(null);
     const r = await scheduleMeeting({
-      title: shown.trim(),
-      templateId: templateId || null,
+      title: title.trim(),
       mode: video ? "online" : "in_person",
       attendees,
       context: contextInput(context),
@@ -112,8 +111,8 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   };
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <Field label="Title">{(f) => <Input {...f} value={shown} maxLength={200} onChange={(e) => setTitle(e.target.value)} />}</Field>
+    <form ref={form} onSubmit={submit} className="flex flex-col gap-4">
+      <Field label="Title">{(f) => <Input {...f} value={title} maxLength={200} required autoFocus placeholder="Meeting title" onChange={(e) => setTitle(e.target.value)} />}</Field>
 
       <div className="flex flex-col gap-1.5">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_7.5rem_7.5rem]">
@@ -164,7 +163,6 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
                 </select>
               )}
             </Field>
-            <Field label="Type">{(f) => <TemplateSelect {...f} templates={templates} value={templateId} onChange={pickTemplate} />}</Field>
           </div>
           {kind === "phone" ? <Field label="Dial-in number and PIN">{(f) => <Input {...f} value={dialIn} maxLength={80} placeholder="+91 80 1234 5678, PIN 4321#" onChange={(e) => setDialIn(e.target.value)} />}</Field> : null}
           {kind !== "video" || platform === "none" ? <Field label={kind === "in_person" ? "Room or address" : "Place (optional)"}>{(f) => <Input {...f} value={location} maxLength={300} placeholder="Room, address or phone" onChange={(e) => setLocation(e.target.value)} />}</Field> : null}
@@ -237,7 +235,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
         <DialogClose asChild>
           <Button variant="ghost">Cancel</Button>
         </DialogClose>
-        <Button type="submit" variant="primary" disabled={busy || Boolean(timeError) || pageNeeded}>
+        <Button type="submit" variant="primary" disabled={busy || Boolean(timeError) || pageNeeded || missingTitle}>
           {busy ? "Scheduling…" : "Schedule"}
         </Button>
       </div>
