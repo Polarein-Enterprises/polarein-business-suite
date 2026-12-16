@@ -67,7 +67,7 @@ export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: s
           return diffHTML(diffBlocks(blocksOf(older.h), blocksOf(newer.h)), formatWhen(older.v.at), formatWhen(newer.v.at));
         })
       : preview(selected);
-    job.then((h) => live && setHtml(h), (e: Error) => live && setError(e.message));
+    job.then((h) => live && setHtml(h), (e: Error) => live && (setError(e.message), setHtml("<p style='color:#888'>This version can't be shown.</p>")));
     return () => void (live = false);
   }, [selected, compare, versions]);
 
