@@ -25,6 +25,8 @@ export type GroupBy = { propId: string; bucket?: Bucket; hideEmpty: boolean; ord
 export type ViewType = "table" | "board" | "list" | "gallery" | "calendar" | "timeline" | "chart" | "number" | "workload";
 export type ViewSort = { propId: string; dir: "asc" | "desc" };
 export type ViewProp = { id: string; visible: boolean; width?: number; wrap?: boolean };
+/** A view's property list with `id` hidden (added as hidden when the view hasn't stored it yet). */
+export const hideProp = (props: ViewProp[], id: string): ViewProp[] => (props.some((p) => p.id === id) ? props.map((p) => (p.id === id ? { ...p, visible: false } : p)) : [...props, { id, visible: false }]);
 export type ViewSpec = {
   type: ViewType;
   filter: FilterGroup;

@@ -32,18 +32,43 @@ export function PropGlyph({ prop, size = 14, className }: { prop: Pick<AnyProp, 
   return <TeamspaceIcon emoji={prop.config?.icon} size={size} className={cx("text-ink-4", className)} fallback={<Icon size={size} className={cx("shrink-0 text-ink-4", className)} />} />;
 }
 
-/* A property just added asks to be named: the menu for that id opens with its name selected (even if it mounts a moment later). */
-let pendingRename: string | null = null;
-export function requestRename(propId: string) {
-  pendingRename = propId;
-  window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action: "rename" } }));
+/* A property just added asks to be named: the menu for that id opens with its name selected (even if it mounts a moment later).
+   `kind` says whose menu: the table header's ("column") or the row page / peek label's ("label"), which can be on screen together. */
+type RenameKind = "column" | "label";
+let pendingRename: { id: string; kind: RenameKind } | null = null;
+export function requestRename(propId: string, kind: RenameKind = "column") {
+  pendingRename = { id: propId, kind };
+  window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action: "rename", kind } }));
 }
-export const takePendingRename = (propId: string) => (pendingRename === propId ? ((pendingRename = null), true) : false);
+export const takePendingRename = (propId: string, kind: RenameKind) => (pendingRename?.id === propId && pendingRename.kind === kind ? ((pendingRename = null), true) : false);
+
+/*
+ * A column just added is on screen under a temporary id ("new-…") before the server answers. Its name menu opens at once
+ * (so typing isn't lost), and when the real column replaces it, the menu remounts: `carryRename` hands the typed name (and
+ * whether it was already confirmed) to the real column's menu, which `takeCarry`s it.
+ */
+export const isOptimisticId = (id: string) => id.startsWith("new-");
+let carry: { name: string; commit: boolean; kind: RenameKind; at: number } | null = null;
+export const carryRename = (name: string, commit: boolean, kind: RenameKind) => void (carry = { name, commit, kind, at: Date.now() });
+export function takeCarry(kind: RenameKind) {
+  if (carry?.kind !== kind) return null; // the table header's menu and a peek's label menu can both be on screen
+  const c = Date.now() - carry.at < 15_000 ? carry : null;
+  carry = null;
+  return c;
+}
 
 /** Name field, icon button and name chips: the top of every property menu. */
 export function PropNameField({ prop, name, onName, onEnter, onEscape, onIcon }: { prop: AnyProp; name: string; onName: (s: string) => void; onEnter: () => void; onEscape: () => void; onIcon: (icon: string | null) => void }) {
   const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => void ref.current?.select(), []);
+  // Untouched name: select it so typing replaces it. A carried, half-typed name: caret at the end.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    if (name === prop.name) el.select();
+    else el.setSelectionRange(el.value.length, el.value.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") (e.preventDefault(), onEnter());
     else if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), onEscape());
@@ -112,6 +137,8 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [prompt, setPrompt] = useState<ImpactPrompt | null>(null);
   const cancelled = useRef(false);
+  const live = useRef({ open: false, name: prop.name });
+  live.current = { open, name };
   const label = (
     <>
       <PropGlyph prop={prop} />
@@ -121,13 +148,19 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
   const startOpen = () => (setName(prop.name), setTypes(false), setConfirmDelete(false), (cancelled.current = false), setOpen(true));
   useEffect(() => {
     if (!canEdit) return;
-    if (takePendingRename(prop.id)) startOpen();
+    if (takePendingRename(prop.id, "label")) startOpen();
+    const c = isOptimisticId(prop.id) ? null : takeCarry("label");
+    if (c?.commit) check("Rename property", `These show the name "${prop.name}" and will show "${c.name}" instead:`, () => (onLocal({ name: c.name }), void call(updateProp(prop.id, { name: c.name }))), "rename");
+    else if (c) (startOpen(), setName(c.name));
     const h = (e: Event) => {
-      const d = (e as CustomEvent<{ propId: string; action: string }>).detail;
-      if (d.propId === prop.id && d.action === "rename") startOpen();
+      const d = (e as CustomEvent<{ propId: string; action: string; kind?: string }>).detail;
+      if (d.propId === prop.id && d.action === "rename" && d.kind === "label") startOpen();
     };
     window.addEventListener("pbs:col-action", h);
-    return () => window.removeEventListener("pbs:col-action", h);
+    return () => {
+      window.removeEventListener("pbs:col-action", h);
+      if (isOptimisticId(prop.id) && live.current.open) carryRename(live.current.name, false, "label"); // replaced by the real one while naming
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prop.id, canEdit]);
   if (!canEdit) return <span className="flex min-w-0 items-center gap-2">{label}</span>;
@@ -148,6 +181,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
   const rename = () => {
     const n = name.trim();
     if (!n || n === prop.name) return;
+    if (isOptimisticId(prop.id)) return carryRename(n, true, "label"); // not saved yet: the real column applies it
     check("Rename property", `These show the name "${prop.name}" and will show "${n}" instead:`, () => (onLocal({ name: n }), void call(updateProp(prop.id, { name: n }))), "rename");
   };
   const close = (save: boolean) => (save && !cancelled.current && rename(), setOpen(false));
