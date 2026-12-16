@@ -117,6 +117,29 @@ Whisper transcribes one piece at a time (one queue per server). On a 4-core CPU-
 
 Limits: no word-level speaker split (a line two people share goes to the louder one), more than about 6 speakers or similar voices can merge, short interjections under about 1 s inherit the previous speaker, and the first 0.3-0.5 s of a sentence can be missed by the VAD (the engine adds a margin).
 
+### Polarein Notetaker (bot service)
+
+The notetaker is a bot that joins scheduled video meetings as "Polarein Notetaker". PBS decides when and where; the bot itself is the self-hosted open-source Vexa (Apache-2.0), which runs in Docker. PBS drives it through its REST API and answers its speech requests with the local Whisper. Design: decision D-NT in `DECISIONS.md`, behaviour: spec MT-23.
+
+**What you need (none of it is set up on this Mac as of 16 Dec 2026; no real call has been joined):**
+
+1. **Docker** (Docker Engine 26 or newer; Docker Desktop on a Mac, Docker Engine on Linux). Linux (Ubuntu 24.04) is Vexa's production target. Install it yourself; PBS does not.
+2. **The Vexa stack.** `git clone https://github.com/Vexa-ai/vexa.git && cd vexa && make all` pulls the released images (bot included) and prints the API gateway URL (default `http://localhost:18056`) and an API key. Building from source (`make dev`) wants 8 vCPUs and 16 GB of RAM; pulling the images does not.
+3. **Point Vexa's speech at PBS.** In Vexa's `deploy/compose/.env` set:
+   - `TRANSCRIPTION_SERVICE_URL=http://host.docker.internal:8179` (the machine that runs PBS; on Linux use its address on the Docker network, and keep port 8179 closed to everything else)
+   - `TRANSCRIPTION_SERVICE_TOKEN=<a long random value>`
+   Restart the Vexa stack.
+4. **Tell PBS.** In PBS's environment (the process that runs `server/collab.ts`, where the meetings worker runs): `VEXA_API_URL=http://localhost:18056`, `VEXA_API_KEY=<the key make all printed>`, and the same random value as `NOTETAKER_STT_TOKEN` (this starts the speech door on `NOTETAKER_STT_PORT`, default 8179; without the token it stays off). Optional: `VEXA_ZOOM=1` once Vexa has a Zoom Meeting SDK app (see Vexa's `deployment-zoom-sdk` doc), `VEXA_JITSI=1` to let the bot into Jitsi rooms (joins work, live transcripts are not yet proven upstream). Restart the collab process. The Whisper model must be set up as in the section above; the notetaker has no speech engine of its own.
+5. **Check:** Settings, Meetings, "Notetaker" shows the switch; schedule a Google Meet or Teams meeting a few minutes ahead with only yourself in it, open its Details tab: the Notetaker row says "Joins a minute before the start", then "Joining the call", "Waiting to be let in" (let it in from the call) and "In the call".
+
+**The bot's Google account (Meet).** A bot that joins Meet without signing in has to knock and be admitted by the host, and meetings restricted to the organisation's accounts refuse it. For those, create a Google Workspace user named "Polarein Notetaker" (for example `notetaker@yourdomain`), sign the bot in once with Vexa's authenticated-bot flow (Vexa docs: "Authenticated bots", the saved bot account), and keep that account out of any other use. Calendar invitations are not needed: PBS sends the link. Teams meetings that only allow signed-in people need the same with a Microsoft account; Zoom needs the Meeting SDK app.
+
+**Resources per concurrent meeting.** Each bot is its own container with a headless Chromium: plan on about 1 vCPU and 1.5 to 2 GB of RAM per meeting at the same time, plus Vexa's own services (about 2 GB). Speech uses the Whisper process PBS already runs; a busy day with several bots at once makes live lines arrive a few seconds later, not wrong. The bot's audio recording stays in Vexa's storage (Vexa's retention settings apply, not PBS's audio retention); PBS keeps only the transcript.
+
+**Consent.** The bot's name in the participant list is the notice. Settings, Meetings, "Notetaker" sets the name (keep "Notetaker" or "Recorder" in it), and turns the notetaker off for the whole organisation; the switch on a meeting turns it off for that meeting. Tell clients and guests before the first call that a recording bot may join.
+
+**When it does not join:** the meeting page says why in plain words and has Retry. "The notetaker service isn't set up on this server" means `VEXA_API_URL` is missing; "doesn't answer" means the Vexa stack is down; "admission rejected" means the host did not let it in; a meeting that ended before it was let in fails 15 minutes after its planned end. The status of every bot is also in Vexa's own dashboard (`http://localhost:13000`).
+
 ### Anthropic (AI notes)
 
 1. Sign in to the Anthropic console with the organisation's account.
