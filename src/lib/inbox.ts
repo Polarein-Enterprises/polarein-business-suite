@@ -3,7 +3,7 @@
  * opens, what it says, which filter tab it belongs to and which day group it sits in.
  */
 
-export type InboxDetail = { subject?: string; message?: string; blockId?: string; label?: string } | null;
+export type InboxDetail = { subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string } | null;
 export type InboxNote = { kind: string; pageId: string; pageTitle: string; actorName: string | null; detail?: InboxDetail };
 
 /** The page at the mentioned or sent block (/p/<id>#<block>), or the meeting. */

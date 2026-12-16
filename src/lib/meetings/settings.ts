@@ -3,6 +3,7 @@
  * Pure: the Settings page, the server and the collab worker read them the same way.
  */
 import { z } from "zod";
+import { PLATFORM_IDS } from "../integrations";
 
 export const RETENTION_DAYS = [7, 14, 30, 60, 90, 180, 365] as const;
 export const DEFAULT_CONSENT =
@@ -23,6 +24,10 @@ export const meetingSettingsSchema = z.object({
   consentVersion: z.number().int().min(1),
   maxMeetingMinutes: z.number().int().min(30).max(360),
   maxUploadMb: z.number().int().min(50).max(2000),
+  /** The video platform "New meeting" uses until a person picks another (it remembers their last choice). */
+  defaultPlatform: z.enum(PLATFORM_IDS),
+  /** MT-19: lets members ask questions across past meetings. */
+  askEnabled: z.boolean(),
 });
 export type MeetingSettings = z.infer<typeof meetingSettingsSchema>;
 
@@ -37,6 +42,8 @@ export const MEETING_DEFAULTS: MeetingSettings = {
   consentVersion: 1,
   maxMeetingMinutes: 240,
   maxUploadMb: 500,
+  defaultPlatform: "jitsi",
+  askEnabled: true,
 };
 
 /** The workspace's meeting settings, each bad or missing key falling back to its default. */
@@ -69,4 +76,4 @@ export function effectiveProvider(s: Pick<MeetingSettings, "sttProvider">, confi
   return configured[0] ?? null;
 }
 export const NO_PROVIDER = "Ask an Admin to choose a speech service";
-export const NO_AI_KEY = "Summaries need an AI key — ask an admin";
+export const NO_AI_KEY = "Add your Anthropic key in Settings ▸ Keys & connections (an admin can) to get summaries.";

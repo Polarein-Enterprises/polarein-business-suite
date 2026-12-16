@@ -2,12 +2,13 @@
 
 /* A database row's properties, as a compact editable list above its page body. */
 import Link from "next/link";
-import { useOptimistic, useTransition, type ReactNode } from "react";
+import { useEffect, useOptimistic, useState, useTransition, type ReactNode } from "react";
 import { setCell, updateProp } from "@/server/database-actions";
 import type { PropOption, RowMeta } from "@/lib/props/types";
 import type { AnyProp as Prop } from "@/lib/props/registry";
 import { IconTable } from "@/components/ui/icons";
-import { Cell, TYPE_ICON, type Person } from "./cells";
+import { Cell, type Person } from "./cells";
+import { PropLabelMenu } from "./PropLabel";
 
 const isBlank = (v: unknown) => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
 const NO_PLACEHOLDER = new Set<string>(["checkbox", "formula", "rollup", "button", "subtable", "created_time", "edited_time", "created_by", "edited_by", "unique_id", "rating", "progress", "sla", "status_history", "vote", "verification", "approval"]);
@@ -21,6 +22,8 @@ export function RowProps({
   computed,
   meta,
   footer,
+  canEditSchema = false,
+  onHide,
 }: {
   rowId: string;
   database: { id: string; title: string };
@@ -32,10 +35,17 @@ export function RowProps({
   meta?: Partial<RowMeta>;
   /** Under the list, e.g. "Add a property" in a row peek. */
   footer?: ReactNode;
+  /** Can edit the table (and its schema isn't locked): labels open the property menu. Otherwise they're plain text. */
+  canEditSchema?: boolean;
+  /** A view context (the peek): the label menu offers "Hide in this view". */
+  onHide?: (propId: string) => void;
 }) {
   const [state, update] = useOptimistic({ props, values }, (s, f: (s: { props: Prop[]; values: Record<string, unknown> }) => typeof s) => f(s));
   const [, start] = useTransition();
-  const shown = state.props.filter((p) => p.type !== "title");
+  // Renames, icons and retypes show at once; the server's answer (a new `props`) replaces them.
+  const [local, setLocal] = useState<Record<string, Partial<Prop> | "delete">>({});
+  useEffect(() => setLocal({}), [props]);
+  const shown = state.props.flatMap((p) => (p.type === "title" || local[p.id] === "delete" ? [] : [{ ...p, ...(local[p.id] as Partial<Prop> | undefined) } as Prop]));
   const act = (f: Parameters<typeof update>[0], call: () => Promise<{ ok: boolean; error?: string }>) =>
     new Promise<void>((resolve) =>
       start(async () => {
@@ -52,12 +62,10 @@ export function RowProps({
       </Link>
       <dl className="flex flex-col gap-px border-b border-line pb-4">
         {shown.map((p) => {
-          const Icon = TYPE_ICON[p.type];
           return (
             <div key={p.id} className="-mx-1.5 grid grid-cols-[minmax(96px,35%)_minmax(0,1fr)] items-center rounded-sm px-1.5 transition-colors hover:bg-hover sm:grid-cols-[160px_minmax(0,1fr)]">
               <dt className="flex h-9 items-center gap-2 text-sm text-ink-3" title={p.description ?? undefined}>
-                <Icon size={14} className="shrink-0 text-ink-4" />
-                <span className="truncate">{p.name}</span>
+                <PropLabelMenu prop={p} canEdit={canEditSchema} onHide={onHide ? () => (onHide(p.id), setLocal((l) => ({ ...l, [p.id]: "delete" }))) : undefined} onLocal={(patch) => setLocal((l) => ({ ...l, [p.id]: patch === "delete" ? "delete" : { ...(l[p.id] as object), ...patch } }))} />
               </dt>
               {/* Values read as one left-aligned column here; numbers right-align only in table columns. */}
               <dd className="relative min-w-0 [&_.justify-end]:justify-start [&_.text-right]:text-left">

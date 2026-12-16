@@ -2,6 +2,7 @@
 import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { z } from "zod";
+import { pickNoteKind } from "../../lib/meetings/notes";
 import { STARTER_TEMPLATES, templateInputSchema } from "../../lib/meetings/templates";
 import { db, schema } from "../db";
 import { MeetingError, type User } from "./core";
@@ -17,7 +18,7 @@ export async function ensureStarterTemplates(workspaceId: string, by: string) {
     const keys = generateNKeysBetween(null, null, STARTER_TEMPLATES.length);
     await tx
       .insert(meetingTemplates)
-      .values(STARTER_TEMPLATES.map((t, i) => ({ workspaceId, name: t.name, description: t.description, iconEmoji: t.iconEmoji, sections: t.sections, summaryInstructions: t.summaryInstructions ?? null, defaultMode: t.defaultMode ?? null, position: keys[i], createdBy: by, updatedBy: by })))
+      .values(STARTER_TEMPLATES.map((t, i) => ({ workspaceId, name: t.name, description: t.description, iconEmoji: t.iconEmoji, sections: t.sections, summaryInstructions: t.summaryInstructions ?? null, noteKind: pickNoteKind({ templateName: t.name }), defaultMode: t.defaultMode ?? null, position: keys[i], createdBy: by, updatedBy: by })))
       .onConflictDoNothing();
     await tx.update(workspaces).set({ settings: sql`${workspaces.settings} || ${JSON.stringify({ [SEEDED]: true })}::jsonb` }).where(eq(workspaces.id, workspaceId));
   });

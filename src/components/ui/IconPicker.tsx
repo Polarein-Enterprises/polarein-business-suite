@@ -26,7 +26,7 @@ const tabClass = "-mb-px h-8 border-b-2 border-transparent px-1 text-sm font-med
 const cellClass = "grid size-8 place-items-center rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)";
 
 /** `open`/`onOpenChange` make it controlled (a menu item opens it); `emojiOnly` hides Icons and Upload (pages keep an emoji only). */
-export function IconPicker({ value, onChange, trigger, align = "start", open: openProp, onOpenChange, emojiOnly = false }: { value: IconValue; onChange: (v: IconValue) => void; trigger: ReactNode; align?: "start" | "center" | "end"; open?: boolean; onOpenChange?: (o: boolean) => void; emojiOnly?: boolean }) {
+export function IconPicker({ value, onChange, trigger, align = "start", open: openProp, onOpenChange, emojiOnly = false, noUpload = false }: { value: IconValue; onChange: (v: IconValue) => void; trigger: ReactNode; align?: "start" | "center" | "end"; open?: boolean; onOpenChange?: (o: boolean) => void; emojiOnly?: boolean; /** Emoji and Icons, no Upload (a property's icon). */ noUpload?: boolean }) {
   const [own, setOwn] = useState(false);
   const open = openProp ?? own;
   const setOpen = (o: boolean) => (setOwn(o), onOpenChange?.(o));
@@ -47,7 +47,7 @@ export function IconPicker({ value, onChange, trigger, align = "start", open: op
               <Tabs.List aria-label="Icon type" className="flex gap-3">
                 <Tabs.Trigger value="emoji" className={tabClass}>Emoji</Tabs.Trigger>
                 {emojiOnly ? null : <Tabs.Trigger value="icons" className={tabClass}>Icons</Tabs.Trigger>}
-                {emojiOnly ? null : <Tabs.Trigger value="upload" className={tabClass}>Upload</Tabs.Trigger>}
+                {emojiOnly || noUpload ? null : <Tabs.Trigger value="upload" className={tabClass}>Upload</Tabs.Trigger>}
               </Tabs.List>
               {value.emoji || value.url ? (
                 <button type="button" onClick={() => pick({ emoji: null, url: null })} className="h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">

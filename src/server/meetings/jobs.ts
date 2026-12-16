@@ -13,6 +13,7 @@ import { db, schema } from "../db";
 import type { FinalFile, RecordingChannel } from "../db/schema";
 import { seal } from "../secret-box";
 import { enqueue, notify, recordingDir, storageKey, storagePath, workspaceMeta } from "./core";
+import { getCredential } from "../integrations";
 import { getSpeechProvider, SttError, type ProviderId, type SttSegment } from "./providers";
 import { appendTranscriptSegments, extFor, finalizeTranscript, queueAfterTranscript, stopMeeting } from "./service";
 import { RetryLater } from "./summary";
@@ -30,8 +31,8 @@ export async function probe(file: string): Promise<{ durationMs: number; hasVide
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Sends a file to the provider's batch API and polls every 5 s, up to `maxMs`. */
-async function transcribeFileWith(provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000): Promise<SttSegment[]> {
-  const p = getSpeechProvider(provider);
+async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000): Promise<SttSegment[]> {
+  const p = await getSpeechProvider(workspaceId, provider);
   const { jobId } = await p.transcribeFile({ filePath, language, diarize: true });
   const until = Date.now() + maxMs;
   while (Date.now() < until) {
@@ -111,7 +112,7 @@ export async function repairGaps(recordingId: string, attempt: number) {
     const cut = path.join(recordingDir(m.workspaceId, rec.id), `gap-${g.id}.flac`);
     try {
       await ffmpeg(["-ss", String(g.startMs / 1000), "-to", String(g.endMs / 1000), "-i", storagePath(f.storage_key), "-ac", "1", "-ar", "16000", cut]);
-      const segs = await transcribeFileWith(t.provider as ProviderId, cut, m.language, 30 * 60_000);
+      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, 30 * 60_000);
       const saved = await appendTranscriptSegments(m.id, rec.id, g.channel, segs, "repair", { mode: m.mode, offsetMs: g.startMs });
       added += saved.length;
       await db.update(recordingGaps).set({ status: "repaired", repairedAt: new Date(), updatedAt: new Date() }).where(eq(recordingGaps.id, g.id));
@@ -181,7 +182,7 @@ export async function transcribeUploadedRecording(recordingId: string, attempt: 
   const flac = path.join(dir, "speech.flac");
   try {
     await ffmpeg(["-i", kept, "-vn", "-ac", "1", "-ar", "16000", flac]);
-    const segs = await transcribeFileWith(t.provider as ProviderId, flac, m.language);
+    const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, flac, m.language);
     if (!segs.some((s) => s.text.trim())) return failMeeting(m.id, rec.id, "No speech was found in this file.");
     await db.delete(schema.transcriptSegments).where(eq(schema.transcriptSegments.transcriptId, t.id)); // a retry starts clean
     await db.update(transcripts).set({ segmentCount: 0, wordCount: 0 }).where(eq(transcripts.id, t.id));
@@ -234,7 +235,7 @@ export async function staleMeetingCheck(now = new Date()) {
 export async function embedVoiceProfile(profileId: string) {
   const [p] = await db.select().from(voiceProfiles).where(eq(voiceProfiles.id, profileId));
   if (!p?.sampleKey) return;
-  const url = process.env.VOICE_EMBED_URL;
+  const url = (await getCredential(p.workspaceId, "voice_embed"))?.values.url;
   if (!url) return;
   const bytes = await readFile(storagePath(p.sampleKey));
   const res = await fetch(`${url.replace(/\/$/, "")}/embed`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes, signal: AbortSignal.timeout(120_000) }).catch(() => null);
@@ -253,7 +254,8 @@ export async function embedVoiceProfile(profileId: string) {
  * suggests those names (unassigned labels only; anyone can change them). Outside speakers' embeddings are never kept.
  */
 export async function suggestSpeakers(meetingId: string) {
-  const url = process.env.VOICE_EMBED_URL;
+  const [mw] = await db.select({ ws: meetings.workspaceId }).from(meetings).where(eq(meetings.id, meetingId));
+  const url = mw && (await getCredential(mw.ws, "voice_embed"))?.values.url;
   if (!url) return;
   const atts = await db.select({ a: meetingAttendees, p: voiceProfiles }).from(meetingAttendees).innerJoin(voiceProfiles, eq(voiceProfiles.userId, meetingAttendees.userId)).where(and(eq(meetingAttendees.meetingId, meetingId), eq(voiceProfiles.status, "ready")));
   const [rec] = await db.select().from(recordings).where(eq(recordings.meetingId, meetingId)).limit(1);

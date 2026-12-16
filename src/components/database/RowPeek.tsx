@@ -48,6 +48,7 @@ export function RowPeek({
   onNav,
   onMode,
   addProp,
+  onHideProp,
 }: {
   row: TableRow;
   props: Prop[];
@@ -62,6 +63,8 @@ export function RowPeek({
   onMode?: (mode: "side" | "center") => void;
   /** "Add a property": the column picker (TableView's AddColumn), shown when the schema isn't locked. */
   addProp?: ReactNode;
+  /** "Hide in this view" on a property's label menu: hides it from the view this row was opened from. */
+  onHideProp?: (propId: string) => void;
 }) {
   const name = useMyName();
   const Shell = mode === "center" ? Dialog : Sheet;
@@ -147,7 +150,7 @@ export function RowPeek({
         </div>
         {/* The database link above the list leads back to the table this peek sits on, so it's dropped here. */}
         <div inert={readOnly || undefined} className="[&_section>a]:hidden">
-          <RowProps key={row.id} rowId={row.id} database={{ id: "", title: "" }} props={props} values={row.props} people={people} computed={row.computed} meta={row.meta} footer={readOnly ? null : addProp} />
+          <RowProps key={row.id} rowId={row.id} database={{ id: "", title: "" }} props={props} values={row.props} people={people} computed={row.computed} meta={row.meta} footer={readOnly ? null : addProp} canEditSchema={!readOnly && Boolean(addProp)} onHide={onHideProp} />
         </div>
         {name !== null ? <Editor key={row.id} pageId={row.id} userName={name} level={readOnly ? "view" : "edit"} /> : null}
       </div>

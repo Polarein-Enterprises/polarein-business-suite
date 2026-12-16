@@ -33,10 +33,10 @@ const claude = createServer((req, res) => {
     seen.push({ tool, body });
     const refs = [...String(j.system[1].text).matchAll(/\[(t\d+)\]/g)].map((m) => m[1]);
     const input =
-      tool === "submit_meeting_summary"
+      tool === "submit_meeting_notes"
         ? {
             overview: "The team went through the day's work.",
-            key_points: [{ text: "Login bug is the main blocker", segment_ids: refs.slice(0, 1) }],
+            topics: [{ title: "Blockers", points: [{ text: "Login bug is the main blocker", segment_ids: refs.slice(0, 1) }] }],
             decisions: [{ text: "Ship v2 on Monday", segment_ids: refs.slice(1, 2) }],
             action_items: [
               { text: "Fix the login bug", owner_name: "Member", due_text: "tomorrow", due_date: "2026-12-16", segment_ids: refs.slice(0, 1) },
@@ -114,7 +114,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     await assert.rejects(svc.startMeeting(owner, { mode: "in_person", language: "en", attendees: [], consent: true }), (e: Error) => /already recording/.test(e.message));
     const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
     assert.equal(m.consentVersion, 1);
-    assert.match(m.consentText, /kept for 30 days/);
+    assert.match(m.consentText!, /kept for 30 days/);
     assert.equal(m.templateSnapshot.name, "Morning scrum");
     assert.ok((await db.select().from(notifications).where(and(eq(notifications.userId, member.id), eq(notifications.pageId, meetingId)))).length);
 
