@@ -105,9 +105,9 @@ function Settings({ cfg, names, set }: { cfg: GraphConfig; names: string[]; set:
   const setSeries = (i: number, patch: Partial<GraphConfig["series"][number]>) => set({ ...cfg, series: cfg.series.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
   return (
     <div className="flex flex-col gap-3">
-      <div role="radiogroup" aria-label="Chart type" className="grid grid-cols-4 gap-0.5 rounded-sm bg-hover p-0.5">
+      <div role="radiogroup" aria-label="Chart type" className="grid grid-cols-4 gap-0.5 rounded-full bg-active p-0.5">
         {TYPES.map(([v, t]) => (
-          <button key={v} type="button" role="radio" aria-checked={cfg.type === v} onClick={() => set({ ...cfg, type: v })} className={cx("h-7 rounded-xs px-2 text-sm font-medium transition-colors", cfg.type === v ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}>
+          <button key={v} type="button" role="radio" aria-checked={cfg.type === v} onClick={() => set({ ...cfg, type: v })} className={cx("h-7 rounded-full px-2 text-sm font-medium transition-colors", cfg.type === v ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>
             {t}
           </button>
         ))}
@@ -117,9 +117,9 @@ function Settings({ cfg, names, set }: { cfg: GraphConfig; names: string[]; set:
       <Labeled label="y axis label">{(id) => <input id={id} defaultValue={cfg.yLabel} maxLength={80} onBlur={(e) => e.target.value !== cfg.yLabel && set({ ...cfg, yLabel: e.target.value })} className={field} />}</Labeled>
 
       <p className="mt-1 text-sm font-medium text-ink-2">x values</p>
-      <div role="radiogroup" aria-label="x values" className="grid grid-cols-2 gap-0.5 rounded-sm bg-hover p-0.5">
+      <div role="radiogroup" aria-label="x values" className="grid grid-cols-2 gap-0.5 rounded-full bg-active p-0.5">
         {([["range", "A range of numbers"], ["list", "A list"]] as const).map(([v, t]) => (
-          <button key={v} type="button" role="radio" aria-checked={cfg.x.mode === v} onClick={() => set({ ...cfg, x: { ...cfg.x, mode: v } })} className={cx("h-7 rounded-xs px-2 text-sm font-medium transition-colors", cfg.x.mode === v ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}>
+          <button key={v} type="button" role="radio" aria-checked={cfg.x.mode === v} onClick={() => set({ ...cfg, x: { ...cfg.x, mode: v } })} className={cx("h-7 rounded-full px-2 text-sm font-medium transition-colors", cfg.x.mode === v ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>
             {t}
           </button>
         ))}

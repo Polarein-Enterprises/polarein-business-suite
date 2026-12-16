@@ -37,9 +37,9 @@ function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: 
 
 function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-0.5 rounded-sm bg-hover p-0.5">
+    <div role="radiogroup" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-0.5 rounded-full bg-active p-0.5">
       {options.map(([v, text]) => (
-        <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => onChange(v)} className={cx("h-7 rounded-xs px-2 text-sm font-medium transition-colors", v === value ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}>
+        <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => onChange(v)} className={cx("h-7 rounded-full px-2 text-sm font-medium transition-colors", v === value ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>
           {text}
         </button>
       ))}

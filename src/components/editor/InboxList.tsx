@@ -301,7 +301,7 @@ function InviteReply({ meetingId }: { meetingId: string }) {
 
 /* Who: the actor's initials on a tint picked from their id; a small badge says what kind of notification it is. */
 const BADGE: Record<string, React.ReactNode> = {
-  mention: <span className="text-[10px] leading-none font-semibold">@</span>,
+  mention: <span className="text-xs leading-none font-semibold">@</span>,
   comment_mention: <IconMessage size={10} />,
   sent_to_you: <IconShare size={10} />,
   show: <IconEye size={10} />,

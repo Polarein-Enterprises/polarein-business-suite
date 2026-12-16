@@ -53,8 +53,8 @@ function Body({ r, inSheet }: { r: Row; inSheet?: boolean }) {
   );
 }
 
-const panel = "pop-in z-50 flex flex-col rounded-[14px] border border-line bg-overlay/90 p-1.5 text-ink shadow-md backdrop-blur-xl backdrop-saturate-150";
-const row = "flex h-10 cursor-default items-center gap-3 rounded-[8px] px-2.5 text-base text-ink outline-none data-[highlighted]:bg-hover data-[state=open]:bg-hover";
+const panel = "pop-in z-50 flex flex-col rounded-md border border-line bg-overlay/90 p-1.5 text-ink shadow-md backdrop-blur-xl backdrop-saturate-150";
+const row = "flex h-10 cursor-default items-center gap-3 rounded-sm px-2.5 text-base text-ink outline-none data-[highlighted]:bg-hover data-[state=open]:bg-hover";
 
 function MenuRow({ r }: { r: Row }) {
   if (r.sub)
@@ -234,7 +234,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         }}
       >
         <Tooltip content={userName} side="right">
-          <DM.Trigger className="sb-row h-10! w-full rounded-[10px]! outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+          <DM.Trigger className="sb-row h-10! w-full rounded-sm! outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
             <span className="sb-ico">
               <Avatar name={userName} size="xs" />
             </span>

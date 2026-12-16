@@ -1,5 +1,9 @@
 # PBS design
 
+## Decision, 16 Dec 2026: an Apple-like look
+
+The owner (Aman, 16 Dec 2026): *"font, UI, bg effects — none of them look professional."* He chose an **Apple-like** look for all of PBS. This **replaces** the Inter look below: the system font (San Francisco on Apple devices), a 13 / 15 / 17 / 20 / 28 / 34 px scale, `#f5f5f7` and `#1d1d1f` in light, true-dark `#000` / `#1c1c1e` / `#2c2c2e` in dark, one system-blue accent, flat surfaces with no gradients, glows, grain or lift effects, translucent sidebar and top bar, radii of 8 (controls) and 12–14 (cards, popovers, dialogs), pill segmented controls, and short ease-out motion. Wherever the older text below disagrees (Inter, 6 px radii, glow, sheen, lift, top highlight), this section and the tables marked "16 Dec" win. Everything still lives in the token block at the top of `src/app/globals.css`.
+
 ## Decision, 15 Dec 2026
 
 The owner (Aman, 15 Dec 2026): *"improve the UI to next level, modern, the best UI for such kinds of apps — fonts, colors, UI, UX, configurability and everything must be enhanced. Right now it looks like a baby developed it."*
@@ -8,77 +12,82 @@ This **replaces** the 14 Dec rule that PBS looks like Reckon (one black theme, m
 
 ## Type
 
-- **Inter** (SIL OFL 1.1), variable weight with the optical-size axis, self-hosted by `next/font/google` in `src/app/fonts.ts` (`--font-inter` → `--font-sans`). Large titles get Inter Display's shapes automatically (`font-optical-sizing: auto`). Features: `cv05` (tailed l) and `cv08` (serifed I) so Il1 never look alike.
-- Switzer stays bundled as a choice in Settings ▸ Appearance ▸ Font family (its licence keeps this repo private). System, serif and mono stacks are also offered.
+- **System font stack** (free, no licence, native on Apple): `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif`; mono `ui-monospace, "SF Mono", Menlo, monospace`. It is `--font-sans` in `@theme`, so the app ships no UI font file. Settings ▸ Appearance ▸ Font family defaults to "System (San Francisco)" and still offers Inter, Switzer, serif and mono; page fonts (`src/lib/page-fonts.ts`) stay a per-page option for the page body. Inter and Switzer stay bundled in `src/app/fonts.ts` only for those choices (Switzer's licence keeps this repo private).
 - Numbers: `num` (tabular, lining) on every column of figures, totals, dates, counts and kbd.
-- Weights: 400 body, 500 labels, buttons and chips, 600 headings and view titles, 700 page titles.
+- Weights: 400 body, 500 labels and buttons, 600 headings and titles. No 700.
+- Headings get slightly negative tracking (more as they grow); body copy about −0.008em; line heights are generous (about 1.5 for body).
 
-One scale, defined once in `@theme` (`--text-*`). Values are px at the default 14 px font size; every size is a multiple of a Settings variable (`--fs-r` for the region, `--fs-headings` for titles), so Settings ▸ Font size scales everything.
+One scale, defined once in `@theme` (`--text-*`). Values are px at the default 14 px font size; every size is a multiple of a Settings variable (`--fs-r` for the region, `--fs-headings` for titles), so Settings ▸ Font size scales everything. UI body stays 14 px because it is the user's size setting and the table density tokens are built on it; the steps above it are Apple's.
 
 | Token | Size / line height | Tracking | Use |
 |---|---|---|---|
-| `text-xs` | 12 / 16 | +0.002em | Column headers, badges, captions, tooltips, section labels |
-| `text-sm` | 13 / 20 | −0.003em | Secondary text, meta, breadcrumbs, buttons, menu items |
-| `text-base` | 14 / 20 | −0.006em | UI body: sidebar rows, table cells, inputs |
-| `text-md` | 15 / 24 | −0.009em | Row titles, section headings (600), phone body |
-| `text-lg` | 16 / 24 | −0.011em | Dialog titles, emphasis |
-| `text-xl` | 20 / 28 | −0.017em | |
-| `text-2xl` | 24 / 32 | −0.019em | |
-| `text-3xl` | 30 / 36 | −0.021em | |
-| `text-title` | 24 / 32 | −0.021em | View titles (Workspace, Inbox, People, Settings, a teamspace), weight 600 |
-| `text-page-title` | 40 / 48 (32 / 40 under 640 px) | −0.026em | Page and table titles, weight 700 |
-| `text-stat` | 32 / 40 | −0.028em | The one headline number of a view (number view, dashboard KPI) |
+| `text-xs` | 12 / 17 | 0 | Column headers, badges, captions, tooltips, section labels (the minimum) |
+| `text-sm` | 13 / 19 | −0.004em | Secondary text, meta, breadcrumbs, buttons, menu items |
+| `text-base` | 14 / 21 | −0.008em | UI body: sidebar rows, table cells, inputs |
+| `text-md` | 15 / 22 | −0.011em | Row titles, section headings (600), phone body |
+| `text-lg` | 17 / 24 | −0.016em | Dialog titles, emphasis |
+| `text-xl` | 20 / 26 | −0.02em | |
+| `text-2xl` | 28 / 34 | −0.024em | |
+| `text-3xl` | 34 / 40 | −0.026em | |
+| `text-title` | 28 / 34 | −0.024em | View titles (Workspace, Inbox, People, Settings, a teamspace), weight 600 |
+| `text-page-title` | 34 / 41 (28 / 34 under 640 px) | −0.026em | Page and table titles, weight 600 |
+| `text-stat` | 34 / 40 | −0.026em | The one headline number of a view (number view, dashboard KPI) |
 
 Headings are type only: no dots, icons, emoji or accent bars in front of them, no eyebrow labels above them, no explainer subtitle under every heading. A view has one `text-title` h1; sections use `text-md font-semibold`; labels inside a section `text-xs font-medium text-ink-3`.
 
 ## Colour
 
-All OKLCH, neutral greys with a faint cool cast (hue 265). Every colour exists in light and dark.
+All OKLCH, neutral greys with a very faint cool cast (hue 286, Apple's grey). Every colour exists in light and dark.
 
 | Group | Tokens (Tailwind name) | Notes |
 |---|---|---|
-| Surfaces | `sidebar` < `canvas` < `surface` < `surface-raised` < `overlay` | Light: sidebar 0.977, canvas white, overlay white with shadow. Dark: sidebar 0.18, canvas 0.20, raised 0.235, overlay 0.25 |
-| Ink | `ink` · `ink-2` · `ink-3` · `ink-4` | Text 16:1, 8:1, ≥ 4.5:1. `ink-4` is for icons, placeholders and disabled only |
-| Lines | `line-faint` · `line` · `line-strong` · `line-input` | Hairlines between rows; `line-strong` for control outlines |
-| States | `hover` · `active` · `field` · `scrim` | Hover and pressed fills (ink at ~5 % / ~9 %), an input's fill, the dialog backdrop |
-| Accent | `accent` · `accent-hover` · `accent-ink` · `accent-soft` · `--accent-mark` | ONE brand accent (blue, hue 262). Primary buttons, focus ring, selection, checkboxes, links, progress, the insertion line, active view tab underline. `accent-soft` (12 %) for selected rows and the active nav item |
-| Semantic | `success` · `warning` · `danger` · `info`, each with `-ink` (text ≥ 4.5:1) and `-soft` (tinted background) | Always paired with a word or icon. Reckon's `on-track` / `at-risk` / `off-track` / `stale` names map onto them |
+| Surfaces | `sidebar` · `canvas` · `surface` · `surface-raised` · `overlay` | Light: canvas white, sidebar and surface `#f5f5f7`, raised and overlay white. Dark: canvas `#000`, sidebar and surface `#1c1c1e`, raised and overlay `#2c2c2e` |
+| Ink | `ink` · `ink-2` · `ink-3` · `ink-4` | Light `#1d1d1f` · `#424245` · `#6e6e73` · `#a1a1a6`; dark `#f5f5f7` and lower steps. `ink-4` is for icons, placeholders and disabled only |
+| Lines | `line-faint` · `line` · `line-strong` · `line-input` | Black (light) or white (dark) at 5 / 8 / 14 / 16 % (dark 6 / 10 / 17 / 20 %): hairlines that sit on any surface |
+| States | `hover` · `active` · `field` · `scrim` | Hover and pressed fills (ink at 5 % / 9 %), an input's subtle fill (ink at 3.5 %), the dialog backdrop |
+| Accent | `accent` · `accent-hover` · `accent-ink` · `accent-soft` · `--accent-mark` · `--accent-ring` | ONE accent, system blue (`#0071e3` light, `#0a84ff` dark). Primary buttons, selection, checkboxes, links, progress, the insertion line, active tab underline. `accent-soft` (12 %) for selected rows; `--accent-ring` (35 %) for the 3 px focus ring |
+| Semantic | `success` · `warning` · `danger` · `info`, each with `-ink` (text ≥ 4.5:1) and `-soft` (tinted background) | System green, orange, red, blue. Always paired with a word or icon |
 | Tags | `--tag-{c}` (dot, bar, chart), `--tag-{c}-bg` and `--tag-{c}-ink` (chip) for gray, blue, pink, olive, teal, green, amber, red, purple, orange | Chip text ≥ 4.5:1 on its fill in both themes. `COLOR_VAR`, `TAG_BG`, `TAG_INK` in `src/lib/props/registry.ts`; `OptionChip` in `cells.tsx` is the one chip |
 | Charts | `series-1…4`, `series-other` | The tag dots, fixed order |
 
-Themes are `data-theme` on `<html>`: `system` (default; follows `prefers-color-scheme` in CSS alone, so no flash), `light`, `dark`, `black` (the dark theme on a true-black canvas, the pre-15 Dec look). Accents are `data-accent`: blue (default), indigo, purple ("Violet"), pink ("Rose"), teal, green, amber, mono ("Graphite"). The `dark:` Tailwind variant matches the dark themes and system-in-dark.
+Themes are `data-theme` on `<html>`: `system` (default; follows `prefers-color-scheme` in CSS alone, so no flash), `light`, `dark`, `black` (dark with every surface on pure black, for OLED). Whatever theme a person already chose stays; only the values behind it changed. Accents are `data-accent`: blue (default), indigo, purple ("Violet"), pink ("Rose"), teal, green, amber, mono ("Graphite"). The `dark:` Tailwind variant matches the dark themes and system-in-dark.
 
 ## Surfaces and depth
 
+Flat. No gradients, glows, sheens, grain or lift animations anywhere in the app chrome (page covers and video posters are user content). Depth comes from fill steps, hairlines and, for things that float, one soft layered shadow.
+
 | Level | Fill | Shadow | Radius | Use |
 |---|---|---|---|---|
-| Sidebar | `sidebar` | none, a `line` rule on its right | — | App shell sidebar, phone drawer (drawer adds `shadow-lg`) |
+| Sidebar | `sidebar` at 80 % over a 24 px blur (solid where `backdrop-filter` is missing) | none, a `line` rule on its right | — | App shell sidebar, phone drawer (drawer adds `shadow-lg`) |
+| Top bar and sticky headers | `canvas` at 78 % over a 20 px blur (`.frost`, solid `bg-canvas` fallback) | none | — | Top bar, table and view headers |
 | Page | `canvas` | none | — | Content sits directly on it, grouped by spacing and hairlines |
-| Raised | `surface-raised` + `line` | `shadow-xs` | `md` 8 px | A card the user acts on as a whole (gallery card, board card, dashboard widget, secondary button) |
-| Overlay | `overlay` | `shadow-md` (its first layer is the hairline ring) | `md` 8 px | Menus, popovers, selects, the command palette, BlockNote menus. Applied to every Radix popper by one unlayered rule in globals.css |
-| Modal | `overlay` | `shadow-lg` | `lg` 12 px | Dialogs and sheets, over `scrim` with a 2 px blur |
-| Tooltip | `tooltip` (inverted ink) | `shadow-md` | `sm` 6 px | `text-xs font-medium`, with an inverse `Kbd` |
+| Raised | `surface-raised` + `line` | `shadow-xs` at most | `md` 12 px | A card the user acts on as a whole (gallery card, board card, dashboard widget). Hover darkens the hairline; nothing moves |
+| Overlay | `overlay` | `shadow-md` (a 0.5 px ring, then two soft layers) | `md` 12 px | Menus, popovers, selects, the command palette, BlockNote menus. Applied to every Radix popper by one unlayered rule in globals.css |
+| Modal | `overlay` | `shadow-lg` | `lg` 14 px | Dialogs and sheets, over `scrim` with a 2 px blur |
+| Tooltip | `tooltip` (inverted ink) | `shadow-md` | `sm` 8 px | `text-xs font-medium`, with an inverse `Kbd` |
 
 No nested cards: a card never sits in a card, and whole sections or page bodies are never wrapped in one.
 
-Radius scale: `xs` 4 (chips, kbd), `sm` 6 (buttons, inputs, rows, menu items), `md` 8 (cards, menus, popovers), `lg` 12 (dialogs, sheets), `full` (avatars, toggles, dots).
+Radius scale (`--radius-*`): `xs` 5 (chips, kbd), `sm` 8 (buttons, inputs, rows, menu items), `md` 12 (cards, menus, popovers), `lg` 14 (dialogs, sheets), `xl` 18, `full` (avatars, toggles, dots, segmented controls).
 
 ## Components
 
-- **Buttons** (`src/components/ui/Button.tsx`): heights 28 / 32 / 40 (`sm`/`md`/`lg`), radius 6, `font-medium`, press scale 0.97. `primary` accent fill with `accent-ink` text (one per screen); `secondary` raised surface, `line-strong` border, `shadow-xs`; `ghost` text that gains the hover fill; `danger` red fill. Icon buttons are square at the same heights with a tooltip. On touch every control gets an invisible 44 × 44 hit area.
-- **Inputs** (`Input.tsx`, `fieldClass`): `field` fill, `line-input` border, radius 6, 32 px (44 on phones). Focus: accent border plus a 3 px `accent-soft` ring. Errors: `danger` border and a `danger-ink` message with an icon.
-- **Menus**: overlay level, 4 px padding, items `--row-menu` tall with radius 6 and the `hover` fill when highlighted (pointer or keyboard). Shortcuts right-aligned in `Kbd`. Separators `line`.
-- **Rows** (sidebar, lists, tables): `hover` fill on hover; selected rows `accent-soft` (`select-row`); focus ring `--accent-mark`.
+- **Buttons** (`src/components/ui/Button.tsx`): heights 28 / 32 / 40 (`sm`/`md`/`lg`), radius 8, `font-medium`, flat, press scale 0.97. `primary` filled accent with `accent-ink` text (one per screen); `secondary` a grey tint (`active` fill, no border); `ghost` plain text that gains the hover fill; `danger` red fill. Icon buttons are square at the same heights with a tooltip. Keyboard focus: a 3 px accent ring (35 %) with a 2 px offset.
+- **Inputs** (`Input.tsx`, `fieldClass`; `selectClass` and `selectAutoClass` for native selects; `checkClass` for checkboxes and radios): a subtle `field` fill, `line-input` hairline, radius 8, 32 px (44 on phones). Focus: accent border, canvas fill and a 3 px accent ring. Errors: `danger` border and a `danger-ink` message with an icon.
+- **Switch** (`Switch.tsx`): the one on/off control, a native checkbox with `role="switch"`, 32 × 20, accent when on; `SwitchTrack` is the same picture for a menu item. **Avatar** (`Avatar.tsx`): the one avatar (photo, or initials on the accent tint, or with `seed` on one of four tag tints), sizes xs 20 · sm 24 · md 28 · lg 32 · xl 56.
+- **Segmented controls**: a pill (`rounded-full bg-active p-0.5`) whose chosen item is a raised pill (`bg-surface-raised shadow-sm`). The app switcher in the sidebar is the same control.
+- **Menus**: overlay level, 4 px padding, items `--row-menu` tall with radius 8 and the `hover` fill when highlighted (pointer or keyboard). Shortcuts right-aligned in `Kbd`. Separators `line`.
+- **Rows** (sidebar, lists, tables): `hover` fill on hover; selected rows `accent-soft` (`select-row`); focus ring `--accent-ring`.
 - **Tabs** (view tabs, settings): text `ink-3`, active `ink` with a 2 px accent underline.
-- **Tags / chips**: `OptionChip` — soft tag fill, tag ink, radius 4, 20 px tall, `font-medium text-sm`.
-- **Kbd**: key cap on `surface` with a `line` border and a 1 px bottom edge.
+- **Tags / chips**: `OptionChip` — soft tag fill, tag ink, radius 5, 20 px tall, `font-medium text-sm`.
+- **Kbd**: key cap on `surface` with a `line` border.
 - **Skeletons**: `active`-tone bars with a 1.6 s shimmer, after 150 ms; shapes copy the real layout.
-- **Toasts**: inverted tooltip colours or overlay with `shadow-lg`, bottom centre, rise on the toast spring.
+- **Toasts**: inverted tooltip colours or overlay with `shadow-lg`, bottom centre.
 - **Empty states**: one short line saying what is missing and one primary action. No illustrations in circles.
 
 ## Editor
 
-- Body 16 / 26 (`--fs-editor`, `--lh-editor`), Inter. Column 720 px unless the page is wide (960) or full width.
+- Body 16 / 26 (`--fs-editor`, `--lh-editor`), the system font (or the page font). Column 720 px unless the page is wide (960) or full width.
 - Headings H1 30 / 38, H2 24 / 32, H3 20 / 28, weight 600, 32 / 24 / 16 px above and 4 px below. A heading that opens the page sits under the title.
 - Menus (slash, formatting toolbar, block menu) are overlay level. Text and background colours use the tag palette. Block selection is `accent-soft`.
 - Quotes: a 3 px ink rule. Callouts and code blocks: `surface` with a `line` border, radius 8. Inline code: hover fill, red tag ink.
@@ -94,13 +103,12 @@ Radius scale: `xs` 4 (chips, kbd), `sm` 6 (buttons, inputs, rows, menu items), `
 
 ## Motion
 
-Reckon's spring tokens stay (`src/lib/motion.ts`, "Motion" in globals.css):
+Short and quiet: 150–250 ms ease-out (`cubic-bezier(0.25, 0.1, 0.25, 1)` for CSS transitions, 180 ms by default). The spring tokens in `src/lib/motion.ts` stay for rows, the tree and the sidebar pill.
 
 - **Page enter:** `RouteEnter`, 8 px rise and a 200 ms fade; rows inside 8 px, 30 ms apart, capped at 180 ms.
-- **Premium effects** (`src/app/effects.css`): top highlight (`--edge-hi`) on raised surfaces, `lift` (2 px rise + `--shadow-hover`) on cards, `frost` on sticky bars, focus glow and primary glow on `.btn`, `sheen` once on hover for number cards, `toast-timer` bars, `NumberTicker` for changing figures, gliding (layoutId) view-tab and settings-nav indicators. Grain is off unless `html[data-grain]`.
-- **Menus, popovers, tooltips:** scale from 0.96 on the popover spring from the trigger side, 150 ms fade; close in 120 ms.
-- **Dialogs and sheets:** scrim fades in, panel scales from 0.96; sheets slide 24 px on the layout spring. Use `DialogClose` for Cancel.
-- **Hover:** colour, fill, border and shadow ease over 140 ms. Press is `press` (0.97).
+- **Menus, popovers, tooltips:** scale from 0.96 from the trigger side, 150 ms fade; close in 120 ms.
+- **Dialogs and sheets:** scrim fades in, panel scales from 0.96; sheets slide 24 px. Use `DialogClose` for Cancel.
+- **Hover:** colour, fill and border ease over 180 ms. Press is `press` (0.97). No lift, glow or sheen.
 - **Sidebar tree:** height and opacity on the list spring.
 - Transform and opacity only (except the tree). `prefers-reduced-motion` and Settings ▸ Motion turn movement into short fades or nothing.
 
@@ -113,7 +121,7 @@ Settings ▸ Appearance (`ui.*` keys in `src/lib/appearance.ts`; layers built-in
 | `ui.theme` | `system` · `light` · `dark` · `black` | `data-theme`. Old values map on read: graphite → dark, paper → light |
 | `ui.accent` | `blue` · `indigo` · `purple` · `pink` · `teal` · `green` · `amber` · `mono` | `data-accent` → `--accent-h`/`--accent-c` |
 | `ui.density` | `default` · `compact` · `comfortable` | `data-density`; the row tokens below |
-| `global.fontFamily` / `global.fontSize` | `inter` / 14 (12–20) | `--font-global`, `--fs-global`; sections (sidebar, editor, tables, headings, code, UI) can override |
+| `global.fontFamily` / `global.fontSize` | `system` / 14 (12–20) | `--font-global` (default: the system stack), `--fs-global`; sections (sidebar, editor, tables, headings, code, UI) can override |
 | `ui.sidebarWidth` | 240 (drag the sidebar edge to resize; the dragged width is kept per device) | `--sidebar-w` |
 | `pages.width` | `default` (720) · `wide` (960) · `full` | Page column for pages without their own choice |
 | `ui.motion` | `full` · `reduced` · `off` | `data-motion` |
@@ -137,7 +145,7 @@ A table view's own `rowHeight` and `lines` override density and dividers for tha
 
 ## Navigation
 
-- **Sidebar** (`src/components/shell/Shell.tsx`, `PageTree.tsx`): `sidebar` fill with a `line` rule on its right; resizable by dragging its edge from 1180 px; collapses to a 64 px rail between 768 and 1179 px and to an off-canvas drawer under 768 px.
+- **Sidebar** (`src/components/shell/Shell.tsx`, `PageTree.tsx`): translucent `sidebar` fill (blur) with a `line` rule on its right; resizable by dragging its edge from 1180 px; collapses to a 64 px rail between 768 and 1179 px and to an off-canvas drawer under 768 px.
 - **Sidebar grid** (globals.css "Sidebar grid", `--sb-*`): every row is `[chevron gutter 18][icon box 20][8][label][actions]` with `sb-row`, `sb-chev`, `sb-ico`, `sb-label`; rows without a chevron leave the gutter empty, so icons share one left edge and labels one text start. Nesting adds `--sb-step` (16 px) per level; pages under a teamspace row sit one level in. Row height `--row-sidebar` (44 px on phones); rail centres icons. Section labels (`sb-section`) are 12 px uppercase, tracked, at the icon edge, with hover actions at the right edge. Header (mark, workspace name, collapse) and pinned footer (Templates, Trash, Settings, you) sit on the same grid. Surface `--sb-bg`: the sidebar grey with 3 % accent.
 - **Current row:** `sb-pill` (`accent-soft`) that glides between rows by layoutId (`SidebarPill`, one per sidebar), accent icon, `ink` 500. Long titles fade out (mask), full title on hover; the tree chevron shows on hover.
 - **Collapse (⌘\\):** the grid column snaps and the main panel glides by transform (FLIP, `SidebarCollapse.tsx` `glide`); collapsed, hovering the left edge or the open button peeks the sidebar as a floating panel (radius 12, `shadow-lg`).

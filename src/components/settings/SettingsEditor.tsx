@@ -81,12 +81,12 @@ const SEGMENTED: Partial<Record<SettingKey, string[]>> = {
 /** "Reduced (fades only)" → "Reduced": short labels for cards, swatches and segments. */
 const short = (label: string) => label.replace(/\s*\(.*\)$/, "");
 
-/** Swatch colours: the light-theme accent of each data-accent in globals.css (lightness 0.55, chroma 0.2 unless overridden). */
+/** Swatch colours: the light-theme accent of each data-accent in globals.css (lightness 0.57, chroma 0.19 unless overridden). */
 const SWATCH: Record<string, [bg: string, check: string]> = {
-  blue: ["oklch(0.55 0.2 262)", "white"],
-  indigo: ["oklch(0.55 0.2 277)", "white"],
-  purple: ["oklch(0.55 0.2 300)", "white"],
-  pink: ["oklch(0.55 0.2 355)", "white"],
+  blue: ["oklch(0.57 0.19 254)", "white"],
+  indigo: ["oklch(0.57 0.19 277)", "white"],
+  purple: ["oklch(0.57 0.19 300)", "white"],
+  pink: ["oklch(0.57 0.19 355)", "white"],
   teal: ["oklch(0.55 0.11 195)", "white"],
   green: ["oklch(0.55 0.15 152)", "white"],
   amber: ["oklch(0.74 0.15 70)", "oklch(0.2 0.02 70)"],
@@ -354,8 +354,8 @@ const radioFocus = "has-focus-visible:outline-2 has-focus-visible:outline-offset
 
 /** Fixed colours for the theme cards, so each card shows its theme whatever the current one is. */
 const MOCK = {
-  light: { canvas: "oklch(1 0 0)", sidebar: "oklch(0.975 0.002 265)", line: "oklch(0.925 0.003 265)", title: "oklch(0.35 0.005 265)", bar: "oklch(0.88 0.004 265)" },
-  dark: { canvas: "oklch(0.2 0.004 265)", sidebar: "oklch(0.18 0.004 265)", line: "oklch(0.28 0.005 265)", title: "oklch(0.85 0.004 265)", bar: "oklch(0.36 0.006 265)" },
+  light: { canvas: "oklch(1 0 0)", sidebar: "oklch(0.97 0.002 286)", line: "oklch(0.93 0 0)", title: "oklch(0.35 0.004 286)", bar: "oklch(0.88 0.003 286)" },
+  dark: { canvas: "oklch(0 0 0)", sidebar: "oklch(0.22 0.004 286)", line: "oklch(0.3 0.004 286)", title: "oklch(0.85 0.004 286)", bar: "oklch(0.38 0.005 286)" },
   black: { canvas: "oklch(0 0 0)", sidebar: "oklch(0.09 0.002 265)", line: "oklch(0.25 0.004 265)", title: "oklch(0.85 0.004 265)", bar: "oklch(0.32 0.005 265)" },
 };
 
@@ -445,13 +445,13 @@ function SegmentedControl({ id, def, value, fallback, set, describedBy, labelled
   const current = String(value ?? fallback);
   const choices = [...(def.choices ?? [])].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   return (
-    <div role="radiogroup" aria-labelledby={labelledBy} aria-describedby={describedBy} className="inline-flex max-w-full rounded-sm bg-active p-0.5">
+    <div role="radiogroup" aria-labelledby={labelledBy} aria-describedby={describedBy} className="inline-flex max-w-full rounded-full bg-active p-0.5">
       {choices.map(([v, label]) => (
         <label
           key={v}
           className={cx(
-            "flex h-7 min-w-0 cursor-pointer items-center truncate rounded-xs px-3 text-sm transition-colors",
-            current === v ? "bg-surface-raised font-medium text-ink shadow-xs" : "text-ink-2 hover:text-ink",
+            "flex h-7 min-w-0 cursor-pointer items-center truncate rounded-full px-3 text-sm transition-colors",
+            current === v ? "bg-surface-raised font-medium text-ink shadow-sm" : "text-ink-2 hover:text-ink",
             radioFocus,
           )}
         >

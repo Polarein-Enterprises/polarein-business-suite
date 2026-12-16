@@ -146,7 +146,7 @@ function AppTabs() {
     router.push(target);
   };
   return (
-    <nav aria-label="Apps" className="hidden gap-0.5 rounded-md border border-line bg-canvas/60 p-0.5 shadow-[inset_0_1px_1px_oklch(0.2_0.01_265/0.04)] sb-full:flex">
+    <nav aria-label="Apps" className="hidden gap-0.5 rounded-full bg-active p-0.5 sb-full:flex">
       {APPS.map((item) => {
         const active = shown === item.href;
         const Icon = item.icon;
@@ -174,7 +174,7 @@ function AppTabs() {
               <motion.span
                 layoutId="app-tab-pill"
                 transition={springs.layout}
-                className="absolute inset-0 rounded-sm bg-surface-raised shadow-[0_0_0_1px_var(--line),0_1px_2px_oklch(0.2_0.01_265/0.08),inset_0_1px_0_oklch(1_0_0/0.08)] dark:bg-active"
+                className="absolute inset-0 rounded-full bg-surface-raised shadow-sm dark:bg-line-strong"
               />
             )}
             <motion.span layout="position" transition={springs.layout} className="relative flex shrink-0">
