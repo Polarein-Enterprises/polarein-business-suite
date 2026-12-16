@@ -48,7 +48,7 @@ export const MEETING_DEFAULTS: MeetingSettings = {
   maxUploadMb: 500,
   defaultPlatform: "google_meet",
   askEnabled: true,
-  notetakerEnabled: true,
+  notetakerEnabled: false, // off until an admin turns it on (and the bot service is set up)
   notetakerName: "Polarein Notetaker",
 };
 

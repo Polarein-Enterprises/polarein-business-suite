@@ -28,7 +28,7 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
   const { readNt, MAX_AUTO_TRIES } = await import("../../lib/meetings/notetaker");
   const { workspaces, users, meetings, meetingAttendees, transcriptSegments, transcripts, pages } = schema;
   const tag = `zz-nt-${Date.now()}`;
-  const [ws] = await db.insert(workspaces).values({ name: `ZZ ${tag}` }).returning();
+  const [ws] = await db.insert(workspaces).values({ name: `ZZ ${tag}`, settings: { meetings: { notetakerEnabled: true } } }).returning(); // off by default: these tests switch it on
 
   // The fake bot service: what it was asked, and what it answers.
   const fake = {
@@ -54,6 +54,9 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
   const reset = () => ((fake.joins.length = 0), (fake.leaves = 0), (fake.status = { state: "joining" }), (fake.lines = []), (fake.joinError = null));
 
   try {
+    delete process.env.VEXA_API_URL;
+    assert.deepEqual(await nt.notetakerTick(new Date()), { dispatched: 0, polled: 0 }, "no bot service on this server: the tick does nothing");
+    process.env.VEXA_API_URL = "http://127.0.0.1:1"; // the fake adapter below never calls it
     await nt.notetakerTick(new Date()); // bots left over from an earlier run are sent away first
     const [owner] = await db.insert(users).values({ workspaceId: ws.id, email: `owner-${tag}@example.com`, name: "Owner Person", role: "admin" }).returning();
     const [ana] = await db.insert(users).values({ workspaceId: ws.id, email: `ana-${tag}@example.com`, name: "Ana Rao", role: "member" }).returning();

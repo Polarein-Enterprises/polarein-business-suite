@@ -56,6 +56,8 @@ export const STATE_LABEL: Record<NtState, string> = {
 /** The video platforms the bot service can join. Zoom needs the Zoom Meeting SDK app; Jitsi is join-only proven upstream. */
 export type BotPlatforms = { google_meet: true; teams: true; zoom: boolean; jitsi: boolean };
 export const botPlatforms = (env: Record<string, string | undefined> = process.env): BotPlatforms => ({ google_meet: true, teams: true, zoom: env.VEXA_ZOOM === "1", jitsi: env.VEXA_JITSI === "1" });
+/** The bot service is set up on this server (VEXA_API_URL). Without it the scheduler does nothing. */
+export const botConfigured = (env: Record<string, string | undefined> = process.env) => Boolean(env.VEXA_API_URL?.trim());
 export const canJoin = (platform: string, p: BotPlatforms = botPlatforms()) => Boolean((p as Record<string, boolean>)[platform]);
 
 export const readNt = (options: unknown): Nt | null => {

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dueForDispatch, LEAD_MS, MAX_AUTO_TRIES, noBotReason, notetakerView, notetakerWanted, overdue, readNt, type DueInput, type Nt } from "./notetaker";
+import { MEETING_DEFAULTS } from "./settings";
+import { botConfigured, dueForDispatch, LEAD_MS, MAX_AUTO_TRIES, noBotReason, notetakerView, notetakerWanted, overdue, readNt, type DueInput, type Nt } from "./notetaker";
+
+test("notetaker is off by default; needs VEXA_API_URL", () => {
+  assert.equal(MEETING_DEFAULTS.notetakerEnabled, false);
+  assert.equal(botConfigured({}), false);
+  assert.equal(botConfigured({ VEXA_API_URL: " " }), false);
+  assert.equal(botConfigured({ VEXA_API_URL: "http://x" }), true);
+});
 
 const on = { notetakerEnabled: true, notetakerName: "Polarein Notetaker" };
 const off = { ...on, notetakerEnabled: false };

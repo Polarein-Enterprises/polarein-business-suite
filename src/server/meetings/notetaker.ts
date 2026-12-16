@@ -7,7 +7,7 @@
  * Never logs transcript text.
  */
 import { and, eq, isNull, lte, sql } from "drizzle-orm";
-import { botConsentText, dueForDispatch, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
+import { botConfigured, botConsentText, dueForDispatch, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
 import { db, schema } from "../db";
 import { MeetingError, requireMeeting, workspaceMeta } from "./core";
 import { botAdapter, BotUnavailable, type BotLine } from "./notetaker-bot";
@@ -42,6 +42,7 @@ const audit = (m: Pick<MeetingRow, "id" | "workspaceId">, actorId: string | null
 /** One pass: send bots that are due, then look after the ones in or heading for a call. Returns what it did (for tests). */
 export async function notetakerTick(now = new Date()) {
   const out = { dispatched: 0, polled: 0 };
+  if (!botConfigured()) return out; // no bot service on this server: nothing to send or follow, and nothing written
   const settings = new Map<string, Awaited<ReturnType<typeof workspaceMeta>>["settings"]>();
   const settingsOf = async (ws: string) => settings.get(ws) ?? (settings.set(ws, (await workspaceMeta(ws)).settings), settings.get(ws)!);
   // Candidates: planned online meetings starting within a minute (or running) that are not over.
