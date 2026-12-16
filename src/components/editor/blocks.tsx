@@ -245,7 +245,7 @@ export const pageSchema = BlockNoteSchema.create({
     embed: embedBlock(),
     component: componentBlock(),
     // 4A: code with a language picker and Shiki highlighting (@blocknote/code-block, MPL-2.0), equations, breadcrumb, link to page.
-    codeBlock: { ...createCodeBlockSpec({ ...codeBlockOptions, defaultLanguage: "text" }), extensions: [syntaxHighlighter] },
+    codeBlock: { ...codeBlockSpec(), extensions: [syntaxHighlighter] },
     equation: equationBlock(),
     breadcrumb: breadcrumbBlock(),
     meeting_list: meetingListBlock(),
@@ -269,3 +269,15 @@ export const commentSchema = BlockNoteSchema.create({
   inlineContentSpecs: { ...defaultInlineContentSpecs, mention: mentionSpec },
   styleSpecs: defaultStyleSpecs,
 });
+
+/**
+ * Code block whose picker accepts only canonical language ids; a block saved or imported with an alias ("ts", "js", "py")
+ * would throw "Language ts is not supported" and take the whole page down, so the alias is mapped (unknown ids fall back to text).
+ */
+function codeBlockSpec() {
+  const langs = codeBlockOptions.supportedLanguages as Record<string, { aliases?: string[] }>;
+  const canonical = (id: string) => (id in langs ? id : Object.keys(langs).find((k) => langs[k].aliases?.includes(id)) ?? "text");
+  const spec = createCodeBlockSpec({ ...codeBlockOptions, defaultLanguage: "text" }) as unknown as { implementation: { render: (b: { props: { language: string } }, e: unknown) => unknown } };
+  const render = spec.implementation.render;
+  return { ...spec, implementation: { ...spec.implementation, render: (b: { props: { language: string } }, e: unknown) => render({ ...b, props: { ...b.props, language: canonical(b.props.language) } }, e) } } as unknown as ReturnType<typeof createCodeBlockSpec>;
+}

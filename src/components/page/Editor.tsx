@@ -408,7 +408,11 @@ function CollabEditor({
           // BlockNote ranks in menu order, so "graph" put Paragraph (it contains "graph") above Graph: titles that start with the query go first.
           const q = query.trim().toLowerCase();
           const hits = filterSuggestionItems(slashItems(editor, { noDatabase: description }), query);
-          return q ? [...hits.filter((i) => i.title.toLowerCase().startsWith(q)), ...hits.filter((i) => !i.title.toLowerCase().startsWith(q))] : hits;
+          if (!q) return hits;
+          const ranked = [...hits.filter((i) => i.title.toLowerCase().startsWith(q)), ...hits.filter((i) => !i.title.toLowerCase().startsWith(q))];
+          // Keep each group contiguous (the menu keys groups by name; split groups warn about duplicate keys).
+          const order = [...new Set(ranked.map((i) => i.group))];
+          return ranked.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
         }} />
       <SuggestionMenuController triggerCharacter="@" getItems={async (query) => mentionItems(editor, dirRef.current, query)} />
       <SideMenuController sideMenu={(props) => <SideMenu {...props} dragHandleMenu={PbsDragHandleMenu} />} />
