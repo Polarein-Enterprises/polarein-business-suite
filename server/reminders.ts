@@ -12,6 +12,7 @@
  * ponytail: the email transport repeats src/server/mailer.ts in a few lines, because that module is server-only
  * (Next) and can't load in this tsx process. Move both onto one shared module if mail grows.
  */
+import * as Sentry from "@sentry/node";
 import type postgres from "postgres";
 import * as Y from "yjs";
 import { reminderMentions } from "../src/lib/mentions";
@@ -22,6 +23,9 @@ import { open } from "../src/server/secret-box";
 const DEFAULT_TZ = "Asia/Kolkata"; // appearance.ts DEFAULTS["workspace.timezone"]
 const OVERLAP_MS = 10_000; // re-read docs stored around the last tick; every step is idempotent
 
+// Cron check-ins; no-op until server/sentry.ts has initialised Sentry (no DSN = nothing sent).
+const MONITOR = { schedule: { type: "interval", value: 1, unit: "minute" }, checkinMargin: 2, maxRuntime: 2 } as const;
+
 export function startReminders(sql: postgres.Sql, every = 60_000) {
   let since = new Date(Date.now() - 86_400_000); // after a restart, catch up on the last day of edits
   let busy = false;
@@ -29,7 +33,7 @@ export function startReminders(sql: postgres.Sql, every = 60_000) {
     if (busy) return;
     busy = true;
     try {
-      since = await reminderTick(sql, since);
+      await Sentry.withMonitor("pbs-reminders", async () => { since = await reminderTick(sql, since); }, MONITOR);
     } catch (e) {
       console.error("[reminders]", e);
     } finally {

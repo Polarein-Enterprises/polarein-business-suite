@@ -16,6 +16,7 @@
  * server-only (Next) and can't load in this tsx process. Move both onto one shared module if access grows.
  * ponytail: every live schedule is checked each tick; filter by next_date if there are thousands.
  */
+import * as Sentry from "@sentry/node";
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { effectiveAccess, atLeast, roleLevel, type ChainNode, type Level } from "../src/lib/access";
@@ -31,13 +32,16 @@ const { pages, pageDocs, recurrences, recurrenceRuns, rowLinks, rowTemplates, us
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const DEFAULT_TZ = "Asia/Kolkata"; // appearance.ts DEFAULTS["workspace.timezone"]
 
+// Cron check-ins; no-op until server/sentry.ts has initialised Sentry (no DSN = nothing sent).
+const MONITOR = { schedule: { type: "interval", value: 1, unit: "minute" }, checkinMargin: 2, maxRuntime: 2 } as const;
+
 export function startRecurrence(every = 60_000) {
   let busy = false;
   const tick = async () => {
     if (busy) return;
     busy = true;
     try {
-      await recurrenceTick();
+      await Sentry.withMonitor("pbs-recurrence", () => recurrenceTick(), MONITOR);
     } catch (e) {
       console.error("[recurrence]", e);
     } finally {
@@ -136,7 +140,7 @@ async function levelOn(user: { id: string }, table: typeof pages.$inferSelect): 
   const shares = await db
     .select({ pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level })
     .from(pageShares)
-    .where(and(inArray(pageShares.pageId, chain.map((c) => c.id)), tsIds.length ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds.map((t) => t.id))) : eq(pageShares.userId, user.id)));
+    .where(and(or(isNull(pageShares.expiresAt), sql`${pageShares.expiresAt} > now()`), inArray(pageShares.pageId, chain.map((c) => c.id)), tsIds.length ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds.map((t) => t.id))) : eq(pageShares.userId, user.id)));
   const nodes: ChainNode[] = chain.map((c, i) => ({
     id: c.id,
     restricted: c.access_restricted,
