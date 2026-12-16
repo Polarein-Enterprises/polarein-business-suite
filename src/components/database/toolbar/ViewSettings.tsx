@@ -26,6 +26,8 @@ export function ViewSettings({
   disabled,
   showDescription,
   onShowDescription,
+  fullWidth,
+  onFullWidth,
 }: {
   name: string;
   spec: ViewSpec;
@@ -43,6 +45,9 @@ export function ViewSettings({
   /** The table's description under its title: a database-wide setting, shown here for convenience. */
   showDescription?: boolean;
   onShowDescription?: (on: boolean) => void;
+  /** Page width: the table fills the window (a page option, like the description). */
+  fullWidth?: boolean;
+  onFullWidth?: (on: boolean) => void;
 }) {
   const [draft, setDraft] = useState(name);
   const commit = () => {
@@ -114,6 +119,12 @@ export function ViewSettings({
               <label htmlFor="view-description" className="col-span-2 flex items-center gap-2">
                 <input id="view-description" type="checkbox" checked={showDescription ?? true} onChange={(e) => onShowDescription(e.target.checked)} className={checkClass} />
                 Show description
+              </label>
+            ) : null}
+            {onFullWidth ? (
+              <label htmlFor="view-width" className="col-span-2 flex items-center gap-2">
+                <input id="view-width" type="checkbox" checked={fullWidth ?? false} onChange={(e) => onFullWidth(e.target.checked)} className={checkClass} />
+                Full width
               </label>
             ) : null}
             {hasSubItems ? (

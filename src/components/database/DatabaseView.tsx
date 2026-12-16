@@ -150,6 +150,7 @@ function DatabaseViewInner({
   userName = "",
   dbLocked = false,
   showDescription = true,
+  fullWidth = false,
   commentCounts = {},
   meetingOrigins = {},
   exportOff = false,
@@ -176,6 +177,8 @@ function DatabaseViewInner({
   userName?: string;
   dbLocked?: boolean;
   showDescription?: boolean;
+  /** Pages ▸ options.width === "full": the table uses the whole window instead of the 1244 px column. */
+  fullWidth?: boolean;
   /** Open comment threads per row (rows are pages; their comments live in the row's doc). */
   commentCounts?: Record<string, number>;
   meetingOrigins?: Record<string, string>;
@@ -196,6 +199,7 @@ function DatabaseViewInner({
   // The description is the page's own body (its Yjs doc) under the title: shown in Edit (with a placeholder when empty), and in
   // Present only when it has something in it. `descEmpty` stays null until the doc has synced, so Present never flashes a gap.
   const [showDesc, setShowDesc] = useState(showDescription);
+  const [wide, setWide] = useState(fullWidth);
   const [descEditor, setDescEditor] = useState<GalleryEditor | null>(null);
   const [descEmpty, setDescEmpty] = useState<boolean | null>(null);
   useEffect(() => {
@@ -306,7 +310,7 @@ function DatabaseViewInner({
   const View = VIEW_COMPONENTS[spec.type] ?? TableView;
 
   return (
-    <article className="flex flex-col gap-6">
+    <article data-page-width={wide ? "full" : undefined} className="flex flex-col gap-6">
       <Header
         page={page}
         home={home}
@@ -423,6 +427,17 @@ function DatabaseViewInner({
               hasSubItems={hasSubItems}
               disabled={specReadOnly}
               showDescription={showDesc}
+              fullWidth={wide}
+              onFullWidth={(on) => {
+                setWide(on);
+                start(async () => {
+                  const r = await updatePageOptions(page.id, { width: on ? "full" : null });
+                  if (!r.ok) {
+                    setWide(!on);
+                    toast.show(r.error);
+                  }
+                });
+              }}
               onShowDescription={(on) => {
                 setShowDesc(on);
                 start(async () => {

@@ -124,6 +124,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         userName={user.name}
         dbLocked={Boolean(page.pageOptions?.dbLocked)}
         showDescription={page.pageOptions?.showDescription !== false}
+        fullWidth={page.pageOptions?.width === "full" || (page.pageOptions as { fullWidth?: boolean } | null)?.fullWidth === true}
         commentCounts={await rowCommentCounts(rowIds)}
         exportOff={exportOff || copyOff}
         meetingOrigins={await rowOrigins(rowIds)}
