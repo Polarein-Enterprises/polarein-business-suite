@@ -75,8 +75,25 @@ function useExitThenClose(open: boolean | undefined, onOpenChange?: (open: boole
   return { open: open && !closing, onOpenChange: (o: boolean) => (o ? onOpenChange?.(true) : setClosing(true)) };
 }
 
+/**
+ * Radix returns focus only to a Trigger; these dialogs are mostly opened by state, so remember what had focus when
+ * `open` turned true and give it back on close (keyboard users otherwise land on the page body).
+ */
+function useReturnFocus(open: boolean | undefined, hasTrigger: boolean) {
+  const from = useRef<HTMLElement | null>(null);
+  const was = useRef(false);
+  if (open && !was.current && typeof document !== "undefined") from.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; // ponytail: render-time read, runs before Radix moves focus in
+  was.current = Boolean(open);
+  return (e: Event) => {
+    if (hasTrigger || !from.current?.isConnected) return;
+    e.preventDefault();
+    from.current.focus();
+  };
+}
+
 /** Centred dialog for confirmations and short forms: the overlay surface with the lg shadow. A bottom sheet on phones. */
 export function Dialog({ open, onOpenChange, trigger, title, description, children, footer, className }: BaseProps & { className?: string }) {
+  const returnFocus = useReturnFocus(open, Boolean(trigger));
   return (
     <RD.Root {...useExitThenClose(open, onOpenChange)}>
       {trigger ? <RD.Trigger asChild>{trigger}</RD.Trigger> : null}
@@ -85,6 +102,7 @@ export function Dialog({ open, onOpenChange, trigger, title, description, childr
         {/* Centred by inset-0 + m-auto + h-fit: Radix animates and unmounts the Content itself, so no wrapper. Escape mid-drag cancels the drag, not the dialog. */}
         <RD.Content
           onEscapeKeyDown={(e) => isDragging() && e.preventDefault()}
+          onCloseAutoFocus={returnFocus}
           {...(description ? {} : { "aria-describedby": undefined })}
           className={cx(
             "pop-in fixed inset-0 z-50 m-auto flex h-fit max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg flex-col gap-5 overflow-auto overscroll-contain rounded-lg bg-overlay p-6 shadow-lg",
@@ -116,12 +134,14 @@ export function Sheet({
   footer,
   className,
 }: BaseProps & { className?: string }) {
+  const returnFocus = useReturnFocus(open, Boolean(trigger));
   return (
     <RD.Root {...useExitThenClose(open, onOpenChange)}>
       {trigger ? <RD.Trigger asChild>{trigger}</RD.Trigger> : null}
       <RD.Portal>
         {overlay}
         <RD.Content
+          onCloseAutoFocus={returnFocus}
           {...(description ? {} : { "aria-describedby": undefined })}
           className={cx(
             "sheet-slide fixed z-50 flex flex-col gap-5 overflow-auto bg-overlay p-5 shadow-lg",

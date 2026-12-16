@@ -8,6 +8,7 @@
  * each goes through one server action, whose refresh brings the re-run view.
  * The table itself (columns, column menu, cells) is views/TableView.tsx; other view types plug into VIEW_COMPONENTS.
  */
+import { MeetingStrip, type StripRow } from "./MeetingStrip";
 import { DropdownMenu as DM, Popover as RP } from "radix-ui";
 import { motion } from "motion/react";
 import Link from "next/link";
@@ -91,6 +92,8 @@ export type ViewProps = {
   /** The view can't be saved by this viewer (a shared view below Can edit, or database locked). */
   specReadOnly: boolean;
   commentCounts: Record<string, number>;
+  /** Rows made from a meeting action item: row id to meeting id (7.3), for the "From meeting" mark in table cells. */
+  meetingOrigins?: Record<string, string>;
   newRow: (templateId?: string | null) => void;
   adding: boolean;
   /** "Load more" for a group path (groupPath in src/lib/views/apply.ts) that shows `have` rows. */
@@ -147,7 +150,9 @@ function DatabaseViewInner({
   dbLocked = false,
   showDescription = true,
   commentCounts = {},
+  meetingOrigins = {},
   exportOff = false,
+  meetingStrip = [],
 }: {
   page: { id: string; title: string; iconEmoji: string | null };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -172,6 +177,9 @@ function DatabaseViewInner({
   showDescription?: boolean;
   /** Open comment threads per row (rows are pages; their comments live in the row's doc). */
   commentCounts?: Record<string, number>;
+  meetingOrigins?: Record<string, string>;
+  /** 7.3: today's rows made from meeting action items (the pinned strip above the tabs). */
+  meetingStrip?: StripRow[];
   /** Export is limited to owners and admins (Settings ▸ Security) and I'm neither. */
   exportOff?: boolean;
 }) {
@@ -341,6 +349,7 @@ function DatabaseViewInner({
       </div>
       {note ? <p className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{note}</p> : null}
 
+      <MeetingStrip rows={meetingStrip} />
       <div className="flex flex-col">
         <div className="flex min-h-10 flex-wrap items-center gap-x-2 border-b border-line">
           <ViewTabs
@@ -464,6 +473,7 @@ function DatabaseViewInner({
           dbLocked={locked}
           specReadOnly={specReadOnly}
           commentCounts={commentCounts}
+          meetingOrigins={meetingOrigins}
           newRow={newRow}
           adding={adding}
           loadMore={loadMore}

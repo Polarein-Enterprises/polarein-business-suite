@@ -1,0 +1,187 @@
+/*
+ * 7.3 phase C: the Share dialog's server side. Shares of a meeting are page_shares rows on the meeting's page; what a
+ * recipient sees is the meeting_share_scopes row (summary always; action items, notes, transcript, audio, agenda,
+ * join link, attendee names). Guests (clients) are held to the organisation's rules: Allow guests, Members can share
+ * with guests, and the highest level a client can have. Only the owner shares. In-app notices only; email is a
+ * separate, opt-in step (emailLinkTo in link.ts).
+ */
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { z } from "zod";
+import { rank, type Level } from "../../lib/access";
+import { clientParts, type Reveal, type Scope } from "../../lib/meetings/access";
+import { canShareWithClients, readSecurity, type Security } from "../../lib/org-security";
+import { db, schema } from "../db";
+import { MeetingError, meetingAudit, notify, requireMeeting, workspaceMeta, type User } from "./core";
+import { CLIENT_SHARE_DEFAULTS } from "./people";
+
+const { meetingAttendees, meetingShareScopes, meetingSummaries, meetingActionItems, pageShares, teamspaces, users } = schema;
+const uuid = z.uuid();
+const SHARE_LEVELS = ["view", "comment", "edit"] as const;
+const MEMBER_SHARE_DEFAULTS = { includeActionItems: true, includeNotes: false, includeTranscript: true, includeAudio: false, includeAgenda: true, includeJoinLink: true, includeAttendees: true } as const;
+
+/** What a share shows beyond the summary, which is always there. */
+export const shareScopeInput = z.object({
+  action_items: z.boolean(),
+  notes: z.boolean(),
+  transcript: z.boolean(),
+  audio: z.boolean(),
+  agenda: z.boolean(),
+  join_link: z.boolean(),
+  attendees: z.boolean(),
+});
+export type ShareScope = z.infer<typeof shareScopeInput>;
+const toRow = (s: ShareScope) => ({ includeActionItems: s.action_items, includeNotes: s.notes, includeTranscript: s.transcript, includeAudio: s.audio, includeAgenda: s.agenda, includeJoinLink: s.join_link, includeAttendees: s.attendees });
+const fromRow = (r: typeof meetingShareScopes.$inferSelect | null, guest: boolean): ShareScope => {
+  const d = guest ? CLIENT_SHARE_DEFAULTS : MEMBER_SHARE_DEFAULTS;
+  const x = r ?? { ...d };
+  return { action_items: x.includeActionItems, notes: x.includeNotes, transcript: x.includeTranscript, audio: x.includeAudio, agenda: x.includeAgenda, join_link: x.includeJoinLink, attendees: x.includeAttendees };
+};
+export const defaultShareScope = (guest: boolean): ShareScope => fromRow(null, guest);
+
+const limitsOf = (sec: Security, user: User) => ({ allowGuests: sec.allowGuests, canShareWithClients: canShareWithClients(sec, user.role), clientMaxLevel: sec.clientMaxLevel });
+
+export type ShareRow = { shareId: string; kind: "user" | "teamspace"; id: string; name: string; email: string | null; guest: boolean; level: Level; scope: ShareScope; expiresOn: string | null };
+
+/** Everything the Share dialog shows. Owner only (a share is the owner's to give). */
+export async function getSharing(user: User, meetingId: string) {
+  await requireMeeting(user, meetingId, "full");
+  const sec = readSecurity((await workspaceMeta(user.workspaceId)).raw);
+  const rows = await db
+    .select({ shareId: pageShares.id, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level, userName: users.name, email: users.email, role: users.role, tsName: teamspaces.name, scope: meetingShareScopes })
+    .from(pageShares)
+    .leftJoin(users, eq(users.id, pageShares.userId))
+    .leftJoin(teamspaces, eq(teamspaces.id, pageShares.teamspaceId))
+    .leftJoin(meetingShareScopes, eq(meetingShareScopes.shareId, pageShares.id))
+    .where(eq(pageShares.pageId, meetingId))
+    .orderBy(asc(pageShares.createdAt));
+  const shares: ShareRow[] = rows.map((r) => {
+    const guest = r.role === "guest";
+    return { shareId: r.shareId, kind: r.userId ? "user" : "teamspace", id: (r.userId ?? r.teamspaceId)!, name: r.userName ?? r.tsName ?? "Someone", email: r.email, guest, level: r.level, scope: fromRow(r.scope, guest), expiresOn: r.scope?.expiresAt?.toISOString().slice(0, 10) ?? null };
+  });
+  return { shares, limits: limitsOf(sec, user), path: `/meetings/${meetingId}` };
+}
+
+const shareInput = z.object({
+  principals: z.array(z.object({ kind: z.enum(["user", "teamspace"]), id: uuid })).min(1, "Pick someone to share with.").max(50),
+  level: z.enum(SHARE_LEVELS).default("view"),
+  scope: shareScopeInput.partial().optional(),
+  expiresOn: z.iso.date("Use a valid date.").nullable().optional(),
+});
+
+function checkClient(sec: Security, user: User, level: Level) {
+  if (!sec.allowGuests) throw new MeetingError("FORBIDDEN", "Guests are turned off for this organisation. An owner can turn them on in Security.");
+  if (!canShareWithClients(sec, user.role)) throw new MeetingError("FORBIDDEN", "Only owners and admins can share with guests in this organisation.");
+  if (rank(level) > rank(sec.clientMaxLevel)) throw new MeetingError("VALIDATION", `Guests can have at most "${sec.clientMaxLevel === "view" ? "Can view" : sec.clientMaxLevel === "comment" ? "Can comment" : "Can edit"}" in this organisation.`);
+}
+const endOf = (day: string | null | undefined) => {
+  if (!day) return null;
+  const d = new Date(`${day}T23:59:59`);
+  if (d.getTime() <= Date.now()) throw new MeetingError("VALIDATION", "Pick a day from today on.");
+  return d;
+};
+
+/** Shares the meeting with people (members and guests) and teamspaces. An existing share changes to the new level and scope. */
+export async function shareMeeting(user: User, meetingId: string, raw: unknown) {
+  const a = await requireMeeting(user, meetingId, "full");
+  const v = shareInput.parse(raw);
+  const sec = readSecurity((await workspaceMeta(user.workspaceId)).raw);
+  const userIds = [...new Set(v.principals.filter((p) => p.kind === "user").map((p) => p.id))];
+  const tsIds = [...new Set(v.principals.filter((p) => p.kind === "teamspace").map((p) => p.id))];
+  if (userIds.includes(a.meeting.ownerUserId)) throw new MeetingError("VALIDATION", "The owner already has full access.");
+  const [people, spaces] = await Promise.all([
+    userIds.length ? db.select({ id: users.id, role: users.role }).from(users).where(and(inArray(users.id, userIds), eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt))) : [],
+    tsIds.length ? db.select({ id: teamspaces.id }).from(teamspaces).where(and(inArray(teamspaces.id, tsIds), eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt))) : [],
+  ]);
+  if (people.length !== userIds.length || spaces.length !== tsIds.length) throw new MeetingError("VALIDATION", "Someone you picked isn't in this organisation.");
+  const expiresAt = endOf(v.expiresOn);
+  if (people.some((p) => p.role === "guest")) checkClient(sec, user, v.level);
+  const created: string[] = [];
+  await db.transaction(async (tx) => {
+    const put = async (target: { userId: string } | { teamspaceId: string }, guest: boolean) => {
+      const where = "userId" in target ? and(eq(pageShares.pageId, meetingId), eq(pageShares.userId, target.userId)) : and(eq(pageShares.pageId, meetingId), eq(pageShares.teamspaceId, target.teamspaceId));
+      const [ex] = await tx.select({ id: pageShares.id }).from(pageShares).where(where);
+      let shareId = ex?.id;
+      if (shareId) await tx.update(pageShares).set({ level: v.level }).where(eq(pageShares.id, shareId));
+      else {
+        [{ id: shareId }] = await tx.insert(pageShares).values({ pageId: meetingId, ...target, level: v.level, createdBy: user.id }).returning({ id: pageShares.id });
+        if ("userId" in target) created.push(target.userId);
+      }
+      const [cur] = await tx.select().from(meetingShareScopes).where(eq(meetingShareScopes.shareId, shareId));
+      const next = { ...fromRow(cur ?? null, guest), ...(v.scope ?? {}) };
+      const row = { ...toRow(next), isGuest: guest, expiresAt, updatedAt: new Date() };
+      await tx.insert(meetingShareScopes).values({ meetingId, shareId, createdBy: user.id, ...row }).onConflictDoUpdate({ target: meetingShareScopes.shareId, set: row });
+    };
+    for (const p of people) await put({ userId: p.id }, p.role === "guest");
+    for (const t of spaces) await put({ teamspaceId: t.id }, false);
+    await notify(tx, { workspaceId: user.workspaceId, userIds: created, actorId: user.id, meetingId, sourceId: `meeting-share:${meetingId}`, subject: `shared the meeting ${a.title || "Untitled"} with you` });
+    await meetingAudit(tx, user, meetingId, "shared", { users: userIds, teamspaces: tsIds, level: v.level, guests: people.filter((p) => p.role === "guest").length });
+  });
+  return { shared: people.length + spaces.length };
+}
+
+const patchInput = z.object({ level: z.enum(SHARE_LEVELS).optional(), scope: shareScopeInput.partial().optional(), expiresOn: z.iso.date().nullable().optional() });
+
+/** Changes one share's level, scope or end date. A guest stays within the organisation's cap. */
+export async function updateShare(user: User, meetingId: string, shareId: string, raw: unknown) {
+  await requireMeeting(user, meetingId, "full");
+  const v = patchInput.parse(raw);
+  const [row] = await db
+    .select({ share: pageShares, role: users.role, scope: meetingShareScopes })
+    .from(pageShares)
+    .leftJoin(users, eq(users.id, pageShares.userId))
+    .leftJoin(meetingShareScopes, eq(meetingShareScopes.shareId, pageShares.id))
+    .where(and(eq(pageShares.id, uuid.parse(shareId)), eq(pageShares.pageId, meetingId)));
+  if (!row) throw new MeetingError("NOT_FOUND", "This share was removed.");
+  const guest = row.role === "guest";
+  const level = v.level ?? row.share.level;
+  if (guest && v.level) checkClient(readSecurity((await workspaceMeta(user.workspaceId)).raw), user, level);
+  const next = { ...fromRow(row.scope, guest), ...(v.scope ?? {}) };
+  const values = { ...toRow(next), isGuest: guest, ...(v.expiresOn !== undefined ? { expiresAt: endOf(v.expiresOn) } : {}), updatedAt: new Date() };
+  await db.transaction(async (tx) => {
+    if (v.level) await tx.update(pageShares).set({ level }).where(eq(pageShares.id, row.share.id));
+    await tx.insert(meetingShareScopes).values({ meetingId, shareId: row.share.id, createdBy: user.id, ...values }).onConflictDoUpdate({ target: meetingShareScopes.shareId, set: values });
+    await meetingAudit(tx, user, meetingId, "share_changed", { shareId, level, guest });
+  });
+}
+
+/** Stops a share at once; a client's attendee row goes with it. */
+export async function removeShare(user: User, meetingId: string, shareId: string) {
+  await requireMeeting(user, meetingId, "full");
+  const [share] = await db.select().from(pageShares).where(and(eq(pageShares.id, uuid.parse(shareId)), eq(pageShares.pageId, meetingId)));
+  if (!share) return;
+  await db.transaction(async (tx) => {
+    await tx.delete(pageShares).where(eq(pageShares.id, share.id));
+    if (share.userId) await tx.delete(meetingAttendees).where(and(eq(meetingAttendees.meetingId, meetingId), eq(meetingAttendees.guestUserId, share.userId)));
+    await meetingAudit(tx, user, meetingId, "share_removed", { userId: share.userId, teamspaceId: share.teamspaceId });
+  });
+}
+
+/**
+ * "View as client": exactly what a client with this scope would be shown, from the same data. Parts that are off are
+ * listed as hidden, with no content in the result at all.
+ */
+export async function previewAsClient(user: User, meetingId: string, raw: unknown) {
+  const a = await requireMeeting(user, meetingId, "full");
+  const sc = shareScopeInput.partial().parse(raw ?? {});
+  const d = defaultShareScope(true);
+  const s = { ...d, ...sc };
+  const scope: Scope = { summary: true, action_items: s.action_items, notes: s.notes, transcript: s.transcript, audio: s.audio };
+  const reveal: Reveal = { agenda: s.agenda, join_link: s.join_link, attendees: s.attendees };
+  const m = a.meeting;
+  const live = m.status === "scheduled" || m.status === "recording" || m.status === "paused";
+  const [[summary], items, attendees] = await Promise.all([
+    db.select({ overview: meetingSummaries.overview, keyPoints: meetingSummaries.keyPoints }).from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true))),
+    scope.action_items ? db.select({ text: meetingActionItems.text }).from(meetingActionItems).where(eq(meetingActionItems.meetingId, meetingId)).limit(30) : [],
+    reveal.attendees ? db.select({ name: meetingAttendees.displayName }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId)) : [],
+  ]);
+  return {
+    title: a.title,
+    parts: clientParts(scope, reveal),
+    summary: summary ? { overview: summary.overview, keyPoints: summary.keyPoints } : null,
+    actionItems: items.map((i) => i.text),
+    agenda: reveal.agenda ? m.agenda : null,
+    location: reveal.agenda ? m.location : null,
+    joinUrl: reveal.join_link && live ? m.joinUrl : null,
+    attendees: attendees.map((x) => x.name),
+  };
+}

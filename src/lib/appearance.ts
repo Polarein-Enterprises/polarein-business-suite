@@ -89,6 +89,7 @@ export const DEFAULTS = {
   // Send / Show to someone (src/lib/send.ts).
   "notifications.emailSentToYou": true,
   "notifications.toasts": true,
+  "meetings.askToRecord": false,
   "notifications.defaultAccess": firstOf("notifications.defaultAccess"),
   // Workspace only (Settings ▸ Workspace).
   "workspace.timezone": "Asia/Kolkata",
@@ -179,6 +180,7 @@ export const allSettingsSchema = z
     "tables.numberLocale": choice("tables.numberLocale"),
     "notifications.emailSentToYou": bool,
     "notifications.toasts": bool,
+    "meetings.askToRecord": bool,
     "notifications.defaultAccess": choice("notifications.defaultAccess"),
     "workspace.timezone": z.string().trim().min(1).max(64).refine(isTimeZone, "Use a time zone like Asia/Kolkata.").optional(),
     "workspace.historyDays": intRange(0, HISTORY_MAX, "History days"),
@@ -255,6 +257,7 @@ export const SETTINGS: SettingDef[] = [
   pick("tables.numberLocale", "Tables: Number format", "Digit grouping and decimal sign of new number properties.", "formats"),
   { key: "notifications.emailSentToYou", title: "Notifications: Email me when something is sent to me", description: "When someone sends you a page, block, row or comment, also email it to you (if email is set up). It always lands in your Inbox.", kind: "toggle", section: "notifications" },
   { key: "notifications.toasts", title: "Notifications: Pop-up alerts", description: "Show a pop-up in the app when someone sends you something or wants to show you a page right now.", kind: "toggle", section: "notifications" },
+  { key: "meetings.askToRecord", title: "Meetings: Ask me to record planned meetings", description: "When a meeting you planned is about to start, show a pop-up with Start recording. It never records by itself: you still confirm the notice first.", kind: "toggle", section: "notifications" },
   pick("notifications.defaultAccess", "Notifications: Default access when I send", "What people can do with what you send, preselected in the Send dialog.", "notifications"),
   { key: "workspace.timezone", title: "Time zone", description: "The workspace's time zone for dates without a time and for scheduled work. An IANA name, like Asia/Kolkata.", kind: "text", section: "workspace" },
   { key: "workspace.historyDays", title: "Page history", description: `Days of page history to keep, 0 to ${HISTORY_MAX}. 0 keeps all of it.`, kind: "number", section: "workspace", min: 0, max: HISTORY_MAX, unit: "days" },

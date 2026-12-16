@@ -31,7 +31,7 @@ import { normalizeLinks } from "../RelationCell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
 import { formatDay } from "@/lib/recurrence";
 import { convertColumn, TYPE_LABEL } from "@/lib/db-props";
 import { explainError, parseTSV, planPaste, toTSV, type LinkWrite } from "@/lib/grid-clipboard";
@@ -145,7 +145,7 @@ const OVERSCAN = 12;
 const STEP = 8;
 
 export function TableView(view: ViewProps) {
-  const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, newRow, adding, loadMore } = view;
+  const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, meetingOrigins = {}, newRow, adding, loadMore } = view;
   // The primary column names the rows (src/lib/title.ts). A table view may hide it or pin it first; the Open button sits on the chosen or first visible column.
   const primary = primaryOf(state.props);
   const derived = isDerived(primary);
@@ -718,6 +718,11 @@ export function TableView(view: ViewProps) {
                     )}
                     {isOpenCol ? (
                       <>
+                    {meetingOrigins[r.id] ? (
+                      <a href={`/meetings/${meetingOrigins[r.id]}`} onClick={(e) => e.stopPropagation()} title="From meeting" aria-label="From meeting" className="mr-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+                        <IconMeetings size={13} />
+                      </a>
+                    ) : null}
                     {r.repeat !== undefined ? (
                       <span
                         role="img"

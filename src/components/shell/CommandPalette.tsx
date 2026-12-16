@@ -116,8 +116,9 @@ export function CommandPalette() {
     if (!item) return;
     close();
     if (item.kind === "command") return setTimeout(item.cmd.run, 0); // after the palette lets go of focus
-    if (newTab) window.open(`/p/${item.hit.id}`, "_blank", "noopener");
-    else go(`/p/${item.hit.id}`);
+    const href = item.hit.href ?? `/p/${item.hit.id}`;
+    if (newTab) window.open(href, "_blank", "noopener");
+    else go(href);
   };
   // Enter before the results for what was typed arrive waits for them, so "sal" + Enter opens the salary table.
   useEffect(() => {

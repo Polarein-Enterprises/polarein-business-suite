@@ -1,6 +1,6 @@
 /* 7.3 meeting page: shared types and small helpers (client and server safe). */
 import type { MeetingView } from "@/server/meetings/service";
-import { speakerName } from "@/lib/meetings/transcript";
+import { companyOf, speakerName } from "@/lib/meetings/transcript";
 
 export type View = MeetingView;
 export type Segment = { id: string; channel: string; speakerLabel: string; startMs: number; endMs: number; text: string; edited: boolean; isSuppressed: boolean; source: string };
@@ -11,7 +11,8 @@ export type Me = { id: string; name: string; isAdmin: boolean };
 
 /** Speaker label -> name, from the attendees who own a label. */
 export function speakerNamer(view: View) {
-  const owners = new Map(view.attendees.filter((a) => a.speakerLabel).map((a) => [a.speakerLabel!, a.name]));
+  // People outside the firm show their company (from the email domain) after the name.
+  const owners = new Map(view.attendees.filter((a) => a.speakerLabel).map((a) => [a.speakerLabel!, a.isExternal && companyOf(a.email) ? `${a.name} (${companyOf(a.email)})` : a.name]));
   return (label: string) => speakerName(label, owners, view.meeting.mode, view.owner?.name);
 }
 

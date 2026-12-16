@@ -80,6 +80,17 @@ export function wordOverlap(a: string, b: string): number {
   return aw.filter((w) => bw.has(w)).length / aw.length;
 }
 
+const FREE_MAIL = new Set(["gmail", "googlemail", "yahoo", "hotmail", "outlook", "live", "icloud", "me", "proton", "protonmail", "aol", "rediffmail", "msn"]);
+/** MT-7: the company a work email points to ("neha@acme-labs.co.in" -> "Acme Labs"); null for free mail or no email. */
+export function companyOf(email: string | null | undefined): string | null {
+  const host = email?.split("@")[1]?.toLowerCase().trim();
+  if (!host) return null;
+  const parts = host.split(".");
+  const second = parts.length > 2 && parts.at(-2)!.length <= 3 && parts.at(-1)!.length === 2 ? parts.at(-3)! : (parts.at(-2) ?? "");
+  if (!second || FREE_MAIL.has(second)) return null;
+  return second.split(/[-_]/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+}
+
 /** The name a transcript line shows: the attendee who owns the label, else a default for it. */
 export function speakerName(label: string, owners: Map<string, string>, mode: string, recorderName?: string): string {
   const named = owners.get(label);
