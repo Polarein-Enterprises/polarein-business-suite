@@ -7,6 +7,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { limited } from "./meetings/ratelimit";
+import type { PlatformId } from "@/lib/integrations";
 import { signStreamToken, type RtRole } from "@/lib/meetings/rt-token";
 import type { MeetingSettings } from "@/lib/meetings/settings";
 import * as admin from "./meetings/admin";
@@ -67,7 +68,7 @@ export const searchMeetings = async (q: string) => run((u) => svc.searchMeetings
 export const askMeetings = async (input: unknown) => run(async (u) => (await throttle(u, "ask", 10), ask.askMeetings(u, input)));
 export const getMeeting = async (id: string) => run((u) => svc.getMeeting(u, id));
 export const startMeeting = async (input: unknown) => run(async (u) => (await throttle(u, "create", 30), svc.startMeeting(u, input)), "/meetings");
-export const regenerateJoinLink = async (id: string, platform?: "jitsi" | "google_meet" | "zoom" | "teams") => run(async (u) => { await throttle(u, "link", 10); const r = await link.regenerateLink(u, id, platform); return r.ok ? { ok: true as const } : { ok: false as const, message: r.message }; }, "/meetings");
+export const regenerateJoinLink = async (id: string, platform?: PlatformId, customUrl?: string) => run(async (u) => { await throttle(u, "link", 10); const r = await link.regenerateLink(u, id, platform, customUrl); return r.ok ? { ok: true as const } : { ok: false as const, message: r.message }; }, "/meetings");
 export const removeJoinLink = async (id: string) => run((u) => link.removeLink(u, id), "/meetings");
 export const shareJoinLink = async (id: string) => run((u) => link.shareJoinLink(u, id));
 export const startUpload = async (input: unknown) => run((u) => svc.startRecordingUpload(u, input), "/meetings");

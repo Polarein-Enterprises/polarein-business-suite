@@ -4,15 +4,16 @@
  * Google Meet needs the admin's OAuth client plus the person's own Google connection; Zoom and Teams use the
  * organisation's server-to-server app. `f` is injectable so tests run against a stub, never a real provider.
  */
+import { createHmac } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { jitsiUrl, PLATFORM_LABEL, type PlatformId } from "../../lib/integrations";
 import { db, schema } from "../db";
-import { ENDPOINTS, getCredential, msToken, zoomToken } from "../integrations";
+import { ENDPOINTS, getCredential, isEnabled, msToken, zoomToken } from "../integrations";
 import { open, seal } from "../secret-box";
 
 type Fetch = typeof fetch;
 export type PlatformCtx = { workspaceId: string; userId: string; email: string };
-export type LinkInput = { title: string; startsAt: Date; endsAt: Date; timeZone: string; attendeeEmails: string[]; /** Started now (not planned): Google Meet then makes a bare space instead of a calendar event. */ instant?: boolean };
+export type LinkInput = { title: string; startsAt: Date; endsAt: Date; timeZone: string; attendeeEmails: string[]; /** Started now (not planned): Google Meet then makes a bare space instead of a calendar event. */ instant?: boolean; /** Hold people in a lobby until the host lets them in (Zoom, Teams, Webex). */ waitingRoom?: boolean; agenda?: string | null; /** For "Other link": the pasted https link. */ customUrl?: string | null };
 export type LinkResult =
   | { ok: true; joinUrl: string; platformMeetingId: string; externalEventId?: string; externalCalendarId?: string }
   | { ok: false; reason: "needs_key" | "needs_connection" | "failed"; message: string };
@@ -113,13 +114,36 @@ export interface MeetingPlatform {
 const GCAL = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 const unreachable = (p: string): { ok: false; message: string } => ({ ok: false, message: `${p} couldn't be reached. The meeting changed here but not there.` });
 
+const b64u = (x: string | Buffer) => Buffer.from(x).toString("base64url");
+/** HS256 token for a self-hosted Jitsi with token login: host ({appId}) as issuer, valid until two hours after the meeting. */
+export function jitsiJwt(c: { appId: string; appSecret: string }, o: { host: string; room: string; name: string; email: string; expires: Date }): string {
+  const head = b64u(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const body = b64u(JSON.stringify({ aud: "jitsi", iss: c.appId, sub: o.host, room: o.room, exp: Math.floor(o.expires.getTime() / 1000), context: { user: { name: o.name, email: o.email, moderator: true } } }));
+  return `${head}.${body}.${b64u(createHmac("sha256", c.appSecret).update(`${head}.${body}`).digest())}`;
+}
+
 const jitsi: MeetingPlatform = {
   id: "jitsi",
   label: PLATFORM_LABEL.jitsi,
   availability: async () => ({ state: "ready", hint: "No keys needed" }),
-  async createLink(ctx) {
-    const url = jitsiUrl((await getCredential(ctx.workspaceId, "jitsi"))?.values.baseUrl);
-    return { ok: true, joinUrl: url, platformMeetingId: url.split("/").pop()! };
+  async createLink(ctx, m) {
+    const v = (await getCredential(ctx.workspaceId, "jitsi"))?.values ?? {};
+    const url = jitsiUrl(v.baseUrl);
+    const room = url.split("/").pop()!;
+    // ponytail: one link, moderator rights for whoever holds it. Per-person tokens need a join page of our own.
+    const joinUrl = v.appId && v.appSecret ? `${url}?jwt=${jitsiJwt({ appId: v.appId, appSecret: v.appSecret }, { host: new URL(url).hostname, room, name: ctx.email, email: ctx.email, expires: new Date(m.endsAt.getTime() + 2 * 3600_000) })}` : url;
+    return { ok: true, joinUrl, platformMeetingId: room };
+  },
+};
+
+const other: MeetingPlatform = {
+  id: "other",
+  label: PLATFORM_LABEL.other,
+  availability: async () => ({ state: "ready", hint: "Paste any link" }),
+  async createLink(_ctx, m) {
+    const u = (m.customUrl ?? "").trim();
+    if (!/^https:\/\/[^\s/]+\S*$/.test(u)) return failed("Paste the meeting link (it must start with https://).");
+    return { ok: true, joinUrl: u, platformMeetingId: "" };
   },
 };
 
@@ -223,7 +247,7 @@ const zoom: MeetingPlatform = {
       const r = await f(`https://api.zoom.us/v2/users/${encodeURIComponent(ctx.email)}/meetings`, {
         method: "POST",
         headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" },
-        body: JSON.stringify({ topic: m.title, type: 2, start_time: m.startsAt.toISOString().replace(/\.\d+Z$/, "Z"), duration: Math.max(15, Math.round((m.endsAt.getTime() - m.startsAt.getTime()) / 60_000)), timezone: m.timeZone, settings: { join_before_host: true } }),
+        body: JSON.stringify({ topic: m.title, type: 2, start_time: m.startsAt.toISOString().replace(/\.\d+Z$/, "Z"), duration: Math.max(15, Math.round((m.endsAt.getTime() - m.startsAt.getTime()) / 60_000)), timezone: m.timeZone, ...(m.agenda ? { agenda: m.agenda.slice(0, 2000) } : {}), settings: { join_before_host: !m.waitingRoom, waiting_room: Boolean(m.waitingRoom) } }),
         signal: AbortSignal.timeout(20_000),
       });
       const j = (await r.json().catch(() => ({}))) as { id?: number | string; join_url?: string; code?: number };
@@ -276,7 +300,7 @@ const teams: MeetingPlatform = {
       const r = await f(`${g.base}/onlineMeetings`, {
         method: "POST",
         headers: { authorization: `Bearer ${g.token}`, "content-type": "application/json" },
-        body: JSON.stringify({ subject: m.title, startDateTime: m.startsAt.toISOString(), endDateTime: m.endsAt.toISOString() }),
+        body: JSON.stringify({ subject: m.title, startDateTime: m.startsAt.toISOString(), endDateTime: m.endsAt.toISOString(), ...(m.waitingRoom ? { lobbyBypassSettings: { scope: "organizer", isDialInBypassEnabled: false } } : {}) }),
         signal: AbortSignal.timeout(20_000),
       });
       const j = (await r.json().catch(() => ({}))) as { id?: string; joinWebUrl?: string };
@@ -302,9 +326,94 @@ const teams: MeetingPlatform = {
   cancelLink: async () => ({ ok: true }),
 };
 
-export const PLATFORMS: Record<PlatformId, MeetingPlatform> = { jitsi, google_meet: google, zoom, teams };
+/* Webex: the person's own integration grant (no organisation-level token exists) ----------------------------------- */
 
-/** What each platform offers this person right now: no secrets. Drives the New meeting dropdown. */
+export const WEBEX_SCOPES = ["spark:kms", "meeting:schedules_read", "meeting:schedules_write"];
+const WEBEX = "https://webexapis.com/v1/meetings";
+
+/** The person's Webex token, refreshed when about to expire; null when not connected (or the grant was revoked: marked expired). */
+export async function webexAccessToken(ctx: PlatformCtx, f: Fetch = fetch): Promise<string | null> {
+  const cred = await getCredential(ctx.workspaceId, "webex");
+  const [c] = await db.select().from(uc).where(and(eq(uc.userId, ctx.userId), eq(uc.provider, "webex")));
+  if (!cred || !c || c.status !== "connected" || !c.refreshSealed) return null;
+  try {
+    if (c.accessSealed && c.expiresAt && c.expiresAt.getTime() - Date.now() > 60_000) return open(c.accessSealed);
+    const r = await f(ENDPOINTS.webexToken, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", client_id: cred.values.clientId, client_secret: cred.values.clientSecret, refresh_token: open(c.refreshSealed) }).toString(), signal: AbortSignal.timeout(15_000) });
+    const j = (await r.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
+    if (!r.ok || !j.access_token) {
+      if (r.status === 400 || r.status === 401) await db.update(uc).set({ status: "expired", lastError: "Webex no longer accepts this connection.", updatedAt: new Date() }).where(eq(uc.id, c.id));
+      return null;
+    }
+    await db.update(uc).set({ accessSealed: seal(j.access_token), ...(j.refresh_token ? { refreshSealed: seal(j.refresh_token) } : {}), expiresAt: new Date(Date.now() + (j.expires_in ?? 3600) * 1000), updatedAt: new Date() }).where(eq(uc.id, c.id));
+    return j.access_token;
+  } catch {
+    return null;
+  }
+}
+
+const webex: MeetingPlatform = {
+  id: "webex",
+  label: PLATFORM_LABEL.webex,
+  async availability(ctx) {
+    if (!(await getCredential(ctx.workspaceId, "webex"))) return { state: "needs_key", hint: "Add your Webex integration in Settings ▸ Keys & connections" };
+    const [c] = await db.select().from(uc).where(and(eq(uc.userId, ctx.userId), eq(uc.provider, "webex")));
+    return c?.status === "connected" ? { state: "ready", hint: c.accountEmail ?? "Connected" } : { state: "needs_connection", hint: "Connect your Webex account" };
+  },
+  async createLink(ctx, m, f = fetch) {
+    if (!(await getCredential(ctx.workspaceId, "webex"))) return needKey("Webex");
+    const token = await webexAccessToken(ctx, f);
+    if (!token) return { ok: false, reason: "needs_connection", message: "Connect your Webex account to create Webex meetings." };
+    try {
+      // No invitees: Webex would email them. Attendees are PBS's own list.
+      const r = await f(WEBEX, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ title: m.title, start: m.startsAt.toISOString(), end: m.endsAt.toISOString(), timezone: m.timeZone, ...(m.agenda ? { agenda: m.agenda.slice(0, 1300) } : {}), enabledJoinBeforeHost: !m.waitingRoom, sendEmail: false }), signal: AbortSignal.timeout(20_000) });
+      const j = (await r.json().catch(() => ({}))) as { id?: string; webLink?: string };
+      if (r.status === 401 || r.status === 403) return failed("Webex refused to create the meeting. Connect Webex again, and check the integration has the meeting:schedules_write scope.");
+      if (!r.ok || !j.webLink) return failed("Webex couldn't create the meeting. Try again.");
+      return { ok: true, joinUrl: j.webLink, platformMeetingId: j.id ?? "" };
+    } catch {
+      return failed("Webex couldn't be reached. Try again.");
+    }
+  },
+  async updateLink(ctx, ref, m, f = fetch) {
+    if (!ref.platformMeetingId) return { ok: true };
+    const token = await webexAccessToken(ctx, f);
+    if (!token) return { ok: false, message: "Your Webex connection isn't active, so the Webex meeting wasn't updated." };
+    try {
+      const h = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+      const url = `${WEBEX}/${encodeURIComponent(ref.platformMeetingId)}`;
+      // Webex's update needs the meeting's password; read it first.
+      const g = await f(url, { headers: h, signal: AbortSignal.timeout(15_000) });
+      if (g.status === 404) return { ok: false, message: "The Webex meeting was deleted there, so it wasn't updated." };
+      const cur = (await g.json().catch(() => ({}))) as { password?: string };
+      const r = await f(url, { method: "PUT", headers: h, body: JSON.stringify({ title: m.title, password: cur.password, start: m.startsAt.toISOString(), end: m.endsAt.toISOString(), timezone: m.timeZone, sendEmail: false }), signal: AbortSignal.timeout(20_000) });
+      return r.ok ? { ok: true } : { ok: false, message: "Webex didn't accept the change. The meeting changed here but not there." };
+    } catch {
+      return unreachable("Webex");
+    }
+  },
+  async cancelLink(ctx, ref, f = fetch) {
+    if (!ref.platformMeetingId) return { ok: true };
+    const token = await webexAccessToken(ctx, f);
+    if (!token) return { ok: false, message: "Your Webex connection isn't active, so the Webex meeting wasn't cancelled." };
+    try {
+      const r = await f(`${WEBEX}/${encodeURIComponent(ref.platformMeetingId)}?sendEmail=false`, { method: "DELETE", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
+      return r.ok || r.status === 404 ? { ok: true } : { ok: false, message: "Webex didn't cancel the meeting. Cancel it in Webex by hand." };
+    } catch {
+      return unreachable("Webex");
+    }
+  },
+};
+
+export const PLATFORMS: Record<PlatformId, MeetingPlatform> = { jitsi, google_meet: google, zoom, teams, webex, other };
+
+/** The credential row each platform's on/off switch lives on. */
+export const CRED_PROVIDER: Record<PlatformId, string> = { jitsi: "jitsi", google_meet: "google", zoom: "zoom", teams: "microsoft", webex: "webex", other: "other" };
+
+/** Throws-free check used before creating a link. */
+export const platformEnabled = (workspaceId: string, p: PlatformId) => isEnabled(workspaceId, CRED_PROVIDER[p]);
+
+/** What each enabled platform offers this person right now: no secrets. Drives the New meeting dropdown. */
 export async function platformStates(ctx: PlatformCtx) {
-  return Promise.all((Object.values(PLATFORMS)).map(async (p) => ({ id: p.id, label: p.label, ...(await p.availability(ctx)) })));
+  const all = await Promise.all(Object.values(PLATFORMS).map(async (p) => ({ id: p.id, label: p.label, on: await platformEnabled(ctx.workspaceId, p.id), ...(await p.availability(ctx)) })));
+  return all.filter((p) => p.on).map(({ on: _on, ...p }) => p);
 }

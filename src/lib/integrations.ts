@@ -2,7 +2,7 @@
  * 7.3 phase B: the keys and connections PBS can hold, as data. Pure: the settings screen, the server lookup
  * (src/server/integrations.ts) and the tests share it. Secret fields are sealed at rest and never sent to the browser.
  */
-export type FieldDef = { key: string; label: string; secret: boolean; env?: string; hint?: string; placeholder?: string };
+export type FieldDef = { key: string; label: string; secret: boolean; env?: string; hint?: string; placeholder?: string; /** Not needed for the provider to count as set up. */ optional?: boolean };
 export type ProviderDef = { id: string; label: string; group: "ai" | "speech" | "video" | "other"; blurb: string; usedBy: string; fields: FieldDef[]; connectable?: boolean; testable: boolean };
 
 export const PROVIDERS: ProviderDef[] = [
@@ -48,7 +48,33 @@ export const PROVIDERS: ProviderDef[] = [
     ],
     testable: true,
   },
-  { id: "jitsi", label: "Jitsi", group: "video", blurb: "Always available. Leave empty to use meet.jit.si, or point at your own Jitsi server.", usedBy: "Jitsi links", fields: [{ key: "baseUrl", label: "Server address", secret: false, env: "JITSI_BASE_URL", placeholder: "https://meet.jit.si" }], testable: false },
+  {
+    id: "webex",
+    label: "Webex",
+    group: "video",
+    blurb: "A Webex integration (developer.webex.com, My Webex Apps) with the scopes meeting:schedules_read and meeting:schedules_write. Each person then connects their own Webex account.",
+    usedBy: "Webex links",
+    fields: [
+      { key: "clientId", label: "Client ID", secret: false, env: "WEBEX_CLIENT_ID" },
+      { key: "clientSecret", label: "Client secret", secret: true, env: "WEBEX_CLIENT_SECRET" },
+    ],
+    connectable: true,
+    testable: true,
+  },
+  {
+    id: "jitsi",
+    label: "Jitsi",
+    group: "video",
+    blurb: "Always available with no key. Leave empty to use meet.jit.si, or point at your own Jitsi server. Self-hosted servers with token login also need the app ID and secret.",
+    usedBy: "Jitsi links",
+    fields: [
+      { key: "baseUrl", label: "Server address", secret: false, env: "JITSI_BASE_URL", placeholder: "https://meet.jit.si", optional: true },
+      { key: "appId", label: "JWT app ID (self-hosted)", secret: false, env: "JITSI_APP_ID", optional: true },
+      { key: "appSecret", label: "JWT app secret (self-hosted)", secret: true, env: "JITSI_APP_SECRET", optional: true },
+    ],
+    testable: true,
+  },
+  { id: "other", label: "Other link", group: "video", blurb: "Paste any meeting link (Whereby, BlueJeans, a phone bridge page, anything that opens in a browser). PBS stores it as the join link. There is nothing to set up; this switch only turns it on or off.", usedBy: "Pasted links", fields: [], testable: false },
   { id: "voice_embed", label: "Voice profiles", group: "other", blurb: "The speaker-embedding service address.", usedBy: "Voice profiles", fields: [{ key: "url", label: "Service address", secret: false, env: "VOICE_EMBED_URL", placeholder: "http://localhost:8000" }], testable: true },
 ];
 export const providerDef = (id: string) => PROVIDERS.find((p) => p.id === id);
@@ -58,9 +84,9 @@ export const hintOf = (v: string) => (v.length >= 8 ? v.slice(-4) : "");
 export const maskedHint = (hint: string | null | undefined) => (hint ? `••••${hint}` : "••••");
 
 /* Meeting platforms (the New meeting dropdown) ---------------------------------------------------------------- */
-export const PLATFORM_IDS = ["jitsi", "google_meet", "zoom", "teams"] as const;
+export const PLATFORM_IDS = ["jitsi", "google_meet", "zoom", "teams", "webex", "other"] as const;
 export type PlatformId = (typeof PLATFORM_IDS)[number];
-export const PLATFORM_LABEL: Record<PlatformId | "none", string> = { jitsi: "Jitsi", google_meet: "Google Meet", zoom: "Zoom", teams: "Microsoft Teams", none: "No video link" };
+export const PLATFORM_LABEL: Record<PlatformId | "none", string> = { jitsi: "Jitsi", google_meet: "Google Meet", zoom: "Zoom", teams: "Microsoft Teams", webex: "Webex", other: "Other link", none: "No video link" };
 export const isPlatform = (v: unknown): v is PlatformId => typeof v === "string" && (PLATFORM_IDS as readonly string[]).includes(v);
 
 /** A Jitsi room name nobody can guess: 18 random lowercase letters and digits. */

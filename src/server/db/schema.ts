@@ -784,7 +784,7 @@ export const MEETING_LANGUAGES = ["en", "hi", "hinglish"] as const;
 export const MEETING_MODES = ["in_person", "online", "upload", "phone_call", "notes_only"] as const;
 export const MEETING_STATUSES = ["scheduled", "recording", "paused", "processing", "ready", "failed", "cancelled"] as const;
 export const MEETING_CONTEXT_TYPES = ["teamspace", "page", "client", "calendar_event", "personal"] as const;
-export const MEETING_PLATFORMS = ["none", "google_meet", "zoom", "teams", "jitsi", "other"] as const;
+export const MEETING_PLATFORMS = ["none", "google_meet", "zoom", "teams", "jitsi", "other", "webex"] as const;
 export const PLATFORM_STATUSES = ["none", "pending", "ready", "needs_connection", "failed"] as const;
 export type MeetingContextType = (typeof MEETING_CONTEXT_TYPES)[number];
 export type ContextAccess = "follow" | "invitees_only";
@@ -858,6 +858,8 @@ export const meetings = pgTable(
     timeZone: text("time_zone"),
     agenda: text("agenda"),
     location: text("location"),
+    /** Schedule options (7.3 providers): waitingRoom, autoTranscribe, reminderMinutes, dialIn, seriesId, recurrence. See lib/meetings/options.ts. */
+    options: jsonb("options").$type<Record<string, unknown>>().notNull().default({}),
     platform: text("platform").notNull().default("none").$type<(typeof MEETING_PLATFORMS)[number]>(),
     joinUrl: text("join_url"),
     platformMeetingId: text("platform_meeting_id"),
@@ -1262,7 +1264,7 @@ export const voiceProfiles = pgTable("voice_profiles", {
 /* end 7.3 */
 
 /** 7.3 phase B: workspace keys and app credentials, one row per provider. Secret fields are sealed (src/server/secret-box.ts); only non-secret fields and last-4 hints are readable. */
-export const INTEGRATION_PROVIDERS = ["anthropic", "deepgram", "sarvam", "google", "zoom", "microsoft", "email", "voice_embed", "storage", "jitsi"] as const;
+export const INTEGRATION_PROVIDERS = ["anthropic", "deepgram", "sarvam", "google", "zoom", "microsoft", "email", "voice_embed", "storage", "jitsi", "webex", "other"] as const;
 export const integrationCredentials = pgTable(
   "integration_credentials",
   {
@@ -1290,7 +1292,7 @@ export const userConnections = pgTable(
     id: id(),
     workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-    provider: text("provider").notNull().$type<"google" | "zoom" | "microsoft">(),
+    provider: text("provider").notNull().$type<"google" | "zoom" | "microsoft" | "webex">(),
     accountEmail: text("account_email"),
     scopes: text("scopes").array().notNull().default(sql`'{}'::text[]`),
     accessSealed: text("access_sealed"),
@@ -1301,5 +1303,5 @@ export const userConnections = pgTable(
     connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex("user_connections_user_provider").on(t.userId, t.provider), index("user_connections_ws").on(t.workspaceId, t.provider), check("user_connections_provider", inList(t.provider, ["google", "zoom", "microsoft"])), check("user_connections_status", inList(t.status, ["connected", "expired", "revoked", "error"]))],
+  (t) => [uniqueIndex("user_connections_user_provider").on(t.userId, t.provider), index("user_connections_ws").on(t.workspaceId, t.provider), check("user_connections_provider", inList(t.provider, ["google", "zoom", "microsoft", "webex"])), check("user_connections_status", inList(t.status, ["connected", "expired", "revoked", "error"]))],
 );

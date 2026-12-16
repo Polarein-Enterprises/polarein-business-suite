@@ -5,7 +5,7 @@
  * wasn't updated. Without the 7.4 calendar tables the only calendar events are the ones PBS made on Google for a
  * Meet meeting; calendar_event contexts wait for 7.4 (resolveContext refuses them).
  */
-import { and, asc, between, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, between, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { meetingAudit, workspaceMeta, type User } from "./core";
 import { PLATFORMS, type EventRef, type PlatformCtx } from "./platforms";
@@ -39,7 +39,7 @@ export async function pushProviderChange(actor: User, meetingId: string, kind: "
     const r =
       kind === "cancel"
         ? await (adapter.cancelLink?.(ctx, ref, f) ?? Promise.resolve({ ok: true as const }))
-        : await (adapter.updateLink?.(ctx, ref, { title: row.title || "Meeting", startsAt: row.m.heldAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: [] }, f) ?? Promise.resolve({ ok: true as const }));
+        : await (adapter.updateLink?.(ctx, ref, { title: row.title || "Meeting", startsAt: row.m.heldAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: [], waitingRoom: row.m.options.waitingRoom === true, agenda: row.m.agenda }, f) ?? Promise.resolve({ ok: true as const }));
     if (!r.ok) {
       await note(meetingId, r.message);
       await meetingAudit(db, actor, meetingId, "provider_sync_failed", { kind, platform: row.m.platform });
@@ -87,12 +87,12 @@ export type RecordPrompt = { id: string; title: string; startsAt: string };
  * MT-18: planned meetings the person owns that start within the next minute or began in the last 10 minutes and are
  * still not recorded. In-app only; the prompt only links to the page where Begin recording asks for consent as usual.
  */
-export async function dueRecordPrompts(user: User, now = new Date()): Promise<RecordPrompt[]> {
+export async function dueRecordPrompts(user: User, now = new Date(), opts: { onlyAuto?: boolean } = {}): Promise<RecordPrompt[]> {
   const rows = await db
     .select({ id: meetings.id, title: pages.title, heldAt: meetings.heldAt })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(and(eq(meetings.ownerUserId, user.id), isNull(pages.deletedAt), eq(meetings.status, "scheduled"), between(meetings.heldAt, new Date(now.getTime() - 10 * 60_000), new Date(now.getTime() + 60_000))))
+    .where(and(eq(meetings.ownerUserId, user.id), isNull(pages.deletedAt), eq(meetings.status, "scheduled"), ...(opts.onlyAuto ? [sql`${meetings.options}->>'autoTranscribe' = 'true\``] : []), between(meetings.heldAt, new Date(now.getTime() - 10 * 60_000), new Date(now.getTime() + 60_000))))
     .orderBy(asc(meetings.heldAt))
     .limit(3);
   return rows.filter(() => user.role !== "guest").map((r) => ({ id: r.id, title: r.title || "Meeting", startsAt: r.heldAt.toISOString() }));

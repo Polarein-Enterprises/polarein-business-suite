@@ -94,7 +94,7 @@ test("keys: sealed, masked, env fallback, wrong APP_SECRET, harmless test, adapt
     // Platform selection: Jitsi always, the rest need keys; nothing invented.
     const ctx = { workspaceId: ws.id, userId: u.id, email: u.email };
     const states = Object.fromEntries((await plat.platformStates(ctx)).map((s) => [s.id, s.state]));
-    assert.deepEqual(states, { jitsi: "ready", google_meet: "needs_key", zoom: "needs_key", teams: "needs_key" });
+    assert.deepEqual(states, { jitsi: "ready", google_meet: "needs_key", zoom: "needs_key", teams: "needs_key", webex: "needs_key", other: "ready" });
     const j = await plat.PLATFORMS.jitsi.createLink(ctx, { title: "t", startsAt: new Date(), endsAt: new Date(), timeZone: "UTC", attendeeEmails: [] });
     assert.ok(j.ok && /^https:\/\/meet\.jit\.si\/[a-z0-9]{18}$/.test(j.joinUrl));
     for (const id of ["google_meet", "zoom", "teams"] as const) {

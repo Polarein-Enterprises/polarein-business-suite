@@ -11,26 +11,27 @@ import { db, schema } from "../db";
 import { z } from "zod";
 import { MeetingError, meetingAccess, meetingAudit, notify, requireMeeting, workspaceMeta, type User } from "./core";
 import { addAttendees } from "./people";
-import { PLATFORMS, type LinkResult } from "./platforms";
+import { PLATFORMS, platformEnabled, type LinkResult } from "./platforms";
 
 const { meetings, meetingAttendees, pages, users } = schema;
 const uuid = z.uuid();
 type Fetch = typeof fetch;
 
 /** Creates the link on `platform` for a saved meeting and stores the outcome. Never throws. */
-export async function attachLink(user: User, meetingId: string, platform: PlatformId, f?: Fetch): Promise<LinkResult> {
+export async function attachLink(user: User, meetingId: string, platform: PlatformId, f?: Fetch, extra: { customUrl?: string | null } = {}): Promise<LinkResult> {
   const set = (v: Partial<typeof meetings.$inferInsert>) => db.update(meetings).set({ ...v, updatedAt: new Date() }).where(eq(meetings.id, meetingId));
   await set({ platform, platformStatus: "pending", platformError: null, joinUrl: null });
   let r: LinkResult;
   try {
+    if (!(await platformEnabled(user.workspaceId, platform))) throw new Error("off");
     const [row] = await db.select({ m: meetings, title: pages.title }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(eq(meetings.id, meetingId));
     const { timeZone } = await workspaceMeta(user.workspaceId);
     const emails = await db.select({ email: users.email }).from(meetingAttendees).innerJoin(users, eq(users.id, meetingAttendees.userId)).where(and(eq(meetingAttendees.meetingId, meetingId), isNotNull(meetingAttendees.userId)));
     const startsAt = row.m.status === "scheduled" ? row.m.heldAt : new Date();
     const endsAt = row.m.scheduledEnd ?? new Date(startsAt.getTime() + 60 * 60_000);
-    r = await PLATFORMS[platform].createLink({ workspaceId: user.workspaceId, userId: user.id, email: user.email }, { title: row.title || "Meeting", startsAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: emails.map((e) => e.email).filter((e) => e !== user.email), instant: row.m.status !== "scheduled" }, f);
-  } catch {
-    r = { ok: false, reason: "failed", message: `${PLATFORM_LABEL[platform]} couldn't create the link. Try again.` };
+    r = await PLATFORMS[platform].createLink({ workspaceId: user.workspaceId, userId: user.id, email: user.email }, { title: row.title || "Meeting", startsAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: emails.map((e) => e.email).filter((e) => e !== user.email), instant: row.m.status !== "scheduled", waitingRoom: row.m.options.waitingRoom === true, agenda: row.m.agenda, customUrl: extra.customUrl }, f);
+  } catch (e) {
+    r = { ok: false, reason: "failed", message: e instanceof Error && e.message === "off" ? `${PLATFORM_LABEL[platform]} is switched off by an admin (Settings ▸ Keys & connections). Pick another platform.` : `${PLATFORM_LABEL[platform]} couldn't create the link. Try again.` };
   }
   if (r.ok) await set({ platform, platformStatus: "ready", joinUrl: r.joinUrl, platformMeetingId: r.platformMeetingId, externalEventId: r.externalEventId ?? null, externalCalendarId: r.externalCalendarId ?? null, platformCreatedBy: user.id, platformError: null });
   else await set({ platform, platformStatus: r.reason === "failed" ? "failed" : "needs_connection", platformError: r.message, joinUrl: null });
@@ -39,10 +40,10 @@ export async function attachLink(user: User, meetingId: string, platform: Platfo
 }
 
 /** New link (the same platform unless one is given). Editors only. */
-export async function regenerateLink(user: User, meetingId: string, platform?: PlatformId) {
+export async function regenerateLink(user: User, meetingId: string, platform?: PlatformId, customUrl?: string | null) {
   const a = await requireMeeting(user, meetingId, "edit");
-  const p = platform ?? (a.meeting.platform === "none" || a.meeting.platform === "other" ? "jitsi" : (a.meeting.platform as PlatformId));
-  return attachLink(user, meetingId, p);
+  const p = platform ?? (a.meeting.platform === "none" ? "jitsi" : (a.meeting.platform as PlatformId));
+  return attachLink(user, meetingId, p, undefined, { customUrl: customUrl ?? (p === "other" ? a.meeting.joinUrl : null) });
 }
 
 export async function removeLink(user: User, meetingId: string) {
@@ -128,7 +129,7 @@ export async function emailLinkTo(user: User, meetingId: string, rawIds: unknown
     const title = a.title || "Meeting";
     if (invite) {
       const when = new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeStyle: "short", timeZone: a.meeting.timeZone || timeZone }).format(a.meeting.heldAt);
-      const ics = buildIcs({ id: meetingId, title, startsAt: a.meeting.heldAt, endsAt: a.meeting.scheduledEnd, joinUrl: url, location: acc.reveal.agenda ? a.meeting.location : null, agenda: acc.reveal.agenda ? a.meeting.agenda : null, cancelled: false, appUrl: deps.baseUrl });
+      const ics = buildIcs({ id: meetingId, title, startsAt: a.meeting.heldAt, endsAt: a.meeting.scheduledEnd, joinUrl: url, location: acc.reveal.agenda ? a.meeting.location : null, agenda: acc.reveal.agenda ? [a.meeting.agenda, typeof a.meeting.options.dialIn === "string" ? `Dial-in: ${a.meeting.options.dialIn}` : null].filter(Boolean).join("\n") || null : null, cancelled: false, appUrl: deps.baseUrl });
       mails.push({
         to: u.email,
         subject: `Invitation: ${title}`,
