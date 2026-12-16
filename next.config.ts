@@ -13,6 +13,8 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/s/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] }];
   },
+  // Fresh by default: every page is rendered per request, and the browser Router Cache keeps nothing for them (static 30 s is Next's minimum: loading shells only) (docs/CACHING.md).
+  experimental: { staleTimes: { dynamic: 0, static: 30 } },
   turbopack: {
     rules: { "*.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" } },
   },

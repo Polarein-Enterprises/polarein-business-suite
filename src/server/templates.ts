@@ -4,7 +4,7 @@
  * saved page components ("My components", src/server/component-actions.ts).
  * Reads plus the description edit; create, rename and delete reuse page-tools.ts and database-actions.ts.
  */
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
 import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
@@ -12,6 +12,7 @@ import { describeBlocks } from "@/lib/components";
 import { blocksToState, stateToHTML, stateToMarkdown } from "./blocknote";
 import { db, schema } from "./db";
 import { getCurrentUser } from "./session";
+import { dropTemplates, workspaceTemplates } from "./template-cache";
 
 const { pageTemplates, dbTemplates, savedComponents, users } = schema;
 
@@ -48,26 +49,7 @@ async function previewOf(state: Uint8Array | null) {
 
 export async function listAllTemplates(): Promise<TemplateRow[]> {
   const user = await getCurrentUser();
-  const [pageRows, tableRows, componentRows] = await Promise.all([
-    db
-      .select({ id: pageTemplates.id, name: pageTemplates.name, description: pageTemplates.description, content: pageTemplates.content, createdBy: pageTemplates.createdBy, createdAt: pageTemplates.createdAt, creator: users.name })
-      .from(pageTemplates)
-      .leftJoin(users, eq(users.id, pageTemplates.createdBy))
-      .where(eq(pageTemplates.workspaceId, user.workspaceId))
-      .orderBy(desc(pageTemplates.createdAt)),
-    db
-      .select({ id: dbTemplates.id, name: dbTemplates.name, description: dbTemplates.description, definition: dbTemplates.definition, createdBy: dbTemplates.createdBy, createdAt: dbTemplates.createdAt, creator: users.name })
-      .from(dbTemplates)
-      .leftJoin(users, eq(users.id, dbTemplates.createdBy))
-      .where(eq(dbTemplates.workspaceId, user.workspaceId))
-      .orderBy(desc(dbTemplates.createdAt)),
-    db
-      .select({ id: savedComponents.id, name: savedComponents.name, description: savedComponents.description, blocks: savedComponents.blocks, createdBy: savedComponents.createdBy, createdAt: savedComponents.createdAt, creator: users.name })
-      .from(savedComponents)
-      .leftJoin(users, eq(users.id, savedComponents.createdBy))
-      .where(eq(savedComponents.workspaceId, user.workspaceId))
-      .orderBy(desc(savedComponents.createdAt)),
-  ]);
+  const { pages: pageRows, tables: tableRows, components: componentRows } = await workspaceTemplates(user.workspaceId);
   const base = { builtin: false, subpages: 0 } as const;
   const savedPages = await Promise.all(
     pageRows.map(async (t): Promise<TemplateRow> => ({
@@ -147,20 +129,19 @@ export async function previewTemplate(kind: TemplateRow["kind"], id: string): Pr
   const user = await getCurrentUser();
   if (kind === "component") {
     if (!z.uuid().safeParse(id).success) return null;
-    const [t] = await db.select({ blocks: savedComponents.blocks }).from(savedComponents).where(and(eq(savedComponents.id, id), eq(savedComponents.workspaceId, user.workspaceId)));
+    const t = (await workspaceTemplates(user.workspaceId)).components.find((c) => c.id === id);
     return t ? { blocks: (t.blocks as { type: string }[]).map((b) => describeBlocks([b])) } : null;
   }
   if (kind === "page") {
     const builtin = BUILTIN_PAGE_TEMPLATES.find((t) => t.key === id);
     if (builtin) return { html: await stateToHTML(await blocksToState(builtin.blocks)) };
     if (!z.uuid().safeParse(id).success) return null;
-    const [t] = await db.select({ content: pageTemplates.content }).from(pageTemplates).where(and(eq(pageTemplates.id, id), eq(pageTemplates.workspaceId, user.workspaceId)));
+    const t = (await workspaceTemplates(user.workspaceId)).pages.find((x) => x.id === id);
     return t ? { html: await stateToHTML(fromB64(t.content[0]?.state ?? null)) } : null;
   }
   let def = BUILTIN_TEMPLATES.find((t) => t.key === id)?.definition;
   if (!def && z.uuid().safeParse(id).success) {
-    const [t] = await db.select({ definition: dbTemplates.definition }).from(dbTemplates).where(and(eq(dbTemplates.id, id), eq(dbTemplates.workspaceId, user.workspaceId)));
-    def = t?.definition;
+    def = (await workspaceTemplates(user.workspaceId)).tables.find((x) => x.id === id)?.definition;
   }
   return def ? { columns: def.props.map((p) => ({ name: p.name, type: p.type })), rows: (def.rows ?? []).map((r) => r.title) } : null;
 }
@@ -175,5 +156,6 @@ export async function setTemplateDescription(kind: TemplateRow["kind"], id: stri
   if (!t) return { ok: false, error: "That template no longer exists." };
   if (t.createdBy !== user.id) return { ok: false, error: "Only the person who saved this template can change it." };
   await db.update(table).set({ description: v.data.description || null }).where(eq(table.id, v.data.id));
+  dropTemplates(user.workspaceId);
   return { ok: true };
 }
