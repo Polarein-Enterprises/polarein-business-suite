@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType, type RefAttri
 import { cancelMeeting, deleteMeeting, enhanceNotes, getTranscript, requestSummary, setNotesView, takeOverMeeting, updateMeetingDetails } from "@/server/meeting-actions";
 import type { NoteBlock } from "@/lib/meetings/enhance";
 import { Button, IconButton } from "@/components/ui/Button";
+import { Segmented } from "@/components/ui/Segmented";
 import { Input, Textarea } from "@/components/ui/Input";
 import { Dialog } from "@/components/ui/Dialog";
 import { Popover } from "@/components/ui/Popover";
@@ -465,13 +466,7 @@ function NotesTab({ view, onJump, onChanged, fail }: { view: View; onJump: (segI
     <section aria-label="Notes" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         {n.enhancedContent ? (
-          <span role="radiogroup" aria-label="Notes view" className="flex rounded-sm bg-surface-sunken p-0.5">
-            {(["enhanced", "original"] as const).map((v) => (
-              <button key={v} type="button" role="radio" aria-checked={mode === v} onClick={() => pick(v)} className={cx("h-7 rounded-xs px-3 text-sm font-medium", mode === v ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>
-                {v === "enhanced" ? "Enhanced" : "Original"}
-              </button>
-            ))}
-          </span>
+          <Segmented label="Notes view" value={mode} onChange={pick} options={[{ value: "enhanced", label: "Enhanced" }, { value: "original", label: "Original" }]} />
         ) : (
           <h2 className="text-lg font-semibold text-ink">My notes</h2>
         )}

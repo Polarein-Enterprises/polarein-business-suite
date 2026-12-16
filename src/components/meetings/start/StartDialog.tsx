@@ -7,13 +7,14 @@
  * with each open.
  */
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
+import { Segmented } from "@/components/ui/Segmented";
 import { Field, Input, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk, IconCheck, IconChevronDown, IconCopy } from "@/components/ui/icons";
-import { LANGUAGE_LABEL, NO_AI_KEY } from "@/lib/meetings/settings";
+import { LANGUAGE_LABEL } from "@/lib/meetings/settings";
 import { titleFromPattern } from "@/lib/meetings/templates";
 import { addAttendees, startMeeting } from "@/server/meeting-actions";
 import { acquireCapture, canRecordOnline, hasMicrophone, NO_MIC, ONLINE_NEEDS_CHROME, setPendingCapture, type CaptureMode } from "../live/capture";
@@ -83,9 +84,8 @@ export function StartDialog({ open, onOpenChange, consentText, startContext, pla
   );
 }
 
-function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
+function StartForm({ templates, people, defaultLanguage, timeZone, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
   const router = useRouter();
-  const ids = useId();
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
   const t = templates.find((x) => x.id === templateId);
   const [online] = useState(canRecordOnline);
@@ -162,7 +162,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
 
   return (
     <form onSubmit={start} className="flex flex-col gap-4">
-      <Field label="Title">{(f) => <Input {...f} value={shownTitle} maxLength={200} onChange={(e) => setTitle(e.target.value)} />}</Field>
+      <Input aria-label="Title" placeholder="Title" value={shownTitle} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
 
       <div className="flex flex-col gap-1.5">
         <Field label="Video link">{(f) => <PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} />}</Field>
@@ -171,11 +171,16 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
       </div>
 
       <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-sm font-medium text-ink-2">How it&rsquo;s recorded</legend>
-        <div className="flex flex-wrap gap-x-6 gap-y-2">
-          <ModeOption name={ids} value="in_person" checked={mode === "in_person"} onSelect={setMode} label="In person" hint="This device's microphone" />
-          <ModeOption name={ids} value="online" checked={mode === "online"} onSelect={setMode} label="Online call" hint="The meeting tab and your microphone" disabled={!online} />
-        </div>
+        <Segmented
+          label="How it's recorded"
+          className="self-start"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "in_person", label: "In person", title: "This device's microphone" },
+            { value: "online", label: "Online", title: "The meeting tab and your microphone", disabled: !online },
+          ]}
+        />
         {!online ? <p className="text-sm text-ink-3">{ONLINE_NEEDS_CHROME}</p> : null}
         {mode === "online" ? (
           <div className="flex flex-wrap items-center gap-2 text-sm text-ink-3">
@@ -186,11 +191,8 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
             >
               {copied ? "Copied" : "Copy recording message"}
             </Button>
-            Paste it in the call chat.
           </div>
-        ) : (
-          <p className="hidden text-sm text-ink-3 pointer-coarse:block">Keep this screen on while recording.</p>
-        )}
+        ) : null}
       </fieldset>
 
       <details className="group border-t border-line pt-3">
@@ -229,13 +231,10 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
         </div>
       </details>
 
-      <div className="flex flex-col gap-3 border-t border-line pt-3">
-        <p className="text-sm text-ink-2">{consentText}</p>
-        <label className="flex cursor-pointer items-start gap-2.5 text-sm font-medium text-ink">
-          <input type="checkbox" required className={checkboxClass} checked={consent} onChange={(e) => setConsent(e.target.checked)} />I have told everyone in this meeting that it is being recorded
-        </label>
-      </div>
-      {!aiReady ? <p className="text-sm text-ink-3">{NO_AI_KEY}</p> : null}
+      <label title={consentText} className="flex cursor-pointer items-start gap-2.5 border-t border-line pt-3 text-sm font-medium text-ink">
+        <input type="checkbox" required className={checkboxClass} checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+        Everyone knows this is recorded
+      </label>
 
       {error || noMic ? (
         <div role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger-ink">
@@ -263,17 +262,6 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
           {busy === "start" ? "Starting…" : "Start meeting"}
         </Button>
       </div>
-      {busy === "start" ? <p className="text-sm text-ink-3">Waiting for the microphone. Allow it in the browser prompt, or choose Notes only.</p> : null}
     </form>
-  );
-}
-
-function ModeOption({ name, value, checked, onSelect, label, hint, disabled }: { name: string; value: CaptureMode; checked: boolean; onSelect: (m: CaptureMode) => void; label: string; hint: string; disabled?: boolean }) {
-  return (
-    <label className={cx("flex min-h-9 cursor-pointer items-center gap-2 has-focus-visible:outline-2 has-focus-visible:outline-(--accent-mark)", disabled && "cursor-not-allowed opacity-50")}>
-      <input type="radio" name={name} value={value} checked={checked} disabled={disabled} onChange={() => onSelect(value)} className="size-4 shrink-0 accent-(--accent)" />
-      <span className="text-sm font-medium text-ink">{label}</span>
-      <span className="text-sm text-ink-3 max-sm:hidden">{hint}</span>
-    </label>
   );
 }

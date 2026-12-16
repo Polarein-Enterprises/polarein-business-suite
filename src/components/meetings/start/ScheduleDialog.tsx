@@ -135,9 +135,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
             <IconAtRisk size={15} className="mt-px shrink-0" />
             {timeError}
           </p>
-        ) : (
-          <p className="text-sm text-ink-3">Times are in {tz.replace("_", " ")}.</p>
-        )}
+        ) : null}
       </div>
 
       {kind === "video" ? (

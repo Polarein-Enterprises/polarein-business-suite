@@ -36,8 +36,7 @@ export function PlatformSelect({ value, onChange, platforms, id }: { value: Plat
 /** What to do when the chosen platform isn't ready; nothing for ready platforms. */
 export function PlatformNote({ choice, platforms, isAdmin }: { choice: PlatformChoice; platforms: PlatformState[]; isAdmin: boolean }) {
   const p = platforms.find((x) => x.id === choice);
-  if (!p) return <p className="text-sm text-ink-3">No link is created. Add one later from the meeting page.</p>;
-  if (p.state === "ready") return <p className="text-sm text-ink-3">A {p.label} link is created with the meeting and can be shared.</p>;
+  if (!p || p.state === "ready") return null;
   const link = "font-medium text-accent underline-offset-4 hover:underline";
   return (
     <p className="text-sm text-ink-3">
