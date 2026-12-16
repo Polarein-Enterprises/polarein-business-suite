@@ -49,7 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <SettingsShortcut />
       {canInvite ? <InviteDialogHost key={account.currentId} /> : null}
       <LiveToasts key={user.id} enabled={readSettings(user.settings)["notifications.toasts"] !== false} />
-      <RecordPrompt key={`rp${user.id}`} enabled={user.role !== "guest" && readSettings(user.settings)["meetings.askToRecord"] === true} />
+      <RecordPrompt key={`rp${user.id}`} enabled={user.role !== "guest"} />
       {(await getViewAs()) ? <ViewingAsPill name={user.name} /> : null}
       <OfflineUser id={user.id}>
         {/* key: switching organisation remounts the shell, so no client state (tree, drafts, open menus) carries over. */}

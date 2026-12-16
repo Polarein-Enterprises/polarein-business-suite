@@ -44,6 +44,7 @@ export function startReminders(sql: postgres.Sql, every = 60_000) {
 export async function reminderTick(sql: postgres.Sql, since: Date) {
   const next = await syncChips(sql, since);
   await syncProps(sql);
+  await meetingReminders(sql);
   const fired = await fire(sql);
   if (fired.length) await email(sql, fired).catch((e) => console.error("[reminders] email", e));
   return next;
@@ -165,4 +166,22 @@ async function email(sql: postgres.Sql, fired: Fired[]) {
         values (${w.id}, ${f.user_id}, ${to}, ${subject}, ${html}, ${text}, ${status}, ${error}, ${f.page_id}, ${`reminder:${f.id}`}, ${status === "failed" ? null : new Date()})`;
     }
   }
+}
+
+/**
+ * Planned meetings with a reminder (meetings.options.reminderMinutes): an Inbox reminder to everyone with an account on the
+ * meeting once it is within that many minutes of starting. The notification is keyed by meeting and start time, so a tick
+ * repeating it does nothing and a moved meeting reminds again. In-app only; nothing is emailed.
+ */
+export async function meetingReminders(sql: postgres.Sql) {
+  await sql`
+    insert into notifications (workspace_id, user_id, page_id, kind, source_id, detail)
+    select m.workspace_id, a.user_id, m.id, 'reminder', 'meeting-start:' || m.id || ':' || extract(epoch from m.held_at)::bigint,
+      jsonb_build_object('message', 'Starts in ' || case when (m.options->>'reminderMinutes')::int >= 1440 then 'about a day' else (m.options->>'reminderMinutes') || ' minutes' end)
+    from meetings m
+    join pages p on p.id = m.id and p.deleted_at is null
+    join meeting_attendees a on a.meeting_id = m.id and a.user_id is not null
+    where m.status = 'scheduled' and m.options ? 'reminderMinutes' and m.held_at > now()
+      and m.held_at - ((m.options->>'reminderMinutes')::int * interval '1 minute') <= now()
+    on conflict (user_id, source_id) do nothing`;
 }

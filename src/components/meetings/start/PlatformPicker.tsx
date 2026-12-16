@@ -2,28 +2,21 @@
 
 /* 7.3 phase B: the video platform of a new meeting, the split-button menu and the Start dialog's select share these. */
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
-import { PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
+import { updateSettings } from "@/server/settings-actions";
+import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 
 export type PlatformState = { id: PlatformId; label: string; state: "ready" | "needs_key" | "needs_connection"; hint: string };
 export type PlatformChoice = PlatformId | "none";
-const KEY = "pbs.meetingPlatform";
 
 export const stateText = (p: PlatformState) => (p.state === "ready" ? "Ready" : p.state === "needs_connection" ? "Connect" : "Add key");
 
-/**
- * The person's platform: their last choice on this browser, else the organisation's default.
- * ponytail: per browser (localStorage), not per account; move to a users column if it must follow the person across devices.
- */
-export function usePlatformChoice(orgDefault: PlatformId): [PlatformChoice, (p: PlatformChoice) => void] {
-  const [p, setP] = useState<PlatformChoice>(orgDefault);
-  useEffect(() => {
-    const saved = localStorage.getItem(KEY);
-    if (saved === "none" || (PLATFORM_IDS as readonly string[]).includes(saved ?? "")) setP(saved as PlatformChoice);
-  }, []);
-  return [p, (v) => (setP(v), localStorage.setItem(KEY, v))];
+/** The person's platform: their own choice (kept on their account), else the organisation's default; both arrive as `initial`. */
+export function usePlatformChoice(initial: PlatformChoice): [PlatformChoice, (p: PlatformChoice) => void] {
+  const [p, setP] = useState<PlatformChoice>(initial);
+  return [p, (v) => (setP(v), void updateSettings({ "meetings.platform": v }))];
 }
 
 export function PlatformSelect({ value, onChange, platforms, id }: { value: PlatformChoice; onChange: (p: PlatformChoice) => void; platforms: PlatformState[]; id?: string }) {

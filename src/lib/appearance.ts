@@ -90,6 +90,8 @@ export const DEFAULTS = {
   "notifications.emailSentToYou": true,
   "notifications.toasts": true,
   "meetings.askToRecord": false,
+  /** The person's own video platform for new meetings ("" = follow the organisation's default; "none" = no link). */
+  "meetings.platform": "",
   "notifications.defaultAccess": firstOf("notifications.defaultAccess"),
   // Workspace only (Settings ▸ Workspace).
   "workspace.timezone": "Asia/Kolkata",
@@ -181,6 +183,7 @@ export const allSettingsSchema = z
     "notifications.emailSentToYou": bool,
     "notifications.toasts": bool,
     "meetings.askToRecord": bool,
+    "meetings.platform": z.string().max(20).optional(),
     "notifications.defaultAccess": choice("notifications.defaultAccess"),
     "workspace.timezone": z.string().trim().min(1).max(64).refine(isTimeZone, "Use a time zone like Asia/Kolkata.").optional(),
     "workspace.historyDays": intRange(0, HISTORY_MAX, "History days"),

@@ -16,6 +16,8 @@ import { delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, splitLong, word
 import { db, schema } from "../db";
 import { MEETING_CONTEXT_TYPES, MEETING_STATUSES, type RecordingChannel, type TemplateSnapshot } from "../db/schema";
 import { PLATFORM_IDS } from "../../lib/integrations";
+import { occurrenceStarts, optionsSchema, recurrenceSchema } from "../../lib/meetings/options";
+import { zonedToUtc } from "../../lib/reminders";
 import { attachLink } from "./link";
 import { configuredProviders } from "./providers";
 import {
@@ -75,6 +77,9 @@ export const startSchema = z.object({
   contextAccess: accessSchema.optional(),
   /** Video platform to create a join link on when the meeting is saved (Jitsi, Google Meet, Zoom, Teams). */
   platform: z.enum(PLATFORM_IDS).nullable().optional(),
+  /** "Other link": the pasted https address. */
+  customUrl: z.string().trim().max(1000).optional(),
+  options: optionsSchema.optional(),
   consent: z.literal(true, { error: "Tick the box to confirm everyone knows the meeting is recorded." }),
   clientInfo: z.record(z.string(), z.unknown()).optional(),
 });
@@ -147,6 +152,7 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
       startedAt: notesOnly ? null : now,
       lastHeartbeatAt: notesOnly ? null : now,
       phoneNumber: opts.upload?.phoneNumber ?? null,
+      options: input.options ?? {},
       consentAckBy: user.id,
       consentAckAt: now,
       consentVersion: settings.consentVersion,
@@ -164,7 +170,7 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
     await meetingAudit(tx, user, page.id, "created", { context: ctx.contextType, status });
     return { meetingId: page.id, recordingId };
   });
-  const link = input.platform && !opts.upload ? await attachLink(user, out.meetingId, input.platform) : null;
+  const link = input.platform && !opts.upload ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
   return { ...out, link: link && (link.ok ? { ok: true as const } : { ok: false as const, message: link.message }) };
 }
 
@@ -288,6 +294,10 @@ export const scheduleSchema = z.object({
   context: contextSchema.optional(),
   contextAccess: accessSchema.optional(),
   platform: z.enum(PLATFORM_IDS).nullable().optional(),
+  customUrl: z.string().trim().max(1000).optional(),
+  options: optionsSchema.optional(),
+  /** Repeat: PBS makes each occurrence its own planned meeting (and provider meeting). */
+  recurrence: recurrenceSchema.optional(),
   startsAt: z.coerce.date(),
   endsAt: z.coerce.date().nullable().optional(),
   timeZone: z.string().trim().max(60).optional(),
@@ -299,6 +309,20 @@ export const scheduleSchema = z.object({
 export async function scheduleMeeting(user: User, raw: unknown) {
   if (user.role === "guest") throw new MeetingError("FORBIDDEN", "Guests can't schedule meetings.");
   const input = scheduleSchema.parse(raw);
+  if (!input.recurrence) return scheduleOne(user, input);
+  if (input.endsAt && input.endsAt <= input.startsAt) throw new MeetingError("VALIDATION", "The end must be after the start.");
+  const { timeZone } = await workspaceMeta(user.workspaceId);
+  const tz = input.timeZone || timeZone;
+  const starts = occurrenceStarts(input.startsAt, tz, input.recurrence, (d, t, z) => zonedToUtc(`${d}T${t}`, z));
+  const ms = (input.endsAt ?? new Date(input.startsAt.getTime() + 3600_000)).getTime() - input.startsAt.getTime();
+  const seriesId = newId();
+  const made: Awaited<ReturnType<typeof scheduleOne>>[] = [];
+  for (const at of starts) made.push(await scheduleOne(user, { ...input, recurrence: undefined, startsAt: at, endsAt: new Date(at.getTime() + ms), options: { ...input.options, seriesId } }));
+  const bad = made.find((m) => m.link && !m.link.ok);
+  return { meetingId: made[0].meetingId, link: bad?.link ?? made[0].link, series: made.map((m) => m.meetingId) };
+}
+
+async function scheduleOne(user: User, input: z.infer<typeof scheduleSchema>) {
   if (input.endsAt && input.endsAt <= input.startsAt) throw new MeetingError("VALIDATION", "The end must be after the start.");
   const { timeZone } = await workspaceMeta(user.workspaceId);
   const ctx = await resolveContext(user, input.context, input.contextAccess);
@@ -333,6 +357,7 @@ export async function scheduleMeeting(user: User, raw: unknown) {
       timeZone: input.timeZone || timeZone,
       agenda: input.agenda?.trim() || null,
       location: input.location || null,
+      options: input.options ?? {},
     });
     await tx.insert(meetingAttendees).values([
       { meetingId: page.id, userId: user.id, displayName: user.name.slice(0, 80) || "Me", role: "host" as const, rsvp: "accepted" as const, addedBy: user.id },
@@ -344,7 +369,7 @@ export async function scheduleMeeting(user: User, raw: unknown) {
     await meetingAudit(tx, user, page.id, "scheduled", { context: ctx.contextType, startsAt: input.startsAt.toISOString() });
     return { meetingId: page.id };
   });
-  const link = input.platform ? await attachLink(user, out.meetingId, input.platform) : null;
+  const link = input.platform ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
   return { ...out, link: link && (link.ok ? { ok: true as const } : { ok: false as const, message: link.message }) };
 }
 
@@ -1095,6 +1120,8 @@ export async function getMeeting(user: User, meetingId: string) {
       // Agenda, place and link come with the share's checkboxes; a client sees the link only while the meeting is scheduled or live.
       agenda: reveal.agenda ? m.agenda : null,
       location: reveal.agenda ? m.location : null,
+      dialIn: reveal.agenda && typeof m.options.dialIn === "string" ? m.options.dialIn : null,
+      options: { waitingRoom: m.options.waitingRoom === true, autoTranscribe: m.options.autoTranscribe === true, reminderMinutes: typeof m.options.reminderMinutes === "number" ? m.options.reminderMinutes : null, seriesId: typeof m.options.seriesId === "string" ? m.options.seriesId : null },
       platform: showLink ? m.platform : "none",
       joinUrl: showLink ? m.joinUrl : null,
       platformStatus: showLink ? m.platformStatus : "none",

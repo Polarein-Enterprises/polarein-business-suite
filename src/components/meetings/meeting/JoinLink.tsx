@@ -30,9 +30,11 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
   if (m.status === "cancelled" || (m.platform === "none" && !canEdit)) return null;
   const others = view.attendees.filter((a) => a.userId && a.userId !== view.owner?.id).length;
   const create = async (p?: PlatformId) => {
-    setBusy(true);
     setMenu(false);
-    const r = await act(regenerateJoinLink(view.id, p), fail);
+    const url = p === "other" ? window.prompt("Paste the meeting link (https://…)")?.trim() : undefined;
+    if (p === "other" && !url) return;
+    setBusy(true);
+    const r = await act(regenerateJoinLink(view.id, p, url), fail);
     setBusy(false);
     if (r && !r.ok) fail(r.message);
     onChanged();
@@ -40,7 +42,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
   const loadStates = () => states || void meetingPlatformStates().then((r) => r.ok && setStates(r.data as PlatformState[]));
   const pick = (
     <div role="menu" className="flex flex-col" onFocus={loadStates} onMouseEnter={loadStates}>
-      {PLATFORM_IDS.map((p) => {
+      {PLATFORM_IDS.filter((p) => !states || states.some((s) => s.id === p)).map((p) => {
         const st = states?.find((s) => s.id === p);
         return (
           <button key={p} type="button" role="menuitem" onClick={() => void create(p)} className="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover">

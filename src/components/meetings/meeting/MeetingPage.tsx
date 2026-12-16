@@ -393,6 +393,18 @@ function TabBar({ tabs, value, onChange }: { tabs: { id: Tab; label: string }[];
   );
 }
 
+/** Dial-in number and the schedule options set when the meeting was planned. */
+function Extras({ m }: { m: View["meeting"] }) {
+  const o = m.options;
+  const bits = [o.waitingRoom ? "Waiting room on" : null, o.autoTranscribe ? "Asks to start transcribing" : null, o.reminderMinutes ? `Reminder ${o.reminderMinutes >= 1440 ? "1 day" : `${o.reminderMinutes} min`} before` : null, o.seriesId ? "Part of a repeating series" : null].filter(Boolean);
+  return (
+    <>
+      {m.dialIn ? <p className="text-base text-ink">Dial-in: {m.dialIn}</p> : null}
+      {bits.length ? <p className="text-sm text-ink-3">{bits.join(" · ")}</p> : null}
+    </>
+  );
+}
+
 function Agenda({ view, canEdit, onChanged, fail }: { view: View; canEdit: boolean; onChanged: () => void; fail: (m: string) => void }) {
   const m = view.meeting;
   const [agenda, setAgenda] = useState(m.agenda ?? "");
@@ -403,11 +415,13 @@ function Agenda({ view, canEdit, onChanged, fail }: { view: View; canEdit: boole
     return (
       <div className="flex flex-col gap-4">
         {m.location ? <p className="text-base text-ink">Place: {m.location}</p> : null}
+        <Extras m={m} />
         {m.agenda ? <p className="text-base whitespace-pre-line text-ink">{m.agenda}</p> : <p className="text-base text-ink-3">No agenda.</p>}
       </div>
     );
   return (
     <div className="flex max-w-2xl flex-col gap-4">
+      <Extras m={m} />
       <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-2">
         Agenda
         <Textarea value={agenda} rows={8} maxLength={5000} placeholder="What to cover" onChange={(e) => setAgenda(e.target.value)} onBlur={() => agenda !== (m.agenda ?? "") && save({ agenda: agenda.trim() || null })} className="font-normal" />
