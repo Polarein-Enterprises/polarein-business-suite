@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Input, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { maskedHint, PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
-import { disconnectGoogle, disconnectMicrosoft, removeKeys, saveKeys, testKeys } from "@/server/integration-actions";
+import { disconnectGoogle, disconnectMicrosoft, disconnectWebex, removeKeys, saveKeys, setProviderEnabled, testKeys } from "@/server/integration-actions";
 import type { IntegrationView } from "@/server/integrations";
 import { updateMeetingSettings } from "@/server/meeting-actions";
 
@@ -24,6 +24,8 @@ export type KeysProps = {
   google: { email: string | null; status: string } | null;
   microsoft: { email: string | null; status: string } | null;
   microsoftRedirectUri: string;
+  webex: { email: string | null; status: string } | null;
+  webexRedirectUri: string;
   defaultPlatform: PlatformId;
   connect: string | null;
 };
@@ -31,17 +33,17 @@ export type KeysProps = {
 const GROUPS: [IntegrationView["group"], string][] = [
   ["ai", "AI"],
   ["speech", "Speech to text"],
-  ["video", "Video meetings"],
+  ["video", "Meeting providers"],
   ["other", "Other"],
 ];
 const STATE: Record<IntegrationView["state"], string> = { empty: "Not set up", saved: "Saved", env: "Environment variable", unreadable: "Enter again" };
 
-export function KeysConnections({ initial, email, storageDir, redirectUri, google, microsoft, microsoftRedirectUri, defaultPlatform, connect }: KeysProps) {
+export function KeysConnections({ initial, email, storageDir, redirectUri, google, microsoft, microsoftRedirectUri, webex, webexRedirectUri, defaultPlatform, connect }: KeysProps) {
   const router = useRouter();
   const [views, setViews] = useState(initial);
   const [platform, setPlatform] = useState(defaultPlatform);
   const [pending, start] = useTransition();
-  const [note, setNote] = useState<string | null>(connect === "google" ? "Google connected." : connect === "failed" ? "Google didn't connect. Try again." : connect === "no-key" ? "Add the Google OAuth client first." : connect === "microsoft" ? "Microsoft connected." : connect === "failed-microsoft" ? "Microsoft didn't connect. Try again." : connect === "no-key-microsoft" ? "Add the Microsoft app details first." : null);
+  const [note, setNote] = useState<string | null>(connect === "google" ? "Google connected." : connect === "failed" ? "Google didn't connect. Try again." : connect === "no-key" ? "Add the Google OAuth client first." : connect === "microsoft" ? "Microsoft connected." : connect === "failed-microsoft" ? "Microsoft didn't connect. Try again." : connect === "no-key-microsoft" ? "Add the Microsoft app details first." : connect === "webex" ? "Webex connected." : connect === "failed-webex" ? "Webex didn't connect. Try again." : connect === "no-key-webex" ? "Add the Webex integration first." : null);
   const savePlatform = (p: PlatformId) => {
     setPlatform(p);
     start(async () => {
@@ -70,7 +72,7 @@ export function KeysConnections({ initial, email, storageDir, redirectUri, googl
             {views
               .filter((v) => v.group === g)
               .map((v) => (
-                <Provider key={v.id} v={v} onViews={setViews} redirectUri={redirectUri} google={google} microsoft={microsoft} microsoftRedirectUri={microsoftRedirectUri} onDone={() => router.refresh()} />
+                <Provider key={v.id} v={v} onViews={setViews} redirectUri={redirectUri} google={google} microsoft={microsoft} microsoftRedirectUri={microsoftRedirectUri} webex={webex} webexRedirectUri={webexRedirectUri} onDone={() => router.refresh()} />
               ))}
             {g === "video" ? (
               <div className="flex flex-col gap-2 py-4">
@@ -78,13 +80,13 @@ export function KeysConnections({ initial, email, storageDir, redirectUri, googl
                   Default video platform
                 </label>
                 <select id="default-platform" value={platform} disabled={pending} onChange={(e) => savePlatform(e.target.value as PlatformId)} className={cx(fieldClass, "border-line-input h-11 max-w-xs px-2 text-base min-[768px]:h-8")}>
-                  {PLATFORM_IDS.map((p) => (
+                  {PLATFORM_IDS.filter((p) => views.find((v) => v.id === (p === "google_meet" ? "google" : p === "teams" ? "microsoft" : p))?.enabled !== false).map((p) => (
                     <option key={p} value={p}>
                       {PLATFORM_LABEL[p]}
                     </option>
                   ))}
                 </select>
-                <p className="text-sm text-ink-3">What New meeting uses until a person picks another. It remembers each person&rsquo;s last choice.</p>
+                <p className="text-sm text-ink-3">What Start and Schedule use until a person picks another. Each person&rsquo;s own choice is kept on their account. Only providers that are switched on are offered.</p>
               </div>
             ) : null}
             {g === "other" ? (
@@ -113,7 +115,7 @@ export function KeysConnections({ initial, email, storageDir, redirectUri, googl
   );
 }
 
-function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirectUri, onDone }: { v: IntegrationView; onViews: (v: IntegrationView[]) => void; redirectUri: string; google: KeysProps["google"]; microsoft: KeysProps["microsoft"]; microsoftRedirectUri: string; onDone: () => void }) {
+function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirectUri, webex, webexRedirectUri, onDone }: { v: IntegrationView; onViews: (v: IntegrationView[]) => void; redirectUri: string; google: KeysProps["google"]; microsoft: KeysProps["microsoft"]; microsoftRedirectUri: string; webex: KeysProps["webex"]; webexRedirectUri: string; onDone: () => void }) {
   const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(v.fields.filter((f) => !f.secret).map((f) => [f.key, f.value])));
   const [replacing, setReplacing] = useState<Record<string, boolean>>({});
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
@@ -152,6 +154,12 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
           {STATE[v.state]}
           {v.lastTestedAt ? (v.lastTestOk ? " · test passed" : " · test failed") : ""}
         </span>
+        {v.group === "video" ? (
+          <label className="ml-auto flex items-center gap-1.5 text-xs text-ink-2">
+            <input type="checkbox" className="size-3.5 accent-(--accent)" checked={v.enabled} disabled={pending} onChange={(e) => run(() => setProviderEnabled(v.id, e.target.checked), e.target.checked ? "Switched on" : "Switched off")} />
+            {v.enabled ? "On" : "Off"}
+          </label>
+        ) : null}
       </div>
       <p className="text-sm text-ink-3">
         {v.blurb} <span className="whitespace-nowrap">Used for: {v.usedBy}.</span>
@@ -230,12 +238,39 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
           </div>
         </div>
       ) : null}
+      {v.id === "zoom" ? <p className="text-sm text-ink-3">Server-to-Server OAuth: one organisation app, no redirect address and no per-person sign-in. Meetings are created for the Zoom user whose email matches the person&rsquo;s PBS email.</p> : null}
+      {v.id === "webex" ? (
+        <div className="flex flex-col gap-2 text-sm text-ink-3">
+          <p>
+            Redirect address to register in the Webex integration: <code className="rounded-xs bg-hover px-1 text-xs break-all">{webexRedirectUri}</code>
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {webex?.status === "connected" ? (
+              <>
+                <span className="text-ink-2">Your account{webex.email ? `: ${webex.email}` : ""} is connected.</span>
+                <Button size="sm" variant="secondary" onClick={() => start(async () => void (await disconnectWebex(), onDone()))}>
+                  Disconnect
+                </Button>
+              </>
+            ) : v.state === "saved" || v.state === "env" ? (
+              <Button size="sm" variant="secondary" onClick={() => (window.location.href = "/api/connections/webex?return=/settings/organisation/keys")}>
+                Connect my Webex account
+              </Button>
+            ) : (
+              <span>Save the client ID and secret to connect your Webex account.</span>
+            )}
+          </div>
+        </div>
+      ) : null}
+      {v.id === "other" ? <p className="text-sm text-ink-3">Always available. Nothing to set up.</p> : null}
       <div className="flex flex-wrap items-center gap-2">
+        {v.fields.length ? (
         <Button size="sm" variant="primary" onClick={save} disabled={pending || !(hasNewSecret || hasNewPublic)}>
           Save
         </Button>
+        ) : null}
         {v.testable ? (
-          <Button size="sm" variant="secondary" onClick={() => run(() => testKeys(v.id), "")} disabled={pending || v.state === "empty"} title={v.state === "empty" ? "Add a key first" : undefined}>
+          <Button size="sm" variant="secondary" onClick={() => run(() => testKeys(v.id), "")} disabled={pending || (v.state === "empty" && v.id !== "jitsi")} title={v.state === "empty" && v.id !== "jitsi" ? "Add a key first" : undefined}>
             Test connection
           </Button>
         ) : null}

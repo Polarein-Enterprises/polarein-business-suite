@@ -3,7 +3,7 @@
 /*
  * 7.3 Schedule a meeting (plan phase A scheduleMeeting): title, where it lives, date, start time, length, video link,
  * attendees and an agenda. Nothing is recorded and no consent is asked until someone begins it. Times are typed in
- * the workspace's time zone and the dialog says so. The data model has no recurrence, so there is none here.
+ * the workspace's time zone and the dialog says so. It can repeat; each repeat is its own planned meeting.
  */
 import { useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
@@ -17,12 +17,13 @@ import { zonedToUtc } from "../list/sections";
 import { AttendeePicker, type Attendee } from "./AttendeePicker";
 import { ClientPicker } from "./ClientPicker";
 import { ContextPicker, contextHint, contextInput, type ContextValue } from "./ContextPicker";
+import { kindLabel, MAX_OCCURRENCES, MEETING_KINDS, REMINDER_MINUTES, type MeetingKind } from "@/lib/meetings/options";
 import { PlatformNote, PlatformSelect, type PlatformChoice } from "./PlatformPicker";
-import { TemplateSelect, attendeesFor, autoTitle, type MeetingFormContext, type StartContext } from "./StartDialog";
+import { TemplateSelect, attendeesFor, autoTitle, checkboxClass, selectClass, type MeetingFormContext, type StartContext } from "./StartDialog";
 
+const REPEATS = { none: "Does not repeat", day: "Daily", week: "Weekly", month: "Monthly" } as const;
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180];
 const lengthLabel = (n: number) => (n < 60 ? `${n} min` : `${n / 60 === Math.floor(n / 60) ? n / 60 : (n / 60).toFixed(1)} h`);
-const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8");
 
 /** The next half hour after `now`: its day ("YYYY-MM-DD") and time ("HH:MM") in the zone. */
 function nextSlot(now: Date, timeZone: string) {
@@ -55,14 +56,26 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const [clients, setClients] = useState<string[]>([]);
   const [agenda, setAgenda] = useState("");
   const [location, setLocation] = useState("");
+  const [kind, setKind] = useState<MeetingKind>(platform === "none" ? "in_person" : "video");
+  const [customUrl, setCustomUrl] = useState("");
+  const [dialIn, setDialIn] = useState("");
+  const [tz, setTz] = useState(timeZone);
+  const [repeat, setRepeat] = useState<keyof typeof REPEATS>("none");
+  const [every, setEvery] = useState(1);
+  const [times, setTimes] = useState(4);
+  const [waitingRoom, setWaitingRoom] = useState(false);
+  const [autoTranscribe, setAutoTranscribe] = useState(false);
+  const [reminder, setReminder] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const startsAt = zonedToUtc(date, time, timeZone);
+  const zones = useMemo(() => (typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [timeZone]), [timeZone]);
+  const video = kind === "video" && platform !== "none";
+  const startsAt = zonedToUtc(date, time, tz);
   const past = startsAt !== null && startsAt.getTime() < Date.now() - 60_000;
   const timeError = !startsAt ? "Pick a date and a start time." : past ? "That time has already passed. Pick a later time." : undefined;
   const pageNeeded = context.type === "page" && !context.id;
-  const shown = title ?? autoTitle(t, context.type === "page" && context.id ? { id: context.id, title: context.title } : null, startsAt ?? now, timeZone);
+  const shown = title ?? autoTitle(t, context.type === "page" && context.id ? { id: context.id, title: context.title } : null, startsAt ?? now, tz);
 
   const pickTemplate = (id: string) => {
     setTemplateId(id);
@@ -71,18 +84,22 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy || !startsAt || timeError || pageNeeded) return;
+    if (video && platform === "other" && !/^https:\/\/\S+$/.test(customUrl.trim())) return setError("Paste the meeting link (it must start with https://).");
     setBusy(true);
     setError(null);
     const r = await scheduleMeeting({
       title: shown.trim(),
       templateId: templateId || null,
-      mode: platform === "none" ? "in_person" : "online",
+      mode: video ? "online" : "in_person",
       attendees,
       context: contextInput(context),
-      platform: platform === "none" ? null : platform,
+      platform: video ? platform : null,
+      customUrl: video && platform === "other" ? customUrl.trim() : undefined,
+      options: { ...(waitingRoom && video ? { waitingRoom: true } : {}), ...(autoTranscribe ? { autoTranscribe: true } : {}), ...(reminder ? { reminderMinutes: reminder } : {}), ...(kind === "phone" && dialIn.trim() ? { dialIn: dialIn.trim() } : {}) },
+      recurrence: repeat === "none" ? undefined : { freq: repeat, interval: every, count: times },
       startsAt: startsAt.toISOString(),
       endsAt: new Date(startsAt.getTime() + minutes * 60_000).toISOString(),
-      timeZone,
+      timeZone: tz,
       agenda: agenda.trim() || undefined,
       location: location.trim() || undefined,
     });
@@ -90,7 +107,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
     setBusy(false);
     if (!r.ok) return setError(r.error);
     const link = r.data.link;
-    onDone(link && !link.ok ? `Scheduled. ${link.message}` : "Meeting scheduled");
+    onDone(link && !link.ok ? `Scheduled. ${link.message}` : "series" in r.data ? `${r.data.series.length} meetings scheduled` : "Meeting scheduled");
   };
 
   return (
@@ -120,16 +137,89 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
             {timeError}
           </p>
         ) : (
-          <p className="text-sm text-ink-3">Times are in {timeZone.replace("_", " ")}.</p>
+          <p className="text-sm text-ink-3">Times are in {tz.replace("_", " ")}.</p>
         )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Type">{(f) => <TemplateSelect {...f} templates={templates} value={templateId} onChange={pickTemplate} />}</Field>
-        <Field label="Video link">{(f) => <PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} />}</Field>
+        <Field label="Kind of meeting">
+          {(f) => (
+            <select {...f} value={kind} onChange={(e) => setKind(e.target.value as MeetingKind)} className={selectClass}>
+              {MEETING_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {kindLabel[k]}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
       </div>
-      <PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} />
-      {platform === "none" ? <Field label="Place (optional)">{(f) => <Input {...f} value={location} maxLength={300} placeholder="Room, address or phone" onChange={(e) => setLocation(e.target.value)} />}</Field> : null}
+      {kind === "video" ? (
+        <>
+          <Field label="Video platform">{(f) => <PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} />}</Field>
+          <PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} />
+          {platform === "other" ? <Field label="Meeting link">{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
+        </>
+      ) : null}
+      {kind === "phone" ? <Field label="Dial-in number and PIN">{(f) => <Input {...f} value={dialIn} maxLength={80} placeholder="+91 80 1234 5678, PIN 4321#" onChange={(e) => setDialIn(e.target.value)} />}</Field> : null}
+      {kind !== "video" || platform === "none" ? <Field label={kind === "in_person" ? "Room or address" : "Place (optional)"}>{(f) => <Input {...f} value={location} maxLength={300} placeholder="Room, address or phone" onChange={(e) => setLocation(e.target.value)} />}</Field> : null}
+
+      <fieldset className="flex flex-col gap-3 rounded-md border border-line p-3">
+        <legend className="px-1 text-sm font-medium text-ink-2">Options</legend>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Repeat">
+            {(f) => (
+              <select {...f} value={repeat} onChange={(e) => setRepeat(e.target.value as keyof typeof REPEATS)} className={selectClass}>
+                {Object.entries(REPEATS).map(([k, l]) => (
+                  <option key={k} value={k}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Reminder">
+            {(f) => (
+              <select {...f} value={reminder} onChange={(e) => setReminder(Number(e.target.value))} className={selectClass}>
+                <option value={0}>None</option>
+                {REMINDER_MINUTES.map((n) => (
+                  <option key={n} value={n}>
+                    {n >= 1440 ? "1 day before" : `${n} min before`}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        </div>
+        {repeat !== "none" ? (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={`Every (${repeat === "day" ? "days" : repeat === "week" ? "weeks" : "months"})`}>{(f) => <Input {...f} type="number" min={1} max={30} value={every} onChange={(e) => setEvery(Math.max(1, Number(e.target.value) || 1))} className="num" />}</Field>
+            <Field label="Number of meetings" hint={`Up to ${MAX_OCCURRENCES}. Each is planned (and gets its own link) now.`}>{(f) => <Input {...f} type="number" min={2} max={MAX_OCCURRENCES} value={times} onChange={(e) => setTimes(Math.min(MAX_OCCURRENCES, Math.max(2, Number(e.target.value) || 2)))} className="num" />}</Field>
+          </div>
+        ) : null}
+        <Field label="Time zone">
+          {(f) => (
+            <select {...f} value={tz} onChange={(e) => setTz(e.target.value)} className={selectClass}>
+              {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map((z) => (
+                <option key={z} value={z}>
+                  {z.replace(/_/g, " ")}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        {video && ["zoom", "teams", "webex"].includes(platform) ? (
+          <label className="flex items-start gap-2 text-sm text-ink-2">
+            <input type="checkbox" className={checkboxClass} checked={waitingRoom} onChange={(e) => setWaitingRoom(e.target.checked)} />
+            Waiting room: people wait until the host lets them in
+          </label>
+        ) : null}
+        <label className="flex items-start gap-2 text-sm text-ink-2">
+          <input type="checkbox" className={checkboxClass} checked={autoTranscribe} onChange={(e) => setAutoTranscribe(e.target.checked)} />
+          Ask me to start transcribing when it begins (you still confirm the recording notice)
+        </label>
+      </fieldset>
 
       <div className="flex flex-col gap-1.5">
         <span id={`${ids}-att`} className="text-sm font-medium text-ink-2">Attendees</span>

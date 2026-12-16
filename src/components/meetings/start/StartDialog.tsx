@@ -13,7 +13,6 @@ import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk, IconCheck, IconCopy } from "@/components/ui/icons";
-import type { PlatformId } from "@/lib/integrations";
 import { LANGUAGE_LABEL, NO_AI_KEY } from "@/lib/meetings/settings";
 import { titleFromPattern } from "@/lib/meetings/templates";
 import { addAttendees, startMeeting } from "@/server/meeting-actions";
@@ -35,7 +34,7 @@ export type TemplateOption = {
   defaultAttendeeIds: string[];
 };
 /** What both dialogs need from the page. Templates come most used first. */
-export type MeetingFormContext = { templates: TemplateOption[]; people: Person[]; defaultLanguage: Language; timeZone: string; aiReady: boolean; platforms: PlatformState[]; defaultPlatform: PlatformId; isAdmin: boolean; teamspaces: { id: string; name: string; canAdd: boolean }[] };
+export type MeetingFormContext = { templates: TemplateOption[]; people: Person[]; defaultLanguage: Language; timeZone: string; aiReady: boolean; platforms: PlatformState[]; defaultPlatform: PlatformChoice; isAdmin: boolean; teamspaces: { id: string; name: string; canAdd: boolean }[] };
 
 export const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8");
 export const checkboxClass = "mt-0.5 size-4 shrink-0 accent-(--accent)";
@@ -97,6 +96,8 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
   const page: PageRef | null = context.type === "page" && context.id ? { id: context.id, title: context.title } : null;
   const [clients, setClients] = useState<string[]>([]);
   const [title, setTitle] = useState<string | null>(null); // null: follows the template's pattern
+  const [customUrl, setCustomUrl] = useState("");
+  const [waitingRoom, setWaitingRoom] = useState(false);
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noMic, setNoMic] = useState(false);
@@ -115,13 +116,14 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
     setAttendees(attendeesFor(next, people));
   };
   const shownTitle = title ?? autoTitle(t, page, new Date(), timeZone);
-  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, context: contextInput(context), platform: platform === "none" ? null : platform, consent: true });
+  const input = (m: CaptureMode | "notes_only") => ({ templateId: templateId || null, title: shownTitle.trim(), mode: m, language, attendees, context: contextInput(context), platform: platform === "none" ? null : platform, customUrl: platform === "other" ? customUrl.trim() : undefined, options: waitingRoom ? { waitingRoom: true } : undefined, consent: true });
   /** Clients are added once the meeting exists (the owner may); a refusal doesn't undo the meeting. */
   const addClients = (meetingId: string) => (clients.length ? addAttendees(meetingId, { userIds: clients }).then(() => undefined) : Promise.resolve());
 
   const start = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!consent || busy) return;
+    if (platform === "other" && !/^https:\/\/\S+$/.test(customUrl.trim())) return setError("Paste the meeting link (it must start with https://).");
     setBusy("start");
     setError(null);
     let handle;
@@ -169,6 +171,13 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
       <div className="flex flex-col gap-1.5">
         <Field label="Video link">{(f) => <PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} />}</Field>
         <PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} />
+        {platform === "other" ? <Field label="Meeting link">{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
+        {["zoom", "teams", "webex"].includes(platform) ? (
+          <label className="flex items-start gap-2 text-sm text-ink-2">
+            <input type="checkbox" className={checkboxClass} checked={waitingRoom} onChange={(e) => setWaitingRoom(e.target.checked)} />
+            Waiting room: people wait until the host lets them in
+          </label>
+        ) : null}
       </div>
 
       <fieldset className="flex flex-col gap-1.5">

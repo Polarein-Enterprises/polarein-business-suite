@@ -1,8 +1,8 @@
 # Meetings: admin guide
 
-Status as of 16 Dec 2026.
+Status as of 16 Dec 2026. Meeting providers: see also `PROVIDERS.md`.
 
-**No keys are configured yet.** No Anthropic, Deepgram, Sarvam, Google, Zoom, Microsoft or voice-service values are set in this environment. Every provider path has been tested only with fakes. Nothing has been checked against a live provider. The steps below come from the code and from each provider's own console. Check them against the live console when you set up each provider.
+**No keys are configured yet.** No Anthropic, Deepgram, Sarvam, Google, Zoom, Microsoft, Webex or voice-service values are set in this environment. Every provider path has been tested only with fakes. Nothing has been checked against a live provider. The steps below come from the code and from each provider's own console. Check them against the live console when you set up each provider.
 
 **Never commit keys.** Do not put keys in the repo, `.env` files committed to git, commit messages, docs, tickets or chat. Enter them only in the app.
 
@@ -40,7 +40,11 @@ Status as of 16 Dec 2026.
 | Microsoft Teams | Tenant ID | Teams links | `MS_TENANT_ID` |
 | Microsoft Teams | Client ID | Teams links | `MS_CLIENT_ID` |
 | Microsoft Teams | Client secret | Teams links | `MS_CLIENT_SECRET` |
+| Webex | Client ID | Webex links | `WEBEX_CLIENT_ID` |
+| Webex | Client secret | Webex links | `WEBEX_CLIENT_SECRET` |
 | Jitsi | Server address (optional) | Jitsi links. Empty means `https://meet.jit.si`. | `JITSI_BASE_URL` |
+| Jitsi | JWT app ID and app secret (optional) | Self-hosted Jitsi with token login | `JITSI_APP_ID`, `JITSI_APP_SECRET` |
+| Other link | Nothing | Pasted links. Only an on/off switch. | - |
 | Voice profiles | Service address | Speaker embeddings | `VOICE_EMBED_URL` |
 | Email | Link to the Email card | Invitations by email (opt-in) | Workspace email setting (not an environment variable) |
 | Recording storage | Shows the disk path | Audio files | `MEETINGS_DATA_DIR` sets the path |
@@ -62,7 +66,12 @@ Each card with a test has a **Test connection** button. It appears only once a k
 | Microsoft Teams | Gets a token from Microsoft with the app credentials |
 | Voice service | Calls the service's health address |
 
-Jitsi has no Test button.
+| Webex | Calls Webex `people/me` with the signed-in admin's own connection (connect first) |
+| Jitsi | Checks that the server address answers |
+
+Every meeting provider card has an **On / Off** switch. Off hides it from Start, Schedule and the link menu and refuses new links on it; the saved keys stay. Nothing needs editing in `.env` for any provider; an environment variable is only a fallback.
+
+Each person can set their own default platform (it is saved on their account); until they do, the organisation's **Default video platform** is used.
 
 ## Setting up each provider
 
@@ -133,6 +142,24 @@ Notes:
 
 Zoom uses one organisation app. Individual people do not connect separately.
 
+### Webex (integration)
+
+1. At developer.webex.com, My Webex Apps, create an **Integration**.
+2. Scopes: `meeting:schedules_read`, `meeting:schedules_write`, `spark:kms`.
+3. Redirect URI, exactly: `{APP_URL}/api/connections/webex/callback`
+4. Copy the Client ID and Client secret into Keys and connections, Webex. Press Save.
+5. Each person presses **Connect my Webex account**; Webex meetings are created as them. Then press Test connection. Webex has no organisation-level token, so people who have not connected see "Connect" in the platform menu.
+
+PBS never sends Webex invitees (`sendEmail=false`). Cancelling a planned meeting in PBS deletes the Webex meeting.
+
+### Jitsi (self-hosted, optional)
+
+Leave everything empty to use meet.jit.si. For your own server, enter its address (for example `https://jitsi.example.com`). If the server uses token login (Prosody `token` authentication), also enter the **JWT app ID** and **app secret** that match `APP_ID` and `APP_SECRET` in the server's config. PBS signs an HS256 token into each link, valid until 2 hours after the meeting. Everyone holding the link joins as a moderator; use plain links (no app ID) if that is not what you want.
+
+### Other link
+
+Always available. In Schedule or Start choose **Other link** and paste any `https://` meeting address. PBS stores it as the join link; it cannot update or cancel anything there.
+
 ### Microsoft Teams (Entra app)
 
 1. In the Microsoft Entra admin center, go to App registrations, then New registration. Use a single-tenant app.
@@ -170,6 +197,10 @@ Email is never automatic. People get "Email the link" only when email is in SMTP
 ### Voice profiles (speaker embedding service)
 
 PBS calls a speaker-embedding service that the organisation runs. PBS does not include it. Enter its address in Keys and connections, Voice profiles, as `VOICE_EMBED_URL`. Press Test connection to check the health address. Until it is set, voice profiles show their own unavailable message.
+
+## Scheduling from PBS
+
+Meetings, Schedule a meeting: kind (video, in person, phone with dial-in), platform (only providers that are on), repeat (2 to 26 meetings, each its own planned meeting), reminder (an Inbox reminder), waiting room (Zoom, Teams, Webex), "Ask me to start transcribing", time zone, agenda and attendees (people in the firm and outside names with emails; outside people are never emailed). Changing the title or time, or cancelling, updates the provider's meeting. If a provider call fails the meeting still saves and the page says what was not synced.
 
 ## Settings, Organisation, Meetings
 
