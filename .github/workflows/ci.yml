@@ -41,6 +41,7 @@ jobs:
       - run: pnpm typecheck
       - name: Database schema and seed (for the *.db.test.ts files)
         run: |
+          psql "$DATABASE_URL" -c "create extension if not exists pg_trgm"
           pnpm exec drizzle-kit push --force
           pnpm exec tsx scripts/seed.ts
       - run: pnpm test
