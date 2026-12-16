@@ -43,7 +43,6 @@ export function Summary({ view, startOf, onJump, onChanged, notify, fail }: { vi
   const [confirmRegen, setConfirmRegen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [needKey, setNeedKey] = useState(false);
-  const [kind, setKind] = useState<NoteKind | "auto">("auto");
   const [manual, setManual] = useState<{ kind: "decision" | "point" | "question"; text: string }>({ kind: "decision", text: "" });
   const status = view.meeting.summaryStatus;
   const latest = view.latestSummary;
@@ -54,7 +53,7 @@ export function Summary({ view, startOf, onJump, onChanged, notify, fail }: { vi
     setConfirmRegen(false);
     if (!view.aiConfigured) return setNeedKey(true);
     setBusy(true);
-    await act(requestSummary(view.id, trigger, kind === "auto" ? null : kind), fail);
+    await act(requestSummary(view.id, trigger), fail);
     setBusy(false);
     onChanged();
   };
@@ -83,16 +82,6 @@ export function Summary({ view, startOf, onJump, onChanged, notify, fail }: { vi
   const pending = status === "queued" || status === "running";
   const failed = status === "failed" || latest?.status === "failed";
   const canWrite = canEdit && view.meeting.status === "ready";
-  const typeSelect = (
-    <label className="flex items-center gap-1.5 text-sm text-ink-3">
-      Notes type
-      <select value={kind} onChange={(e) => setKind(e.target.value as NoteKind | "auto")} className="h-8 rounded-sm border border-line-input bg-field px-2 text-sm text-ink">
-        <option value="auto">{aiNotes && s.noteKind ? `Auto (${NOTE_KIND_LABEL[s.noteKind as NoteKind] ?? s.noteKind})` : "Auto"}</option>
-        {NOTE_KINDS.map((k) => <option key={k} value={k}>{NOTE_KIND_LABEL[k]}</option>)}
-      </select>
-    </label>
-  );
-
   const header = (
     <div className="flex flex-wrap items-center gap-2">
       <h2 className="mr-auto text-lg font-semibold text-ink">{aiNotes && s.title ? "Notes" : "Summary"}</h2>
@@ -184,12 +173,11 @@ export function Summary({ view, startOf, onJump, onChanged, notify, fail }: { vi
           {canEdit && view.aiConfigured ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void regenerate("retry")}>Try again</Button> : null}
         </div>
       ) : null}
-      {canWrite && !pending && !editing ? (
+      {canWrite && aiNotes && !pending && !editing ? (
         <div className="flex flex-wrap items-center gap-3">
-          <Button size="sm" variant={aiNotes ? "ghost" : "secondary"} icon={aiNotes ? <IconRefresh size={14} /> : undefined} disabled={busy} onClick={() => (aiNotes && s.edited ? setConfirmRegen(true) : void regenerate("regenerate"))}>
-            {aiNotes ? "Regenerate notes" : "Generate notes"}
+          <Button size="sm" variant="ghost" icon={<IconRefresh size={14} />} disabled={busy} onClick={() => (s.edited ? setConfirmRegen(true) : void regenerate("regenerate"))}>
+            Regenerate notes
           </Button>
-          {typeSelect}
         </div>
       ) : null}
       {needKey || (!view.aiConfigured && !aiNotes && !pending) ? (
@@ -272,5 +260,35 @@ export function Summary({ view, startOf, onJump, onChanged, notify, fail }: { vi
         }
       />
     </section>
+  );
+}
+
+/** "Notes format…" in the meeting's ••• menu: the format is chosen from the meeting type (Auto); this writes the notes once in another one. */
+export function NotesFormatDialog({ view, open, onOpenChange, onChanged, fail }: { view: View; open: boolean; onOpenChange: (o: boolean) => void; onChanged: () => void; fail: (m: string) => void }) {
+  const [kind, setKind] = useState<NoteKind | "auto">("auto");
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    const r = await act(requestSummary(view.id, "regenerate", kind === "auto" ? null : kind), fail);
+    setBusy(false);
+    if (r !== undefined) (onOpenChange(false), onChanged());
+  };
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Notes format"
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="primary" onClick={() => void go()} disabled={busy}>{busy ? "Writing…" : "Write notes"}</Button>
+        </>
+      }
+    >
+      <select aria-label="Notes format" value={kind} onChange={(e) => setKind(e.target.value as NoteKind | "auto")} className="h-9 w-full rounded-sm border border-line-input bg-field px-2 text-base text-ink">
+        <option value="auto">Auto</option>
+        {NOTE_KINDS.map((k) => <option key={k} value={k}>{NOTE_KIND_LABEL[k]}</option>)}
+      </select>
+    </Dialog>
   );
 }

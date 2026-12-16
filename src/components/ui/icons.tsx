@@ -537,3 +537,5 @@ export const IconNotetaker = make(
     <path d="M8 13.6h4" />
   </>,
 );
+
+export const IconSpeaker = make("IconSpeaker", <path d="M3.5 8v4h3l4 3.5v-11L6.5 8h-3zM13.5 7.5a3.6 3.6 0 010 5M15.6 5.6a6.5 6.5 0 010 8.8" />);

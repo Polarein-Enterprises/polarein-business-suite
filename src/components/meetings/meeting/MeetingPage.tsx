@@ -23,7 +23,7 @@ import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { chevTrigger, cx } from "@/components/ui/cx";
 import { Avatar } from "@/components/settings/org/TeamChip";
-import { IconCalendar, IconCheck, IconChevronDown, IconChevronLeft, IconMeetings, IconMore, IconVideo, IconWarning } from "@/components/ui/icons";
+import { IconCalendar, IconCheck, IconCopy, IconChevronDown, IconChevronLeft, IconMeetings, IconMore, IconVideo, IconWarning } from "@/components/ui/icons";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 import { ContextChip } from "../list/MeetingRow";
@@ -39,7 +39,7 @@ import { MeetingShare } from "./MeetingShare";
 import { JoinLink } from "./JoinLink";
 import { Notetaker } from "./Notetaker";
 import type { NotesHandle } from "./Notes";
-import { Summary } from "./Summary";
+import { NotesFormatDialog, Summary } from "./Summary";
 import { Transcript } from "./Transcript";
 import { act, fmtDate, speakerNamer, type Gap, type Me, type Pause, type Person, type Segment, type View } from "./shared";
 
@@ -72,7 +72,7 @@ const menuItem = "flex min-h-8 w-full items-center rounded-sm px-2 text-left tex
 function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: View; me: Me; teamspaces: Teamspaces; consentText: string; fail: (m: string) => void; onChanged: () => void }) {
   const router = useRouter();
   const [title, setTitle] = useState(view.title);
-  const [dialog, setDialog] = useState<"trash" | "transfer" | "move" | "reschedule" | "cancel" | "begin" | null>(null);
+  const [dialog, setDialog] = useState<"trash" | "transfer" | "move" | "reschedule" | "cancel" | "begin" | "format" | null>(null);
   // "?begin=1" (the Record this? pop-up) opens Begin recording; it still asks for the consent tick.
   useEffect(() => {
     if (view.meeting.status === "scheduled" && view.level === "full" && new URLSearchParams(window.location.search).get("begin") === "1") (setDialog("begin"), window.history.replaceState(null, "", window.location.pathname));
@@ -84,7 +84,9 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
   const chipState = statusChip({ id: view.id, status: m.status, heldAt: m.heldAt, scheduledEnd: m.scheduledEnd, summaryStatus: m.summaryStatus, joinUrl: m.joinUrl, recordedMs: m.recordedMs });
   const tz = m.timeZone ?? view.timeZone;
   const when = `${fmtDate(m.heldAt, tz, { weekday: "short", day: "numeric", month: "short" })}, ${timeText({ id: view.id, status: m.status, heldAt: m.heldAt, scheduledEnd: m.scheduledEnd, summaryStatus: m.summaryStatus, joinUrl: m.joinUrl, recordedMs: m.recordedMs }, tz)}`;
-  const joinable = Boolean(m.joinUrl) && (m.status === "scheduled" || m.status === "recording" || m.status === "paused");
+  const joinable = Boolean(m.joinUrl) && m.status !== "cancelled"; // the link shows in every state except Cancelled (docs/meetings/LIFECYCLE.md)
+  const startable = (planned || m.status === "not_recorded") && view.level === "full";
+  const [copied, setCopied] = useState(false);
   const menu = true; // Export PDF is for everyone who can open the meeting; the rest of the menu checks level itself.
   const cancel = () => (setDialog(null), void act(cancelMeeting(view.id), fail).then((r) => r !== undefined && onChanged()));
   return (
@@ -100,6 +102,7 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
             <Popover align="end" className="w-60 p-1" trigger={<IconButton label="More" icon={<IconMore size={16} />} />}>
               <a href={`/meetings/${view.id}/export`} target="_blank" rel="noopener" className={menuItem}>Export PDF…</a>
               {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void navigator.clipboard.writeText("This meeting is being recorded")} className={menuItem}>Copy recording notice for the call chat</button> : null}
+              {canEdit && view.aiConfigured && m.status === "ready" ? <button type="button" onClick={() => setDialog("format")} className={menuItem}>Notes format…</button> : null}
               {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>Add to calendar (.ics)</a> : null}
               {planned && view.level === "full" ? (
                 <>
@@ -159,18 +162,23 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
         ) : null}
       </div>
 
-      {joinable || (planned && view.level === "full") ? (
+      {joinable || startable ? (
         <div className="flex flex-wrap items-center gap-2">
           {joinable ? (
-            <Button asChild variant={planned && view.level === "full" ? "secondary" : "primary"}>
+            <Button asChild variant={startable ? "secondary" : "primary"}>
               <a href={m.joinUrl!} target="_blank" rel="noopener noreferrer" aria-label={`Join ${PLATFORM_LABEL[m.platform as PlatformId] ?? "call"}`}>
                 {m.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[m.platform]} size={16} decorative /> : <IconVideo size={14} />} Join
               </a>
             </Button>
           ) : null}
-          {planned && view.level === "full" ? (
+          {joinable ? (
+            <Button variant="secondary" icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void navigator.clipboard.writeText(m.joinUrl!).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}>
+              {copied ? "Copied" : "Copy link"}
+            </Button>
+          ) : null}
+          {startable ? (
             <Button variant={joinable ? "secondary" : "primary"} icon={<IconMeetings size={14} />} onClick={() => setDialog("begin")}>
-              Start transcribing
+              Start recording
             </Button>
           ) : null}
         </div>
@@ -180,6 +188,7 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
       <TransferOwner view={view} open={dialog === "transfer"} onOpenChange={(o) => setDialog(o ? "transfer" : null)} fail={fail} onDone={() => (onChanged(), router.refresh())} />
       <MoveDialog view={view} teamspaces={teamspaces} open={dialog === "move"} onOpenChange={(o) => setDialog(o ? "move" : null)} fail={fail} onDone={onChanged} />
       <RescheduleDialog view={view} open={dialog === "reschedule"} onOpenChange={(o) => setDialog(o ? "reschedule" : null)} fail={fail} onDone={onChanged} />
+      <NotesFormatDialog view={view} open={dialog === "format"} onOpenChange={(o) => setDialog(o ? "format" : null)} onChanged={onChanged} fail={fail} />
       <BeginDialog view={view} consentText={consentText} open={dialog === "begin"} onOpenChange={(o) => setDialog(o ? "begin" : null)} />
       <Dialog
         open={dialog === "cancel"}
@@ -250,14 +259,15 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
   const refresh = () => router.refresh();
   const canEdit = view.level === "edit" || view.level === "full";
   const planned = view.meeting.status === "scheduled" || view.meeting.status === "cancelled";
+  const notRecorded = view.meeting.status === "not_recorded";
   const tabs = useMemo(() => {
     const t: { id: Tab; label: string }[] = [];
-    if (view.notepad || view.ownerNotes || (!planned && view.scope.summary)) t.push({ id: "notes", label: "Notes" });
+    if (view.notepad || view.ownerNotes || (!planned && !notRecorded && view.scope.summary)) t.push({ id: "notes", label: "Notes" });
     if (view.scope.transcript && view.transcript) t.push({ id: "transcript", label: "Transcript" });
     if (view.scope.action_items) t.push({ id: "actions", label: "Action items" });
     t.push({ id: "details", label: "Details" });
     return t;
-  }, [view, planned]);
+  }, [view, planned, notRecorded]);
   const wanted = initial.seg ? "transcript" : initial.tab ? (TAB_ALIAS[initial.tab] ?? (initial.tab as Tab)) : null;
   const [tabPick, setTabPick] = useState<Tab | null>(wanted);
   const tab: Tab = tabs.find((x) => x.id === tabPick)?.id ?? (planned ? "details" : tabs[0].id);
@@ -358,7 +368,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} tabIndex={-1} className="min-w-0 outline-none">
         {tab === "notes" ? (
           <div className="flex flex-col gap-8">
-            {!planned && view.scope.summary ? <Summary view={view} startOf={startOf} onJump={jumpTo} onChanged={refresh} notify={notify} fail={fail} /> : null}
+            {!planned && !notRecorded && view.scope.summary ? <Summary view={view} startOf={startOf} onJump={jumpTo} onChanged={refresh} notify={notify} fail={fail} /> : null}
             {view.notepad || view.ownerNotes ? <NotesTab view={view} onJump={jumpTo} onChanged={refresh} fail={fail} /> : null}
           </div>
         ) : null}
@@ -425,7 +435,7 @@ function Agenda({ view, canEdit, onChanged, fail }: { view: View; canEdit: boole
   const [agenda, setAgenda] = useState(m.agenda ?? "");
   const [place, setPlace] = useState(m.location ?? "");
   const save = (patch: Record<string, unknown>) => void act(updateMeetingDetails(view.id, patch), fail).then((r) => r !== undefined && onChanged());
-  const editable = canEdit && (m.status === "scheduled" || m.status === "cancelled" || m.status === "ready");
+  const editable = canEdit && (m.status === "scheduled" || m.status === "cancelled" || m.status === "ready" || m.status === "not_recorded");
   if (!editable)
     return (
       <div className="flex flex-col gap-4">
@@ -475,7 +485,7 @@ function NotesTab({ view, onJump, onChanged, fail }: { view: View; onJump: (segI
         )}
         <span className="ml-auto flex items-center gap-2 text-sm text-ink-3">
           {busy ? <><span className="size-2 animate-pulse rounded-full bg-accent" />Writing your enhanced notes…</> : null}
-          {!busy && view.aiConfigured && view.meeting.status !== "processing" && (n.enhanceStatus === "failed" || n.enhanceStatus === "none") ? <Button size="sm" variant="secondary" onClick={() => void enhance()}>Enhance my notes</Button> : null}
+          {!busy && view.aiConfigured && view.meeting.status !== "processing" && view.meeting.status !== "not_recorded" && (n.enhanceStatus === "failed" || n.enhanceStatus === "none") ? <Button size="sm" variant="secondary" onClick={() => void enhance()}>Enhance my notes</Button> : null}
           {!busy && stale && view.aiConfigured ? <Button size="sm" variant="ghost" onClick={() => setConfirmAgain(true)}>Enhance again</Button> : null}
         </span>
       </div>

@@ -18,7 +18,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { LANGUAGE_LABEL } from "@/lib/meetings/settings";
 import { titleFromPattern } from "@/lib/meetings/templates";
 import { addAttendees, startMeeting } from "@/server/meeting-actions";
-import { acquireCapture, canRecordOnline, hasMicrophone, NO_MIC, ONLINE_NEEDS_CHROME, setPendingCapture, type CaptureMode } from "../live/capture";
+import { acquireCapture, hasMicrophone, NO_MIC, setPendingCapture, type CaptureMode } from "../live/capture";
 import { AttendeePicker, type Attendee, type Person } from "./AttendeePicker";
 import type { PageRef } from "./PagePicker";
 import { ClientPicker } from "./ClientPicker";
@@ -47,7 +47,7 @@ export const stickyFooter = "sticky -bottom-5 z-10 -mx-5 -mb-5 flex flex-wrap it
 /** A small (i) whose text lives in a tooltip, for help that would otherwise be a line under a field. */
 export { InfoTip };
 
-const CAPTURE_HELP = "Join Meet, Teams or Zoom in a Chrome or Edge tab, pick that tab and tick “Also share tab audio”. Desktop apps: share the screen with system audio (Windows, ChromeOS; not Mac). Safari and Firefox can't share sound: use Chrome or Edge, or upload a recording. Your mic is saved as you; others are split into Speaker 1, 2 … when you stop.";
+const CAPTURE_HELP = "Your microphone records from the start. The call opens in its own tab; add its audio from the meeting page (Chrome tab share) so the others are heard too. Headphones give the cleanest transcript.";
 
 export const attendeesFor = (t: TemplateOption | undefined, people: Person[]): Attendee[] => (t?.defaultAttendeeIds ?? []).filter((id) => people.some((p) => p.id === id)).map((userId) => ({ userId }));
 
@@ -94,8 +94,7 @@ export function StartDialog({ open, onOpenChange, consentText, startContext, pla
 
 function StartForm({ people, timeZone, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
   const router = useRouter();
-  const [online] = useState(canRecordOnline);
-  const [mode, setMode] = useState<CaptureMode>(online ? "online" : "in_person");
+  const [mode, setMode] = useState<CaptureMode>("online");
   const [attendees, setAttendees] = useState<Attendee[]>([]);
   const [context, setContext] = useState<ContextValue>(startContext?.type === "teamspace" ? { type: "teamspace", id: startContext.id, name: startContext.name } : startContext?.type === "page" ? { type: "page", id: startContext.id, title: startContext.name } : { type: "personal" });
   const page: PageRef | null = context.type === "page" && context.id ? { id: context.id, title: context.title } : null;
@@ -123,10 +122,13 @@ function StartForm({ people, timeZone, platforms, isAdmin, teamspaces, consentTe
     if (mode === "online" && platform === "other" && !/^https:\/\/\S+$/.test(customUrl.trim())) return setError("Paste the meeting link (it must start with https://).");
     setBusy("start");
     setError(null);
+    // Opened here, inside the click, so popup blockers allow it; it gets the call link once the meeting exists.
+    const callTab = mode === "online" && platform !== "none" ? window.open("about:blank", "_blank") : null;
     let handle;
     try {
       handle = await acquireCapture(mode);
     } catch (err) {
+      callTab?.close();
       if (skipped.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === NO_MIC) setNoMic(true);
@@ -134,8 +136,10 @@ function StartForm({ people, timeZone, platforms, isAdmin, teamspaces, consentTe
       setError(msg);
       return setBusy(null);
     }
-    if (skipped.current) return handle.stop();
+    if (skipped.current) return (callTab?.close(), handle.stop());
     const r = await startMeeting({ ...input(mode), clientInfo: { userAgent: navigator.userAgent } });
+    if (r.ok && r.data.link?.ok && callTab) callTab.location.href = r.data.link.joinUrl;
+    else callTab?.close();
     if (!r.ok) {
       handle.stop();
       setError(r.error);
@@ -176,10 +180,10 @@ function StartForm({ people, timeZone, platforms, isAdmin, teamspaces, consentTe
             onChange={setMode}
             options={[
               { value: "in_person", label: "In person", title: "This device's microphone" },
-              { value: "online", label: "Online", title: "The meeting tab and your microphone", disabled: !online },
+              { value: "online", label: "Online", title: "Your microphone, with the call opened in a new tab" },
             ]}
           />
-          {mode === "online" ? <InfoTip text={CAPTURE_HELP} /> : !online ? <InfoTip text={ONLINE_NEEDS_CHROME} /> : null}
+          {mode === "online" ? <InfoTip text={CAPTURE_HELP} /> : null}
         </div>
         
       </fieldset>
