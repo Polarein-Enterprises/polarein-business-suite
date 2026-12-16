@@ -170,7 +170,8 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
     await meetingAudit(tx, user, page.id, "created", { context: ctx.contextType, status });
     return { meetingId: page.id, recordingId };
   });
-  const link = input.platform && !opts.upload ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
+  // In person is just a recording on this device: no video link, whatever platform was sent.
+  const link = input.platform && input.mode !== "in_person" && !opts.upload ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
   return { ...out, link: link && (link.ok ? { ok: true as const } : { ok: false as const, message: link.message }) };
 }
 
@@ -288,7 +289,7 @@ export async function assignSpeaker(user: User, meetingId: string, speakerLabel:
 export const scheduleSchema = z.object({
   title: z.string().trim().max(200).optional(),
   templateId: z.uuid().nullable().optional(),
-  mode: z.enum(["in_person", "online"]).default("in_person"),
+  mode: z.enum(["in_person", "online"]).optional(),
   language: LANG.default("en"),
   attendees: z.array(attendeeInput).max(50, "A meeting has at most 50 attendees.").default([]),
   context: contextSchema.optional(),
@@ -343,7 +344,7 @@ async function scheduleOne(user: User, input: z.infer<typeof scheduleSchema>) {
       workspaceId: user.workspaceId,
       templateId: template?.id ?? null,
       templateSnapshot: snapshot,
-      mode: input.mode,
+      mode: input.mode ?? (input.platform ? "online" : "in_person"),
       language: input.language,
       status: "scheduled",
       ownerUserId: user.id,
@@ -369,7 +370,7 @@ async function scheduleOne(user: User, input: z.infer<typeof scheduleSchema>) {
     await meetingAudit(tx, user, page.id, "scheduled", { context: ctx.contextType, startsAt: input.startsAt.toISOString() });
     return { meetingId: page.id };
   });
-  const link = input.platform ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
+  const link = input.platform && input.mode !== "in_person" ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
   return { ...out, link: link && (link.ok ? { ok: true as const } : { ok: false as const, message: link.message }) };
 }
 

@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconAtRisk, IconChevronDown } from "@/components/ui/icons";
+import { IconAtRisk } from "@/components/ui/icons";
 import { addAttendees, scheduleMeeting } from "@/server/meeting-actions";
 import { dayKey } from "../list/group";
 import { zonedToUtc } from "../list/sections";
@@ -19,7 +19,7 @@ import { ClientPicker } from "./ClientPicker";
 import { ContextPicker, contextHint, contextInput, type ContextValue } from "./ContextPicker";
 import { kindLabel, MAX_OCCURRENCES, MEETING_KINDS, REMINDER_MINUTES, type MeetingKind } from "@/lib/meetings/options";
 import { PlatformNote, PlatformSelect, type PlatformChoice } from "./PlatformPicker";
-import { TemplateSelect, attendeesFor, autoTitle, checkboxClass, selectClass, type MeetingFormContext, type StartContext } from "./StartDialog";
+import { TemplateSelect, attendeesFor, autoTitle, checkboxClass, InfoTip, selectClass, stickyFooter, type MeetingFormContext, type StartContext } from "./StartDialog";
 
 const REPEATS = { none: "Does not repeat", day: "Daily", week: "Weekly", month: "Monthly" } as const;
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180];
@@ -56,7 +56,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const [clients, setClients] = useState<string[]>([]);
   const [agenda, setAgenda] = useState("");
   const [location, setLocation] = useState("");
-  const [kind, setKind] = useState<MeetingKind>(platform === "none" ? "in_person" : "video");
+  const [kind, setKind] = useState<MeetingKind>("video");
   const [customUrl, setCustomUrl] = useState("");
   const [dialIn, setDialIn] = useState("");
   const [tz, setTz] = useState(timeZone);
@@ -151,12 +151,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
         <AttendeePicker people={people} value={attendees} onChange={setAttendees} />
       </div>
 
-      <details className="group border-t border-line pt-3">
-        <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-ink-2 outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) [&::-webkit-details-marker]:hidden">
-          <IconChevronDown size={14} className="-rotate-90 transition-transform group-open:rotate-0" />
-          More options
-        </summary>
-        <div className="flex flex-col gap-4 pt-3">
+      <>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Kind of meeting">
               {(f) => (
@@ -173,7 +168,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
           </div>
           {kind === "phone" ? <Field label="Dial-in number and PIN">{(f) => <Input {...f} value={dialIn} maxLength={80} placeholder="+91 80 1234 5678, PIN 4321#" onChange={(e) => setDialIn(e.target.value)} />}</Field> : null}
           {kind !== "video" || platform === "none" ? <Field label={kind === "in_person" ? "Room or address" : "Place (optional)"}>{(f) => <Input {...f} value={location} maxLength={300} placeholder="Room, address or phone" onChange={(e) => setLocation(e.target.value)} />}</Field> : null}
-          <Field label="Where it lives" hint={contextHint(context)}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
+          <Field label={<span className="inline-flex items-center gap-1">Where it lives <InfoTip text={contextHint(context)} /></span>}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
           <Field label="Agenda">{(f) => <Textarea {...f} value={agenda} maxLength={5000} rows={3} placeholder="What to cover" onChange={(e) => setAgenda(e.target.value)} />}</Field>
           <ClientPicker value={clients} onChange={setClients} />
           <div className="grid grid-cols-2 gap-3">
@@ -228,8 +223,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
             <input type="checkbox" className={checkboxClass} checked={autoTranscribe} onChange={(e) => setAutoTranscribe(e.target.checked)} />
             Ask me to start transcribing when it begins (you still confirm the recording notice)
           </label>
-        </div>
-      </details>
+      </>
 
       {error ? (
         <p role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger-ink">
@@ -237,7 +231,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
           {error}
         </p>
       ) : null}
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+      <div className={cx(stickyFooter, "justify-end")}>
         <DialogClose asChild>
           <Button variant="ghost">Cancel</Button>
         </DialogClose>

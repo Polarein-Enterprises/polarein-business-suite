@@ -165,6 +165,11 @@ test("providers: jitsi, webex, zoom, other, switch, settings, options and repeat
     // An in-person meeting with a place and no link.
     const mi = (await svc.scheduleMeeting(owner, { title: "ZZ room", startsAt: at.toISOString(), mode: "in_person", location: "Boardroom 2" })).meetingId;
     assert.deepEqual([(await row(mi)).platform, (await row(mi)).location], ["none", "Boardroom 2"]);
+    // In person never gets a link, even when a platform is sent (Start and Schedule).
+    const mp = (await svc.scheduleMeeting(owner, { title: "ZZ room 2", startsAt: at.toISOString(), mode: "in_person", platform: "jitsi" })).meetingId;
+    assert.equal((await row(mp)).platform, "none");
+    const st = await svc.startMeeting(owner, { title: "ZZ in person", mode: "in_person", language: "en", platform: "jitsi", consent: true });
+    assert.ok(st.link === null && (await row(st.meetingId)).platform === "none");
   } finally {
     globalThis.fetch = realFetch;
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
