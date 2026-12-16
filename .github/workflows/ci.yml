@@ -37,6 +37,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm exec next typegen  # route types (RouteContext) are generated, not committed
       - run: pnpm typecheck
       - name: Database schema and seed (for the *.db.test.ts files)
         run: |
