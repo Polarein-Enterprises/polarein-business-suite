@@ -13,15 +13,13 @@ import { loadMyTasks } from "@/server/component-actions";
 import { createDatabase } from "@/server/database-actions";
 import { Row } from "@/components/editor/components/Settings";
 import { Button } from "@/components/ui/Button";
-import { Kbd } from "@/components/ui/Kbd";
 import { SkeletonText } from "@/components/ui/Skeleton";
 import { cx } from "@/components/ui/cx";
-import { IconMeetings, IconPage, IconPencil, IconPlus, IconSearch, IconTable } from "@/components/ui/icons";
+import { IconMeetings, IconPage, IconPencil, IconPlus, IconTable } from "@/components/ui/icons";
 import { fieldClass } from "@/components/ui/Input";
 import type { Widget } from "@/lib/home-layout";
 import { localToday, type Task } from "@/lib/components";
 import { dateLabel, groupTasks } from "@/lib/home-hub";
-import { PALETTE_EVENT, formatKeys, isMac } from "@/lib/shortcuts";
 import { Check, Empty, FrameCtx, Glyph, HEADER_LINK, ROW_HOVER, Section, Title, ago, control, plural, tsOptions, useMounted, type HomeData, type Props } from "./widgets";
 import { PageLink } from "./PageLink";
 
@@ -88,10 +86,6 @@ export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & 
               <IconPencil size={14} />
               Capture
             </Link>
-          </Button>
-          <Button size="md" variant="secondary" icon={<IconSearch size={14} />} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))}>
-            Search
-            <Kbd suppressHydrationWarning className="max-md:hidden!">{formatKeys("Mod+K", mounted && isMac())}</Kbd>
           </Button>
           {error ? (
             <span role="alert" className="text-sm text-danger-ink">

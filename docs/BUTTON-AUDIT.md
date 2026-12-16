@@ -62,3 +62,34 @@ Checked on :3200 with scratch pages in the Test teamspace (since trashed). "Clic
 | Filter, Sort, Group, Properties, view "+" menu, More ways to add rows (Templates…, Add people…), column header menu (Sort ascending/descending…) | open without errors |
 
 Not covered: a click on every item of every table menu and the full slash list. Everything clicked produced no console or server error.
+
+## Duplicates removed (rule: no default component twice on one screen)
+
+Audited on :3200 by scanning the visible buttons and links of each screen for repeated labels, then reading the code of menus. Scratch table "ZZ dup table" in the Test teamspace, trashed (deleted_at set).
+
+| Screen | Removed | Kept where |
+|---|---|---|
+| Home | "Search" button in the greeting's quick actions | sidebar Search row (⌘K) |
+| Home | "New teamspace" in the Teamspaces widget header | the "+" beside Teamspaces in the sidebar (and Settings ▸ Teamspaces) |
+| Home, empty (no widgets) | the top "Customize" button | "Customize home" in the empty state |
+| Sidebar + page | "Add comment" hover control under the title (while the Comments button is in the top bar) | top-bar Comments button; the hover control still shows when the page's comments button is off, since it turns it on |
+| Page ••• menu | "Open comments" (Comments submenu) | top-bar Comments button |
+| Page ••• menu | "Lock page" while the page is locked | top-bar "Locked" button (unlocks); the menu toggle returns once unlocked |
+| Teamspace page, from 1180 px | the "Pages" tree with its "Add to <teamspace>" button | the sidebar tree and its "+" (the section still shows on the rail and phones, where the sidebar has no tree) |
+| Table page | "New row" in the table action bar and the "+ New" row under the grid | the primary "New" button (with its ▾) in the toolbar |
+| Table page | "Add column" in the table action bar | the "+" column header |
+| Table page | "Wrap all", "Grid lines", "Row height" in the table action bar | View settings (gear) |
+| Table page | "Export CSV" in the table action bar | ••• ▸ Export (raw, as shown, Excel) |
+| Table page | Duplicate view / Delete view in View settings | the view tab's ••• menu (Rename, Duplicate, Delete) |
+| Table page | the whole action bar with nothing selected (it was empty after the above) | it still appears for a selected column, rows or cells |
+| Account menu | Help ▸ "Report a bug" | "Send feedback" (same bug form) |
+| Settings | the profile card at the top of the nav was a second link to Account | the "Account details" row in the nav list (the card is plain now) |
+
+Left, not clear cut:
+
+- Command palette (⌘K) lists Share, Present, Send, Go to Inbox/Settings/Trash and "Show or hide the sidebar", which also have buttons on screen. Treated like a shortcut list (a launcher), not changed.
+- Page ••• menu "Duplicate" and "Make a copy…": different (in place vs choose destination and what to include), kept both.
+- Page ••• "Present · Full screen" and the top-bar View/Edit switch: different actions (full-screen route vs read-only mode).
+- Home Inbox and Templates widgets have "Open Inbox" and "All templates" links; the Inbox bell is an icon in the sidebar. Left as see-all links.
+- Settings ▸ Teamspaces "New teamspace" button and the sidebar "+": left (the management page's natural button).
+- Share popover "Copy public link" (the public URL) and "Copy link" (the page URL): different links.

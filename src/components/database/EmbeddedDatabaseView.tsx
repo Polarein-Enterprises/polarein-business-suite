@@ -311,8 +311,6 @@ export function EmbeddedDatabaseView({
         onRename={(name) => void updateLinkedView(viewId, { name }).then((r) => (r.ok ? reload(undefined, shown, search) : fail(r.error)))}
         onSpec={applySpecPatch}
         onPersonal={() => {}}
-        onDuplicate={() => viewCall(duplicateBlockView(viewId), switchTo)}
-        onDelete={() => viewCall(deleteBlockView(viewId), switchTo)}
       />
       </span>
       {!lvlRo ? <span data-edit-only className="inline-flex"><FormsDialog databaseId={payload.database.id} props={viewState.props} readOnly={ro} /></span> : null}

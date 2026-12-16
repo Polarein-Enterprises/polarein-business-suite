@@ -184,7 +184,7 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
             Done
           </Button>
         </div>
-      ) : greetingFirst ? null : (
+      ) : greetingFirst || !shown.length ? null : ( /* empty home: its own "Customize home" button below is the only one */
         <div className="flex justify-end">{customize}</div>
       )}
 

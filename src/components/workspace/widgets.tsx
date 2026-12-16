@@ -14,14 +14,12 @@ import type { HomeExtras, WorkspaceHome } from "@/server/workspace";
 import { Row, Segmented, Select, Settings as ComponentSettings } from "@/components/editor/components/Settings";
 import { MemberList } from "@/components/people/MemberList";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
-import { NewTeamspace } from "@/components/shell/Shell";
-import { Button } from "@/components/ui/Button";
 import { fieldClass, selectClass, checkClass } from "@/components/ui/Input";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SkeletonText } from "@/components/ui/Skeleton";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { cx } from "@/components/ui/cx";
-import { IconPage, IconPlus, IconTable, IconTemplate, IconWorkspace } from "@/components/ui/icons";
+import { IconPage, IconTable, IconTemplate, IconWorkspace } from "@/components/ui/icons";
 import { NewPage } from "./NewPage";
 import { PageLink } from "./PageLink";
 import { CATALOGUE, parseConfig, stringifyConfig } from "@/lib/components";
@@ -158,16 +156,6 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
     <Section
       title="Teamspaces"
       count={rows.length}
-      action={
-        <NewTeamspace
-          cant={data.cantCreateTeamspace}
-          trigger={
-            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />}  disabled={Boolean(data.cantCreateTeamspace)}>
-              New teamspace
-            </Button>
-          }
-        />
-      }
     >
       {!rows.length ? (
         <Empty>{data.teamspaces.length ? "No teamspace matches this widget's filters." : "You're not in any teamspace yet."}</Empty>

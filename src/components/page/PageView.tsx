@@ -333,7 +333,7 @@ function PageViewInner({
       <article className={cx("mx-auto flex w-full flex-col gap-6", width)}>
         <header className={cx("group/header relative flex flex-col gap-3 max-[767px]:pointer-coarse:pl-3", cover.url ? "pt-6" : "pt-10")}>
           {locked ? (
-            atLeast(level, "comment") && !opts.locked ? (
+            atLeast(level, "comment") && !opts.locked && !opts.showComments ? (
               <div className="pointer-events-none -ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:pointer-events-auto group-hover/header:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:order-last pointer-coarse:opacity-100">
                 <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
                   Add comment
@@ -352,9 +352,12 @@ function PageViewInner({
                   Add cover
                 </Button>
               )}
-              <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
-                Add comment
-              </Button>
+              {/* The top bar's Comments button is the same action while it shows. */}
+              {opts.showComments ? null : (
+                <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
+                  Add comment
+                </Button>
+              )}
             </div>
           )}
           {/* Icon and title: below the cover, or dragged onto it (by the grip or the icon) like a hero banner. */}

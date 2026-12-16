@@ -210,7 +210,6 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         sub: [
           { label: "Keyboard shortcuts", hint: "?", run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
           ...(account.homeId ? [{ label: "What’s new", href: `/p/${account.homeId}` }] : []),
-          ...(bug ? [{ label: "Report a bug", href: bug }] : []),
         ],
       },
       ...(bug ? [{ label: "Send feedback", icon: <IconMessage size={20} />, href: bug, newTab: true }] : []),

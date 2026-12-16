@@ -11,7 +11,7 @@ import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { duplicatePage, movePage, trashPage } from "@/server/actions";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
 import { BASE_FONTS, MORE_FONTS, fontLabel } from "@/lib/page-fonts";
-import { COMMENTS_EVENT, UNDO_EVENT } from "@/components/editor/CommentsButton";
+import { UNDO_EVENT } from "@/components/editor/CommentsButton";
 import type { FontStyle, PageOptionKey, PageWidth, ResolvedPageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
@@ -264,7 +264,8 @@ export function PageMenu({
             </div>
             {item(<IconSliders size={15} />, "Customize page", () => setDialog("customize"))}
             {sep}
-            {toggle("Lock page", "locked", opts.locked)}
+            {/* While locked the top bar shows an "Unlock" button, so the toggle waits until then. */}
+            {opts.locked && canEdit ? null : toggle("Lock page", "locked", opts.locked)}
             <VerifyMenu pageId={page.id} notify={notify} />
             {/* The top-bar star is the canonical place; the menu entry is only for phones, where the star is hidden. */}
             {item(<IconStar size={15} />, fav ? "Remove from Favorites" : "Add to Favorites", toggleFav, { phoneOnly: true })}
@@ -278,7 +279,6 @@ export function PageMenu({
               </DM.SubTrigger>
               <DM.Portal>
                 <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-60`}>
-                  {item(<IconEye size={15} />, "Open comments", () => window.dispatchEvent(new Event(COMMENTS_EVENT)))}
                   {toggle("Page comments", "showComments", opts.showComments)}
                   {toggle("Inline comments", "showInlineComments", opts.showInlineComments)}
                 </DM.SubContent>

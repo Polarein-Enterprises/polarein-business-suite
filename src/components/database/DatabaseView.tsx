@@ -436,22 +436,6 @@ function DatabaseViewInner({
               onRename={(name) => start(async () => void (await updateView(page.id, active.id, { name }).then((r) => !r.ok && toast.show(r.error))))}
               onSpec={setSpec}
               onPersonal={(personal) => active.id && start(async () => void (await setViewPersonal(active.id!, personal).then((r) => !r.ok && toast.show(r.error))))}
-              onDuplicate={() =>
-                active.id &&
-                start(async () => {
-                  const r = await duplicateView(active.id!);
-                  if (!r.ok) return toast.show(r.error);
-                  setParams((q) => (q.delete("more"), q.set("v", r.data)));
-                })
-              }
-              onDelete={() =>
-                active.id &&
-                start(async () => {
-                  const r = await deleteView(active.id!);
-                  if (!r.ok) return toast.show(r.error);
-                  setParams((q) => (q.delete("more"), q.delete("v")));
-                })
-              }
             />
             </span>
             {lvlRo ? null : <span data-edit-only className="inline-flex"><FormsDialog databaseId={page.id} props={state.props} readOnly={ro} /></span>}
