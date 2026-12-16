@@ -21,7 +21,7 @@ const variants: Record<ButtonVariant, string> = {
   primary: "border-transparent bg-accent text-accent-ink hover:bg-accent-hover",
   secondary: "border-transparent bg-active text-ink hover:bg-line-strong",
   ghost: "border-transparent bg-transparent text-ink-2 hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-pressed:bg-active aria-pressed:text-ink",
-  danger: "border-transparent bg-danger text-white hover:bg-danger-hover",
+  danger: "border-transparent bg-danger-fill text-white hover:bg-danger-fill-hover",
 };
 
 const sizes: Record<ButtonSize, string> = {

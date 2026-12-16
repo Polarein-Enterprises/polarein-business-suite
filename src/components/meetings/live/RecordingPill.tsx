@@ -28,7 +28,7 @@ export function RecordingPill({ paused, ms, levels, canControl, canPause, onPaus
           {canPause ? <button type="button" onClick={onPause} aria-label={paused ? "Resume" : "Pause"} title={paused ? "Resume (Ctrl+Shift+P)" : "Pause (Ctrl+Shift+P)"} className="grid size-8 place-items-center rounded-full text-ink-2 transition-colors hover:bg-hover hover:text-ink">
             {paused ? <IconPlay size={14} /> : <IconPause size={14} />}
           </button> : null}
-          <button type="button" onClick={onStop} className="h-8 rounded-full bg-danger px-3.5 text-sm font-medium text-white transition-colors hover:bg-danger-hover">
+          <button type="button" onClick={onStop} className="h-8 rounded-full bg-danger-fill px-3.5 text-sm font-medium text-white transition-colors hover:bg-danger-fill-hover">
             Stop
           </button>
         </span>

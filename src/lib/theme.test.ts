@@ -26,6 +26,7 @@ test("filled-accent elements never take grey/ink text; button colour sits in a c
     for (const [i, line] of readFileSync(f, "utf8").split("\n").entries()) {
       for (const str of line.match(/"[^"]*"|`[^`]*`/g) ?? []) {
         if (/(?<![-\w:])bg-(accent|danger|success)(?![-\w])/.test(str) && /(?<![-\w:])text-ink(-\d)?(?![-\w])/.test(str)) assert.fail(`${f}:${i + 1} bg-accent with text-ink*`);
+        if (/(?<![-\w:])bg-(danger|success)(?![-\w])/.test(str) && /(?<![-\w:])text-white(?![-\w])/.test(str)) assert.fail(`${f}:${i + 1} white text on bg-danger/success (3:1 only): use bg-danger-fill`);
       }
     }
   }
