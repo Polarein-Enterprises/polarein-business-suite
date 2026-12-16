@@ -181,6 +181,7 @@ function PageViewInner({
   publicLink = null,
   exportOff = false,
   titleLock,
+  titleAdornment,
 }: {
   page: { id: string; title: string; iconEmoji: string | null; inTrash: boolean };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -197,6 +198,8 @@ function PageViewInner({
   properties?: ReactNode;
   /** The row's title is derived from the table's title column or template: read-only here; `raw` is the unformatted values to show instead. */
   titleLock?: { from: string; raw: string | null };
+  /** Sits right after the title, on its first line (a row's Repeat button). */
+  titleAdornment?: ReactNode;
   /** My access (7.6): below edit the page is read-only; comment keeps commenting. */
   level?: Level;
   /** The live public link's level, for the "anyone with the link" banner (7.6.12). */
@@ -377,6 +380,7 @@ function PageViewInner({
               style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
               className="min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
             />
+            {titleAdornment ? <div className="flex h-[1lh] shrink-0 items-center text-page-title"><span className="text-base">{titleAdornment}</span></div> : null}
             </div>
           </CoverHero>
           {titleLock ? <p className="text-sm text-ink-3">This title comes from {titleLock.from}. {titleLock.raw ? "Showing the unformatted values. " : ""}Edit it there.</p> : null}
