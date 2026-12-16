@@ -52,7 +52,7 @@ export function PageModeProvider({ canEdit, initial = "edit", children }: { canE
       let tries = 0;
       const go = () => {
         if (title) (title.focus(), title.setSelectionRange(keep, keep));
-        else if (cell) cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, clientX: x, clientY: y }));
+        else if (cell) (cellNow(cell) ?? cell).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, clientX: x, clientY: y }));
         else if (at) {
           const ed = document.querySelector<HTMLElement>("[data-page-body] .bn-editor");
           if (ed?.getAttribute("contenteditable") !== "true" && tries++ < 20) return void setTimeout(go, 50); // wait for the editor to turn editable
@@ -73,6 +73,13 @@ export function PageModeProvider({ canEdit, initial = "edit", children }: { canE
       </div>
     </PageModeContext.Provider>
   );
+}
+
+/** The same grid cell after the page re-rendered in Edit mode (the element clicked may have been replaced). */
+function cellNow(cell: HTMLElement) {
+  if (cell.isConnected) return cell;
+  const { gridCell, gridOf } = cell.dataset;
+  return document.querySelector<HTMLElement>(`[data-grid-cell="${gridCell}"][data-grid-of="${gridOf}"]`);
 }
 
 function charPos(node: Node, offset: number): { id: string; chars: number } | null {
