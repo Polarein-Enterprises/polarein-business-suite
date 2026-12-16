@@ -27,8 +27,8 @@ jobs:
     env:
       # CI-only throwaway values; no real secrets.
       DATABASE_URL: postgres://pbs:pbs@localhost:5432/pbs
-      APP_SECRET: ci-dummy-app-secret
-      COLLAB_SECRET: ci-dummy-collab-secret
+      APP_SECRET: ci-dummy-app-secret-not-real-0000000000000000
+      COLLAB_SECRET: ci-dummy-collab-secret-not-real-000000000000
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
@@ -36,10 +36,13 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg  # meetings audio tests
       - run: pnpm install --frozen-lockfile
+      - run: pnpm exec next typegen  # route types (RouteContext) are generated, not committed
       - run: pnpm typecheck
       - name: Database schema and seed (for the *.db.test.ts files)
         run: |
+          psql "$DATABASE_URL" -c "create extension if not exists pg_trgm"
           pnpm exec drizzle-kit push --force
           pnpm exec tsx scripts/seed.ts
       - run: pnpm test
