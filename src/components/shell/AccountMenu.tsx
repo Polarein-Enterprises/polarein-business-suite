@@ -9,7 +9,7 @@ import { DropdownMenu as DM } from "radix-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
-import { signOut, switchWorkspace } from "@/server/auth-actions";
+import { signOut } from "@/server/auth-actions";
 import { updateSettings } from "@/server/settings-actions";
 import { CHOICES } from "@/lib/appearance";
 import { isMac, SHORTCUTS_EVENT } from "@/lib/shortcuts";
@@ -27,17 +27,14 @@ import {
   IconGear,
   IconLogOut,
   IconMessage,
-  IconPlus,
   IconQuestion,
   IconSun,
   IconTemplate,
   IconTrash,
   IconUser,
-  IconUserPlus,
-  IconWorkspace,
 } from "@/components/ui/icons";
 import { setDrawer } from "./SidebarCollapse";
-import { CREATE_WORKSPACE_EVENT, openInvite, OrgMark, type Account } from "./WorkspaceMenu";
+import type { Account } from "./WorkspaceMenu";
 
 type Row = { label: string; icon?: ReactNode; hint?: string; href?: string; newTab?: boolean; checked?: boolean; run?: () => void; sub?: Row[] };
 type InstallPrompt = Event & { prompt: () => Promise<void> };
@@ -235,21 +232,6 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
       ...(bug ? [{ label: "Send feedback", icon: <IconMessage size={20} />, href: bug, newTab: true }] : []),
     ],
     [
-      {
-        label: "Switch organisation",
-        icon: <IconWorkspace size={20} />,
-        sub: [
-          ...account.workspaces.map((w, i) => ({
-            label: w.name,
-            icon: <OrgMark name={w.name} logoUrl={w.logoUrl} icon={w.icon} />,
-            checked: w.id === account.currentId,
-            hint: w.deletesOn ? `Deletes ${w.deletesOn}` : i < 9 ? `${mac ? "⌘⇧" : "Ctrl+Shift+"}${i + 1}` : undefined,
-            run: () => w.id !== account.currentId && after(switchWorkspace(w.id), () => router.push("/")),
-          })),
-          { label: "Create organisation", icon: <IconPlus size={16} />, run: () => window.dispatchEvent(new Event(CREATE_WORKSPACE_EVENT)) },
-        ],
-      },
-      ...(account.canInvite ? [{ label: "Invite teammates", icon: <IconUserPlus size={20} />, run: openInvite }] : []),
       ...(guest ? [] : [{ label: "Templates", icon: <IconTemplate size={20} />, href: "/templates" }]),
       { label: "Trash", icon: <IconTrash size={20} />, href: "/trash" },
       { label: "Get the app", icon: <IconDownload size={20} />, run: () => setInstall(true) },

@@ -10,7 +10,7 @@ import { DropdownMenu as DM } from "radix-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import { createWorkspace, signOut, switchWorkspace } from "@/server/auth-actions";
+import { createWorkspace, switchWorkspace } from "@/server/auth-actions";
 import { canManageOrg, ORG_ROLE_LABEL, type OrgRole } from "@/lib/org";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -153,9 +153,6 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
             <DM.Separator className="my-1 h-px bg-line" />
             <DM.Item className={itemClass} onSelect={() => setCreating(true)}>
               <IconPlus size={15} /> Create organisation
-            </DM.Item>
-            <DM.Item className={itemClass} onSelect={() => start(() => signOut())}>
-              <span className="w-[15px]" aria-hidden /> Log out
             </DM.Item>
           </DM.Content>
         </DM.Portal>

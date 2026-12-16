@@ -177,8 +177,8 @@ export function PageMenu({
   const [words, setWords] = useState(0);
   const actions = usePageActions(page.id, homeHref, notify);
   const close = (o: boolean) => !o && setDialog(null);
-  const item = (icon: ReactNode, label: ReactNode, onSelect: () => void, opts?: { disabled?: boolean; hint?: string }) => (
-    <DM.Item className={itemClass} disabled={opts?.disabled} onSelect={onSelect}>
+  const item = (icon: ReactNode, label: ReactNode, onSelect: () => void, opts?: { disabled?: boolean; hint?: string; phoneOnly?: boolean }) => (
+    <DM.Item className={cx(itemClass, opts?.phoneOnly && "min-[640px]:hidden")} disabled={opts?.disabled} onSelect={onSelect}>
       {icon} <span className="flex-1">{label}</span>
       {opts?.hint ? <span className="text-xs text-ink-3">{opts.hint}</span> : null}
     </DM.Item>
@@ -255,7 +255,8 @@ export function PageMenu({
             {sep}
             {toggle("Lock page", "locked", opts.locked)}
             <VerifyMenu pageId={page.id} notify={notify} />
-            {item(<IconStar size={15} />, fav ? "Remove from Favorites" : "Add to Favorites", toggleFav)}
+            {/* The top-bar star is the canonical place; the menu entry is only for phones, where the star is hidden. */}
+            {item(<IconStar size={15} />, fav ? "Remove from Favorites" : "Add to Favorites", toggleFav, { phoneOnly: true })}
             {sep}
             {item(<IconUndo size={15} />, "Undo", undoInEditor, { disabled: opts.locked, hint: /Mac/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘Z" : "Ctrl+Z" })}
             {item(<IconClock size={15} />, "Page history", () => setDialog("history"))}
@@ -273,7 +274,7 @@ export function PageMenu({
               </DM.Portal>
             </DM.Sub>
             {sep}
-            {item(<IconUpload size={15} />, "Import", () => setDialog("import"), { disabled: opts.locked })}
+            {item(<IconUpload size={15} />, "Import Markdown", () => setDialog("import"), { disabled: opts.locked })}
             {item(<IconUpload size={15} />, "Import from Notion", openNotionImport, { disabled: opts.locked }) /* 5B */}
             <DM.Sub>
               {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
