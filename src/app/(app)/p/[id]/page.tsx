@@ -129,7 +129,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       isFavorite={isFavorite}
       userName={user.name}
       {...extras}
-      properties={row ? <div className="flex flex-col gap-2"><span className="-mt-4 -ml-1.5 flex"><RepeatMenu rowId={page.id} /></span><div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} canEditSchema={schemaEditable} /></div></div> : null}
+      titleAdornment={row ? <RepeatMenu rowId={page.id} /> : undefined}
+      properties={row ? <div className="flex flex-col gap-2"><div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} canEditSchema={schemaEditable} /></div></div> : null}
       level={level}
       publicLink={publicLink}
       exportOff={exportOff}
