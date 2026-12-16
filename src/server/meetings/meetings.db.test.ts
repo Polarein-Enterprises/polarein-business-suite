@@ -137,6 +137,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
   const { workspaces, users, pages, meetings, transcriptSegments, recordings, recordingChunks, meetingActionItems, meetingSummaries, notifications, databaseProps, pageShares, meetingJobs } = schema;
   const tag = `zz-mt-${Date.now()}`;
   const [ws] = await db.insert(workspaces).values({ name: `ZZ ${tag}` }).returning();
+  process.env.MEETINGS_JOBS_WORKSPACE = ws.id; // drain() takes only this test's jobs, never a real user's
   try {
     const person = async (name: string, role: "owner" | "admin" | "member" | "guest") => (await db.insert(users).values({ workspaceId: ws.id, email: `${name.replace(/\s/g, "")}-${tag}@example.com`, name, role }).returning())[0];
     const owner = await person("Owner Person", "owner");

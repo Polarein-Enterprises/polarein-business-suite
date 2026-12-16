@@ -46,10 +46,20 @@ async function handle(job: Job) {
   }
 }
 
+/** Jobs of one workspace only (MEETINGS_JOBS_WORKSPACE). DB tests set it so they never run a real user's job against their fakes. */
+function scopeFilter() {
+  const ws = process.env.MEETINGS_JOBS_WORKSPACE;
+  if (!ws) return sql``;
+  return sql` and exists (select 1 from meetings m where m.workspace_id = ${ws}::uuid and m.id::text in (
+    j.payload->>'meetingId',
+    (select s.meeting_id::text from meeting_summaries s where s.id::text = j.payload->>'summaryId'),
+    (select r.meeting_id::text from recordings r where r.id::text = j.payload->>'recordingId')))`;
+}
+
 async function claim(): Promise<Job | null> {
   const rows = await db.execute<Job>(sql`
     update meeting_jobs set status = 'running', locked_at = now(), updated_at = now()
-    where id = (select id from meeting_jobs where status = 'queued' and run_at <= now() order by run_at limit 1 for update skip locked)
+    where id = (select j.id from meeting_jobs j where j.status = 'queued' and j.run_at <= now()${scopeFilter()} order by j.run_at limit 1 for update skip locked)
     returning id, kind, payload, attempts`);
   return [...rows][0] ?? null;
 }
