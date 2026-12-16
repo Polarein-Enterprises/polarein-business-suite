@@ -229,7 +229,7 @@ export async function saveVoiceSample(user: User, input: { consent: boolean; byt
   await writeFile(file, input.bytes);
   const values = { status: "pending" as const, error: null, embedding: null, modelVersion: null, sampleKey: storageKey(file), consentedAt: new Date(), consentText: VOICE_CONSENT, updatedAt: new Date() };
   const [p] = await db.insert(voiceProfiles).values({ workspaceId: user.workspaceId, userId: user.id, ...values }).onConflictDoUpdate({ target: voiceProfiles.userId, set: values }).returning({ id: voiceProfiles.id });
-  if (await voiceServiceConfigured(user.workspaceId)) await enqueue(db, "voice_embed", { profileId: p.id }, { dedupe: `voice:${p.id}` });
+  if (await voiceServiceConfigured(user.workspaceId)) await enqueue(db, "voice_profile", { profileId: p.id }, { dedupe: `voice:${p.id}` });
 }
 
 /** Deletes the profile and any sample on disk. Also run when someone leaves (users row deleted: cascade). */

@@ -39,7 +39,7 @@ async function handle(job: Job) {
       return admin.removeAudioFiles(p.recordingId);
     case "purge":
       return admin.purgeMeetings();
-    case "voice_embed":
+    case "voice_profile":
       return jobs.embedVoiceProfile(p.profileId);
     default:
       throw new Error(`Unknown job kind ${job.kind}`);

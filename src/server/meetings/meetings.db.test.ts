@@ -17,6 +17,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 const skip = !process.env.DATABASE_URL;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
 process.env.MEETINGS_DATA_DIR = tmp;
+// Speech models installed on a dev machine must not change this test's fake transcript (the speaker clean-up would relabel it).
+for (const k of ["SHERPA_SEGMENTATION_MODEL", "SHERPA_EMBEDDING_MODEL", "SHERPA_VAD_MODEL"]) delete process.env[k];
 process.env.PBS_STT_FAKE = "1";
 process.env.PBS_STT_POLL_MS = "200";
 process.env.ANTHROPIC_API_KEY = "test-key";

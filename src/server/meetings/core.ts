@@ -236,7 +236,7 @@ export type JobKind =
   | "audio_reminders"
   | "remove_audio"
   | "purge"
-  | "voice_embed";
+  | "voice_profile";
 
 /** Queues a job; with a dedupe key, a queued or running job with that key wins (nothing is added). */
 export async function enqueue(q: Q, kind: JobKind, payload: Record<string, unknown>, opts: { dedupe?: string; runAt?: Date } = {}) {

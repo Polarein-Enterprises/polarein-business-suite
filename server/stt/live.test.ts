@@ -83,6 +83,7 @@ test('whisper-server: arguments and verbose_json parsing', () => {
   const segs = parseServerJson({ language: 'hindi', segments: [{ text: ' नमस्ते ', start: 0.5, end: 1.5 }, { text: ' [BLANK_AUDIO]', start: 2, end: 3 }] }, 10_000);
   assert.deepEqual(segs, [{ startMs: 10_500, endMs: 11_500, text: 'नमस्ते', language: 'hi' }]);
   assert.deepEqual(parseServerJson({ language: 'english', text: ' Hi.', duration: 1.2 }), [{ startMs: 0, endMs: 1200, text: 'Hi.', language: 'en' }]);
+  assert.deepEqual(parseServerJson({ language: 'hindi', segments: [{ text: ' कल फ्रा', start: 0, end: 1 }, { text: 'इडे तक', start: 1, end: 2 }, { text: ' ठीक', start: 2, end: 3 }] }).map((x) => x.text), ['कल फ्राइडे तक', 'ठीक'], 'a split inside a word is joined');
   assert.deepEqual(parseServerJson({}), []);
 });
 

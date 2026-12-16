@@ -103,6 +103,13 @@ export function parseServerJson(json: any, offsetMs = 0): SttSegment[] {
   for (const s of segs) {
     const text = String(s.text ?? '').trim();
     if (!text || NOISE.test(text)) continue;
+    // A piece Whisper started without a leading space continues the previous line (it split inside a word).
+    const prev = out.at(-1);
+    if (prev && !/^\s/.test(String(s.text))) {
+      prev.text += text;
+      prev.endMs = offsetMs + Math.round(Number(s.end ?? 0) * 1000);
+      continue;
+    }
     out.push({ startMs: offsetMs + Math.round(Number(s.start ?? 0) * 1000), endMs: offsetMs + Math.round(Number(s.end ?? 0) * 1000), text, language });
   }
   return out;

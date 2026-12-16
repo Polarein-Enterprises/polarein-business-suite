@@ -41,6 +41,7 @@ type AudioDue = {
 };
 
 function WhisperTest() {
+  const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   return (
@@ -48,6 +49,7 @@ function WhisperTest() {
       <Button type="button" variant="secondary" disabled={pending} onClick={() => start(async () => {
         const r = await testSpeechEngine();
         setMsg(r.ok ? { ok: r.data.ok, text: r.data.message } : { ok: false, text: r.error });
+        router.refresh(); // the status list above reflects a server the test just started
       })}>
         {pending ? "Testing…" : "Test"}
       </Button>
@@ -78,7 +80,7 @@ export function MeetingSettingsPage({
 }: {
   canManage: boolean;
   settings: MeetingSettings;
-  server: { configured: SttProviderId[]; fake: boolean; ai: boolean };
+  server: { configured: SttProviderId[]; fake: boolean; ai: boolean; speech: { ok: boolean; hint: string | null; checks: { id: string; label: string; ok: boolean; detail: string }[] } };
   templates: TemplateRow[];
   targets: TargetRow[];
   audio: AudioDue | null;
@@ -128,10 +130,20 @@ export function MeetingSettingsPage({
               <span className="font-medium text-ink">Local Whisper + sherpa</span>
               <span className="text-ink-3">{ready ? "set up on this server" : "not set up"}</span>
             </div>
+            <ul className="flex flex-col gap-1 border-l border-line pl-3 text-ink-2" aria-label="Speech service status">
+              {server.speech.checks.map((c) => (
+                <li key={c.id} className="flex items-baseline gap-2">
+                  <span aria-hidden className={cx("size-1.5 shrink-0 translate-y-[-1px] rounded-full", c.ok ? "bg-success" : "bg-warning")} />
+                  <span>
+                    {c.label}: <span className="text-ink-3">{c.detail}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
             <WhisperTest />
             {!ready ? (
               <p role="alert" className="text-danger-ink">
-                Recording and uploads are off. Ask whoever runs the server to run <code className="num">scripts/setup-transcription.sh</code> and restart.
+                Recording and uploads are off. {server.speech.hint ?? "Ask whoever runs the server to run scripts/setup-transcription.sh and restart."}
               </p>
             ) : null}
           </div>

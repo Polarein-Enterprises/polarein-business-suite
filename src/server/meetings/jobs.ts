@@ -127,8 +127,8 @@ export async function repairGaps(recordingId: string, attempt: number) {
     }
   }
   await relabelSpeakers(m.id).catch((e) => console.warn("[meetings] speaker separation failed:", (e as Error).message.slice(0, 200)));
+  await suggestSpeakers(m.id).catch((e) => console.warn("[meetings] voice matching failed:", (e as Error).message.slice(0, 200)));
   await finalizeTranscript(m.id);
-  await suggestSpeakers(m.id).catch(() => undefined);
   // Repairs that land after the summary was written: offer "Regenerate summary" (spec Stop logic 4).
   if (added && m.summaryStatus === "ready") await db.update(meetings).set({ transcriptEditedSinceSummary: true }).where(eq(meetings.id, m.id));
 }
@@ -231,8 +231,8 @@ export async function transcribeUploadedRecording(recordingId: string, attempt: 
     await rm(flac, { force: true });
   }
   await db.update(recordings).set({ status: "ready" }).where(eq(recordings.id, rec.id));
+  await suggestSpeakers(m.id).catch((e) => console.warn("[meetings] voice matching failed:", (e as Error).message.slice(0, 200)));
   await finalizeTranscript(m.id);
-  await suggestSpeakers(m.id).catch(() => undefined);
   await queueAfterTranscript(m.id, "upload", m.ownerUserId);
 }
 

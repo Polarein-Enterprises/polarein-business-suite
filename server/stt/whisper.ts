@@ -128,8 +128,14 @@ async function runCli(pcm: Buffer, language: Language, offsetMs: number): Promis
  * One piece of speech (16 kHz mono PCM) -> text with times. The loaded server first; if it can't be reached or started,
  * whisper-cli (slower). Callers do not queue: this does.
  */
+/** Whisper sometimes repeats the last line of a short piece; an identical neighbour is dropped. */
+export const dropRepeats = (segs: SttSegment[]) => segs.filter((s, i) => i === 0 || s.text !== segs[i - 1].text);
+
 export function transcribePcm(pcm: Buffer, language: Language, offsetMs = 0): Promise<SttSegment[]> {
-  return serial(async () => {
+  return serial(async () => dropRepeats(await transcribeRaw(pcm, language, offsetMs)));
+}
+
+async function transcribeRaw(pcm: Buffer, language: Language, offsetMs: number): Promise<SttSegment[]> {
     if (!whisperAvailable()) throw new SttError('not_configured', 'Local Whisper is not set up (scripts/setup-transcription.sh).', false);
     if (serverPossible()) {
       try {
@@ -141,7 +147,6 @@ export function transcribePcm(pcm: Buffer, language: Language, offsetMs = 0): Pr
       }
     }
     return runCli(pcm, language, offsetMs);
-  });
 }
 
 async function toWav(input: string): Promise<{ wav: string; dir: string; pcm: Buffer; durationMs: number }> {
@@ -177,12 +182,15 @@ async function pieces(pcm: Buffer): Promise<Piece[]> {
     const found: Piece[] = [];
     const vad = await openVad(`file-${randomUUID()}`, { onSegment: (s) => found.push({ startMs: Math.round(s.startSample / 16), endMs: Math.round(s.startSample / 16 + s.pcm.length / BYTES_PER_MS) }), onSpeech: () => {}, onDied: () => {} }, { embed: false, maxSpeechSec: 10 });
     try {
-      for (let i = 0; i < pcm.length; i += 64_000) vad.feed(pcm.subarray(i, i + 64_000));
+      // 100 ms frames, like live: the VAD cuts differently (one huge segment) when fed in big blocks
+      for (let i = 0; i < pcm.length; i += 3200) vad.feed(pcm.subarray(i, i + 3200));
       await vad.flush();
     } finally {
       vad.close();
     }
-    return packPieces(found);
+    // The VAD notices speech a little late: 0.4 s back before each piece, 0.2 s after, never into the neighbour.
+    const padded = found.map((p, i) => ({ startMs: Math.max(found[i - 1]?.endMs ?? 0, p.startMs - 400), endMs: Math.min(found[i + 1]?.startMs ?? totalMs, totalMs, p.endMs + 200) }));
+    return packPieces(padded);
   }
   const out: Piece[] = [];
   for (let s = 0; s < totalMs; s += BATCH_WINDOW_MS) out.push({ startMs: s, endMs: Math.min(totalMs, s + BATCH_WINDOW_MS) });
