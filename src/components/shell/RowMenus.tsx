@@ -13,7 +13,7 @@ import { duplicatePage, setFavorite, trashPage } from "@/server/actions";
 import { pageLastEdited } from "@/server/sidebar-actions";
 import { formatWhen } from "@/components/page-tools/HistoryPanel";
 import { itemClass } from "@/components/database/AddMenu";
-import { IconArchive, IconArrowUpRight, IconChevronDown, IconChevronUp, IconCopy, IconLink, IconLogOut, IconPage, IconPencil, IconSliders, IconStar, IconTrash, IconUserPlus } from "@/components/ui/icons";
+import { IconArchive, IconArrowUpRight, IconCopy, IconLink, IconLogOut, IconPage, IconPencil, IconSliders, IconStar, IconTrash, IconUserPlus } from "@/components/ui/icons";
 
 /** Either menu's primitives. */
 export type Prim = typeof DM;
@@ -97,13 +97,15 @@ export function PageMenuItems({ P, node, fav, onRename, onIcon, onMove }: { P: P
 
 export type TeamspaceMenuInfo = { id: string; name: string; canManage: boolean };
 
-export function TeamspaceMenuItems({ P, ts, isAdmin, open, onToggle, onRename, onIcon, onLeave, onArchive }: { P: Prim; ts: TeamspaceMenuInfo; isAdmin: boolean; open: boolean; onToggle: () => void; onRename: () => void; onIcon: () => void; onLeave: () => void; onArchive: () => void }) {
+export function TeamspaceMenuItems({ P, ts, isAdmin, href, onRename, onIcon, onLeave, onArchive }: { P: Prim; ts: TeamspaceMenuInfo; isAdmin: boolean; href?: string; onRename: () => void; onIcon: () => void; onLeave: () => void; onArchive: () => void }) {
   const router = useRouter();
   return (
     <>
-      <P.Item className={itemClass} onSelect={onToggle}>
-        {open ? <IconChevronUp size={15} /> : <IconChevronDown size={15} />} {open ? "Collapse" : "Expand"}
-      </P.Item>
+      {href ? (
+        <P.Item className={itemClass} onSelect={() => router.push(href)}>
+          <IconArrowUpRight size={15} /> Open teamspace page
+        </P.Item>
+      ) : null}
       {ts.canManage ? (
         <>
           <P.Item className={itemClass} onSelect={onRename}>
