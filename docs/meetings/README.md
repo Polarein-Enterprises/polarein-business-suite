@@ -290,6 +290,6 @@ Deleted meetings go to **Trash**. You can **Restore** a meeting or **Delete fore
 | Google calendar invitations | Off by design. Google does not email attendees (`sendUpdates=none`). |
 | Personal Microsoft connection | Teams links come from one organisation app. |
 | Share button on the Start dialog | Use Share on the meeting page. |
-| Email rate limit (25 per click) | Waits. Email goes only to people who already have access. |
+| Email limits (25 per click, 30 per hour) | Waits. Email goes only to people who already have access. |
 
 Each deferred item waits on a key, a service or another module. None is missing code that can be written now.

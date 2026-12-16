@@ -56,12 +56,13 @@ Each card with a test has a **Test connection** button. It appears only once a k
 |---|---|
 | Anthropic | Sends one short request |
 | Deepgram | Checks the key with a small call |
+| Sarvam | Detects the language of one word; only a refused key fails |
 | Google | Checks the client ID and secret with Google's token endpoint |
 | Zoom | Gets a token with the app credentials |
 | Microsoft Teams | Gets a token from Microsoft with the app credentials |
 | Voice service | Calls the service's health address |
 
-Jitsi and Sarvam have no Test button.
+Jitsi has no Test button.
 
 ## Setting up each provider
 
@@ -80,7 +81,7 @@ Developers: do not put a key in this repo for development. Tests use stubs.
 
 1. Create a key in each provider's dashboard.
 2. Paste it in the matching card and press Save.
-3. Deepgram: press Test connection. Sarvam has no test button, so its first real transcript is the check.
+3. Press Test connection on each card.
 4. Choose the provider under Settings, Organisation, Meetings, Speech service.
 
 ### Google (Meet links and Calendar)
@@ -90,7 +91,7 @@ Google sign-in works separately today. Google Meet needs an extra Calendar grant
 1. In Google Cloud Console, create a project or use the organisation's project.
 2. Enable the **Google Calendar API** under APIs and Services, Library.
 3. Set up the **OAuth consent screen**. Choose Internal if the organisation uses Google Workspace. Internal avoids Google's verification review. External apps must add each user as a test user while in testing.
-4. Add the scope `https://www.googleapis.com/auth/calendar.events`.
+4. Add the scopes `https://www.googleapis.com/auth/calendar.events` and `https://www.googleapis.com/auth/meetings.space.created`, and enable the **Google Meet REST API**. Without the second scope or the API, meetings started now still get a Meet link, through a calendar event. People who connected before this scope existed reconnect once to get the cleaner link.
 5. Under Credentials, create an **OAuth client ID** of type **Web application**.
 6. Add this exact **authorised redirect URI**:
 
@@ -103,7 +104,7 @@ Google sign-in works separately today. Google Meet needs an extra Calendar grant
 
 Notes:
 - Calendar events are created with `sendUpdates=none`, so Google does not email attendees.
-- Instant Meet links that do not use a calendar event are not built.
+- A meeting started now (not planned) gets a bare Meet space, with no entry in anyone's calendar. Planned meetings are calendar events.
 - If Google refuses a refresh, the person's connection is marked expired. They reconnect.
 
 ### Zoom (Server-to-Server OAuth)
@@ -134,7 +135,9 @@ Zoom uses one organisation app. Individual people do not connect separately.
 6. Copy the Tenant ID, Client ID and Client secret into Keys and connections, Microsoft Teams. Press Save, then Test connection.
 7. People need work or school accounts with the same email address as in PBS.
 
-Teams uses one organisation app. Per-person Microsoft connection is not built. Teams cannot delete online meetings created this way, so cancelling only stops PBS using the link.
+8. Optional, per person: in the app's Authentication page add the Web redirect URI `{APP_URL}/api/connections/microsoft/callback` and add the delegated permission **OnlineMeetings.ReadWrite** (Graph). Each person then presses **Connect my Microsoft account** in Keys and connections, and Teams meetings are created as them, with no application access policy needed. Without a connection, Teams uses the organisation app (steps 2 to 5). If a person's grant is revoked, PBS marks it expired and falls back to the organisation app.
+
+Teams uses the organisation app unless the person connected their own account. Teams cannot delete online meetings created this way, so cancelling only stops PBS using the link.
 
 ### Email (invitations and "Email the link")
 
@@ -200,3 +203,7 @@ Items for a teamspace with no table stay in review with a plain message. They ar
 - [ ] Guest security settings match what you want.
 - [ ] Each teamspace that gets action items has a task table.
 - [ ] Email is Off or Log while testing.
+
+## Limits
+
+Per-person limits on Ask, AI notes, link regeneration, creating meetings, client invites, link notices and email (5 a minute) are counted in the database, so they hold across restarts and several server processes. Windows are fixed one-minute blocks. "Email the link" and "Email invitation" also share the 30 emails per person per hour limit of the Send dialog, and take up to 25 people per click.
