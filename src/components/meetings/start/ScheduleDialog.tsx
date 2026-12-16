@@ -19,7 +19,8 @@ import { ClientPicker } from "./ClientPicker";
 import { ContextPicker, contextHint, contextInput, type ContextValue } from "./ContextPicker";
 import { kindLabel, MAX_OCCURRENCES, MEETING_KINDS, REMINDER_MINUTES, type MeetingKind } from "@/lib/meetings/options";
 import { PlatformNote, PlatformSelect, type PlatformChoice } from "./PlatformPicker";
-import { TemplateSelect, attendeesFor, autoTitle, checkboxClass, InfoTip, selectClass, stickyFooter, type MeetingFormContext, type StartContext } from "./StartDialog";
+import { InfoTip } from "@/components/ui/InfoTip";
+import { TemplateSelect, attendeesFor, autoTitle, checkboxClass, selectClass, stickyFooter, type MeetingFormContext, type StartContext } from "./StartDialog";
 
 const REPEATS = { none: "Does not repeat", day: "Daily", week: "Weekly", month: "Monthly" } as const;
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180];
@@ -140,8 +141,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
 
       {kind === "video" ? (
         <>
-          <Field label="Video platform">{(f) => <PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} />}</Field>
-          <PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} />
+          <Field label="Video platform">{(f) => <div className="flex flex-col items-start gap-2"><PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} /><PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} /></div>}</Field>
           {platform === "other" ? <Field label="Meeting link">{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
         </>
       ) : null}
@@ -199,7 +199,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
           {repeat !== "none" ? (
             <div className="grid grid-cols-2 gap-3">
               <Field label={`Every (${repeat === "day" ? "days" : repeat === "week" ? "weeks" : "months"})`}>{(f) => <Input {...f} type="number" min={1} max={30} value={every} onChange={(e) => setEvery(Math.max(1, Number(e.target.value) || 1))} className="num" />}</Field>
-              <Field label="Number of meetings" hint={`Up to ${MAX_OCCURRENCES}. Each is planned (and gets its own link) now.`}>{(f) => <Input {...f} type="number" min={2} max={MAX_OCCURRENCES} value={times} onChange={(e) => setTimes(Math.min(MAX_OCCURRENCES, Math.max(2, Number(e.target.value) || 2)))} className="num" />}</Field>
+              <Field label={<span className="inline-flex items-center gap-1">Number of meetings <InfoTip text={`Up to ${MAX_OCCURRENCES}. Each is planned (and gets its own link) now.`} /></span>}>{(f) => <Input {...f} type="number" min={2} max={MAX_OCCURRENCES} value={times} onChange={(e) => setTimes(Math.min(MAX_OCCURRENCES, Math.max(2, Number(e.target.value) || 2)))} className="num" />}</Field>
             </div>
           ) : null}
           <Field label="Time zone">
@@ -221,7 +221,9 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
           ) : null}
           <label className="flex items-start gap-2 text-sm text-ink-2">
             <input type="checkbox" className={checkboxClass} checked={autoTranscribe} onChange={(e) => setAutoTranscribe(e.target.checked)} />
-            Ask me to start transcribing when it begins (you still confirm the recording notice)
+            <span className="inline-flex items-center gap-1">
+              Prompt to transcribe <InfoTip text="Asks you to start transcribing when the meeting begins. You still confirm the recording notice." />
+            </span>
           </label>
       </>
 

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { cx } from "@/components/ui/cx";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import { InfoTip } from "@/components/ui/InfoTip";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { updateSettings } from "@/server/settings-actions";
 import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
@@ -23,16 +24,16 @@ export function usePlatformChoice(initial: PlatformChoice): [PlatformChoice, (p:
 /** The platforms as logo-only choices: the name is each one's accessible name and tooltip; "needs a key / connection" shows as a dot. */
 export function PlatformSelect({ value, onChange, platforms, id }: { value: PlatformChoice; onChange: (p: PlatformChoice) => void; platforms: PlatformState[]; id?: string }) {
   return (
-    <div id={id} role="radiogroup" aria-label="Video platform" className="flex flex-wrap gap-1.5">
+    <div id={id} role="radiogroup" aria-label="Video platform" style={{ "--n": platforms.length } as React.CSSProperties} className="grid w-full grid-cols-4 gap-1.5 sm:[grid-template-columns:repeat(var(--n),1fr)]">
       {platforms.map((p) => {
         const name = PLATFORM_LABEL[p.id];
         const full = p.state === "ready" ? name : `${name} (${stateText(p).toLowerCase()})`;
         const on = value === p.id;
         return (
           <Tooltip key={p.id} content={full}>
-            <button type="button" role="radio" aria-checked={on} aria-label={full} onClick={() => onChange(p.id)} className={cx("relative inline-flex h-11 min-w-11 items-center justify-center rounded-sm border px-2.5 min-[768px]:h-8 min-[768px]:min-w-9", on ? "border-(--accent-mark) bg-hover" : "border-line-input hover:bg-hover")}>
-              <ServiceLogo id={SERVICE_FOR[p.id]} size={20} decorative />
-              {p.state === "ready" ? null : <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-ink-3" />}
+            <button type="button" role="radio" aria-checked={on} aria-label={full} onClick={() => onChange(p.id)} className={cx("relative flex h-14 w-full min-w-0 items-center justify-center rounded-sm border px-2", on ? "border-(--accent-mark) bg-accent-soft ring-1 ring-(--accent-mark)" : "border-line-input hover:bg-hover")}>
+              <ServiceLogo id={SERVICE_FOR[p.id]} size={28} decorative className="max-w-full" />
+              {p.state === "ready" ? null : <span aria-hidden className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-ink-3" />}
             </button>
           </Tooltip>
         );
@@ -41,37 +42,28 @@ export function PlatformSelect({ value, onChange, platforms, id }: { value: Plat
   );
 }
 
-/** What to do when the chosen platform isn't ready; nothing for ready platforms. */
+/** What to do when the chosen platform isn't ready: a small logo link-button, the detail in its tooltip; nothing for ready platforms. */
 export function PlatformNote({ choice, platforms, isAdmin }: { choice: PlatformChoice; platforms: PlatformState[]; isAdmin: boolean }) {
   const p = platforms.find((x) => x.id === choice);
   if (!p || p.state === "ready") return null;
-  const link = "font-medium text-accent underline-offset-4 hover:underline";
+  const cls = "inline-flex h-8 items-center gap-1.5 rounded-sm border border-line-input px-2.5 text-sm font-medium text-accent hover:bg-hover";
+  const logo = <ServiceLogo id={SERVICE_FOR[p.id]} size={16} decorative />;
+  if (p.state === "needs_connection") {
+    const who = p.id === "webex" ? "webex" : "google";
+    return (
+      <Tooltip content={`Connect your account to create ${p.label} links. Without it the meeting has no link.`}>
+        <a href={`/api/connections/${who}?return=${encodeURIComponent("/meetings")}`} className={cls}>
+          {logo}Connect
+        </a>
+      </Tooltip>
+    );
+  }
+  if (!isAdmin) return <InfoTip text={`${p.label} isn't set up. Ask an admin to add its key in Settings ▸ Keys & connections. Without it the meeting has no link.`} />;
   return (
-    <p className="text-sm text-ink-3">
-      {p.state === "needs_connection" ? (
-        <>
-          <a href={`/api/connections/${p.id === "webex" ? "webex" : "google"}?return=${encodeURIComponent("/meetings")}`} className={cx(link, "inline-flex items-center gap-1.5")}>
-            <ServiceLogo id={p.id === "webex" ? "webex" : "google"} size={16} decorative />
-            Connect {p.id === "webex" ? "Webex" : "Google"}
-          </a>
-          <span className="sr-only"> to create {p.label} links</span>
-        </>
-      ) : (
-        <>
-          {isAdmin ? (
-            <>
-              Add your {p.label} key in{" "}
-              <Link href="/settings/organisation/keys" className={link}>
-                Settings ▸ Keys &amp; connections
-              </Link>
-              .
-            </>
-          ) : (
-            <>{p.label} isn&rsquo;t set up. Ask an admin to add its key in Settings ▸ Keys &amp; connections.</>
-          )}{" "}
-          Without it the meeting is created with no link.
-        </>
-      )}
-    </p>
+    <Tooltip content={`Add your ${p.label} key in Settings ▸ Keys & connections. Without it the meeting has no link.`}>
+      <Link href="/settings/organisation/keys" className={cls}>
+        {logo}Set up
+      </Link>
+    </Tooltip>
   );
 }

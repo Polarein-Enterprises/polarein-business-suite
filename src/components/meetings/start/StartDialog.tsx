@@ -22,6 +22,7 @@ import { acquireCapture, canRecordOnline, hasMicrophone, NO_MIC, ONLINE_NEEDS_CH
 import { AttendeePicker, type Attendee, type Person } from "./AttendeePicker";
 import type { PageRef } from "./PagePicker";
 import { ClientPicker } from "./ClientPicker";
+import { InfoTip } from "@/components/ui/InfoTip";
 import { ContextPicker, contextHint, contextInput, type ContextValue } from "./ContextPicker";
 import { PlatformNote, PlatformSelect, type PlatformChoice, type PlatformState } from "./PlatformPicker";
 
@@ -44,15 +45,7 @@ export const checkboxClass = "mt-0.5 size-4 shrink-0 accent-(--accent)";
 export const stickyFooter = "sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-wrap items-center gap-2 border-t border-line bg-overlay px-5 py-3 sm:-mx-6 sm:-mb-6 sm:px-6";
 
 /** A small (i) whose text lives in a tooltip, for help that would otherwise be a line under a field. */
-export function InfoTip({ text }: { text: string }) {
-  return (
-    <Tooltip content={text}>
-      <button type="button" aria-label={text} className="inline-flex size-5 items-center justify-center rounded-full text-ink-3 hover:text-ink">
-        <IconInfo size={14} />
-      </button>
-    </Tooltip>
-  );
-}
+export { InfoTip };
 
 const CAPTURE_HELP = "Join Meet, Teams or Zoom in a Chrome or Edge tab, pick that tab and tick “Also share tab audio”. Desktop apps: share the screen with system audio (Windows, ChromeOS; not Mac). Safari and Firefox can't share sound: use Chrome or Edge, or upload a recording. Your mic is saved as you; others are split into Speaker 1, 2 … when you stop.";
 const RECORDING_MESSAGE = "This meeting is being recorded";
@@ -181,8 +174,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, platforms, is
 
       {mode === "online" ? (
       <div className="flex flex-col gap-1.5">
-        <Field label="Video link">{(f) => <PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} />}</Field>
-        <PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} />
+        <Field label="Video link">{(f) => <div className="flex flex-col items-start gap-2"><PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} /><PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} /></div>}</Field>
         {platform === "other" ? <Field label="Meeting link">{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
       </div>
       ) : null}
@@ -198,9 +190,9 @@ function StartForm({ templates, people, defaultLanguage, timeZone, platforms, is
               { value: "online", label: "Online", title: "The meeting tab and your microphone", disabled: !online },
             ]}
           />
-          {mode === "online" ? <InfoTip text={CAPTURE_HELP} /> : null}
+          {mode === "online" ? <InfoTip text={CAPTURE_HELP} /> : !online ? <InfoTip text={ONLINE_NEEDS_CHROME} /> : null}
         </div>
-        {!online ? <p className="text-sm text-ink-3">{ONLINE_NEEDS_CHROME}</p> : null}
+        
       </fieldset>
 
       <div className="grid gap-4 sm:grid-cols-2">

@@ -6,6 +6,7 @@
  * organisation lets share with clients, and only when there is a guest account to pick; nothing is sent to them.
  */
 import { useEffect, useState } from "react";
+import { InfoTip } from "@/components/ui/InfoTip";
 import { getPickerData } from "@/server/meeting-actions";
 
 type Client = { id: string; name: string; email: string };
@@ -21,7 +22,7 @@ export function ClientPicker({ value, onChange }: { value: string[]; onChange: (
   const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
   return (
     <fieldset className="flex flex-col gap-1.5">
-      <legend className="mb-1 text-sm font-medium text-ink-2">Clients</legend>
+      <legend className="mb-1 inline-flex items-center gap-1 text-sm font-medium text-ink-2">Clients <InfoTip text="Clients see the summary, action items, agenda and join link. Change what they see in Share." /></legend>
       <div className="flex flex-col">
         {clients.map((c) => (
           <label key={c.id} className="flex min-h-8 cursor-pointer items-center gap-2 text-base text-ink-2">
@@ -31,7 +32,6 @@ export function ClientPicker({ value, onChange }: { value: string[]; onChange: (
           </label>
         ))}
       </div>
-      <p className="text-sm text-ink-3">Clients see the summary, action items, agenda and join link. Change what they see in Share.</p>
     </fieldset>
   );
 }

@@ -9,7 +9,7 @@ import { LOGOS } from "./serviceLogos";
  * Pass `decorative` when the service name is written next to it; otherwise the name is its accessible name and tooltip.
  */
 export type ServiceId = keyof typeof LOGOS | "link" | "phone";
-export type ServiceSize = 16 | 20 | 24;
+export type ServiceSize = 16 | 20 | 24 | 28;
 
 /** Provider ids PBS stores (credentials, meetings, speech) to the logo that stands for them. */
 export const SERVICE_FOR: Record<string, ServiceId> = { google: "google_meet", google_meet: "google_meet", teams: "teams", microsoft: "teams", zoom: "zoom", webex: "webex", jitsi: "jitsi", other: "link", anthropic: "anthropic", deepgram: "deepgram", sarvam: "sarvam", whisper: "openai" };
