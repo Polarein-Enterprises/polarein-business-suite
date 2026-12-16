@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconClose } from "@/components/ui/icons";
+import { rankPeople } from "@/lib/people-search";
 import { pick, selectAll, step, type Selection } from "./select";
 
 export type PickPerson = { id: string; name: string; email?: string; guest?: boolean };
@@ -50,8 +51,7 @@ export function PeopleSelect({
   const uid = useId();
   const pool = useMemo(() => people.filter((p) => !exclude?.has(p.id)), [people, exclude]);
   const shown = useMemo(() => {
-    const n = q.trim().toLowerCase();
-    return n ? pool.filter((p) => `${p.name} ${p.email ?? ""}`.toLowerCase().includes(n)) : pool;
+    return rankPeople(pool, q, (p) => [p.name, p.email ?? ""]);
   }, [pool, q]);
   const order = useMemo(() => shown.map((p) => p.id), [shown]);
   const byId = useMemo(() => new Map(pool.map((p) => [p.id, p])), [pool]);
