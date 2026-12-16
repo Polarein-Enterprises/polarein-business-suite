@@ -182,17 +182,6 @@ function StartForm({ templates, people, defaultLanguage, timeZone, platforms, is
           ]}
         />
         {!online ? <p className="text-sm text-ink-3">{ONLINE_NEEDS_CHROME}</p> : null}
-        {mode === "online" ? (
-          <div className="flex flex-wrap items-center gap-2 text-sm text-ink-3">
-            <Button
-              size="sm"
-              icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-              onClick={() => void navigator.clipboard.writeText(RECORDING_MESSAGE).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
-            >
-              {copied ? "Copied" : "Copy recording message"}
-            </Button>
-          </div>
-        ) : null}
       </fieldset>
 
       <details className="group border-t border-line pt-3">
@@ -211,6 +200,16 @@ function StartForm({ templates, people, defaultLanguage, timeZone, platforms, is
           </div>
           <ClientPicker value={clients} onChange={setClients} />
           <Field label="Where it lives" hint={contextHint(context)}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
+          {mode === "online" ? (
+            <Button
+              size="sm"
+              className="self-start"
+              icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+              onClick={() => void navigator.clipboard.writeText(RECORDING_MESSAGE).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
+            >
+              {copied ? "Copied" : "Copy recording notice for the chat"}
+            </Button>
+          ) : null}
           {["zoom", "teams", "webex"].includes(platform) ? (
             <label className="flex items-start gap-2 text-sm text-ink-2">
               <input type="checkbox" className={checkboxClass} checked={waitingRoom} onChange={(e) => setWaitingRoom(e.target.checked)} />
