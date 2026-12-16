@@ -272,7 +272,8 @@ export function TransferOwner({ view, open, onOpenChange, fail, onDone }: { view
  * path for dragging the link chip onto a person. With `email`, the opt-in "Email the link…" for people who already have
  * access; it appears only when the organisation has email set up.
  */
-export function ShareLinkTo({ view, fail, email, onSaid }: { view: View; fail: (m: string) => void; email?: boolean; onSaid: (m: string) => void }) {
+export function ShareLinkTo({ view, fail, email: emailProp, invite, onSaid }: { view: View; fail: (m: string) => void; email?: boolean; invite?: boolean; onSaid: (m: string) => void }) {
+  const email = emailProp || invite;
   const picker = usePicker(fail);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -286,7 +287,7 @@ export function ShareLinkTo({ view, fail, email, onSaid }: { view: View; fail: (
   const go = async (ids: string[]) => {
     setBusy(true);
     if (email) {
-      const r = await act(emailJoinLink(view.id, ids), fail);
+      const r = await act(emailJoinLink(view.id, ids, Boolean(invite)), fail);
       if (r) onSaid(`Emailed ${r.emailed} ${r.emailed === 1 ? "person" : "people"}${r.failed ? `, ${r.failed} failed` : ""}.`);
     } else {
       const m = await sendLink(view.id, ids, fail);
@@ -300,14 +301,14 @@ export function ShareLinkTo({ view, fail, email, onSaid }: { view: View; fail: (
       open={open}
       onOpenChange={(o) => (setOpen(o), o && !email && picker.load())}
       className="w-80 p-2"
-      trigger={<Button size="sm" variant="ghost">{email ? "Email the link…" : "Share link to…"}</Button>}
+      trigger={<Button size="sm" variant="ghost">{invite ? "Email invitation…" : email ? "Email the link…" : "Share link to…"}</Button>}
     >
       {people.length || email ? (
         <PeopleSelect
           people={people}
           busy={busy}
-          confirmLabel={(n) => (n ? `${email ? "Email" : "Send to"} ${n} ${n === 1 ? "person" : "people"}` : email ? "Email" : "Send")}
-          hint={email ? "Sent only to people who already have access, with your email set-up. Nothing is sent until you press the button." : "Sends an in-app note. People not on the meeting are asked about first."}
+          confirmLabel={(n) => (n ? `${invite ? "Invite" : email ? "Email" : "Send to"} ${n} ${n === 1 ? "person" : "people"}` : email ? "Email" : "Send")}
+          hint={invite ? "Sends the date, time and link with a calendar file, only to people who already have access. Nothing is sent until you press the button." : email ? "Sent only to people who already have access, with your email set-up. Nothing is sent until you press the button." : "Sends an in-app note. People not on the meeting are asked about first."}
           onConfirm={(ids) => void go(ids)}
         />
       ) : (

@@ -1,5 +1,5 @@
 /* 7.3 phase F: a planned meeting as an iCalendar event the person can add to any calendar. Pure. No attendees are listed, so no calendar app invites anyone. */
-const esc = (t: string) => t.replace(/\\/g, "\\\\").replace(/;/g, "\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+const esc = (t: string) => t.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 const utc = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 /** Lines over 75 bytes fold onto continuation lines (RFC 5545), cutting on characters, not bytes. */
 function fold(line: string): string {

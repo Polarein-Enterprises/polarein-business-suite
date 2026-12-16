@@ -12,7 +12,7 @@ import { open, seal } from "../secret-box";
 
 type Fetch = typeof fetch;
 export type PlatformCtx = { workspaceId: string; userId: string; email: string };
-export type LinkInput = { title: string; startsAt: Date; endsAt: Date; timeZone: string; attendeeEmails: string[] };
+export type LinkInput = { title: string; startsAt: Date; endsAt: Date; timeZone: string; attendeeEmails: string[]; /** Started now (not planned): Google Meet then makes a bare space instead of a calendar event. */ instant?: boolean };
 export type LinkResult =
   | { ok: true; joinUrl: string; platformMeetingId: string; externalEventId?: string; externalCalendarId?: string }
   | { ok: false; reason: "needs_key" | "needs_connection" | "failed"; message: string };
@@ -25,7 +25,8 @@ const { userConnections: uc } = schema;
 
 /* Google: the person's connection ------------------------------------------------------------------------------ */
 
-export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/calendar.events"];
+export const MEET_SPACE_SCOPE = "https://www.googleapis.com/auth/meetings.space.created";
+export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/calendar.events", MEET_SPACE_SCOPE];
 const connection = async (ctx: PlatformCtx) => (await db.select().from(uc).where(and(eq(uc.userId, ctx.userId), eq(uc.provider, "google"))))[0] ?? null;
 
 /** A valid access token for the person, refreshed when it is about to expire; marks the connection expired on invalid_grant. */
@@ -50,6 +51,40 @@ export async function googleAccessToken(ctx: PlatformCtx, f: Fetch = fetch): Pro
   } catch {
     return { ok: false, reason: "failed", message: "Your Google connection can't be read. Connect Google again." };
   }
+}
+
+/* Microsoft: the person's own connection (optional; without it Teams uses the organisation's app) ------------------ */
+
+export const MS_SCOPES = ["openid", "email", "offline_access", "https://graph.microsoft.com/OnlineMeetings.ReadWrite"];
+
+/** The person's delegated Microsoft token, refreshed when about to expire; null when they have not connected. An expired grant marks the connection expired and returns null so the organisation app takes over. */
+export async function microsoftAccessToken(ctx: PlatformCtx, f: Fetch = fetch): Promise<string | null> {
+  const cred = await getCredential(ctx.workspaceId, "microsoft");
+  const [c] = await db.select().from(uc).where(and(eq(uc.userId, ctx.userId), eq(uc.provider, "microsoft")));
+  if (!cred || !c || c.status !== "connected" || !c.refreshSealed) return null;
+  try {
+    if (c.accessSealed && c.expiresAt && c.expiresAt.getTime() - Date.now() > 60_000) return open(c.accessSealed);
+    const r = await f(ENDPOINTS.msToken(cred.values.tenantId), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: open(c.refreshSealed), client_id: cred.values.clientId, client_secret: cred.values.clientSecret, scope: MS_SCOPES.join(" ") }).toString(), signal: AbortSignal.timeout(15_000) });
+    const j = (await r.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
+    if (!r.ok || !j.access_token) {
+      if (j.error === "invalid_grant") await db.update(uc).set({ status: "expired", lastError: "Microsoft no longer accepts this connection.", updatedAt: new Date() }).where(eq(uc.id, c.id));
+      return null;
+    }
+    await db.update(uc).set({ accessSealed: seal(j.access_token), ...(j.refresh_token ? { refreshSealed: seal(j.refresh_token) } : {}), expiresAt: new Date(Date.now() + (j.expires_in ?? 3600) * 1000), updatedAt: new Date() }).where(eq(uc.id, c.id));
+    return j.access_token;
+  } catch {
+    return null;
+  }
+}
+
+/** Where to call Graph and with which token: the person's own (`/me`) when connected, else the organisation app acting for their email. */
+async function graphFor(ctx: PlatformCtx, f: Fetch): Promise<{ ok: true; base: string; token: string } | { ok: false; message: string; reason: "needs_key" | "failed" }> {
+  const own = await microsoftAccessToken(ctx, f);
+  if (own) return { ok: true, base: "https://graph.microsoft.com/v1.0/me", token: own };
+  const cred = await getCredential(ctx.workspaceId, "microsoft");
+  if (!cred) return { ok: false, reason: "needs_key", message: KEYS.replace("{p}", "Microsoft Teams") };
+  const t = await msToken(cred.values, f);
+  return t.ok ? { ok: true, base: `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(ctx.email)}`, token: t.token } : { ok: false, reason: "failed", message: t.message };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -100,6 +135,14 @@ const google: MeetingPlatform = {
     const t = await googleAccessToken(ctx, f);
     if (!t.ok) return t;
     const auth = { authorization: `Bearer ${t.token}`, "content-type": "application/json" };
+    // A meeting started now needs no calendar event: a Meet space (no entry in anyone's calendar). Connections made before this scope existed, and any Meet API refusal, use the Calendar path below.
+    if (m.instant && (await connection(ctx))?.scopes.includes(MEET_SPACE_SCOPE)) {
+      try {
+        const sr = await f("https://meet.googleapis.com/v2/spaces", { method: "POST", headers: auth, body: "{}", signal: AbortSignal.timeout(20_000) });
+        const sp = sr.ok ? ((await sr.json().catch(() => ({}))) as { name?: string; meetingUri?: string }) : {};
+        if (sp.meetingUri?.startsWith("https://meet.google.com/")) return { ok: true, joinUrl: sp.meetingUri, platformMeetingId: sp.name ?? "" };
+      } catch {}
+    }
     try {
       const body = {
         summary: m.title,
@@ -222,21 +265,22 @@ const zoom: MeetingPlatform = {
 const teams: MeetingPlatform = {
   id: "teams",
   label: PLATFORM_LABEL.teams,
-  availability: async (ctx) => ((await getCredential(ctx.workspaceId, "microsoft")) ? { state: "ready", hint: "Connected by your admin" } : { state: "needs_key", hint: "Add your Microsoft Teams key in Settings ▸ Keys & connections" }),
+  availability: async (ctx) => {
+    if (!(await getCredential(ctx.workspaceId, "microsoft"))) return { state: "needs_key", hint: "Add your Microsoft Teams key in Settings ▸ Keys & connections" };
+    return (await microsoftAccessToken(ctx)) ? { state: "ready", hint: "Your Microsoft account" } : { state: "ready", hint: "Connected by your admin" };
+  },
   async createLink(ctx, m, f = fetch) {
-    const cred = await getCredential(ctx.workspaceId, "microsoft");
-    if (!cred) return needKey("Microsoft Teams");
-    const t = await msToken(cred.values, f);
-    if (!t.ok) return failed(t.message);
+    const g = await graphFor(ctx, f);
+    if (!g.ok) return g.reason === "needs_key" ? needKey("Microsoft Teams") : failed(g.message);
     try {
-      const r = await f(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(ctx.email)}/onlineMeetings`, {
+      const r = await f(`${g.base}/onlineMeetings`, {
         method: "POST",
-        headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${g.token}`, "content-type": "application/json" },
         body: JSON.stringify({ subject: m.title, startDateTime: m.startsAt.toISOString(), endDateTime: m.endsAt.toISOString() }),
         signal: AbortSignal.timeout(20_000),
       });
       const j = (await r.json().catch(() => ({}))) as { id?: string; joinWebUrl?: string };
-      if (r.status === 403) return failed("Microsoft refused: the app needs the OnlineMeetings.ReadWrite.All permission and an application access policy for this person.");
+      if (r.status === 403) return failed(g.base.endsWith("/me") ? "Microsoft refused: your account may not be allowed to create Teams meetings." : "Microsoft refused: the app needs the OnlineMeetings.ReadWrite.All permission and an application access policy for this person. Or connect your own Microsoft account in Keys & connections.");
       if (!r.ok || !j.joinWebUrl) return failed(`Microsoft couldn't create the Teams meeting for ${ctx.email}. Try again.`);
       return { ok: true, joinUrl: j.joinWebUrl, platformMeetingId: j.id ?? "" };
     } catch {
@@ -245,12 +289,10 @@ const teams: MeetingPlatform = {
   },
   async updateLink(ctx, ref, m, f = fetch) {
     if (!ref.platformMeetingId) return { ok: true };
-    const cred = await getCredential(ctx.workspaceId, "microsoft");
-    if (!cred) return { ok: false, message: "Microsoft Teams isn't set up, so the Teams meeting wasn't updated." };
-    const tk = await msToken(cred.values, f);
-    if (!tk.ok) return { ok: false, message: tk.message };
+    const g = await graphFor(ctx, f);
+    if (!g.ok) return { ok: false, message: g.reason === "needs_key" ? "Microsoft Teams isn't set up, so the Teams meeting wasn't updated." : g.message };
     try {
-      const r = await f(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(ctx.email)}/onlineMeetings/${encodeURIComponent(ref.platformMeetingId)}`, { method: "PATCH", headers: { authorization: `Bearer ${tk.token}`, "content-type": "application/json" }, body: JSON.stringify({ subject: m.title, startDateTime: m.startsAt.toISOString(), endDateTime: m.endsAt.toISOString() }), signal: AbortSignal.timeout(20_000) });
+      const r = await f(`${g.base}/onlineMeetings/${encodeURIComponent(ref.platformMeetingId)}`, { method: "PATCH", headers: { authorization: `Bearer ${g.token}`, "content-type": "application/json" }, body: JSON.stringify({ subject: m.title, startDateTime: m.startsAt.toISOString(), endDateTime: m.endsAt.toISOString() }), signal: AbortSignal.timeout(20_000) });
       return r.ok ? { ok: true } : { ok: false, message: "Microsoft didn't accept the change. The meeting changed here but not there." };
     } catch {
       return unreachable("Microsoft");

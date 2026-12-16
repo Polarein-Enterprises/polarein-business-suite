@@ -55,6 +55,32 @@ export function routeItem(i: RouteInput): Route {
   return { teamspaceId: null, reason: "Pick a team: the meeting and the assignee don't point to one" };
 }
 
+/* AI tie-break: only when the rules above found no team. Claude sees the item text, its project words and the team names, nothing else. */
+export const TIEBREAK_TOOL = {
+  name: "choose_teamspace",
+  description: "Pick the team an action item belongs to, or none when the text doesn't make it clear.",
+  input_schema: { type: "object", properties: { teamspace: { type: "integer", description: "The number of the team, or 0 for none" }, reason: { type: "string", description: "One short sentence" } }, required: ["teamspace"] },
+};
+export function tieBreakRequest(model: string, i: { text: string; projectHint?: string | null }, teamspaces: RouteTeamspace[]) {
+  return {
+    model,
+    tool: TIEBREAK_TOOL.name,
+    max_tokens: 200,
+    system: "You route action items from meetings to teams. Pick a team only when the item clearly belongs to it; otherwise answer 0. Never invent a team.",
+    tools: [TIEBREAK_TOOL],
+    tool_choice: { type: "tool" as const, name: TIEBREAK_TOOL.name },
+    messages: [{ role: "user" as const, content: `Action item: ${i.text}\n${i.projectHint ? `Project words: ${i.projectHint}\n` : ""}Teams:\n${teamspaces.map((t, n) => `${n + 1}. ${t.name}`).join("\n")}` }],
+  };
+}
+/** The chosen team, or null for "none", a number that isn't in the list, or garbage. */
+export function parseTieBreak(input: unknown, teamspaces: RouteTeamspace[]): Route | null {
+  const o = (input ?? {}) as { teamspace?: unknown; reason?: unknown };
+  const t = Number.isInteger(o.teamspace) ? teamspaces[(o.teamspace as number) - 1] : undefined;
+  if (!t) return null;
+  const why = typeof o.reason === "string" ? o.reason.trim().slice(0, 160) : "";
+  return { teamspaceId: t.id, reason: `Suggested by AI: ${why || `the item fits ${t.name}`}` };
+}
+
 /* Task tables: which database is a teamspace's, and how its columns map (plan 7.2). Also pure. ---------------------- */
 /** A database "named like Tasks": exact "Tasks"/"Task" first, then the shortest title with the word. Salary and restricted pages are filtered by the caller. */
 export function pickTasksTable<T extends { id: string; title: string }>(dbs: T[]): T | null {

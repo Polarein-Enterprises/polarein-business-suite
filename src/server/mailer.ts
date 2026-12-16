@@ -46,7 +46,7 @@ export async function sentLastHour(senderId: string) {
   return r?.n ?? 0;
 }
 
-export type Mail = { to: string; subject: string; html: string; text: string };
+export type Mail = { to: string; subject: string; html: string; text: string; attachments?: { filename: string; content: string; contentType: string }[] };
 /** `redact`: a secret in the mail (a sign-in link) that the outbox row stores as "[redacted]". */
 export type MailMeta = { workspaceId: string; senderId: string; replyTo?: { name: string; address: string }; pageId?: string | null; itemRef: string; redact?: string };
 
@@ -70,7 +70,7 @@ export async function deliver(cfg: EmailConfig, mails: Mail[], meta: MailMeta) {
         socketTimeout: 20_000,
       });
       send = async (m) => {
-        await transport.sendMail({ from: { name: s.fromName || "PBS", address: s.fromAddress }, to: m.to, replyTo: meta.replyTo, subject: m.subject, text: m.text, html: m.html });
+        await transport.sendMail({ from: { name: s.fromName || "PBS", address: s.fromAddress }, to: m.to, replyTo: meta.replyTo, subject: m.subject, text: m.text, html: m.html, attachments: m.attachments });
       };
     } catch (e) {
       setupError = e instanceof Error ? e.message : "Couldn't set up SMTP.";

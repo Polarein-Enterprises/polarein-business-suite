@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Input, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { maskedHint, PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
-import { disconnectGoogle, removeKeys, saveKeys, testKeys } from "@/server/integration-actions";
+import { disconnectGoogle, disconnectMicrosoft, removeKeys, saveKeys, testKeys } from "@/server/integration-actions";
 import type { IntegrationView } from "@/server/integrations";
 import { updateMeetingSettings } from "@/server/meeting-actions";
 
@@ -22,6 +22,8 @@ export type KeysProps = {
   storageDir: string;
   redirectUri: string;
   google: { email: string | null; status: string } | null;
+  microsoft: { email: string | null; status: string } | null;
+  microsoftRedirectUri: string;
   defaultPlatform: PlatformId;
   connect: string | null;
 };
@@ -34,12 +36,12 @@ const GROUPS: [IntegrationView["group"], string][] = [
 ];
 const STATE: Record<IntegrationView["state"], string> = { empty: "Not set up", saved: "Saved", env: "Environment variable", unreadable: "Enter again" };
 
-export function KeysConnections({ initial, email, storageDir, redirectUri, google, defaultPlatform, connect }: KeysProps) {
+export function KeysConnections({ initial, email, storageDir, redirectUri, google, microsoft, microsoftRedirectUri, defaultPlatform, connect }: KeysProps) {
   const router = useRouter();
   const [views, setViews] = useState(initial);
   const [platform, setPlatform] = useState(defaultPlatform);
   const [pending, start] = useTransition();
-  const [note, setNote] = useState<string | null>(connect === "google" ? "Google connected." : connect === "failed" ? "Google didn't connect. Try again." : connect === "no-key" ? "Add the Google OAuth client first." : null);
+  const [note, setNote] = useState<string | null>(connect === "google" ? "Google connected." : connect === "failed" ? "Google didn't connect. Try again." : connect === "no-key" ? "Add the Google OAuth client first." : connect === "microsoft" ? "Microsoft connected." : connect === "failed-microsoft" ? "Microsoft didn't connect. Try again." : connect === "no-key-microsoft" ? "Add the Microsoft app details first." : null);
   const savePlatform = (p: PlatformId) => {
     setPlatform(p);
     start(async () => {
@@ -68,7 +70,7 @@ export function KeysConnections({ initial, email, storageDir, redirectUri, googl
             {views
               .filter((v) => v.group === g)
               .map((v) => (
-                <Provider key={v.id} v={v} onViews={setViews} redirectUri={redirectUri} google={google} onDone={() => router.refresh()} />
+                <Provider key={v.id} v={v} onViews={setViews} redirectUri={redirectUri} google={google} microsoft={microsoft} microsoftRedirectUri={microsoftRedirectUri} onDone={() => router.refresh()} />
               ))}
             {g === "video" ? (
               <div className="flex flex-col gap-2 py-4">
@@ -111,7 +113,7 @@ export function KeysConnections({ initial, email, storageDir, redirectUri, googl
   );
 }
 
-function Provider({ v, onViews, redirectUri, google, onDone }: { v: IntegrationView; onViews: (v: IntegrationView[]) => void; redirectUri: string; google: KeysProps["google"]; onDone: () => void }) {
+function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirectUri, onDone }: { v: IntegrationView; onViews: (v: IntegrationView[]) => void; redirectUri: string; google: KeysProps["google"]; microsoft: KeysProps["microsoft"]; microsoftRedirectUri: string; onDone: () => void }) {
   const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(v.fields.filter((f) => !f.secret).map((f) => [f.key, f.value])));
   const [replacing, setReplacing] = useState<Record<string, boolean>>({});
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
@@ -200,6 +202,30 @@ function Provider({ v, onViews, redirectUri, google, onDone }: { v: IntegrationV
               </Button>
             ) : (
               <span>Save the client ID and secret to connect your Google account.</span>
+            )}
+          </div>
+        </div>
+      ) : null}
+      {v.id === "microsoft" ? (
+        <div className="flex flex-col gap-2 text-sm text-ink-3">
+          <p>
+            To let each person create Teams meetings as themselves, add this redirect address to the app (Authentication, Web) and the delegated permission OnlineMeetings.ReadWrite:{" "}
+            <code className="rounded-xs bg-hover px-1 text-xs break-all">{microsoftRedirectUri}</code>
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {microsoft?.status === "connected" ? (
+              <>
+                <span className="text-ink-2">Your account{microsoft.email ? `: ${microsoft.email}` : ""} is connected.</span>
+                <Button size="sm" variant="secondary" onClick={() => start(async () => void (await disconnectMicrosoft(), onDone()))}>
+                  Disconnect
+                </Button>
+              </>
+            ) : v.state === "saved" || v.state === "env" ? (
+              <Button size="sm" variant="secondary" onClick={() => (window.location.href = "/api/connections/microsoft?return=/settings/organisation/keys")}>
+                Connect my Microsoft account
+              </Button>
+            ) : (
+              <span>Save the tenant ID, client ID and secret to connect your Microsoft account. Without it Teams meetings use the organisation&rsquo;s app.</span>
             )}
           </div>
         </div>

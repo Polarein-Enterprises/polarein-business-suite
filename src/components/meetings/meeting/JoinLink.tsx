@@ -86,6 +86,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
         ) : null}
         {canEdit ? <ShareLinkTo view={view} fail={fail} onSaid={setShared} /> : null}
         {canEdit ? <ShareLinkTo view={view} fail={fail} email onSaid={setShared} /> : null}
+        {canEdit && m.status === "scheduled" ? <ShareLinkTo view={view} fail={fail} invite onSaid={setShared} /> : null}
         {canEdit ? (
           <>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void create()}>
@@ -129,6 +130,8 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
         </Button>
       ) : null}
       {canEdit ? chooser(m.platformStatus === "none" ? "Add a video link" : "Use another platform") : null}
+      {canEdit && m.status === "scheduled" ? <ShareLinkTo view={view} fail={fail} invite onSaid={setShared} /> : null}
+      {shared ? <span role="status" className="text-sm text-ink-3">{shared}</span> : null}
     </div>
   );
 }
