@@ -9,6 +9,13 @@ import { hintOf, providerDef, type ProviderDef } from "../lib/integrations";
 import { db, schema } from "./db";
 import { open, seal } from "./secret-box";
 
+/** The Messages endpoint. ANTHROPIC_BASE_URL may be a base (https://api.anthropic.com, as the SDKs and Claude Code set it) or the full endpoint. */
+export const messagesUrl = () => {
+  const b = (process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com").replace(/\/+$/, "");
+  return b.endsWith("/v1/messages") ? b : `${b}/v1/messages`;
+};
+
+
 const { integrationCredentials: ic, auditLog } = schema;
 type Provider = (typeof schema.INTEGRATION_PROVIDERS)[number];
 type Fetch = typeof fetch;
@@ -169,7 +176,7 @@ export async function removeIntegration(workspaceId: string, actorId: string, pr
 /* Provider calls: tokens, and the harmless "test connection" ------------------------------------------------- */
 
 export const ENDPOINTS = {
-  anthropicModels: () => (process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com/v1/messages").replace(/\/messages$/, "/models"),
+  anthropicModels: () => messagesUrl().replace(/\/messages$/, "/models"),
   googleToken: "https://oauth2.googleapis.com/token",
   zoomToken: "https://zoom.us/oauth/token",
   webexToken: "https://webexapis.com/v1/access_token",

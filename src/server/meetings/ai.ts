@@ -2,7 +2,7 @@
  * 7.3 Claude Messages API client (fetch, no SDK). The key comes from src/server/integrations.ts (saved key, else ANTHROPIC_API_KEY), server-side only; requests and
  * answers are never logged. Errors become ClaudeError with a plain message and whether a retry may help.
  */
-import { getCredential } from "../integrations";
+import { getCredential, messagesUrl } from "../integrations";
 
 /** Is there an Anthropic key (saved in Settings ▸ Keys & connections, else ANTHROPIC_API_KEY)? */
 export const aiConfigured = async (workspaceId: string) => Boolean(await getCredential(workspaceId, "anthropic"));
@@ -24,7 +24,7 @@ export async function callTool(workspaceId: string, { tool, ...body }: { tool: s
   if (!key) throw new ClaudeError("Summaries need an AI key. An Admin can add it in Settings ▸ Keys & connections.", false);
   let res: Response;
   try {
-    res = await fetchImpl(process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com/v1/messages", {
+    res = await fetchImpl(messagesUrl(), {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       body: JSON.stringify(body),
