@@ -18,7 +18,7 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dn
 import { CSS } from "@dnd-kit/utilities";
 import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
 import { updatePageMeta } from "@/server/actions";
-import { addProp, changePropType, deleteProp, inspectPropImpact, restoreTitleColumn, setCell, setTitleColumn, updateProp } from "@/server/database-actions";
+import { addProp, changePropType, deleteProp, duplicateProp, inspectPropImpact, restoreTitleColumn, setCell, setTitleColumn, updateProp } from "@/server/database-actions";
 import { Dialog } from "@/components/ui/Dialog";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { pasteRelationLinks, setRelationLinks } from "@/server/relation-actions";
@@ -46,7 +46,7 @@ import type { TableRow } from "@/server/views";
 import { Cell, OptionChip, TitleInput, TYPE_ICON } from "../cells";
 import { CalcCell } from "../toolbar/CalcFooter";
 import { PropEditor, PropTableContext } from "../PropEditor";
-import { PropGlyph, PropNameField, takePendingRename } from "../PropLabel";
+import { carryRename, isOptimisticId, PropGlyph, PropNameField, takeCarry, takePendingRename } from "../PropLabel";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { tableChanged } from "@/components/editor/components/data";
@@ -157,7 +157,7 @@ export function TableView(view: ViewProps) {
   const frozenN = pinned ? Math.max(spec.frozen, 1) : spec.frozen;
   const openColId = (spec.titleView?.openPropId && cols.some((c) => c.id === spec.titleView!.openPropId) ? spec.titleView.openPropId : (cols.find((c) => c.id === primary?.id) ?? cols[0])?.id) ?? null;
   const [titleDialog, setTitleDialog] = useState(false);
-  const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro, databaseId, dbLocked });
+  const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro, databaseId, dbLocked, setSpec, specReadOnly });
   const schemaLocked = ro || dbLocked;
   // Present (PageMode.tsx): cells can't be edited but their links still open, and the layout keeps its space.
   const pm = usePageMode();
@@ -1168,7 +1168,7 @@ export function TableView(view: ViewProps) {
               </PropTableContext.Provider>
               {!schemaLocked ? (
                 <th scope="col" data-add-col className="h-8 p-0">
-                  <AddColumn props={state.props} onAdd={(name, type) => addPropRow(act, databaseId, name, type)} />
+                  <AddColumn props={state.props} onAdd={(name, type, hint) => addPropRow(act, databaseId, name, type, hint)} />
                 </th>
               ) : (
                 <th scope="col" className="h-8 p-0" />
@@ -1402,8 +1402,8 @@ function ColumnMenu({
   // The table action bar asks this column's menu to open its type list or start a delete.
   useEffect(() => {
     const h = (e: Event) => {
-      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" }>).detail;
-      if (d.propId !== prop.id) return;
+      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" | "rename"; kind?: string }>).detail;
+      if (d.propId !== prop.id || (d.action === "rename" && d.kind !== "column")) return;
       setOpen(true);
       if (d.action === "delete") askDelete();
     };
@@ -1411,12 +1411,22 @@ function ColumnMenu({
     return () => window.removeEventListener("pbs:col-action", h);
   });
   useEffect(() => {
-    if (!schemaLocked && takePendingRename(prop.id)) (setName(prop.name), (cancelled.current = false), setOpen(true)); // just added: name it now
+    if (!schemaLocked && takePendingRename(prop.id, "column")) (setName(prop.name), (cancelled.current = false), setOpen(true)); // just added: name it now
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prop.id]);
+  const live = useRef({ open, name });
+  live.current = { open, name };
+  useEffect(() => {
+    if (isOptimisticId(prop.id)) return () => void (live.current.open && carryRename(live.current.name, false, "column")); // replaced by the real column while naming
+    const c = schemaLocked ? null : takeCarry("column");
+    if (c?.commit) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${c.name}" instead:`, () => onRename(c.name), "rename");
+    else if (c) (setName(c.name), (cancelled.current = false), setOpen(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prop.id]);
   const commit = () => {
     const n = name.trim();
-    if (n && n !== prop.name) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${n}" instead:`, () => onRename(n), "rename");
+    if (n && n !== prop.name && isOptimisticId(prop.id)) carryRename(n, true, "column"); // not saved yet: the real column applies it
+    else if (n && n !== prop.name) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${n}" instead:`, () => onRename(n), "rename");
     else setName(prop.name);
   };
   return (
@@ -1476,6 +1486,11 @@ function ColumnMenu({
             {!schemaLocked && prop.type !== "title" ? (
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
                 <IconPencil size={14} /> Edit property
+              </button>
+            ) : null}
+            {!schemaLocked && !primary && prop.type !== "title" && !isOptimisticId(prop.id) ? (
+              <button type="button" className={typeItem} onClick={() => (setOpen(false), void duplicateProp(prop.id).then((r) => !r.ok && say(r.error ?? "Couldn't duplicate.")))}>
+                <IconCopy size={14} /> Duplicate
               </button>
             ) : null}
             {!schemaLocked && primary ? (

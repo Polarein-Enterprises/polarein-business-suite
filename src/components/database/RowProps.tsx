@@ -23,6 +23,7 @@ export function RowProps({
   meta,
   footer,
   canEditSchema = false,
+  onHide,
 }: {
   rowId: string;
   database: { id: string; title: string };
@@ -36,6 +37,8 @@ export function RowProps({
   footer?: ReactNode;
   /** Can edit the table (and its schema isn't locked): labels open the property menu. Otherwise they're plain text. */
   canEditSchema?: boolean;
+  /** A view context (the peek): the label menu offers "Hide in this view". */
+  onHide?: (propId: string) => void;
 }) {
   const [state, update] = useOptimistic({ props, values }, (s, f: (s: { props: Prop[]; values: Record<string, unknown> }) => typeof s) => f(s));
   const [, start] = useTransition();
@@ -62,7 +65,7 @@ export function RowProps({
           return (
             <div key={p.id} className="-mx-1.5 grid grid-cols-[minmax(96px,35%)_minmax(0,1fr)] items-center rounded-sm px-1.5 transition-colors hover:bg-hover sm:grid-cols-[160px_minmax(0,1fr)]">
               <dt className="flex h-9 items-center gap-2 text-sm text-ink-3" title={p.description ?? undefined}>
-                <PropLabelMenu prop={p} canEdit={canEditSchema} onLocal={(patch) => setLocal((l) => ({ ...l, [p.id]: patch === "delete" ? "delete" : { ...(l[p.id] as object), ...patch } }))} />
+                <PropLabelMenu prop={p} canEdit={canEditSchema} onHide={onHide ? () => (onHide(p.id), setLocal((l) => ({ ...l, [p.id]: "delete" }))) : undefined} onLocal={(patch) => setLocal((l) => ({ ...l, [p.id]: patch === "delete" ? "delete" : { ...(l[p.id] as object), ...patch } }))} />
               </dt>
               {/* Values read as one left-aligned column here; numbers right-align only in table columns. */}
               <dd className="relative min-w-0 [&_.justify-end]:justify-start [&_.text-right]:text-left">
