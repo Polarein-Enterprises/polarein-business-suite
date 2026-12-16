@@ -16,7 +16,7 @@ Levels are still `view < comment < edit < full`; the picker calls them Viewer, C
 | Link at Editor | No | Signed-in members edit in the app; signed-out visitors get Commenter (no anonymous writes) |
 | Editors can change permissions and share (toggle) | No (Full access only) | `pages.editors_can_share`, default off; Full access/owner turns it on |
 | Viewers and commenters can download, print, copy (toggle) | No | `pages.viewers_can_download`, default on; off blocks export, print, Make a copy, and copy/cut in the page |
-| Make a copy (name, folder, subpages, comments, same people) | Duplicate only | Page menu "Make a copy…", copier owns it |
+| Duplicate… (name "<title> (copy)", folder, subpages, comments, same people) | Instant Duplicate only | Page menu "Duplicate…" opens the dialog (same place preset, Enter duplicates); one action for Duplicate and Make a copy; copier owns it |
 | `/copy` link | No | `/p/<id>/copy` opens "Make a copy of …?" |
 | Request access | 404 for no access | "You need access" screen; Inbox request, approve as Viewer/Commenter/Editor or Deny, also in the Share dialog |
 | Copy link | Yes | Yes (page URL; public link separately) |

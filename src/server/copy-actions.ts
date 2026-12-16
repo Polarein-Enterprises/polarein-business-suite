@@ -43,13 +43,22 @@ async function loadCopyable(pageId: string) {
   return { user, a };
 }
 
-/** What the Make a copy dialog and the /copy screen show. */
+/** What the Make a copy dialog and the /copy screen show. `same` is the original's own place when this person may copy into it (the checks makeCopy makes), else null. */
 export async function getCopyContext(pageId: string) {
   return run(async () => {
-    const { a } = await loadCopyable(pageId);
-    const [parent] = a.page.parentId ? await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, a.page.parentId)) : [];
+    const { user, a } = await loadCopyable(pageId);
+    const [parent] = a.page.parentId ? await db.select({ kind: pages.kind, title: pages.title, deletedAt: pages.deletedAt, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId }).from(pages).where(eq(pages.id, a.page.parentId)) : [];
     const [kids] = await db.select({ n: count() }).from(pages).where(and(eq(pages.parentId, a.page.id), isNull(pages.deletedAt)));
-    return { title: a.page.title || "Untitled", kind: a.page.kind, isRow: parent?.kind === "database", hasSubpages: (kids?.n ?? 0) > 0, canShareSame: a.canShare };
+    let same: { parentId: string | null; teamspaceId: string | null; label: string } | null = null;
+    if (parent && parent.kind !== "database") {
+      const pa = parent.deletedAt ? null : await pageAccess(user, a.page.parentId!);
+      if (pa?.level && (parent.teamspaceId || parent.ownerId === user.id)) same = { parentId: a.page.parentId, teamspaceId: parent.teamspaceId, label: parent.title || "Untitled" };
+    } else if (!parent && a.page.teamspaceId) {
+      const [ts] = await db.select({ name: schema.teamspaces.name }).from(schema.teamspaces).where(eq(schema.teamspaces.id, a.page.teamspaceId));
+      const ok = await requireTeamspace(user, a.page.teamspaceId).then(() => true, () => false);
+      if (ts && ok) same = { parentId: null, teamspaceId: a.page.teamspaceId, label: ts.name };
+    }
+    return { title: a.page.title || "Untitled", kind: a.page.kind, isRow: parent?.kind === "database", hasSubpages: (kids?.n ?? 0) > 0, canShareSame: a.canShare, same };
   });
 }
 export type CopyContext = Extract<Awaited<ReturnType<typeof getCopyContext>>, { ok: true }>["data"];

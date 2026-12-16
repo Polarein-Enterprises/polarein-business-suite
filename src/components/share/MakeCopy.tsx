@@ -1,7 +1,7 @@
 "use client";
 
 /*
- * 7.1 Make a copy: the form (name "Copy of …", destination, include subpages / comments, "Share it with the same people") used
+ * 7.1 Make a copy: the form (name "… (copy)", the original's place, destination, include subpages / comments, "Share it with the same people") used
  * in the page menu's dialog and on the /p/<id>/copy screen. Server side: src/server/copy-actions.ts.
  */
 import { useRouter } from "next/navigation";
@@ -14,7 +14,7 @@ import { getCopyContext, makeCopy, type CopyContext } from "@/server/copy-action
 
 const MINE: Destination = { parentId: null, teamspaceId: null, label: "My pages" };
 
-export function MakeCopyForm({ pageId, onDone, onCancel }: { pageId: string; onDone?: () => void; onCancel: () => void }) {
+export function MakeCopyForm({ pageId, onDone, onCancel, cta = "Duplicate" }: { pageId: string; onDone?: () => void; onCancel: () => void; cta?: string }) {
   const router = useRouter();
   const [ctx, setCtx] = useState<CopyContext | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +29,8 @@ export function MakeCopyForm({ pageId, onDone, onCancel }: { pageId: string; onD
     void getCopyContext(pageId).then((r) => {
       if (!r.ok) return setError(r.error);
       setCtx(r.data);
-      setTitle(`Copy of ${r.data.title}`);
+      setTitle(`${r.data.title} (copy)`);
+      if (r.data.same) setDest(r.data.same);
     });
   }, [pageId]);
   if (!ctx) return <p className="text-sm text-ink-3">{error ?? "Loading…"}</p>;
@@ -41,27 +42,22 @@ export function MakeCopyForm({ pageId, onDone, onCancel }: { pageId: string; onD
       onDone?.();
       router.push(`/p/${r.data}`);
     });
-  const check = (label: string, hint: string, on: boolean, set: (v: boolean) => void) => (
-    <label className="flex items-start gap-2 text-sm text-ink-2">
-      <input type="checkbox" className="mt-0.5 accent-accent" checked={on} onChange={(e) => set(e.target.checked)} />
-      <span>
-        {label}
-        <span className="block text-xs text-ink-3">{hint}</span>
-      </span>
+  const check = (label: string, on: boolean, set: (v: boolean) => void) => (
+    <label className="flex items-center gap-2 text-sm text-ink-2">
+      <input type="checkbox" className="accent-accent" checked={on} onChange={(e) => set(e.target.checked)} />
+      {label}
     </label>
   );
   return (
     <div className="flex flex-col gap-3">
-      <Field label="Name">{(f) => <Input {...f} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} autoFocus onKeyDown={(e) => e.key === "Enter" && go()} />}</Field>
-      {ctx.isRow ? (
-        <p className="text-xs text-ink-3">A row's copy stays in the same table.</p>
-      ) : picking ? (
+      <Field label="Name">{(f) => <Input {...f} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} onKeyDown={(e) => e.key === "Enter" && go()} />}</Field>
+      {ctx.isRow ? null : picking ? (
         <Destinations onSelect={(d) => (setDest(d), setPicking(false))} selected={dest.parentId ?? dest.teamspaceId ?? "mine"} />
       ) : (
         <div className="flex flex-col gap-1">
           <span className="text-sm font-medium text-ink">Folder</span>
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-sm text-ink-2">{dest.label}</span>
+            <span className="min-w-0 flex-1 truncate text-sm text-ink-2">{ctx.same && dest === ctx.same ? `Same place (${dest.label})` : dest.label}</span>
             <Button variant="secondary" size="sm" onClick={() => setPicking(true)}>
               Change
             </Button>
@@ -70,9 +66,9 @@ export function MakeCopyForm({ pageId, onDone, onCancel }: { pageId: string; onD
       )}
       {picking ? null : (
         <>
-          {ctx.hasSubpages ? check(ctx.kind === "database" ? "Include rows" : "Include subpages", "Everything under this page comes along.", subpages, setSubpages) : null}
-          {check("Include comments", "Comment threads and their highlights.", comments, setComments)}
-          {ctx.canShareSame ? check("Share it with the same people", "Gives the copy the same people, roles and settings. You own the copy either way.", same, setSame) : null}
+          {ctx.hasSubpages ? check(ctx.kind === "database" ? "Include rows" : "Include subpages", subpages, setSubpages) : null}
+          {check("Include comments", comments, setComments)}
+          {ctx.canShareSame ? check("Share it with the same people", same, setSame) : null}
           {error ? (
             <p role="alert" className="text-sm text-danger-ink">
               {error}
@@ -82,8 +78,8 @@ export function MakeCopyForm({ pageId, onDone, onCancel }: { pageId: string; onD
             <Button variant="ghost" onClick={onCancel}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={pending || !title.trim()} onClick={go}>
-              Make a copy
+            <Button variant="primary" autoFocus disabled={pending || !title.trim()} onClick={go}>
+              {cta}
             </Button>
           </div>
         </>
@@ -94,7 +90,7 @@ export function MakeCopyForm({ pageId, onDone, onCancel }: { pageId: string; onD
 
 export function MakeCopyDialog({ pageId, onClose }: { pageId: string; onClose: () => void }) {
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Make a copy" description="You will own the copy.">
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="Duplicate">
       <MakeCopyForm pageId={pageId} onDone={onClose} onCancel={onClose} />
     </Dialog>
   );
@@ -103,5 +99,5 @@ export function MakeCopyDialog({ pageId, onClose }: { pageId: string; onClose: (
 /** The /p/<id>/copy screen's form: Cancel goes back to the page. */
 export function CopyScreen({ pageId }: { pageId: string }) {
   const router = useRouter();
-  return <MakeCopyForm pageId={pageId} onCancel={() => router.push(`/p/${pageId}`)} />;
+  return <MakeCopyForm pageId={pageId} cta="Make a copy" onCancel={() => router.push(`/p/${pageId}`)} />;
 }

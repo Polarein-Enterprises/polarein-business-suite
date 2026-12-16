@@ -7,11 +7,11 @@ Checked on :3200 with scratch pages in the Test teamspace (since trashed). "Clic
 | Item | Status | Action |
 |---|---|---|
 | Style tiles (Default, Serif, Mono) and More fonts | works | new "More fonts" list (15 faces, search) |
-| Copy link, Duplicate, Present | works | none |
+| Copy link, Duplicate… (opens the copy dialog), Present | works | none |
 | Send… | works (dialog opens, not submitted) | now the only Send entry point; the top-bar Send button was removed (user decision) |
 | Show to… | removed | user decision; the dialog's show mode, `via: "show"` on the server and `mode` on `openSend` are gone. Existing Inbox items of kind "show" still render |
 | New meeting | works (opens /meetings?new=1 with the page as context) | none |
-| Move to…, Save as template, Customize page, Page history, Page analytics | clicked, dialogs open | none |
+| Move to…, Save as template, Page history, Page analytics | clicked, dialogs open | none |
 | Import, Import from Notion | work. Overlap: both go to /api/pages/import, but the Notion one previews tables and unticks personal data | kept both; "Import" renamed "Import Markdown" so the two read differently |
 | Export, Verify page, Comments (submenus) | open | none |
 | Lock page, Small text, width | work | none |
@@ -40,7 +40,7 @@ Checked on :3200 with scratch pages in the Test teamspace (since trashed). "Clic
 
 | Item | Status | Action |
 |---|---|---|
-| Page row menu: Add to Favorites, Copy link, Duplicate, Rename (F2), Change icon, Move to…, Open in new tab, Move to Trash | list checked, same actions as the page menu | none (a row menu mirrors the page menu in Notion too) |
+| Page row menu: Add to Favorites, Copy link, Duplicate… (opens /copy), Rename (F2), Change icon, Move to…, Open in new tab, Move to Trash | list checked, same actions as the page menu | none (a row menu mirrors the page menu in Notion too) |
 | Teamspace menu: Rename, Change icon, Teamspace settings, Copy link, Add members, Leave teamspace, Archive | list checked | none |
 | "+" menus: Page (templates), Dashboard, Import CSV / Excel…, Table, Progress bar | open; the "Add inside" menu on a page lacks Progress bar | left (not broken) |
 
@@ -88,7 +88,7 @@ Audited on :3200 by scanning the visible buttons and links of each screen for re
 Left, not clear cut:
 
 - Command palette (⌘K) lists Share, Present, Send, Go to Inbox/Settings/Trash and "Show or hide the sidebar", which also have buttons on screen. Treated like a shortcut list (a launcher), not changed.
-- Page ••• menu "Duplicate" and "Make a copy…": different (in place vs choose destination and what to include), kept both.
+- Page ••• menu: "Duplicate" and "Make a copy…" merged into one "Duplicate…" (dialog, same place preset, Enter confirms). "Customize page" removed: Backlinks, Comments button, Inline comments and Property bar are switches in the menu, with "Reset to defaults" when one is overridden.
 - Page ••• "Present · Full screen" and the top-bar View/Edit switch: different actions (full-screen route vs read-only mode).
 - Home Inbox and Templates widgets have "Open Inbox" and "All templates" links; the Inbox bell is an icon in the sidebar. Left as see-all links.
 - Settings ▸ Teamspaces "New teamspace" button and the sidebar "+": left (the management page's natural button).
