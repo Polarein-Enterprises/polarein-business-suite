@@ -80,9 +80,6 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
         <Button size="sm" variant="secondary" icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void navigator.clipboard.writeText(url).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}>
           {copied ? "Copied" : "Copy link"}
         </Button>
-        <Button size="sm" variant="secondary" onClick={() => window.open(url, "_blank", "noopener,noreferrer")}>
-          Open
-        </Button>
         {canEdit ? (
           <Button size="sm" variant="ghost" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
             {moreOpen ? "Fewer options" : "Link options"}

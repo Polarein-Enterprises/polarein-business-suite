@@ -390,14 +390,9 @@ export function MeetingsHome({
 
             {empty ? (
               filtered ? (
-                <div className="flex flex-col items-start gap-2 py-6">
-                  <p className="text-base text-ink-2">No meetings match these filters.</p>
-                  <Button size="sm" onClick={clearFilters}>
-                    Clear filters
-                  </Button>
-                </div>
+                <p className="py-6 text-base text-ink-2">No meetings match these filters.</p>
               ) : (
-                <EmptyState canStart={canStart} blocked={blocked} onStart={() => setDialog("start")} />
+                <EmptyState canStart={canStart} />
               )
             ) : tab === "upcoming" ? (
               <>
@@ -414,14 +409,7 @@ export function MeetingsHome({
                   </section>
                 ))}
                 {!upcomingCount ? (
-                  <div className="flex flex-col items-start gap-2 py-6">
-                    <p className="text-base text-ink-3">Nothing planned.</p>
-                    {canStart ? (
-                      <Button size="sm" variant="secondary" icon={<IconCalendar size={14} />} onClick={() => setDialog("schedule")}>
-                        Schedule a meeting
-                      </Button>
-                    ) : null}
-                  </div>
+                  <p className="py-6 text-base text-ink-3">Nothing planned.</p>
                 ) : null}
               </>
             ) : (
@@ -562,16 +550,12 @@ function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingS
   );
 }
 
-function EmptyState({ canStart, blocked, onStart }: { canStart: boolean; blocked: string | null; onStart: () => void }) {
+/** Only text: the header's New meeting is on screen whenever the person can start one. */
+function EmptyState({ canStart }: { canStart: boolean }) {
   return (
     <div className="flex flex-col items-start gap-3 py-8">
       <h2 className="text-md font-semibold text-ink">{canStart ? "No meetings yet" : "Nothing shared with you yet"}</h2>
       {canStart ? null : <p className="max-w-md text-base text-ink-3">Meetings shared with you, or held in a teamspace you belong to, show up here.</p>}
-      {canStart ? (
-        <Button variant="primary" icon={<IconPlus size={14} />} disabled={Boolean(blocked)} onClick={onStart}>
-          Start a meeting
-        </Button>
-      ) : null}
     </div>
   );
 }

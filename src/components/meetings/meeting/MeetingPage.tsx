@@ -104,7 +104,6 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
                   <button type="button" onClick={() => setDialog("reschedule")} className={menuItem}>Reschedule…</button>
                 </>
               ) : null}
-              {view.isOwner && m.status !== "recording" && m.status !== "paused" ? <button type="button" onClick={() => setDialog("move")} className={menuItem}>Move to another place…</button> : null}
               {view.isOwner ? <button type="button" onClick={() => setDialog("transfer")} className={menuItem}>Transfer ownership…</button> : null}
               {me.isAdmin && !view.isOwner ? (
                 <button type="button" onClick={() => confirm("Take over this meeting? You become its owner; this is written to the admin log.") && void act(takeOverMeeting(view.id), fail).then((r) => r !== undefined && onChanged())} className={menuItem}>

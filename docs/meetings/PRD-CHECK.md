@@ -64,3 +64,10 @@ Scheduling before a meeting is held, guests and clients as invitees, context mod
 | Schedule dialog | Title, date, start, length, video platform (and link for "Other"), attendees | More options: kind, type, place or dial-in, where it lives, agenda, clients, repeat, reminder, time zone, waiting room, transcribe prompt |
 | Start dialog | Title, video link, how it is recorded, consent | More options: type, language, attendees, clients, where it lives, waiting room, capture help |
 | Meeting page | Title, time, place, avatars, Join, Start transcribing, Share, ••• | Tabs: Notes, Transcript, Action items, Details (agenda, join link, type, language, project, owner, attendees, audio retention). Link options and ••• hold the rare actions. |
+
+## One create entry point, no duplicate actions (PBS-7.3)
+- /meetings "Nothing planned" state: removed its "Schedule a meeting" button (New meeting menu in the header covers it; S shortcut kept).
+- /meetings empty state: removed "Start a meeting" button (header New meeting is always visible when the person can start).
+- /meetings filtered-empty state: removed "Clear filters" button (the "Clear" button sits in the filter bar).
+- Meeting page Details tab: removed "Open" on the video link (the header "Join" button opens it).
+- Meeting page More menu: removed "Move to another place..." (the where-it-lives chip in the header moves it).
