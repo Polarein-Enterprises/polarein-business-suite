@@ -21,9 +21,10 @@ import { COMMENTS_EVENT } from "@/components/editor/CommentsButton";
 import { SIDEBAR_ID } from "./SidebarCollapse";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { Kbd } from "@/components/ui/Kbd";
+import { IconButton } from "@/components/ui/Button";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
-import { IconCommand, IconDashboard, IconGear, IconInbox, IconLink, IconPage, IconPlay, IconPlus, IconShare, IconSliders, IconSun, IconTable, IconTemplate, IconTrash, IconArrowUpRight, IconQuestion, IconSearch } from "@/components/ui/icons";
+import { IconCommand, IconDashboard, IconGear, IconInbox, IconLink, IconPage, IconPlay, IconPlus, IconShare, IconSliders, IconSun, IconTable, IconTemplate, IconTrash, IconArrowUpRight, IconQuestion, IconSearch, IconStar, IconStarFilled } from "@/components/ui/icons";
 
 type Command = { id: string; label: string; icon: ReactNode; shortcut?: ShortcutId; run: () => void };
 type Item = { kind: "page"; hit: SearchHit } | { kind: "command"; cmd: Command };
@@ -37,6 +38,7 @@ export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [res, setRes] = useState<{ q: string; hits: SearchHit[] }>({ q: "\u0000", hits: [] });
+  const [fav, setFav] = useState(false);
   const [active, setActive] = useState(0);
   const [queued, setQueued] = useState<{ newTab: boolean } | null>(null);
   const toast = useUndo(2500);
@@ -103,12 +105,12 @@ export function CommandPalette() {
   useEffect(() => {
     if (!open || commandMode) return;
     let live = true;
-    const t = setTimeout(() => void searchPages(q).then((hits) => live && (setRes({ q, hits }), setActive(0))), q ? 120 : 0);
+    const t = setTimeout(() => void searchPages(q, fav).then((hits) => live && (setRes({ q, hits }), setActive(0))), q ? 120 : 0);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [open, q, commandMode]);
+  }, [open, q, fav, commandMode]);
 
   const close = () => setOpen(false);
   const choose = (item: Item | undefined, newTab = false) => {
@@ -222,10 +224,13 @@ export function CommandPalette() {
               }}
               className="h-full min-w-0 flex-1 bg-transparent text-md text-ink outline-none placeholder:text-ink-4"
             />
+            {commandMode ? null : (
+              <IconButton label={fav ? "Showing favorites only" : "Favorites only"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} aria-pressed={fav} onClick={() => (setFav((v) => !v), setActive(0))} className={fav ? "text-accent-text" : "text-ink-3"} />
+            )}
             </div>
             <ul id="palette-options" role="listbox" aria-label={commandMode ? "Commands" : "Pages"} className="flex min-h-0 flex-col overflow-y-auto p-1.5">
               {items.length === 0 ? (
-                <li className="px-2.5 py-6 text-center text-sm text-ink-3">{commandMode ? "No commands match." : res.q === q ? (q ? "No pages match." : "No pages yet.") : "Searching…"}</li>
+                <li className="px-2.5 py-6 text-center text-sm text-ink-3">{commandMode ? "No commands match." : res.q === q ? (fav ? "No favorites match." : q ? "No pages match." : "No pages yet.") : "Searching…"}</li>
               ) : (
                 <li role="presentation" aria-hidden className="flex h-7 shrink-0 items-center px-2.5 text-xs font-medium text-ink-3">
                   {commandMode ? "Commands" : q ? "Pages" : "Recent"}
