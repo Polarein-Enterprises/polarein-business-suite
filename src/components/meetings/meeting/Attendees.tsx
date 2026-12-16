@@ -67,35 +67,6 @@ function useLinkDrop(view: View, fail: (m: string) => void, say: (m: string) => 
   };
 }
 
-/** The people on the meeting as chips under the title. With a join link, each is a drop target for the link chip. */
-export function AttendeeChips({ view, fail }: { view: View; fail: (m: string) => void }) {
-  const [msg, setMsg] = useState<string | null>(null);
-  const drop = useLinkDrop(view, fail, setMsg);
-  if (!view.attendees.length) return null;
-  const canDrop = Boolean(view.meeting.joinUrl) && (view.level === "edit" || view.level === "full");
-  return (
-    <div className="mt-1 flex flex-col gap-1">
-      <ul aria-label="Attendees" className="flex flex-wrap gap-1.5">
-        {view.attendees.slice(0, 12).map((a) => (
-          <li
-            key={a.id}
-            {...drop.props(a.id, a.userId)}
-            title={canDrop && a.userId ? "Drop the join link here to send it" : undefined}
-            className={cx("inline-flex h-7 max-w-52 items-center gap-1.5 rounded-full border bg-surface-raised pr-2.5 pl-0.5 text-sm text-ink", drop.over === a.id ? "border-(--accent-mark) bg-active" : "border-line")}
-          >
-            <Avatar name={a.name} />
-            <span className="truncate">{a.name}</span>
-            {a.guestUserId ? <span className="shrink-0 text-xs text-ink-3">Client</span> : null}
-            {a.rsvp !== "pending" ? <span className="shrink-0 text-xs text-ink-3">{RSVP_TEXT[a.rsvp]}</span> : null}
-          </li>
-        ))}
-        {view.attendees.length > 12 ? <li className="self-center text-sm text-ink-3">+{view.attendees.length - 12} more in Details</li> : null}
-      </ul>
-      {msg ? <span role="status" className="text-sm text-ink-3">{msg}</span> : null}
-    </div>
-  );
-}
-
 /** "Are you coming?" for someone on the attendee list. */
 export function RsvpBar({ view, me, fail, onChanged }: { view: View; me: Me; fail: (m: string) => void; onChanged: () => void }) {
   const mine = view.attendees.find((a) => a.userId === me.id);

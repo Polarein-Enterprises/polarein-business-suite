@@ -27,6 +27,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
   const [shared, setShared] = useState<string | null>(null);
   const [states, setStates] = useState<PlatformState[] | null>(null);
   const [menu, setMenu] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   if (m.status === "cancelled" || (m.platform === "none" && !canEdit)) return null;
   const others = view.attendees.filter((a) => a.userId && a.userId !== view.owner?.id).length;
   const create = async (p?: PlatformId) => {
@@ -81,16 +82,21 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
         <Button size="sm" variant="secondary" onClick={() => window.open(url, "_blank", "noopener,noreferrer")}>
           Open
         </Button>
-        {canEdit && others > 0 ? (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(shareJoinLink(view.id), fail).then((r) => r && setShared(`Sent to ${r.notified} ${r.notified === 1 ? "person" : "people"} in PBS.`))}>
-            Share to attendees
+        {canEdit ? (
+          <Button size="sm" variant="ghost" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+            {moreOpen ? "Fewer options" : "Link options"}
           </Button>
         ) : null}
-        {canEdit ? <ShareLinkTo view={view} fail={fail} onSaid={setShared} /> : null}
-        {canEdit ? <ShareLinkTo view={view} fail={fail} email onSaid={setShared} /> : null}
-        {canEdit && m.status === "scheduled" ? <ShareLinkTo view={view} fail={fail} invite onSaid={setShared} /> : null}
-        {canEdit ? (
-          <>
+        {canEdit && moreOpen ? (
+          <div className="flex w-full flex-wrap items-center gap-2">
+            {others > 0 ? (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(shareJoinLink(view.id), fail).then((r) => r && setShared(`Sent to ${r.notified} ${r.notified === 1 ? "person" : "people"} in PBS.`))}>
+                Share to attendees
+              </Button>
+            ) : null}
+            <ShareLinkTo view={view} fail={fail} onSaid={setShared} />
+            <ShareLinkTo view={view} fail={fail} email onSaid={setShared} />
+            {m.status === "scheduled" ? <ShareLinkTo view={view} fail={fail} invite onSaid={setShared} /> : null}
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void create()}>
               Regenerate
             </Button>
@@ -98,7 +104,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(removeJoinLink(view.id), fail).then((r) => r !== undefined && onChanged())}>
               Remove
             </Button>
-          </>
+          </div>
         ) : null}
         {shared ? <span role="status" className="text-sm text-ink-3">{shared}</span> : null}
       </div>
