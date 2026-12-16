@@ -52,10 +52,9 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
   const input = useRef<HTMLInputElement>(null);
   const opts = useMemo<Opt[]>(
     () => [
-      ...state.teamspaces.map((t) => ({ kind: "teamspace" as const, id: t.id, name: `${t.name} members`, sub: `Teamspace · ${t.members} people` })),
       ...state.people.map((p) => ({ kind: "user" as const, id: p.id, name: p.name, sub: p.email, guest: p.guest })),
     ],
-    [state.people, state.teamspaces],
+    [state.people],
   );
   const byId = useMemo(() => new Map(opts.map((o) => [o.id, o])), [opts]);
   // Who already has access, and how: shown in the list but not selectable.
@@ -113,8 +112,8 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
               onChange={(e) => (setQ(e.target.value), setOpen(true), setFocus(null))}
               onFocus={() => setOpen(true)}
               onKeyDown={onKey}
-              placeholder={invited ? "" : "Add people or a teamspace"}
-              aria-label="Add people or a teamspace"
+              placeholder={invited ? "" : "Add people"}
+              aria-label="Add people"
               className="w-16 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-3"
             />
           </div>

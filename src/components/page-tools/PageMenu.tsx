@@ -39,7 +39,6 @@ import { OPEN_HISTORY_EVENT } from "@/components/share/SharePopover";
 import { menuClass, itemClass } from "@/components/database/AddMenu";
 import { Destinations, type Destination } from "./Destinations";
 import { HistoryPanel, formatWhen } from "./HistoryPanel";
-import { VerifyBadge, VerifyMenu } from "./Verify"; // 4C
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
 import { IconActivity, IconChevronDown, IconMeetings } from "@/components/ui/icons"; // 5B
 import { SwitchTrack } from "@/components/ui/Switch";
@@ -204,7 +203,6 @@ export function PageMenu({
 
   return (
     <>
-      <VerifyBadge pageId={page.id} />
       <DM.Root onOpenChange={(o) => o && setWords(wordCount())}>
         <DM.Trigger asChild>
           <IconButton label="Page options" icon={<IconMore size={16} />} />
@@ -268,7 +266,6 @@ export function PageMenu({
             {sep}
             {/* While locked the top bar shows an "Unlock" button, so the toggle waits until then. */}
             {opts.locked && canEdit ? null : toggle("Lock page", "locked", opts.locked)}
-            <VerifyMenu pageId={page.id} notify={notify} />
             {/* The top-bar star is the canonical place; the menu entry is only for phones, where the star is hidden. */}
             {item(<IconStar size={15} />, fav ? "Remove from Favorites" : "Add to Favorites", toggleFav, { phoneOnly: true })}
             {sep}
