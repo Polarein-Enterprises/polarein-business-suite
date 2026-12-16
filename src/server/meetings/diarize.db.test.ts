@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { eq, inArray, sql } from "drizzle-orm";
@@ -77,8 +77,10 @@ test("a mic recording of two people is separated into two speakers at finalize",
     const started = await svc.startMeeting(owner, { language: "en", attendees: [{ userId: kasif.id }], consent: true, mode: "online", title: "ZZ two voices", platform: "other", customUrl: "https://meet.example.com/zz-two" });
     const [rec] = await db.select().from(recordings).where(eq(recordings.meetingId, started.meetingId));
     mkdirSync(core.recordingDir(ws.id, rec.id), { recursive: true }); // where the real finalize leaves the joined files
+    const stored = path.join(core.recordingDir(ws.id, rec.id), "mic.wav");
+    copyFileSync(joined, stored);
     const total = Math.round(durations.reduce((a, b) => a + b, 0));
-    await db.update(recordings).set({ status: "ready", durationMs: total, finalFiles: { mic: { storage_key: core.storageKey(joined), mime: "audio/wav", size_bytes: 1 } } }).where(eq(recordings.id, rec.id));
+    await db.update(recordings).set({ status: "ready", durationMs: total, finalFiles: { mic: { storage_key: core.storageKey(stored), mime: "audio/wav", size_bytes: 1 } } }).where(eq(recordings.id, rec.id));
     await db.update(meetings).set({ status: "processing", recordedMs: total }).where(eq(meetings.id, started.meetingId));
     let at = 0;
     const segs = LINES.map(([, text], i) => {
@@ -90,8 +92,8 @@ test("a mic recording of two people is separated into two speakers at finalize",
     const labels = async () => (await db.select({ l: transcriptSegments.speakerLabel, t: transcriptSegments.startMs }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, started.meetingId)).orderBy(transcriptSegments.startMs)).map((x) => x.l);
     assert.deepEqual(await labels(), ["us", "us", "us", "us"], "live lines are all us");
 
-    // Finalize tail: speakers separated, no voice profiles yet -> Speaker 1 / Speaker 2.
-    await jobs.repairGaps(rec.id, 0);
+    // Speakers separated at the mic, no voice profiles yet -> Speaker 1 / Speaker 2.
+    await jobs.relabelSpeakers(started.meetingId);
     const first = await labels();
     assert.equal(first[0], first[2]);
     assert.equal(first[1], first[3]);
@@ -109,6 +111,17 @@ test("a mic recording of two people is separated into two speakers at finalize",
     await db.insert(voiceProfiles).values({ workspaceId: ws.id, userId: owner.id, embedding: seal(JSON.stringify(meanEmbedding(samantha))), modelVersion: "3dspeaker-eres2net-base", status: "ready", consentedAt: new Date(), consentText: "test" });
     await jobs.relabelSpeakers(started.meetingId);
     assert.deepEqual(await labels(), ["us", "mic_1", "us", "mic_1"]);
+
+    // The finalize tail keeps those labels and then deletes the audio: no file, no chunks, marked removed, transcript kept.
+    assert.ok(existsSync(stored));
+    await jobs.repairGaps(rec.id, 0);
+    assert.deepEqual(await labels(), ["us", "mic_1", "us", "mic_1"]);
+    assert.equal(existsSync(stored) || existsSync(core.recordingDir(ws.id, rec.id)), false, "the recording folder is gone");
+    const [after] = await db.select().from(recordings).where(eq(recordings.id, rec.id));
+    assert.equal(after.deleteStatus, "deleted");
+    assert.deepEqual(after.finalFiles, {});
+    assert.ok(after.audioDeletedAt);
+    assert.equal((await db.select().from(transcripts).where(eq(transcripts.meetingId, started.meetingId)))[0].status, "ready");
   } finally {
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
     await db.execute(sql`delete from meeting_jobs where payload->>'recordingId' in (select r.id::text from recordings r join meetings m on m.id = r.meeting_id where m.workspace_id = ${ws.id}) or payload->>'meetingId' in (select id::text from meetings where workspace_id = ${ws.id})`);

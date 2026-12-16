@@ -26,3 +26,9 @@ Rules
 - A `not_recorded` meeting shows the link, Start recording and My notes. No Summary section, no "Notes type".
 - Notes format is Auto (from the meeting type). Another format is offered once in the page's ... menu as "Notes format...". Regenerate shows only after a summary exists; the summary after Stop is automatic.
 - A person can record one meeting at a time.
+
+Audio is not kept
+- Fixed behaviour, no setting. Stop uploads the pieces; finalize joins them, repairs gaps, separates the voices over the whole mic file (and the call channel when there is one), relabels every line, matches voice profiles, finalizes the transcript, and then deletes every audio file of the recording (both channels, an upload, the safety copy) and marks it removed (`delete_status = deleted`, `audio_deleted_at` set). Only the transcript, with speaker labels, stays. Nothing uses the audio afterwards: no later repair, no playback, no download.
+- Live lines on the recorder's mic are "us" while the meeting runs. After finalize the owner's own voice (voice profile match) stays "us" and the other voices on that mic are "Speaker 1", "Speaker 2" (labels `mic_1`, `mic_2`), named after a person when a voice profile matches. A speaker can be renamed on the Transcript tab (click the name; it applies to every line of that voice).
+- Recordings made before this rule keep their files until their retention date or a manual delete; their player and retention controls show as before.
+- Voice profiles keep their embeddings, never audio.

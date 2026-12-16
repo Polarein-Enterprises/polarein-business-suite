@@ -20,9 +20,9 @@ const readable = (p?: string) => {
 export const diarizationAvailable = (env = process.env) => readable(env.SHERPA_SEGMENTATION_MODEL) && readable(env.SHERPA_EMBEDDING_MODEL);
 
 /** Speaker turns for a 16 kHz mono WAV. `numSpeakers` -1 (default): the clustering threshold decides. */
-export async function diarize(wav: string, durationMs: number, numSpeakers = -1): Promise<Turn[]> {
+export async function diarize(wav: string, durationMs: number, numSpeakers = -1, threshold = process.env.SHERPA_CLUSTER_THRESHOLD ?? '0.5'): Promise<Turn[]> {
   const script = process.env.PBS_DIARIZE_CLI ?? path.join(process.cwd(), 'server/stt/diarize-cli.cjs');
-  const { stdout } = await exec(process.execPath, [script, wav, process.env.SHERPA_SEGMENTATION_MODEL!, process.env.SHERPA_EMBEDDING_MODEL!, String(numSpeakers), process.env.SHERPA_CLUSTER_THRESHOLD ?? '0.5'], {
+  const { stdout } = await exec(process.execPath, [script, wav, process.env.SHERPA_SEGMENTATION_MODEL!, process.env.SHERPA_EMBEDDING_MODEL!, String(numSpeakers), String(threshold)], {
     timeout: 120_000 + durationMs * 2,
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -47,4 +47,19 @@ export function assignSpeakers(segs: SttSegment[], turns: Turn[]): SttSegment[] 
     else best = [...turns].sort((x, y) => Math.min(Math.abs(x.start - a), Math.abs(x.end - a)) - Math.min(Math.abs(y.start - a), Math.abs(y.end - a)))[0].speaker;
     return { ...s, speaker: `speaker_${order.get(best)}` };
   });
+}
+
+/**
+ * A voice with only a few seconds of speech (a cough, a clipped word, a different room tone) is not a person: its turns
+ * go to the nearest bigger voice in time. Keeps the count near the number of real speakers on one noisy mic.
+ */
+export function mergeTinySpeakers(turns: Turn[], minSec = 8, minShare = 0.05): Turn[] {
+  const dur = new Map<number, number>();
+  for (const t of turns) dur.set(t.speaker, (dur.get(t.speaker) ?? 0) + t.end - t.start);
+  const total = [...dur.values()].reduce((a, b) => a + b, 0);
+  const small = new Set([...dur].filter(([, d]) => d < Math.max(minSec, minShare * total)).map(([k]) => k));
+  const big = turns.filter((t) => !small.has(t.speaker));
+  if (!small.size || !big.length) return turns;
+  const gap = (a: Turn, b: Turn) => Math.max(0, Math.max(a.start, b.start) - Math.min(a.end, b.end));
+  return turns.map((t) => (small.has(t.speaker) ? { ...t, speaker: big.reduce((best, b) => (gap(t, b) < gap(t, best) ? b : best)).speaker } : t));
 }

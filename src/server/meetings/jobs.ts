@@ -94,6 +94,15 @@ export async function finalizeRecording(recordingId: string) {
   await enqueue(db, "repair_gaps", { recordingId: rec.id }, { dedupe: `repair:${rec.id}` });
 }
 
+/**
+ * PBS keeps no audio: once a recording is transcribed, its speakers separated and matched, every file of it (both
+ * channels, an upload, the safety copy) is deleted and the recording is marked removed. Only the transcript stays.
+ * A failure is logged (and noted on the recording by removeAudioFiles); the files are then removed by the next attempt.
+ */
+async function dropAudio(recordingId: string) {
+  await (await import("./admin")).removeAudioFiles(recordingId).catch((e) => console.warn("[meetings] audio removal failed:", (e as Error).message.slice(0, 200)));
+}
+
 /* meetings.repair_gaps ---------------------------------------------------------------------------------------- */
 
 /** Transcribes each open gap from the safety copy (source repair); a gap with no audio becomes unrecoverable. */
@@ -129,6 +138,7 @@ export async function repairGaps(recordingId: string, attempt: number) {
   await relabelSpeakers(m.id).catch((e) => console.warn("[meetings] speaker separation failed:", (e as Error).message.slice(0, 200)));
   await suggestSpeakers(m.id).catch((e) => console.warn("[meetings] voice matching failed:", (e as Error).message.slice(0, 200)));
   await finalizeTranscript(m.id);
+  await dropAudio(rec.id);
   // Repairs that land after the summary was written: offer "Regenerate summary" (spec Stop logic 4).
   if (added && m.summaryStatus === "ready") await db.update(meetings).set({ transcriptEditedSinceSummary: true }).where(eq(meetings.id, m.id));
 }
@@ -178,7 +188,7 @@ async function relabelSharedChannel(meetingId: string) {
  * One voice only: nothing changes. Safe to run again (it starts from "us" and mic_N lines).
  */
 export async function relabelMic(meetingId: string) {
-  const { diarizationAvailable, diarize, assignSpeakers } = await import("../../../server/stt/diarize");
+  const { diarizationAvailable, diarize, assignSpeakers, mergeTinySpeakers } = await import("../../../server/stt/diarize");
   if (!diarizationAvailable()) return;
   const [row] = await db.select({ m: meetings, t: transcripts }).from(meetings).innerJoin(transcripts, eq(transcripts.meetingId, meetings.id)).where(eq(meetings.id, meetingId));
   if (!row || row.m.mode !== "online") return;
@@ -193,7 +203,8 @@ export async function relabelMic(meetingId: string) {
   const wav = path.join(recordingDir(row.m.workspaceId, rec.id), "diarize-mic.wav");
   try {
     await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
-    const turns = await diarize(wav, rec.durationMs ?? row.m.recordedMs);
+    // One mic in a room is noisy: a high threshold keeps one person one voice, and tiny voices fold into the big ones.
+    const turns = mergeTinySpeakers(await diarize(wav, rec.durationMs ?? row.m.recordedMs, -1, process.env.SHERPA_MIC_CLUSTER_THRESHOLD ?? "0.85"));
     const out = assignSpeakers(segs.map((x) => ({ startMs: x.startMs, endMs: x.endMs, text: x.text })), turns);
     const cluster = segs.map((_, i) => out[i].speaker!);
     let label = new Map<string, string>(); // cluster -> final label
@@ -286,6 +297,7 @@ export async function transcribeUploadedRecording(recordingId: string, attempt: 
   await db.update(recordings).set({ status: "ready" }).where(eq(recordings.id, rec.id));
   await suggestSpeakers(m.id).catch((e) => console.warn("[meetings] voice matching failed:", (e as Error).message.slice(0, 200)));
   await finalizeTranscript(m.id);
+  await dropAudio(rec.id);
   await queueAfterTranscript(m.id, "upload", m.ownerUserId);
 }
 
