@@ -561,8 +561,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
         P={P}
         ts={{ id: info.id, name, canManage: info.canManage }}
         isAdmin={isAdmin}
-        open={open}
-        onToggle={() => toggle(closedKey)}
+        href={href}
         onRename={() => (handoff(), setRenaming(true))}
         onIcon={() => (handoff(), setIconOpen(true))}
         onLeave={() => {
@@ -601,11 +600,9 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           )}
         >
           {active ? <ActiveFill /> : null}
-          {teamspaceId ? null : (
-            <button type="button" tabIndex={-1} aria-hidden onClick={() => toggle(closedKey)} className={cx("sb-chev", SECTION_CHEV)}>
-              <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
-            </button>
-          )}
+          <button type="button" tabIndex={-1} aria-hidden onClick={() => toggle(closedKey)} className={cx("sb-chev", !teamspaceId && SECTION_CHEV)}>
+            <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
+          </button>
           {teamspaceId ? <span className="sb-ico">{icon}</span> : null}
           {/* Notion: clicking a section's name opens or closes it; the overview is the ↗ action. */}
           {renaming && info ? (
@@ -656,7 +653,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
                 </DM.Portal>
               </DM.Root>
             ) : null}
-            {href ? (
+            {href && !teamspaceId ? (
               <Link href={href} aria-label={`Open ${label}`} title={`Open ${label}`} aria-current={active ? "page" : undefined} className={cx(ACTION_BTN, "grid size-6 place-items-center rounded-xs")}>
                 <IconArrowUpRight size={14} />
               </Link>
