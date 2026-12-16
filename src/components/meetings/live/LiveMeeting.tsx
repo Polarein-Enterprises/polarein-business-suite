@@ -68,7 +68,8 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
         for (const s of add) lastMs.current = Math.max(lastMs.current, s.startMs);
         return add.length ? [...cur, ...add].sort((a, b) => a.startMs - b.startMs) : cur;
       });
-    } else if (m.type === "status") {
+    } else if (m.type === "speaker") router.refresh(); // a voice matched an invited person: their name replaces "Speaker N"
+    else if (m.type === "status") {
       if (m.state === "stopped") router.refresh();
       else if (m.state === "paused") setStatus("paused");
       else setSpeech(m.state === "live" ? null : (m.message ?? null));

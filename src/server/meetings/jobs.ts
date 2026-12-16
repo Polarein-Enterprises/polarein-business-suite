@@ -13,10 +13,12 @@ import { db, schema } from "../db";
 import type { FinalFile, RecordingChannel } from "../db/schema";
 import { seal } from "../secret-box";
 import { enqueue, notify, recordingDir, storageKey, storagePath, workspaceMeta } from "./core";
-import { getCredential } from "../integrations";
-import { getSpeechProvider, SttError, type ProviderId, type SttSegment } from "./providers";
+import { getSpeechProvider, knownProvider, SttError, type ProviderId, type SttSegment } from "./providers";
 import { appendTranscriptSegments, extFor, finalizeTranscript, queueAfterTranscript, stopMeeting } from "./service";
 import { RetryLater } from "./summary";
+import { alignLabels, assignProfiles, meanEmbedding, type Profile } from "../../../server/stt/cluster";
+import { embedFile, embedPcm, embeddingAvailable } from "../../../server/stt/sherpa";
+import { wavPcm } from "../../../server/stt/whisper";
 
 const { meetings, recordings, recordingChunks, recordingGaps, transcripts, pages, voiceProfiles, meetingAttendees } = schema;
 const run = promisify(execFile);
@@ -32,7 +34,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Sends a file to the provider's batch API and polls every 5 s, up to `maxMs`. */
 async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000): Promise<SttSegment[]> {
-  const p = await getSpeechProvider(workspaceId, provider);
+  const p = await getSpeechProvider(workspaceId, knownProvider(provider));
   const { jobId } = await p.transcribeFile({ filePath, language, diarize: true });
   const until = Date.now() + maxMs;
   while (Date.now() < until) {
@@ -153,7 +155,12 @@ async function relabelSpeakers(meetingId: string) {
     await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
     const turns = await diarize(wav, rec.durationMs ?? row.m.recordedMs);
     const out = assignSpeakers(segs.map((x) => ({ startMs: x.startMs, endMs: x.endMs, text: x.text })), turns);
-    for (const [i, x] of segs.entries()) if (out[i].speaker && out[i].speaker !== x.speakerLabel) await db.update(schema.transcriptSegments).set({ speakerLabel: out[i].speaker! }).where(eq(schema.transcriptSegments.id, x.id));
+    // Keep each person's live number (and any name already matched to it) through the clean-up.
+    const keep = alignLabels(out.map((o) => o.speaker!), segs.map((x) => x.speakerLabel));
+    for (const [i, x] of segs.entries()) {
+      const label = keep.get(out[i].speaker!)!;
+      if (label !== x.speakerLabel) await db.update(schema.transcriptSegments).set({ speakerLabel: label }).where(eq(schema.transcriptSegments.id, x.id));
+    }
   } finally {
     await rm(wav, { force: true });
   }
@@ -257,53 +264,84 @@ export async function staleMeetingCheck(now = new Date()) {
 
 /* Voice profiles (MT-21) --------------------------------------------------------------------------------------- */
 
+const MODEL_VERSION = "3dspeaker-eres2net-base";
+
 /**
- * Sends the enrolment sample to the embedding service (VOICE_EMBED_URL, docs/meetings.md) and stores the embedding
- * encrypted; the sample is deleted either way once the service answered.
+ * Turns the enrolment sample into a voice profile with the local sherpa 3D-Speaker model and stores the embedding
+ * encrypted; the sample is deleted once it is made (or when it is unusable).
  */
 export async function embedVoiceProfile(profileId: string) {
   const [p] = await db.select().from(voiceProfiles).where(eq(voiceProfiles.id, profileId));
-  if (!p?.sampleKey) return;
-  const url = (await getCredential(p.workspaceId, "voice_embed"))?.values.url;
-  if (!url) return;
-  const bytes = await readFile(storagePath(p.sampleKey));
-  const res = await fetch(`${url.replace(/\/$/, "")}/embed`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes, signal: AbortSignal.timeout(120_000) }).catch(() => null);
-  if (!res) throw new RetryLater(60_000);
-  const j = (await res.json().catch(() => ({}))) as { embedding?: number[]; model_version?: string; error?: string };
-  if (!res.ok || !Array.isArray(j.embedding)) {
-    await db.update(voiceProfiles).set({ status: "failed", error: j.error ?? "The voice service couldn't read this sample. Record it again." }).where(eq(voiceProfiles.id, p.id));
-    return;
+  if (!p?.sampleKey || !embeddingAvailable()) return;
+  const wav = `${storagePath(p.sampleKey)}.16k.wav`;
+  try {
+    await ffmpeg(["-i", storagePath(p.sampleKey), "-vn", "-ac", "1", "-ar", "16000", wav]);
+    const embs = await embedFile(wav);
+    if (!embs.length) {
+      await db.update(voiceProfiles).set({ status: "failed", error: "There wasn't enough clear speech in this recording. Record it again, somewhere quiet." }).where(eq(voiceProfiles.id, p.id));
+    } else {
+      await db.update(voiceProfiles).set({ status: "ready", embedding: seal(JSON.stringify(meanEmbedding(embs))), modelVersion: MODEL_VERSION, sampleKey: null, error: null, updatedAt: new Date() }).where(eq(voiceProfiles.id, p.id));
+    }
+    await rm(storagePath(p.sampleKey), { force: true });
+  } catch (e) {
+    if (e instanceof SttError && e.retryable) throw new RetryLater(60_000);
+    await db.update(voiceProfiles).set({ status: "failed", error: "This recording couldn't be read. Record it again." }).where(eq(voiceProfiles.id, p.id));
+  } finally {
+    await rm(wav, { force: true });
   }
-  await rm(storagePath(p.sampleKey), { force: true });
-  await db.update(voiceProfiles).set({ status: "ready", embedding: seal(JSON.stringify(j.embedding)), modelVersion: j.model_version ?? null, sampleKey: null, error: null, updatedAt: new Date() }).where(eq(voiceProfiles.id, p.id));
+}
+
+/** Invited people with a ready voice profile: [{ id: attendee id, vec }]. */
+export async function attendeeProfiles(meetingId: string): Promise<Profile[]> {
+  const { readEmbedding } = await import("./admin");
+  const rows = await db.select({ a: meetingAttendees, p: voiceProfiles }).from(meetingAttendees).innerJoin(voiceProfiles, eq(voiceProfiles.userId, meetingAttendees.userId)).where(and(eq(meetingAttendees.meetingId, meetingId), eq(voiceProfiles.status, "ready")));
+  return rows.filter((r) => r.p.embedding && r.p.modelVersion === MODEL_VERSION).map((r) => ({ id: r.a.id, vec: readEmbedding(r.p.embedding!) }));
+}
+
+/** Names a separated speaker after an invited person, unless that label or that person already has one. True if set. */
+export async function nameSpeaker(meetingId: string, attendeeId: string, label: string): Promise<boolean> {
+  const taken = await db.select({ id: meetingAttendees.id }).from(meetingAttendees).where(and(eq(meetingAttendees.meetingId, meetingId), eq(meetingAttendees.speakerLabel, label)));
+  if (taken.length) return false;
+  const set = await db.update(meetingAttendees).set({ speakerLabel: label }).where(and(eq(meetingAttendees.id, attendeeId), eq(meetingAttendees.meetingId, meetingId), isNull(meetingAttendees.speakerLabel))).returning({ id: meetingAttendees.id });
+  return set.length > 0;
 }
 
 /**
- * After a meeting: asks the voice service which separated speaker matches which invited attendee's profile, and
- * suggests those names (unassigned labels only; anyone can change them). Outside speakers' embeddings are never kept.
+ * After a meeting: embeds each separated speaker's voice from the recording and suggests the name of the invited
+ * person whose voice profile matches (unassigned labels only; anyone can change them). Outside speakers' embeddings are
+ * never kept.
  */
 export async function suggestSpeakers(meetingId: string) {
-  const [mw] = await db.select({ ws: meetings.workspaceId }).from(meetings).where(eq(meetings.id, meetingId));
-  const url = mw && (await getCredential(mw.ws, "voice_embed"))?.values.url;
-  if (!url) return;
-  const atts = await db.select({ a: meetingAttendees, p: voiceProfiles }).from(meetingAttendees).innerJoin(voiceProfiles, eq(voiceProfiles.userId, meetingAttendees.userId)).where(and(eq(meetingAttendees.meetingId, meetingId), eq(voiceProfiles.status, "ready")));
+  if (!embeddingAvailable()) return;
+  const profiles = await attendeeProfiles(meetingId);
+  const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
   const [rec] = await db.select().from(recordings).where(eq(recordings.meetingId, meetingId)).limit(1);
-  const file = rec && (rec.finalFiles.mic ?? rec.finalFiles.upload);
-  if (!atts.length || !file) return;
-  const segs = await db.execute<{ speaker_label: string; start_ms: number; end_ms: number }>(sql`select s.speaker_label, s.start_ms, s.end_ms from transcript_segments s join transcripts t on t.id = s.transcript_id where t.meeting_id = ${meetingId} and s.speaker_label like 'speaker_%'`);
-  if (![...segs].length) return;
-  const { readEmbedding } = await import("./admin");
-  const res = await fetch(`${url.replace(/\/$/, "")}/match`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ audio_path: storagePath(file.storage_key), segments: [...segs], profiles: atts.map((x) => ({ id: x.a.id, embedding: readEmbedding(x.p.embedding!) })), threshold: 0.7 }),
-    signal: AbortSignal.timeout(300_000),
-  }).catch(() => null);
-  const j = (await res?.json().catch(() => null)) as { matches?: { speaker_label: string; profile_id: string }[] } | null;
-  for (const mt of j?.matches ?? []) {
-    const taken = await db.select({ id: meetingAttendees.id }).from(meetingAttendees).where(and(eq(meetingAttendees.meetingId, meetingId), eq(meetingAttendees.speakerLabel, mt.speaker_label)));
-    if (taken.length) continue;
-    await db.update(meetingAttendees).set({ speakerLabel: mt.speaker_label }).where(and(eq(meetingAttendees.id, mt.profile_id), eq(meetingAttendees.meetingId, meetingId), isNull(meetingAttendees.speakerLabel)));
+  const channel = m?.mode === "online" ? "tab" : "mic";
+  const file = rec && (rec.kind === "upload" ? rec.finalFiles.upload : rec.finalFiles[channel] ?? rec.finalFiles.mic);
+  if (!profiles.length || !file) return;
+  const segs = await db.execute<{ speaker_label: string; start_ms: number; end_ms: number }>(sql`select s.speaker_label, s.start_ms, s.end_ms from transcript_segments s join transcripts t on t.id = s.transcript_id where t.meeting_id = ${meetingId} and s.speaker_label like 'speaker\_%' and not s.is_suppressed order by s.start_ms`);
+  const rows = [...segs];
+  if (!rows.length) return;
+  const wav = path.join(recordingDir(m.workspaceId, rec.id), "match.wav");
+  try {
+    await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
+    const pcm = wavPcm(await readFile(wav));
+    const vecs: { label: string; vec: number[] }[] = [];
+    for (const label of new Set(rows.map((r) => r.speaker_label))) {
+      // up to 40 s of that speaker's own lines, joined
+      const parts: Buffer[] = [];
+      let have = 0;
+      for (const r of rows.filter((x) => x.speaker_label === label)) {
+        if (have >= 40_000) break;
+        const piece = pcm.subarray(Math.max(0, Math.round(r.start_ms * 32)) & ~1, Math.round(r.end_ms * 32) & ~1);
+        parts.push(piece);
+        have += piece.length / 32;
+      }
+      const e = have >= 1500 ? await embedPcm(Buffer.concat(parts)) : null;
+      if (e) vecs.push({ label, vec: e });
+    }
+    for (const mt of assignProfiles(vecs, profiles)) await nameSpeaker(meetingId, mt.id, mt.label);
+  } finally {
+    await rm(wav, { force: true });
   }
 }
-

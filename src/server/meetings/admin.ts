@@ -10,7 +10,7 @@ import { z } from "zod";
 import { dayIn, reminderAction, type Scope } from "../../lib/meetings/access";
 import { patchMeetingSettings, type MeetingSettings } from "../../lib/meetings/settings";
 import { db, schema } from "../db";
-import { getCredential } from "../integrations";
+import { embeddingAvailable } from "../../../server/stt/sherpa";
 import { open as openSecret } from "../secret-box";
 import { adminIds, enqueue, ensureDir, MeetingError, notify, requireMeeting, storageKey, storagePath, workspaceMeta, dataRoot, type User } from "./core";
 
@@ -211,8 +211,8 @@ export async function updateMeetingSettings(user: User, patch: Partial<MeetingSe
 export const VOICE_CONSENT =
   "I agree that PBS records about 30 seconds of my voice and turns it into a voice profile (a set of numbers that describes my voice, a biometric). It is used only in this organisation, only to suggest my name on meeting transcripts. I can delete it at any time, and it is deleted when I leave the organisation.";
 
-/** The embedding service (docs/meetings.md, "Voice profiles"): VOICE_EMBED_URL. Unset: profiles wait in "not configured". */
-export const voiceServiceConfigured = async (workspaceId: string) => Boolean(await getCredential(workspaceId, "voice_embed"));
+/** Voice profiles use the local sherpa speaker model (SHERPA_EMBEDDING_MODEL). Missing: recording a profile is off. */
+export const voiceServiceConfigured = async (_workspaceId?: string) => embeddingAvailable();
 
 export async function getVoiceProfile(user: User) {
   const [p] = await db.select({ status: voiceProfiles.status, error: voiceProfiles.error, consentedAt: voiceProfiles.consentedAt, modelVersion: voiceProfiles.modelVersion, updatedAt: voiceProfiles.updatedAt }).from(voiceProfiles).where(eq(voiceProfiles.userId, user.id));

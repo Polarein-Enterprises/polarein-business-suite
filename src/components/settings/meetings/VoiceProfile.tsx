@@ -3,7 +3,7 @@
 /*
  * Settings ▸ Account ▸ Voice profile (docs/spec/7.3.md v2 box, MT-21): explicit consent, then about 30 seconds of the
  * person reading aloud, recorded in the browser (MediaRecorder) and sent to POST /api/meetings/voice?consent=1.
- * The voice service (VOICE_EMBED_URL) turns it into a profile; without it, recording is off and the page says why.
+ * The speaker model on this server (sherpa-onnx) turns it into a profile; without it, recording is off and the page says why.
  */
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -37,7 +37,7 @@ export function VoiceProfile({ profile, serviceConfigured, consentText, guest }:
   const notSetUp = (
     <div role="status" className="rounded-sm border border-line bg-surface-sunken p-3 text-sm text-ink-2">
       <p className="font-medium text-ink">Voice profiles aren’t set up on this server.</p>
-      <p>The voice service that turns a recording into a profile isn’t connected (the server needs <code className="num">VOICE_EMBED_URL</code>), so recording is off for now. Ask whoever runs the server. Transcripts still work and speakers can be named by hand.</p>
+      <p>The speaker model that turns a recording into a profile isn’t installed (the server needs <code className="num">SHERPA_EMBEDDING_MODEL</code>; see <code className="num">scripts/setup-transcription.sh</code>), so recording is off for now. Ask whoever runs the server. Transcripts still work and speakers can be named by hand.</p>
     </div>
   );
 
@@ -55,7 +55,7 @@ export function VoiceProfile({ profile, serviceConfigured, consentText, guest }:
                   ? `Couldn’t make the profile${profile.error ? `: ${profile.error}` : "."} Record again.`
                   : serviceConfigured
                     ? "Processing. This takes a minute or two."
-                    : "Saved, waiting for the voice service to be set up on this server."}
+                    : "Saved, waiting for the speaker model to be set up on this server."}
             </dd>
             <dt className="text-ink-3">Agreed on</dt>
             <dd className="num text-ink">{profile.consentedAt ? day.format(new Date(profile.consentedAt)) : "—"}</dd>

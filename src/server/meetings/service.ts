@@ -658,7 +658,7 @@ export async function appendTranscriptSegments(meetingId: string, recordingId: s
 }
 
 export async function suppressEchoSegments(q: Q, transcriptId: string) {
-  const segs = await q.select({ id: transcriptSegments.id, speakerLabel: transcriptSegments.speakerLabel, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.transcriptId, transcriptId));
+  const segs = await q.select({ id: transcriptSegments.id, speakerLabel: transcriptSegments.speakerLabel, channel: transcriptSegments.channel, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.transcriptId, transcriptId));
   const ids = echoIds(segs);
   if (ids.length) await q.update(transcriptSegments).set({ isSuppressed: true }).where(and(inArray(transcriptSegments.id, ids), eq(transcriptSegments.isSuppressed, false)));
 }

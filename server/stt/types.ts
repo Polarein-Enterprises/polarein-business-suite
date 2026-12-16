@@ -27,6 +27,8 @@ export interface LiveSession {
   onFinal(cb: (segments: SttSegment[]) => void): void;
   onError(cb: (e: SttError) => void): void;
   onClose(cb: (info: { clean: boolean }) => void): void;
+  /** A live speaker label matched an enrolled voice profile (needs `profiles` at open). */
+  onSpeakerMatch?(cb: (label: string, profileId: string, similarity: number) => void): void;
   finish(): Promise<void>; // flush the last words, then close
   close(): void;
 }
@@ -47,7 +49,7 @@ export type FileResult =
 export interface SpeechProvider {
   readonly id: ProviderId;
   capabilities(): Capabilities;
-  openLiveSession(o: { language: Language; channel: Channel; keywords?: string[] }): Promise<LiveSession>;
+  openLiveSession(o: { language: Language; channel: Channel; keywords?: string[]; /** Label voices live (speaker_1, speaker_2...). */ speakers?: boolean; /** Enrolled voices to name speakers with. */ profiles?: { id: string; vec: number[] }[] }): Promise<LiveSession>;
   transcribeFile(o: { filePath: string; language: Language; diarize: boolean }): Promise<{ jobId: string }>;
   getFileResult(jobId: string): Promise<FileResult>;
 }

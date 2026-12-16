@@ -11,7 +11,7 @@ import { useState, useTransition } from "react";
 import { consentFor, DEFAULT_MODEL, LANGUAGE_LABEL, RETENTION_DAYS, type MeetingSettings, type SttProviderId } from "@/lib/meetings/settings";
 import type { TaskFieldMap, TemplateSection } from "@/server/db/schema";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
-import { confirmAudioDeletion, extendAudioRetention, testLocalWhisper, updateMeetingSettings } from "@/server/meeting-actions";
+import { confirmAudioDeletion, extendAudioRetention, testSpeechEngine, updateMeetingSettings } from "@/server/meeting-actions";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input, Textarea } from "@/components/ui/Input";
@@ -46,7 +46,7 @@ function WhisperTest() {
   return (
     <div className="flex items-center gap-3 text-sm">
       <Button type="button" variant="secondary" disabled={pending} onClick={() => start(async () => {
-        const r = await testLocalWhisper();
+        const r = await testSpeechEngine();
         setMsg(r.ok ? { ok: r.data.ok, text: r.data.message } : { ok: false, text: r.error });
       })}>
         {pending ? "Testing…" : "Test"}

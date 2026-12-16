@@ -21,6 +21,7 @@ import { verifyStreamToken } from "../src/lib/meetings/rt-token";
 import { db, schema } from "../src/server/db";
 import { meetingAccess } from "../src/server/meetings/core";
 import { getSpeechProvider, type ProviderId } from "../src/server/meetings/providers";
+import { attendeeProfiles, nameSpeaker } from "../src/server/meetings/jobs";
 import { appendTranscriptSegments, heartbeatMeeting } from "../src/server/meetings/service";
 import type { LiveSession, SttSegment } from "./stt";
 
@@ -76,7 +77,12 @@ async function openSession(room: Room, ch: Channel, st: ChannelState) {
       // The language may have changed from the top bar since the last session.
       const [m] = await db.select({ language: schema.meetings.language }).from(schema.meetings).where(eq(schema.meetings.id, room.meetingId));
       if (m) room.language = m.language;
-      const session = await (await getSpeechProvider(room.workspaceId, room.provider)).openLiveSession({ language: room.language, channel: ch });
+      // The channel that carries several voices gets live speaker labels (the meeting tab online, the room mic in person);
+      // invited people with a voice profile are named as soon as their voice is recognised.
+      const speakers = room.mode === "online" ? ch === "tab" : ch === "mic";
+      const profiles = speakers ? await attendeeProfiles(room.meetingId).catch(() => []) : [];
+      const session = await (await getSpeechProvider(room.workspaceId, room.provider)).openLiveSession({ language: room.language, channel: ch, speakers, profiles });
+      session.onSpeakerMatch?.((label, attendeeId) => void nameSpeaker(room.meetingId, attendeeId, label).then((set) => set && broadcast(room, { type: "speaker", label, attendeeId })).catch(() => undefined));
       st.session = session;
       st.sessionBase = st.atMs - st.heldMs;
       st.tries = 0;
@@ -168,7 +174,7 @@ async function flush(room: Room) {
       st.session = null;
       st.held = [];
       st.heldMs = 0;
-      if (s) await Promise.race([s.finish().catch(() => s.close()), new Promise((r) => setTimeout(r, 3000))]);
+      if (s) await Promise.race([s.finish().catch(() => s.close()), new Promise((r) => setTimeout(r, 20_000))]);
     }),
   );
 }

@@ -181,11 +181,11 @@ export const deleteMeetingTemplate = async (id: string) => run((u) => tpl.delete
 
 export const getMeetingSettings = async () => run((u) => admin.getMeetingSettings(u));
 export const updateMeetingSettings = async (patch: Partial<MeetingSettings>) => run((u) => admin.updateMeetingSettings(u, patch), "/settings/organisation/meetings");
-export const testLocalWhisper = async () =>
+export const testSpeechEngine = async () =>
   run(async (u) => {
     const { canManageOrg } = await import("@/lib/org");
     if (!canManageOrg(u.role)) throw new MeetingError("FORBIDDEN", "Only organisation owners and admins can run this test.");
-    return (await import("../../server/stt/whisper")).testWhisper();
+    return (await import("../../server/stt/health")).speechTest();
   });
 export const listAudioDue = async () => run((u) => admin.listAudioDue(u));
 export const confirmAudioDeletion = async (recordingIds: string[]) => run((u) => admin.confirmAudioDeletion(u, recordingIds));

@@ -1,6 +1,12 @@
-// Local Whisper adapter: whisper.cpp (MIT) run as a child process on this server. Free, no network, no key.
-// Config (env only): WHISPER_BIN (default: whisper-cli on PATH), WHISPER_MODEL (path to the ggml .bin). Speakers: see diarize.ts.
-// Whisper has no diarization; live text arrives in ~15 s pieces (it is a batch model), one transcription at a time.
+// Local speech engine: whisper.cpp (MIT) kept loaded in `whisper-server` (whisper-server.ts), sherpa-onnx (Apache-2.0)
+// for voice-activity detection, speaker embeddings and diarization (sherpa.ts, diarize.ts). Free, no network, no key.
+// Live: Silero VAD cuts the stream at pauses (<= 8 s), each piece goes to Whisper (~1.5 s on an M2), and while someone is
+// still talking a draft (partial) of the sentence so far appears every 2.5 s. Each piece's speaker embedding is
+// clustered on the fly (cluster.ts), so Speaker 1/2/... show live.
+// Upload: the same VAD, packed into <= 12 s windows, then whole-file diarization (pyannote) for the speakers.
+// Without whisper-server whisper-cli is run per piece (slow: the model reloads each time); without the VAD model the
+// stream is cut every 6 s; without the speaker models there are no speaker labels.
+// Config (env only): WHISPER_BIN, WHISPER_MODEL, plus the variables in whisper-server.ts, sherpa.ts, diarize.ts.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants } from 'node:fs';
@@ -8,12 +14,18 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { SpeakerClusters, assignProfiles } from './cluster';
 import { assignSpeakers, diarizationAvailable, diarize } from './diarize';
+import { embeddingAvailable, openVad, vadAvailable, type VadSegment } from './sherpa';
+import { serverIsRemote, serverPossible, serverTranscribe } from './whisper-server';
 import { BYTES_PER_MS, SttError, normLang, type FileResult, type Language, type LiveSession, type SpeechProvider, type SttSegment } from './types';
 
 const exec = promisify(execFile);
-const LIVE_PIECE_MS = 15_000;
 const THREADS = 4;
+const PARTIAL_EVERY_MS = () => Number(process.env.LIVE_PARTIAL_MS) || 2500;
+const FALLBACK_PIECE_MS = 6000;
+const BATCH_WINDOW_MS = 12_000;
+const MIN_PIECE_MS = 400;
 
 export const whisperBin = (env = process.env) => env.WHISPER_BIN || 'whisper-cli';
 export const whisperModel = (env = process.env) => env.WHISPER_MODEL ?? '';
@@ -26,17 +38,20 @@ const canRun = (p: string) => {
     return false;
   }
 };
-/** True when the binary resolves (absolute path or on PATH) and the model file exists. */
-export function whisperAvailable(env = process.env): boolean {
+export function cliFound(env = process.env): boolean {
   const bin = whisperBin(env);
-  const found = bin.includes('/') ? canRun(bin) : (env.PATH ?? '').split(path.delimiter).some((d) => d && canRun(path.join(d, bin)));
+  return bin.includes('/') ? canRun(bin) : (env.PATH ?? '').split(path.delimiter).some((d) => d && canRun(path.join(d, bin)));
+}
+const modelReadable = (env = process.env) => {
   try {
     accessSync(whisperModel(env), constants.R_OK);
+    return true;
   } catch {
     return false;
   }
-  return found;
-}
+};
+/** True when a Whisper server is configured, or the binaries and the model are on this machine. */
+export const whisperAvailable = (env = process.env): boolean => serverIsRemote(env) || (modelReadable(env) && (cliFound(env) || serverPossible(env)));
 
 // hinglish: auto-detect, since forcing hi writes the English words in Devanagari.
 const LANG: Record<Language, string> = { en: 'en', hi: 'hi', hinglish: 'auto' };
@@ -62,29 +77,18 @@ export function parseWhisperJson(json: any, offsetMs = 0): SttSegment[] {
 
 // One transcription at a time: a meeting-sized model on a shared server shouldn't run twice at once.
 let queue: Promise<unknown> = Promise.resolve();
+let waiting = 0;
 const serial = <T>(fn: () => Promise<T>): Promise<T> => {
-  const p = queue.then(fn, fn);
+  waiting++;
+  const p = queue.then(fn, fn).finally(() => waiting--);
   queue = p.catch(() => undefined);
   return p;
 };
+/** Transcriptions queued or running (live drafts are only made when this is 0). */
+export const busy = () => waiting;
 
-async function runWhisper(wav: string, language: Language, durationMs: number, offsetMs = 0): Promise<SttSegment[]> {
-  const dir = await mkdtemp(path.join(tmpdir(), 'pbs-whisper-'));
-  const outBase = path.join(dir, 'out');
-  try {
-    if (!whisperAvailable()) throw new SttError('not_configured', 'Local Whisper needs whisper-cli and a model file (WHISPER_BIN, WHISPER_MODEL).', false);
-    await exec(whisperBin(), buildWhisperArgs({ model: whisperModel(), wav, outBase, language }), { timeout: 120_000 + durationMs * 2, maxBuffer: 8 * 1024 * 1024 });
-    return parseWhisperJson(JSON.parse(await readFile(`${outBase}.json`, 'utf8')), offsetMs);
-  } catch (e) {
-    if (e instanceof SttError) throw e;
-    const x = e as { killed?: boolean; stderr?: string; message: string };
-    throw new SttError(x.killed ? 'timeout' : 'whisper_failed', `Local Whisper failed: ${(x.stderr || x.message).slice(-300)}`, Boolean(x.killed));
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-function wavBytes(pcm: Buffer): Buffer {
+/** Standard 44-byte-header WAV around 16 kHz mono PCM. */
+export function wavBytes(pcm: Buffer): Buffer {
   const h = Buffer.alloc(44);
   h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8);
   h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16000, 24); h.writeUInt32LE(32000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
@@ -92,16 +96,97 @@ function wavBytes(pcm: Buffer): Buffer {
   return Buffer.concat([h, pcm]);
 }
 
-async function toWav(input: string): Promise<{ wav: string; dir: string; durationMs: number }> {
+/** The PCM payload of a WAV file (walks the chunks; ffmpeg adds a LIST chunk before "data"). */
+export function wavPcm(buf: Buffer): Buffer {
+  let p = 12;
+  while (p + 8 <= buf.length) {
+    const id = buf.toString('ascii', p, p + 4);
+    const size = buf.readUInt32LE(p + 4);
+    if (id === 'data') return buf.subarray(p + 8, Math.min(buf.length, p + 8 + size));
+    p += 8 + size + (size % 2);
+  }
+  return Buffer.alloc(0);
+}
+
+async function runCli(pcm: Buffer, language: Language, offsetMs: number): Promise<SttSegment[]> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'pbs-whisper-'));
+  const outBase = path.join(dir, 'out');
+  try {
+    const wav = path.join(dir, 'in.wav');
+    await writeFile(wav, wavBytes(pcm));
+    await exec(whisperBin(), buildWhisperArgs({ model: whisperModel(), wav, outBase, language }), { timeout: 120_000 + (pcm.length / BYTES_PER_MS) * 2, maxBuffer: 8 * 1024 * 1024 });
+    return parseWhisperJson(JSON.parse(await readFile(`${outBase}.json`, 'utf8')), offsetMs);
+  } catch (e) {
+    const x = e as { killed?: boolean; stderr?: string; message: string };
+    throw new SttError(x.killed ? 'timeout' : 'whisper_failed', `Local Whisper failed: ${(x.stderr || x.message).slice(-300)}`, Boolean(x.killed));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * One piece of speech (16 kHz mono PCM) -> text with times. The loaded server first; if it can't be reached or started,
+ * whisper-cli (slower). Callers do not queue: this does.
+ */
+export function transcribePcm(pcm: Buffer, language: Language, offsetMs = 0): Promise<SttSegment[]> {
+  return serial(async () => {
+    if (!whisperAvailable()) throw new SttError('not_configured', 'Local Whisper is not set up (scripts/setup-transcription.sh).', false);
+    if (serverPossible()) {
+      try {
+        return await serverTranscribe(wavBytes(pcm), language, offsetMs);
+      } catch (e) {
+        const code = (e as SttError).code;
+        if (!(e instanceof SttError) || (code !== 'whisper_server_failed' && code !== 'whisper_server_down') || serverIsRemote() || !cliFound()) throw e;
+        console.warn('[whisper] server unavailable, falling back to whisper-cli:', (e as Error).message.slice(0, 160));
+      }
+    }
+    return runCli(pcm, language, offsetMs);
+  });
+}
+
+async function toWav(input: string): Promise<{ wav: string; dir: string; pcm: Buffer; durationMs: number }> {
   const dir = await mkdtemp(path.join(tmpdir(), 'pbs-whisper-in-'));
   const wav = path.join(dir, 'in.wav');
   try {
     await exec(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000', wav], { maxBuffer: 16 * 1024 * 1024 });
-    return { wav, dir, durationMs: Math.max(0, Math.round(((await readFile(wav)).length - 44) / BYTES_PER_MS)) };
+    const pcm = wavPcm(await readFile(wav));
+    return { wav, dir, pcm, durationMs: Math.round(pcm.length / BYTES_PER_MS) };
   } catch (e) {
     await rm(dir, { recursive: true, force: true });
     throw new SttError('bad_audio', `Couldn't read this audio: ${(e as Error).message.slice(-200)}`, false);
   }
+}
+
+export type Piece = { startMs: number; endMs: number };
+
+/** Packs VAD pieces into windows of at most `maxMs`, joining pieces less than `gapMs` apart (pure; tested). */
+export function packPieces(pieces: Piece[], maxMs = BATCH_WINDOW_MS, gapMs = 1000): Piece[] {
+  const out: Piece[] = [];
+  for (const p of pieces) {
+    const last = out.at(-1);
+    if (last && p.startMs - last.endMs <= gapMs && p.endMs - last.startMs <= maxMs) last.endMs = p.endMs;
+    else out.push({ ...p });
+  }
+  return out;
+}
+
+/** Speech pieces of a whole recording: Silero VAD when its model is there, else fixed windows. */
+async function pieces(pcm: Buffer): Promise<Piece[]> {
+  const totalMs = Math.round(pcm.length / BYTES_PER_MS);
+  if (vadAvailable()) {
+    const found: Piece[] = [];
+    const vad = await openVad(`file-${randomUUID()}`, { onSegment: (s) => found.push({ startMs: Math.round(s.startSample / 16), endMs: Math.round(s.startSample / 16 + s.pcm.length / BYTES_PER_MS) }), onSpeech: () => {}, onDied: () => {} }, { embed: false, maxSpeechSec: 10 });
+    try {
+      for (let i = 0; i < pcm.length; i += 64_000) vad.feed(pcm.subarray(i, i + 64_000));
+      await vad.flush();
+    } finally {
+      vad.close();
+    }
+    return packPieces(found);
+  }
+  const out: Piece[] = [];
+  for (let s = 0; s < totalMs; s += BATCH_WINDOW_MS) out.push({ startMs: s, endMs: Math.min(totalMs, s + BATCH_WINDOW_MS) });
+  return out;
 }
 
 export function createWhisper(): SpeechProvider {
@@ -109,60 +194,125 @@ export function createWhisper(): SpeechProvider {
 
   return {
     id: 'whisper',
-    capabilities: () => ({ live: true, batch: true, languages: ['en', 'hi', 'hinglish'], diarization: diarizationAvailable(), maxLiveMinutes: 360 }),
+    capabilities: () => ({ live: true, batch: true, languages: ['en', 'hi', 'hinglish'], diarization: diarizationAvailable() || embeddingAvailable(), maxLiveMinutes: 360 }),
 
-    async openLiveSession({ language }) {
+    async openLiveSession({ language, speakers, profiles }) {
       if (!whisperAvailable()) throw new SttError('not_configured', 'Local Whisper is not installed on this server.', false);
+      let onPartial: (t: string, ms: number) => void = () => {};
       let onFinal: (s: SttSegment[]) => void = () => {};
       let onError: (e: SttError) => void = () => {};
       let onClose: (i: { clean: boolean }) => void = () => {};
-      let buf: Buffer[] = [];
-      let bufMs = 0;
-      let doneMs = 0; // stream position of the first sample in `buf`
+      let onMatch: (label: string, profileId: string, sim: number) => void = () => {};
+      const clusters = speakers && embeddingAvailable() ? new SpeakerClusters() : null;
+      const matched = new Map<string, string>(); // label -> profile id
       let closed = false;
       let work: Promise<unknown> = Promise.resolve();
+      let epoch = 0; // bumps at every finished piece: a draft made for an earlier one is dropped
+      let fed = 0; // samples given to the VAD
+      let ring = Buffer.alloc(0); // recent audio, for drafts
+      let ringStart = 0;
+      let speakingSince: number | null = null;
+      let lastDraftAt = 0;
+      let drafting = false;
+      let lastDraftMs = 0; // a slow draft (Hindi) is not repeated for the same piece: it would hold up the final text
+      let fallback = Buffer.alloc(0); // no-VAD mode: audio since the last cut
+      let fallbackStart = 0;
+      let lastEnd = 0; // sample where the previous piece ended
 
-      const flush = () => {
-        const pcm = Buffer.concat(buf);
-        const base = doneMs;
-        const ms = Math.round(pcm.length / BYTES_PER_MS);
-        buf = [];
-        bufMs = 0;
-        doneMs += ms;
-        if (ms < 500) return;
-        work = work.then(() =>
-          serial(async () => {
-            const dir = await mkdtemp(path.join(tmpdir(), 'pbs-whisper-live-'));
-            try {
-              const wav = path.join(dir, 'p.wav');
-              await writeFile(wav, wavBytes(pcm));
-              const segs = await runWhisper(wav, language, ms, base);
-              if (segs.length && !closed) onFinal(segs);
-            } finally {
-              await rm(dir, { recursive: true, force: true });
-            }
-          }).catch((e) => onError(e instanceof SttError ? e : new SttError('whisper_failed', String(e?.message), true))),
-        );
-      };
+      const fail = (e: unknown) => onError(e instanceof SttError ? e : new SttError('whisper_failed', String((e as Error)?.message), true));
       const end = () => {
         if (closed) return;
         closed = true;
+        vad?.close();
         onClose({ clean: true });
       };
+
+      const piece = (vseg: VadSegment) => {
+        epoch++;
+        lastDraftMs = 0;
+        // The VAD notices speech a little late: give Whisper back up to 0.4 s before the cut so first words are not lost.
+        const padFrom = Math.max(vseg.startSample - 6400, lastEnd, ringStart);
+        const seg: VadSegment = padFrom < vseg.startSample && ring.length >= (vseg.startSample - ringStart) * 2 ? { ...vseg, startSample: padFrom, pcm: Buffer.concat([ring.subarray((padFrom - ringStart) * 2, (vseg.startSample - ringStart) * 2), vseg.pcm]) } : vseg;
+        const endSample = seg.startSample + seg.pcm.length / 2;
+        lastEnd = endSample;
+        if (speakingSince !== null) (speakingSince = endSample), (lastDraftAt = endSample);
+        const startMs = Math.round(seg.startSample / 16);
+        const ms = Math.round(seg.pcm.length / BYTES_PER_MS);
+        if (ms < MIN_PIECE_MS) return;
+        const who = clusters ? clusters.assign(seg.emb, ms).label : undefined; // in arrival order, before the (queued) transcription
+        if (clusters && profiles?.length) {
+          const free = profiles.filter((p) => ![...matched.values()].includes(p.id));
+          const strong = clusters.centroids().filter((c) => c.weightMs >= 3000 && !matched.has(c.label));
+          for (const m of assignProfiles(strong, free)) (matched.set(m.label, m.id), onMatch(m.label, m.id, m.sim));
+        }
+        work = work.then(async () => {
+          const segs = await transcribePcm(seg.pcm, language, startMs);
+          if (segs.length && !closed) onFinal(segs.map((s) => ({ ...s, speaker: who })));
+        }).catch(fail);
+      };
+
+      const draft = () => {
+        if (speakingSince === null || drafting || busy() > 0 || lastDraftMs > 1800 || fed - lastDraftAt < (PARTIAL_EVERY_MS() * 16)) return;
+        const from = Math.max(speakingSince, ringStart);
+        const pcm = ring.subarray((from - ringStart) * 2);
+        if (pcm.length < MIN_PIECE_MS * BYTES_PER_MS) return;
+        drafting = true;
+        lastDraftAt = fed;
+        const ep = epoch;
+        const t0 = Date.now();
+        transcribePcm(Buffer.from(pcm), language, 0)
+          .then((segs) => ep === epoch && !closed && segs.length && onPartial(segs.map((s) => s.text).join(' '), Math.round(from / 16)))
+          .catch(() => undefined) // a missed draft is harmless
+          .finally(() => ((drafting = false), (lastDraftMs = Date.now() - t0)));
+      };
+
+      let vad: Awaited<ReturnType<typeof openVad>> | null = null;
+      if (vadAvailable()) {
+        try {
+          vad = await openVad(`live-${randomUUID()}`, {
+            onSegment: piece,
+            onSpeech: (speaking, at) => {
+              if (speaking) (speakingSince = Math.max(0, at - 9600)), (lastDraftAt = speakingSince);
+              else speakingSince = null;
+            },
+            onDied: () => fail(new SttError('sherpa_failed', 'The voice-activity helper stopped.', true)),
+          }, { embed: Boolean(clusters), maxSpeechSec: 8 });
+        } catch (e) {
+          console.warn('[whisper] voice-activity detection unavailable, cutting every 6 s:', (e as Error).message.slice(0, 160));
+        }
+      }
+
       const session: LiveSession = {
         sendAudio(pcm) {
           if (closed) return;
-          buf.push(Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength));
-          bufMs += pcm.byteLength / BYTES_PER_MS;
-          if (bufMs >= LIVE_PIECE_MS) flush();
+          const b = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+          if (vad) {
+            vad.feed(pcm);
+            ring = Buffer.concat([ring, b]);
+            fed += b.length / 2;
+            // keep the current sentence (or the last 3 s of quiet) so a draft can start at its beginning
+            const keepFrom = speakingSince !== null ? speakingSince : fed - 48_000;
+            const drop = Math.max(0, keepFrom - 4000 - ringStart);
+            if (drop > 0) (ring = ring.subarray(drop * 2)), (ringStart += drop);
+            draft();
+          } else {
+            fallback = Buffer.concat([fallback, b]);
+            if (fallback.length >= FALLBACK_PIECE_MS * BYTES_PER_MS) {
+              piece({ startSample: fallbackStart, pcm: fallback, emb: null });
+              fallbackStart += fallback.length / 2;
+              fallback = Buffer.alloc(0);
+            }
+          }
         },
-        onPartial: () => {},
+        onPartial: (cb) => void (onPartial = cb),
         onFinal: (cb) => void (onFinal = cb),
         onError: (cb) => void (onError = cb),
         onClose: (cb) => void (onClose = cb),
+        onSpeakerMatch: (cb) => void (onMatch = cb),
         async finish() {
           if (closed) return;
-          flush();
+          if (vad) await vad.flush().catch(fail);
+          else if (fallback.length) piece({ startSample: fallbackStart, pcm: fallback, emb: null });
           await work;
           end();
         },
@@ -175,22 +325,26 @@ export function createWhisper(): SpeechProvider {
       const jobId = randomUUID();
       jobs.set(
         jobId,
-        serial(async () => {
-          const { wav, dir, durationMs } = await toWav(filePath);
+        (async (): Promise<FileResult> => {
+          const { wav, dir, pcm, durationMs } = await toWav(filePath);
           try {
-            const segments = await runWhisper(wav, language, durationMs);
+            const segments: SttSegment[] = [];
+            for (const p of await pieces(pcm)) {
+              const slice = pcm.subarray(Math.round(p.startMs * 32), Math.round(p.endMs * 32));
+              if (slice.length >= MIN_PIECE_MS * BYTES_PER_MS) segments.push(...(await transcribePcm(Buffer.from(slice), language, p.startMs)));
+            }
             if (wantSpeakers && diarizationAvailable() && segments.length) {
               try {
-                return { state: 'done', segments: assignSpeakers(segments, await diarize(wav, durationMs)) } as FileResult;
+                return { state: 'done', segments: assignSpeakers(segments, await diarize(wav, durationMs)) };
               } catch (e) {
                 console.warn('[whisper] speaker separation failed, transcript has no speakers:', (e as Error).message.slice(0, 200)); // ponytail: swallow; text matters more than labels
               }
             }
-            return { state: 'done', segments } as FileResult;
+            return { state: 'done', segments };
           } finally {
             await rm(dir, { recursive: true, force: true });
           }
-        }).catch((e): FileResult => ({ state: 'failed', error: e instanceof SttError ? e : new SttError('whisper_failed', String(e?.message), false) })),
+        })().catch((e): FileResult => ({ state: 'failed', error: e instanceof SttError ? e : new SttError('whisper_failed', String(e?.message), false) })),
       );
       return { jobId };
     },
@@ -202,21 +356,4 @@ export function createWhisper(): SpeechProvider {
       return r ?? { state: 'pending' };
     },
   };
-}
-
-/** Settings "Test": 2 s of generated tone through the whole path (ffmpeg, whisper-cli, model). Passing means it runs without crashing. */
-export async function testWhisper(): Promise<{ ok: boolean; message: string }> {
-  if (!whisperAvailable()) return { ok: false, message: 'Not set up: whisper-cli or the model file was not found (WHISPER_BIN, WHISPER_MODEL).' };
-  const dir = await mkdtemp(path.join(tmpdir(), 'pbs-whisper-test-'));
-  const t0 = Date.now();
-  try {
-    const wav = path.join(dir, 't.wav');
-    await exec(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2:sample_rate=16000', '-ac', '1', wav]);
-    await serial(() => runWhisper(wav, 'en', 2000));
-    return { ok: true, message: `Works: transcribed a 2-second test sound in ${((Date.now() - t0) / 1000).toFixed(1)} s.` };
-  } catch (e) {
-    return { ok: false, message: (e as Error).message.slice(0, 300) };
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
 }

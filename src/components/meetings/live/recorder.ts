@@ -19,6 +19,7 @@ export type GatewayMessage =
   | { type: "hello"; role: "capture" | "watch" }
   | { type: "partial"; channel: Channel; text: string; startMs: number }
   | { type: "final"; channel: Channel; segments: GatewaySegment[] }
+  | { type: "speaker"; label: string; attendeeId: string }
   | { type: "status"; channel?: Channel; state: "live" | "reconnecting" | "error" | "paused" | "stopped"; message?: string };
 
 type SocketHandlers = { onMessage(m: GatewayMessage): void; onState(s: SocketState, message?: string): void; onOpen?(send: (d: string | ArrayBufferLike | Blob | ArrayBufferView) => void): void };
