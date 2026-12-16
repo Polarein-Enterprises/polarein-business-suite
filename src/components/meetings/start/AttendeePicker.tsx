@@ -59,6 +59,11 @@ export function AttendeePicker({ people, value, onChange }: { people: Person[]; 
         }
       >
         <div className="p-1">
+          {people.some((p) => !picked.has(p.id)) ? (
+            <Button size="sm" variant="ghost" className="mb-1 w-full justify-start" onClick={() => (onChange([...value, ...people.filter((p) => !picked.has(p.id)).map((p) => ({ userId: p.id }))]), setOpen(false))}>
+              Add everyone
+            </Button>
+          ) : null}
           <PeopleSelect people={people} exclude={picked} confirmLabel={(n) => (n ? `Add ${n} ${n === 1 ? "person" : "people"}` : "Add")} onConfirm={(ids) => (onChange([...value, ...ids.map((userId) => ({ userId }))]), setOpen(false))} />
         </div>
         <form

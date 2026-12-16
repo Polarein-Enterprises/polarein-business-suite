@@ -17,6 +17,12 @@ const { meetings, meetingAttendees, pages, users } = schema;
 const uuid = z.uuid();
 type Fetch = typeof fetch;
 
+/** Every attendee's email: the account's own, else the one typed for someone outside the firm. */
+export async function attendeeEmails(meetingId: string): Promise<string[]> {
+  const rows = await db.select({ a: meetingAttendees.email, u: users.email }).from(meetingAttendees).leftJoin(users, eq(users.id, meetingAttendees.userId)).where(eq(meetingAttendees.meetingId, meetingId));
+  return [...new Set(rows.flatMap((r) => (r.u ?? r.a ? [(r.u ?? r.a)!] : [])))];
+}
+
 /** Creates the link on `platform` for a saved meeting and stores the outcome. Never throws. */
 export async function attachLink(user: User, meetingId: string, platform: PlatformId, f?: Fetch, extra: { customUrl?: string | null } = {}): Promise<LinkResult> {
   const set = (v: Partial<typeof meetings.$inferInsert>) => db.update(meetings).set({ ...v, updatedAt: new Date() }).where(eq(meetings.id, meetingId));
@@ -26,10 +32,10 @@ export async function attachLink(user: User, meetingId: string, platform: Platfo
     if (!(await platformEnabled(user.workspaceId, platform))) throw new Error("off");
     const [row] = await db.select({ m: meetings, title: pages.title }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(eq(meetings.id, meetingId));
     const { timeZone } = await workspaceMeta(user.workspaceId);
-    const emails = await db.select({ email: users.email }).from(meetingAttendees).innerJoin(users, eq(users.id, meetingAttendees.userId)).where(and(eq(meetingAttendees.meetingId, meetingId), isNotNull(meetingAttendees.userId)));
+    const emails = await attendeeEmails(meetingId);
     const startsAt = row.m.status === "scheduled" ? row.m.heldAt : new Date();
     const endsAt = row.m.scheduledEnd ?? new Date(startsAt.getTime() + 60 * 60_000);
-    r = await PLATFORMS[platform].createLink({ workspaceId: user.workspaceId, userId: user.id, email: user.email }, { title: row.title || "Meeting", startsAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: emails.map((e) => e.email).filter((e) => e !== user.email), instant: row.m.status !== "scheduled", waitingRoom: row.m.options.waitingRoom === true, agenda: row.m.agenda, customUrl: extra.customUrl }, f);
+    r = await PLATFORMS[platform].createLink({ workspaceId: user.workspaceId, userId: user.id, email: user.email }, { title: row.title || "Meeting", startsAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: emails.filter((e) => e !== user.email), instant: row.m.status !== "scheduled", waitingRoom: row.m.options.waitingRoom === true, notify: row.m.options.emailInvites === true, agenda: row.m.agenda, customUrl: extra.customUrl }, f);
   } catch (e) {
     r = { ok: false, reason: "failed", message: e instanceof Error && e.message === "off" ? `${PLATFORM_LABEL[platform]} is switched off by an admin (Settings ▸ Keys & connections). Pick another platform.` : `${PLATFORM_LABEL[platform]} couldn't create the link. Try again.` };
   }

@@ -1,6 +1,6 @@
 /*
  * 7.3 phase F: keeping the provider's calendar event in step with a planned meeting, and the in-app "record this?"
- * prompt (MT-18). Changes are pushed with sendUpdates=none (nobody is emailed by Google) and never throw: when the
+ * prompt (MT-18). Changes are pushed with sendUpdates=none (nobody is emailed by Google) unless the meeting has Email invitations on (sendUpdates=all) and never throw: when the
  * provider can't be reached or isn't connected, the meeting still changes here and `platform_error` says what
  * wasn't updated. Without the 7.4 calendar tables the only calendar events are the ones PBS made on Google for a
  * Meet meeting; calendar_event contexts wait for 7.4 (resolveContext refuses them).
@@ -8,6 +8,7 @@
 import { and, asc, between, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { meetingAudit, workspaceMeta, type User } from "./core";
+import { attendeeEmails } from "./link";
 import { PLATFORMS, type EventRef, type PlatformCtx } from "./platforms";
 import type { PlatformId } from "../../lib/integrations";
 
@@ -31,7 +32,8 @@ export async function pushProviderChange(actor: User, meetingId: string, kind: "
   const [row] = await db.select({ m: meetings, title: pages.title }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(eq(meetings.id, meetingId));
   if (!row || row.m.platform === "none" || row.m.platform === "other" || row.m.platformStatus !== "ready") return true;
   const adapter = PLATFORMS[row.m.platform as PlatformId];
-  const ref: EventRef = { externalEventId: row.m.externalEventId, platformMeetingId: row.m.platformMeetingId };
+  const notify = row.m.options.emailInvites === true;
+  const ref: EventRef = { externalEventId: row.m.externalEventId, platformMeetingId: row.m.platformMeetingId, notify };
   try {
     const ctx = await eventCtx(actor, row.m.platformCreatedBy);
     const { timeZone } = await workspaceMeta(actor.workspaceId);
@@ -39,7 +41,7 @@ export async function pushProviderChange(actor: User, meetingId: string, kind: "
     const r =
       kind === "cancel"
         ? await (adapter.cancelLink?.(ctx, ref, f) ?? Promise.resolve({ ok: true as const }))
-        : await (adapter.updateLink?.(ctx, ref, { title: row.title || "Meeting", startsAt: row.m.heldAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: [], waitingRoom: row.m.options.waitingRoom === true, agenda: row.m.agenda }, f) ?? Promise.resolve({ ok: true as const }));
+        : await (adapter.updateLink?.(ctx, ref, { title: row.title || "Meeting", startsAt: row.m.heldAt, endsAt, timeZone: row.m.timeZone || timeZone, attendeeEmails: notify ? (await attendeeEmails(meetingId)).filter((e) => e !== actor.email) : [], notify, waitingRoom: row.m.options.waitingRoom === true, agenda: row.m.agenda }, f) ?? Promise.resolve({ ok: true as const }));
     if (!r.ok) {
       await note(meetingId, r.message);
       await meetingAudit(db, actor, meetingId, "provider_sync_failed", { kind, platform: row.m.platform });

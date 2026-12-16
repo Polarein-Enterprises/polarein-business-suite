@@ -13,7 +13,7 @@ import { open, seal } from "../secret-box";
 
 type Fetch = typeof fetch;
 export type PlatformCtx = { workspaceId: string; userId: string; email: string };
-export type LinkInput = { title: string; startsAt: Date; endsAt: Date; timeZone: string; attendeeEmails: string[]; /** Started now (not planned): Google Meet then makes a bare space instead of a calendar event. */ instant?: boolean; /** Hold people in a lobby until the host lets them in (Zoom, Teams, Webex). */ waitingRoom?: boolean; agenda?: string | null; /** For "Other link": the pasted https link. */ customUrl?: string | null };
+export type LinkInput = { title: string; startsAt: Date; endsAt: Date; timeZone: string; attendeeEmails: string[]; /** Started now (not planned): Google Meet then makes a bare space instead of a calendar event. */ instant?: boolean; /** Hold people in a lobby until the host lets them in (Zoom, Teams, Webex). */ waitingRoom?: boolean; /** Google Meet: put the attendees on the Calendar event and let Google email them (sendUpdates=all). */ notify?: boolean; agenda?: string | null; /** For "Other link": the pasted https link. */ customUrl?: string | null };
 export type LinkResult =
   | { ok: true; joinUrl: string; platformMeetingId: string; externalEventId?: string; externalCalendarId?: string }
   | { ok: false; reason: "needs_key" | "needs_connection" | "failed"; message: string };
@@ -95,7 +95,7 @@ const meetUrl = (e: GEvent) => e.hangoutLink ?? e.conferenceData?.entryPoints?.f
 /* Adapters ------------------------------------------------------------------------------------------------------ */
 
 /** The provider-side ids stored on the meeting, needed to change or cancel what createLink made. */
-export type EventRef = { externalEventId: string | null; platformMeetingId: string | null };
+export type EventRef = { externalEventId: string | null; platformMeetingId: string | null; /** Google emails the attendees about the change (sendUpdates=all). */ notify?: boolean };
 export type SyncResult = { ok: true } | { ok: false; message: string };
 /** What the provider says about the event now: active, deleted/cancelled there, or declined by the organiser. */
 export type EventState = { ok: true; state: "active" | "cancelled" | "declined" } | { ok: false; message: string };
@@ -105,7 +105,7 @@ export interface MeetingPlatform {
   label: string;
   availability(ctx: PlatformCtx): Promise<Availability>;
   createLink(ctx: PlatformCtx, m: LinkInput, f?: Fetch): Promise<LinkResult>;
-  /** Moves or renames the provider's event (never notifies anyone: sendUpdates=none). Missing for platforms with nothing to update. */
+  /** Moves or renames the provider's event (emails attendees only when the meeting has Email invitations on). Missing for platforms with nothing to update. */
   updateLink?(ctx: PlatformCtx, ref: EventRef, m: LinkInput, f?: Fetch): Promise<SyncResult>;
   cancelLink?(ctx: PlatformCtx, ref: EventRef, f?: Fetch): Promise<SyncResult>;
   eventState?(ctx: PlatformCtx, ref: EventRef, f?: Fetch): Promise<EventState>;
@@ -175,9 +175,9 @@ const google: MeetingPlatform = {
         attendees: m.attendeeEmails.map((email) => ({ email })),
         conferenceData: { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: "hangoutsMeet" } } },
       };
-      // sendUpdates=none: Google would otherwise email every attendee address, clients included.
+      // sendUpdates=none unless "Email invitations" is on: Google would otherwise email every attendee address, clients included.
       const base = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
-      const r = await f(`${base}?conferenceDataVersion=1&sendUpdates=none`, { method: "POST", headers: auth, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+      const r = await f(`${base}?conferenceDataVersion=1&sendUpdates=${m.notify && m.attendeeEmails.length ? "all" : "none"}`, { method: "POST", headers: auth, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
       if (r.status === 401 || r.status === 403) return failed("Google refused to create the event. Connect Google again, and check the Calendar API is enabled for the OAuth client.");
       if (!r.ok) return failed("Google couldn't create the Meet link. Try again.");
       let e = (await r.json()) as GEvent;
@@ -198,8 +198,8 @@ const google: MeetingPlatform = {
     const t = await googleAccessToken(ctx, f);
     if (!t.ok) return { ok: false, message: t.message };
     try {
-      const body = { summary: m.title, start: { dateTime: m.startsAt.toISOString(), timeZone: m.timeZone }, end: { dateTime: m.endsAt.toISOString(), timeZone: m.timeZone } };
-      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=none`, { method: "PATCH", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+      const body = { summary: m.title, start: { dateTime: m.startsAt.toISOString(), timeZone: m.timeZone }, end: { dateTime: m.endsAt.toISOString(), timeZone: m.timeZone }, ...(m.notify ? { attendees: m.attendeeEmails.map((email) => ({ email })) } : {}) };
+      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=${m.notify ? "all" : "none"}`, { method: "PATCH", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
       if (r.status === 404 || r.status === 410) return { ok: false, message: "The Google Calendar event was deleted there, so it wasn't updated." };
       return r.ok ? { ok: true } : { ok: false, message: "Google Calendar didn't accept the change. The meeting changed here but not there." };
     } catch {
@@ -211,7 +211,7 @@ const google: MeetingPlatform = {
     const t = await googleAccessToken(ctx, f);
     if (!t.ok) return { ok: false, message: t.message };
     try {
-      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=none`, { method: "DELETE", headers: { authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(20_000) });
+      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=${ref.notify ? "all" : "none"}`, { method: "DELETE", headers: { authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(20_000) });
       return r.ok || r.status === 404 || r.status === 410 ? { ok: true } : { ok: false, message: "Google Calendar didn't remove the event. Remove it there by hand." };
     } catch {
       return unreachable("Google");

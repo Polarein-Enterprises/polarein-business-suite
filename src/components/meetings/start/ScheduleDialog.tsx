@@ -65,6 +65,9 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const [times, setTimes] = useState(4);
   const [waitingRoom, setWaitingRoom] = useState(false);
   const [autoTranscribe, setAutoTranscribe] = useState(false);
+  // On by default once there is someone to invite; a person's own choice sticks.
+  const [emailChoice, setEmailChoice] = useState<boolean | null>(null);
+  const emailInvites = emailChoice ?? attendees.length > 0;
   const [bot, setBot] = useState(notetaker.enabled);
   const [reminder, setReminder] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -72,6 +75,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
 
   const zones = useMemo(() => (typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [timeZone]), [timeZone]);
   const video = kind === "video" && platform !== "none";
+  const googleEmail = video && platform === "google_meet";
   const startsAt = zonedToUtc(date, time, tz);
   const past = startsAt !== null && startsAt.getTime() < Date.now() - 60_000;
   const timeError = !startsAt ? "Pick a date and a start time." : past ? "That time has already passed. Pick a later time." : undefined;
@@ -97,7 +101,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
       context: contextInput(context),
       platform: video ? platform : null,
       customUrl: video && platform === "other" ? customUrl.trim() : undefined,
-      options: { ...(waitingRoom && video ? { waitingRoom: true } : {}), ...(autoTranscribe ? { autoTranscribe: true } : {}), ...(video && bot !== notetaker.enabled ? { notetaker: bot } : {}), ...(reminder ? { reminderMinutes: reminder } : {}), ...(kind === "phone" && dialIn.trim() ? { dialIn: dialIn.trim() } : {}) },
+      options: { ...(waitingRoom && video ? { waitingRoom: true } : {}), ...(googleEmail && emailInvites ? { emailInvites: true } : {}), ...(autoTranscribe ? { autoTranscribe: true } : {}), ...(video && bot !== notetaker.enabled ? { notetaker: bot } : {}), ...(reminder ? { reminderMinutes: reminder } : {}), ...(kind === "phone" && dialIn.trim() ? { dialIn: dialIn.trim() } : {}) },
       recurrence: repeat === "none" ? undefined : { freq: repeat, interval: every, count: times },
       startsAt: startsAt.toISOString(),
       endsAt: new Date(startsAt.getTime() + minutes * 60_000).toISOString(),
@@ -217,6 +221,12 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
             <label title={notetaker.name} className="flex w-fit items-center gap-2 text-ink-2">
               <IconNotetaker size={18} />
               <Switch checked={bot} onChange={(e) => setBot(e.target.checked)} aria-label={notetaker.name} />
+            </label>
+          ) : null}
+          {googleEmail ? (
+            <label className="flex w-fit items-center gap-2 text-sm text-ink-2" title="Google emails each attendee the invitation, and any later change or cancellation">
+              Email invitations
+              <Switch checked={emailInvites} onChange={(e) => setEmailChoice(e.target.checked)} aria-label="Email invitations" />
             </label>
           ) : null}
           {video && ["zoom", "teams", "webex"].includes(platform) ? (

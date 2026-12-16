@@ -14,6 +14,8 @@ export type MeetingKind = (typeof MEETING_KINDS)[number];
 
 export const optionsSchema = z.object({
   waitingRoom: z.boolean().optional(),
+  /** Google Meet: Google emails the attendees the invitation, changes and cancellation (Calendar sendUpdates=all). */
+  emailInvites: z.boolean().optional(),
   /** Ask the owner "Start transcribing?" when the meeting begins (PBS's own recorder; consent is still asked). */
   autoTranscribe: z.boolean().optional(),
   reminderMinutes: z.number().refine((n) => (REMINDER_MINUTES as readonly number[]).includes(n), "Pick a reminder time from the list.").optional(),

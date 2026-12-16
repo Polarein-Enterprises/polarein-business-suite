@@ -1147,7 +1147,7 @@ export async function getMeeting(user: User, meetingId: string) {
       location: reveal.agenda ? m.location : null,
       dialIn: reveal.agenda && typeof m.options.dialIn === "string" ? m.options.dialIn : null,
       notetaker: notetakerView(m, settings),
-      options: { waitingRoom: m.options.waitingRoom === true, autoTranscribe: m.options.autoTranscribe === true, reminderMinutes: typeof m.options.reminderMinutes === "number" ? m.options.reminderMinutes : null, seriesId: typeof m.options.seriesId === "string" ? m.options.seriesId : null },
+      options: { waitingRoom: m.options.waitingRoom === true, emailInvites: m.options.emailInvites === true, autoTranscribe: m.options.autoTranscribe === true, reminderMinutes: typeof m.options.reminderMinutes === "number" ? m.options.reminderMinutes : null, seriesId: typeof m.options.seriesId === "string" ? m.options.seriesId : null },
       platform: showLink ? m.platform : "none",
       joinUrl: showLink ? m.joinUrl : null,
       platformStatus: showLink ? m.platformStatus : "none",
