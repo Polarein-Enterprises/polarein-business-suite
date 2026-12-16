@@ -5,7 +5,7 @@
  * New meeting split button, Schedule and Upload; search (300 ms after typing stops, hits say where they matched);
  * filters kept in the URL (browser only, not saved); then Live now, Today, Upcoming and Recent (grouped by day,
  * 30 at a time) beside a rail with the person's action items and what waits for them.
- * Keys: / search, N new meeting, S schedule, arrows or J and K move between rows.
+ * Keys: / search, N new meeting, S schedule, U upload, arrows or J and K move between rows.
  */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,7 +17,8 @@ import { AskBox } from "./AskBox";
 import { Popover } from "@/components/ui/Popover";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
-import { IconAtRisk, IconCalendar, IconChevronDown, IconClose, IconFilter, IconPlus, IconSearch, IconUpload } from "@/components/ui/icons";
+import { Kbd } from "@/components/ui/Kbd";
+import { IconAtRisk, IconCalendar, IconChevronDown, IconClose, IconFilter, IconPlus, IconSearch, IconUpload, IconVideo } from "@/components/ui/icons";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
@@ -153,6 +154,7 @@ export function MeetingsHome({
       if (e.key === "/") (e.preventDefault(), searchRef.current?.focus());
       else if (ready && e.key.toLowerCase() === "n") (e.preventDefault(), setDialog("start"));
       else if (ready && e.key.toLowerCase() === "s") (e.preventDefault(), setDialog("schedule"));
+      else if (ready && e.key.toLowerCase() === "u") (e.preventDefault(), setDialog("upload"));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -474,34 +476,42 @@ export function MeetingsHome({
 /** The one primary action: Start now, Schedule for later, or add an existing recording. Each dialog has its own video platform choice. */
 function NewMeetingMenu({ blocked, onPick }: { blocked: boolean; onPick: (d: "start" | "schedule" | "upload") => void }) {
   const [open, setOpen] = useState(false);
-  const item = "flex min-h-9 w-full items-center gap-2 rounded-sm px-2.5 text-left text-sm hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:opacity-50 pointer-coarse:min-h-11";
+  const item = "flex min-h-10 w-full items-center gap-3 rounded-[8px] px-2 text-left text-sm font-medium text-ink hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:opacity-50 pointer-coarse:min-h-11";
   const go = (d: "start" | "schedule" | "upload") => (setOpen(false), onPick(d));
+  const rows = [
+    { d: "start" as const, label: "Start now", key: "N", icon: <IconVideo size={16} />, tint: "bg-accent-soft text-accent", off: blocked },
+    { d: "schedule" as const, label: "Schedule for later", key: "S", icon: <IconCalendar size={16} />, tint: "bg-hover text-ink-2", off: false },
+    { d: "upload" as const, label: "Upload a recording", key: "U", icon: <IconUpload size={16} />, tint: "bg-hover text-ink-2", off: blocked },
+  ];
+  // Arrow keys move between the enabled items; Esc is Radix's.
+  const nav = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const to = e.key === "ArrowDown" ? (at + 1) % items.length : e.key === "ArrowUp" ? (at - 1 + items.length) % items.length : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : -1;
+    if (to >= 0) (e.preventDefault(), items[to]?.focus());
+  };
   return (
     <Popover
       open={open}
       onOpenChange={setOpen}
       align="end"
-      className="w-60 p-1"
+      className="w-70 max-w-[calc(100vw-24px)] rounded-[12px] border-0 p-1.5 shadow-lg"
       trigger={
         <Button variant="primary" icon={<IconPlus size={14} />}>
           New meeting
+          <span aria-hidden className="mx-0.5 h-4 w-px bg-current opacity-30" />
           <IconChevronDown size={14} />
         </Button>
       }
     >
-      <div role="menu" aria-label="New meeting" className="flex flex-col">
-        <button type="button" role="menuitem" disabled={blocked} className={item} onClick={() => go("start")}>
-          <span className="flex-1">Start now</span>
-          <kbd className="text-xs text-ink-3">N</kbd>
-        </button>
-        <button type="button" role="menuitem" className={item} onClick={() => go("schedule")}>
-          <span className="flex-1">Schedule for later</span>
-          <kbd className="text-xs text-ink-3">S</kbd>
-        </button>
-        <button type="button" role="menuitem" disabled={blocked} className={item} onClick={() => go("upload")}>
-          <span className="flex-1">Upload a recording</span>
-          <IconUpload size={14} className="text-ink-3" />
-        </button>
+      <div role="menu" aria-label="New meeting" className="flex flex-col" onKeyDown={nav} ref={(el) => void (open && el && !el.contains(document.activeElement) && el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus())}>
+        {rows.map((r) => (
+          <button key={r.d} type="button" role="menuitem" disabled={r.off} className={item} onClick={() => go(r.d)}>
+            <span aria-hidden className={cx("inline-flex size-7 shrink-0 items-center justify-center rounded-[7px]", r.tint)}>{r.icon}</span>
+            <span className="flex-1">{r.label}</span>
+            <Kbd>{r.key}</Kbd>
+          </button>
+        ))}
       </div>
     </Popover>
   );
