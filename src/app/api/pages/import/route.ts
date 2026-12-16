@@ -1,7 +1,10 @@
 /*
- * POST /api/pages/import: multipart with `file` (.md or .zip of .md files, as our export makes)
+ * POST /api/pages/import: multipart with `file` (.md, or a .zip of .md and .csv files: PBS's own export or Notion's)
  * and optional `parentId` / `teamspaceId` (neither: My pages). Pages land at the end of that place, with
- * the zip's folders as subpages. Returns { id, count, skipped } (the first page made; tables left out).
+ * the zip's folders as subpages; each .csv in the zip becomes a table there. Returns { id, count, tables } (the
+ * first page made, else the first table).
+ * ponytail: tables go next to the imported pages, not under the page whose folder held the .csv; a Notion
+ * "Name_all.csv" twin of "Name.csv" is skipped.
  */
 import { z } from "zod";
 import { MAX_UPLOAD_BYTES } from "@/lib/files";
@@ -10,9 +13,12 @@ import { instantiatePages } from "@/lib/page-templates";
 import { readZip } from "@/lib/zip";
 import { markdownToState } from "@/server/blocknote";
 import { db } from "@/server/db";
+import { importIntoNewTables, previewSheets } from "@/server/import-actions";
 import { insertPages, resolveHome, type NewPage } from "@/server/page-data";
 import { AppError } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
+import { parseSpreadsheetBuffer } from "@/server/spreadsheet";
+import { MAX_IMPORT_SHEETS } from "@/lib/import-types";
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 const MAX_PAGES = 500;
@@ -42,12 +48,19 @@ export async function POST(request: Request) {
     else return fail(400, "Import a .md file, or a .zip of .md files.");
 
     const tree = instantiatePages(filesToTree(entries.map((e) => ({ name: e.name, text: text(e.data) }))));
-    if (!tree.length) return fail(400, "There are no .md files in this .zip.");
+    const csvs = entries.filter((e) => /\.csv$/i.test(e.name) && !e.name.split("/").some((p) => p.startsWith(".") || p === "__MACOSX") && !(/_all\.csv$/i.test(e.name) && entries.some((o) => o.name === e.name.replace(/_all\.csv$/i, ".csv")))).slice(0, MAX_IMPORT_SHEETS);
+    if (!tree.length && !csvs.length) return fail(400, "There are no .md or .csv files in this .zip.");
     if (tree.length > MAX_PAGES) return fail(400, `Import up to ${MAX_PAGES} pages at a time.`);
     const list: NewPage[] = [];
     for (const p of tree) list.push({ id: p.id, parentId: p.parentId, title: p.title, iconEmoji: null, coverUrl: null, coverPosition: 50, options: {}, state: await markdownToState(p.markdown) });
-    const id = await db.transaction((tx) => insertPages(tx, user, home, target.data.parentId, list));
-    return Response.json({ id, count: list.length, skipped: [] }, { status: 201 });
+    const pageId = list.length ? await db.transaction((tx) => insertPages(tx, user, home, target.data.parentId, list)) : null;
+    const sheets = (await Promise.all(csvs.map((e) => parseSpreadsheetBuffer(e.name.split("/").pop()!, e.data).catch(() => [])))).flat();
+    let tableId: string | null = null;
+    if (sheets.length) {
+      const config = { dateOrder: "dmy", sheets: previewSheets(sheets, "dmy").map((p, index) => ({ index, name: p.name, columns: p.columns.map((c) => ({ header: c.header, type: c.type })) })) };
+      tableId = (await importIntoNewTables(user, home, target.data.parentId, sheets, config)).databaseId;
+    }
+    return Response.json({ id: pageId ?? tableId, count: list.length, tables: sheets.length, skipped: [] }, { status: 201 });
   } catch (e) {
     if (e instanceof AppError) return fail(e.code === "NOT_FOUND" ? 404 : 400, e.message);
     throw e;

@@ -37,10 +37,13 @@ import { openSend } from "@/components/share/SendDialog";
 import { MakeCopyDialog } from "@/components/share/MakeCopy";
 import { OPEN_HISTORY_EVENT } from "@/components/share/SharePopover";
 import { menuClass, itemClass } from "@/components/database/AddMenu";
+import dynamic from "next/dynamic";
+
+const ImportSpreadsheetDialog = dynamic(() => import("@/components/database/ImportSpreadsheetDialog").then((m) => m.ImportSpreadsheetDialog), { ssr: false });
 import { Destinations, type Destination } from "./Destinations";
 import { HistoryPanel, formatWhen } from "./HistoryPanel";
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
-import { IconActivity, IconChevronDown } from "@/components/ui/icons"; // 5B
+import { IconActivity, IconChevronDown, IconTable } from "@/components/ui/icons"; // 5B
 import { formatKeys, isMac, keysOf } from "@/lib/shortcuts";
 import { SwitchTrack } from "@/components/ui/Switch";
 
@@ -180,7 +183,7 @@ export function PageMenu({
   hasProperties?: boolean;
 }) {
   const router = useRouter();
-  const [dialog, setDialog] = useState<null | "move" | "import" | "template" | "history" | "copy">(null);
+  const [dialog, setDialog] = useState<null | "move" | "import" | "csv" | "template" | "history" | "copy">(null);
   const [words, setWords] = useState(0);
   useEffect(() => {
     const open = () => setDialog("history");
@@ -274,7 +277,22 @@ export function PageMenu({
             {item(<IconClock size={15} />, "Page history", () => setDialog("history"))}
             {item(<IconActivity size={15} />, "Page analytics", openPageAnalytics) /* 5B */}
             {sep}
-            {item(<IconUpload size={15} />, "Import Markdown", () => setDialog("import"), { disabled: opts.locked })}
+            <DM.Sub>
+              <DM.SubTrigger disabled={opts.locked} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
+                <IconUpload size={15} /> <span className="flex-1">Import</span>
+                <IconChevronRight size={14} className="text-ink-3" />
+              </DM.SubTrigger>
+              <DM.Portal>
+                <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-48`}>
+                  <DM.Item className={itemClass} onSelect={() => setDialog("import")}>
+                    <IconDocument size={15} /> Markdown
+                  </DM.Item>
+                  <DM.Item className={itemClass} onSelect={() => setDialog("csv")}>
+                    <IconTable size={15} /> CSV
+                  </DM.Item>
+                </DM.SubContent>
+              </DM.Portal>
+            </DM.Sub>
             {copyOff ? null : <DM.Sub>
               {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
               <DM.SubTrigger disabled={exportOff} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
@@ -335,6 +353,7 @@ export function PageMenu({
         </Dialog>
       ) : null}
       {dialog === "copy" ? <MakeCopyDialog pageId={page.id} onClose={() => setDialog(null)} /> : null}
+      {dialog === "csv" ? <ImportSpreadsheetDialog open onOpenChange={(o) => !o && setDialog(null)} parentId={page.id} /> : null}
       {dialog === "import" ? <ImportDialog pageId={page.id} onClose={() => setDialog(null)} notify={notify} /> : null}
       {dialog === "template" ? <TemplateDialog page={page} onClose={() => setDialog(null)} notify={notify} /> : null}
       <HistoryPanel pageId={page.id} open={dialog === "history"} onOpenChange={close} locked={opts.locked} />
@@ -367,8 +386,7 @@ function ImportDialog({ pageId, onClose, notify }: { pageId: string; onClose: ()
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title="Import"
-      description="A Markdown file, or a .zip of them (folders become subpages), as PBS or Notion exports them."
+      title="Import Markdown"
       footer={
         <>
           {error ? (
