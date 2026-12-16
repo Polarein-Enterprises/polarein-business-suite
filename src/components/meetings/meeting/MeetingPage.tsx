@@ -197,7 +197,7 @@ function Header({ view, me, teamspaces, consentText, fail, onChanged }: { view: 
   );
 }
 
-const PILL: Record<Tone, string> = { live: "bg-danger-soft text-danger-ink", info: "bg-info-soft text-info-ink", success: "bg-success-soft text-success-ink", warning: "bg-warning-soft text-warning-ink", danger: "bg-danger-soft text-danger-ink", neutral: "bg-hover text-ink-3" };
+const PILL: Record<Tone, string> = { live: "bg-danger-soft text-danger-ink", info: "bg-info-soft text-info-ink", success: "bg-success-soft text-success-ink", warning: "bg-warning-soft text-warning-ink", danger: "bg-danger-soft text-danger-ink", neutral: "bg-hover text-ink-2" };
 function StatusPill({ label, tone }: { label: string; tone: Tone }) {
   return <span className={cx("inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-xs font-medium", PILL[tone])}>{label}</span>;
 }

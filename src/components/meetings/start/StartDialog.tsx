@@ -252,7 +252,7 @@ function ModeOption({ name, value, checked, onSelect, label, hint, disabled }: {
       <input type="radio" name={name} value={value} checked={checked} disabled={disabled} onChange={() => onSelect(value)} className="mt-0.5 size-4 shrink-0 accent-(--accent)" />
       <span className="flex flex-col">
         <span className="text-sm font-medium text-ink">{label}</span>
-        <span className="text-sm text-ink-3">{hint}</span>
+        <span className={cx("text-sm", checked ? "text-ink-2" : "text-ink-3")}>{hint}</span>
       </span>
     </label>
   );
