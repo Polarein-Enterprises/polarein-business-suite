@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -229,8 +229,12 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     const view = await svc.getMeeting(owner, meetingId);
     assert.equal(view.meeting.status, "ready");
     assert.equal(view.recordings[0].status, "ready");
-    assert.deepEqual(view.recordings[0].audio, ["mic"]);
-    assert.ok(existsSync(path.join(tmp, (await db.select().from(recordings).where(eq(recordings.id, recordingId!)))[0].finalFiles.mic!.storage_key)));
+    // No audio is kept: once the transcript is final the recording's files are gone and it is marked removed.
+    assert.deepEqual(view.recordings[0].audio, []);
+    const [done] = await db.select().from(recordings).where(eq(recordings.id, recordingId!));
+    assert.equal(done.deleteStatus, "deleted");
+    assert.deepEqual(done.finalFiles, {});
+    assert.equal(existsSync(path.join(tmp, "ws", ws.id, recordingId!)), false);
     assert.equal((await db.select().from(recordingChunks).where(eq(recordingChunks.recordingId, recordingId!))).length, 0);
     assert.equal(view.summary?.overview, "The login bug is the main blocker. Version 2 ships on Monday. Tracking stays in the tasks table");
     const segIds = new Set((await svc.getTranscript(owner, meetingId)).segments.map((s) => s.id)); // this meeting only (other runs may leave rows)
@@ -352,8 +356,11 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.deepEqual(await svc.searchMeetings(outsider, "Monday"), []);
     assert.equal((await svc.findTranscriptHit(member, meetingId, "Monday"))?.startMs, 3000);
 
-    // Retention: due date passes → due + reminder; audio stays until someone confirms.
-    await db.update(recordings).set({ deleteAfter: "2020-01-01" }).where(eq(recordings.id, recordingId!));
+    // Retention (a recording made before audio stopped being kept): due date passes → due + reminder; audio stays until someone confirms.
+    const oldDir = path.join(tmp, "ws", ws.id, recordingId!);
+    mkdirSync(oldDir, { recursive: true });
+    writeFileSync(path.join(oldDir, "mic.webm"), "old audio");
+    await db.update(recordings).set({ deleteAfter: "2020-01-01", deleteStatus: "kept", audioDeletedAt: null, finalFiles: { mic: { storage_key: path.relative(tmp, path.join(oldDir, "mic.webm")), mime: "audio/webm", size_bytes: 9 } } }).where(eq(recordings.id, recordingId!));
     await admin.queueAudioReminders();
     const [due] = await db.select().from(recordings).where(eq(recordings.id, recordingId!));
     assert.equal(due.deleteStatus, "due");
