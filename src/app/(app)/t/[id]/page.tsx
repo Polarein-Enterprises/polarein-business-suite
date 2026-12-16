@@ -12,6 +12,10 @@ import { getReckonSync } from "@/server/reckon";
 import { getTableProgress } from "@/server/teamspace-progress";
 import { TableSummary } from "@/components/teamspace/TableProgress";
 import { getCurrentUser } from "@/server/session";
+import { TeamspaceMeetings } from "@/components/meetings/list/TeamspaceMeetings";
+import { workspaceMeta } from "@/server/meetings/core";
+import { listMeetings } from "@/server/meetings/service";
+import { taskTableOf } from "@/server/meetings/tasks";
 
 const load = async (id: string) => {
   if (!/^[0-9a-f-]{36}$/.test(id)) return null;
@@ -31,6 +35,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
   const table = ts.progressTable ? await getTableProgress(ts.progressTable) : null;
   const reckon = !table && ts.reckonProject ? await getReckonSync(ts.reckonProject) : null;
   const modules = table?.ok ? table.progress.modules : reckon?.ok ? reckon.progress.milestones : null;
+  const [meetings, { timeZone }, taskTable] = await Promise.all([listMeetings(me, { teamspaceId: ts.id, limit: 10 }), workspaceMeta(me.workspaceId), taskTableOf(ts.id)]);
   const details: [string, string | null][] = [
     ["Project", ts.project],
     ["Client", ts.client],
@@ -49,7 +54,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
           {ts.name}
         </span>
       </nav>
-      <TeamspaceCover teamspaceId={ts.id} url={ts.coverUrl} position={ts.coverPosition} titlePos={ts.coverTitlePos} canEdit={editable} actions={editable ? <EditDetails ts={ts} canManage={canManage} tables={pages.filter((p) => p.kind === "database").map((p) => ({ id: p.id, title: p.title }))} /> : null}>
+      <TeamspaceCover teamspaceId={ts.id} url={ts.coverUrl} position={ts.coverPosition} titlePos={ts.coverTitlePos} canEdit={editable} actions={editable ? <><EditDetails ts={ts} canManage={canManage} taskTable={taskTable && { id: taskTable.tableId, source: taskTable.source }} tables={pages.filter((p) => p.kind === "database").map((p) => ({ id: p.id, title: p.title }))} /></> : null}>
         <div className="flex w-fit max-w-full min-w-0 items-center gap-3">
           {/* The logo doubles as a drag handle for putting the header on the cover. */}
           <div data-hero-drag className="shrink-0">
@@ -126,6 +131,10 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
               <ReckonModules milestones={modules} showProgress={ts.showProgress} />
             </Section>
           ) : null}
+
+          <Section title="Meetings">
+            <TeamspaceMeetings teamspaceId={ts.id} initial={meetings} timeZone={timeZone} canAdd={editable && me.role !== "guest"} />
+          </Section>
 
           <Section title="Pages">
             <div className="-mx-2.5">

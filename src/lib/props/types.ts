@@ -28,6 +28,8 @@ export type TitleConfig = {
 };
 export type PropConfig = {
   title?: TitleConfig;
+  /** The label's icon: an emoji or "icon:<name>" (src/lib/teamspace-icon.ts); unset = the type's own icon. */
+  icon?: string;
   number?: NumberFormat;
   date?: { format: "full"|"dmy"|"mdy"|"ymd"|"relative"|"month"; time: "none"|"12h"|"24h"; range: boolean };
   person?: { limit: 1|null };

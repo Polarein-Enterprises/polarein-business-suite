@@ -20,6 +20,8 @@ import type { Prop, PropType } from "@/lib/props/types";
 import type { ViewProps } from "./DatabaseView";
 import { TYPE_ICON } from "./cells";
 import { PropEditor } from "./PropEditor";
+import { requestRename } from "./PropLabel";
+import { uniquePropName } from "@/lib/props/names";
 
 /**
  * "Dependency" isn't a column type of its own: it adds the table's "Blocked by" / "Blocking" self-relation pair
@@ -67,14 +69,16 @@ const COLS = 2;
 export const optimisticProp = (name: string, type: PropType): AnyProp => ({ id: `new-${Date.now()}`, name, type, options: [], config: {}, description: null });
 
 /** Optimistically adds a column through a view's `act` and resolves with the real id the server gave it. */
-export async function addPropRow(act: ViewProps["act"], databaseId: string, name: string, type: PropType) {
+export async function addPropRow(act: ViewProps["act"], databaseId: string, name: string, type: PropType, onOptimistic?: (tempId: string) => void) {
   let id: string | undefined;
   if (type === DEPENDENCY) {
     await act((s) => s, async () => enableDependencies(databaseId) as never);
     return undefined;
   }
+  const temp = optimisticProp(name, type);
+  onOptimistic?.(temp.id); // the caller can open the new column's name field before the server answers
   await act(
-    (s) => ({ ...s, props: [...s.props, optimisticProp(name, type) as Prop] }),
+    (s) => ({ ...s, props: [...s.props, temp as Prop] }),
     async () => {
       const r = await addProp(databaseId, { name, type: type as never });
       if (r.ok) id = r.data;
@@ -170,19 +174,24 @@ export const TYPE_LIST = flat.filter((t) => t !== DEPENDENCY);
  * "+" column button (header) or "Add a property" row (`label`). `onAdd` creates the property and returns its real id
  * (once known) so a type that needs setting up can open Edit property; `props` is the live column list to find it in.
  */
-export function AddColumn({ onAdd, label, props }: { onAdd: (name: string, type: PropType) => Promise<string | undefined> | void; label?: string; props: AnyProp[] }) {
+export function AddColumn({ onAdd, label, props }: { onAdd: (name: string, type: PropType, onOptimistic?: (tempId: string) => void) => Promise<string | undefined> | void; label?: string; props: AnyProp[] }) {
   const [open, setOpen] = useState(false);
   const [phone, setPhone] = useState(false);
   const [name, setName] = useState("");
   const [q, setQ] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
   const anchor = useRef<HTMLDivElement>(null);
+  const naming = useRef(false); // the new property's name menu is opening: closing this popup mustn't steal the focus back
   const list = search(flat, q);
   const close = () => (setOpen(false), setName(""), setQ(""));
   const pick = (t: PropType) => {
-    const n = name.trim() || labelOf(t);
+    const typed = name.trim();
+    const n = typed || uniquePropName(labelOf(t), props.map((p) => p.name)); // "Checkbox", "Checkbox 2"…
     close();
-    void Promise.resolve(onAdd(n, t)).then((id) => id && NEEDS_SETUP.has(t) && setEditId(id));
+    // An untyped name: ask for the real one right away, on the temporary column (it carries over to the real one).
+    void Promise.resolve(onAdd(n, t, (tempId) => !typed && !NEEDS_SETUP.has(t) && ((naming.current = true), requestRename(tempId, label ? "label" : "column")))).then((id) => {
+      if (id && NEEDS_SETUP.has(t)) setEditId(id);
+    });
   };
   const keys = useGridKeys(list, pick);
   const start = () => (setPhone(window.matchMedia("(max-width: 639px)").matches), setOpen(true));
@@ -238,6 +247,7 @@ export function AddColumn({ onAdd, label, props }: { onAdd: (name: string, type:
             sideOffset={4}
             collisionPadding={12}
             onOpenAutoFocus={(e) => inline && e.preventDefault()}
+            onCloseAutoFocus={(e) => naming.current && (e.preventDefault(), (naming.current = false))}
             onInteractOutside={(e) => anchor.current?.contains(e.target as Node) && e.preventDefault()}
             className="pop-in z-50 flex max-h-[min(70vh,var(--radix-popover-content-available-height))] w-[min(30rem,calc(100vw-24px))] flex-col gap-3 overflow-y-auto overscroll-contain rounded-md bg-overlay p-3 text-base shadow-lg"
           >

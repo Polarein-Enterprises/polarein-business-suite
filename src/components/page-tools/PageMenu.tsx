@@ -42,7 +42,7 @@ import { Destinations, type Destination } from "./Destinations";
 import { HistoryPanel, formatWhen } from "./HistoryPanel";
 import { VerifyBadge, VerifyMenu } from "./Verify"; // 4C
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
-import { IconActivity } from "@/components/ui/icons"; // 5B
+import { IconActivity, IconMeetings } from "@/components/ui/icons"; // 5B
 import { NotionImport, openNotionImport } from "./NotionImport"; // 5B
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
@@ -175,6 +175,7 @@ export function PageMenu({
             {item(<IconUsers size={15} />, "Show to…", () => openSend({ mode: "show" }))}
             {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: "Full screen" })}
             {item(<IconCopy size={15} />, "Duplicate", actions.duplicate)}
+            {item(<IconMeetings size={15} />, "New meeting", () => router.push(`/meetings?new=1&ctx=page:${page.id}`))}
             {item(<IconArrowUpRight size={15} />, "Move to…", () => setDialog("move"))}
             {item(<IconTrash size={15} />, "Move to Trash", actions.trash)}
             {sep}

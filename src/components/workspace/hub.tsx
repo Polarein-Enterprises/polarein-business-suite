@@ -207,7 +207,7 @@ export function Meetings({ w, data }: Omit<Props<"meetings">, "set">) {
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <Title>{m.title || "Untitled meeting"}</Title>
-                  <span className="truncate text-sm text-ink-3">{[m.attendeeCount ? plural(m.attendeeCount, "person") : null].filter(Boolean).join(" · ") || m.typeName || ""}</span>
+                  <span className="truncate text-sm text-ink-3">{[m.contextName, m.attendeeCount ? plural(m.attendeeCount, "person") : null].filter(Boolean).join(" · ") || m.typeName || ""}</span>
                 </span>
                 {LIVE.has(m.status) ? <span className="shrink-0 text-sm font-medium text-accent-ink">Live</span> : m.status === "scheduled" ? <span className="shrink-0 text-sm text-ink-2">Upcoming</span> : null}
               </Link>

@@ -1,30 +1,26 @@
 "use client";
 
 /*
- * 7.3 Attendees (spec List "Attendees" chip, Start dialog): members of the firm, plus "Add someone outside the firm"
- * with a name and an optional email (stored for reference, nothing is sent). The value is what startMeeting and
- * setMeetingAttendees take.
+ * 7.3 Attendees (spec List "Attendees" chip, Start dialog): members of the firm picked the Mac way (PeopleSelect: click,
+ * Cmd/Ctrl-click, Shift-click, Cmd/Ctrl+A, arrows, Space, Enter), plus "Add someone outside the firm" with a name and an
+ * optional email (stored for reference, nothing is sent). The value is what startMeeting and setMeetingAttendees take.
  */
 import { useState } from "react";
 import { Avatar } from "@/components/settings/org/TeamChip";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Popover } from "@/components/ui/Popover";
-import { cx } from "@/components/ui/cx";
-import { IconCheck, IconClose, IconUserPlus } from "@/components/ui/icons";
+import { IconClose, IconUserPlus } from "@/components/ui/icons";
+import { PeopleSelect } from "./PeopleSelect";
 
 export type Person = { id: string; name: string };
 export type Attendee = { userId: string } | { name: string; email?: string | null };
 
-const rowClass = "flex min-h-8 w-full items-center gap-2.5 rounded-sm px-2 text-left text-sm text-ink hover:bg-hover focus-visible:bg-hover focus-visible:outline-none pointer-coarse:min-h-11";
-
 export function AttendeePicker({ people, value, onChange }: { people: Person[]; value: Attendee[]; onChange: (next: Attendee[]) => void }) {
-  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
   const [outside, setOutside] = useState({ name: "", email: "" });
   const byId = new Map(people.map((p) => [p.id, p]));
   const picked = new Set(value.flatMap((a) => ("userId" in a ? [a.userId] : [])));
-  const shown = people.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()));
-  const toggle = (id: string) => onChange(picked.has(id) ? value.filter((a) => !("userId" in a && a.userId === id)) : [...value, { userId: id }]);
   const emailOk = !outside.email.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(outside.email.trim());
   const addOutside = () => {
     if (!outside.name.trim() || !emailOk) return;
@@ -53,7 +49,9 @@ export function AttendeePicker({ people, value, onChange }: { people: Person[]; 
         );
       })}
       <Popover
-        className="w-72 p-1"
+        open={open}
+        onOpenChange={setOpen}
+        className="w-80 p-1"
         trigger={
           <Button size="sm" variant="ghost" icon={<IconUserPlus size={14} />}>
             {value.length ? "Add" : "Add attendees"}
@@ -61,20 +59,8 @@ export function AttendeePicker({ people, value, onChange }: { people: Person[]; 
         }
       >
         <div className="p-1">
-          <Input aria-label="Search people" placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+          <PeopleSelect people={people} exclude={picked} confirmLabel={(n) => (n ? `Add ${n} ${n === 1 ? "person" : "people"}` : "Add")} onConfirm={(ids) => (onChange([...value, ...ids.map((userId) => ({ userId }))]), setOpen(false))} />
         </div>
-        <ul aria-label="People" className="flex max-h-56 flex-col overflow-y-auto p-0.5">
-          {shown.map((p) => (
-            <li key={p.id}>
-              <button type="button" role="menuitemcheckbox" aria-checked={picked.has(p.id)} onClick={() => toggle(p.id)} className={rowClass}>
-                <Avatar name={p.name} />
-                <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                <IconCheck size={14} className={cx("shrink-0 text-accent", picked.has(p.id) ? "" : "invisible")} />
-              </button>
-            </li>
-          ))}
-          {!shown.length ? <li className="px-2 py-1.5 text-sm text-ink-3">No one by that name.</li> : null}
-        </ul>
         <form
           // Portaled, but React events still bubble to a form around the picker: keep this submit here.
           onSubmit={(e) => (e.preventDefault(), e.stopPropagation(), addOutside())}

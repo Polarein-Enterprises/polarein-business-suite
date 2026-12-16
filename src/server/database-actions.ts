@@ -13,7 +13,9 @@ import { z } from "zod";
 import { cleanValue, convertColumn, OPTION_COLORS, PROP_TYPES, type Prop } from "@/lib/db-props";
 import { renameImpact } from "@/lib/prop-impact";
 import { BUILTIN_TEMPLATES, instantiate, type DefConfig, type Definition } from "@/lib/db-templates";
-import { defaultOptions, descriptionSchema, parseConfig } from "@/lib/props/registry";
+import { uniquePropName } from "@/lib/props/names";
+import { defaultOptions, descriptionSchema, parseConfig, REGISTRY } from "@/lib/props/registry";
+import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { ACTOR_TYPES } from "@/lib/props/more";
 import { bindActor } from "./more-types";
 import type { PropConfig } from "@/lib/props/types";
@@ -22,8 +24,9 @@ import { canBeTemplatePart, canBeTitle, parseTemplate, planSwap, primaryOf, swap
 import { defaultSpec, readViewSpec } from "@/lib/views/spec";
 import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
-import { getProps, listTemplates, workspacePeople } from "./databases";
+import { getDatabase, getProps, listTemplates, workspacePeople } from "./databases";
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireUnlockedSchema } from "./pages";
+import { propForCell, propForSchema } from "./prop-access";
 import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
 import { linkPayrollMonthRows, onlyViewable } from "./relations";
 import { getCurrentUser, type CurrentUser } from "./session";
@@ -65,12 +68,7 @@ async function requireDatabase(user: CurrentUser, id: string) {
   return page;
 }
 
-async function requireProp(user: CurrentUser, propId: string) {
-  const [prop] = await db.select().from(databaseProps).where(eq(databaseProps.id, uuid.parse(propId)));
-  if (!prop) throw new AppError("NOT_FOUND", "That column no longer exists.");
-  const database = await requireDatabase(user, prop.databasePageId);
-  return { prop: prop as typeof prop & Prop & { config: PropConfig }, database };
-}
+const requireProp = propForSchema;
 
 const touch = (user: CurrentUser) => ({ lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() });
 
@@ -306,9 +304,7 @@ export async function addRow(databaseId: string) {
 export async function setCell(rowId: string, propId: string, value: unknown) {
   return run(async () => {
     const user = await getCurrentUser();
-    const { prop, database } = await requireProp(user, propId);
-    const row = await requirePage(user, uuid.parse(rowId));
-    if (row.parentId !== database.id) throw new AppError("VALIDATION", "That row isn't in this table.");
+    const { prop, database, row } = await propForCell(user, rowId, propId);
     let clean: unknown;
     // Verification, approval, signature and vote are stamped with, and limited to, the person writing them (server/more-types.ts).
     const bound = ACTOR_TYPES.has(prop.type) ? bindActor(user, prop, (row.props as Record<string, unknown> | null)?.[prop.id], value) : { value };
@@ -370,13 +366,13 @@ export async function addProp(databaseId: string, input: { name: string; type: P
  * Renames a column, replaces its options, or changes its config or description. Removing an option clears it
  * from every row. A changed formula is recompiled (a cycle is refused with its path) and backfilled.
  */
-export async function updateProp(propId: string, patch: { name?: string; options?: Prop["options"]; config?: PropConfig; description?: string | null }) {
+export async function updateProp(propId: string, patch: { name?: string; options?: Prop["options"]; config?: PropConfig; description?: string | null; icon?: string | null }) {
   return run(async () => {
     const user = await getCurrentUser();
-    const v = z.object({ name: propName.optional(), options: options.optional(), config: z.record(z.string(), z.unknown()).optional(), description: descriptionSchema.optional() }).parse(patch);
+    const v = z.object({ icon: z.string().refine(isIconEmojiValue, "Pick an emoji or an icon.").nullable().optional(), name: propName.optional(), options: options.optional(), config: z.record(z.string(), z.unknown()).optional(), description: descriptionSchema.optional() }).parse(patch);
     const { prop, database } = await requireProp(user, propId);
     const optionsChanged = v.options !== undefined && JSON.stringify(v.options) !== JSON.stringify(prop.options);
-    if (v.name !== undefined || v.config !== undefined || v.description !== undefined || optionsChanged) requireUnlockedSchema(database);
+    if (v.name !== undefined || v.config !== undefined || v.description !== undefined || v.icon !== undefined || optionsChanged) requireUnlockedSchema(database);
     await db.transaction(async (tx) => {
       const all = await loadProps(tx, database.id);
       const set: Partial<typeof databaseProps.$inferInsert> = {};
@@ -398,6 +394,12 @@ export async function updateProp(propId: string, patch: { name?: string; options
         await requireCrossTargets(user, candidate, all);
         await assertNoCrossCycle(tx, database.id, candidate);
         set.config = nextCfg;
+      }
+      // The label icon rides in config but isn't part of the property editor's config: keep it, or set / clear it.
+      const icon = v.icon === undefined ? prop.config?.icon : (v.icon ?? undefined);
+      if (v.icon !== undefined || set.config) {
+        const { icon: _drop, ...rest } = (set.config ?? prop.config ?? {}) as PropConfig;
+        set.config = (icon ? { ...rest, icon } : rest) as PropConfig;
       }
       if (Object.keys(set).length) await tx.update(databaseProps).set(set).where(eq(databaseProps.id, prop.id));
       await tableNotify(tx, database.id); // 7.2.15: renames and option edits show on every open screen
@@ -424,6 +426,29 @@ export async function updateProp(propId: string, patch: { name?: string; options
   });
 }
 
+/** Copies a column (name "<name> copy", unique) beside the original, with its icon, options and values (not relations). Returns the new id. */
+export async function duplicateProp(propId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const { prop, database } = await requireProp(user, propId);
+    requireUnlockedSchema(database);
+    if (prop.type === "title" || prop.config?.title) throw new AppError("VALIDATION", "The title column can't be duplicated.");
+    const all = await loadProps(db, database.id);
+    const id = crypto.randomUUID();
+    const config = prop.type === "relation" || prop.type === "formula" || prop.type === "rollup" ? parseConfig(prop.type, prop.config) : prop.config;
+    await db.transaction(async (tx) => {
+      const last = (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p;
+      await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: uniquePropName(`${prop.name} copy`, all.map((p) => p.name)), type: prop.type, options: prop.options, config: config as PropConfig, description: prop.description, position: generateKeyBetween(last ?? null, null) });
+      if (prop.type !== "relation" && REGISTRY[prop.type].editable) {
+        await tx.execute(sql`update pages set props = props || jsonb_build_object(${id}::text, props->${prop.id}::text) where parent_id = ${database.id} and props ? ${prop.id}::text`);
+      }
+      await tableNotify(tx, database.id);
+      if (prop.type === "formula" || prop.type === "rollup") await recompute(tx, database, null, [id]);
+    });
+    return id;
+  });
+}
+
 /** Changes a column's type and converts every row's value (see convertColumn). Dependents (TB-13) need `confirmed`. */
 export async function changePropType(propId: string, type: Prop["type"], confirmed = false) {
   return run(async () => {
@@ -440,7 +465,8 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
       const rows = await tx.select({ id: pages.id, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
       const out = convertColumn(prop, to, rows.map((r) => r.props?.[prop.id] ?? null));
       // The old type's settings don't carry over (a number format stays useful for a formula, nothing else does).
-      const config: PropConfig = to === "formula" && prop.config.number ? { formula: { text: "", ast: null, deps: [], type: "empty", volatile: false, error: null, format: prop.config.number } } : {};
+      const keep = prop.config.icon ? { icon: prop.config.icon } : {};
+      const config: PropConfig = to === "formula" && prop.config.number ? { ...keep, formula: { text: "", ast: null, deps: [], type: "empty", volatile: false, error: null, format: prop.config.number } } : keep;
       await tx.update(databaseProps).set({ type: to, options: out.options, config }).where(eq(databaseProps.id, prop.id));
       for (const [i, r] of rows.entries()) {
         const before = r.props?.[prop.id] ?? null;
@@ -612,6 +638,16 @@ export async function deleteProp(propId: string, confirmed = false) {
 }
 
 /** 7.2.13 Inspects everything depending on a column before deleting, renaming or retyping it (src/server/prop-impact.ts). */
+/** The table around a column (all columns, rows, people) for the Edit property dialog when no view provided it. */
+export async function loadPropTable(propId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const { database } = await requireProp(user, z.uuid().parse(propId));
+    const { props, rows, people } = await getDatabase(user, database);
+    return { props, rows, people };
+  }, false);
+}
+
 export async function inspectPropImpact(propId: string, action?: "rename") {
   return run(async () => {
     const user = await getCurrentUser();

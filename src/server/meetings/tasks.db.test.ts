@@ -1,0 +1,231 @@
+/*
+ * 7.3 phase D against Postgres: no AI call without a key; notes from a fake model (kind, manual points kept on
+ * regenerate); routing and review; confirm fanning out to two teamspaces (once, even run twice); a confirmer who can't
+ * edit makes a suggestion that an editor accepts; assignee notified; the "New from meetings today" strip and saved views.
+ * No real API: a local fake answers the model call. Skipped without DATABASE_URL; run with
+ * pnpm tsx --env-file=.env --test src/server/meetings/tasks.db.test.ts.
+ */
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import path from "node:path";
+import { after, test } from "node:test";
+import { and, eq, inArray, sql } from "drizzle-orm";
+
+const skip = !process.env.DATABASE_URL;
+const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
+process.env.MEETINGS_DATA_DIR = tmp;
+delete process.env.ANTHROPIC_API_KEY; // the first half of the test has no key at all
+delete process.env.ANTHROPIC_BASE_URL;
+
+const calls: string[] = [];
+const fake = createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    const j = JSON.parse(body);
+    calls.push(j.messages[0].content);
+    const refs = [...String(j.system[1].text).matchAll(/\[(t\d+)\]/g)].map((m) => m[1]);
+    const input = {
+      title: "Sprint retro",
+      tldr: "Retro agreed two experiments.",
+      overview: "The team looked back on the sprint.",
+      topics: [{ title: "Went well", points: [{ text: "Demo landed", segment_ids: refs.slice(0, 1) }] }],
+      decisions: [{ text: "Try pairing on reviews", segment_ids: refs.slice(0, 1) }],
+      action_items: [{ text: "Set up review pairing", owner_name: "Bob", priority: "high", project_hint: "ZZ team B", due_date: "2026-12-20", segment_ids: refs.slice(0, 1) }],
+      open_questions: [],
+      follow_ups: [],
+      sections: [{ title: "What went well", items: [{ text: "Demo landed", segment_ids: [] }] }],
+    };
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: "submit_meeting_notes", input }], usage: { input_tokens: 10, output_tokens: 5 } }));
+  });
+});
+after(async () => {
+  fake.close();
+  rmSync(tmp, { recursive: true, force: true });
+  await (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end();
+});
+
+test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip, timeout: 120_000 }, async () => {
+  const { db, schema } = await import("../db");
+  const svc = await import("./service");
+  const sum = await import("./summary");
+  const ai = await import("./ai");
+  const tasks = await import("./tasks");
+  const { workspaces, users, pages, meetings, meetingSummaries, meetingActionItems, notifications, teamspaces, teamspaceMembers, pageOrigins, databaseViews, databaseProps } = schema;
+  const tag = `zz-d-${Date.now()}`;
+  const [ws] = await db.insert(workspaces).values({ name: `ZZ ${tag}` }).returning();
+  try {
+    const person = async (name: string, role: "owner" | "admin" | "member" | "guest") => (await db.insert(users).values({ workspaceId: ws.id, email: `${name.replace(/\s/g, "")}-${tag}@example.com`, name, role }).returning())[0];
+    const me = await person("Confirmer", "member");
+    const bob = await person("Bob", "member");
+    const ownerC = await person("Owner C", "member");
+    const guest = await person("Guesty", "guest");
+    const team = async (name: string, members: [typeof me, "owner" | "member" | "viewer"][]) => {
+      const [t] = await db.insert(teamspaces).values({ workspaceId: ws.id, name, createdBy: me.id }).returning();
+      for (const [u, role] of members) await db.insert(teamspaceMembers).values({ teamspaceId: t.id, userId: u.id, role, sidebarPosition: "a0" });
+      return t;
+    };
+    const A = await team(`ZZ team A ${tag}`, [[me, "owner"], [bob, "member"]]);
+    const B = await team(`ZZ team B ${tag}`, [[me, "member"], [bob, "member"]]);
+    const C = await team(`ZZ team C ${tag}`, [[me, "viewer"], [ownerC, "owner"]]);
+    const D = await team(`ZZ team D ${tag}`, [[me, "member"]]); // no tasks table
+
+    // 1. No key: no summary row, no outbound call, plain message; manual decisions still work.
+    const { meetingId } = await svc.startMeeting(me, { title: "ZZ sprint retro", mode: "notes_only", language: "en", attendees: [{ userId: bob.id }], consent: true, context: { type: "teamspace", id: A.id } });
+    await db.update(meetings).set({ status: "ready" }).where(eq(meetings.id, meetingId));
+    let outbound = 0;
+    const spy = (async () => ((outbound += 1), new Response("{}"))) as typeof fetch;
+    assert.equal(await ai.aiConfigured(ws.id), false);
+    await assert.rejects(ai.callTool(ws.id, { tool: "submit_meeting_notes", model: "x" }, spy), /need an AI key/);
+    assert.equal(outbound, 0);
+    assert.deepEqual(await sum.requestSummary(me, meetingId, "regenerate"), { status: "no_key" });
+    assert.equal((await db.select().from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId))).length, 0);
+    await sum.addManualPoint(me, meetingId, { kind: "decision", text: "Use pairing on reviews" });
+    await sum.addManualPoint(me, meetingId, { kind: "point", text: "Sprint felt long" });
+    const manual = (await db.select().from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId)))[0];
+    assert.equal(manual.trigger, "manual");
+    assert.equal(manual.decisions.length, 1);
+    assert.equal(manual.decisions[0].manual, true);
+
+    // 2. A key (fake local model): structured notes saved, kind from the title, manual points carried over.
+    assert.deepEqual(await svc.saveMyNotes(me, meetingId, 1, [{ id: "n1", type: "paragraph", props: {}, content: [{ type: "text", text: "retro: demo landed, pairing on reviews, Bob sets it up for team B", styles: {} }], children: [] }]), { ok: true, version: 2 });
+    fake.listen(0);
+    await new Promise((r) => fake.once("listening", r));
+    const port = (fake.address() as { port: number }).port;
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${port}/v1/messages`;
+    const q = await sum.requestSummary(me, meetingId, "regenerate");
+    assert.equal(q.status, "queued");
+    await sum.runSummary((q as { summaryId: string }).summaryId, 0);
+    const cur = (await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true))))[0];
+    assert.equal(cur.status, "ready");
+    assert.equal(cur.noteKind, "retro");
+    assert.equal(cur.tldr, "Retro agreed two experiments.");
+    assert.equal(cur.topics[0].title, "Went well");
+    assert.equal(cur.sections[0].title, "What went well");
+    assert.deepEqual(cur.decisions.map((d) => d.text), ["Try pairing on reviews", "Use pairing on reviews"], "AI decision, then the manual one carried over");
+    assert.ok(cur.keyPoints.some((k) => k.manual && k.text === "Sprint felt long"));
+    assert.match(calls[0], /submit_meeting_notes/);
+    const items0 = await db.select().from(meetingActionItems).where(eq(meetingActionItems.meetingId, meetingId));
+    assert.equal(items0[0].priority, "high");
+    assert.equal(items0[0].projectHint, "ZZ team B");
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_BASE_URL;
+
+    // 3. Task tables: found by name (A), created on request (B, mapped), none (D), missing (C is detected but read-only for me).
+    assert.equal(await tasks.taskTableOf(A.id), null);
+    const tA = await tasks.createTasksTable(me, A.id);
+    assert.equal(tA.title, "Tasks");
+    assert.equal(tA.source, "mapped", "the owner's create also maps it");
+    assert.ok(tA.fieldMap.owner && tA.fieldMap.due && tA.fieldMap.priority);
+    const tB = await tasks.createTasksTable(me, B.id);
+    const tCid = (await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: C.id, kind: "database", title: "Tasks", position: "a0", createdBy: ownerC.id }).returning())[0].id;
+    for (const [i, n] of ["Name", "Assignee", "Due"].entries()) await db.insert(databaseProps).values({ databasePageId: tCid, name: n, type: ["title", "person", "date"][i] as "title", position: `a${i}` });
+    assert.equal((await tasks.taskTableOf(C.id))?.source, "detected");
+    assert.equal(await tasks.taskTableOf(D.id), null);
+    await assert.rejects(tasks.createTasksTable(guest, D.id), /can't add a table/);
+    const salary = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: D.id, kind: "database", title: "Tasks salaries", position: "a0", createdBy: me.id, accessRestricted: true }).returning();
+    assert.equal(await tasks.taskTableOf(D.id), null, "a restricted table is never offered");
+    void salary;
+
+    // 4. Review suggests teams; the confirmer edits.
+    const add = async (text: string, extra: Record<string, unknown> = {}) => (await sum.addActionItem(me, meetingId, { text, ...extra })) as typeof meetingActionItems.$inferSelect;
+    const i1 = await add("Draft the A estimate", { ownerUserId: me.id, dueDate: "2026-12-18" });
+    const i2 = await add("Prepare the demo", { ownerUserId: bob.id });
+    const i3 = await add("Ping the ZZ team C owner about tokens");
+    const i4 = await add("Reorganise the board", { ownerUserId: guest.id });
+    const rev = await tasks.reviewActionItems(me, meetingId);
+    const sug = (id: string) => rev.items.find((i) => i.id === id)!.teamspaceId;
+    assert.equal(sug(items0[0].id), B.id, "the project hint names team B");
+    assert.equal(sug(i1.id), A.id, "the meeting's team");
+    assert.equal(rev.teams.find((t) => t.id === B.id)?.table?.title, "Tasks");
+    assert.equal(rev.teams.find((t) => t.id === C.id)?.canAdd, false);
+    assert.equal(rev.teams.find((t) => t.id === A.id)?.canAdd, true);
+    assert.equal(rev.teams.find((t) => t.id === D.id)?.table, null);
+
+    // 5. Confirm: three items to two teams; run twice, still three rows; assignee notified; fields filled.
+    const decisions = [
+      { id: i1.id, teamspaceId: A.id },
+      { id: i2.id, teamspaceId: A.id, priority: "medium" as const },
+      { id: items0[0].id, teamspaceId: B.id, ownerUserId: bob.id },
+    ];
+    const first = await tasks.confirmActionItems(me, meetingId, { items: decisions });
+    assert.deepEqual(first.results.map((r) => r.ok), [true, true, true]);
+    const again = await tasks.confirmActionItems(me, meetingId, { items: decisions });
+    assert.deepEqual(again.results.map((r) => r.rowId), first.results.map((r) => r.rowId), "the same rows, nothing new");
+    const rowsIn = async (tableId: string) => db.select().from(pages).where(and(eq(pages.parentId, tableId), sql`${pages.deletedAt} is null`));
+    const rA = await rowsIn(tA.tableId);
+    const rB = await rowsIn(tB.tableId);
+    assert.equal(rA.length, 2);
+    assert.equal(rB.length, 1);
+    assert.deepEqual(rA.map((r) => r.title).sort(), ["Draft the A estimate", "Prepare the demo"]);
+    const estimate = rA.find((r) => r.title === "Draft the A estimate")!;
+    assert.deepEqual(estimate.props![tA.fieldMap.owner!], [me.id]);
+    assert.equal(estimate.props![tA.fieldMap.due!], "2026-12-18");
+    assert.match(String(estimate.props![tA.fieldMap.meeting_link!]), new RegExp(`/meetings/${meetingId}$`), "the Meeting column links back");
+    const setup = rB[0];
+    assert.equal(setup.title, "Set up review pairing");
+    assert.ok(setup.props![tB.fieldMap.priority!], "priority High set from the item");
+    assert.equal(setup.props![tB.fieldMap.due!], "2026-12-20");
+    const notes = await db.select().from(notifications).where(and(eq(notifications.userId, bob.id), sql`${notifications.sourceId} like 'meeting-task:%'`));
+    assert.equal(notes.length, 2, "Bob is told once per task, not twice");
+    assert.equal((await db.select().from(notifications).where(and(eq(notifications.userId, me.id), sql`${notifications.sourceId} like 'meeting-task:%'`))).length, 0, "you aren't notified about your own confirm");
+    const sentItems = await db.select().from(meetingActionItems).where(inArray(meetingActionItems.id, [i1.id, i2.id, items0[0].id]));
+    assert.ok(sentItems.every((i) => i.status === "sent" && i.reviewStatus === "confirmed" && i.taskRowId));
+    assert.equal((await db.select().from(pageOrigins).where(eq(pageOrigins.sourceId, meetingId))).length, 3);
+
+    // 6. A team I can't edit: a suggestion, no row; the owner accepts it; an assignee outside a team is refused.
+    const toC = await tasks.confirmActionItems(me, meetingId, { items: [{ id: i3.id, teamspaceId: C.id }] });
+    assert.equal(toC.results[0].ok, true);
+    assert.equal(toC.results[0].suggestedTo, ownerC.id);
+    assert.equal((await rowsIn(tCid)).length, 0);
+    const [s3] = await db.select().from(meetingActionItems).where(eq(meetingActionItems.id, i3.id));
+    assert.equal(s3.status, "suggested");
+    const sn = (await db.select().from(notifications).where(and(eq(notifications.userId, ownerC.id), sql`${notifications.sourceId} like 'meeting-suggest:%'`)))[0];
+    assert.equal(sn.detail?.suggestion, i3.id);
+    await assert.rejects(tasks.acceptSuggestion(me, i3.id), /isn't yours|can't add rows/);
+    assert.ok((await tasks.mySuggestions(ownerC)).some((s) => s.id === i3.id));
+    await tasks.acceptSuggestion(ownerC, i3.id);
+    assert.equal((await rowsIn(tCid)).length, 1);
+    await tasks.acceptSuggestion(ownerC, i3.id).catch(() => undefined);
+    assert.equal((await rowsIn(tCid)).length, 1, "accepting twice adds nothing");
+    const bad = await tasks.confirmActionItems(me, meetingId, { items: [{ id: i4.id, teamspaceId: A.id }] });
+    assert.equal(bad.results[0].ok, false);
+    assert.match(bad.results[0].error!, /can't see/);
+    const noTable = await tasks.confirmActionItems(me, meetingId, { items: [{ id: i4.id, teamspaceId: D.id, ownerUserId: null }] });
+    assert.match(noTable.results[0].error!, /no Tasks table/);
+    const made = await tasks.confirmActionItems(me, meetingId, { items: [{ id: i4.id, teamspaceId: D.id, ownerUserId: null }], createTables: [D.id] });
+    assert.equal(made.results[0].ok, true, "Create a Tasks table, then the task");
+    assert.equal((await tasks.taskTableOf(D.id))?.title, "Tasks");
+
+    // 7. The strip: today's meeting rows only; saved views untouched.
+    const spec = { type: "table", sorts: [{ propId: "x", dir: "asc" }] };
+    const [view] = await db.insert(databaseViews).values({ databasePageId: tA.tableId, name: "ZZ sorted", spec, position: "a0", createdBy: me.id }).returning();
+    const [manualRow] = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: A.id, parentId: tA.tableId, title: "Typed by hand", position: "b0", rowNumber: 9, createdBy: me.id }).returning();
+    const [old] = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: A.id, parentId: tA.tableId, title: "Yesterday", position: "b1", rowNumber: 10, createdBy: me.id }).returning();
+    await db.insert(pageOrigins).values({ pageId: old.id, source: "meeting", sourceId: meetingId, createdOn: "2020-01-01" });
+    const strip = await tasks.newFromMeetingsToday(ws.id, tA.tableId);
+    assert.deepEqual(strip.map((r) => r.title).sort(), ["Draft the A estimate", "Prepare the demo"]);
+    assert.ok(strip.every((r) => r.meetingId === meetingId));
+    assert.ok(!strip.some((r) => r.id === manualRow.id || r.id === old.id));
+    assert.deepEqual((await tasks.newFromMeetingsToday(ws.id, tB.tableId)).map((r) => r.title), ["Set up review pairing"]);
+    assert.equal((await tasks.newFromMeetingsToday(ws.id, tA.tableId, new Date("2020-01-01T06:00:00Z"))).length, 1, "another day shows that day's rows");
+    assert.deepEqual((await db.select().from(databaseViews).where(eq(databaseViews.id, view.id)))[0].spec, spec, "sorts untouched");
+    assert.equal((await tasks.rowOrigin(estimate.id))?.meetingId, meetingId);
+    assert.equal(await tasks.rowOrigin(manualRow.id), null);
+  } finally {
+    const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
+    await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
+    await db.execute(sql`delete from audit_log where workspace_id = ${ws.id}`);
+    await db.execute(sql`delete from meeting_action_items where meeting_id in (select id from meetings where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from teamspace_task_tables where teamspace_id in (select id from teamspaces where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
+    await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
+    await db.execute(sql`delete from teamspace_members where teamspace_id in (select id from teamspaces where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from teamspaces where workspace_id = ${ws.id}`);
+    await db.execute(sql`delete from meeting_templates where workspace_id = ${ws.id}`);
+    if (ids.length) await db.delete(users).where(inArray(users.id, ids));
+    await db.delete(workspaces).where(eq(workspaces.id, ws.id));
+  }
+});

@@ -18,7 +18,7 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dn
 import { CSS } from "@dnd-kit/utilities";
 import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
 import { updatePageMeta } from "@/server/actions";
-import { addProp, changePropType, deleteProp, inspectPropImpact, restoreTitleColumn, setCell, setTitleColumn, updateProp } from "@/server/database-actions";
+import { addProp, changePropType, deleteProp, duplicateProp, inspectPropImpact, restoreTitleColumn, setCell, setTitleColumn, updateProp } from "@/server/database-actions";
 import { Dialog } from "@/components/ui/Dialog";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { pasteRelationLinks, setRelationLinks } from "@/server/relation-actions";
@@ -31,7 +31,7 @@ import { normalizeLinks } from "../RelationCell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
 import { formatDay } from "@/lib/recurrence";
 import { convertColumn, TYPE_LABEL } from "@/lib/db-props";
 import { explainError, parseTSV, planPaste, toTSV, type LinkWrite } from "@/lib/grid-clipboard";
@@ -46,6 +46,7 @@ import type { TableRow } from "@/server/views";
 import { Cell, OptionChip, TitleInput, TYPE_ICON } from "../cells";
 import { CalcCell } from "../toolbar/CalcFooter";
 import { PropEditor, PropTableContext } from "../PropEditor";
+import { carryRename, isOptimisticId, PropGlyph, PropNameField, takeCarry, takePendingRename } from "../PropLabel";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { tableChanged } from "@/components/editor/components/data";
@@ -144,7 +145,7 @@ const OVERSCAN = 12;
 const STEP = 8;
 
 export function TableView(view: ViewProps) {
-  const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, newRow, adding, loadMore } = view;
+  const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, meetingOrigins = {}, newRow, adding, loadMore } = view;
   // The primary column names the rows (src/lib/title.ts). A table view may hide it or pin it first; the Open button sits on the chosen or first visible column.
   const primary = primaryOf(state.props);
   const derived = isDerived(primary);
@@ -156,7 +157,7 @@ export function TableView(view: ViewProps) {
   const frozenN = pinned ? Math.max(spec.frozen, 1) : spec.frozen;
   const openColId = (spec.titleView?.openPropId && cols.some((c) => c.id === spec.titleView!.openPropId) ? spec.titleView.openPropId : (cols.find((c) => c.id === primary?.id) ?? cols[0])?.id) ?? null;
   const [titleDialog, setTitleDialog] = useState(false);
-  const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro, databaseId, dbLocked });
+  const { link, peek, openRow } = useRowOpen({ spec, state, act, mapRow, people, readOnly: ro, databaseId, dbLocked, setSpec, specReadOnly });
   const schemaLocked = ro || dbLocked;
   // Present (PageMode.tsx): cells can't be edited but their links still open, and the layout keeps its space.
   const pm = usePageMode();
@@ -717,6 +718,11 @@ export function TableView(view: ViewProps) {
                     )}
                     {isOpenCol ? (
                       <>
+                    {meetingOrigins[r.id] ? (
+                      <a href={`/meetings/${meetingOrigins[r.id]}`} onClick={(e) => e.stopPropagation()} title="From meeting" aria-label="From meeting" className="mr-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+                        <IconMeetings size={13} />
+                      </a>
+                    ) : null}
                     {r.repeat !== undefined ? (
                       <span
                         role="img"
@@ -1128,6 +1134,7 @@ export function TableView(view: ViewProps) {
                         schemaLocked={schemaLocked}
                         say={say}
                         onRename={(name) => act(mapProp(p.id, (x) => ({ ...x, name })), () => updateProp(p.id, { name }))}
+                        onIcon={(icon) => act(mapProp(p.id, (x) => ({ ...x, config: { ...x.config, icon: icon ?? undefined } })), () => updateProp(p.id, { icon }))}
                         onType={(type, confirmed) =>
                           act(
                             (s) => {
@@ -1161,7 +1168,7 @@ export function TableView(view: ViewProps) {
               </PropTableContext.Provider>
               {!schemaLocked ? (
                 <th scope="col" data-add-col className="h-8 p-0">
-                  <AddColumn props={state.props} onAdd={(name, type) => addPropRow(act, databaseId, name, type)} />
+                  <AddColumn props={state.props} onAdd={(name, type, hint) => addPropRow(act, databaseId, name, type, hint)} />
                 </th>
               ) : (
                 <th scope="col" className="h-8 p-0" />
@@ -1326,6 +1333,7 @@ function ColumnMenu({
   wrap,
   schemaLocked,
   onRename,
+  onIcon,
   onType,
   onDelete,
   onSort,
@@ -1355,6 +1363,7 @@ function ColumnMenu({
   wrap: boolean;
   schemaLocked: boolean;
   onRename: (name: string) => void;
+  onIcon: (icon: string | null) => void;
   onType: (t: PropType, confirmed?: boolean) => void;
   onDelete: (confirmed?: boolean) => void;
   onSort: (dir: "asc" | "desc") => void;
@@ -1362,13 +1371,13 @@ function ColumnMenu({
   onHide?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const cancelled = useRef(false);
   const [name, setName] = useState(prop.name);
   const [confirm, setConfirm] = useState(false);
   const [editing, setEditing] = useState(false);
   const [pickTitle, setPickTitle] = useState(false);
   const [retype, setRetype] = useState<PropType | null>(null);
   const [impactPrompt, setImpactPrompt] = useState<{ actionLabel: string; description: string; impact: PropImpact; run: () => void } | null>(null);
-  const Icon = iconOf(prop.type);
   const withImpactCheck = (actionLabel: string, description: string, fn: (confirmed?: boolean) => void, action?: "rename") => {
     void inspectPropImpact(prop.id, action)
       .then((r) => {
@@ -1393,17 +1402,31 @@ function ColumnMenu({
   // The table action bar asks this column's menu to open its type list or start a delete.
   useEffect(() => {
     const h = (e: Event) => {
-      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" }>).detail;
-      if (d.propId !== prop.id) return;
+      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" | "rename"; kind?: string }>).detail;
+      if (d.propId !== prop.id || (d.action === "rename" && d.kind !== "column")) return;
       setOpen(true);
       if (d.action === "delete") askDelete();
     };
     window.addEventListener("pbs:col-action", h);
     return () => window.removeEventListener("pbs:col-action", h);
   });
+  useEffect(() => {
+    if (!schemaLocked && takePendingRename(prop.id, "column")) (setName(prop.name), (cancelled.current = false), setOpen(true)); // just added: name it now
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prop.id]);
+  const live = useRef({ open, name });
+  live.current = { open, name };
+  useEffect(() => {
+    if (isOptimisticId(prop.id)) return () => void (live.current.open && carryRename(live.current.name, false, "column")); // replaced by the real column while naming
+    const c = schemaLocked ? null : takeCarry("column");
+    if (c?.commit) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${c.name}" instead:`, () => onRename(c.name), "rename");
+    else if (c) (setName(c.name), (cancelled.current = false), setOpen(true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prop.id]);
   const commit = () => {
     const n = name.trim();
-    if (n && n !== prop.name) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${n}" instead:`, () => onRename(n), "rename");
+    if (n && n !== prop.name && isOptimisticId(prop.id)) carryRename(n, true, "column"); // not saved yet: the real column applies it
+    else if (n && n !== prop.name) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${n}" instead:`, () => onRename(n), "rename");
     else setName(prop.name);
   };
   return (
@@ -1412,31 +1435,26 @@ function ColumnMenu({
       onOpenChange={(o) => {
         setOpen(o);
         setConfirm(false);
-        if (o) setName(prop.name);
-        else if (!schemaLocked) commit();
+        if (o) (setName(prop.name), (cancelled.current = false));
+        else if (!schemaLocked && !cancelled.current) commit();
       }}
     >
       <RP.Trigger data-col-menu={prop.id} title={prop.description ?? undefined} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
-        <Icon size={14} className="shrink-0 text-ink-4" />
+        <PropGlyph prop={prop} />
         <span className="truncate">{prop.name}</span>
         {sort ? <span className="text-accent" aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="start" sideOffset={2} collisionPadding={12} className={cx(popClass, "w-80! max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain")}>
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} onEscapeKeyDown={() => (cancelled.current = true)} className={cx(popClass, "w-80! max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain")}>
           {!schemaLocked ? (
             <>
-              <Input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    commit();
-                    setOpen(false);
-                  }
-                }}
-                maxLength={100}
-                aria-label="Column name"
-                autoFocus
+              <PropNameField
+                prop={prop}
+                name={name}
+                onName={setName}
+                onEnter={() => (commit(), setOpen(false))}
+                onEscape={() => ((cancelled.current = true), setName(prop.name), setOpen(false))}
+                onIcon={onIcon}
               />
               <div className="flex flex-col">
                 <p className="px-2 pb-1 text-xs font-medium text-ink-3">Type</p>
@@ -1468,6 +1486,11 @@ function ColumnMenu({
             {!schemaLocked && prop.type !== "title" ? (
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
                 <IconPencil size={14} /> Edit property
+              </button>
+            ) : null}
+            {!schemaLocked && !primary && prop.type !== "title" && !isOptimisticId(prop.id) ? (
+              <button type="button" className={typeItem} onClick={() => (setOpen(false), void duplicateProp(prop.id).then((r) => !r.ok && say(r.error ?? "Couldn't duplicate.")))}>
+                <IconCopy size={14} /> Duplicate
               </button>
             ) : null}
             {!schemaLocked && primary ? (
