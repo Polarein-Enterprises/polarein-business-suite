@@ -1,185 +1,64 @@
 /*
- * Premium effects layer (PBS-UI premium effects, 15 Dec 2026): depth, micro-interactions, glow, sheen, grain.
- * Imported by globals.css; uses its tokens. Transform and opacity only; every rule respects reduced motion.
- * Movement is gated on `:root:not([data-motion=reduced|off])` inside `prefers-reduced-motion: no-preference`.
+ * Surface behaviour (DESIGN.md "Surfaces and depth", "Motion"): flat fills, hairlines, soft shadows on overlays only.
+ * No gradients, glows, sheens, grain or lift animations. Imported by globals.css; uses its tokens.
  */
-
-/* ------------------------------------------------------------------ */
-/* Depth tokens                                                         */
-/* ------------------------------------------------------------------ */
-/* New tokens (not in globals.css): the 1 px top highlight on raised surfaces, the card hover shadow, the focus glow. */
-:root {
-  --edge-hi: inset 0 1px 0 oklch(1 0 0 / 0.6);
-  --edge-hi-accent: inset 0 1px 0 oklch(1 0 0 / 0.2);
-  --shadow-hover: 0 1px 2px oklch(0.2 0.01 265 / 0.05), 0 8px 20px -8px oklch(0.2 0.01 265 / 0.16);
-  --focus-glow: 0 0 10px 2px var(--accent-soft);
-  --frost: color-mix(in oklch, var(--canvas) 80%, transparent);
-}
-/*
- * Overrides of globals.css tokens: :root raises specificity over globals' later `:root` / `html[data-theme]` rules.
- * Light: a contact layer under menus and dialogs. Dark: the inset top highlight one step brighter.
- */
-html:root {
-  --shadow-md: 0 0 0 1px oklch(0.2 0.01 265 / 0.06), 0 1px 2px oklch(0.2 0.01 265 / 0.04), 0 4px 10px -2px oklch(0.2 0.01 265 / 0.08), 0 12px 28px -6px oklch(0.2 0.01 265 / 0.12);
-  --shadow-lg: 0 0 0 1px oklch(0.2 0.01 265 / 0.06), 0 1px 3px oklch(0.2 0.01 265 / 0.05), 0 8px 20px -6px oklch(0.2 0.01 265 / 0.1), 0 28px 64px -12px oklch(0.2 0.01 265 / 0.22);
-}
-html:is([data-theme="dark"], [data-theme="black"]):root {
-  --edge-hi: inset 0 1px 0 oklch(1 0 0 / 0.06);
-  --shadow-hover: 0 1px 2px oklch(0 0 0 / 0.35), 0 10px 24px -8px oklch(0 0 0 / 0.55);
-  --shadow-md: 0 0 0 1px oklch(1 0 0 / 0.07), inset 0 1px 0 oklch(1 0 0 / 0.07), 0 6px 16px -4px oklch(0 0 0 / 0.45), 0 16px 36px -8px oklch(0 0 0 / 0.5);
-  --shadow-lg: 0 0 0 1px oklch(1 0 0 / 0.08), inset 0 1px 0 oklch(1 0 0 / 0.08), 0 12px 28px -8px oklch(0 0 0 / 0.5), 0 32px 72px -16px oklch(0 0 0 / 0.65);
-}
-@media (prefers-color-scheme: dark) {
-  html[data-theme="system"]:root {
-    --edge-hi: inset 0 1px 0 oklch(1 0 0 / 0.06);
-    --shadow-hover: 0 1px 2px oklch(0 0 0 / 0.35), 0 10px 24px -8px oklch(0 0 0 / 0.55);
-    --shadow-md: 0 0 0 1px oklch(1 0 0 / 0.07), inset 0 1px 0 oklch(1 0 0 / 0.07), 0 6px 16px -4px oklch(0 0 0 / 0.45), 0 16px 36px -8px oklch(0 0 0 / 0.5);
-    --shadow-lg: 0 0 0 1px oklch(1 0 0 / 0.08), inset 0 1px 0 oklch(1 0 0 / 0.08), 0 12px 28px -8px oklch(0 0 0 / 0.5), 0 32px 72px -16px oklch(0 0 0 / 0.65);
-  }
-}
 
 /* ------------------------------------------------------------------ */
 /* Buttons (src/components/ui/Button.tsx: class `btn`, data-variant)    */
 /* ------------------------------------------------------------------ */
-/*
- * Components layer, so a caller's shadow utility still wins. Raised variants carry the top highlight; primary and
- * danger a faint top-lit gradient, primary a soft accent glow on hover. Keyboard focus adds a soft accent glow
- * around the global 2 px ring.
- */
+/* Flat. Keyboard focus: the accent ring, 3 px with a 2 px offset (outline, so it never changes layout). */
 @layer components {
-  .btn {
-    box-shadow: var(--btn-shadow, 0 0 #0000), var(--btn-glow, 0 0 #0000);
-  }
   .btn:focus-visible {
-    --btn-glow: var(--focus-glow);
-  }
-  .btn:is([data-variant="primary"], [data-variant="danger"]) {
-    --btn-shadow: var(--edge-hi-accent), var(--shadow-xs);
-    background-image: linear-gradient(oklch(1 0 0 / 0.08), transparent);
-  }
-  .btn[data-variant="secondary"] {
-    --btn-shadow: var(--edge-hi), var(--shadow-xs);
-  }
-  @media (hover: hover) {
-    .btn[data-variant="primary"]:hover:not(:disabled) {
-      --btn-shadow: var(--edge-hi-accent), var(--shadow-xs), 0 4px 14px -4px color-mix(in oklch, var(--accent) 55%, transparent);
-    }
+    outline: 3px solid var(--accent-ring);
+    outline-offset: 2px;
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Cards: hover lift (gallery, board, template cards, dashboard widgets) */
+/* Cards the user acts on as a whole: a hairline that darkens on hover  */
 /* ------------------------------------------------------------------ */
-/*
- * The raised surface's shadow plus its top highlight; on hover (fine pointers) it rises --lift (2 px; widgets 1 px)
- * and the shadow steps up. Uses `translate`, not `transform`, so it never fights dnd-kit or the `enter` keyframes.
- */
 @utility lift {
-  box-shadow: var(--edge-hi), var(--shadow-xs);
-  transition:
-    translate 160ms cubic-bezier(0.2, 0, 0, 1),
-    box-shadow 160ms cubic-bezier(0.2, 0, 0, 1),
-    border-color 160ms cubic-bezier(0.2, 0, 0, 1);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 180ms ease-out, background-color 180ms ease-out;
   @media (hover: hover) and (pointer: fine) {
     &:hover {
       border-color: var(--line-strong);
-      box-shadow: var(--edge-hi), var(--shadow-hover);
     }
   }
 }
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion="reduced"], [data-motion="off"]) .lift:hover {
-    translate: 0 var(--lift, -2px);
-  }
-}
-
-/*
- * A one-shot light sweep across a number card on hover (dashboard KPI widgets). Plays once per hover, never loops.
- */
-@utility sheen {
-  position: relative;
-  overflow: hidden;
-  &::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: linear-gradient(105deg, transparent 35%, color-mix(in oklch, var(--accent) 10%, transparent) 50%, transparent 65%);
-    transform: translateX(-100%);
-  }
-}
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion="reduced"], [data-motion="off"]) .sheen:hover::after {
-    animation: pbs-sheen-once 900ms cubic-bezier(0.2, 0, 0, 1);
-  }
-}
-@keyframes pbs-sheen-once {
-  to {
-    transform: translateX(100%);
-  }
-}
 
 /* ------------------------------------------------------------------ */
-/* Frosted bars                                                         */
+/* Translucent bars                                                     */
 /* ------------------------------------------------------------------ */
 /*
- * Sticky table and view headers (`frost`, beside their `bg-canvas`, which stays as the fallback) and the phone top
- * bar (Shell.tsx TopBar, styled from here so the shell stays untouched): the canvas at 80 % over a 12 px blur.
- * Unlayered, so it wins over bg-canvas; opaque where backdrop-filter is missing.
+ * Sticky table and view headers (`frost`, beside their `bg-canvas`, the solid fallback), the phone/top bar and the
+ * sidebar: the surface at about 80 % over a blur. Unlayered, so it wins over bg-canvas; solid where backdrop-filter
+ * is missing.
  */
 @supports (backdrop-filter: blur(1px)) {
   .frost,
   .app-frame header.sticky {
-    background-color: var(--frost);
-    backdrop-filter: blur(12px) saturate(1.4);
+    background-color: var(--frost-bar);
+    backdrop-filter: saturate(180%) blur(20px);
   }
-}
-
-/* ------------------------------------------------------------------ */
-/* Command palette (src/components/shell/CommandPalette.tsx)           */
-/* ------------------------------------------------------------------ */
-/* A faint accent glow around the panel and an accent hairline along its top edge. */
-.palette-glow {
-  box-shadow:
-    var(--shadow-lg),
-    0 0 0 1px color-mix(in oklch, var(--accent) 18%, transparent),
-    0 20px 60px -20px color-mix(in oklch, var(--accent) 30%, transparent);
-  &::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto;
-    height: 1px;
-    background: linear-gradient(90deg, transparent, color-mix(in oklch, var(--accent) 70%, transparent), transparent);
-    pointer-events: none;
+  .app-frame aside[aria-label="Primary"] {
+    background-color: var(--frost-sidebar);
+    backdrop-filter: saturate(180%) blur(24px);
   }
 }
 
 /* ------------------------------------------------------------------ */
 /* Checkboxes and switches                                              */
 /* ------------------------------------------------------------------ */
-/* Native checkboxes squeeze on press and spring back (micro spring, a little overshoot); the switch knob rides it too. */
-input[type="checkbox"]:not([role="switch"]) {
-  transition: transform var(--duration-spring-micro) var(--ease-spring-micro);
-}
 input[role="switch"]::before {
-  transition-duration: var(--duration-spring-micro);
-  transition-timing-function: var(--ease-spring-micro);
-}
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion="reduced"], [data-motion="off"]) input[type="checkbox"]:not([role="switch"], :disabled):active {
-    transform: scale(0.86);
-    transition-duration: 90ms;
-    transition-timing-function: ease-out;
-  }
+  transition-duration: 200ms;
+  transition-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
 /* ------------------------------------------------------------------ */
 /* Toasts: time-left bar                                               */
 /* ------------------------------------------------------------------ */
-/*
- * A 2 px bar along a toast's bottom edge that shrinks to nothing over --toast-ms (transform only). The toast needs
- * position and overflow-hidden. Reduced motion or "off": the global resets end it at once, so no bar shows.
- */
+/* A 2 px bar along a toast's bottom edge that shrinks to nothing over --toast-ms (transform only). */
 @utility toast-timer {
   position: absolute;
   inset: auto 0 0;
@@ -197,17 +76,4 @@ input[role="switch"]::before {
   to {
     transform: scaleX(0);
   }
-}
-
-/* ------------------------------------------------------------------ */
-/* Grain (off by default; on with html[data-grain])                     */
-/* ------------------------------------------------------------------ */
-html[data-grain] body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  pointer-events: none;
-  opacity: 0.03;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }

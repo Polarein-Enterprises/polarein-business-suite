@@ -3,7 +3,9 @@ export type PropType = "title"|"text"|"number"|"select"|"multi_select"|"status"|
   |"url"|"email"|"phone"|"duration"|"formula"|"relation"|"rollup"|"created_time"|"created_by"|"edited_time"|"edited_by"|"unique_id"|"button"|"subtable"
   |"rating"|"progress"|"currency"|"time"|"place"|"verification"|"approval"|"sla"|"status_history"|"color"|"icon"|"barcode"|"signature"|"vote";
 export type OptionColor = "gray"|"blue"|"pink"|"olive"|"teal"|"green"|"amber"|"red"|"purple"|"orange";
-export type PropOption = { id: string; name: string; color: OptionColor; group?: "todo"|"in_progress"|"complete" };
+export type PropOption = { id: string; name: string; color: OptionColor; group?: "todo"|"in_progress"|"complete";
+  /** Who created the option and when (set by the server; absent on options made before the workspace library: shown as Unknown). */
+  createdBy?: string|null; createdAt?: string };
 export type NumberFormat = { kind: "number"|"commas"|"percent"|"currency"; currency?: string /* ISO 4217 */; decimals?: number|null /* null = auto */;
   grouping?: "indian"|"international"|"none"; display?: "number"|"bar"|"ring"; divideBy?: number; color?: OptionColor };
 export type FType = "number"|"text"|"boolean"|"date"|"person"|"page"|"list"|"empty";
@@ -36,7 +38,7 @@ export type PropConfig = {
   text?: { multiline: boolean };
   files?: { max: number };
   uniqueId?: { prefix: string };                       // A–Z0–9, 0–8 chars
-  formula?: { text: string; ast: unknown; deps: string[]; type: FType; volatile: boolean; error: string|null; format?: NumberFormat };
+  formula?: { text: string; ast: unknown; deps: string[]; type: FType; volatile: boolean; error: string|null; format?: NumberFormat; /** Display only: the cell also shows the formula as an equation. */ latex?: boolean };
   /** `parentItem` / `blockedBy` (L1): the "Parent item" side of sub-items, the "Blocked by" side of dependencies. */
   relation?: { databaseId: string; pairedPropId: string|null; limit: 1|null; parentItem?: boolean; blockedBy?: boolean; /** Name for the column a new two-way relation ("auto") adds on the target table; not stored. */ pairedName?: string }; // Phase 3
   rollup?: { relationPropId: string; targetPropId: string; fn: CalcFn; filter?: FilterGroup; format?: NumberFormat; /** The target column's type, set on save (a duration target shows hh:mm). */ targetType?: PropType }; // Phase 3

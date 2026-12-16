@@ -7,9 +7,9 @@ import { galleryCover } from "@/lib/page-options";
 import { PrintButton } from "@/components/page-tools/PrintButton";
 import { stateToHTML } from "@/server/blocknote";
 import { pageSubtree } from "@/server/page-data";
-import { AppError, requirePage } from "@/server/pages";
+import { AppError, requireDownload, requirePage } from "@/server/pages";
 import { getCurrentUser } from "@/server/session";
-import { FAMILIES } from "@/lib/appearance";
+import { fontStack } from "@/lib/page-fonts";
 import { readPageOptions } from "@/lib/page-options";
 
 const CSS = `
@@ -53,14 +53,14 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const user = await getCurrentUser();
-  const page = await requirePage(user, id, "view").catch((e) => (e instanceof AppError ? null : Promise.reject(e)));
+  const page = await requireDownload(user, id).catch((e) => (e instanceof AppError ? null : Promise.reject(e)));
   if (!page || page.deletedAt) notFound();
   const [self] = await pageSubtree(page.id, false);
   const html = await stateToHTML(self?.state);
   const font = readPageOptions(page.pageOptions).font;
   const gallery = galleryCover(page.coverUrl);
   return (
-    <main className="pbs-print" style={font === "serif" || font === "mono" ? { fontFamily: FAMILIES[font].stack } : undefined}>
+    <main className="pbs-print" style={fontStack(font) ? { fontFamily: fontStack(font)! } : undefined}>
       <style>{CSS}</style>
       <div className="pbs-print-toolbar">
         <PrintButton />

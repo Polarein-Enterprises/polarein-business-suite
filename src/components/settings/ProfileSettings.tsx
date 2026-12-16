@@ -7,11 +7,11 @@
 import { useRouter } from "next/navigation";
 import { Popover } from "radix-ui";
 import { useRef, useState, useTransition } from "react";
-import { initialsOf } from "@/lib/avatar";
 import { setAvatar, updateProfile } from "@/server/settings-actions";
 import { Button } from "@/components/ui/Button";
 import { ImageUpload } from "@/components/ui/ImageUpload";
 import { Field, Input } from "@/components/ui/Input";
+import { Avatar } from "@/components/ui/Avatar";
 
 type Props = {
   name: string;
@@ -19,21 +19,6 @@ type Props = {
   email: string;
   avatarUrl?: string;
 };
-
-/** A photo, or the initials on the accent tint. */
-export function Avatar({ name, url, size = 44 }: { name: string; url?: string; size?: number }) {
-  return url ? (
-    <img src={url} alt="" width={size} height={size} style={{ width: size, height: size }} className="shrink-0 rounded-full object-cover" />
-  ) : (
-    <span
-      aria-hidden
-      style={{ width: size, height: size }}
-      className="grid shrink-0 place-items-center rounded-full bg-accent-soft text-sm font-semibold text-accent"
-    >
-      {initialsOf(name)}
-    </span>
-  );
-}
 
 export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
   const router = useRouter();
@@ -92,7 +77,7 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
   return (
     <section aria-label="Account details" className="flex flex-col gap-8">
       <div className="flex items-center gap-4">
-        <Avatar name={name} url={avatarUrl} size={56} />
+        <Avatar name={name} url={avatarUrl} size="xl" />
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap gap-2">
             <Popover.Root open={open} onOpenChange={setOpen}>

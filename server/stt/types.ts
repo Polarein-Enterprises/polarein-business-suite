@@ -3,7 +3,7 @@
 
 export type Channel = 'mic' | 'tab' | 'upload';
 export type Language = 'en' | 'hi' | 'hinglish';
-export type ProviderId = 'sarvam' | 'deepgram' | 'dev-fake';
+export type ProviderId = 'whisper' | 'dev-fake';
 
 export interface SttSegment {
   startMs: number; // relative to the start of this audio stream
@@ -27,6 +27,8 @@ export interface LiveSession {
   onFinal(cb: (segments: SttSegment[]) => void): void;
   onError(cb: (e: SttError) => void): void;
   onClose(cb: (info: { clean: boolean }) => void): void;
+  /** A live speaker label matched an enrolled voice profile (needs `profiles` at open). */
+  onSpeakerMatch?(cb: (label: string, profileId: string, similarity: number) => void): void;
   finish(): Promise<void>; // flush the last words, then close
   close(): void;
 }
@@ -47,20 +49,13 @@ export type FileResult =
 export interface SpeechProvider {
   readonly id: ProviderId;
   capabilities(): Capabilities;
-  openLiveSession(o: { language: Language; channel: Channel; keywords?: string[] }): Promise<LiveSession>;
+  openLiveSession(o: { language: Language; channel: Channel; keywords?: string[]; /** Label voices live (speaker_1, speaker_2...). */ speakers?: boolean; /** Enrolled voices to name speakers with. */ profiles?: { id: string; vec: number[] }[] }): Promise<LiveSession>;
   transcribeFile(o: { filePath: string; language: Language; diarize: boolean }): Promise<{ jobId: string }>;
   getFileResult(jobId: string): Promise<FileResult>;
 }
 
 /** 16 kHz * 2 bytes per sample. */
 export const BYTES_PER_MS = 32;
-
-/** Provider speaker id (0, '0', 1, ...) -> 'speaker_1', 'speaker_2', ... */
-export function normSpeaker(id: unknown): string | undefined {
-  if (id === undefined || id === null || id === '') return undefined;
-  const n = Number(id);
-  return Number.isInteger(n) && n >= 0 ? `speaker_${n + 1}` : `speaker_${String(id)}`;
-}
 
 /** 'hi-IN' -> 'hi', 'en' -> 'en'. */
 export function normLang(code: unknown): string | undefined {

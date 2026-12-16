@@ -5,6 +5,7 @@
  * figures from several tables in a 2-column grid. Each change saves one widget by id (dashboard-actions.ts),
  * so co-editors don't overwrite each other and the other widgets keep their data.
  */
+import type { LinkLevel } from "@/lib/access";
 import { PageModeProvider, PageModeToggle, usePageMode } from "@/components/page/PageMode";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -21,8 +22,9 @@ import { ComponentBody } from "@/components/editor/components/ComponentBlock";
 import { Settings } from "@/components/editor/components/Settings";
 import { Destinations } from "@/components/page-tools/Destinations";
 import { usePageActions } from "@/components/page-tools/PageMenu";
+import { MakeCopyDialog } from "@/components/share/MakeCopy";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
-import { SendButton } from "@/components/share/SendDialog";
+import { SendHost } from "@/components/share/SendDialog";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
@@ -33,6 +35,7 @@ import { atLeast, type Level } from "@/lib/access";
 import { useLiveTitle } from "@/lib/live-page";
 import { DEFAULTS } from "@/lib/components";
 import type { DashboardWidget } from "@/lib/dashboards";
+import { uuid } from "@/lib/uuid";
 
 const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level; commentsOnly?: boolean }>;
 
@@ -59,7 +62,7 @@ function DashboardPageViewInner({
   initialWidgets: DashboardWidget[];
   userName: string;
   level?: Level;
-  publicLink?: "view" | "comment" | null;
+  publicLink?: LinkLevel | null;
 }) {
   const router = useRouter();
   const { editing } = usePageMode();
@@ -72,6 +75,7 @@ function DashboardPageViewInner({
   const [tables, setTables] = useState<{ id: string; title: string; iconEmoji: string | null }[] | null>(null);
   const [removing, setRemoving] = useState<DashboardWidget | null>(null);
   const [moving, setMoving] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [, start] = useTransition();
   const { status, show } = useUndo();
   const actions = usePageActions(page.id, home.href, show);
@@ -99,7 +103,7 @@ function DashboardPageViewInner({
   const fail = (error: string) => show(error);
 
   const addWidget = (kind: DashboardWidget["kind"]) => {
-    const widget: DashboardWidget = { id: crypto.randomUUID().slice(0, 8), kind, span: kind === "view" ? 2 : 1, config: { ...DEFAULTS } };
+    const widget: DashboardWidget = { id: uuid().slice(0, 8), kind, span: kind === "view" ? 2 : 1, config: { ...DEFAULTS } };
     setWidgets((ws) => [...ws, widget]);
     start(async () => {
       const r = await addDashboardWidget(page.id, widget);
@@ -177,7 +181,7 @@ function DashboardPageViewInner({
           {mayEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
           <PageModeToggle />
           <ShareButton pageId={page.id} />
-          <SendButton pageId={page.id} notify={show} />
+          <SendHost pageId={page.id} notify={show} />
           <IconButton
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
             icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />}
@@ -201,8 +205,8 @@ function DashboardPageViewInner({
                 </DM.Item>
                 {canEdit ? (
                   <>
-                    <DM.Item className={itemClass} onSelect={actions.duplicate}>
-                      <IconCopy size={15} /> Duplicate
+                    <DM.Item className={itemClass} onSelect={() => setCopying(true)}>
+                      <IconCopy size={15} /> Duplicate…
                     </DM.Item>
                     <DM.Item className={itemClass} onSelect={() => setMoving(true)}>
                       <IconArrowUpRight size={15} /> Move to…
@@ -271,9 +275,8 @@ function DashboardPageViewInner({
               className={cx(
                 "group/component flex min-w-0 flex-col gap-3 rounded-md border border-line bg-surface-raised p-4 max-sm:p-3",
                 w.span === 2 ? "md:col-span-2" : "md:col-span-1",
-                // Linked views keep still (a translate would trap their fixed toasts); charts and numbers lift 1 px, numbers sheen once.
-                w.kind === "view" ? "shadow-xs" : "lift [--lift:-1px]",
-                w.kind === "kpi" && "sheen",
+                // Linked views keep still (a translate would trap their fixed toasts); charts and numbers get a hairline that darkens on hover.
+                w.kind === "view" ? "shadow-xs" : "lift",
               )}
             >
               <div className="-my-1 flex min-h-7 items-center justify-between gap-2">
@@ -346,6 +349,7 @@ function DashboardPageViewInner({
           </>
         }
       />
+      {copying ? <MakeCopyDialog pageId={page.id} onClose={() => setCopying(false)} /> : null}
       {moving ? (
         <Dialog open onOpenChange={(o) => !o && setMoving(false)} title="Move to" description={`Move “${title || "Untitled dashboard"}”.`}>
           <Destinations

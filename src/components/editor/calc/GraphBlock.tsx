@@ -7,167 +7,140 @@
  */
 import { createReactBlockSpec } from "@blocknote/react";
 import dynamic from "next/dynamic";
-import { Popover as RP } from "radix-ui";
-import { useContext, useEffect, useId, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
-import { IconClose, IconPlus, IconSliders } from "@/components/ui/icons";
-import { fieldClass } from "@/components/ui/Input";
+import { IconClose, IconPlus } from "@/components/ui/icons";
+import { fieldClass, selectClass } from "@/components/ui/Input";
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { TableSource } from "@/lib/calc";
-import { buildGraph, MAX_POINTS, MAX_SERIES, parseGraph, type GraphConfig, type GraphType } from "@/lib/calc/graph";
+import { buildGraph, MAX_POINTS, MAX_SERIES, OPS, parseGraph, type GraphConfig, type GraphOp, type GraphType } from "@/lib/calc/graph";
 import { toText } from "@/lib/formula";
 import { listComponentSources } from "@/server/component-actions";
 import { fetchTable } from "../components/data";
 import { HostPageContext } from "../components/ComponentBlock";
 import { ExprInput } from "./ExprInput";
-import { Labeled } from "./CalcBlock";
 import { usePageCalc } from "./store";
 
 const GraphChart = dynamic(() => import("./GraphChart"), { ssr: false, loading: () => <Skeleton w="100%" style={{ height: 300 }} /> });
 type Ed = Parameters<typeof usePageCalc>[0];
-const field = cx(fieldClass, "h-8 border-line-input px-2.5 text-base");
+const field = selectClass;
 const TYPES: [GraphType, string][] = [["line", "Line"], ["bar", "Bar"], ["scatter", "Scatter"], ["area", "Area"]];
 
 function save(editor: Ed, id: string, next: GraphConfig) {
   editor.updateBlock(id, { props: { config: JSON.stringify(next) } } as never);
 }
 
-/** Fills the x list and a series from a table: pick the table, the column for the labels and the column for the values. */
-function TablePicker({ onPick }: { onPick: (table: string, x: string, y: string) => void }) {
+/** The chosen table's columns, loaded once per table. */
+function useColumns(table: string) {
+  const [cols, setCols] = useState<{ table: string; list: { name: string; type: string }[] } | null>(null);
+  useEffect(() => {
+    if (!table) return;
+    let live = true;
+    void fetchTable(table).then((r) => live && setCols({ table, list: r.ok ? r.data.props.map((p) => ({ name: p.name, type: p.type })) : [] }));
+    return () => {
+      live = false;
+    };
+  }, [table]);
+  return cols && cols.table === table ? cols.list : [];
+}
+
+const pill = (on: boolean) => cx("h-7 shrink-0 rounded-full px-2.5 text-sm transition-colors", on ? "bg-active font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink");
+
+/** Data graph, edited where it sits: table, x column, the y columns (any number), an operation and an optional calculation. */
+function DataControls({ cfg, set }: { cfg: GraphConfig; set: (c: GraphConfig) => void }) {
   const host = useContext(HostPageContext);
   const [tables, setTables] = useState<TableSource[] | null>(null);
-  const [table, setTable] = useState(""); // table id
-  const [props, setProps] = useState<{ name: string; type: string }[]>([]);
-  const [x, setX] = useState("");
-  const [y, setY] = useState("");
-  const tid = useId();
-  useEffect(() => {
-    void listComponentSources().then((r) => setTables(r.ok ? r.data.tables : []));
-  }, []);
-  useEffect(() => {
-    if (!table) return setProps([]);
-    void fetchTable(table).then((r) => {
-      if (!r.ok) return setProps([]);
-      setProps(r.data.props.map((p) => ({ name: p.name, type: p.type })));
-      const first = r.data.props[0]?.name ?? "";
-      const num = r.data.props.find((p) => p.type === "number" || p.type === "currency")?.name ?? "";
-      setX(first);
-      setY(num);
-    });
-  }, [table]);
+  useEffect(() => void listComponentSources().then((r) => setTables(r.ok ? r.data.tables : [])), []);
+  const src = cfg.source;
+  const cols = useColumns(src.table);
+  const put = (patch: Partial<GraphConfig["source"]>) => set({ ...cfg, source: { ...src, ...patch } });
+  const ordered = tables ? [...tables.filter((t) => t.parentId === host), ...tables.filter((t) => t.parentId !== host)] : [];
+  const numeric = cols.filter((c) => ["number", "currency", "duration", "rating", "progress", "formula", "rollup"].includes(c.type));
   return (
-    <div className="flex flex-col gap-2 rounded-sm border border-line p-2.5">
-      <p className="text-sm font-medium text-ink-2">Plot a table column</p>
-      <select id={tid} aria-label="Table" value={table} onChange={(e) => setTable(e.target.value)} className={field}>
-        <option value="">{tables ? "Choose a table…" : "Loading tables…"}</option>
-        {tables && host && tables.some((t) => t.parentId === host) ? (
-          <>
-            <optgroup label="On this page">{tables.filter((t) => t.parentId === host).map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</optgroup>
-            <optgroup label="Elsewhere">{tables.filter((t) => t.parentId !== host).map((t) => <option key={t.id} value={t.id}>{t.title} — {t.where}</option>)}</optgroup>
-          </>
-        ) : (
-          tables?.map((t) => (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <select aria-label="Table" value={src.table} onChange={(e) => put({ table: e.target.value, x: "", ys: [], expr: "" })} className={cx(field, "w-auto! max-w-56")}>
+          <option value="">{tables ? "Table…" : "Loading…"}</option>
+          {ordered.map((t) => (
             <option key={t.id} value={t.id}>
-              {t.title} — {t.where}
+              {t.title}
             </option>
-          ))
-        )}
-      </select>
-      {table ? (
-        <div className="grid grid-cols-2 gap-2">
-          <label className="flex flex-col gap-1 text-sm text-ink-2">
-            Labels (x)
-            <select value={x} onChange={(e) => setX(e.target.value)} className={field}>
-              {props.map((p) => (
-                <option key={p.name}>{p.name}</option>
+          ))}
+        </select>
+        {src.table ? (
+          <>
+            <select aria-label="Labels (x)" value={src.x} onChange={(e) => put({ x: e.target.value })} className={cx(field, "w-auto! max-w-44")}>
+              <option value="">Row number</option>
+              {cols.map((c) => (
+                <option key={c.name}>{c.name}</option>
               ))}
             </select>
-          </label>
-          <label className="flex flex-col gap-1 text-sm text-ink-2">
-            Values (y)
-            <select value={y} onChange={(e) => setY(e.target.value)} className={field}>
-              {props.map((p) => (
-                <option key={p.name}>{p.name}</option>
+            <select aria-label="Operation" value={src.op} onChange={(e) => put({ op: e.target.value as GraphOp })} className={cx(field, "w-auto!")}>
+              {OPS.map(([v, t]) => (
+                <option key={v} value={v}>
+                  {t}
+                </option>
               ))}
             </select>
-          </label>
+          </>
+        ) : null}
+      </div>
+      {src.table ? (
+        <div role="group" aria-label="Columns to plot" className="flex flex-wrap items-center gap-1">
+          {(numeric.length ? numeric : cols).map((c) => (
+            <button key={c.name} type="button" aria-pressed={src.ys.includes(c.name)} onClick={() => put({ ys: src.ys.includes(c.name) ? src.ys.filter((y) => y !== c.name) : [...src.ys, c.name].slice(0, MAX_SERIES) })} className={pill(src.ys.includes(c.name))}>
+              {c.name}
+            </button>
+          ))}
+          <input aria-label="Calculation" defaultValue={src.expr} key={src.table} placeholder="{Price} * {Qty}" maxLength={500} onBlur={(e) => e.target.value !== src.expr && put({ expr: e.target.value })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className={cx(field, "num w-44!")} />
         </div>
       ) : null}
-      <Button size="sm" variant="secondary" disabled={!table || !x || !y} onClick={() => onPick(table, x, y)}>
-        Use these columns
-      </Button>
     </div>
   );
 }
 
-function Settings({ cfg, names, set }: { cfg: GraphConfig; names: string[]; set: (c: GraphConfig) => void }) {
+/** Function graph (older graphs, and the Function option): x range and the equations, inline. */
+function FunctionControls({ cfg, names, set }: { cfg: GraphConfig; names: string[]; set: (c: GraphConfig) => void }) {
   const setSeries = (i: number, patch: Partial<GraphConfig["series"][number]>) => set({ ...cfg, series: cfg.series.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
   return (
-    <div className="flex flex-col gap-3">
-      <div role="radiogroup" aria-label="Chart type" className="grid grid-cols-4 gap-0.5 rounded-sm bg-hover p-0.5">
-        {TYPES.map(([v, t]) => (
-          <button key={v} type="button" role="radio" aria-checked={cfg.type === v} onClick={() => set({ ...cfg, type: v })} className={cx("h-7 rounded-xs px-2 text-sm font-medium transition-colors", cfg.type === v ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}>
-            {t}
-          </button>
-        ))}
-      </div>
-      <Labeled label="Title">{(id) => <input id={id} defaultValue={cfg.title} maxLength={120} onBlur={(e) => e.target.value !== cfg.title && set({ ...cfg, title: e.target.value })} className={field} />}</Labeled>
-      <Labeled label="x axis label">{(id) => <input id={id} defaultValue={cfg.xLabel} maxLength={80} onBlur={(e) => e.target.value !== cfg.xLabel && set({ ...cfg, xLabel: e.target.value })} className={field} />}</Labeled>
-      <Labeled label="y axis label">{(id) => <input id={id} defaultValue={cfg.yLabel} maxLength={80} onBlur={(e) => e.target.value !== cfg.yLabel && set({ ...cfg, yLabel: e.target.value })} className={field} />}</Labeled>
-
-      <p className="mt-1 text-sm font-medium text-ink-2">x values</p>
-      <div role="radiogroup" aria-label="x values" className="grid grid-cols-2 gap-0.5 rounded-sm bg-hover p-0.5">
-        {([["range", "A range of numbers"], ["list", "A list"]] as const).map(([v, t]) => (
-          <button key={v} type="button" role="radio" aria-checked={cfg.x.mode === v} onClick={() => set({ ...cfg, x: { ...cfg.x, mode: v } })} className={cx("h-7 rounded-xs px-2 text-sm font-medium transition-colors", cfg.x.mode === v ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}>
-            {t}
-          </button>
-        ))}
-      </div>
-      {cfg.x.mode === "range" ? (
-        <div className="grid grid-cols-3 gap-2">
-          <label className="flex flex-col gap-1 text-sm text-ink-2">
-            From
-            <ExprInput value={cfg.x.min} names={names} label="x from" onCommit={(min) => set({ ...cfg, x: { ...cfg.x, min } })} />
-          </label>
-          <label className="flex flex-col gap-1 text-sm text-ink-2">
-            To
-            <ExprInput value={cfg.x.max} names={names} label="x to" onCommit={(max) => set({ ...cfg, x: { ...cfg.x, max } })} />
-          </label>
-          <label className="flex flex-col gap-1 text-sm text-ink-2">
-            Points
-            <input type="number" min={2} max={MAX_POINTS} value={cfg.x.points} onChange={(e) => e.target.valueAsNumber >= 2 && set({ ...cfg, x: { ...cfg.x, points: Math.min(MAX_POINTS, Math.floor(e.target.valueAsNumber)) } })} className={cx(field, "num")} />
-          </label>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-end gap-2">
+        <div role="radiogroup" aria-label="x values" className="flex gap-0.5 rounded-full bg-active p-0.5">
+          {([["range", "Range"], ["list", "List"]] as const).map(([v, t]) => (
+            <button key={v} type="button" role="radio" aria-checked={cfg.x.mode === v} onClick={() => set({ ...cfg, x: { ...cfg.x, mode: v } })} className={cx("h-7 rounded-full px-2.5 text-sm font-medium transition-colors", cfg.x.mode === v ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>
+              {t}
+            </button>
+          ))}
         </div>
-      ) : (
-        <ExprInput value={cfg.x.expr} names={names} label="x list" placeholder="sequence(1, 10), or a list on this page" onCommit={(expr) => set({ ...cfg, x: { ...cfg.x, expr } })} />
-      )}
-
-      <p className="mt-1 text-sm font-medium text-ink-2">y series</p>
+        {cfg.x.mode === "range" ? (
+          <>
+            <span className="flex items-center gap-1.5 text-sm text-ink-3">
+              x from <ExprInput className="w-20" value={cfg.x.min} names={names} label="x from" onCommit={(min) => set({ ...cfg, x: { ...cfg.x, min } })} />
+              to <ExprInput className="w-20" value={cfg.x.max} names={names} label="x to" onCommit={(max) => set({ ...cfg, x: { ...cfg.x, max } })} />
+            </span>
+            <input aria-label="Points" type="number" min={2} max={MAX_POINTS} value={cfg.x.points} onChange={(e) => e.target.valueAsNumber >= 2 && set({ ...cfg, x: { ...cfg.x, points: Math.min(MAX_POINTS, Math.floor(e.target.valueAsNumber)) } })} className={cx(field, "num w-20!")} />
+          </>
+        ) : (
+          <ExprInput className="min-w-48 flex-1" value={cfg.x.expr} names={names} label="x list" placeholder="sequence(1, 10)" onCommit={(expr) => set({ ...cfg, x: { ...cfg.x, expr } })} />
+        )}
+      </div>
       {cfg.series.map((s, i) => (
-        <div key={i} className="flex items-start gap-1.5">
-          <div className="grid min-w-0 flex-1 grid-cols-[96px_minmax(0,1fr)] gap-1.5">
-            <input aria-label={`Name of series ${i + 1}`} placeholder="Name" defaultValue={s.name} maxLength={80} onBlur={(e) => e.target.value !== s.name && setSeries(i, { name: e.target.value })} className={field} />
-            <ExprInput value={s.y} names={names} extra={[{ label: "x", help: cfg.x.mode === "range" ? "the x value" : "the list of x values", insert: "x" }]} label={`y formula of series ${i + 1}`} placeholder={cfg.x.mode === "range" ? "A * sin(x)" : "map(x, current ^ 2)"} onCommit={(y) => setSeries(i, { y })} />
-          </div>
-          <button type="button" aria-label={`Remove series ${i + 1}`} disabled={cfg.series.length === 1} onClick={() => set({ ...cfg, series: cfg.series.filter((_, j) => j !== i) })} className="inline-flex size-8 items-center justify-center rounded-sm text-ink-4 hover:bg-hover hover:text-ink-2 disabled:opacity-40">
-            <IconClose size={14} />
-          </button>
+        <div key={i} className="flex items-center gap-1.5">
+          <span className="w-6 shrink-0 text-right text-sm text-ink-3">y{cfg.series.length > 1 ? i + 1 : ""} =</span>
+          <ExprInput className="min-w-0 flex-1" value={s.y} names={names} extra={[{ label: "x", help: cfg.x.mode === "range" ? "the x value" : "the list of x values", insert: "x" }]} label={`y formula of series ${i + 1}`} placeholder={cfg.x.mode === "range" ? "A * sin(x)" : "map(x, current ^ 2)"} onCommit={(y) => setSeries(i, { y })} />
+          {cfg.series.length > 1 ? (
+            <button type="button" aria-label={`Remove series ${i + 1}`} onClick={() => set({ ...cfg, series: cfg.series.filter((_, j) => j !== i) })} className="inline-flex size-7 items-center justify-center rounded-sm text-ink-4 hover:bg-hover hover:text-ink-2">
+              <IconClose size={14} />
+            </button>
+          ) : null}
         </div>
       ))}
-      <Button size="sm" variant="ghost" className="self-start" disabled={cfg.series.length >= MAX_SERIES} onClick={() => set({ ...cfg, series: [...cfg.series, { name: "", y: "" }] })}>
-        <IconPlus size={14} /> Add a series
-      </Button>
-      <TablePicker
-        onPick={(table, x, y) =>
-          set({
-            ...cfg,
-            type: cfg.type === "line" ? "bar" : cfg.type,
-            x: { ...cfg.x, mode: "list", expr: `column(${JSON.stringify(table)}, ${JSON.stringify(x)})` },
-            series: [{ name: y, y: `column(${JSON.stringify(table)}, ${JSON.stringify(y)})` }],
-          })
-        }
-      />
+      {cfg.series.length < MAX_SERIES ? (
+        <Button size="sm" variant="ghost" className="self-start" onClick={() => set({ ...cfg, series: [...cfg.series, { name: "", y: "" }] })}>
+          <IconPlus size={14} /> Add a series
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -222,28 +195,37 @@ function GraphView({ editor, id, raw }: { editor: Ed; id: string; raw: string })
   const set = (next: GraphConfig) => save(editor, id, next);
 
   return (
-    <figure contentEditable={false} aria-label={summary} className="my-1.5 flex w-full min-w-0 flex-col gap-2 rounded-md border border-line bg-surface px-3 py-3">
-      <div className="flex items-center gap-2">
-        <figcaption className="min-w-0 flex-1 truncate text-md font-semibold text-ink">{cfg.title || <span className="font-normal text-ink-3">Graph</span>}</figcaption>
+    <figure contentEditable={false} aria-label={summary} className="my-1.5 flex w-full min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {editable ? (
+          <input aria-label="Graph title" defaultValue={cfg.title} maxLength={120} placeholder="Graph title" onBlur={(e) => e.target.value !== cfg.title && set({ ...cfg, title: e.target.value })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className="h-8 min-w-0 flex-1 bg-transparent text-md font-semibold text-ink outline-none placeholder:font-normal placeholder:text-ink-4" />
+        ) : (
+          <figcaption className="min-w-0 flex-1 truncate text-md font-semibold text-ink">{cfg.title}</figcaption>
+        )}
+        {editable ? (
+          <>
+            <div role="radiogroup" aria-label="Plot" className="flex gap-0.5 rounded-full bg-active p-0.5">
+              {([["data", "Data"], ["function", "Function"]] as const).map(([v, t]) => (
+                <button key={v} type="button" role="radio" aria-checked={cfg.mode === v} onClick={() => set({ ...cfg, mode: v })} className={cx("h-7 rounded-full px-2.5 text-sm font-medium transition-colors", cfg.mode === v ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>
+                  {t}
+                </button>
+              ))}
+            </div>
+            <div role="radiogroup" aria-label="Chart type" className="flex gap-0.5 rounded-full bg-active p-0.5">
+              {TYPES.map(([v, t]) => (
+                <button key={v} type="button" role="radio" aria-checked={cfg.type === v} onClick={() => set({ ...cfg, type: v })} className={cx("h-7 rounded-full px-2.5 text-sm font-medium transition-colors", cfg.type === v ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>
+                  {t}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : null}
         <Button size="sm" variant="ghost" aria-pressed={table} onClick={() => setTable((t) => !t)}>
           Data table
         </Button>
-        {editable ? (
-          <RP.Root>
-            <RP.Trigger asChild>
-              <button type="button" aria-label="Graph settings" className="inline-flex size-7 items-center justify-center rounded-sm text-ink-4 transition-colors hover:bg-hover hover:text-ink-2 aria-expanded:bg-hover">
-                <IconSliders size={14} />
-              </button>
-            </RP.Trigger>
-            <RP.Portal>
-              <RP.Content align="end" sideOffset={6} collisionPadding={12} className="pop-in z-50 max-h-[75dvh] w-[420px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-md bg-overlay p-3 text-sm text-ink shadow-md">
-                <Settings cfg={cfg} names={names} set={set} />
-              </RP.Content>
-            </RP.Portal>
-          </RP.Root>
-        ) : null}
       </div>
-      {drawn ? <GraphChart data={data} cfg={cfg} /> : loading ? <Skeleton w="100%" style={{ height: 300 }} /> : <p className="py-10 text-center text-sm text-ink-3">{editable ? "Open the settings (the sliders) to choose what to plot." : "Nothing to plot yet."}</p>}
+      {editable ? cfg.mode === "data" ? <DataControls cfg={cfg} set={set} /> : <FunctionControls cfg={cfg} names={names} set={set} /> : null}
+      {drawn ? <GraphChart data={data} cfg={cfg} /> : loading ? <Skeleton w="100%" style={{ height: 300 }} /> : <p className="py-10 text-center text-sm text-ink-3">{editable ? (cfg.mode === "data" ? "Choose a table and the columns to plot." : "Type a formula for y.") : "Nothing to plot yet."}</p>}
       {table && drawn ? <DataTable data={data} /> : null}
       {errors.length ? (
         <ul role="alert" className="flex flex-col gap-0.5">

@@ -25,14 +25,50 @@ export const formFieldSchema = z.object({
   defaultValue: z.unknown().optional(),
 });
 
+/** Redirect after sending: https only. */
+export const httpsUrl = z.string().trim().max(2000).refine((u) => {
+  try {
+    return new URL(u).protocol === "https:";
+  } catch {
+    return false;
+  }
+}, "The address must start with https://.");
+
 export const formUpdateSchema = z.object({
+  name: z.string().trim().min(1, "Give the form a name.").max(80).optional(),
   title: z.string().trim().min(1, "Give the form a title.").max(120),
-  description: z.string().trim().max(500).nullable().optional(),
-  thankYou: z.string().trim().min(1, "Give a thank-you message.").max(400),
+  description: z.string().trim().max(2000).nullable().optional(),
+  thankYou: z.string().trim().min(1, "Give a thank-you message.").max(500),
   fields: z.array(formFieldSchema).max(50),
   enabled: z.boolean().optional(),
   notifyOwners: z.boolean().optional(),
+  status: z.enum(["draft", "open", "closed"]).optional(),
+  access: z.enum(["members", "public"]).optional(),
+  submitLabel: z.string().trim().min(1, "Give the button some text.").max(30).optional(),
+  redirectUrl: httpsUrl.nullable().optional(),
+  acceptUntil: z.string().datetime({ offset: true }).nullable().optional(),
+  maxSubmissions: z.number().int().min(1, "Close after at least 1 answer.").nullable().optional(),
+  rowTemplateId: z.uuid().nullable().optional(),
+  notifyUserIds: z.array(z.uuid()).max(20, "Tell at most 20 people.").optional(),
 });
+
+export const FORM_CLOSED = "This form is no longer taking answers.";
+/** Public forms: 100 answers per address per day (the per-minute cap is FORM_RATE); an answer sooner than 3 s after the page loaded is spam. */
+export const FORM_DAILY_PER_IP = 100;
+export const FORM_MIN_FILL_MS = 3000;
+export const FORM_MAX_FILES = 5;
+
+/** Open: status open, not past its date, under its answer limit. A table in Trash closes it too (`tableDeleted`). */
+export function formIsOpen(f: { status: string; acceptUntil: Date | null; maxSubmissions: number | null; submissionsCount: number }, opts: { now?: Date; tableDeleted?: boolean } = {}): boolean {
+  const now = opts.now ?? new Date();
+  if (opts.tableDeleted || f.status !== "open") return false;
+  if (f.acceptUntil && f.acceptUntil <= now) return false;
+  return f.maxSubmissions === null || f.submissionsCount < f.maxSubmissions;
+}
+
+/** Honeypot filled, or the answer came too fast (a missing load time counts as too fast). */
+export const isSpamAnswer = (honeypot: unknown, loadedAt: unknown, now = Date.now()) =>
+  isHoneypotTripped(honeypot) || typeof loadedAt !== "number" || !Number.isFinite(loadedAt) || now - loadedAt < FORM_MIN_FILL_MS;
 
 /** Per-IP and per-form submission caps, per fixed one-minute window (counted in Postgres: form_rate_limits). */
 export const FORM_RATE = { perIp: 10, perForm: 60, windowMs: 60_000 };
@@ -110,8 +146,9 @@ export function isHoneypotTripped(value: unknown): boolean {
 // person: a public form would list the workspace's people to anyone with the link.
 const UNSUPPORTED_FORM_TYPES = new Set(["person", "formula", "rollup", "relation", "button", "subtable", "created_time", "created_by", "edited_time", "edited_by", "unique_id", "verification", "approval", "sla", "status_history", "signature", "vote"]);
 
-export function isFormEligibleProp(prop: Pick<Prop, "type">): boolean {
-  return !UNSUPPORTED_FORM_TYPES.has(prop.type);
+/** Person questions only on members forms (a public link would list the workspace's people). */
+export function isFormEligibleProp(prop: Pick<Prop, "type">, access: "members" | "public" = "public"): boolean {
+  return (prop.type === "person" && access === "members") || !UNSUPPORTED_FORM_TYPES.has(prop.type);
 }
 
 /**
@@ -134,6 +171,7 @@ export function buildFormRowPayload(input: {
   submitted: Record<string, unknown>;
   uploadedFiles: Record<string, { name: string; url: string }[]>;
   todayISO: string;
+  access?: "members" | "public";
 }): { ok: true; title: string; cells: Record<string, unknown> } | { ok: false; error: string } {
   const propMap = new Map(input.props.map((p) => [p.id, p]));
   const titleProp = input.props.find((p) => p.type === "title");
@@ -142,7 +180,7 @@ export function buildFormRowPayload(input: {
 
   for (const f of input.fields) {
     const p = propMap.get(f.propId);
-    if (!p || !isFormEligibleProp(p)) continue;
+    if (!p || !isFormEligibleProp(p, input.access)) continue;
 
     let rawVal: unknown = f.hidden ? f.defaultValue : input.submitted[f.propId];
     if (p.type === "files" && !f.hidden) {

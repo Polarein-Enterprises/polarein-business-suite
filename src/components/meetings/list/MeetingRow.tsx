@@ -18,7 +18,8 @@ import {
   IconUsers,
   IconVideo,
 } from "@/components/ui/icons";
-import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import type { PlatformId } from "@/lib/integrations";
 import { dateParts, displayTitle } from "@/lib/meetings/templates";
 import type { MeetingListItem } from "@/server/meetings/service";
 import { canJoin, statusChip, timeText, type Tone } from "./sections";
@@ -38,7 +39,7 @@ export function StatusChip({ m, now, className }: { m: MeetingListItem; now: Dat
     <span
       title={m.status === "failed" ? (m.failureReason ?? undefined) : undefined}
       className={cx(
-        "inline-flex h-5 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium sm:min-w-24",
+        "inline-flex h-5 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium",
         TONE[c.tone],
         className,
       )}
@@ -93,7 +94,7 @@ export function MeetingRow({
   timeZone,
   now,
   withDate = false,
-  showContext = true,
+  showContext = false,
 }: {
   m: MeetingListItem;
   i?: number;
@@ -108,8 +109,7 @@ export function MeetingRow({
   const join = canJoin(m, now);
   const cancelled = m.status === "cancelled";
   const { date, time } = dateParts(at, timeZone);
-  const platform =
-    m.platform !== "none" ? PLATFORM_LABEL[m.platform as PlatformId] : null;
+  const platform = m.platform !== "none" ? SERVICE_FOR[m.platform as PlatformId] : null;
   return (
     <li style={{ "--i": Math.min(i, 12) } as CSSProperties} className="enter">
       <div className="group flex items-center gap-3 rounded-sm px-2 transition-colors hover:bg-hover has-focus-visible:bg-hover">
@@ -145,14 +145,8 @@ export function MeetingRow({
                 <ContextChip type={m.contextType} name={m.contextName} />
               ) : null}
               {platform ? (
-                <span className="hidden shrink-0 items-center gap-1 text-xs sm:inline-flex">
-                  <IconVideo size={12} />
-                  {platform}
-                </span>
-              ) : null}
-              {m.actionItemsTotal ? (
-                <span className="num hidden shrink-0 text-xs md:inline">
-                  {m.actionItemsSent} of {m.actionItemsTotal} sent
+                <span className="inline-flex shrink-0 items-center">
+                  <ServiceLogo id={platform} size={16} />
                 </span>
               ) : null}
             </span>
@@ -179,7 +173,7 @@ export function MeetingRow({
           </span>
         ) : null}
         <StatusChip m={m} now={now} className="max-sm:hidden" />
-        <span className="flex shrink-0 justify-end sm:w-18">
+        <span className="flex shrink-0 justify-end">
           {join ? (
             <Button
               asChild
@@ -193,7 +187,7 @@ export function MeetingRow({
                 rel="noopener noreferrer"
                 aria-label={`Join ${title}`}
               >
-                <IconVideo size={14} />
+                {m.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[m.platform]} size={16} decorative /> : <IconVideo size={14} />}
                 Join
               </a>
             </Button>

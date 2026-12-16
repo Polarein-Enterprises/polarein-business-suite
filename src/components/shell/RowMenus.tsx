@@ -9,7 +9,7 @@
 import type { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
-import { duplicatePage, setFavorite, trashPage } from "@/server/actions";
+import { setFavorite, trashPage } from "@/server/actions";
 import { pageLastEdited } from "@/server/sidebar-actions";
 import { formatWhen } from "@/components/page-tools/HistoryPanel";
 import { itemClass } from "@/components/database/AddMenu";
@@ -44,17 +44,8 @@ export function PageMenuItems({ P, node, fav, onRename, onIcon, onMove }: { P: P
       <P.Item className={itemClass} onSelect={() => copy(`/p/${node.id}`)}>
         <IconLink size={15} /> Copy link
       </P.Item>
-      <P.Item
-        className={itemClass}
-        onSelect={() =>
-          start(async () => {
-            const r = await duplicatePage(node.id);
-            if (r.ok) router.push(`/p/${r.data}`);
-            else alert(r.error);
-          })
-        }
-      >
-        <IconCopy size={15} /> Duplicate
+      <P.Item className={itemClass} onSelect={() => router.push(`/p/${node.id}/copy`)}>
+        <IconCopy size={15} /> Duplicate…
       </P.Item>
       {canEdit ? (
         <>
@@ -97,10 +88,15 @@ export function PageMenuItems({ P, node, fav, onRename, onIcon, onMove }: { P: P
 
 export type TeamspaceMenuInfo = { id: string; name: string; canManage: boolean };
 
-export function TeamspaceMenuItems({ P, ts, isAdmin, onRename, onIcon, onLeave, onArchive }: { P: Prim; ts: TeamspaceMenuInfo; isAdmin: boolean; onRename: () => void; onIcon: () => void; onLeave: () => void; onArchive: () => void }) {
+export function TeamspaceMenuItems({ P, ts, isAdmin, href, onRename, onIcon, onLeave, onArchive }: { P: Prim; ts: TeamspaceMenuInfo; isAdmin: boolean; href?: string; onRename: () => void; onIcon: () => void; onLeave: () => void; onArchive: () => void }) {
   const router = useRouter();
   return (
     <>
+      {href ? (
+        <P.Item className={itemClass} onSelect={() => router.push(href)}>
+          <IconArrowUpRight size={15} /> Open teamspace page
+        </P.Item>
+      ) : null}
       {ts.canManage ? (
         <>
           <P.Item className={itemClass} onSelect={onRename}>

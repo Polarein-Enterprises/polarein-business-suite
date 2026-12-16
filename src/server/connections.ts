@@ -13,3 +13,4 @@ export function idTokenEmail(idToken: string | undefined, clientId: string): str
     return null;
   }
 }
+export const webexRedirectUri = (origin: string) => `${(process.env.APP_URL ?? origin).replace(/\/+$/, "")}/api/connections/webex/callback`;

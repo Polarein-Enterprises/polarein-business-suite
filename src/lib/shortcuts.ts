@@ -18,11 +18,11 @@ export const SHORTCUTS = [
   { id: "sidebar", keys: "Mod+\\", label: "Show or hide the sidebar", group: "General" }, // SidebarCollapse handles it
   { id: "settings", keys: "Mod+,", label: "Settings", group: "General" }, // SettingsShortcut handles it
   { id: "theme", keys: "Mod+Shift+L", label: "Next theme", group: "General" },
-  { id: "shortcuts", keys: "?", label: "Keyboard shortcuts", group: "General" },
+  { id: "shortcuts", keys: "Mod+/", alt: "?", label: "Keyboard shortcuts", group: "General" },
   { id: "parent", keys: "Mod+Shift+U", label: "Go to the parent page", group: "Page" },
   { id: "copyLink", keys: "Mod+L", label: "Copy link to the page", group: "Page" },
   { id: "comments", keys: "Mod+Shift+M", label: "Comment on the selected text; with nothing selected, show or hide comments", group: "Page" },
-  { id: "present", keys: "Mod+Alt+P", label: "Present", group: "Page" },
+  { id: "present", keys: "Mod+Shift+P", alt: "Mod+Alt+P", label: "Present", group: "Page" },
   { id: "slash", keys: "/", label: "Insert a block", group: "Editor" },
   { id: "bold", keys: "Mod+B", label: "Bold", group: "Editor" },
   { id: "italic", keys: "Mod+I", label: "Italic", group: "Editor" },
@@ -40,7 +40,7 @@ export const SHORTCUTS = [
   { id: "moveUp", keys: "Mod+Shift+ArrowUp", label: "Move block up", group: "Editor" },
   { id: "moveDown", keys: "Mod+Shift+ArrowDown", label: "Move block down", group: "Editor" },
   { id: "duplicate", keys: "Mod+D", label: "Duplicate block", group: "Editor" },
-  { id: "blockMenu", keys: "Mod+/", label: "Open block menu", group: "Editor" },
+  { id: "blockMenu", keys: "Mod+Alt+/", label: "Open block menu", group: "Editor" },
   { id: "lastColor", keys: "Mod+Shift+H", label: "Apply last colour or highlight", group: "Editor" },
   { id: "expandToggles", keys: "Mod+Alt+T", label: "Expand or collapse all toggles", group: "Editor" },
   { id: "indent", keys: "Tab", label: "Indent", group: "Editor" },
@@ -62,7 +62,7 @@ export function formatKeys(keys: string, mac: boolean): string {
 }
 
 /** Physical key codes for punctuation, so Shift or ⌥ changing e.key doesn't matter. */
-const CODE: Record<string, string> = { "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", ",": "Comma", "/": "Slash" };
+const CODE: Record<string, string> = { "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", ",": "Comma", "/": "Slash", ".": "Period", ";": "Semicolon", "'": "Quote", "=": "Equal", "-": "Minus" };
 
 export function matches(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, keys: string, mac: boolean): boolean {
   const parts = keys.split("+");
@@ -76,9 +76,53 @@ export function matches(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctr
   return CODE[k] ? e.code === CODE[k] || e.key === k : e.key === k;
 }
 
+/* Per-person overrides (users.settings["keys.shortcuts"], src/server/shortcut-actions.ts). Only the ones PBS handles itself can change; the editor's are BlockNote's. */
+export const SHORTCUTS_KEY = "keys.shortcuts";
+export const SHORTCUTS_CHANGED = "pbs:shortcuts-changed";
+export const EDITABLE: readonly ShortcutId[] = ["palette", "newPage", "back", "forward", "sidebar", "settings", "theme", "shortcuts", "parent", "copyLink", "present"];
+const BINDING = /^(?:(?:Mod|Alt|Shift)\+){0,3}(?:[A-Z0-9\[\]\\,\/.;'=-]|Arrow(?:Up|Down|Left|Right)|F(?:[1-9]|1[0-2]))$/;
+let overrides: Record<string, string> = {};
+export const setShortcutOverrides = (o: Record<string, string>) => void (overrides = o);
+export const getShortcutOverrides = () => overrides;
+
+/** The keys a shortcut has now: the person's own, else the default. */
+export const keysOf = (id: ShortcutId, o: Record<string, string> = overrides) => o[id] ?? SHORTCUTS.find((s) => s.id === id)!.keys;
+/** Every binding in use, with the shortcut it belongs to; an overridden shortcut loses its default alt. */
+function bindings(o: Record<string, string>, mac: boolean) {
+  return SHORTCUTS.flatMap((s) => [[formatKeys(keysOf(s.id, o), mac), s] as const, ...("alt" in s && !o[s.id] ? [[formatKeys(s.alt, mac), s] as const] : [])]);
+}
+/** The other shortcut already using these keys, if any. */
+export function conflictWith(id: ShortcutId, keys: string, mac: boolean, o: Record<string, string> = overrides) {
+  const f = formatKeys(keys, mac);
+  return bindings(o, mac).find(([k, s]) => k === f && s.id !== id)?.[1];
+}
+/** Keeps only valid, editable, conflict-free overrides that differ from the default (what's stored and what's read back). */
+export function cleanOverrides(raw: unknown, mac = false): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const id of EDITABLE) {
+    const v = (raw as Record<string, unknown>)[id];
+    if (typeof v !== "string" || !BINDING.test(v) || v === SHORTCUTS.find((s) => s.id === id)!.keys) continue;
+    if (!conflictWith(id, v, mac, out) && !conflictWith(id, v, !mac, out)) out[id] = v;
+  }
+  return out;
+}
+
+/** "Mod+Shift+K" from a key press, for recording a new binding; null while only modifiers are down or the combination isn't allowed (it needs ⌘/Ctrl or ⌥, so typing is never taken). */
+export function bindingFrom(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, mac: boolean): string | null {
+  const mod = mac ? e.metaKey : e.ctrlKey;
+  if (!mod && !e.altKey) return null;
+  if (mac ? e.ctrlKey : e.metaKey) return null;
+  let k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit[0-9]$/.test(e.code) ? e.code.slice(5) : (Object.entries(CODE).find(([, c]) => c === e.code)?.[0] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key));
+  if (["Meta", "Control", "Alt", "Shift", "Dead"].includes(k)) return null;
+  if (e.code === "Period") k = ".";
+  const keys = [...(mod ? ["Mod"] : []), ...(e.altKey ? ["Alt"] : []), ...(e.shiftKey ? ["Shift"] : []), k].join("+");
+  return BINDING.test(keys) ? keys : null;
+}
+
 /** The shortcut a key press means, if any. */
 export function shortcutFor(e: Parameters<typeof matches>[0], mac: boolean): ShortcutId | undefined {
-  return SHORTCUTS.find((s) => matches(e, s.keys, mac) || ("alt" in s && matches(e, s.alt, mac)))?.id;
+  return SHORTCUTS.find((s) => matches(e, keysOf(s.id), mac) || ("alt" in s && !overrides[s.id] && matches(e, s.alt, mac)))?.id;
 }
 
 /** True when the key goes to a text field or the editor, where a bare key like ? must type itself. */

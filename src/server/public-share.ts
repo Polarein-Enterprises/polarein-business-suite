@@ -75,7 +75,8 @@ export async function loadPublicPage(token: string) {
   }
   return {
     token: link.token,
-    level: link.level as "view" | "comment",
+    // Signed-out visitors never edit: an Editor link gives them Commenter (signed-in members edit in the app).
+    level: (link.level === "view" ? "view" : "comment") as "view" | "comment",
     page: { title: page.title, iconEmoji: page.iconEmoji, coverUrl: page.coverUrl?.startsWith("/api/files/") ? `/s/${link.token}/f/${page.coverUrl.slice(11)}` : page.coverUrl, coverPosition: page.coverPosition, heroPos: readPageOptions(page.pageOptions).heroPos ?? null, kind: page.kind },
     blocks,
     table,

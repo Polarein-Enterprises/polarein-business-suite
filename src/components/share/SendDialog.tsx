@@ -3,7 +3,6 @@
 /*
  * One "Send" dialog for anything: a page, a table, a row, a block, a comment. Opened by the header's Send button
  * or from anywhere with openSend() (the block menu, a comment thread, the page ⋯ menu, a table row).
- * mode "show" is "Show to…": members only, an Inbox item plus a live pop-up in their app.
  * Server: src/server/send-actions.ts. Rules (recipients, access, links): src/lib/send.ts.
  */
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -18,14 +17,14 @@ import { accessNote, isEmail, MAX_RECIPIENTS, parseRecipients, SEND_ACCESS, SEND
 import { getSendContext, sendItem, type SendContext } from "@/server/send-actions";
 
 export const SEND_EVENT = "pbs:send";
-export type SendRequest = { pageId?: string; blockId?: string; threadId?: string; hint?: string; mode?: "send" | "show" };
+export type SendRequest = { pageId?: string; blockId?: string; threadId?: string; hint?: string };
 /** Opens the Send dialog of the page on screen. Without pageId it sends that page. */
 export const openSend = (detail: SendRequest = {}) => window.dispatchEvent(new CustomEvent<SendRequest>(SEND_EVENT, { detail }));
 
 type Notify = (text: string) => void;
 
-/** The header's Send button; it also answers openSend() for this page. */
-export function SendButton({ pageId, notify }: { pageId: string; notify?: Notify }) {
+/** Hosts the Send dialog of this page; opened by openSend() (page ••• menu, ⌘K, block and comment menus). No header button: Send lives in the ••• menu. */
+export function SendHost({ pageId, notify }: { pageId: string; notify?: Notify }) {
   const [req, setReq] = useState<(SendRequest & { pageId: string }) | null>(null);
   const own = useUndo(6000);
   useEffect(() => {
@@ -35,9 +34,6 @@ export function SendButton({ pageId, notify }: { pageId: string; notify?: Notify
   }, [pageId]);
   return (
     <>
-      <Button variant="ghost" size="sm" onClick={() => setReq({ pageId })} title="Email it or send it to people in PBS">
-        Send
-      </Button>
       {req ? <SendDialog key={JSON.stringify(req)} req={req} onClose={() => setReq(null)} notify={notify ?? own.show} /> : null}
       {notify ? null : <UndoStatus status={own.status} toast />}
     </>
@@ -47,7 +43,6 @@ export function SendButton({ pageId, notify }: { pageId: string; notify?: Notify
 const KIND_LABEL: Record<SendContext["kind"], string> = { page: "page", table: "table", row: "row", block: "block", comment: "comment" };
 
 function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: string }; onClose: () => void; notify: Notify }) {
-  const show = req.mode === "show";
   const [ctx, setCtx] = useState<SendContext | null>(null);
   const [error, setError] = useState("");
   const [tokens, setTokens] = useState<string[]>([]);
@@ -92,10 +87,10 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
   };
   const commitTyped = () => {
     const parts = splitAddresses(q);
-    if (parts.length && parts.every((p) => isEmail(p) || show)) add(parts);
+    if (parts.length && parts.every((p) => isEmail(p))) add(parts);
   };
 
-  const submit = (via: "app" | "mail" | "show") =>
+  const submit = (via: "app" | "mail") =>
     start(async () => {
       setError("");
       const r = await sendItem({ target: { pageId: req.pageId, blockId: req.blockId, threadId: req.threadId, hint: req.hint }, to: tokens, subject, message, access, includeSnapshot: include, via });
@@ -107,7 +102,7 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
       const logged = d.emails.filter((e) => e.status === "logged").length;
       const sent = d.emails.filter((e) => e.status === "sent").length;
       const parts = [
-        via === "show" ? `Shown to ${n} ${n === 1 ? "person" : "people"}` : `Sent to ${n} ${n === 1 ? "person" : "people"}`,
+        `Sent to ${n} ${n === 1 ? "person" : "people"}`,
         sent ? `${sent} email${sent === 1 ? "" : "s"} sent` : "",
         logged ? `${logged} email${logged === 1 ? "" : "s"} logged` : "",
         failed.length ? `${failed.length} email${failed.length === 1 ? "" : "s"} failed: ${failed[0].error}` : "",
@@ -116,8 +111,8 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
       onClose();
     });
 
-  const title = show ? "Show to someone" : `Send this ${ctx ? KIND_LABEL[ctx.kind] : "page"}`;
-  const description = show ? "They get it in their Inbox, and a pop-up right away if PBS is open." : ctx ? `‘${ctx.title}’` : undefined;
+  const title = `Send this ${ctx ? KIND_LABEL[ctx.kind] : "page"}`;
+  const description = ctx ? `‘${ctx.title}’` : undefined;
 
   if (compose)
     return (
@@ -162,20 +157,18 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
                 {error}
               </p>
             ) : null}
-            {show ? null : (
-              <Button variant="secondary" className="mr-auto" disabled={pending || !recipients.length || invalid.length > 0} onClick={() => submit("mail")} title="Grant access, then write the email in your own mail app or Gmail">
-                Open in my mail app
-              </Button>
-            )}
+            <Button variant="secondary" className="mr-auto" disabled={pending || !recipients.length || invalid.length > 0} onClick={() => submit("mail")} title="Grant access, then write the email in your own mail app or Gmail">
+              Open in my mail app
+            </Button>
             <Button variant="ghost" onClick={onClose}>
               Cancel
             </Button>
             <Button
               variant="primary"
-              disabled={pending || !recipients.length || invalid.length > 0 || recipients.length > MAX_RECIPIENTS || (!show && outsiders.length > 0 && !ctx.email.ready)}
-              onClick={() => submit(show ? "show" : "app")}
+              disabled={pending || !recipients.length || invalid.length > 0 || recipients.length > MAX_RECIPIENTS || (outsiders.length > 0 && !ctx.email.ready)}
+              onClick={() => submit("app")}
             >
-              {pending ? (show ? "Showing…" : "Sending…") : show ? "Show" : "Send"}
+              {pending ? "Sending…" : "Send"}
             </Button>
           </>
         ) : null
@@ -187,7 +180,7 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
         ) : (
           // The form's shape (To, Subject, Message, access), so the dialog doesn't grow when the people list arrives.
           <SkeletonGroup className="flex flex-col gap-4">
-            {["h-8", show ? null : "h-11 min-[768px]:h-8", "h-20", "h-8 w-40"].map((box, i) =>
+            {["h-8", "h-11 min-[768px]:h-8", "h-20", "h-8 w-40"].map((box, i) =>
               box ? (
                 <div key={i} className="flex flex-col gap-1.5">
                   <SkeletonText lines={1} className="w-20 text-sm" />
@@ -249,7 +242,7 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
                     else commitTyped();
                   } else if (e.key === "Backspace" && !q && tokens.length) setTokens(tokens.slice(0, -1));
                 }}
-                placeholder={tokens.length ? "" : show ? "Name of someone in PBS" : "Names or email addresses"}
+                placeholder={tokens.length ? "" : "Names or email addresses"}
                 className="w-24 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-ink-3"
               />
             </div>
@@ -271,20 +264,18 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
               </ul>
             ) : null}
             {invalid.length ? (
-              <p className="text-sm text-danger-ink">{show ? "Pick people in PBS from the list." : `Not an email address or a person here: ${invalid.join(", ")}`}</p>
+              <p className="text-sm text-danger-ink">Not an email address or a person here: {invalid.join(", ")}</p>
             ) : recipients.length > MAX_RECIPIENTS ? (
               <p className="text-sm text-danger-ink">Send to {MAX_RECIPIENTS} people or fewer at a time.</p>
             ) : null}
           </div>
 
-          {show ? null : (
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="send-subject" className="text-sm font-medium text-ink">
-                Subject
-              </label>
-              <Input id="send-subject" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} />
-            </div>
-          )}
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="send-subject" className="text-sm font-medium text-ink">
+              Subject
+            </label>
+            <Input id="send-subject" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} />
+          </div>
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="send-message" className="text-sm font-medium text-ink">
@@ -312,20 +303,16 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
             </p>
           </div>
 
-          {show ? null : (
-            <div className="flex flex-col gap-1.5">
-              <label className="flex items-center gap-2 text-sm font-medium text-ink">
-                <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} className="size-4 accent-accent" />
-                Include a link and a snapshot of the {KIND_LABEL[ctx.kind]}
-              </label>
-              {include ? <SnapshotPreview snapshot={ctx.snapshot} /> : <p className="text-sm text-ink-3">The email still carries the link.</p>}
-            </div>
-          )}
+          <div className="flex flex-col gap-1.5">
+            <label className="flex items-center gap-2 text-sm font-medium text-ink">
+              <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} className="size-4 accent-accent" />
+              Include a link and a snapshot of the {KIND_LABEL[ctx.kind]}
+            </label>
+            {include ? <SnapshotPreview snapshot={ctx.snapshot} /> : <p className="text-sm text-ink-3">The email still carries the link.</p>}
+          </div>
 
           <p className="border-t border-line pt-3 text-sm text-ink-3">
-            {show
-              ? "Members get an Inbox item and a pop-up in PBS. Nothing is emailed."
-              : [
+            {[
                   members.length || !outsiders.length ? `Members get it in their Inbox${ctx.email.ready ? ", and by email unless they turned that off" : ""}.` : "",
                   outsiders.length
                     ? ctx.email.ready
@@ -333,9 +320,9 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
                       : "Email isn't set up, so outside addresses need “Open in my mail app”."
                     : "",
                   ctx.email.ready ? `${ctx.email.left} of 30 emails left this hour.` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
+            ]
+              .filter(Boolean)
+              .join(" ")}
           </p>
         </div>
       )}

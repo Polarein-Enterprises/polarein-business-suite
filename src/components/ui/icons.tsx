@@ -501,6 +501,14 @@ export const IconMessage = make(
   "IconMessage",
   <path d="M3.5 5a1.5 1.5 0 011.5-1.5h10A1.5 1.5 0 0116.5 5v7a1.5 1.5 0 01-1.5 1.5H8.5l-3.5 3v-3a1.5 1.5 0 01-1.5-1.5z" />,
 );
+/** Comments: a speech bubble with two lines of text (distinct from IconMessage, the plain bubble used for feedback). */
+export const IconComments = make(
+  "IconComments",
+  <>
+    <path d="M3.5 5a1.5 1.5 0 011.5-1.5h10A1.5 1.5 0 0116.5 5v7a1.5 1.5 0 01-1.5 1.5H8.5l-3.5 3v-3a1.5 1.5 0 01-1.5-1.5z" />
+    <path d="M7 7.25h6M7 10h3.5" />
+  </>,
+);
 /** Inbox: archive a notification (a box with its lid). */
 export const IconArchive = make(
   "IconArchive",
@@ -517,3 +525,17 @@ export const IconUnread = make(
     <circle cx="10" cy="10" r="2.25" fill="currentColor" stroke="none" />
   </>,
 );
+
+/** Polarein Notetaker: a small bot that sits in the call and takes the notes. */
+export const IconNotetaker = make(
+  "IconNotetaker",
+  <>
+    <rect x="3.5" y="6.5" width="13" height="9.5" rx="3" />
+    <path d="M10 6.5V4M8.5 4h3" />
+    <circle cx="7.5" cy="11" r="0.9" fill="currentColor" stroke="none" />
+    <circle cx="12.5" cy="11" r="0.9" fill="currentColor" stroke="none" />
+    <path d="M8 13.6h4" />
+  </>,
+);
+
+export const IconSpeaker = make("IconSpeaker", <path d="M3.5 8v4h3l4 3.5v-11L6.5 8h-3zM13.5 7.5a3.6 3.6 0 010 5M15.6 5.6a6.5 6.5 0 010 8.8" />);

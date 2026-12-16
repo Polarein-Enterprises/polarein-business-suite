@@ -12,6 +12,7 @@
  * ponytail: the email transport repeats src/server/mailer.ts in a few lines, because that module is server-only
  * (Next) and can't load in this tsx process. Move both onto one shared module if mail grows.
  */
+import * as Sentry from "@sentry/node";
 import type postgres from "postgres";
 import * as Y from "yjs";
 import { reminderMentions } from "../src/lib/mentions";
@@ -22,6 +23,9 @@ import { open } from "../src/server/secret-box";
 const DEFAULT_TZ = "Asia/Kolkata"; // appearance.ts DEFAULTS["workspace.timezone"]
 const OVERLAP_MS = 10_000; // re-read docs stored around the last tick; every step is idempotent
 
+// Cron check-ins; no-op until server/sentry.ts has initialised Sentry (no DSN = nothing sent).
+const MONITOR = { schedule: { type: "interval", value: 1, unit: "minute" }, checkinMargin: 2, maxRuntime: 2 } as const;
+
 export function startReminders(sql: postgres.Sql, every = 60_000) {
   let since = new Date(Date.now() - 86_400_000); // after a restart, catch up on the last day of edits
   let busy = false;
@@ -29,7 +33,7 @@ export function startReminders(sql: postgres.Sql, every = 60_000) {
     if (busy) return;
     busy = true;
     try {
-      since = await reminderTick(sql, since);
+      await Sentry.withMonitor("pbs-reminders", async () => { since = await reminderTick(sql, since); }, MONITOR);
     } catch (e) {
       console.error("[reminders]", e);
     } finally {
@@ -44,6 +48,7 @@ export function startReminders(sql: postgres.Sql, every = 60_000) {
 export async function reminderTick(sql: postgres.Sql, since: Date) {
   const next = await syncChips(sql, since);
   await syncProps(sql);
+  await meetingReminders(sql);
   const fired = await fire(sql);
   if (fired.length) await email(sql, fired).catch((e) => console.error("[reminders] email", e));
   return next;
@@ -165,4 +170,22 @@ async function email(sql: postgres.Sql, fired: Fired[]) {
         values (${w.id}, ${f.user_id}, ${to}, ${subject}, ${html}, ${text}, ${status}, ${error}, ${f.page_id}, ${`reminder:${f.id}`}, ${status === "failed" ? null : new Date()})`;
     }
   }
+}
+
+/**
+ * Planned meetings with a reminder (meetings.options.reminderMinutes): an Inbox reminder to everyone with an account on the
+ * meeting once it is within that many minutes of starting. The notification is keyed by meeting and start time, so a tick
+ * repeating it does nothing and a moved meeting reminds again. In-app only; nothing is emailed.
+ */
+export async function meetingReminders(sql: postgres.Sql) {
+  await sql`
+    insert into notifications (workspace_id, user_id, page_id, kind, source_id, detail)
+    select m.workspace_id, a.user_id, m.id, 'reminder', 'meeting-start:' || m.id || ':' || extract(epoch from m.held_at)::bigint,
+      jsonb_build_object('message', 'Starts in ' || case when (m.options->>'reminderMinutes')::int >= 1440 then 'about a day' else (m.options->>'reminderMinutes') || ' minutes' end)
+    from meetings m
+    join pages p on p.id = m.id and p.deleted_at is null
+    join meeting_attendees a on a.meeting_id = m.id and a.user_id is not null
+    where m.status = 'scheduled' and m.options ? 'reminderMinutes' and m.held_at > now()
+      and m.held_at - ((m.options->>'reminderMinutes')::int * interval '1 minute') <= now()
+    on conflict (user_id, source_id) do nothing`;
 }

@@ -7,13 +7,13 @@
 import { DropdownMenu as DM } from "radix-ui";
 import { useState, useTransition } from "react";
 import { IconCheck, IconChevronDown } from "@/components/ui/icons";
-import { cx } from "@/components/ui/cx";
+import { chevTrigger, cx } from "@/components/ui/cx";
 import { ROLE_HINT, ROLE_LABEL, TEAMSPACE_ROLES, type TeamspaceRole } from "@/lib/teamspace-roles";
 import { setTeamspaceMember } from "@/server/member-actions";
 
 /** Presses inside the menu or on its badge never reach the row underneath (drag sensors, selection). */
 const stop = { onPointerDown: (e: React.SyntheticEvent) => e.stopPropagation(), onMouseDown: (e: React.SyntheticEvent) => e.stopPropagation(), onTouchStart: (e: React.SyntheticEvent) => e.stopPropagation(), onClick: (e: React.SyntheticEvent) => e.stopPropagation() };
-const badge = "inline-flex h-6 shrink-0 items-center gap-1 rounded-xs bg-hover px-1.5 text-xs font-medium text-ink-2";
+const badge = "inline-flex h-6 shrink-0 items-center rounded-xs bg-hover pl-1.5 text-xs font-medium text-ink-2";
 
 export function RoleMenu({
   teamspaceId,
@@ -54,9 +54,9 @@ export function RoleMenu({
       }}
     >
       <DM.Trigger asChild {...stop}>
-        <button type="button" aria-label={`Role: ${ROLE_LABEL[role]}. Change role`} className={cx(badge, "transition-colors hover:bg-active hover:text-ink aria-expanded:bg-active", className)}>
+        <button type="button" aria-label={`Role: ${ROLE_LABEL[role]}. Change role`} className={cx(badge, chevTrigger, "transition-colors hover:bg-active hover:text-ink aria-expanded:bg-active", className)}>
           {ROLE_LABEL[role]}
-          <IconChevronDown size={12} />
+          <IconChevronDown size={16} className="shrink-0" />
         </button>
       </DM.Trigger>
       <DM.Portal>
@@ -71,7 +71,7 @@ export function RoleMenu({
               }}
               className="flex cursor-default gap-2 rounded-sm px-2.5 py-1.5 text-ink-2 outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-hover data-[highlighted]:text-ink"
             >
-              <span className="flex w-4 shrink-0 justify-center pt-0.5 text-accent">{r === role ? <IconCheck size={14} /> : null}</span>
+              <span className="flex w-4 shrink-0 justify-center pt-0.5 text-accent-text">{r === role ? <IconCheck size={14} /> : null}</span>
               <span className="flex flex-col">
                 <span className={cx("text-sm", r === role && "font-medium text-ink")}>{ROLE_LABEL[r]}</span>
                 <span className="text-sm text-ink-3">{ROLE_HINT[r]}</span>

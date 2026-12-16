@@ -25,6 +25,8 @@ import { listMeetings } from "@/server/meetings/service";
 import { exportAllowed } from "@/server/org-security";
 
 import { getCurrentUser, type CurrentUser } from "@/server/session";
+import { accessGate } from "@/server/access-gate";
+import { NoAccess } from "@/components/share/RequestAccess";
 
 /** A dashboard's widgets for this viewer (M1: widgets on tables they can't open are masked). */
 async function dashboardWidgetsFor(user: CurrentUser, props: Record<string, unknown> | null): Promise<DashboardWidget[]> {
@@ -51,8 +53,14 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   if (kind?.kind === "meeting") redirect(`/meetings/${id}`);
   after(() => maybeSweepOrphans(user.workspaceId)); // M2/M3: hourly, after the response
   const data = await getPage(user, id).catch((e) => (e instanceof AppError ? null : Promise.reject(e)));
-  if (!data) notFound();
+  if (!data) {
+    // 7.1: a page that exists in this workspace but isn't open to me offers "Request access" instead of a 404.
+    const gate = await accessGate(user, id);
+    return gate ? <NoAccess pageId={id} ownerName={gate.ownerName} requested={gate.requested} /> : notFound();
+  }
   const { page, home, crumbs, isFavorite, level, publicLink } = data;
+  const acc = await pageAccess(user, id);
+  const copyOff = !acc?.canDownload; // 7.1: the owner turned off download, print and copy for viewers and commenters
   const exportOff = !(await exportAllowed(user)); // Settings ▸ Security "Allow page export"
   // 7.6: below Can edit the views are read-only (the editor, the table's cells); requirePage refuses the
   // writes and collab makes the connection read-only.
@@ -116,8 +124,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         userName={user.name}
         dbLocked={Boolean(page.pageOptions?.dbLocked)}
         showDescription={page.pageOptions?.showDescription !== false}
+        fullWidth={page.pageOptions?.width === "full" || (page.pageOptions as { fullWidth?: boolean } | null)?.fullWidth === true}
         commentCounts={await rowCommentCounts(rowIds)}
-        exportOff={exportOff}
+        exportOff={exportOff || copyOff}
         meetingOrigins={await rowOrigins(rowIds)}
         meetingStrip={await newFromMeetingsToday(user.workspaceId, page.id)}
       />
@@ -144,6 +153,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       level={level}
       publicLink={publicLink}
       exportOff={exportOff}
+      copyOff={copyOff}
     />
   );
 }

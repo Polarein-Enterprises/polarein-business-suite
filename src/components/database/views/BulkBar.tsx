@@ -20,7 +20,7 @@ import { bulkValues, canAdd, nextSelection, type BulkMode, type CellSnap } from 
 import { tableChanged } from "@/components/editor/components/data";
 import { Button } from "@/components/ui/Button";
 import { IconChevronDown, IconChevronLeft, IconClose, IconCopy, IconPencil, IconText, IconTrash } from "@/components/ui/icons";
-import { cx } from "@/components/ui/cx";
+import { chevTrigger, cx } from "@/components/ui/cx";
 import { Cell, TYPE_ICON } from "../cells";
 import { typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
@@ -243,8 +243,8 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
   return (
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setPropId(null))}>
       <RP.Trigger asChild>
-        <Button variant="ghost" size="sm">
-          <IconPencil size={14} /> Edit property <IconChevronDown size={12} />
+        <Button variant="ghost" size="sm" className={chevTrigger}>
+          <IconPencil size={14} /> Edit property <IconChevronDown size={16} />
         </Button>
       </RP.Trigger>
       <RP.Portal>
@@ -269,7 +269,7 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
                 </button>
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{prop.name}</span>
                 {addable ? (
-                  <span role="radiogroup" aria-label="How to apply" className="flex rounded-sm bg-hover p-0.5">
+                  <span role="radiogroup" aria-label="How to apply" className="flex rounded-full bg-active p-0.5">
                     {(["add", "replace"] as const).map((m) => (
                       <button
                         key={m}
@@ -277,7 +277,7 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
                         role="radio"
                         aria-checked={mode === m}
                         onClick={() => (setMode(m), draft !== null && void apply(draft, m))}
-                        className={cx("h-6 rounded-xs px-2 text-xs font-medium transition-colors", mode === m ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}
+                        className={cx("h-6 rounded-full px-2 text-xs font-medium transition-colors", mode === m ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
                       >
                         {m === "add" ? "Add" : "Replace"}
                       </button>

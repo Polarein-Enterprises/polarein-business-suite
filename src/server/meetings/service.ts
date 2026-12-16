@@ -16,6 +16,9 @@ import { delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, splitLong, word
 import { db, schema } from "../db";
 import { MEETING_CONTEXT_TYPES, MEETING_STATUSES, type RecordingChannel, type TemplateSnapshot } from "../db/schema";
 import { PLATFORM_IDS } from "../../lib/integrations";
+import { notetakerView } from "../../lib/meetings/notetaker";
+import { occurrenceStarts, optionsSchema, recurrenceSchema } from "../../lib/meetings/options";
+import { zonedToUtc } from "../../lib/reminders";
 import { attachLink } from "./link";
 import { configuredProviders } from "./providers";
 import {
@@ -67,7 +70,8 @@ export const startSchema = z.object({
   templateId: z.uuid().nullable().optional(),
   title: z.string().trim().max(200).optional(),
   mode: z.enum(["in_person", "online", "notes_only"]),
-  language: LANG,
+  /** Left out: the type's language, else the workspace default (Hindi and English mixed = the speech service detects it). */
+  language: LANG.optional(),
   attendees: z.array(attendeeInput).max(50, "A meeting has at most 50 attendees.").default([]),
   linkedPageId: z.uuid().nullable().optional(),
   /** Where the meeting lives; without it a linkedPageId makes a page context, else personal. */
@@ -75,9 +79,18 @@ export const startSchema = z.object({
   contextAccess: accessSchema.optional(),
   /** Video platform to create a join link on when the meeting is saved (Jitsi, Google Meet, Zoom, Teams). */
   platform: z.enum(PLATFORM_IDS).nullable().optional(),
+  /** "Other link": the pasted https address. */
+  customUrl: z.string().trim().max(1000).optional(),
+  options: optionsSchema.optional(),
   consent: z.literal(true, { error: "Tick the box to confirm everyone knows the meeting is recorded." }),
   clientInfo: z.record(z.string(), z.unknown()).optional(),
 });
+
+/** No type sent (the Schedule dialog has none): the workspace's most used type, else blank, so notes and summaries still work. */
+async function defaultTemplate(user: User) {
+  const [t] = await db.select().from(meetingTemplates).where(and(eq(meetingTemplates.workspaceId, user.workspaceId), isNull(meetingTemplates.deletedAt))).orderBy(desc(meetingTemplates.useCount), asc(meetingTemplates.position)).limit(1);
+  return t ?? null;
+}
 
 async function templateFor(user: User, templateId: string | null | undefined, q: Q = db) {
   if (!templateId) return null;
@@ -106,7 +119,8 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
   const provider = notesOnly ? null : await providerFor(user.workspaceId);
   const ctx = await resolveContext(user, input.context ?? (input.linkedPageId ? { type: "page", id: input.linkedPageId } : undefined), input.contextAccess);
   const linked = await checkLinkedPage(user, ctx.linkedPageId);
-  const template = await templateFor(user, input.templateId);
+  const template = input.templateId === undefined ? await defaultTemplate(user) : await templateFor(user, input.templateId);
+  const language = input.language ?? template?.defaultLanguage ?? settings.defaultLanguage;
   const snapshot: TemplateSnapshot = template ? { name: template.name, sections: template.sections, summaryInstructions: template.summaryInstructions, iconEmoji: template.iconEmoji } : BLANK_SNAPSHOT;
   const memberIds = input.attendees.flatMap((a) => ("userId" in a ? [a.userId] : []));
   const members = await activeMembers(user, [...new Set([...memberIds, ...(template?.defaultAttendeeIds ?? [])])].filter((id) => id !== user.id));
@@ -128,14 +142,14 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
       .insert(pages)
       .values({ workspaceId: user.workspaceId, teamspaceId: ctx.pageTeamspaceId, ownerId: user.id, parentId: null, title, iconEmoji: snapshot.iconEmoji ?? null, kind: "meeting", position: generateKeyBetween(null, null), createdBy: user.id, lastEditedBy: user.id, lastEditedAt: now })
       .returning({ id: pages.id });
-    const status = notesOnly ? "ready" : opts.upload ? "processing" : "recording";
+    const status = notesOnly ? "not_recorded" : opts.upload ? "processing" : "recording";
     await tx.insert(meetings).values({
       id: page.id,
       workspaceId: user.workspaceId,
       templateId: template?.id ?? null,
       templateSnapshot: snapshot,
       mode,
-      language: input.language,
+      language,
       status,
       ownerUserId: user.id,
       linkedPageId: ctx.linkedPageId,
@@ -147,6 +161,7 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
       startedAt: notesOnly ? null : now,
       lastHeartbeatAt: notesOnly ? null : now,
       phoneNumber: opts.upload?.phoneNumber ?? null,
+      options: input.options ?? {},
       consentAckBy: user.id,
       consentAckAt: now,
       consentVersion: settings.consentVersion,
@@ -158,20 +173,21 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
       ...outsiders.map((o) => ({ meetingId: page.id, displayName: o.name, email: o.email ?? null, isExternal: true, addedBy: user.id })),
     ]);
     await tx.insert(meetingNotes).values({ meetingId: page.id, userId: user.id, content: [] });
-    const recordingId = notesOnly ? null : await openRecording(tx, page.id, { mode, language: input.language, provider: provider!, now, clientInfo: input.clientInfo, upload: opts.upload });
+    const recordingId = notesOnly ? null : await openRecording(tx, page.id, { mode, language, provider: provider!, now, clientInfo: input.clientInfo, upload: opts.upload });
     if (template) await tx.update(meetingTemplates).set({ useCount: sql`${meetingTemplates.useCount} + 1`, lastUsedAt: now }).where(eq(meetingTemplates.id, template.id));
     await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-invite:${page.id}`, subject: `added you to the meeting ${title}`, invite: true });
     await meetingAudit(tx, user, page.id, "created", { context: ctx.contextType, status });
     return { meetingId: page.id, recordingId };
   });
-  const link = input.platform && !opts.upload ? await attachLink(user, out.meetingId, input.platform) : null;
-  return { ...out, link: link && (link.ok ? { ok: true as const } : { ok: false as const, message: link.message }) };
+  // In person is just a recording on this device: no video link, whatever platform was sent.
+  const link = input.platform && input.mode !== "in_person" && !opts.upload ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
+  return { ...out, link: link && (link.ok ? { ok: true as const, joinUrl: link.joinUrl } : { ok: false as const, message: link.message }) };
 }
 
 /** The recording and its transcript for a meeting that starts capturing now (live) or was uploaded. */
-async function openRecording(tx: Q, meetingId: string, o: { mode: string; language: MeetingLanguageT; provider: SttProviderId; now: Date; clientInfo?: Record<string, unknown>; upload?: { sourceName: string; declaredBytes: number } }) {
+export async function openRecording(tx: Q, meetingId: string, o: { mode: string; language: MeetingLanguageT; provider: SttProviderId; now: Date; clientInfo?: Record<string, unknown>; upload?: { sourceName: string; declaredBytes: number }; /** The Polarein Notetaker bot captures: no audio pieces here (the bot service keeps its own), so no channels to finalize or repair. */ bot?: boolean }) {
   const kind = o.upload ? "upload" : o.mode === "online" ? "live_tab_and_mic" : "live_mic";
-  const channels: RecordingChannel[] = o.upload ? ["upload"] : o.mode === "online" ? ["mic", "tab"] : ["mic"];
+  const channels: RecordingChannel[] = o.bot ? [] : o.upload ? ["upload"] : o.mode === "online" ? ["mic", "tab"] : ["mic"];
   const [rec] = await tx
     .insert(recordings)
     .values({ meetingId, kind, status: "open", channels, sourceName: o.upload?.sourceName ?? null, declaredBytes: o.upload?.declaredBytes ?? null, clientInfo: o.clientInfo ?? {}, startedAt: o.now })
@@ -277,17 +293,35 @@ export async function assignSpeaker(user: User, meetingId: string, speakerLabel:
   });
 }
 
+/** "Who is this?" for someone who isn't on the list: the attendee with that name (else a new outside one) owns the label. */
+export async function assignSpeakerByName(user: User, meetingId: string, speakerLabel: string, rawName: string) {
+  await requireMeeting(user, meetingId, "edit");
+  const label = z.string().trim().min(1).max(40).parse(speakerLabel);
+  const name = z.string().trim().min(1, "Type a name.").max(80).parse(rawName);
+  await db.transaction(async (tx) => {
+    const people = await tx.select({ id: meetingAttendees.id, name: meetingAttendees.displayName }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId));
+    const hit = people.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+    await tx.update(meetingAttendees).set({ speakerLabel: null, updatedAt: new Date() }).where(and(eq(meetingAttendees.meetingId, meetingId), eq(meetingAttendees.speakerLabel, label)));
+    if (hit) await tx.update(meetingAttendees).set({ speakerLabel: label, updatedAt: new Date() }).where(eq(meetingAttendees.id, hit.id));
+    else await tx.insert(meetingAttendees).values({ meetingId, displayName: name, isExternal: true, speakerLabel: label, invitedVia: "none", addedBy: user.id });
+  });
+}
+
 /* Scheduled meetings (plan phase A): planned before they are held, no consent or recording until started ---------- */
 
 export const scheduleSchema = z.object({
   title: z.string().trim().max(200).optional(),
   templateId: z.uuid().nullable().optional(),
-  mode: z.enum(["in_person", "online"]).default("in_person"),
-  language: LANG.default("en"),
+  mode: z.enum(["in_person", "online"]).optional(),
+  language: LANG.optional(),
   attendees: z.array(attendeeInput).max(50, "A meeting has at most 50 attendees.").default([]),
   context: contextSchema.optional(),
   contextAccess: accessSchema.optional(),
   platform: z.enum(PLATFORM_IDS).nullable().optional(),
+  customUrl: z.string().trim().max(1000).optional(),
+  options: optionsSchema.optional(),
+  /** Repeat: PBS makes each occurrence its own planned meeting (and provider meeting). */
+  recurrence: recurrenceSchema.optional(),
   startsAt: z.coerce.date(),
   endsAt: z.coerce.date().nullable().optional(),
   timeZone: z.string().trim().max(60).optional(),
@@ -299,11 +333,26 @@ export const scheduleSchema = z.object({
 export async function scheduleMeeting(user: User, raw: unknown) {
   if (user.role === "guest") throw new MeetingError("FORBIDDEN", "Guests can't schedule meetings.");
   const input = scheduleSchema.parse(raw);
+  if (!input.recurrence) return scheduleOne(user, input);
   if (input.endsAt && input.endsAt <= input.startsAt) throw new MeetingError("VALIDATION", "The end must be after the start.");
   const { timeZone } = await workspaceMeta(user.workspaceId);
+  const tz = input.timeZone || timeZone;
+  const starts = occurrenceStarts(input.startsAt, tz, input.recurrence, (d, t, z) => zonedToUtc(`${d}T${t}`, z));
+  const ms = (input.endsAt ?? new Date(input.startsAt.getTime() + 3600_000)).getTime() - input.startsAt.getTime();
+  const seriesId = newId();
+  const made: Awaited<ReturnType<typeof scheduleOne>>[] = [];
+  for (const at of starts) made.push(await scheduleOne(user, { ...input, recurrence: undefined, startsAt: at, endsAt: new Date(at.getTime() + ms), options: { ...input.options, seriesId } }));
+  const bad = made.find((m) => m.link && !m.link.ok);
+  return { meetingId: made[0].meetingId, link: bad?.link ?? made[0].link, series: made.map((m) => m.meetingId) };
+}
+
+async function scheduleOne(user: User, input: z.infer<typeof scheduleSchema>) {
+  if (input.endsAt && input.endsAt <= input.startsAt) throw new MeetingError("VALIDATION", "The end must be after the start.");
+  const { settings, timeZone } = await workspaceMeta(user.workspaceId);
   const ctx = await resolveContext(user, input.context, input.contextAccess);
   const linked = await checkLinkedPage(user, ctx.linkedPageId);
-  const template = await templateFor(user, input.templateId);
+  const template = input.templateId === undefined ? await defaultTemplate(user) : await templateFor(user, input.templateId);
+  const language = input.language ?? template?.defaultLanguage ?? settings.defaultLanguage;
   const snapshot: TemplateSnapshot = template ? { name: template.name, sections: template.sections, summaryInstructions: template.summaryInstructions, iconEmoji: template.iconEmoji } : BLANK_SNAPSHOT;
   const members = await activeMembers(user, [...new Set([...input.attendees.flatMap((a) => ("userId" in a ? [a.userId] : [])), ...(template?.defaultAttendeeIds ?? [])])].filter((id) => id !== user.id));
   const outsiders = input.attendees.flatMap((a) => ("name" in a ? [a] : []));
@@ -319,8 +368,8 @@ export async function scheduleMeeting(user: User, raw: unknown) {
       workspaceId: user.workspaceId,
       templateId: template?.id ?? null,
       templateSnapshot: snapshot,
-      mode: input.mode,
-      language: input.language,
+      mode: input.mode ?? (input.platform ? "online" : "in_person"),
+      language,
       status: "scheduled",
       ownerUserId: user.id,
       linkedPageId: ctx.linkedPageId,
@@ -333,6 +382,7 @@ export async function scheduleMeeting(user: User, raw: unknown) {
       timeZone: input.timeZone || timeZone,
       agenda: input.agenda?.trim() || null,
       location: input.location || null,
+      options: input.options ?? {},
     });
     await tx.insert(meetingAttendees).values([
       { meetingId: page.id, userId: user.id, displayName: user.name.slice(0, 80) || "Me", role: "host" as const, rsvp: "accepted" as const, addedBy: user.id },
@@ -344,8 +394,8 @@ export async function scheduleMeeting(user: User, raw: unknown) {
     await meetingAudit(tx, user, page.id, "scheduled", { context: ctx.contextType, startsAt: input.startsAt.toISOString() });
     return { meetingId: page.id };
   });
-  const link = input.platform ? await attachLink(user, out.meetingId, input.platform) : null;
-  return { ...out, link: link && (link.ok ? { ok: true as const } : { ok: false as const, message: link.message }) };
+  const link = input.platform && input.mode !== "in_person" ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
+  return { ...out, link: link && (link.ok && !link.warning ? { ok: true as const } : { ok: false as const, message: link.ok ? link.warning! : link.message }) };
 }
 
 /** Cancels a planned meeting (owner only); attendees with accounts get an in-app note. The meeting stays in the list, struck through. */
@@ -373,7 +423,9 @@ export const beginSchema = z.object({
 /** Start recording a planned meeting (owner only): consent is taken now, held_at becomes the real start. Notes only just marks it held. */
 export async function beginScheduledMeeting(user: User, meetingId: string, raw: unknown) {
   const a = await requireMeeting(user, meetingId, "full");
-  if (a.meeting.status !== "scheduled") throw new MeetingError("CONFLICT", "This meeting isn't planned any more.");
+  // Planned, or a meeting that ended without a recording ("Not recorded"): both start the same way.
+  if (a.meeting.status !== "scheduled" && a.meeting.status !== "not_recorded") throw new MeetingError("CONFLICT", "This meeting can't be started any more.");
+  const from = a.meeting.status;
   const input = beginSchema.parse(raw);
   const notesOnly = input.mode === "notes_only";
   const { settings } = await workspaceMeta(user.workspaceId);
@@ -388,10 +440,10 @@ export async function beginScheduledMeeting(user: User, meetingId: string, raw: 
     }
     const moved = await tx
       .update(meetings)
-      .set({ status: notesOnly ? "ready" : "recording", mode: input.mode === "notes_only" ? "notes_only" : input.mode, language, heldAt: now, startedAt: notesOnly ? null : now, lastHeartbeatAt: notesOnly ? null : now, consentAckBy: user.id, consentAckAt: now, consentVersion: settings.consentVersion, consentText: consentFor(settings), updatedAt: now })
-      .where(and(eq(meetings.id, meetingId), eq(meetings.status, "scheduled")))
+      .set({ status: notesOnly ? "not_recorded" : "recording", mode: input.mode === "notes_only" ? "notes_only" : input.mode, language, heldAt: from === "scheduled" ? now : a.meeting.heldAt, startedAt: notesOnly ? a.meeting.startedAt : (a.meeting.startedAt ?? now), endedAt: null, lastHeartbeatAt: notesOnly ? null : now, consentAckBy: user.id, consentAckAt: now, consentVersion: settings.consentVersion, consentText: consentFor(settings), updatedAt: now })
+      .where(and(eq(meetings.id, meetingId), eq(meetings.status, from)))
       .returning({ id: meetings.id });
-    if (!moved.length) throw new MeetingError("CONFLICT", "This meeting isn't planned any more.");
+    if (!moved.length) throw new MeetingError("CONFLICT", "This meeting can't be started any more.");
     const recordingId = notesOnly ? null : await openRecording(tx, meetingId, { mode: input.mode, language, provider: provider!, now, clientInfo: input.clientInfo });
     await meetingAudit(tx, user, meetingId, "began", { mode: input.mode });
     return { meetingId, recordingId };
@@ -451,15 +503,25 @@ export async function stopMeeting(by: User | null, meetingId: string, reason: "u
     const ms = rec ? recordedMs(rec.startedAt, now, pauses) : 0;
     const { settings, timeZone } = await workspaceMeta(m.workspaceId, tx);
     const { deleteAfterDate } = await import("../../lib/meetings/access");
+    // Nothing was captured (no safety-copy piece, no transcript line): "Not recorded", not a fake "ready". The join link stays.
+    const [{ chunks }] = await tx.select({ chunks: sql<number>`count(*)::int` }).from(recordingChunks).innerJoin(recordings, eq(recordings.id, recordingChunks.recordingId)).where(eq(recordings.meetingId, meetingId));
+    const [{ lines }] = await tx.select({ lines: sql<number>`count(*)::int` }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, meetingId));
+    if (!chunks && !lines) {
+      await tx.delete(recordings).where(eq(recordings.meetingId, meetingId));
+      await tx.delete(transcripts).where(eq(transcripts.meetingId, meetingId));
+      await tx.update(meetings).set({ status: "not_recorded", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "none", updatedAt: now }).where(eq(meetings.id, meetingId));
+      return { m, empty: true };
+    }
     await tx.update(meetings).set({ status: "processing", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "queued", updatedAt: now }).where(eq(meetings.id, meetingId));
     if (rec) await tx.update(recordings).set({ status: "finalizing", endedAt: now, pauses, durationMs: ms, deleteAfter: deleteAfterDate(now, settings.audioRetentionDays, timeZone), updatedAt: now }).where(eq(recordings.id, rec.id));
     await tx.update(transcripts).set({ status: "finalizing", updatedAt: now }).where(eq(transcripts.meetingId, meetingId));
     if (rec) await enqueue(tx, "finalize", { recordingId: rec.id }, { dedupe: `finalize:${rec.id}`, runAt: new Date(now.getTime() + 4000) });
-    return m;
+    return { m, empty: false };
   });
   if (!stopped) return { already: true };
+  if (stopped.empty) return { already: false, notRecorded: true };
   await queueAfterTranscript(meetingId, "stop", by?.id ?? null);
-  return { already: false };
+  return { already: false, notRecorded: false };
 }
 
 /** After Stop or an upload's transcript: the summary (waits up to 60 s for repairs) and each notepad's enhance. */
@@ -623,7 +685,7 @@ export async function appendTranscriptSegments(meetingId: string, recordingId: s
 }
 
 export async function suppressEchoSegments(q: Q, transcriptId: string) {
-  const segs = await q.select({ id: transcriptSegments.id, speakerLabel: transcriptSegments.speakerLabel, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.transcriptId, transcriptId));
+  const segs = await q.select({ id: transcriptSegments.id, speakerLabel: transcriptSegments.speakerLabel, channel: transcriptSegments.channel, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.transcriptId, transcriptId));
   const ids = echoIds(segs);
   if (ids.length) await q.update(transcriptSegments).set({ isSuppressed: true }).where(and(inArray(transcriptSegments.id, ids), eq(transcriptSegments.isSuppressed, false)));
 }
@@ -896,12 +958,12 @@ export async function listMeetings(user: User, raw: unknown = {}) {
       (select count(*)::int from meeting_attendees a where a.meeting_id = m.id) as attendee_count,
       (m.owner_user_id = ${user.id}
         ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
-        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${vis.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${sql.join(vis.tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}) and coalesce(sc.include_attendees, true) and (sc.expires_at is null or sc.expires_at > now()))) as show_attendees,
+        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${vis.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${sql.join(vis.tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}) and coalesce(sc.include_attendees, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now()))) as show_attendees,
       (select s.overview from meeting_summaries s where s.meeting_id = m.id and s.is_current) as overview,
       m.platform, m.join_url,
       ((${user.role === "guest" ? sql`m.status in ('scheduled', 'recording', 'paused')` : sql`true`}) and m.platform_status = 'ready' and m.join_url is not null and (m.owner_user_id = ${user.id}
         ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
-        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${vis.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${sql.join(vis.tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}) and coalesce(sc.include_join_link, true) and (sc.expires_at is null or sc.expires_at > now())))) as show_link,
+        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${vis.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${sql.join(vis.tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}) and coalesce(sc.include_join_link, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now())))) as show_link,
       (select t.name from teamspaces t join teamspace_members tm on tm.teamspace_id = t.id and tm.user_id = ${user.id} where t.id = m.teamspace_id) as ts_name
     from meetings m join pages p on p.id = m.id
     where m.workspace_id = ${user.workspaceId} and ${f.trash ? sql`p.deleted_at is not null and m.owner_user_id = ${user.id}` : sql`p.deleted_at is null`}
@@ -1045,6 +1107,8 @@ export async function getMeeting(user: User, meetingId: string) {
     db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true))),
     db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, m.ownerUserId)),
   ]);
+  const [pg] = await db.select({ editedAt: pages.lastEditedAt, props: pages.props }).from(pages).where(eq(pages.id, meetingId));
+  const notesAt = typeof pg?.props?.notesAt === "number" ? pg.props.notesAt : null;
   const [latest] = await db.select({ status: meetingSummaries.status, error: meetingSummaries.error, id: meetingSummaries.id }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId)).orderBy(desc(meetingSummaries.versionNo)).limit(1);
   const linked = m.linkedPageId ? await pageLevel(user, m.linkedPageId) : null;
   const guest = user.role === "guest";
@@ -1095,6 +1159,9 @@ export async function getMeeting(user: User, meetingId: string) {
       // Agenda, place and link come with the share's checkboxes; a client sees the link only while the meeting is scheduled or live.
       agenda: reveal.agenda ? m.agenda : null,
       location: reveal.agenda ? m.location : null,
+      dialIn: reveal.agenda && typeof m.options.dialIn === "string" ? m.options.dialIn : null,
+      notetaker: notetakerView(m, settings),
+      options: { waitingRoom: m.options.waitingRoom === true, emailInvites: m.options.emailInvites === true, autoTranscribe: m.options.autoTranscribe === true, reminderMinutes: typeof m.options.reminderMinutes === "number" ? m.options.reminderMinutes : null, seriesId: typeof m.options.seriesId === "string" ? m.options.seriesId : null },
       platform: showLink ? m.platform : "none",
       joinUrl: showLink ? m.joinUrl : null,
       platformStatus: showLink ? m.platformStatus : "none",
@@ -1123,6 +1190,8 @@ export async function getMeeting(user: User, meetingId: string) {
       ? { id: summary.id, versionNo: summary.versionNo, overview: summary.overview, keyPoints: summary.keyPoints, decisions: summary.decisions, noteKind: summary.noteKind, title: summary.title, tldr: summary.tldr, topics: summary.topics, openQuestions: summary.openQuestions, followUps: summary.followUps, sections: summary.sections, trigger: summary.trigger, edited: summary.edited, editedBy: summary.editedBy, model: summary.model, finishedAt: summary.finishedAt?.toISOString() ?? null }
       : null,
     latestSummary: latest ?? null,
+    /** Someone typed in the notes page after the AI wrote it (the editor saves a few seconds after the write, hence the margin). */
+    notesEdited: notesAt !== null && Boolean(pg?.editedAt) && pg!.editedAt!.getTime() > notesAt + 30_000,
     notepad: notepad && { version: notepad.version, content: notepad.content, enhancedContent: notepad.enhancedContent, enhanceStatus: notepad.enhanceStatus, enhanceError: notepad.enhanceError, enhancedFromVersion: notepad.enhancedFromVersion, viewMode: notepad.viewMode },
     ownerNotes,
     aiConfigured: await aiConfigured(user.workspaceId),

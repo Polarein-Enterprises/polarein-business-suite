@@ -1,6 +1,6 @@
-// Compare speech providers on the firm's own recordings (spec 7.3, open input 7).
+// Measure local Whisper on the firm's own recordings (spec 7.3, open input 7): WER, speed, live latency.
 //   pnpm tsx --env-file=.env scripts/stt-compare.ts <folder> [--lang hinglish|hi|en] [--live] [--8k] [--show-text]
-// Every audio file in <folder> goes through every configured real provider's batch API (and, with --live,
+// Every audio file in <folder> goes through the local engine's batch path (and, with --live,
 // through a live session streamed in real time via ffmpeg). An optional <name>.txt next to the audio is the
 // reference transcript for word error rate. Transcript text is never printed unless --show-text is passed.
 import { spawn, execFile } from 'node:child_process';
@@ -9,13 +9,6 @@ import { tmpdir } from 'node:os';
 import { join, extname, basename } from 'node:path';
 import { promisify } from 'node:util';
 import { configuredProviders, getSpeechProvider, type Language, type SpeechProvider, type SttSegment } from '../server/stt/index';
-
-// USD per audio hour. Check current pricing before deciding:
-//   https://deepgram.com/pricing   https://www.sarvam.ai/api-pricing
-const COST_PER_HOUR: Record<string, { batch: number; live: number }> = {
-  deepgram: { batch: 0.0052 * 60, live: 0.0092 * 60 }, // Nova-3 multilingual pay-as-you-go
-  sarvam: { batch: 30 / 85, live: 30 / 85 }, // ~₹30/hour at ~₹85/USD
-};
 
 const AUDIO = new Set(['.wav', '.mp3', '.m4a', '.mp4', '.webm', '.ogg', '.opus', '.flac', '.aac']);
 const args = process.argv.slice(2);
@@ -94,7 +87,7 @@ async function runLive(p: SpeechProvider, file: string) {
 // --- main -------------------------------------------------------------------------------------
 const providers = configuredProviders().filter((id) => id !== 'dev-fake');
 if (!providers.length) {
-  console.error('No provider configured: set DEEPGRAM_API_KEY and/or SARVAM_API_KEY.');
+  console.error('Local Whisper is not set up: run scripts/setup-transcription.sh and put its lines in .env.');
   process.exit(1);
 }
 const files = readdirSync(folder).filter((f) => AUDIO.has(extname(f).toLowerCase())).sort();
@@ -130,7 +123,7 @@ try {
           if (w !== undefined) totals.set(`${id} ${mode}`, [...(totals.get(`${id} ${mode}`) ?? []), w]);
           const delay = 'seconds' in r ? `${fmt(r.seconds, 1)} s (${fmt(r.seconds / dur, 2)}× RT)` : `first partial ${fmt(r.firstPartialS, 1)} s, final lag ${fmt(r.lagS, 1)} s`;
           const extra = 'speakers' in r ? `${r.speakers} speakers` : '';
-          rows.push(`| ${label} | ${fmt(dur / 60, 1)} min | ${w === undefined ? 'no ref' : (w * 100).toFixed(1) + '%'} | ${delay} | $${fmt(COST_PER_HOUR[id]?.[mode])} | ${extra} |`);
+          rows.push(`| ${label} | ${fmt(dur / 60, 1)} min | ${w === undefined ? 'no ref' : (w * 100).toFixed(1) + '%'} | ${delay} | ${extra} |`);
           if (flag('--show-text')) texts.push(`### ${label}\n\n${r.text}\n`);
         } catch (e) {
           const err = e as { code?: string; retryable?: boolean; message?: string };
@@ -144,8 +137,8 @@ try {
 }
 
 console.log(`\nLanguage: ${language}${flag('--8k') ? ', downsampled to 8 kHz' : ''}\n`);
-console.log('| File / provider / mode | Length | WER | Delay | Cost per hour | Notes |');
-console.log('|---|---|---|---|---|---|');
+console.log('| File / provider / mode | Length | WER | Delay | Notes |');
+console.log('|---|---|---|---|---|');
 for (const r of rows) console.log(r);
 if (totals.size) {
   console.log('\n| Provider / mode | Mean WER | Files with ref |\n|---|---|---|');

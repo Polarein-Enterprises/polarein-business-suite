@@ -3,7 +3,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { cache } from "react";
 import { pageStats } from "@/lib/teamspace";
-import { atLeast, effectiveAccess, roleLevel, type ChainNode, type Level } from "@/lib/access";
+import { atLeast, canDownload, canShare, effectiveAccess, maxLevel, roleLevel, type ChainNode, type Level, type LinkLevel } from "@/lib/access";
 import { canEdit, type TeamspaceRole } from "@/lib/teamspace-roles";
 import { canManageTeamspace } from "@/lib/access";
 import { canManageOrg } from "@/lib/org";
@@ -68,23 +68,52 @@ export async function chainOf(pageId: string): Promise<ChainRow[]> {
 }
 
 /** Builds access chain nodes; a node is a row when the next one up is a table. */
-export function toNodes(chain: ChainRow[], shares: { pageId: string; userId: string | null; teamspaceId: string | null; level: Level }[]): ChainNode[] {
+export function toNodes(chain: ChainRow[], shares: { pageId: string; userId: string | null; teamspaceId: string | null; level: Level; workspaceWide?: boolean }[]): ChainNode[] {
   return chain.map((c, i) => ({
     id: c.id,
     restricted: c.access_restricted,
     isRow: chain[i + 1]?.kind === "database",
-    shares: shares.filter((s) => s.pageId === c.id).map((s) => ({ principal: s.userId ? `user:${s.userId}` : `ts:${s.teamspaceId}`, level: s.level })),
+    shares: shares.filter((s) => s.pageId === c.id).map((s) => ({ principal: s.workspaceWide ? "ws" : s.userId ? `user:${s.userId}` : `ts:${s.teamspaceId}`, level: s.level })),
   }));
 }
 
-/** Shares on these pages that apply to the person: to them, or to a teamspace they're in. */
-function sharesFor(user: CurrentUser, tsIds: string[], pageIds?: string[]) {
+/** SQL: a share that hasn't ended (7.1 expiry). Every place that reads page_shares to decide access filters with this. */
+export const shareLive = () => or(isNull(schema.pageShares.expiresAt), sql`${schema.pageShares.expiresAt} > now()`)!;
+
+/**
+ * Shares on these pages that apply to the person: to them, to a teamspace they're in, or to anyone in the workspace
+ * (not for organisation guests). Expired shares are left out, which is how they stop working.
+ */
+function sharesFor(user: CurrentUser, tsIds: string[], pageIds?: string[], workspace = user.role !== "guest") {
   const s = schema.pageShares;
-  const mine = tsIds.length ? or(eq(s.userId, user.id), inArray(s.teamspaceId, tsIds))! : eq(s.userId, user.id);
+  const mine = or(eq(s.userId, user.id), tsIds.length ? inArray(s.teamspaceId, tsIds) : undefined, workspace ? eq(s.workspaceWide, true) : undefined)!;
   return db
-    .select({ pageId: s.pageId, userId: s.userId, teamspaceId: s.teamspaceId, level: s.level })
+    .select({ pageId: s.pageId, userId: s.userId, teamspaceId: s.teamspaceId, level: s.level, workspaceWide: s.workspaceWide })
     .from(s)
-    .where(pageIds ? and(inArray(s.pageId, pageIds), mine) : mine);
+    .where(and(pageIds ? inArray(s.pageId, pageIds) : undefined, mine, shareLive()));
+}
+
+/**
+ * The level a live link gives this signed-in person: only if they opened it with its token (/s/<token> records a
+ * redemption), never from the page id alone. It is the page's own link, or its table's for a row that doesn't stop
+ * inheriting. Organisation guests get it only where the organisation allows guests, capped at its client maximum.
+ */
+async function linkLevelFor(user: CurrentUser, chain: ChainRow[]): Promise<Level | null> {
+  const ids = [chain[0].id, ...(chain[1]?.kind === "database" && !chain[0].access_restricted ? [chain[1].id] : [])];
+  const l = schema.shareLinks;
+  const rows = await db
+    .select({ level: l.level })
+    .from(l)
+    .innerJoin(schema.shareLinkRedemptions, and(eq(schema.shareLinkRedemptions.linkId, l.id), eq(schema.shareLinkRedemptions.userId, user.id)))
+    .where(and(inArray(l.pageId, ids), isNull(l.revokedAt), or(isNull(l.expiresAt), sql`${l.expiresAt} > now()`)));
+  if (!rows.length) return null;
+  const { orgSecurity } = await import("./org-security");
+  const sec = await orgSecurity(user.workspaceId);
+  if (!sec.publicLinks) return null;
+  const top = rows.reduce<Level | null>((m, r) => maxLevel(m, r.level), null);
+  if (user.role !== "guest") return top;
+  if (!sec.allowGuests) return null;
+  return top && !atLeast(sec.clientMaxLevel, top) ? sec.clientMaxLevel : top;
 }
 
 /** The person's level on a page in their workspace (live or in Trash) and where it comes from; null level = no access. Once per render per page (cache). */
@@ -95,18 +124,27 @@ export const pageAccess = cache(async function pageAccess(user: CurrentUser, pag
   const role = page.teamspaceId && tsIds.includes(page.teamspaceId) ? await myRole(user, page.teamspaceId) : null;
   const shares = await sharesFor(user, tsIds, chain.map((c) => c.id));
   const own = !page.teamspaceId && page.ownerId === user.id;
-  const a = effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : roleLevel(role), keepsBase: own || role === "owner", baseSource: own ? "owner" : "teamspace" });
-  return { page, role, ...a };
+  let a = effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : roleLevel(role), keepsBase: own || role === "owner", baseSource: own ? "owner" : "teamspace" });
+  // 7.1: a live "Anyone with the link" lifts a signed-in member to the link's level, whatever their other access.
+  const viaLink = page.deletedAt ? null : await linkLevelFor(user, chain);
+  if (viaLink && atLeast(viaLink, "view") && (!a.level || maxLevel(a.level, viaLink) !== a.level)) a = { level: viaLink, source: "link" };
+  // 7.1 settings: a row follows its table (either one turning a thing off, or on for sharing, counts).
+  const table = chain[1]?.kind === "database" ? (await db.select({ e: pages.editorsCanShare, v: pages.viewersCanDownload }).from(pages).where(eq(pages.id, chain[1].id)))[0] : undefined;
+  // A row follows its table's sharing rule (its own flag isn't settable); either can switch download off.
+  const editorsCanShare = table ? table.e : page.editorsCanShare;
+  const viewersCanDownload = page.viewersCanDownload && (table?.v ?? true);
+  const owner = page.teamspaceId ? (page.pageOwnerId ?? page.createdBy) : page.ownerId;
+  return { page, role, ...a, editorsCanShare, viewersCanDownload, canShare: canShare(a.level, editorsCanShare), canDownload: canDownload(a.level, viewersCanDownload), ownerId: owner, isOwner: owner === user.id };
 });
 
 /**
  * Levels for many pages at once (the sidebar): `rows` must hold every ancestor of every page asked about.
  * ponytail: walks each page's chain in memory over the whole workspace; fine for thousands of pages.
  */
-export async function pageLevels(user: CurrentUser, rows: { id: string; parentId: string | null; teamspaceId: string | null; ownerId?: string | null; kind: string; accessRestricted: boolean }[]) {
+export async function pageLevels(user: CurrentUser, rows: { id: string; parentId: string | null; teamspaceId: string | null; ownerId?: string | null; kind: string; accessRestricted: boolean }[], opts: { workspace?: boolean } = {}) {
   const tsIds = await myTeamspaceIds(user);
   const [shares, roles] = await Promise.all([
-    sharesFor(user, tsIds),
+    sharesFor(user, tsIds, undefined, opts.workspace === false ? false : undefined),
     tsIds.length ? db.select({ id: teamspaceMembers.teamspaceId, role: teamspaceMembers.role }).from(teamspaceMembers).where(and(eq(teamspaceMembers.userId, user.id), inArray(teamspaceMembers.teamspaceId, tsIds))) : [],
   ]);
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -127,7 +165,25 @@ export async function pageLevels(user: CurrentUser, rows: { id: string; parentId
 export async function liveLinkLevel(pageId: string) {
   const l = schema.shareLinks;
   const [link] = await db.select({ level: l.level }).from(l).where(and(eq(l.pageId, pageId), isNull(l.revokedAt), or(isNull(l.expiresAt), sql`${l.expiresAt} > now()`))).limit(1);
-  return (link?.level as "view" | "comment" | undefined) ?? null;
+  return (link?.level as LinkLevel | undefined) ?? null;
+}
+
+export const NOT_ALLOWED_DOWNLOAD = "The owner turned off downloading, printing and copying for viewers and commenters.";
+
+/** 7.1: a page the person may open and may export, print or copy. */
+export async function requireDownload(user: CurrentUser, pageId: string) {
+  const a = await pageAccess(user, pageId);
+  if (!a?.level) throw new AppError("NOT_FOUND", NEED.view);
+  if (!a.canDownload) throw new AppError("FORBIDDEN", NOT_ALLOWED_DOWNLOAD);
+  return a.page;
+}
+
+/** 7.1: a page the person may change sharing on (Full access, or Editor when editors may share). */
+export async function requireSharer(user: CurrentUser, pageId: string) {
+  const a = await pageAccess(user, pageId);
+  if (!a?.level) throw new AppError("NOT_FOUND", NEED.view);
+  if (!a.canShare) throw new AppError("FORBIDDEN", a.level === "edit" ? "The owner has turned off editors changing permissions and sharing." : NEED.full);
+  return a;
 }
 
 const NEED: Record<Level, string> = {
@@ -200,11 +256,13 @@ export async function getSidebar(user: CurrentUser) {
   // 7.6: keep pages I can open. A page whose parent I can't open shows at the top of its home; one whose home
   // isn't in my sidebar (shared from a teamspace I'm not in, or someone's My pages) goes under Shared.
   const levels = await pageLevels(user, pageRows);
+  // "Shared with me" lists pages someone gave me or a teamspace of mine, not everything "Anyone in the workspace" opens.
+  const direct = await pageLevels(user, pageRows, { workspace: false });
   const open = pageRows.filter((p) => levels.get(p.id));
   const openIds = new Set(open.map((p) => p.id));
   const inSidebar = (p: (typeof open)[number]) => (p.teamspaceId ? tsIds.includes(p.teamspaceId) : p.ownerId === user.id);
   const list = open.filter(inSidebar).map(({ ownerId: _o, accessRestricted: _r, ...p }) => ({ ...p, canEdit: atLeast(levels.get(p.id), "edit"), parentId: p.parentId && openIds.has(p.parentId) ? p.parentId : null }));
-  const shared = open.filter((p) => !inSidebar(p) && !(p.parentId && openIds.has(p.parentId))).map((p) => ({ id: p.id, title: p.title, iconEmoji: p.iconEmoji, position: p.position, kind: p.kind }));
+  const shared = open.filter((p) => !inSidebar(p) && direct.get(p.id) && !(p.parentId && openIds.has(p.parentId))).map((p) => ({ id: p.id, title: p.title, iconEmoji: p.iconEmoji, position: p.position, kind: p.kind }));
   return {
     /** `canManage`: rename, change icon, settings (teamspace owner, or organisation owner/admin). */
     teamspaces: tsRows.map(({ role, ...t }) => ({ ...t, canManage: canManageTeamspace(user.role, role), canEdit: canEdit(role) })),

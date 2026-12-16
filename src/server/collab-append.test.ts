@@ -45,3 +45,13 @@ test("an inline table block carries its database and the block id it was made fo
   assert.equal(node.nodeName, "inlineTable");
   assert.deepEqual([node.getAttribute("databaseId"), node.getAttribute("viewId"), node.getAttribute("hostBlock")], ["db-1", "v-1", "blk-1"]);
 });
+
+test("toggles nest their children, dividers have no content, replace swaps the body", () => {
+  const editor = ServerBlockNoteEditor.create();
+  const doc = editor.blocksToYDoc([{ type: "paragraph", content: "old" }], "document-store");
+  appendToDoc(doc, [{ type: "heading", level: 1, text: "T" }, { type: "divider" }, { type: "toggleListItem", text: "Full notes", children: [{ type: "heading", level: 2, text: "Action items" }, { type: "checkListItem", text: "Do it" }] }], true);
+  const blocks = editor.yDocToBlocks(doc, "document-store") as any[];
+  assert.deepEqual(blocks.map((b) => b.type), ["heading", "divider", "toggleListItem"]);
+  assert.deepEqual(blocks[2].children.map((b: any) => b.type), ["heading", "checkListItem"]);
+  assert.equal(blocks[2].children[1].content[0].text, "Do it");
+});

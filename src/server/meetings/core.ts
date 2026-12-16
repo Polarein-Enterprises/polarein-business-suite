@@ -88,7 +88,7 @@ export async function meetingAccess(user: User, meetingId: string, opts: { trash
     .select({ level: pageShares.level, scope: meetingShareScopes })
     .from(pageShares)
     .leftJoin(meetingShareScopes, eq(meetingShareScopes.shareId, pageShares.id))
-    .where(and(eq(pageShares.pageId, meetingId), tsIds.length && !guest ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds)) : eq(pageShares.userId, user.id)));
+    .where(and(eq(pageShares.pageId, meetingId), or(isNull(pageShares.expiresAt), sql`${pageShares.expiresAt} > now()`), tsIds.length && !guest ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds)) : eq(pageShares.userId, user.id)));
   // A share with an end date stops at once when it passes.
   const live = shares.filter((s) => !s.scope?.expiresAt || s.scope.expiresAt.getTime() > Date.now());
   if (viewerOnly) live.push({ level: "view", scope: null });
@@ -152,7 +152,7 @@ export function visibleSql(user: User, v: Visibility) {
   return sql`(m.owner_user_id = ${user.id}
     ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id})`}
     ${follow.length ? sql`or (m.context_access = 'follow' and (${sql.join(follow, sql` or `)}))` : sql``}
-    or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${ts}) and (sc.expires_at is null or sc.expires_at > now())))`;
+    or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${ts}) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now())))`;
 }
 
 /** The ids among `ids` the person can open (live meetings in their workspace). */
@@ -187,7 +187,7 @@ export async function pageLevel(user: User, pageId: string): Promise<{ level: Le
   const shares = await db
     .select({ pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level })
     .from(pageShares)
-    .where(and(inArray(pageShares.pageId, chain.map((c) => c.id)), tsIds.length ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds)) : eq(pageShares.userId, user.id)));
+    .where(and(or(isNull(pageShares.expiresAt), sql`${pageShares.expiresAt} > now()`), inArray(pageShares.pageId, chain.map((c) => c.id)), tsIds.length ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds)) : eq(pageShares.userId, user.id)));
   const nodes: ChainNode[] = chain.map((c, i) => ({
     id: c.id,
     restricted: c.access_restricted,
@@ -236,7 +236,7 @@ export type JobKind =
   | "audio_reminders"
   | "remove_audio"
   | "purge"
-  | "voice_embed";
+  | "voice_profile";
 
 /** Queues a job; with a dedupe key, a queued or running job with that key wins (nothing is added). */
 export async function enqueue(q: Q, kind: JobKind, payload: Record<string, unknown>, opts: { dedupe?: string; runAt?: Date } = {}) {

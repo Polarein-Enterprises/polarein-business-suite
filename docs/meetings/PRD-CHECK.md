@@ -1,0 +1,77 @@
+# Meetings: PRD check (7.3, MT-1 to MT-22)
+
+Source: `docs/spec/7.3.md` (PRD), `docs/spec/7.3-build-plan.md` (section 12 final status), checked against the code on branch 7.3, 16 Dec 2026.
+Marks: **Present** (built as the PRD says), **Built now** (was missing, built in the UX pass), **Excluded** (needs a paid key or an outside service; kept out on purpose), **Different** (built another way; reason given).
+
+## Items MT-1 to MT-22
+
+| ID | PRD item | Mark | Where / note |
+|---|---|---|---|
+| MT-1 | Meetings section, Start at top, newest first, filters, Trash, Load more | Present | `list/MeetingsHome.tsx`. View simplified (Upcoming / Past tabs, 2 visible filters, the rest under More filters). Every PRD filter is still there: Type, Person, Project or client, Status, Mine / All. Trash link sits at the bottom of the list, as the PRD says. |
+| MT-2 | Live transcript and notepad side by side | Present | `live/LiveMeeting.tsx` |
+| MT-3 | Enhance merges notes with transcript, AI marked | Present | `meeting/Notes.tsx`; needs the Anthropic key to run |
+| MT-4 | Summary: key points, decisions, action items (plus title, TL;DR, open questions, follow-ups) | Present | `meeting/Summary.tsx` |
+| MT-5 | Templates per meeting type | Present | Settings, Organisation, Meetings |
+| MT-6 | In-person via device mic | Present | `live/capture.ts`, `live/recorder.ts` |
+| MT-7 | Speakers: separate, name in one click, Us / Them, company from email domain | Present | `meeting/Transcript.tsx`; real diarisation needs a speech key |
+| MT-8 | Upload a recording | Present | `start/UploadDialog.tsx` (now in the New meeting menu) |
+| MT-9 | English, Hindi, Hinglish speech comparison | Excluded | Needs speech keys and real recordings. `scripts/stt-compare.ts` is ready. |
+| MT-10 | Date, attendees, type, link to project or client | Present | Details tab. Date of a held meeting is now editable (Built now, below). |
+| MT-11 | Action items to tasks in any table | Present | `meeting/ActionItems.tsx`, `meeting/ReviewTasks.tsx` |
+| MT-12 | Search by title, notes, transcript, speaker | Present | Search box, palette. No 7.7 index exists to feed (live search instead). |
+| MT-13 | Share by link, what-they-can-see, PDF export | Present | `meeting/MeetingShare.tsx`, export under the ••• menu |
+| MT-14 | Consent notice; audio deleted after period on confirm | Present | Start dialog, `meeting/Audio.tsx` |
+| MT-15 | Timing targets (words in 3 s, notes in 2 min) | Excluded | Needs real STT and AI keys to measure |
+| MT-16 | No audio lost on drop; gaps marked | Present | `live/recorder.ts` |
+| MT-17 | Pause, resume, edit transcript, regenerate | Present | Live bar, Transcript tab, Notes tab |
+| MT-18 | Prompt to record when a planned meeting begins | Present | In-app prompt for PBS-planned meetings (7.4 synced events arrive with 7.4) |
+| MT-19 | Ask across past meetings | Present | `list/AskBox.tsx`; key-gated |
+| MT-20 | Phone app | Excluded | Separate native project (decision D8); web app works in phone browsers |
+| MT-21 | Voice profiles | Done | Enrolment and matching run locally on the sherpa speaker model; live and uploaded transcripts name matched people |
+| MT-22 | Calls on company numbers become meetings | Excluded | Stub only (`POST /api/meetings/phone` answers 501); the phone connector is 7.9 AU-10 |
+
+Counts: Present 17, Excluded 5 (MT-9, MT-15, MT-20, MT-21 service, MT-22 connector).
+
+## Options on the MT-1 feature card
+
+| PRD option | Mark | Note |
+|---|---|---|
+| "Start new meeting" top right | Present | Button reads "New meeting"; menu: Start now, Schedule for later, Upload a recording |
+| Load more | Present | Past tab |
+| Search 300 ms, hit says where it matched, Transcript at mm:ss opens that line | Present | |
+| Filter chips Type, Person, Project or client, Status, Mine / All | Different (view only) | Mine / All and Teamspace are visible; Type, Person, Project or client, Status, Context, Platform and dates are under More filters. Same query, same URL parameters. |
+| Click a row opens the meeting | Present | |
+| Title on the meeting page, saved on blur | Present | |
+| Type on the meeting page asks "Also change the note sections?" (Keep sections / Switch sections) | Built now | `meeting/Details.tsx`; the server already supported `switchSections` |
+| Attendees chip with people picker and outside names | Present | Details tab, Add people (header shows an avatar stack) |
+| Project or client chip | Present | Details tab, Project |
+| Date chip, date-time picker, moves the meeting in the list | Built now | Details tab, Date, for held meetings (planned ones use Reschedule). A held meeting cannot be dated in the future. |
+| ••• menu, Delete with confirm | Present | "Move to Trash" in the ••• menu |
+| Trash link at the bottom of the list, Restore | Present | |
+| Meetings list in the "/" menu of a page | Present | `meeting_list` block |
+| Grouping "Today, Yesterday, This week, then by month" | Different (older) | Grouped by day (Today, Tomorrow, Yesterday, weekday and date). Unchanged by this pass. |
+| Recording badge, Failed with reason, "Page not available", "Untitled meeting" | Present | |
+
+## Added after the PRD (kept, reachable, not new in this pass)
+
+Scheduling before a meeting is held, guests and clients as invitees, context model (teamspace, page, client, personal), Jitsi, Google Meet, Zoom, Teams, Webex and "Other link" providers, repeating meetings, waiting room, reminders, transcribe prompt, dial-in, .ics export, structured note types, task routing per teamspace, Keys and connections. See `DECISIONS.md` (D1 to D30) and `PROVIDERS.md`. Not built by design: calendar events as a context (needs 7.4), Present / Edit toggle.
+
+## Where each option sits after the UX pass
+
+| Screen | Visible | Behind a control |
+|---|---|---|
+| Meetings list | Search, Upcoming / Past, Mine / All, Teamspace, New meeting, Calendar | More filters (Context, Platform, Type, Person, Status, Project or client, dates, Clear); Trash at the bottom |
+| Schedule dialog | Title, date, start, length, video platform (and link for "Other"), attendees | More options: kind, type, place or dial-in, where it lives, agenda, clients, repeat, reminder, time zone, waiting room, transcribe prompt |
+| Start dialog | Title, video link, how it is recorded, consent | More options: attendees, clients, where it lives, waiting room, capture help |
+| Meeting page | Title, time, place, avatars, Join, Start transcribing, Share, ••• | Tabs: Notes, Transcript, Action items, Details (agenda, join link, type, language, project, owner, attendees, audio retention). Link options and ••• hold the rare actions. |
+
+## One create entry point, no duplicate actions (PBS-7.3)
+- /meetings "Nothing planned" state: removed its "Schedule a meeting" button (New meeting menu in the header covers it; S shortcut kept).
+- /meetings empty state: removed "Start a meeting" button (header New meeting is always visible when the person can start).
+- /meetings filtered-empty state: removed "Clear filters" button (the "Clear" button sits in the filter bar).
+- Meeting page Details tab: removed "Open" on the video link (the header "Join" button opens it).
+- Meeting page More menu: removed "Move to another place..." (the where-it-lives chip in the header moves it).
+- Schedule dialog: removed "Type" select (server uses the workspace default type when none is sent; the type stays editable in the meeting page Details tab).
+- Schedule dialog: removed "Copy recording notice for the call chat"; it now lives once in the meeting page More menu.
+- Start dialog: removed "Type" and "Language" selects (server uses the workspace's most used type, same rule as Schedule, and the template or workspace default language; the default is now "Automatic", which Whisper detects for English, Hindi and Hinglish). Both stay editable on the meeting page and in Settings.
+- Start dialog: removed "Copy recording notice for the call chat"; it lives once in the meeting page More menu.

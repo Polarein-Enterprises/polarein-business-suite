@@ -561,6 +561,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
         P={P}
         ts={{ id: info.id, name, canManage: info.canManage }}
         isAdmin={isAdmin}
+        href={href}
         onRename={() => (handoff(), setRenaming(true))}
         onIcon={() => (handoff(), setIconOpen(true))}
         onLeave={() => {
@@ -616,6 +617,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
             {...(drag ? { "aria-roledescription": "draggable teamspace", "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
             onKeyDown={(e) => {
               if (e.key === "F2" && info?.canManage) (e.preventDefault(), setRenaming(true));
+              else if (teamspaceId && !s.isDragging && ((e.key === "ArrowRight" && !open) || (e.key === "ArrowLeft" && open))) (e.preventDefault(), toggle(closedKey));
               else if (drag) h.keys.onKeyDown(e);
             }}
             onDoubleClick={() => info?.canManage && setRenaming(true)}
@@ -651,7 +653,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
                 </DM.Portal>
               </DM.Root>
             ) : null}
-            {href ? (
+            {href && !teamspaceId ? (
               <Link href={href} aria-label={`Open ${label}`} title={`Open ${label}`} aria-current={active ? "page" : undefined} className={cx(ACTION_BTN, "grid size-6 place-items-center rounded-xs")}>
                 <IconArrowUpRight size={14} />
               </Link>

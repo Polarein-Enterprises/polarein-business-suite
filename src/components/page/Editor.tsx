@@ -165,6 +165,8 @@ const LABEL: Record<Status, string> = {
  * through the server (ServerThreadStore). `commentsOnly` hosts just the comments panel (a table's comments).
  * `description` is a database page's body under its title: no status line, and no way to insert another database.
  */
+const PbsSideMenu = (props: React.ComponentProps<typeof SideMenu>) => <SideMenu {...props} dragHandleMenu={PbsDragHandleMenu} />;
+
 export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly = false, embedded = false, description = false, onEditor }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean; embedded?: boolean; description?: boolean; onEditor?: (editor: GalleryEditor | null) => void }) {
   const { conn, status } = useProvider(pageId);
   useEffect(() => (embedded || commentsOnly || !conn ? undefined : registerLivePage(pageId, conn.provider)), [conn, pageId, embedded, commentsOnly]);
@@ -387,6 +389,15 @@ function CollabEditor({
     onEditor(editor as unknown as GalleryEditor);
     return () => onEditor(null);
   }, [editor, onEditor]);
+  // Stable component types: an inline arrow is a new type on every render, and would remount (close) an open block menu or toolbar when the page changes.
+  const Toolbar = useMemo(() => function PbsToolbar() {
+    return (
+      <FormattingToolbar>
+        {getFormattingToolbarItems(turnIntoItems(editor))}
+        <ProofButton />
+      </FormattingToolbar>
+    );
+  }, [editor]);
   const Composer = useMemo(() => composerWithAttach(pageId), [pageId]);
   const FloatingThread = useMemo(() => threadWithAttach(pageId), [pageId]);
 
@@ -408,14 +419,15 @@ function CollabEditor({
           // BlockNote ranks in menu order, so "graph" put Paragraph (it contains "graph") above Graph: titles that start with the query go first.
           const q = query.trim().toLowerCase();
           const hits = filterSuggestionItems(slashItems(editor, { noDatabase: description }), query);
-          return q ? [...hits.filter((i) => i.title.toLowerCase().startsWith(q)), ...hits.filter((i) => !i.title.toLowerCase().startsWith(q))] : hits;
+          if (!q) return hits;
+          const ranked = [...hits.filter((i) => i.title.toLowerCase().startsWith(q)), ...hits.filter((i) => !i.title.toLowerCase().startsWith(q))];
+          // Keep each group contiguous (the menu keys groups by name; split groups warn about duplicate keys).
+          const order = [...new Set(ranked.map((i) => i.group))];
+          return ranked.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
         }} />
       <SuggestionMenuController triggerCharacter="@" getItems={async (query) => mentionItems(editor, dirRef.current, query)} />
-      <SideMenuController sideMenu={(props) => <SideMenu {...props} dragHandleMenu={PbsDragHandleMenu} />} />
-      <FormattingToolbarController formattingToolbar={() => <FormattingToolbar>
-            {getFormattingToolbarItems(turnIntoItems(editor))}
-            <ProofButton />
-          </FormattingToolbar>} />
+      <SideMenuController sideMenu={PbsSideMenu} />
+      <FormattingToolbarController formattingToolbar={Toolbar} />
       <FloatingComposerController floatingComposer={Composer} />
       <FloatingThreadController floatingThread={FloatingThread} />
       {pasted ? <PastePrompt editor={editor} pasted={pasted} onDone={() => setPasted(null)} /> : null}

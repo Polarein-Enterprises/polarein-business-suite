@@ -1,16 +1,16 @@
 "use client";
 
-/* View settings popover: name, layout, load limit, row height, frozen columns, personal or shared, duplicate, delete. */
+/* View settings popover: name, layout, load limit, row height, frozen columns, personal or shared. Duplicate and delete live in the view tab's ••• menu. */
 import { Popover as RP } from "radix-ui";
 import { useState } from "react";
-import { Button, IconButton } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { IconClose, IconCopy, IconGear, IconLock, IconPlus, IconTrash, IconUsers } from "@/components/ui/icons";
+import { IconClose, IconGear, IconLock, IconPlus, IconUsers } from "@/components/ui/icons";
 import { COLOR_VAR, OPTION_COLORS, TAG_BG } from "@/lib/props/registry";
 import { cx } from "@/components/ui/cx";
 import type { OptionColor, Prop } from "@/lib/props/types";
 import { layoutPatch, LOAD_LIMITS, OP_LABEL, opsFor, VIEW_TYPES, type FilterOp, type ViewSpec } from "@/lib/views/spec";
-import { checkClass, dangerItem, inputClass, popClass, selectClass, typeItem } from "./styles";
+import { checkClass, inputClass, popClass, selectClass, typeItem } from "./styles";
 
 export function ViewSettings({
   name,
@@ -21,13 +21,13 @@ export function ViewSettings({
   onRename,
   onSpec,
   onPersonal,
-  onDuplicate,
-  onDelete,
   props = [],
   hasSubItems = false,
   disabled,
   showDescription,
   onShowDescription,
+  fullWidth,
+  onFullWidth,
 }: {
   name: string;
   spec: ViewSpec;
@@ -39,17 +39,17 @@ export function ViewSettings({
   onRename: (name: string) => void;
   onSpec: (patch: Partial<ViewSpec>) => void;
   onPersonal: (personal: boolean) => void;
-  onDuplicate: () => void;
-  onDelete: () => void;
   props?: Prop[];
   hasSubItems?: boolean;
   disabled?: boolean;
   /** The table's description under its title: a database-wide setting, shown here for convenience. */
   showDescription?: boolean;
   onShowDescription?: (on: boolean) => void;
+  /** Page width: the table fills the window (a page option, like the description). */
+  fullWidth?: boolean;
+  onFullWidth?: (on: boolean) => void;
 }) {
   const [draft, setDraft] = useState(name);
-  const [confirm, setConfirm] = useState(false);
   const commit = () => {
     const n = draft.trim();
     if (n && n !== name) onRename(n);
@@ -60,7 +60,6 @@ export function ViewSettings({
       onOpenChange={(o) => {
         if (o) setDraft(name);
         else commit();
-        setConfirm(false);
       }}
     >
       <RP.Trigger asChild>
@@ -122,6 +121,12 @@ export function ViewSettings({
                 Show description
               </label>
             ) : null}
+            {onFullWidth ? (
+              <label htmlFor="view-width" className="col-span-2 flex items-center gap-2">
+                <input id="view-width" type="checkbox" checked={fullWidth ?? false} onChange={(e) => onFullWidth(e.target.checked)} className={checkClass} />
+                Full width
+              </label>
+            ) : null}
             {hasSubItems ? (
               <>
                 <label htmlFor="view-subitems">Sub-items</label>
@@ -148,21 +153,6 @@ export function ViewSettings({
                   <span className="ml-auto text-xs text-ink-3">{personal ? "Only you see it" : "Everyone sees it"}</span>
                 </button>
               ) : null}
-              <button type="button" className={typeItem} onClick={onDuplicate}>
-                <IconCopy size={14} /> Duplicate view
-              </button>
-              {confirm ? (
-                <span className="flex items-center gap-2 px-2 pt-1">
-                  <span className="flex-1 text-sm text-ink-2">Delete this view? Rows stay.</span>
-                  <Button size="sm" variant="danger" onClick={onDelete}>
-                    Delete
-                  </Button>
-                </span>
-              ) : (
-                <button type="button" className={dangerItem} onClick={() => setConfirm(true)}>
-                  <IconTrash size={14} /> Delete view
-                </button>
-              )}
             </div>
           ) : null}
         </RP.Content>

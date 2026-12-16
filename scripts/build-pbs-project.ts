@@ -88,7 +88,7 @@ const ARCHITECTURE = `## Stack
 | Pages and co-editing | BlockNote or Tiptap on Yjs, served by Hocuspocus | BlockNote 0.57 on Yjs, Hocuspocus in server/collab.ts. Page bodies are Yjs documents in the page_docs table |
 | Live audio for meetings | Streaming speech-to-text and speaker separation | Realtime gateway in server/realtime.ts on REALTIME_PORT |
 | Background work | pg-boss queue inside PostgreSQL | Workers in server/: meetings-worker.ts, reminders.ts, recurrence.ts, notify-mentions.ts |
-| Speech to text | Sarvam or Deepgram, picked by a Hinglish test | DEEPGRAM_API_KEY and SARVAM_API_KEY; PBS_STT_FAKE for development without keys |
+| Speech to text | Local Whisper (whisper.cpp) + sherpa-onnx; no key | WHISPER_*, SHERPA_* paths printed by scripts/setup-transcription.sh; PBS_STT_FAKE for tests |
 | AI notes | Claude API | ANTHROPIC_API_KEY |
 | Sign-in | Google, Microsoft, email one-time codes (Better Auth in the PRD) | Google sign-in with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (docs/sign-in.md); PBS_DEV_AUTOLOGIN for development |
 | Files | Local disk or object storage | UPLOAD_DIR (default uploads/ in the repo); meeting audio in MEETINGS_DATA_DIR (default data/meetings) |
@@ -170,10 +170,9 @@ const RUNBOOK = `## Dev setup
 | PBS_DEV_USER_EMAIL, PBS_DEV_AUTOLOGIN | Development sign-in only |
 | GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET | Continue with Google; empty hides the button |
 | TRUST_PROXY | Set to 1 only behind a reverse proxy you control |
-| DEEPGRAM_API_KEY, SARVAM_API_KEY | Speech to text; at least one is needed for real meetings |
+| WHISPER_MODEL, WHISPER_BIN, WHISPER_SERVER_BIN, SHERPA_* | Local speech to text (scripts/setup-transcription.sh) |
 | PBS_STT_FAKE | Development only: meetings work without speech keys |
 | ANTHROPIC_API_KEY | Meeting summaries and enhanced notes |
-| VOICE_EMBED_URL | Voice profile service (pyannote) |
 | UPLOAD_DIR, MEETINGS_DATA_DIR | Where files and meeting audio are stored |
 | RECKON_DATABASE_URL, RECKON_URL | Read-only Reckon link for PBS Tasks; optional |
 

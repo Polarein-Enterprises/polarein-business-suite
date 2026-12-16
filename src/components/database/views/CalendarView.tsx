@@ -136,7 +136,7 @@ export function CalendarView(v: ViewProps) {
           <Button size="sm" onClick={() => setCursor(today)} className="ml-1">
             Today
           </Button>
-          <div role="radiogroup" aria-label="Calendar span" className="ml-2 flex rounded-sm bg-hover p-0.5">
+          <div role="radiogroup" aria-label="Calendar span" className="ml-2 flex rounded-full bg-active p-0.5">
             {(["month", "week"] as const).map((m) => (
               <button
                 key={m}
@@ -144,7 +144,7 @@ export function CalendarView(v: ViewProps) {
                 role="radio"
                 aria-checked={mode === m}
                 onClick={() => setMode(m)}
-                className={cx("h-6 rounded-xs px-2 text-xs font-medium capitalize transition-colors", mode === m ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}
+                className={cx("h-6 rounded-full px-2 text-xs font-medium capitalize transition-colors", mode === m ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
               >
                 {m}
               </button>
@@ -245,7 +245,7 @@ function DayCell({
         <span
           className={cx(
             "num inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-xs max-sm:text-sm",
-            isToday ? "bg-accent font-semibold text-accent-ink max-sm:bg-transparent max-sm:px-0 max-sm:text-accent" : inMonth ? "text-ink-2" : "text-ink-4",
+            isToday ? "bg-accent font-semibold text-accent-ink max-sm:bg-transparent max-sm:px-0 max-sm:text-accent-text" : inMonth ? "text-ink-2" : "text-ink-4",
           )}
         >
           <span className="max-sm:hidden">{dayLabel}</span>

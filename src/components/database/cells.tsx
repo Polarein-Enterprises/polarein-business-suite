@@ -6,6 +6,10 @@ import { useRouter } from "next/navigation";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PropOption, PropType } from "@/lib/props/types";
 import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
+import katex from "katex";
+import "katex/dist/katex.min.css";
+import { formulaToLatex } from "@/lib/formula/latex";
+import type { FormulaAst } from "@/lib/formula";
 import { fillOf, formatDuration, formatNumber, parseDuration, parseNumber } from "@/lib/number-format";
 import { uploadFile } from "@/lib/upload-client";
 import {
@@ -36,6 +40,7 @@ import {
 } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { DatePicker } from "@/components/ui/DatePicker";
+import { OptionMenu } from "./OptionMenu";
 import { DateReminder } from "./DateReminder"; // 4C
 import { RelationCell, RelationDisplay, useGridReturn } from "./RelationCell"; // 3C
 import type { LinkItem } from "@/server/relations";
@@ -45,6 +50,9 @@ import { SubtableCell, useSlash } from "./SubtableCell";
 import { isMore } from "@/lib/props/more";
 import { MoreCell } from "./more/MoreCells";
 import { MORE_ICON } from "./more/icons";
+import { Avatar } from "@/components/ui/Avatar";
+import type { LibraryOption } from "@/server/workspace-options";
+import { createdText, useLibrary } from "./option-library";
 
 export type Person = { id: string; name: string };
 type Prop = AnyProp;
@@ -80,18 +88,6 @@ export const TYPE_ICON: Record<PropType, (p: IconProps) => ReactNode> = {
 // Editing (focus): the cell lifts into a small overlay with the accent ring, like a popover over the grid.
 const inputClass =
   "h-9 w-full min-w-0 bg-transparent px-2 text-ink-2 outline-none placeholder:text-ink-4 focus:rounded-sm focus:bg-overlay focus:text-ink focus:shadow-md focus:outline-1 focus:-outline-offset-1 focus:outline-(--accent-mark)";
-
-/** A person's initials on a soft avatar tint (--avatar-1…4, picked by id so it stays put). */
-const AVATAR_INK = ["--tag-blue-ink", "--tag-green-ink", "--tag-amber-ink", "--tag-purple-ink"];
-function Avatar({ id, name }: { id: string; name: string }) {
-  const n = [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % 4;
-  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
-  return (
-    <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-full text-[10px] leading-none font-semibold" style={{ background: `var(--avatar-${n + 1})`, color: `var(${AVATAR_INK[n]})` }}>
-      {initials}
-    </span>
-  );
-}
 
 /** An option: a soft tag-palette chip (fill + text at 4.5:1 or more), the same in every view. */
 export function OptionChip({ option }: { option: PropOption }) {
@@ -289,12 +285,31 @@ export const Cell = memo(function Cell({
   }
 });
 
+/** Display-only: the formula set as an equation, then its result. */
+function FormulaEquation({ ast, result }: { ast: FormulaAst; result: string }) {
+  const html = useMemo(() => {
+    try {
+      return katex.renderToString(formulaToLatex(ast), { throwOnError: true });
+    } catch {
+      return null;
+    }
+  }, [ast]);
+  return (
+    <span className="flex h-9 min-w-0 items-center gap-2 overflow-hidden px-2 text-ink-2">
+      {html ? <span className="shrink-0" dangerouslySetInnerHTML={{ __html: html }} /> : null}
+      <span className="num truncate">= {result}</span>
+    </span>
+  );
+}
+
 /** A value shown read-only: computed and automatic types, and any type where editing isn't allowed. */
 export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
   if (err) return <span className="flex h-9 items-center px-2 text-sm text-danger-ink" title={err}>Error</span>;
   if (prop.type === "relation") return <span className="flex h-9 min-w-0 items-center px-2"><RelationDisplay value={value} /></span>;
+  const f = prop.type === "formula" ? prop.config?.formula : undefined;
+  if (f?.latex && f.ast) return <FormulaEquation ast={f.ast as FormulaAst} result={typeof value === "number" ? formatNumber(value, f.format) : textOf(prop, value, { people: map })} />;
   if (prop.type === "number" || ((prop.type === "formula" || prop.type === "rollup") && typeof value === "number")) return <span className="flex h-9 items-center justify-end px-2"><NumberDisplay prop={prop} value={value} /></span>;
   if (prop.type === "formula" && typeof value === "boolean")
     return (
@@ -446,10 +461,13 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
     }
     setQ("");
   };
-  const create = async () => {
-    const name = q.trim();
-    if (!name) return;
-    const option: PropOption = { id: crypto.randomUUID().slice(0, 8), name, color: nextColor(prop.options), ...(prop.type === "status" ? { group: "todo" as const } : {}) };
+  const lib = useLibrary(open);
+  const kind = prop.type === "status" ? "status" : "select";
+  const query = q.trim().toLowerCase();
+  const inColumn = new Set(prop.options.map((o) => o.name.toLowerCase()));
+  const offered = lib.options.filter((l) => l.kind === kind && !inColumn.has(l.name.toLowerCase()) && l.name.toLowerCase().includes(query));
+  const known = lib.options.find((l) => l.kind === kind && l.name.toLowerCase() === query);
+  const add = async (option: PropOption) => {
     setQ("");
     await onOptions([...prop.options, option]);
     if (multi) onChange([...selected, option.id]);
@@ -458,12 +476,24 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
       setOpen(false);
     }
   };
+  // A workspace option is added to this column under a new id with its name, colour, group and creator.
+  const fromLibrary = (l: LibraryOption) => add({ id: crypto.randomUUID().slice(0, 8), name: l.name, color: l.color, ...(l.group ? { group: l.group } : {}), createdBy: l.createdBy, createdAt: l.createdAt });
+  const create = async () => {
+    const name = q.trim();
+    if (!name) return;
+    if (known) return fromLibrary(known);
+    await add({ id: crypto.randomUUID().slice(0, 8), name, color: nextColor(prop.options), ...(prop.type === "status" ? { group: "todo" as const } : {}) });
+  };
   return (
     <Picker
       label={label}
       open={open}
       setOpen={(o) => (setOpen(o), setQ(""))}
-      display={selected.map((id) => prop.options.find((o) => o.id === id)).filter((o): o is PropOption => Boolean(o)).map((o) => <OptionChip key={o.id} option={o} />)}
+      display={selected.map((id) => prop.options.find((o) => o.id === id)).filter((o): o is PropOption => Boolean(o)).map((o) => (
+        <OptionMenu key={o.id} prop={prop as AnyProp} option={o} onOptions={onOptions}>
+          <OptionChip option={o} />
+        </OptionMenu>
+      ))}
     >
       <PickSearch
         q={q}
@@ -480,24 +510,34 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
               ))
             : undefined
         }
-        placeholder={prop.options.length ? "Search or create an option" : "Type to create an option"}
+        placeholder={prop.options.length || offered.length ? "Search or create an option" : "Type to create an option"}
         label="Search or create an option"
       />
       <div className="flex max-h-64 flex-col overflow-y-auto">
         {shown.map((o) => (
-          <button key={o.id} type="button" className={pickItem} onClick={() => pick(o.id)} aria-pressed={selected.includes(o.id)}>
+          <button key={o.id} type="button" className={pickItem} title={createdText(o, lib.names)} onClick={() => pick(o.id)} aria-pressed={selected.includes(o.id)}>
             <span className="flex min-w-0 flex-1">
-              <OptionChip option={o} />
+              <OptionMenu prop={prop as AnyProp} option={o} onOptions={onOptions}>
+                <OptionChip option={o} />
+              </OptionMenu>
             </span>
-            {selected.includes(o.id) ? <IconCheck size={14} className="text-accent" /> : null}
+            {selected.includes(o.id) ? <IconCheck size={14} className="text-accent-text" /> : null}
           </button>
         ))}
-        {q.trim() && !exact ? (
+        {offered.length ? <p className="px-2 pt-2 pb-1 text-xs font-medium text-ink-3">Workspace</p> : null}
+        {offered.map((l) => (
+          <button key={l.id} type="button" className={pickItem} title={createdText(l, lib.names)} onClick={() => void fromLibrary(l)}>
+            <span className="flex min-w-0 flex-1">
+              <OptionChip option={{ id: l.id, name: l.name, color: l.color }} />
+            </span>
+          </button>
+        ))}
+        {q.trim() && !exact && !known ? (
           <button type="button" className={pickItem} onClick={() => void create()}>
             Create <OptionChip option={{ id: "new", name: q.trim(), color: nextColor(prop.options) }} />
           </button>
         ) : null}
-        {!shown.length && !q.trim() ? <p className="px-2 py-1.5 text-sm text-ink-3">No options yet.</p> : null}
+        {!shown.length && !offered.length && !q.trim() ? <p className="px-2 py-1.5 text-sm text-ink-3">No options yet.</p> : null}
       </div>
     </Picker>
   );
@@ -533,7 +573,7 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
               onClick={(e) => (e.stopPropagation(), router.push(`/people/${id}`))}
               className="flex min-w-0 items-center gap-1.5 underline-offset-2 hover:text-ink hover:underline"
             >
-              <Avatar id={id} name={names[i]} />
+              <Avatar seed={id} name={names[i]} size="xs" />
               <span className="truncate">{names[i]}</span>
             </span>
           ))}
@@ -551,7 +591,7 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
             ? value.map((id, i) => (
                 <PickChip key={id} name={names[i]} onRemove={() => onChange(value.length > 1 ? value.filter((x) => x !== id) : null)}>
                   <span className="inline-flex h-6 min-w-0 items-center gap-1.5 rounded-xs bg-hover pr-1.5 pl-0.5 text-sm text-ink">
-                    <Avatar id={id} name={names[i]} />
+                    <Avatar seed={id} name={names[i]} size="xs" />
                     <span className="truncate">{names[i]}</span>
                   </span>
                 </PickChip>
@@ -566,9 +606,9 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
           const on = value.includes(p.id);
           return (
             <button key={p.id} type="button" className={pickItem} aria-pressed={on} onClick={() => pick(p.id)}>
-              <Avatar id={p.id} name={p.name} />
+              <Avatar seed={p.id} name={p.name} size="xs" />
               <span className="flex-1 truncate">{p.name}</span>
-              {on ? <IconCheck size={14} className="text-accent" /> : null}
+              {on ? <IconCheck size={14} className="text-accent-text" /> : null}
             </button>
           );
         })}

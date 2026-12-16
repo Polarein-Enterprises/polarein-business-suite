@@ -116,3 +116,9 @@ test("resolveTable: by id, by unique title, ambiguous titles are an error", () =
   assert.deepEqual(resolveTable(t, "Inline table"), { error: "More than one table is called Inline table — pick it from the list." });
   assert.equal(resolveTable(t, "Nope"), null);
 });
+
+test("a direct expression needs no input variables, and no name", () => {
+  assert.equal(val([fx("a", "Calc1", "12*4+3")], "a").value, 51);
+  assert.equal(val([fx("a", "", "12*4+3")], "a").value, 51);
+  assert.equal(val([fx("a", "", "sqrt(16) + 2^3")], "a").value, 12);
+});

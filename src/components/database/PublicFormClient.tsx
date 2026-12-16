@@ -20,6 +20,9 @@ export function PublicFormClient({
   title,
   description,
   thankYou,
+  submitLabel,
+  redirectUrl,
+  people,
   tableTitle,
   fields,
 }: {
@@ -27,12 +30,17 @@ export function PublicFormClient({
   title: string;
   description: string | null;
   thankYou: string;
+  submitLabel: string;
+  redirectUrl: string | null;
+  people: { id: string; name: string }[];
   tableTitle: string;
   fields: PublicField[];
 }) {
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [fileMap, setFileMap] = useState<Record<string, File[]>>({});
   const [hp, setHp] = useState("");
+  // Answers sent sooner than 3 s after the page loaded are treated as spam by the server.
+  const [loadedAt, setLoadedAt] = useState(() => Date.now());
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -45,6 +53,7 @@ export function PublicFormClient({
     start(async () => {
       const fd = new FormData();
       fd.set("_hp", hp);
+      fd.set("_t", String(loadedAt));
       const serialized: Record<string, unknown> = {};
       for (const { prop } of fields) {
         const raw = values[prop.id];
@@ -67,9 +76,13 @@ export function PublicFormClient({
       }
 
       const res = await fetch(`/api/forms/${token}/submit`, { method: "POST", body: fd });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; thankYou?: string };
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; thankYou?: string; redirectUrl?: string | null };
       if (!res.ok || !data.ok) {
         setError(data.error ?? "Couldn't submit your response.");
+        return;
+      }
+      if (data.redirectUrl && /^https:\/\//i.test(data.redirectUrl)) {
+        window.location.assign(data.redirectUrl);
         return;
       }
       setDone(data.thankYou || thankYou);
@@ -86,7 +99,7 @@ export function PublicFormClient({
           <IconCheck size={20} className="mt-0.5 shrink-0 text-success-ink" aria-hidden />
           <span className="min-w-0">{done}</span>
         </p>
-        <Button variant="ghost" onClick={() => setDone(null)} className="-ml-3">
+        <Button variant="ghost" onClick={() => (setDone(null), setLoadedAt(Date.now()))} className="-ml-3">
           Submit another response
         </Button>
       </div>
@@ -149,6 +162,21 @@ export function PublicFormClient({
                   </option>
                 ))}
               </select>
+            ) : prop.type === "person" ? (
+              <select
+                id={`fld-${prop.id}`}
+                required={f.required}
+                value={Array.isArray(val) ? ((val as string[])[0] ?? "") : ""}
+                onChange={(e) => setVal(prop.id, e.target.value ? [e.target.value] : null)}
+                className={cx(fieldClass, "border-line-input h-11 px-3 text-base sm:h-9 sm:px-2.5")}
+              >
+                <option value="">Choose…</option>
+                {people.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
             ) : prop.type === "multi_select" ? (
               <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
                 {prop.options.map((o) => {
@@ -177,13 +205,13 @@ export function PublicFormClient({
                   type="file"
                   accept={FORM_UPLOAD_EXT.map((x) => `.${x}`).join(",")}
                   required={f.required}
-                  multiple={(prop.config?.files?.max ?? 10) > 1}
+                  multiple={Math.min(prop.config?.files?.max ?? 5, 5) > 1}
                   aria-describedby={`fld-${prop.id}-limits`}
                   onChange={(e) => setFileMap((prev) => ({ ...prev, [prop.id]: [...(e.target.files ?? [])] }))}
                   className="min-w-0 text-sm text-ink-2 file:mr-3 file:h-8 file:rounded-sm file:border file:border-line-strong file:bg-surface-raised file:px-3 file:text-sm file:font-medium file:text-ink file:shadow-xs hover:file:bg-hover"
                 />
                 <p id={`fld-${prop.id}-limits`} className="text-sm text-ink-3">
-                  {FORM_UPLOAD_EXT.map((x) => x.toUpperCase()).join(", ")}. Up to {MAX_UPLOAD_BYTES / 1024 / 1024} MB in total.
+                  {FORM_UPLOAD_EXT.map((x) => x.toUpperCase()).join(", ")}. Up to {Math.min(prop.config?.files?.max ?? 5, 5)} files, {MAX_UPLOAD_BYTES / 1024 / 1024} MB in total.
                 </p>
               </>
             ) : (
@@ -210,7 +238,7 @@ export function PublicFormClient({
 
       <div className="pt-2">
         <Button type="submit" variant="primary" size="lg" disabled={pending} className="max-sm:w-full">
-          {pending ? "Submitting…" : "Submit"}
+          {pending ? "Submitting…" : submitLabel || "Submit"}
         </Button>
       </div>
     </form>

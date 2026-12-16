@@ -15,6 +15,9 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 const skip = !process.env.DATABASE_URL;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
 process.env.MEETINGS_DATA_DIR = tmp;
+process.env.NEXT_PUBLIC_COLLAB_URL = "ws://127.0.0.1:9"; // the notes page write fails fast; the real collab server on :1234 is never touched
+process.env.COLLAB_APPEND_TIMEOUT_MS = "1500";
+process.env.COLLAB_SECRET ??= "y".repeat(40);
 delete process.env.ANTHROPIC_API_KEY; // the first half of the test has no key at all
 delete process.env.ANTHROPIC_BASE_URL;
 
@@ -28,14 +31,10 @@ const fake = createServer((req, res) => {
     const refs = [...String(j.system[1].text).matchAll(/\[(t\d+)\]/g)].map((m) => m[1]);
     const input = {
       title: "Sprint retro",
-      tldr: "Retro agreed two experiments.",
-      overview: "The team looked back on the sprint.",
-      topics: [{ title: "Went well", points: [{ text: "Demo landed", segment_ids: refs.slice(0, 1) }] }],
+      headlines: [{ heading: "The demo landed", bullets: [{ text: "Demo landed", segment_ids: refs.slice(0, 1) }] }],
       decisions: [{ text: "Try pairing on reviews", segment_ids: refs.slice(0, 1) }],
       action_items: [{ text: "Set up review pairing", owner_name: "Bob", priority: "high", project_hint: "ZZ team B", due_date: "2026-12-20", segment_ids: refs.slice(0, 1) }],
-      open_questions: [],
-      follow_ups: [],
-      sections: [{ title: "What went well", items: [{ text: "Demo landed", segment_ids: [] }] }],
+      key_facts: [{ text: "What went well: the demo", segment_ids: [] }],
     };
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: "submit_meeting_notes", input }], usage: { input_tokens: 10, output_tokens: 5 } }));
   });
@@ -101,9 +100,9 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     const cur = (await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true))))[0];
     assert.equal(cur.status, "ready");
     assert.equal(cur.noteKind, "retro");
-    assert.equal(cur.tldr, "Retro agreed two experiments.");
-    assert.equal(cur.topics[0].title, "Went well");
-    assert.equal(cur.sections[0].title, "What went well");
+    assert.equal(cur.tldr, "The demo landed");
+    assert.equal(cur.topics[0].title, "The demo landed");
+    assert.equal(cur.sections[0].title, "Key facts");
     assert.deepEqual(cur.decisions.map((d) => d.text), ["Try pairing on reviews", "Use pairing on reviews"], "AI decision, then the manual one carried over");
     assert.ok(cur.keyPoints.some((k) => k.manual && k.text === "Sprint felt long"));
     assert.match(calls[0], /submit_meeting_notes/);

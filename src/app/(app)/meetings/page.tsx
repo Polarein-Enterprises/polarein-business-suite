@@ -10,7 +10,9 @@ import { db, schema } from "@/server/db";
 import { pageLevel } from "@/server/meetings/core";
 import { and, eq } from "drizzle-orm";
 import { homeRails, teamspaceChoices } from "@/server/meetings/home";
+import { readSettings } from "@/lib/appearance";
 import { PLATFORM_IDS } from "@/lib/integrations";
+import type { PlatformChoice } from "@/components/meetings/start/PlatformPicker";
 import { canManageOrg } from "@/lib/org";
 import { platformStates } from "@/server/meetings/platforms";
 import { getCurrentUser } from "@/server/session";
@@ -86,12 +88,16 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
       defaultAttendeeIds: t.defaultAttendeeIds,
     }));
   const platformList = canStart ? await platformStates({ workspaceId: user.workspaceId, userId: user.id, email: user.email }) : [];
+  // Their own choice (account setting) if it is still on, else the organisation's default if it is on, else the first one that is.
+  const mine = String(readSettings(user.settings)["meetings.platform"] ?? "");
+  const startPlatform = platformList.some((p) => p.id === mine) ? (mine as PlatformChoice) : platformList.some((p) => p.id === settings.defaultPlatform) ? settings.defaultPlatform : (platformList[0]?.id ?? "none");
   const live = liveList?.ok ? liveList.data.items : [];
   const upcoming = upcomingList?.ok ? upcomingList.data.items : [];
 
   return (
     <MeetingsHome
-      key={JSON.stringify([filter, startContext, scheduleContext])}
+      key={JSON.stringify([filter, startContext, scheduleContext, sp.new, sp.schedule])}
+      openDialog={canStart ? (sp.new === "1" ? "start" : sp.schedule === "1" ? "schedule" : null) : null}
       meId={user.id}
       filter={filter}
       pageTitle={one(sp.pt) ?? null}
@@ -114,9 +120,10 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
         timeZone,
         aiReady: await aiConfigured(user.workspaceId),
         platforms: platformList,
-        defaultPlatform: settings.defaultPlatform,
+        defaultPlatform: startPlatform,
         isAdmin: canManageOrg(user.role),
         teamspaces,
+        notetaker: { enabled: settings.notetakerEnabled, name: settings.notetakerName },
       }}
     />
   );

@@ -551,7 +551,7 @@ function FormView({ c }: { c: Config }) {
                     {p.name}
                     {req ? <span className="font-normal text-ink-3"> (required)</span> : null}
                   </span>
-                  <span className={cx("rounded-sm border bg-field shadow-xs transition-[border-color,box-shadow] focus-within:border-accent focus-within:outline-3 focus-within:outline-offset-0 focus-within:outline-accent-soft", missing.includes(p.id) ? "border-danger" : "border-line-input")}>
+                  <span className={cx("rounded-sm border bg-field shadow-xs transition-[border-color,box-shadow] focus-within:border-accent focus-within:outline-3 focus-within:outline-offset-0 focus-within:outline-(--accent-ring)", missing.includes(p.id) ? "border-danger" : "border-line-input")}>
                     {p.type === "title" ? (
                       <input value={(draft[p.id] as string) ?? ""} onChange={(e) => setDraft({ ...draft, [p.id]: e.target.value })} aria-required={req} className="h-9 w-full bg-transparent px-2 text-ink outline-none" />
                     ) : (

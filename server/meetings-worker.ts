@@ -2,7 +2,7 @@
  * PBS-7.3 meetings worker: runs meeting_jobs inside the collab process (started from server/collab.ts), like
  * server/recurrence.ts. Claims due jobs with FOR UPDATE SKIP LOCKED (safe with two processes), runs up to 4 at once,
  * and schedules the periodic ones: the stale check every minute, audio reminders hourly (they only act on dates
- * that are due and repeat per the reminder interval), the Trash purge daily.
+ * that are due and repeat per the reminder interval), the Trash purge daily, the Polarein Notetaker scheduler every 15 s (MT-23).
  * A handler throws RetryLater to run again later; any other error counts a try (1, 5, 15 minutes; failed after 3).
  * A job left "running" for 30 minutes (process died) is queued again.
  */
@@ -39,17 +39,27 @@ async function handle(job: Job) {
       return admin.removeAudioFiles(p.recordingId);
     case "purge":
       return admin.purgeMeetings();
-    case "voice_embed":
+    case "voice_profile":
       return jobs.embedVoiceProfile(p.profileId);
     default:
       throw new Error(`Unknown job kind ${job.kind}`);
   }
 }
 
+/** Jobs of one workspace only (MEETINGS_JOBS_WORKSPACE). DB tests set it so they never run a real user's job against their fakes. */
+function scopeFilter() {
+  const ws = process.env.MEETINGS_JOBS_WORKSPACE;
+  if (!ws) return sql``;
+  return sql` and exists (select 1 from meetings m where m.workspace_id = ${ws}::uuid and m.id::text in (
+    j.payload->>'meetingId',
+    (select s.meeting_id::text from meeting_summaries s where s.id::text = j.payload->>'summaryId'),
+    (select r.meeting_id::text from recordings r where r.id::text = j.payload->>'recordingId')))`;
+}
+
 async function claim(): Promise<Job | null> {
   const rows = await db.execute<Job>(sql`
     update meeting_jobs set status = 'running', locked_at = now(), updated_at = now()
-    where id = (select id from meeting_jobs where status = 'queued' and run_at <= now() order by run_at limit 1 for update skip locked)
+    where id = (select j.id from meeting_jobs j where j.status = 'queued' and j.run_at <= now()${scopeFilter()} order by j.run_at limit 1 for update skip locked)
     returning id, kind, payload, attempts`);
   return [...rows][0] ?? null;
 }
@@ -93,6 +103,7 @@ export function startMeetingsWorker(every = 2000) {
   let lastStale = 0;
   let lastHourly = 0;
   let lastDaily = 0;
+  let lastNotetaker = 0;
   const tick = async () => {
     if (busy) return;
     busy = true;
@@ -101,6 +112,7 @@ export function startMeetingsWorker(every = 2000) {
       if (now - lastStale >= 60_000) (lastStale = now), await enqueue(db, "stale_check", {}, { dedupe: "stale_check" });
       if (now - lastHourly >= 3600_000) (lastHourly = now), await enqueue(db, "audio_reminders", {}, { dedupe: "audio_reminders" });
       if (now - lastDaily >= 86_400_000) (lastDaily = now), await enqueue(db, "purge", {}, { dedupe: "purge" });
+      if (now - lastNotetaker >= 15_000) (lastNotetaker = now), await (await import("../src/server/meetings/notetaker")).notetakerTick().catch((e) => console.error("[notetaker]", e instanceof Error ? e.message : e));
       await drain();
     } catch (e) {
       console.error("[meetings]", e);
@@ -109,5 +121,7 @@ export function startMeetingsWorker(every = 2000) {
     }
   };
   void tick();
+  // Notes written before they were pages get their page once (the collab server is listening by now).
+  setTimeout(() => void import("../src/server/meetings/summary").then((m) => m.backfillNotesPages()).catch((e) => console.error("[meetings] notes pages:", e instanceof Error ? e.message : e)), 15_000);
   return setInterval(tick, every);
 }

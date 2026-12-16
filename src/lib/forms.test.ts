@@ -164,3 +164,43 @@ test("hidden pre-fills saved as option labels map to option ids (any case); ids 
   assert.deepEqual(run(undefined, undefined, "a"), { ok: true, title: "", cells: { m: ["a"] } });
   assert.equal(run("Medium", undefined, undefined).ok, false);
 });
+
+import { FORM_CLOSED, FORM_MIN_FILL_MS, formIsOpen, httpsUrl, isSpamAnswer } from "./forms";
+
+test("PBS-7.2 TB-11 form is open only while status, date, limit and table allow", () => {
+  const f = { status: "open", acceptUntil: null, maxSubmissions: null, submissionsCount: 0 };
+  const now = new Date("2026-06-01T10:00:00Z");
+  assert.equal(formIsOpen(f, { now }), true);
+  assert.equal(formIsOpen({ ...f, status: "draft" }, { now }), false);
+  assert.equal(formIsOpen({ ...f, status: "closed" }, { now }), false);
+  assert.equal(formIsOpen({ ...f, acceptUntil: new Date("2026-06-01T09:59:00Z") }, { now }), false, "closes on its date");
+  assert.equal(formIsOpen({ ...f, acceptUntil: new Date("2026-06-02T00:00:00Z") }, { now }), true);
+  assert.equal(formIsOpen({ ...f, maxSubmissions: 3, submissionsCount: 3 }, { now }), false, "closes after N answers");
+  assert.equal(formIsOpen({ ...f, maxSubmissions: 3, submissionsCount: 2 }, { now }), true);
+  assert.equal(formIsOpen(f, { now, tableDeleted: true }), false, "table in Trash");
+  assert.equal(FORM_CLOSED, "This form is no longer taking answers.");
+});
+
+test("PBS-7.2 TB-11 redirect is https only, notify list at most 20, person questions on members forms only", () => {
+  assert.equal(httpsUrl.safeParse("https://example.com/thanks").success, true);
+  for (const bad of ["http://example.com", "javascript:alert(1)", "example.com", "//x.com"]) assert.equal(httpsUrl.safeParse(bad).success, false, bad);
+  const base = { title: "T", thankYou: "ok", fields: [] };
+  const id = () => crypto.randomUUID();
+  assert.equal(formUpdateSchema.safeParse({ ...base, notifyUserIds: Array.from({ length: 20 }, id) }).success, true);
+  assert.equal(formUpdateSchema.safeParse({ ...base, notifyUserIds: Array.from({ length: 21 }, id) }).success, false);
+  assert.equal(formUpdateSchema.safeParse({ ...base, name: "x".repeat(81) }).success, false);
+  assert.equal(formUpdateSchema.safeParse({ ...base, submitLabel: "x".repeat(31) }).success, false);
+  assert.equal(formUpdateSchema.safeParse({ ...base, maxSubmissions: 0 }).success, false);
+  assert.equal(isFormEligibleProp({ type: "person" }), false);
+  assert.equal(isFormEligibleProp({ type: "person" }, "members"), true);
+  for (const t of ["relation", "rollup", "formula", "created_time"] as const) assert.equal(isFormEligibleProp({ type: t }, "members"), false, t);
+  for (const t of ["text", "number", "select", "multi_select", "status", "date", "checkbox", "url", "email", "phone", "files"] as const) assert.equal(isFormEligibleProp({ type: t }), true, t);
+});
+
+test("PBS-7.2 TB-11 spam: honeypot, or an answer under 3 seconds after the page loaded", () => {
+  const now = 1_000_000;
+  assert.equal(isSpamAnswer("", now - FORM_MIN_FILL_MS - 1, now), false);
+  assert.equal(isSpamAnswer("bot", now - 60_000, now), true);
+  assert.equal(isSpamAnswer("", now - 2000, now), true);
+  assert.equal(isSpamAnswer("", Number.NaN, now), true);
+});

@@ -136,11 +136,14 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
             <TeamspaceMeetings teamspaceId={ts.id} initial={meetings} timeZone={timeZone} canAdd={editable && me.role !== "guest"} />
           </Section>
 
-          <Section title="Pages">
-            <div className="-mx-2.5">
-              <TeamspacePages ts={ts} rows={pages} />
-            </div>
-          </Section>
+          {/* The sidebar shows this same tree (and its "+") from 1180 px; only the rail and phones need it here. */}
+          <div className="sb-full:hidden">
+            <Section title="Pages">
+              <div className="-mx-2.5">
+                <TeamspacePages ts={ts} rows={pages} />
+              </div>
+            </Section>
+          </div>
         </div>
 
         <div className="flex min-w-0 flex-col gap-8">

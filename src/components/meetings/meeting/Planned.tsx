@@ -12,7 +12,7 @@ import { Field, Input, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk } from "@/components/ui/icons";
 import { beginScheduledMeeting, updateMeetingDetails } from "@/server/meeting-actions";
-import { acquireCapture, canRecordOnline, hasMicrophone, NO_MIC, ONLINE_NEEDS_CHROME, setPendingCapture, type CaptureMode } from "../live/capture";
+import { acquireCapture, hasMicrophone, NO_MIC, setPendingCapture, type CaptureMode } from "../live/capture";
 import { dayKey } from "../list/group";
 import { zonedToUtc } from "../list/sections";
 import { act, type View } from "./shared";
@@ -88,7 +88,7 @@ function RescheduleForm({ view, fail, onClose, onDone }: { view: View; fail: (m:
 
 export function BeginDialog({ view, consentText, open, onOpenChange }: { view: View; consentText: string; open: boolean; onOpenChange: (o: boolean) => void }) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Begin recording" description="Recording starts now and the meeting moves to live." className="max-w-lg">
+    <Dialog open={open} onOpenChange={onOpenChange} title="Start recording" description="Recording starts now and the meeting moves to live." className="max-w-lg">
       <BeginForm view={view} consentText={consentText} onDone={() => onOpenChange(false)} />
     </Dialog>
   );
@@ -97,7 +97,7 @@ export function BeginDialog({ view, consentText, open, onOpenChange }: { view: V
 function BeginForm({ view, consentText, onDone }: { view: View; consentText: string; onDone: () => void }) {
   const router = useRouter();
   const ids = useId();
-  const [online] = useState(canRecordOnline);
+  const online = true; // online records the microphone; call audio is added from the live view
   const [mode, setMode] = useState<CaptureMode>(view.meeting.mode === "online" && online ? "online" : "in_person");
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState<"rec" | "notes" | null>(null);
@@ -137,11 +137,10 @@ function BeginForm({ view, consentText, onDone }: { view: View; consentText: str
             <input type="radio" name={ids} checked={mode === v} disabled={v === "online" && !online} onChange={() => setMode(v)} className="mt-0.5 size-4 accent-(--accent)" />
             <span className="flex flex-col">
               <span className="font-medium text-ink">{v === "in_person" ? "In person" : "Online call"}</span>
-              <span className="text-ink-3">{v === "in_person" ? "This device's microphone" : "The meeting tab and your microphone"}</span>
+              <span className="text-ink-3">{v === "in_person" ? "This device's microphone" : "Your microphone; add the call's audio while recording"}</span>
             </span>
           </label>
         ))}
-        {!online ? <p className="text-sm text-ink-3">{ONLINE_NEEDS_CHROME}</p> : null}
       </fieldset>
       <div className="flex flex-col gap-3 border-t border-line-faint pt-3">
         <p className="text-sm text-ink-2">{consentText}</p>
@@ -164,7 +163,7 @@ function BeginForm({ view, consentText, onDone }: { view: View; consentText: str
           <Button variant="ghost">Cancel</Button>
         </DialogClose>
         <Button type="submit" variant="primary" disabled={!consent || Boolean(busy)}>
-          {busy === "rec" ? "Starting…" : "Begin recording"}
+          {busy === "rec" ? "Starting…" : "Start recording"}
         </Button>
       </div>
     </form>

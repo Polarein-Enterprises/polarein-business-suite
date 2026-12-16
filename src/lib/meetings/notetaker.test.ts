@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MEETING_DEFAULTS } from "./settings";
+import { botConfigured, dueForDispatch, LEAD_MS, MAX_AUTO_TRIES, noBotReason, notetakerView, notetakerWanted, overdue, readNt, type DueInput, type Nt } from "./notetaker";
+
+test("notetaker is off by default; needs VEXA_API_URL", () => {
+  assert.equal(MEETING_DEFAULTS.notetakerEnabled, false);
+  assert.equal(botConfigured({}), false);
+  assert.equal(botConfigured({ VEXA_API_URL: " " }), false);
+  assert.equal(botConfigured({ VEXA_API_URL: "http://x" }), true);
+});
+
+const on = { notetakerEnabled: true, notetakerName: "Polarein Notetaker" };
+const off = { ...on, notetakerEnabled: false };
+const start = new Date("2026-12-20T10:00:00Z");
+const meet = (o: Partial<DueInput> = {}): DueInput => ({ status: "scheduled", mode: "online", platform: "google_meet", joinUrl: "https://meet.google.com/abc-defg-hij", heldAt: start, scheduledEnd: new Date(start.getTime() + 30 * 60_000), options: {}, ...o });
+const at = (ms: number) => new Date(start.getTime() + ms);
+const nt = (o: Partial<Nt>): Nt => ({ state: "failed", since: start.toISOString(), attempts: 1, ...o });
+
+test("the bot is sent a minute before the start, not earlier, and not after the end", () => {
+  assert.equal(dueForDispatch(at(-LEAD_MS - 1000), meet(), on), false);
+  assert.equal(dueForDispatch(at(-LEAD_MS), meet(), on), true);
+  assert.equal(dueForDispatch(at(5 * 60_000), meet(), on), true); // late planned start still joins
+  assert.equal(dueForDispatch(at(30 * 60_000), meet(), on), false);
+  assert.equal(dueForDispatch(at(-1000), meet({ scheduledEnd: null }), on), true); // no end: treated as an hour
+  assert.equal(dueForDispatch(at(61 * 60_000), meet({ scheduledEnd: null }), on), false);
+});
+
+test("in-person, phone and link-less meetings never get a bot", () => {
+  assert.match(noBotReason(meet({ mode: "in_person", joinUrl: null }), on)!, /never get/);
+  assert.match(noBotReason(meet({ mode: "phone_call" }), on)!, /never get/);
+  assert.match(noBotReason(meet({ joinUrl: null }), on)!, /no video link/);
+  assert.equal(dueForDispatch(at(0), meet({ mode: "in_person" }), on), false);
+});
+
+test("the switches: the meeting's own choice beats the organisation's default", () => {
+  assert.equal(notetakerWanted({}, on), true);
+  assert.equal(notetakerWanted({}, off), false);
+  assert.equal(notetakerWanted({ notetaker: false }, on), false);
+  assert.equal(notetakerWanted({ notetaker: true }, off), true);
+  assert.equal(dueForDispatch(at(0), meet({ options: { notetaker: false } }), on), false);
+  assert.equal(dueForDispatch(at(0), meet(), off), false);
+  assert.equal(dueForDispatch(at(0), meet({ options: { notetaker: true } }), off), true);
+});
+
+test("platforms: Meet and Teams always; Zoom and Jitsi only when the service is set up for them; others never", () => {
+  const p = (zoom: boolean, jitsi: boolean) => ({ google_meet: true as const, teams: true as const, zoom, jitsi });
+  assert.equal(noBotReason(meet({ platform: "teams" }), on, p(false, false)), null);
+  assert.match(noBotReason(meet({ platform: "zoom" }), on, p(false, false))!, /can't join/);
+  assert.equal(noBotReason(meet({ platform: "zoom" }), on, p(true, false)), null);
+  assert.equal(noBotReason(meet({ platform: "jitsi" }), on, p(false, true)), null);
+  assert.match(noBotReason(meet({ platform: "webex" }), on, p(true, true))!, /can't join/);
+});
+
+test("retries: a failed join is tried again after its wait, up to three times; a started or left bot is not resent", () => {
+  const retry = (o: Partial<Nt>) => dueForDispatch(at(2 * 60_000), meet({ options: { nt: nt(o) } }), on);
+  assert.equal(retry({ retryAt: at(3 * 60_000).toISOString() }), false);
+  assert.equal(retry({ retryAt: at(60_000).toISOString() }), true);
+  assert.equal(retry({ attempts: MAX_AUTO_TRIES }), false);
+  for (const state of ["requested", "lobby", "in_call", "left", "removed", "skipped"] as const) assert.equal(retry({ state }), false);
+});
+
+test("a bot still outside long after the planned end gives up", () => {
+  assert.equal(overdue(at(30 * 60_000 + 14 * 60_000), meet()), false);
+  assert.equal(overdue(at(30 * 60_000 + 16 * 60_000), meet()), true);
+});
+
+test("what the meeting page shows: state label, Retry only when it can, Remove only while the bot is there", () => {
+  const v = (o: Partial<DueInput>) => notetakerView(meet(o), on);
+  assert.equal(v({}).state, null);
+  assert.equal(v({ options: { nt: nt({ state: "lobby" }) } }).label, "Waiting to be let in");
+  assert.deepEqual([v({ options: { nt: nt({ state: "lobby" }) } }).canRemove, v({ options: { nt: nt({ state: "lobby" }) } }).canRetry], [true, false]);
+  assert.deepEqual([v({ options: { nt: nt({ state: "failed" }) } }).canRemove, v({ options: { nt: nt({ state: "failed" }) } }).canRetry], [false, true]);
+  assert.equal(v({ status: "ready", options: { nt: nt({ state: "left" }) } }).canRetry, false);
+  assert.equal(v({ mode: "in_person", joinUrl: null }).eligible, false);
+  assert.equal(readNt({ nt: { state: "bogus" } }), null);
+});

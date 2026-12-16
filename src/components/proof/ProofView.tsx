@@ -16,7 +16,7 @@ import type { Proof } from "@/server/proof";
 import { formatTime, pinVisibleAt, toBasisPoints } from "@/lib/proof";
 import { uploadFile } from "@/lib/upload-client";
 import { Button } from "@/components/ui/Button";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass as sharedSelect } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 
 type Version = Proof["versions"][number];
@@ -24,7 +24,7 @@ type Pin = Version["pins"][number];
 type Spot = { x: number; y: number; timeMs: number | null; page: number | null };
 
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3];
-const selectClass = cx(fieldClass, "border-line-input h-8 px-2 text-sm min-[768px]:w-auto");
+const selectClass = cx(sharedSelect, "min-[768px]:w-auto");
 const day = (iso: string) => new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
 const where = (p: { timeMs: number | null; page: number | null }) => (p.timeMs !== null ? ` · ${formatTime(p.timeMs)}` : p.page !== null ? ` · page ${p.page}` : "");
 
@@ -286,7 +286,7 @@ function Stage({
         <span
           aria-hidden
           style={{ left: `${draft.x / 100}%`, top: `${draft.y / 100}%` }}
-          className="absolute flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-dashed border-accent bg-overlay text-sm text-accent shadow-sm"
+          className="absolute flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-dashed border-accent bg-overlay text-sm text-accent-text shadow-sm"
         >
           +
         </span>

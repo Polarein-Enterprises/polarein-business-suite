@@ -51,8 +51,9 @@ export function splitLong<T extends Seg>(seg: T, max = 400): T[] {
  * Echo (spec Recording logic 8): an "us" line is suppressed when it overlaps a "them" line by at least half its
  * length and shares at least 80% of its words.
  */
-export function echoIds(segs: { id: string; speakerLabel: string; startMs: number; endMs: number; text: string }[]): string[] {
-  const them = segs.filter((s) => s.speakerLabel === "them");
+export function echoIds(segs: { id: string; speakerLabel: string; channel?: string; startMs: number; endMs: number; text: string }[]): string[] {
+  // The meeting tab is "them" even once live speaker labels (speaker_1...) replace that word.
+  const them = segs.filter((s) => s.speakerLabel === "them" || s.channel === "tab");
   const out: string[] = [];
   for (const us of segs) {
     if (us.speakerLabel !== "us") continue;
@@ -98,6 +99,8 @@ export function speakerName(label: string, owners: Map<string, string>, mode: st
   if (label === "us") return recorderName ?? "Us";
   if (label === "them") return "Them";
   if (label === "room") return "Room";
+  const mic = /^mic_(\d+)$/.exec(label)?.[1]; // another voice at the recorder's own microphone
+  if (mic) return `Speaker ${mic}`;
   const n = /^speaker_(\d+)$/.exec(label)?.[1];
   if (n) return mode === "online" || mode === "phone_call" ? `Client speaker ${n}` : `Speaker ${n}`;
   return "Unknown speaker";
@@ -105,7 +108,7 @@ export function speakerName(label: string, owners: Map<string, string>, mode: st
 
 /** Our label for a provider's speaker on a channel (spec Live logic 3). */
 export function labelFor(channel: "mic" | "tab" | "upload", mode: string, providerSpeaker?: string): string {
-  if (mode === "online") return channel === "tab" ? "them" : "us";
+  if (mode === "online") return channel === "tab" ? (providerSpeaker && /^speaker_\d+$/.test(providerSpeaker) ? providerSpeaker : "them") : "us";
   if (providerSpeaker) return /^speaker_\d+$/.test(providerSpeaker) ? providerSpeaker : `speaker_${providerSpeaker}`;
   return channel === "upload" ? "unknown" : "room";
 }

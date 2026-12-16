@@ -9,6 +9,13 @@ import { hintOf, providerDef, type ProviderDef } from "../lib/integrations";
 import { db, schema } from "./db";
 import { open, seal } from "./secret-box";
 
+/** The Messages endpoint. ANTHROPIC_BASE_URL may be a base (https://api.anthropic.com, as the SDKs and Claude Code set it) or the full endpoint. */
+export const messagesUrl = () => {
+  const b = (process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com").replace(/\/+$/, "");
+  return b.endsWith("/v1/messages") ? b : `${b}/v1/messages`;
+};
+
+
 const { integrationCredentials: ic, auditLog } = schema;
 type Provider = (typeof schema.INTEGRATION_PROVIDERS)[number];
 type Fetch = typeof fetch;
@@ -33,7 +40,7 @@ function savedValues(row: Row | null): Record<string, string> | "unreadable" | n
   return out;
 }
 
-const complete = (def: ProviderDef, v: Record<string, string>) => def.fields.every((f) => Boolean(v[f.key]));
+const complete = (def: ProviderDef, v: Record<string, string>) => def.fields.every((f) => f.optional || Boolean(v[f.key]));
 const envValues = (def: ProviderDef, env: Record<string, string | undefined>) => Object.fromEntries(def.fields.flatMap((f) => (f.env && env[f.env] ? [[f.key, env[f.env]!]] : [])));
 
 /** What the app should use for this provider right now: saved credential, else environment, else null. */
@@ -44,6 +51,23 @@ export async function getCredential(workspaceId: string, provider: string, env: 
   if (saved && saved !== "unreadable" && complete(def, saved)) return { values: saved, source: "saved" };
   const e = envValues(def, env);
   return complete(def, e) ? { values: e, source: "env" } : null;
+}
+
+/** A video provider is on unless an admin switched it off (publicConfig._disabled). Not having a key is a different state: see the adapters' availability. */
+export async function isEnabled(workspaceId: string, provider: string): Promise<boolean> {
+  return (await rowOf(workspaceId, provider))?.publicConfig._disabled !== true;
+}
+
+export async function setEnabled(workspaceId: string, actorId: string, provider: string, enabled: boolean) {
+  const def = providerDef(provider);
+  if (!def || def.group !== "video") throw new IntegrationError("Unknown meeting provider.");
+  const row = await rowOf(workspaceId, provider);
+  const pub = { ...(row?.publicConfig ?? {}) };
+  if (enabled) delete pub._disabled;
+  else pub._disabled = true;
+  if (row) await db.update(ic).set({ publicConfig: pub, updatedBy: actorId, updatedAt: new Date() }).where(eq(ic.id, row.id));
+  else await db.insert(ic).values({ workspaceId, provider: provider as Provider, publicConfig: pub, status: "saved", updatedBy: actorId });
+  await db.insert(auditLog).values({ workspaceId, actorId, action: enabled ? "integration.enable" : "integration.disable", detail: { provider } });
 }
 
 /* The browser's view --------------------------------------------------------------------------------------- */
@@ -57,6 +81,8 @@ export type IntegrationView = {
   usedBy: string;
   connectable: boolean;
   testable: boolean;
+  /** Video providers only: false when an admin switched it off. */
+  enabled: boolean;
   /** empty: nothing; saved: values in the database; env: only an environment variable; unreadable: sealed under another APP_SECRET. */
   state: "empty" | "saved" | "env" | "unreadable";
   fields: FieldView[];
@@ -85,6 +111,7 @@ export async function listIntegrations(workspaceId: string, env: Record<string, 
       usedBy: def.usedBy,
       connectable: Boolean(def.connectable),
       testable: def.testable,
+      enabled: row?.publicConfig._disabled !== true,
       state,
       fields: def.fields.map((f) => {
         // A secret's value is never put in the view, only whether it is set and its last 4 characters.
@@ -111,7 +138,7 @@ export async function saveIntegration(workspaceId: string, actorId: string, prov
   const prev = savedValues(row);
   const old = prev && prev !== "unreadable" ? prev : {};
   const hints = { ...((row?.publicConfig._hints ?? {}) as Record<string, string>) };
-  const pub: Record<string, unknown> = {};
+  const pub: Record<string, unknown> = row?.publicConfig._disabled ? { _disabled: true } : {};
   const sec: Record<string, string> = {};
   for (const f of def.fields) {
     const given = (input[f.key] ?? "").trim();
@@ -124,6 +151,7 @@ export async function saveIntegration(workspaceId: string, actorId: string, prov
     } else pub[f.key] = v;
   }
   if (def.id === "jitsi" && pub.baseUrl && !/^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(String(pub.baseUrl))) throw new IntegrationError("The Jitsi address must start with https://");
+  if (def.id === "jitsi" && Boolean(pub.appId) !== Boolean(sec.appSecret)) throw new IntegrationError("Enter both the JWT app ID and the JWT app secret, or neither.");
   const set = {
     publicConfig: { ...pub, _hints: hints },
     secretSealed: Object.keys(sec).length ? seal(JSON.stringify(sec)) : null,
@@ -148,12 +176,11 @@ export async function removeIntegration(workspaceId: string, actorId: string, pr
 /* Provider calls: tokens, and the harmless "test connection" ------------------------------------------------- */
 
 export const ENDPOINTS = {
-  anthropicModels: () => (process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com/v1/messages").replace(/\/messages$/, "/models"),
-  deepgram: "https://api.deepgram.com/v1/projects",
-  // Sarvam has no account endpoint; language detection of one word is the cheapest authenticated call.
-  sarvam: "https://api.sarvam.ai/text-lid",
+  anthropicModels: () => messagesUrl().replace(/\/messages$/, "/models"),
   googleToken: "https://oauth2.googleapis.com/token",
   zoomToken: "https://zoom.us/oauth/token",
+  webexToken: "https://webexapis.com/v1/access_token",
+  webexMe: "https://webexapis.com/v1/people/me",
   msToken: (tenant: string) => `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`,
 };
 
@@ -182,7 +209,7 @@ export async function msToken(c: Record<string, string>, f: Fetch = fetch): Prom
 }
 
 /** Runs the provider's harmless check with the credential in use; stores the result. Never makes a call without a credential. */
-export async function testIntegration(workspaceId: string, provider: string, f: Fetch = fetch): Promise<{ ok: boolean; message: string }> {
+export async function testIntegration(workspaceId: string, provider: string, f: Fetch = fetch, userId?: string): Promise<{ ok: boolean; message: string }> {
   const def = providerDef(provider);
   if (!def) return { ok: false, message: "Unknown connection." };
   const saved = savedValues(await rowOf(workspaceId, provider));
@@ -195,13 +222,6 @@ export async function testIntegration(workspaceId: string, provider: string, f: 
     if (provider === "anthropic") {
       const r = await f(ENDPOINTS.anthropicModels(), { headers: { "x-api-key": c.apiKey, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(15_000) });
       out = r.ok ? { ok: true, message: "The key works." } : { ok: false, message: r.status === 401 || r.status === 403 ? "Anthropic refused this key." : "Anthropic didn't answer as expected. Try again." };
-    } else if (provider === "deepgram") {
-      const r = await f(ENDPOINTS.deepgram, { headers: { authorization: `Token ${c.apiKey}` }, signal: AbortSignal.timeout(15_000) });
-      out = r.ok ? { ok: true, message: "The key works." } : { ok: false, message: r.status === 401 || r.status === 403 ? "Deepgram refused this key." : "Deepgram didn't answer as expected. Try again." };
-    } else if (provider === "sarvam") {
-      const r = await f(ENDPOINTS.sarvam, { method: "POST", headers: { "api-subscription-key": c.apiKey, "content-type": "application/json" }, body: JSON.stringify({ input: "hello" }), signal: AbortSignal.timeout(15_000) });
-      // Only a refusal of the key is a failure; a 4xx about the request body still means Sarvam accepted the key.
-      out = r.status === 401 || r.status === 403 ? { ok: false, message: "Sarvam refused this key." } : r.status < 500 ? { ok: true, message: "The key works." } : { ok: false, message: "Sarvam didn't answer as expected. Try again." };
     } else if (provider === "google") {
       // A made-up code: "invalid_grant" means Google accepted the client, "invalid_client" means it did not.
       const r = await f(ENDPOINTS.googleToken, { method: "POST", headers: FORM, body: form({ grant_type: "authorization_code", code: "pbs-connection-test", client_id: c.clientId, client_secret: c.clientSecret, redirect_uri: "http://localhost/test" }), signal: AbortSignal.timeout(15_000) });
@@ -213,9 +233,20 @@ export async function testIntegration(workspaceId: string, provider: string, f: 
     } else if (provider === "microsoft") {
       const t = await msToken(c, f);
       out = t.ok ? { ok: true, message: "Microsoft accepted the credentials." } : { ok: false, message: t.message };
-    } else if (provider === "voice_embed") {
-      const r = await f(`${c.url.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(8000) });
-      out = r.ok ? { ok: true, message: "The service answered." } : { ok: false, message: "The service answered with an error." };
+    } else if (provider === "jitsi") {
+      const base = (c.baseUrl || "https://meet.jit.si").replace(/\/+$/, "");
+      const r = await f(base, { signal: AbortSignal.timeout(10_000) });
+      out = r.status < 500 ? { ok: true, message: `${base} answered.${c.appId && c.appSecret ? " Links will carry a signed token." : ""}` } : { ok: false, message: "The Jitsi server answered with an error." };
+    } else if (provider === "webex") {
+      // Webex has no organisation-level token: the check is the signed-in person's own grant.
+      const { webexAccessToken } = await import("./meetings/platforms");
+      const ws = await db.select({ id: schema.users.id, email: schema.users.email }).from(schema.users).where(eq(schema.users.id, userId ?? ""));
+      const t = ws[0] ? await webexAccessToken({ workspaceId, userId: ws[0].id, email: ws[0].email }, f) : null;
+      if (!t) out = { ok: false, message: "Connect your Webex account below, then test again." };
+      else {
+        const r = await f(ENDPOINTS.webexMe, { headers: { authorization: `Bearer ${t}` }, signal: AbortSignal.timeout(15_000) });
+        out = r.ok ? { ok: true, message: "Webex accepted your connection." } : { ok: false, message: "Webex refused the connection. Connect your account again." };
+      }
     } else out = { ok: false, message: "There is no test for this one." };
   } catch {
     out = { ok: false, message: "Couldn't reach the service." };

@@ -29,7 +29,9 @@ import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeam
 import { propForCell, propForSchema } from "./prop-access";
 import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
 import { linkPayrollMonthRows, onlyViewable } from "./relations";
+import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
+import { readLibrary, stampOptions } from "./workspace-options";
 import { compileAll, compileFormula, crossCycleMessage, crossRels, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute, syncTitles, tableNotify } from "./table-engine";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
@@ -57,6 +59,9 @@ const options = z
       name: z.string().trim().min(1, "Give the option a name.").max(100),
       color: z.enum(OPTION_COLORS),
       group: z.enum(["todo", "in_progress", "complete"]).optional(),
+      // Creator stamps are the server's: read leniently so a round trip doesn't fail, then replaced (stampOptions).
+      createdBy: z.string().nullable().optional(),
+      createdAt: z.string().optional(),
     }),
   )
   .max(200);
@@ -76,7 +81,7 @@ const touch = (user: CurrentUser) => ({ lastEditedBy: user.id, lastEditedAt: new
 function compiledConfig(type: Prop["type"], config: PropConfig | undefined, props: (Pick<Prop, "id" | "name" | "type"> & { config?: PropConfig })[], selfId: string): PropConfig {
   const c = { ...(config ?? {}) } as PropConfig;
   if (type === "formula" && c.formula?.text !== undefined) {
-    c.formula = { ...compileFormula(c.formula.text, props, selfId), ...(c.formula.format ? { format: c.formula.format } : {}) };
+    c.formula = { ...compileFormula(c.formula.text, props, selfId), ...(c.formula.format ? { format: c.formula.format } : {}), ...(c.formula.latex ? { latex: true } : {}) };
     // The editor won't save a broken formula; refuse one sent anyway (this is also where cycles are refused).
     if (c.formula.error) throw new AppError("VALIDATION", c.formula.error);
   }
@@ -168,7 +173,8 @@ export async function createDatabase(input: { teamspaceId?: string | null; paren
     let def: Definition | undefined = BUILTIN_TEMPLATES.find((t) => t.key === v.template)?.definition;
     let name = "";
     if (!def) {
-      const [saved] = await db.select().from(dbTemplates).where(and(eq(dbTemplates.id, uuid.parse(v.template)), eq(dbTemplates.workspaceId, user.workspaceId)));
+      const id = uuid.parse(v.template);
+      const saved = (await workspaceTemplates(user.workspaceId)).tables.find((x) => x.id === id);
       if (!saved) throw new AppError("NOT_FOUND", "That template no longer exists.");
       def = saved.definition;
       name = saved.name;
@@ -377,7 +383,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
       const all = await loadProps(tx, database.id);
       const set: Partial<typeof databaseProps.$inferInsert> = {};
       if (v.name !== undefined) set.name = v.name;
-      if (v.options !== undefined) set.options = v.options;
+      if (v.options !== undefined) set.options = v.options = await stampOptions(tx, database.workspaceId, user.id, prop.type, prop.options, v.options);
       if (v.description !== undefined) set.description = v.description;
       if (v.config !== undefined) {
         const others = all.map((p) => (p.id === prop.id ? { ...p, name: v.name ?? p.name } : p));
@@ -424,6 +430,11 @@ export async function updateProp(propId: string, patch: { name?: string; options
       await recompute(tx, database, changed, [prop.id]);
     });
   });
+}
+
+/** The workspace's saved options (every Select, Multi-select and Status option made in any table) with creators' names. A read. */
+export async function optionLibrary() {
+  return run(async () => readLibrary(await getCurrentUser()), false);
 }
 
 /** Copies a column (name "<name> copy", unique) beside the original, with its icon, options and values (not relations). Returns the new id. */
@@ -785,6 +796,7 @@ export async function saveDbTemplate(databaseId: string, input: { name: string; 
       ...(v.includeRows ? { rows: rows.map((r) => ({ title: r.title, props: r.props ?? {} })) } : {}),
     };
     const [t] = await db.insert(dbTemplates).values({ workspaceId: user.workspaceId, name: v.name, description: v.description || null, definition, createdBy: user.id }).returning({ id: dbTemplates.id });
+    dropTemplates(user.workspaceId);
     return t.id;
   });
 }
@@ -794,6 +806,7 @@ export async function renameDbTemplate(templateId: string, name: string) {
     const user = await getCurrentUser();
     const v = z.object({ id: uuid, name: z.string().trim().min(1, "Give the template a name.").max(100) }).parse({ id: templateId, name });
     await db.update(dbTemplates).set({ name: v.name }).where(and(eq(dbTemplates.id, v.id), eq(dbTemplates.workspaceId, user.workspaceId)));
+    dropTemplates(user.workspaceId);
   });
 }
 
@@ -805,6 +818,7 @@ export async function deleteDbTemplate(templateId: string) {
     if (!t) return;
     if (t.createdBy !== user.id) throw new AppError("FORBIDDEN", "Only the person who saved this template can delete it.");
     await db.delete(dbTemplates).where(eq(dbTemplates.id, uuid.parse(templateId)));
+    dropTemplates(user.workspaceId);
   });
 }
 

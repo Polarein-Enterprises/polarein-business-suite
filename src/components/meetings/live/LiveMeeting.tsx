@@ -17,11 +17,16 @@ import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { Transcript, type LivePartial } from "../meeting/Transcript";
+import { Notetaker } from "../meeting/Notetaker";
 import { Page, SidePanel, useWide } from "../meeting/Panel";
 import { RecordingPill } from "./RecordingPill";
 import type { NotesHandle } from "../meeting/Notes";
 import { act, LANGUAGES, speakerNamer, type Gap, type Pause, type Segment, type View } from "../meeting/shared";
-import { acquireCapture, takePendingCapture, type CaptureMode } from "./capture";
+import { acquireCallAudio, acquireCapture, takePendingCapture, type CaptureMode } from "./capture";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import { Tooltip } from "@/components/ui/Tooltip";
+import { IconSpeaker } from "@/components/ui/icons";
+import type { PlatformId } from "@/lib/integrations";
 import { connectGateway, LiveRecorder, type Channel, type GatewayMessage, type SocketState } from "./recorder";
 
 type MyNotesProps = { meetingId: string; version: number; content: Record<string, unknown>[]; sections: string[]; live?: boolean; fail: (m: string) => void };
@@ -43,6 +48,8 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
   const [lost, setLost] = useState<Channel | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
+  const [callOn, setCallOn] = useState(false); // the call's audio is being recorded
+  const [callMsg, setCallMsg] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [stopping, setStopping] = useState(false);
   const wide = useWide();
@@ -54,6 +61,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
   const lastMs = useRef(-1);
   const nameOf = speakerNamer(view);
   const canWatch = view.scope.transcript;
+  const bot = view.meeting.notetaker.captures; // the notetaker is recording: no browser is capturing, the lines arrive from the server
 
   const startedAt = view.meeting.startedAt ? new Date(view.meeting.startedAt) : new Date();
   const elapsed = recordedMs(startedAt, new Date(now), pauses);
@@ -68,7 +76,8 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
         for (const s of add) lastMs.current = Math.max(lastMs.current, s.startMs);
         return add.length ? [...cur, ...add].sort((a, b) => a.startMs - b.startMs) : cur;
       });
-    } else if (m.type === "status") {
+    } else if (m.type === "speaker") router.refresh(); // a voice matched an invited person: their name replaces "Speaker N"
+    else if (m.type === "status") {
       if (m.state === "stopped") router.refresh();
       else if (m.state === "paused") setStatus("paused");
       else setSpeech(m.state === "live" ? null : (m.message ?? null));
@@ -106,22 +115,29 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
     setCapturing(true);
     try {
       await r.start(view.meeting.status === "paused");
-    } catch {
+    } catch (e) {
+      console.error("[meetings] recorder start failed", e);
       fail("Couldn't start recording in this browser.");
     }
   }, [rec, view.id, view.meeting.status, onMessage, onSocket, fail]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Owner with a handle from the Start dialog records at once; everyone else watches.
+  // Owner with a handle from the Start dialog records at once; everyone else watches. React's development double
+  // mount runs this effect twice: the handle is kept in a ref and the recorder is only disposed when the view is
+  // really gone (a deferred check), or the first cleanup would stop the microphone the recorder just started.
+  const taken = useRef<ReturnType<typeof takePendingCapture> | undefined>(undefined);
+  const alive = useRef(false);
   useEffect(() => {
-    const handle = owner ? takePendingCapture(view.id) : null;
-    if (handle) {
-      void startCapture(handle);
-      return () => recorder.current?.dispose();
+    alive.current = true;
+    if (taken.current === undefined) taken.current = owner ? takePendingCapture(view.id) : null;
+    const gone = () => void setTimeout(() => !alive.current && recorder.current?.dispose(), 0);
+    if (taken.current) {
+      if (!recorder.current) void startCapture(taken.current);
+      return () => { alive.current = false; gone(); };
     }
     if (!canWatch) return;
     const w = connectGateway(view.id, "watch", { onMessage, onState: onSocket });
     const poll = setInterval(() => router.refresh(), 20_000); // pause/resume by the owner
-    return () => (w.close(), clearInterval(poll), recorder.current?.dispose());
+    return () => { alive.current = false; w.close(); clearInterval(poll); gone(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -131,12 +147,31 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
     return () => clearInterval(t);
   }, [status]);
 
+  useEffect(() => {
+    if (!bot || !canWatch) return;
+    const i = setInterval(() => void catchUp(), 4000);
+    return () => clearInterval(i);
+  }, [bot, canWatch, catchUp]);
+
   useEffect(() => setStatus(view.meeting.status as "recording" | "paused"), [view.meeting.status]);
+
+  /** "Add call audio": the picker opens only when asked; a cancel or a share without sound leaves the meeting running on the microphone. */
+  const addCallAudio = async () => {
+    setCallMsg(null);
+    try {
+      const s = await acquireCallAudio();
+      await recorder.current?.reattach("tab", s);
+      setLost(null);
+      setCallOn(true);
+    } catch (e) {
+      setCallMsg((e as Error).message);
+    }
+  };
 
   const resumeHere = async () => {
     setResumeError(null);
     try {
-      await startCapture(await acquireCapture((view.meeting.mode === "online" ? "online" : "in_person") as CaptureMode));
+      await startCapture(await acquireCapture("in_person" as CaptureMode));
     } catch (e) {
       setResumeError((e as Error).message);
     }
@@ -171,11 +206,8 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
   const shareAgain = async () => {
     if (!lost || !recorder.current) return;
     try {
-      const h = await acquireCapture(lost === "tab" ? "online" : "in_person");
-      if (lost === "tab") {
-        h.mic.getTracks().forEach((t) => t.stop());
-        await recorder.current.reattach("tab", h.tab!);
-      } else await recorder.current.reattach("mic", h.mic);
+      if (lost === "tab") await recorder.current.reattach("tab", await acquireCallAudio());
+      else await recorder.current.reattach("mic", (await acquireCapture("in_person")).mic);
       setLost(null);
     } catch (e) {
       fail((e as Error).message);
@@ -229,7 +261,8 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
 
   const notices = (
     <div className="flex flex-col gap-2 empty:hidden">
-      {owner && !capturing ? (
+      {bot ? <Notetaker view={view} onChanged={() => router.refresh()} fail={fail} /> : null}
+      {owner && !capturing && !bot ? (
         <Notice tone="warn" action={<Button size="sm" variant="primary" onClick={() => void resumeHere()}>Resume recording here</Button>}>
           Still recording, but not from this window. If that window closed, resume here; the time in between shows as a gap.{resumeError ? ` ${resumeError}` : ""}
         </Notice>
@@ -267,7 +300,18 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
                 {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
               </select>
             ) : null}
-            {capturing && view.meeting.mode === "online" ? <span>Headphones give the cleanest transcript.</span> : null}
+            {capturing && owner && view.meeting.mode === "online" && !callOn ? (
+              <span className="flex items-center gap-2">
+                <Tooltip content="Also records the others in the call (pick the call's Chrome tab, tick Also share tab audio). Without it only your microphone is transcribed; on headphones the others won't be heard.">
+                  <Button size="sm" variant="secondary" onClick={() => void addCallAudio()}>
+                    {view.meeting.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[view.meeting.platform as PlatformId]} size={16} decorative /> : null}
+                    <IconSpeaker size={14} />
+                    Add call audio
+                  </Button>
+                </Tooltip>
+                {callMsg ? <span role="status" className="text-warning-ink">{callMsg}</span> : null}
+              </span>
+            ) : null}
             <span className="ml-auto flex items-center gap-1">
               {view.notepad ? <Button size="sm" variant="ghost" shortcut="⌃⇧T" onClick={() => notes.current?.insertTime(elapsed)}>Timestamp</Button> : null}
               {!transcriptMain && canWatch ? (

@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Field, Textarea, fieldClass } from "@/components/ui/Input";
+import { Field, Textarea, fieldClass, checkClass } from "@/components/ui/Input";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { cx } from "@/components/ui/cx";
 import { ORG_ROLE_HINT, ORG_ROLE_LABEL, type OrgRole } from "@/lib/org";
@@ -20,7 +20,7 @@ import { TeamChip } from "./TeamChip";
 
 export const INVITE_EVENT = "pbs:invite";
 
-const checkbox = "size-4 shrink-0 accent-(--accent)";
+const checkbox = checkClass;
 const pickRow = "flex min-h-8 cursor-pointer items-center gap-2.5 rounded-sm px-2 text-sm text-ink hover:bg-hover has-focus-visible:bg-hover has-disabled:cursor-default";
 const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
 

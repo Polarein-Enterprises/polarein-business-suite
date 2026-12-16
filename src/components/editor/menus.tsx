@@ -18,6 +18,7 @@ import {
   TableColumnHeaderItem,
   TableRowHeaderItem,
   useBlockNoteEditor,
+  ComponentsContext,
   useComponentsContext,
   useEditorState,
   useExtensionState,
@@ -26,7 +27,7 @@ import {
   type DefaultReactSuggestionItem,
 } from "@blocknote/react";
 import { useRouter } from "next/navigation";
-import { useContext, type ReactNode } from "react";
+import { forwardRef, useContext, useMemo, type ReactNode } from "react";
 import { HostPageContext } from "./components/ComponentBlock";
 import { inlineTableToPage, pageToInlineTable } from "@/server/linked-view-actions";
 import { proofHref } from "@/lib/proof";
@@ -44,6 +45,7 @@ import { DEFAULT_CALC, nextName, stringifyCalc } from "@/lib/calc";
 import { DEFAULT_GRAPH } from "@/lib/calc/graph";
 import { calcBlocksOf } from "./calc/store";
 import { tableSeed, type SimpleTableContent } from "@/lib/simple-table";
+import { uuid } from "@/lib/uuid";
 
 /* Icons, drawn on Reckon's 20 × 20 grid with a 1.6 stroke ------------------------------------------- */
 
@@ -204,7 +206,7 @@ export const pbsShortcuts = createExtension(({ editor }) => ({
       return true;
     },
     "Mod-d": () => editor.isEditable && duplicateBlocks(editor),
-    "Mod-/": () => editor.isEditable && openBlockMenu(editor),
+    "Mod-Alt-/": () => editor.isEditable && openBlockMenu(editor),
     "Mod-Shift-h": () => {
       if (!editor.isEditable) return false;
       const active = editor.getActiveStyles() as Colors;
@@ -333,6 +335,13 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     icon: icons.page,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "linkToPage" }),
   });
+  add("Basic blocks", {
+    title: "Meeting",
+    subtext: "A link to a meeting page, from your meetings",
+    aliases: ["meeting", "call", "transcript", "standup"],
+    icon: icons4A.meetings,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "meetingLink" }),
+  });
   add("Advanced", {
     title: "Breadcrumb",
     subtext: "The path to this page",
@@ -383,7 +392,9 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     icon: icons4B.table,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "linkedView" }),
   });
-  return items;
+  // One run per group (a group split in two renders two headings with the same React key, e.g. "Media").
+  const order = [...new Set(items.map((i) => i.group))];
+  return items.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
 }
 
 /** 4A & 4B slash-menu icons, on the same 20 × 20 grid. */
@@ -448,7 +459,7 @@ export function mentionItems(editor: PageEditor | BlockNoteEditor<any, any, any>
   const q = norm(query.trim());
   const hit = (...s: (string | null | undefined)[]) => !q || s.some((x) => x && norm(x).includes(q));
   const insert = (kind: "user" | "page" | "date", id: string, label: string) => () =>
-    editor.insertInlineContent([{ type: "mention", props: { kind, id, label, mid: crypto.randomUUID(), by: dir.me.id } } as never, " "]);
+    editor.insertInlineContent([{ type: "mention", props: { kind, id, label, mid: uuid(), by: dir.me.id } } as never, " "]);
 
   const people = dir.people
     .filter((p) => hit(p.name, p.email))
@@ -695,8 +706,24 @@ function MoveItems() {
   );
 }
 
+/** The block menu's Colors list stays open after a pick, so a text colour and a background can both be set. */
+function useKeepColorsOpen() {
+  const base = useComponentsContext()!;
+  return useMemo(() => {
+    const Item = base.Generic.Menu.Item;
+    const KeepOpen = forwardRef<HTMLElement, Record<string, unknown>>((p, ref) => {
+      const props: Record<string, unknown> = { ...p, ref };
+      if (/^(text|background)-color-/.test(String(p["data-test"]))) props.closeMenuOnClick = false;
+      return <Item {...(props as object as React.ComponentProps<typeof Item>)} />;
+    });
+    KeepOpen.displayName = "KeepColorsOpen";
+    return { ...base, Generic: { ...base.Generic, Menu: { ...base.Generic.Menu, Item: KeepOpen } } } as typeof base;
+  }, [base]);
+}
+
 export function PbsDragHandleMenu() {
   const Components = useComponentsContext()!;
+  const colors = useKeepColorsOpen();
   return (
     <Components.Generic.Menu.Dropdown className="bn-menu-dropdown bn-drag-handle-menu">
       <TurnIntoItem />
@@ -707,7 +734,9 @@ export function PbsDragHandleMenu() {
       <MoveItems />
       <SendBlockItems />
       <SaveComponentItem />
-      <BlockColorsItem>Colors</BlockColorsItem>
+      <ComponentsContext.Provider value={colors}>
+        <BlockColorsItem>Colors</BlockColorsItem>
+      </ComponentsContext.Provider>
       <TableRowHeaderItem>Header row</TableRowHeaderItem>
       <TableColumnHeaderItem>Header column</TableColumnHeaderItem>
       <RemoveBlockItem>Delete</RemoveBlockItem>

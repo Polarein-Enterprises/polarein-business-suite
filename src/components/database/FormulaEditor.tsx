@@ -12,6 +12,9 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import type { NumberFormat, PropConfig } from "@/lib/props/types";
 import { compile, evaluate, formulaConfig, FUNCS, isError, KEYWORDS, render, toText, type FormulaProp, type FormulaRow, type FValue } from "@/lib/formula";
 import { formatNumber } from "@/lib/number-format";
+import { formulaToLatex } from "@/lib/formula/latex";
+import katex from "katex";
+import "katex/dist/katex.min.css";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { NumberFormatEditor } from "./cell-registry";
@@ -37,6 +40,24 @@ const FN_ITEMS: Item[] = [
   ...Object.entries(FUNCS).filter(([, f]) => !f.pageOnly).map(([name, f]): Item => ({ label: name, help: f.help, insert: `${name}(`, kind: "function" })),
   ...["let", "lets"].map((name): Item => ({ label: name, help: KEYWORDS[name], insert: `${name}(`, kind: "function" })),
   ...["current", "index"].map((name): Item => ({ label: name, help: KEYWORDS[name], insert: name, kind: "function" })),
+];
+
+/** The function reference, by group; every name is looked up in FUNCS, so help text is never written twice. */
+const GROUPS: { title: string; names: string }[] = [
+  { title: "Math", names: "add subtract multiply divide mod pow abs round ceil floor trunc sqrt cbrt exp ln log10 log2 min max sign pi e clamp percent percentOf percentChange" },
+  { title: "Statistics", names: "sum mean median mode count countIf sumIf averageIf product variance stdev percentile range correl" },
+  { title: "Date", names: "now today formatDate parseDate dateAdd dateSubtract dateBetween dateRange dateStart dateEnd year month day date hour minute week timestamp" },
+  { title: "Text", names: "length substring contains test match replace replaceAll lower upper trim repeat padStart padEnd format join split toNumber link style" },
+  { title: "Logic", names: "if ifs and or not empty equal unequal" },
+  { title: "Lists and relations", names: "at first last slice concat sort reverse unique includes find findIndex filter some every map flat name email id" },
+  { title: "Finance", names: "compound fv pv pmt npv irr" },
+];
+const EXAMPLES: { label: string; text: string }[] = [
+  { label: "Math", text: 'round(prop("Price") * prop("Qty") * 1.18, 2)' },
+  { label: "Date", text: 'dateBetween(prop("Due"), now(), "days")' },
+  { label: "Text", text: 'upper(prop("Name")) + " – " + format(prop("Hours"))' },
+  { label: "If / else", text: 'if(prop("Done"), "Shipped", "Open")' },
+  { label: "Rollup", text: 'prop("Lines").map(current.prop("Amount")).sum()' },
 ];
 
 /** What to suggest at the caret: inside prop("…") or {…} only properties; after a word, functions then properties. */
@@ -96,9 +117,11 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
   const [active, setActive] = useState(0);
   const [closedAt, setClosedAt] = useState<string | null>(null);
   const [rowId, setRowId] = useState(rows[0]?.id ?? "");
+  const [latex, setLatex] = useState(Boolean(value?.latex));
+  const [group, setGroup] = useState<string | null>(null);
 
   const compiled = useMemo(() => compile(text, props, { selfId: prop.id, related }), [text, props, prop.id, related]);
-  const emit = (t: string, f: NumberFormat | undefined) => onChange(formulaConfig(compile(t, props, { selfId: prop.id, related }), f));
+  const emit = (t: string, f: NumberFormat | undefined, l = latex) => onChange(formulaConfig(compile(t, props, { selfId: prop.id, related }), f, l));
   // Hand the host the compiled config once, so a new formula starts with its error (Save disabled).
   useEffect(() => emit(text, format), []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -123,6 +146,20 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
       area.current?.setSelectionRange(at, at);
     });
   };
+  const insertText = (ins: string, replace = false) => {
+    const el = area.current;
+    const a = replace ? 0 : (el?.selectionStart ?? text.length), b = replace ? text.length : (el?.selectionEnd ?? text.length);
+    change(text.slice(0, a) + ins + text.slice(b), a + ins.length);
+    requestAnimationFrame(() => el?.focus());
+  };
+  const equation = useMemo(() => {
+    if (!compiled.ast) return null;
+    try {
+      return katex.renderToString(formulaToLatex(compiled.ast, (pid) => props.find((p) => p.id === pid)?.name), { throwOnError: true });
+    } catch {
+      return null;
+    }
+  }, [compiled.ast, props]);
   const select = (start: number, end: number) => {
     area.current?.focus();
     area.current?.setSelectionRange(start, Math.max(end, start + 1));
@@ -249,6 +286,60 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
           </output>
         </div>
       ) : null}
+
+      {equation ? (
+        <div className="grid grid-cols-[120px_minmax(0,1fr)] items-center gap-3">
+          <label htmlFor={`${id}-tex`} className="text-sm text-ink-2">
+            Equation
+          </label>
+          <div className="flex min-w-0 items-center justify-between gap-3">
+            <span className="min-w-0 overflow-x-auto text-base" dangerouslySetInnerHTML={{ __html: equation }} />
+            <label className="flex shrink-0 items-center gap-2 text-sm text-ink-2">
+              <input id={`${id}-tex`} type="checkbox" checked={latex} onChange={(e) => (setLatex(e.target.checked), emit(text, format, e.target.checked))} className="size-4 accent-(--accent)" />
+              Show in cells
+            </label>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-2 border-t border-line pt-3">
+        <div role="tablist" aria-label="Function groups" className="flex flex-wrap gap-1">
+          {GROUPS.map((g) => (
+            <button key={g.title} type="button" role="tab" aria-selected={group === g.title} onClick={() => setGroup(group === g.title ? null : g.title)} className={cx("h-7 rounded-sm px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink", group === g.title && "bg-hover text-ink")}>
+              {g.title}
+            </button>
+          ))}
+          <button type="button" role="tab" aria-selected={group === "Examples"} onClick={() => setGroup(group === "Examples" ? null : "Examples")} className={cx("h-7 rounded-sm px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink", group === "Examples" && "bg-hover text-ink")}>
+            Examples
+          </button>
+        </div>
+        {group === "Examples" ? (
+          <ul className="flex max-h-40 flex-col overflow-y-auto">
+            {EXAMPLES.map((x) => (
+              <li key={x.label}>
+                <button type="button" onClick={() => insertText(x.text, true)} className="flex min-h-8 w-full items-baseline gap-3 rounded-sm px-2 text-left hover:bg-hover">
+                  <span className="w-16 shrink-0 text-sm text-ink-3">{x.label}</span>
+                  <code className="min-w-0 truncate text-sm text-ink">{x.text}</code>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : group ? (
+          <ul className="flex max-h-40 flex-col overflow-y-auto">
+            {GROUPS.find((g) => g.title === group)!
+              .names.split(" ")
+              .filter((n) => FUNCS[n])
+              .map((n) => (
+                <li key={n}>
+                  <button type="button" onClick={() => insertText(`${n}(`)} className="flex min-h-8 w-full items-baseline gap-3 rounded-sm px-2 text-left hover:bg-hover">
+                    <code className="w-24 shrink-0 truncate text-sm text-ink">{n}</code>
+                    <span className="min-w-0 truncate text-sm text-ink-3">{FUNCS[n].help}</span>
+                  </button>
+                </li>
+              ))}
+          </ul>
+        ) : null}
+      </div>
 
       {compiled.type === "number" ? (
         <NumberFormatEditor

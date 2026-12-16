@@ -11,6 +11,7 @@ import { z } from "zod";
 import { fallbackContent, planErrors, planToContent, type NoteBlock } from "../../lib/meetings/enhance";
 import { NOTE_KINDS, pickNoteKind, type NoteKind } from "../../lib/meetings/notes";
 import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, PROMPT_VERSION, systemBlocks, transcriptLines, type MeetingFacts } from "../../lib/meetings/prompt";
+import { notesBlocks } from "../../lib/meetings/notes-page";
 import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
 import { cleanValue } from "../../lib/props/registry";
 import type { Prop } from "../../lib/props/types";
@@ -33,7 +34,7 @@ export class RetryLater extends Error {
   }
 }
 const SUMMARY_DELAYS = [30_000, 120_000, 600_000];
-const WAIT_FOR_REPAIRS_MS = 60_000;
+const WAIT_FOR_REPAIRS_MS = 5 * 60_000; // gap repair and speaker separation of a long recording
 
 /* Context ---------------------------------------------------------------------------------------------- */
 
@@ -91,7 +92,9 @@ async function contextFor(meetingId: string, kindOverride?: string | null) {
  */
 export async function requestSummary(user: User | null, meetingId: string, trigger: "stop" | "upload" | "regenerate" | "retry", requestedBy: string | null = user?.id ?? null, noteKind?: string | null) {
   if (user) await requireMeeting(user, meetingId, "edit");
-  const [{ ws }] = await db.select({ ws: meetings.workspaceId }).from(meetings).where(eq(meetings.id, meetingId));
+  const [{ ws, status }] = await db.select({ ws: meetings.workspaceId, status: meetings.status }).from(meetings).where(eq(meetings.id, meetingId));
+  // Nothing was recorded: no summary is queued and no "failed" one is written.
+  if (status === "not_recorded") return { status: "not_recorded" as const };
   if (!(await aiConfigured(ws))) {
     await db.update(meetings).set({ summaryStatus: "none" }).where(eq(meetings.id, meetingId));
     return { status: "no_key" as const };
@@ -120,7 +123,8 @@ export async function requestSummary(user: User | null, meetingId: string, trigg
       requestedBy,
     })
     .returning();
-  await db.update(meetings).set({ summaryStatus: short ? "failed" : "queued" }).where(eq(meetings.id, meetingId));
+  // Too short is a quiet note on the page, not a failed meeting: the meeting keeps summary_status none.
+  await db.update(meetings).set({ summaryStatus: short ? "none" : "queued" }).where(eq(meetings.id, meetingId));
   if (!short) await enqueue(db, "summarize", { summaryId: row.id }, { dedupe: `summarize:${meetingId}` });
   return { status: short ? ("too_short" as const) : ("queued" as const), summaryId: row.id };
 }
@@ -145,6 +149,7 @@ export async function runSummary(summaryId: string, attempt: number) {
       throw new ClaudeError(`The AI answer didn't fit: ${(e as Error).message}`, true);
     }
     await saveSummary(s, ctx, parsed, usage);
+    await writeNotesPage(s.meetingId, ctx, parsed);
   } catch (e) {
     const err = e instanceof ClaudeError ? e : new ClaudeError("Writing the summary failed.", true);
     if (err.retryable && attempt + 1 < 3) {
@@ -156,6 +161,45 @@ export async function runSummary(summaryId: string, attempt: number) {
     const [cur] = await db.select({ id: meetingSummaries.id }).from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, s.meetingId), eq(meetingSummaries.isCurrent, true)));
     await db.update(meetings).set({ summaryStatus: cur ? "ready" : "failed" }).where(eq(meetings.id, s.meetingId));
     await notify(db, { workspaceId: ctx.m.workspaceId, userIds: [ctx.m.ownerUserId], actorId: null, meetingId: s.meetingId, sourceId: `summary-failed:${s.id}`, subject: `The summary for ${ctx.title || "your meeting"} couldn't be written`, message: err.message });
+  }
+}
+
+/**
+ * The notes are the meeting's own page body (meetings.id = pages.id): written through the collab server, replacing what the
+ * last generation wrote. The old body is kept as a page version first (History). A body that can't be written now (collab
+ * down) leaves the saved summary and action items in place; Regenerate writes it again.
+ */
+export async function writeNotesPage(meetingId: string, ctx: Awaited<ReturnType<typeof contextFor>>, parsed: ReturnType<typeof parseNotes>) {
+  try {
+    const [row] = await db.select({ title: pages.title, props: pages.props }).from(pages).where(eq(pages.id, meetingId));
+    const blocks = notesBlocks(parsed, { title: row?.title || parsed.title || "", heldAt: ctx.m.heldAt, timeZone: ctx.facts.timeZone, link: { meetingId, startOf: (id) => ctx.segs.find((x) => x.id === id)?.startMs } });
+    await db.execute(sql`insert into page_versions (page_id, state, editor_ids) select page_id, state, '{}'::uuid[] from page_docs where page_id = ${meetingId}`);
+    await appendBlocks(meetingId, blocks, true);
+    await db.update(pages).set({ props: { ...(row?.props ?? {}), notesAt: Date.now() } }).where(eq(pages.id, meetingId));
+  } catch (e) {
+    console.error("[meetings] the notes page couldn't be written:", (e as Error).message);
+  }
+}
+
+/** Meetings summarised before the notes became a page: write their page from the stored summary (once; run at worker start). */
+export async function backfillNotesPages() {
+  const rows = await db
+    .select({ s: meetingSummaries, title: pages.title, heldAt: meetings.heldAt, ws: meetings.workspaceId })
+    .from(meetingSummaries)
+    .innerJoin(meetings, eq(meetings.id, meetingSummaries.meetingId))
+    .innerJoin(pages, eq(pages.id, meetings.id))
+    .where(and(eq(meetingSummaries.isCurrent, true), eq(meetingSummaries.status, "ready"), ne(meetingSummaries.trigger, "manual"), isNull(pages.deletedAt), sql`${pages.props}->>'notesAt' is null`))
+    .limit(200);
+  for (const r of rows) {
+    const items = await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, r.s.meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`);
+    const { timeZone } = await workspaceMeta(r.ws);
+    const facts = [...r.s.sections.flatMap((x) => x.items), ...r.s.followUps.map((q) => ({ ...q, text: `Follow-up: ${q.text}` }))];
+    const segs = await db.select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, r.s.meetingId));
+    const starts = new Map(segs.map((x) => [x.id, x.startMs]));
+    const topics = r.s.topics.length ? r.s.topics : [{ title: "Summary", points: r.s.keyPoints }];
+    const blocks = notesBlocks({ topics, decisions: r.s.decisions, keyFacts: facts, openQuestions: r.s.openQuestions, actionItems: items.map((i) => ({ text: i.text, ownerName: i.ownerName, dueText: i.dueText, dueDate: i.dueDate })) }, { title: r.title, heldAt: r.heldAt, timeZone, link: { meetingId: r.s.meetingId, startOf: (id) => starts.get(id) } });
+    await appendBlocks(r.s.meetingId, blocks, true);
+    await db.update(pages).set({ props: sql`coalesce(${pages.props}, '{}'::jsonb) || ${JSON.stringify({ notesAt: Date.now() })}::jsonb` }).where(eq(pages.id, r.s.meetingId));
   }
 }
 

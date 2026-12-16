@@ -222,7 +222,7 @@ export function RelationCell({
                     {opt.iconEmoji ? `${opt.iconEmoji} ` : ""}
                     {opt.title || "Untitled"}
                   </span>
-                  {on ? <IconCheck size={14} className="text-accent" /> : null}
+                  {on ? <IconCheck size={14} className="text-accent-text" /> : null}
                 </button>
               );
             })}

@@ -84,7 +84,7 @@ export function WorkloadView(v: ViewProps) {
           <Button size="sm" onClick={() => setPage(0)} className="ml-1">
             Today
           </Button>
-          <div role="radiogroup" aria-label="Columns" className="ml-2 flex rounded-sm bg-hover p-0.5">
+          <div role="radiogroup" aria-label="Columns" className="ml-2 flex rounded-full bg-active p-0.5">
             {(["day", "week"] as const).map((u) => (
               <button
                 key={u}
@@ -92,7 +92,7 @@ export function WorkloadView(v: ViewProps) {
                 role="radio"
                 aria-checked={w.unit === u}
                 onClick={() => (setPage(0), setW({ unit: u }))}
-                className={cx("h-6 rounded-xs px-2 text-xs font-medium transition-colors", w.unit === u ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}
+                className={cx("h-6 rounded-full px-2 text-xs font-medium transition-colors", w.unit === u ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
               >
                 {u === "day" ? "Days" : "Weeks"}
               </button>
@@ -115,7 +115,7 @@ export function WorkloadView(v: ViewProps) {
                   {w.person.name}
                 </th>
                 {cols.map((c) => (
-                  <th key={c.key} scope="col" className={cx("h-(--row-table) border-b border-line px-1 py-1 text-center text-xs font-medium", c.start === today || (c.start <= today && today <= c.end) ? "text-accent" : "text-ink-3", w.unit === "day" && isWeekend(c.start) && "bg-surface")}>
+                  <th key={c.key} scope="col" className={cx("h-(--row-table) border-b border-line px-1 py-1 text-center text-xs font-medium", c.start === today || (c.start <= today && today <= c.end) ? "text-accent-text" : "text-ink-3", w.unit === "day" && isWeekend(c.start) && "bg-surface")}>
                     {w.unit === "day" ? (
                       <span className="num flex flex-col items-center gap-0.5 leading-tight">
                         <span>{DOW[new Date(`${c.start}T00:00:00Z`).getUTCDay()]}</span>

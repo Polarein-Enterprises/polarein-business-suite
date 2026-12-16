@@ -235,7 +235,7 @@ function ValueInput({ prop, op, value, people, onChange }: { prop: Prop; op: Fil
           <button
             type="button"
             onClick={() => onChange(isCo ? undefined : { token: "my_company" })}
-            className={cx("h-8 rounded-sm px-2 text-sm font-medium", isCo ? "bg-accent-soft text-accent" : "text-ink-3 hover:bg-hover hover:text-ink")}
+            className={cx("h-8 rounded-sm px-2 text-sm font-medium", isCo ? "bg-accent-soft text-accent-text" : "text-ink-3 hover:bg-hover hover:text-ink")}
             title="Filter rows matching the signed-in client company (AC-10)"
           >
             My company

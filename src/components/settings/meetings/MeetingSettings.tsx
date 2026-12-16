@@ -10,10 +10,13 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { consentFor, DEFAULT_MODEL, LANGUAGE_LABEL, RETENTION_DAYS, type MeetingSettings, type SttProviderId } from "@/lib/meetings/settings";
 import type { TaskFieldMap, TemplateSection } from "@/server/db/schema";
-import { confirmAudioDeletion, extendAudioRetention, updateMeetingSettings } from "@/server/meeting-actions";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import { confirmAudioDeletion, extendAudioRetention, testSpeechEngine, updateMeetingSettings } from "@/server/meeting-actions";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input, Textarea } from "@/components/ui/Input";
+import { Switch } from "@/components/ui/Switch";
+import { IconNotetaker } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { AutoField, READ_ONLY_NOTE, Section, saveOn, selectClass, useAutosave } from "../org/autosave";
 import { MeetingTemplates } from "./MeetingTemplates";
@@ -39,8 +42,24 @@ type AudioDue = {
   recordings: number;
 };
 
-const PROVIDERS: Record<SttProviderId, string> = { deepgram: "Deepgram", sarvam: "Sarvam", "dev-fake": "Fake (development only)" };
-const PROVIDER_KEY: Record<SttProviderId, string> = { deepgram: "DEEPGRAM_API_KEY", sarvam: "SARVAM_API_KEY", "dev-fake": "PBS_STT_FAKE=1" };
+function WhisperTest() {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  return (
+    <div className="flex items-center gap-3 text-sm">
+      <Button type="button" variant="secondary" disabled={pending} onClick={() => start(async () => {
+        const r = await testSpeechEngine();
+        setMsg(r.ok ? { ok: r.data.ok, text: r.data.message } : { ok: false, text: r.error });
+        router.refresh(); // the status list above reflects a server the test just started
+      })}>
+        {pending ? "Testing…" : "Test"}
+      </Button>
+      {msg ? <span role="status" className={msg.ok ? "text-success-ink" : "text-danger-ink"}>{msg.text}</span> : null}
+    </div>
+  );
+}
+
 /** Current Claude models; a stored id that isn't listed still shows. */
 const MODELS = [
   ["claude-sonnet-5-5", "Claude Sonnet 5.5 (recommended)"],
@@ -63,7 +82,7 @@ export function MeetingSettingsPage({
 }: {
   canManage: boolean;
   settings: MeetingSettings;
-  server: { configured: SttProviderId[]; fake: boolean; ai: boolean };
+  server: { configured: SttProviderId[]; fake: boolean; ai: boolean; speech: { ok: boolean; hint: string | null; checks: { id: string; label: string; ok: boolean; detail: string }[] } };
   templates: TemplateRow[];
   targets: TargetRow[];
   audio: AudioDue | null;
@@ -95,9 +114,7 @@ export function MeetingSettingsPage({
     </AutoField>
   );
 
-  const providers = (Object.keys(PROVIDERS) as SttProviderId[]).filter((p) => p !== "dev-fake" || server.fake || v.sttProvider === "dev-fake");
-  const chosen = v.sttProvider;
-  const effective = chosen && server.configured.includes(chosen) ? chosen : (server.configured[0] ?? null);
+  const ready = server.configured.length > 0;
   const modelListed = MODELS.some(([id]) => id === v.summaryModel);
 
   return (
@@ -107,44 +124,32 @@ export function MeetingSettingsPage({
       </p>
 
       <fieldset disabled={!canManage} className="contents">
-        <Section title="Speech service" hint="Turns the audio into a transcript. API keys live on the server and are never shown here.">
-          <AutoField label="Service" status={status("sttProvider")} className="max-w-sm">
-            {(p) => (
-              <select {...p} value={chosen ?? ""} className={selectClass} onChange={(e) => put("sttProvider", (e.target.value || null) as SttProviderId | null)}>
-                <option value="">Automatic (first one set up)</option>
-                {providers.map((id) => (
-                  <option key={id} value={id}>
-                    {PROVIDERS[id]}
-                  </option>
-                ))}
-              </select>
-            )}
-          </AutoField>
-          <ul className="flex flex-col gap-1 text-sm">
-            {providers.map((id) => {
-              const ok = server.configured.includes(id);
-              return (
-                <li key={id} className="flex items-center gap-2">
-                  <span aria-hidden className={cx("size-2 shrink-0 rounded-full", ok ? "bg-success" : "bg-line-strong")} />
-                  <span className="text-ink-2">
-                    {PROVIDERS[id]}: {ok ? (id === "dev-fake" ? "turned on (PBS_STT_FAKE=1)" : "key set up on the server") : <>not set up (the server needs <code className="num">{PROVIDER_KEY[id]}</code>)</>}
+        <Section title="Speech service" hint="Turns the audio into a transcript. It runs on this server; nothing is sent to an outside service.">
+          <div className="flex flex-col gap-2 text-sm">
+            <div className="flex items-center gap-2">
+              <span aria-hidden className={cx("size-2 shrink-0 rounded-full", ready ? "bg-success" : "bg-danger")} />
+              <ServiceLogo id={SERVICE_FOR.whisper} size={16} label="Whisper" />
+              <span className="font-medium text-ink">Local Whisper + sherpa</span>
+              <span className="text-ink-3">{ready ? "set up on this server" : "not set up"}</span>
+            </div>
+            <ul className="flex flex-col gap-1 border-l border-line pl-3 text-ink-2" aria-label="Speech service status">
+              {server.speech.checks.map((c) => (
+                <li key={c.id} className="flex items-baseline gap-2">
+                  <span aria-hidden className={cx("size-1.5 shrink-0 translate-y-[-1px] rounded-full", c.ok ? "bg-success" : "bg-warning")} />
+                  <span>
+                    {c.label}: <span className="text-ink-3">{c.detail}</span>
                   </span>
                 </li>
-              );
-            })}
-          </ul>
-          {!effective ? (
-            <p role="alert" className="text-sm text-danger-ink">
-              No speech service is set up on this server, so recording and uploads are off. Ask whoever runs the server to add a Deepgram or Sarvam key.
-            </p>
-          ) : chosen && chosen !== effective ? (
-            <p className="text-sm text-warning-ink">
-              {PROVIDERS[chosen]} isn’t set up on the server, so new meetings use {PROVIDERS[effective]}.
-            </p>
-          ) : (
-            <p className="text-sm text-ink-3">New meetings use {PROVIDERS[effective]}.</p>
-          )}
-          <AutoField label="Default language" status={status("defaultLanguage")} hint="What people speak in most meetings. Templates and the Start dialog can change it." className="max-w-sm">
+              ))}
+            </ul>
+            <WhisperTest />
+            {!ready ? (
+              <p role="alert" className="text-danger-ink">
+                Recording and uploads are off. {server.speech.hint ?? "Ask whoever runs the server to run scripts/setup-transcription.sh and restart."}
+              </p>
+            ) : null}
+          </div>
+          <AutoField label="Default language" status={status("defaultLanguage")} hint="What people speak in most meetings. Templates and the meeting page can change it." className="max-w-sm">
             {(p) => (
               <select {...p} value={v.defaultLanguage} className={selectClass} onChange={(e) => put("defaultLanguage", e.target.value as MeetingSettings["defaultLanguage"])}>
                 {Object.entries(LANGUAGE_LABEL).map(([k, label]) => (
@@ -218,6 +223,25 @@ export function MeetingSettingsPage({
             {num("audioReminderDays", "Remind again every (days)", 1, 30, "While audio waits for someone to confirm.")}
           </div>
           <p className="text-sm text-ink-3">Backups taken before audio is deleted keep it until they expire.</p>
+        </Section>
+
+        <Section title="Notetaker" hint="A bot that joins your scheduled video meetings as a visible participant, listens and writes the transcript. Its name in the call is the notice people see. In-person and phone meetings never get one.">
+          <label className="flex items-center gap-2 text-base text-ink">
+            <Switch checked={v.notetakerEnabled} onChange={(e) => put("notetakerEnabled", e.target.checked)} />
+            <IconNotetaker size={18} className="text-ink-3" />
+            Notetaker joins scheduled meetings
+          </label>
+          <AutoField label="Name in the call" status={status("notetakerName")} hint="2 to 60 characters. Applies to meetings the bot joins from now on." className="max-w-sm">
+            {(p) => (
+              <Input
+                {...p}
+                value={v.notetakerName}
+                maxLength={60}
+                onChange={(e) => put("notetakerName", e.target.value, false)}
+                {...saveOn((x) => commit("notetakerName", { notetakerName: x.trim() }, x.trim().length < 2 ? "The name needs at least 2 characters." : null))}
+              />
+            )}
+          </AutoField>
         </Section>
 
         <Section title="Ask across meetings" hint="A search box on the Meetings page that answers questions from past meetings the person can open, with links to where it was said. Needs an Anthropic key to write the answer. Clients never see it.">

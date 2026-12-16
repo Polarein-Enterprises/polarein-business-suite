@@ -146,7 +146,7 @@ export function DatePicker({ value, onChange, time = false, range = false, weekS
                 "num grid h-8 place-items-center rounded-sm text-sm outline-none transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)",
                 on
                   ? "bg-accent font-semibold text-accent-ink hover:bg-accent-hover"
-                  : cx("hover:bg-hover hover:text-ink", day === t ? "font-semibold text-accent ring-1 ring-inset ring-(--accent-mark)" : day.slice(0, 7) === month ? "text-ink-2" : "text-ink-4"),
+                  : cx("hover:bg-hover hover:text-ink", day === t ? "font-semibold text-accent-text ring-1 ring-inset ring-(--accent-mark)" : day.slice(0, 7) === month ? "text-ink-2" : "text-ink-4"),
               )}
             >
               {Number(day.slice(8))}

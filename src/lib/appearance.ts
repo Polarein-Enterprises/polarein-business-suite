@@ -12,16 +12,17 @@
  * Pure: no React, no server code, so the settings page, the layouts and the tests share it.
  */
 import { z } from "zod";
+import { fontLabel } from "./page-fonts";
 import { FONT_STYLES, PAGE_OPTION_DEFAULTS } from "./page-options";
 import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from "./sidebar";
 
-/** Preset families. Inter and Switzer are bundled (src/app/fonts.ts), the rest are system stacks. */
+/** Preset families. The app chrome uses the system stack (San Francisco on Apple devices). Inter and Switzer stay bundled (src/app/fonts.ts) as choices. */
 export const FAMILIES = {
+  system: { label: "System (San Francisco)", stack: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif' },
   inter: { label: "Inter", stack: 'var(--font-inter), "Inter Variable", Inter, system-ui, -apple-system, sans-serif' },
   switzer: { label: "Switzer", stack: "var(--font-reckon-sans), ui-sans-serif, system-ui, sans-serif" },
-  system: { label: "System sans", stack: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' },
   serif: { label: "Serif", stack: 'Georgia, ui-serif, "Times New Roman", serif' },
-  mono: { label: "Mono", stack: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' },
+  mono: { label: "Mono", stack: 'ui-monospace, "SF Mono", Menlo, monospace' },
 } as const;
 export type FamilyId = keyof typeof FAMILIES;
 export const isFamilyId = (v: string): v is FamilyId => Object.hasOwn(FAMILIES, v);
@@ -46,7 +47,7 @@ export const CHOICES = {
   "ui.iconStroke": [["1.6", "Regular (1.6)"], ["1.4", "Light (1.4)"], ["2", "Bold (2)"]],
   "ui.iconSize": [["default", "Default"], ["small", "Small"], ["large", "Large"]],
   "ui.motion": [["full", "Full"], ["reduced", "Reduced (fades only)"], ["off", "Off"]],
-  "pages.fontStyle": FONT_STYLES.map((f) => [f, f[0].toUpperCase() + f.slice(1)] as const),
+  "pages.fontStyle": FONT_STYLES.map((f) => [f, fontLabel(f)] as const),
   "pages.width": [["default", "Default (720 px)"], ["wide", "Wide (960 px)"], ["full", "Full width"]],
   "tables.dateFormat": [["dmy", "14/12/2026"], ["mdy", "12/14/2026"], ["ymd", "2026-12-14"], ["long", "14 Dec 2026"]],
   "tables.timeFormat": [["24h", "24-hour"], ["12h", "12-hour"]],
@@ -61,7 +62,7 @@ type ChoiceValue<K extends ChoiceKey> = (typeof CHOICES)[K][number][0];
 const firstOf = <K extends ChoiceKey>(k: K) => CHOICES[k][0][0] as ChoiceValue<K>;
 
 export const DEFAULTS = {
-  "global.fontFamily": "inter",
+  "global.fontFamily": "system",
   "global.fontSize": 14,
   "editor.lineHeight": 1.625,
   "ui.theme": firstOf("ui.theme"),
@@ -90,6 +91,8 @@ export const DEFAULTS = {
   "notifications.emailSentToYou": true,
   "notifications.toasts": true,
   "meetings.askToRecord": false,
+  /** The person's own video platform for new meetings ("" = follow the organisation's default; "none" = no link). */
+  "meetings.platform": "",
   "notifications.defaultAccess": firstOf("notifications.defaultAccess"),
   // Workspace only (Settings ▸ Workspace).
   "workspace.timezone": "Asia/Kolkata",
@@ -129,7 +132,7 @@ const family = z
   .trim()
   .min(1, "Font family can't be empty.")
   .max(200)
-  .refine((v) => isFamilyId(v) || CUSTOM_RE.test(v), "Use inter, switzer, system, serif, mono, or a font-family list of letters, digits, spaces, hyphens, commas and quotes.");
+  .refine((v) => isFamilyId(v) || CUSTOM_RE.test(v), "Use system, inter, switzer, serif, mono, or a font-family list of letters, digits, spaces, hyphens, commas and quotes.");
 const size = z.number().int("Font size must be a whole number.").min(SIZE_MIN, `Font size must be ${SIZE_MIN} to ${SIZE_MAX}.`).max(SIZE_MAX, `Font size must be ${SIZE_MIN} to ${SIZE_MAX}.`);
 const lineHeight = z.number().min(LH_MIN, `Line height must be ${LH_MIN} to ${LH_MAX}.`).max(LH_MAX, `Line height must be ${LH_MIN} to ${LH_MAX}.`);
 const bool = z.boolean("Use true or false.").optional();
@@ -181,6 +184,7 @@ export const allSettingsSchema = z
     "notifications.emailSentToYou": bool,
     "notifications.toasts": bool,
     "meetings.askToRecord": bool,
+    "meetings.platform": z.string().max(20).optional(),
     "notifications.defaultAccess": choice("notifications.defaultAccess"),
     "workspace.timezone": z.string().trim().min(1).max(64).refine(isTimeZone, "Use a time zone like Asia/Kolkata.").optional(),
     "workspace.historyDays": intRange(0, HISTORY_MAX, "History days"),
@@ -342,7 +346,7 @@ export function resolveSettings(builtin: Settings, workspace: unknown, user: unk
 export function toCssVars(input: Settings): Record<string, string> {
   const s = readSettings(input);
   const vars: Record<string, string> = {
-    "--font-global": familyStack(s["global.fontFamily"] ?? DEFAULTS["global.fontFamily"]) ?? FAMILIES.inter.stack,
+    "--font-global": familyStack(s["global.fontFamily"] ?? DEFAULTS["global.fontFamily"]) ?? FAMILIES.system.stack,
     "--fs-global": `${s["global.fontSize"] ?? DEFAULTS["global.fontSize"]}px`,
   };
   for (const sec of SECTIONS) {

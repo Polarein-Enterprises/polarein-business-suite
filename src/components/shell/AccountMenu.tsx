@@ -9,7 +9,7 @@ import { DropdownMenu as DM } from "radix-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
-import { signOut, switchWorkspace } from "@/server/auth-actions";
+import { signOut } from "@/server/auth-actions";
 import { updateSettings } from "@/server/settings-actions";
 import { CHOICES } from "@/lib/appearance";
 import { isMac, SHORTCUTS_EVENT } from "@/lib/shortcuts";
@@ -27,37 +27,18 @@ import {
   IconGear,
   IconLogOut,
   IconMessage,
-  IconPlus,
   IconQuestion,
   IconSun,
   IconTemplate,
   IconTrash,
   IconUser,
-  IconUserPlus,
-  IconWorkspace,
 } from "@/components/ui/icons";
 import { setDrawer } from "./SidebarCollapse";
-import { CREATE_WORKSPACE_EVENT, openInvite, OrgMark, type Account } from "./WorkspaceMenu";
+import type { Account } from "./WorkspaceMenu";
+import { Avatar } from "@/components/ui/Avatar";
 
 type Row = { label: string; icon?: ReactNode; hint?: string; href?: string; newTab?: boolean; checked?: boolean; run?: () => void; sub?: Row[] };
 type InstallPrompt = Event & { prompt: () => Promise<void> };
-
-const initials = (name: string) =>
-  name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase() || "?";
-
-function Avatar({ name }: { name: string }) {
-  return (
-    <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-full bg-accent-soft text-[9px] font-semibold text-accent">
-      {initials(name)}
-    </span>
-  );
-}
 
 /** Icon · label · the right-hand hint (check, shortcut, submenu chevron or external-link arrow). */
 function Body({ r, inSheet }: { r: Row; inSheet?: boolean }) {
@@ -65,15 +46,15 @@ function Body({ r, inSheet }: { r: Row; inSheet?: boolean }) {
     <>
       {r.icon ? <span className="grid size-5 shrink-0 place-items-center text-ink-2">{r.icon}</span> : null}
       <span className="min-w-0 flex-1 truncate">{r.label}</span>
-      {r.checked ? <IconCheck size={16} className="shrink-0 text-accent" /> : r.hint && !inSheet ? <span className="num shrink-0 text-xs text-ink-3">{r.hint}</span> : null}
+      {r.checked ? <IconCheck size={16} className="shrink-0 text-accent-text" /> : r.hint && !inSheet ? <span className="num shrink-0 text-xs text-ink-3">{r.hint}</span> : null}
       {r.sub && !inSheet ? <IconChevronRight size={16} className="shrink-0 text-ink-3" /> : null}
       {r.newTab ? <IconArrowUpRight size={16} className="shrink-0 text-ink-3" /> : null}
     </>
   );
 }
 
-const panel = "pop-in z-50 flex flex-col rounded-[14px] border border-line bg-overlay/90 p-1.5 text-ink shadow-md backdrop-blur-xl backdrop-saturate-150";
-const row = "flex h-10 cursor-default items-center gap-3 rounded-[8px] px-2.5 text-base text-ink outline-none data-[highlighted]:bg-hover data-[state=open]:bg-hover";
+const panel = "pop-in z-50 flex flex-col rounded-md border border-line bg-overlay/90 p-1.5 text-ink shadow-md backdrop-blur-xl backdrop-saturate-150";
+const row = "flex h-10 cursor-default items-center gap-3 rounded-sm px-2.5 text-base text-ink outline-none data-[highlighted]:bg-hover data-[state=open]:bg-hover";
 
 function MenuRow({ r }: { r: Row }) {
   if (r.sub)
@@ -227,29 +208,13 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         label: "Help",
         icon: <IconQuestion size={20} />,
         sub: [
-          { label: "Keyboard shortcuts", hint: "?", run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
+          { label: "Keyboard shortcuts", hint: isMac() ? "⌘/" : "Ctrl+/", run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
           ...(account.homeId ? [{ label: "What’s new", href: `/p/${account.homeId}` }] : []),
-          ...(bug ? [{ label: "Report a bug", href: bug }] : []),
         ],
       },
       ...(bug ? [{ label: "Send feedback", icon: <IconMessage size={20} />, href: bug, newTab: true }] : []),
     ],
     [
-      {
-        label: "Switch organisation",
-        icon: <IconWorkspace size={20} />,
-        sub: [
-          ...account.workspaces.map((w, i) => ({
-            label: w.name,
-            icon: <OrgMark name={w.name} logoUrl={w.logoUrl} icon={w.icon} />,
-            checked: w.id === account.currentId,
-            hint: w.deletesOn ? `Deletes ${w.deletesOn}` : i < 9 ? `${mac ? "⌘⇧" : "Ctrl+Shift+"}${i + 1}` : undefined,
-            run: () => w.id !== account.currentId && after(switchWorkspace(w.id), () => router.push("/")),
-          })),
-          { label: "Create organisation", icon: <IconPlus size={16} />, run: () => window.dispatchEvent(new Event(CREATE_WORKSPACE_EVENT)) },
-        ],
-      },
-      ...(account.canInvite ? [{ label: "Invite teammates", icon: <IconUserPlus size={20} />, run: openInvite }] : []),
       ...(guest ? [] : [{ label: "Templates", icon: <IconTemplate size={20} />, href: "/templates" }]),
       { label: "Trash", icon: <IconTrash size={20} />, href: "/trash" },
       { label: "Get the app", icon: <IconDownload size={20} />, run: () => setInstall(true) },
@@ -268,15 +233,15 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         }}
       >
         <Tooltip content={userName} side="right">
-          <DM.Trigger className="sb-row h-10! w-full rounded-[10px]! outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+          <DM.Trigger className="sb-row h-10! w-full rounded-sm! pr-4 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
             <span className="sb-ico">
-              <Avatar name={userName} />
+              <Avatar name={userName} size="xs" />
             </span>
             <span className="sb-label text-left">
               <span className="font-medium text-ink">{userName}</span>
               {workspaceName ? <span className="text-ink-3"> · {workspaceName}</span> : null}
             </span>
-            <IconChevronDown size={14} className="sb-label ml-1.5! flex-none! text-ink-4" />
+            <IconChevronDown size={16} className="sb-label ml-2! flex-none! text-ink-4" />
           </DM.Trigger>
         </Tooltip>
         <DM.Portal>

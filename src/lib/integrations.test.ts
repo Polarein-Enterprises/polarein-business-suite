@@ -16,7 +16,8 @@ test("Jitsi link: unguessable 18-character room on meet.jit.si or the configured
 
 test("platform ids and the key screen's providers", () => {
   assert.ok(isPlatform("google_meet") && isPlatform("jitsi") && !isPlatform("none") && !isPlatform("skype"));
-  for (const id of ["anthropic", "deepgram", "sarvam", "google", "zoom", "microsoft", "jitsi", "voice_embed"]) assert.ok(PROVIDERS.some((p) => p.id === id), id);
+  for (const id of ["anthropic", "google", "zoom", "microsoft", "jitsi"]) assert.ok(PROVIDERS.some((p) => p.id === id), id);
+  for (const id of ["deepgram", "sarvam", "voice_embed"]) assert.ok(!PROVIDERS.some((p) => p.id === id), `${id} is gone (speech is local)`);
 });
 
 test("masking shows the last 4 only for values long enough not to give them away", () => {

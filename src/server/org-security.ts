@@ -44,14 +44,20 @@ export async function liveLink(pageId: string | null, token?: string, q: Q = db)
   return link;
 }
 
-/** An enabled form with this token on a live table, while "Allow public forms" is on; else null. */
-export async function liveForm(token: string, q: Q = db) {
+/** The form with this token (any status, table in Trash or not), while "Allow public forms" is on and the form isn't deleted; else null. */
+export async function findForm(token: string, q: Q = db) {
   const [row] = await q
     .select({ form: databaseForms, table: pages, settings: workspaces.settings })
     .from(databaseForms)
     .innerJoin(pages, eq(pages.id, databaseForms.databasePageId))
     .innerJoin(workspaces, eq(workspaces.id, pages.workspaceId))
-    .where(and(eq(databaseForms.token, token), eq(databaseForms.enabled, true), isNull(pages.deletedAt)));
+    .where(and(eq(databaseForms.token, token), isNull(databaseForms.deletedAt)));
   if (!row || row.table.kind !== "database" || !readSecurity(row.settings).publicForms) return null;
   return { form: row.form, table: row.table };
+}
+
+/** An open form with this token on a live table; else null. */
+export async function liveForm(token: string, q: Q = db) {
+  const row = await findForm(token, q);
+  return row && row.form.status === "open" && !row.table.deletedAt ? row : null;
 }

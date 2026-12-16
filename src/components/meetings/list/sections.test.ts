@@ -61,3 +61,7 @@ test("time text and zone conversion", () => {
   assert.equal(zonedToUtc("2026-07-01", "09:00", "America/New_York")?.toISOString(), "2026-07-01T13:00:00.000Z");
   assert.equal(zonedToUtc("2026-12-16", "", tz), null);
 });
+
+test("a meeting that ended with nothing recorded says Not recorded and never Summary failed", () => {
+  assert.deepEqual(statusChip(row("n", "not_recorded", "2026-12-16T05:00:00Z", { summaryStatus: "failed" }), now), { label: "Not recorded", tone: "neutral" });
+});

@@ -185,7 +185,7 @@ export function TimelineView(v: ViewProps) {
           </Button>
           <IconButton label="Earlier" icon={<IconChevronLeft size={15} />} size="sm" onClick={() => page(-1)} />
           <IconButton label="Later" icon={<IconChevronRight size={15} />} size="sm" onClick={() => page(1)} />
-          <div role="radiogroup" aria-label="Zoom" className="ml-1 flex rounded-sm bg-hover p-0.5">
+          <div role="radiogroup" aria-label="Zoom" className="ml-1 flex rounded-full bg-active p-0.5">
             {ZOOMS.map(([z, label]) => (
               <button
                 key={z}
@@ -193,7 +193,7 @@ export function TimelineView(v: ViewProps) {
                 role="radio"
                 aria-checked={tl.zoom === z}
                 onClick={() => !specReadOnly && setTl({ zoom: z })}
-                className={cx("h-6 rounded-xs px-2 text-xs font-medium transition-colors", tl.zoom === z ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}
+                className={cx("h-6 rounded-full px-2 text-xs font-medium transition-colors", tl.zoom === z ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
               >
                 {label}
               </button>

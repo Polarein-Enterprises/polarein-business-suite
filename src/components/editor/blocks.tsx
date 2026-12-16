@@ -22,6 +22,8 @@ import { breadcrumbBlock } from "./blocks/breadcrumb";
 import { meetingListBlock } from "./blocks/meetingList";
 import { equationBlock, inlineEquationSpec } from "./blocks/equation";
 import { linkToPageBlock } from "./blocks/linkToPage";
+import { meetingLinkBlock } from "./blocks/meetingLink";
+import { fileBlock } from "./blocks/fileBlock";
 import { linkMentionSpec } from "./blocks/linkMention"; // 4C
 import { reminderSpec } from "./blocks/reminder"; // 4C
 import { buttonBlock } from "./blocks/button"; // 4B
@@ -237,6 +239,7 @@ export const mentionSpec = createReactInlineContentSpec(
 export const pageSchema = BlockNoteSchema.create({
   blockSpecs: {
     ...defaultBlockSpecs,
+    file: fileBlock(),
     video: videoBlock(),
     board: boardBlock(),
     callout: calloutBlock(),
@@ -245,11 +248,12 @@ export const pageSchema = BlockNoteSchema.create({
     embed: embedBlock(),
     component: componentBlock(),
     // 4A: code with a language picker and Shiki highlighting (@blocknote/code-block, MPL-2.0), equations, breadcrumb, link to page.
-    codeBlock: { ...createCodeBlockSpec({ ...codeBlockOptions, defaultLanguage: "text" }), extensions: [syntaxHighlighter] },
+    codeBlock: { ...codeBlockSpec(), extensions: [syntaxHighlighter] },
     equation: equationBlock(),
     breadcrumb: breadcrumbBlock(),
     meeting_list: meetingListBlock(),
     linkToPage: linkToPageBlock(),
+    meetingLink: meetingLinkBlock(),
     // 4B: synced blocks, interactive buttons, inline tables and linked database views.
     synced: syncedBlock(),
     button: buttonBlock(),
@@ -269,3 +273,18 @@ export const commentSchema = BlockNoteSchema.create({
   inlineContentSpecs: { ...defaultInlineContentSpecs, mention: mentionSpec },
   styleSpecs: defaultStyleSpecs,
 });
+
+/**
+ * Code block whose picker accepts only canonical language ids; a block saved or imported with an alias ("ts", "js", "py")
+ * would throw "Language ts is not supported" and take the whole page down, so the alias is mapped (unknown ids fall back to text).
+ */
+function codeBlockSpec() {
+  const langs = codeBlockOptions.supportedLanguages as Record<string, { aliases?: string[] }>;
+  const canonical = (id: string) => (id in langs ? id : Object.keys(langs).find((k) => langs[k].aliases?.includes(id)) ?? "text");
+  type Fn = (this: unknown, b: { props: { language: string } }, ...rest: unknown[]) => unknown;
+  const spec = createCodeBlockSpec({ ...codeBlockOptions, defaultLanguage: "text" }) as unknown as { implementation: { render: Fn; toExternalHTML?: Fn } };
+  // BlockNote calls these with `this` bound (blockContentDOMAttributes etc.), so wrap with regular functions and forward `this`.
+  const wrap = (f: Fn): Fn => function (this: unknown, b, ...rest) { return f.call(this, { ...b, props: { ...b.props, language: canonical(b.props.language) } }, ...rest); };
+  const { render, toExternalHTML } = spec.implementation;
+  return { ...spec, implementation: { ...spec.implementation, render: wrap(render), ...(toExternalHTML && { toExternalHTML: wrap(toExternalHTML) }) } } as unknown as ReturnType<typeof createCodeBlockSpec>;
+}

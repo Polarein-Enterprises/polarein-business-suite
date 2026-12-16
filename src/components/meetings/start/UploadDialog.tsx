@@ -14,7 +14,6 @@ import { Field, Input, fieldClass } from "@/components/ui/Input";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk, IconCalendar, IconUpload } from "@/components/ui/icons";
-import { NO_AI_KEY } from "@/lib/meetings/settings";
 import { completeUpload, deleteMeeting, startUpload } from "@/server/meeting-actions";
 import { AttendeePicker, type Attendee } from "./AttendeePicker";
 import { PagePicker, type PageRef } from "./PagePicker";
@@ -73,7 +72,7 @@ export function UploadDialog({ open, onOpenChange, maxUploadMb, ...ctx }: Meetin
   );
 }
 
-function UploadForm({ templates, people, defaultLanguage, timeZone, aiReady, maxUploadMb, busy, close }: MeetingFormContext & { maxUploadMb: number; busy: { current: boolean }; close: () => void }) {
+function UploadForm({ templates, people, defaultLanguage, timeZone, maxUploadMb, busy, close }: MeetingFormContext & { maxUploadMb: number; busy: { current: boolean }; close: () => void }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [length, setLength] = useState<number | null>(null);
@@ -203,7 +202,7 @@ function UploadForm({ templates, people, defaultLanguage, timeZone, aiReady, max
             </span>
           </div>
           <ProgressBar percent={pct} label="Upload progress" />
-          <p className="text-sm text-ink-3">{progress.resumed ? "Resuming the earlier upload of this file. " : ""}Keep this window open until the upload finishes.</p>
+          <p className="text-sm text-ink-3">{progress.resumed ? "Resuming. " : ""}Keep this window open.</p>
         </div>
         <div className="flex justify-end">
           <Button variant="ghost" onClick={() => void cancel()}>
@@ -237,7 +236,7 @@ function UploadForm({ templates, people, defaultLanguage, timeZone, aiReady, max
         ) : (
           <>
             <span className="text-sm font-medium text-ink">Drop a recording here, or choose a file</span>
-            <span className="text-sm text-ink-3">mp3, m4a, wav, ogg, webm, mp4, mov, aac or flac, up to {maxUploadMb} MB</span>
+            <span className="text-sm text-ink-3">Up to {maxUploadMb} MB</span>
           </>
         )}
       </label>
@@ -253,7 +252,6 @@ function UploadForm({ templates, people, defaultLanguage, timeZone, aiReady, max
           ))}
         </div>
         {kind === "phone_call" ? <Input aria-label="Phone number (optional)" type="tel" placeholder="Phone number (optional)" maxLength={40} value={phone} onChange={(e) => setPhone(e.target.value)} className="mt-1 sm:w-64" /> : null}
-        {kind === "phone_call" ? <p className="mt-1 text-sm text-ink-3">Phone connector not set up. Calls on company numbers will arrive here by themselves once it is; for now, upload the recording.</p> : null}
       </fieldset>
 
       <div className="grid gap-4 sm:grid-cols-2">
@@ -281,7 +279,6 @@ function UploadForm({ templates, people, defaultLanguage, timeZone, aiReady, max
       <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line bg-surface p-3 text-sm font-medium text-ink">
         <input type="checkbox" required className={checkboxClass} checked={consent} onChange={(e) => setConsent(e.target.checked)} />I may upload this, and the people in it know it was recorded
       </label>
-      {!aiReady ? <p className="text-sm text-ink-3">{NO_AI_KEY}</p> : null}
       {error ? (
         <p role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger-ink">
           <IconAtRisk size={16} className="mt-px shrink-0" />

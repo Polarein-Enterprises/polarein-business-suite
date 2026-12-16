@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
 const skip = !process.env.DATABASE_URL;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
@@ -157,6 +157,9 @@ test("meeting contexts: access precedence, scheduling, move, trash and delete", 
     const [s1] = await db.select().from(meetings).where(eq(meetings.id, sm));
     assert.deepEqual([s1.status, s1.consentAckAt, s1.consentText, s1.startedAt], ["scheduled", null, null, null]);
     assert.equal((await db.select().from(schema.recordings).where(eq(schema.recordings.meetingId, sm))).length, 0);
+    // No type sent: the workspace's default type is used (blank only when it has none).
+    const wsTemplates = await db.select().from(schema.meetingTemplates).where(and(eq(schema.meetingTemplates.workspaceId, creator.workspaceId), isNull(schema.meetingTemplates.deletedAt)));
+    assert.equal(s1.templateId !== null, wsTemplates.length > 0);
     await agree(tsMember, sm, true);
     await agree(outsider, sm, false);
     assert.ok((await db.select().from(schema.notifications).where(and(eq(schema.notifications.userId, attendee.id), eq(schema.notifications.pageId, sm)))).length > 0);
@@ -171,7 +174,7 @@ test("meeting contexts: access precedence, scheduling, move, trash and delete", 
     await assert.rejects(svc.cancelMeeting(tsMember, sm), /owner/);
     await svc.cancelMeeting(creator, sm);
     assert.equal((await db.select().from(meetings).where(eq(meetings.id, sm)))[0].status, "cancelled");
-    await assert.rejects(svc.beginScheduledMeeting(creator, sm, { mode: "in_person", consent: true }), /isn't planned/);
+    await assert.rejects(svc.beginScheduledMeeting(creator, sm, { mode: "in_person", consent: true }), /can't be started/);
     const { meetingId: bm } = await svc.scheduleMeeting(creator, { title: "ZZ ctx begin", startsAt: soon });
     await assert.rejects(svc.beginScheduledMeeting(creator, bm, { mode: "in_person", consent: false }));
     const began = await svc.beginScheduledMeeting(creator, bm, { mode: "in_person", consent: true });

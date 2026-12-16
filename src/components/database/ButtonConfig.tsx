@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { runButtonActions } from "@/server/button-actions";
 import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation-actions";
 import { Button } from "@/components/ui/Button";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { Dialog } from "@/components/ui/Dialog";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
@@ -172,7 +172,7 @@ export function RunActionButton({
   );
 }
 
-const field = cx(fieldClass, "h-8 border-line-input px-2 text-sm");
+const field = selectClass;
 const small = cx(fieldClass.replace("w-full ", ""), "h-7 border-line-input px-1.5 text-sm");
 
 /**

@@ -1,8 +1,8 @@
 # Meetings: admin guide
 
-Status as of 16 Dec 2026.
+Status as of 16 Dec 2026. Meeting providers: see also `PROVIDERS.md`.
 
-**No keys are configured yet.** No Anthropic, Deepgram, Sarvam, Google, Zoom, Microsoft or voice-service values are set in this environment. Every provider path has been tested only with fakes. Nothing has been checked against a live provider. The steps below come from the code and from each provider's own console. Check them against the live console when you set up each provider.
+**No keys are configured yet.** No Anthropic, Google, Zoom, Microsoft or Webex values are set in this environment. Speech to text needs no key: it is local Whisper + sherpa, tested end to end on this Mac (16 Dec 2026). Every provider path has been tested only with fakes. Nothing has been checked against a live provider. The steps below come from the code and from each provider's own console. Check them against the live console when you set up each provider.
 
 **Never commit keys.** Do not put keys in the repo, `.env` files committed to git, commit messages, docs, tickets or chat. Enter them only in the app.
 
@@ -30,8 +30,6 @@ Status as of 16 Dec 2026.
 | Card | Field | Used for | Environment fallback |
 |---|---|---|---|
 | AI notes (Anthropic) | API key | AI notes, Ask across meetings, routing help | `ANTHROPIC_API_KEY` |
-| Transcription: Deepgram | API key | Live and uploaded transcripts | `DEEPGRAM_API_KEY` |
-| Transcription: Sarvam | API key | Indian-language transcripts | `SARVAM_API_KEY` |
 | Google Meet and Calendar | OAuth client ID | Google Meet links | `GOOGLE_CLIENT_ID` |
 | Google Meet and Calendar | OAuth client secret | Google Meet links | `GOOGLE_CLIENT_SECRET` |
 | Zoom | Account ID | Zoom links | `ZOOM_ACCOUNT_ID` |
@@ -40,8 +38,11 @@ Status as of 16 Dec 2026.
 | Microsoft Teams | Tenant ID | Teams links | `MS_TENANT_ID` |
 | Microsoft Teams | Client ID | Teams links | `MS_CLIENT_ID` |
 | Microsoft Teams | Client secret | Teams links | `MS_CLIENT_SECRET` |
+| Webex | Client ID | Webex links | `WEBEX_CLIENT_ID` |
+| Webex | Client secret | Webex links | `WEBEX_CLIENT_SECRET` |
 | Jitsi | Server address (optional) | Jitsi links. Empty means `https://meet.jit.si`. | `JITSI_BASE_URL` |
-| Voice profiles | Service address | Speaker embeddings | `VOICE_EMBED_URL` |
+| Jitsi | JWT app ID and app secret (optional) | Self-hosted Jitsi with token login | `JITSI_APP_ID`, `JITSI_APP_SECRET` |
+| Other link | Nothing | Pasted links. Only an on/off switch. | - |
 | Email | Link to the Email card | Invitations by email (opt-in) | Workspace email setting (not an environment variable) |
 | Recording storage | Shows the disk path | Audio files | `MEETINGS_DATA_DIR` sets the path |
 | Default video platform | Dropdown | The platform the main New meeting button uses | Not an environment variable (starts as Jitsi) |
@@ -55,16 +56,89 @@ Each card with a test has a **Test connection** button. It appears only once a k
 | Card | What the test does |
 |---|---|
 | Anthropic | Sends one short request |
-| Deepgram | Checks the key with a small call |
-| Sarvam | Detects the language of one word; only a refused key fails |
 | Google | Checks the client ID and secret with Google's token endpoint |
 | Zoom | Gets a token with the app credentials |
 | Microsoft Teams | Gets a token from Microsoft with the app credentials |
-| Voice service | Calls the service's health address |
 
-Jitsi has no Test button.
+| Webex | Calls Webex `people/me` with the signed-in admin's own connection (connect first) |
+| Jitsi | Checks that the server address answers |
+
+Every meeting provider card has an **On / Off** switch. Off hides it from Start, Schedule and the link menu and refuses new links on it; the saved keys stay. Nothing needs editing in `.env` for any provider; an environment variable is only a fallback.
+
+Each person can set their own default platform (it is saved on their account); until they do, the organisation's **Default video platform** is used.
 
 ## Setting up each provider
+
+### Local speech to text (Whisper + sherpa-onnx, the only engine)
+
+Free, on this server, no key, nothing leaves the machine. whisper.cpp (MIT) transcribes; sherpa-onnx (Apache-2.0) cuts the live stream at pauses (Silero VAD, MIT), tells voices apart and makes voice profiles. Decision of 16 Dec 2026: the paid services are gone (`DECISIONS.md`).
+
+**Install (once per server)**
+
+1. Run `scripts/setup-transcription.sh`. On a Mac it uses Homebrew (`whisper-cpp`, `ffmpeg`). On Ubuntu/Debian (x86_64 or arm64, also in Docker) it builds whisper.cpp tag v1.9.6 (`whisper-cli` and `whisper-server`, static, CPU only) and installs `ffmpeg`. Every model is checked against a pinned SHA-256. Safe to run again.
+2. Put the lines it prints into the server's `.env` and restart the web and worker processes (`pnpm dev` runs both):
+
+| Variable | What |
+|---|---|
+| `WHISPER_BIN` | `whisper-cli` (fallback and tests; optional if on PATH) |
+| `WHISPER_SERVER_BIN` | `whisper-server`, keeps the model loaded (optional if on PATH or next to `WHISPER_BIN`) |
+| `WHISPER_MODEL` | `ggml-large-v3-turbo-q5_0.bin`, 574 MB |
+| `SHERPA_VAD_MODEL` | Silero VAD, 1 MB: live text is cut at pauses. Missing: cut every 6 s |
+| `SHERPA_EMBEDDING_MODEL` | 3D-Speaker ERes2Net, 40 MB: live speaker labels and voice profiles. Missing: neither |
+| `SHERPA_SEGMENTATION_MODEL` | pyannote segmentation-3.0, 6 MB: whole-file speaker clean-up at Stop and for uploads |
+| `WHISPER_SERVER_URL` | Optional. Use a Whisper server on another machine (then nothing is started here) |
+| `WHISPER_SERVER_PORT`, `WHISPER_THREADS`, `WHISPER_AUDIO_CTX` | Optional: port (8178), threads (4), window (640 = up to 12 s per piece, fast; 1500 = 30 s, slower) |
+| `SPEAKER_LIVE_THRESHOLD` | Optional, 0.5: cosine similarity above which a live voice joins an existing speaker. Raise for fewer merges, lower for fewer splits |
+| `VOICE_MATCH_THRESHOLD` | Optional, 0.55: similarity needed to name a speaker after a voice profile |
+| `LIVE_PARTIAL_MS` | Optional, 2500: how often the draft of the sentence in progress is refreshed |
+
+**Check and test.** Settings, Organisation, Meetings, Speech service lists each part (program, model, server, voice-activity model, speaker models) with sizes and versions; anything missing says what is wrong and to run `scripts/setup-transcription.sh`. **Test** starts the server if needed and runs 2 seconds of sound through Whisper and the sherpa models (about 1-3 s once loaded).
+
+**How it runs.** The worker process (`pnpm collab`, started with `pnpm dev`) starts `whisper-server` at boot and keeps it loaded; one instance per machine on port 8178 (anyone who needs it first starts it, everyone else finds it). If it dies, the next request starts it again; if it cannot start, `whisper-cli` is used (much slower: the model loads every time). A sherpa helper process holds the VAD and speaker models.
+
+**Live meetings.** First words appear about 3.5-4 s after someone starts talking (a draft of the sentence so far, refreshed every 2.5 s while a sentence runs longer), and the settled line replaces the draft 1-3 s after the pause. Voices are labelled Speaker 1, 2, ... as they appear (the room microphone in person, the meeting tab online; the recorder stays "us"). If an invited person has a voice profile, their name replaces their label as soon as the voice is recognised (about 3 s of speech). At Stop the whole recording is separated again (pyannote) and the labels are tidied; each person keeps the number they had live.
+
+**Uploads.** Same engine: speech is cut at pauses, packed into windows of up to 12 s and transcribed; then the whole file is separated into speakers and matched against the invited people's voice profiles. About 20-35 s of processing per minute of audio on an Apple M2 (Whisper 12-14 s per minute is the floor; speaker separation adds the rest).
+
+**Languages.** English, Hindi, and Hinglish (automatic: Whisper detects the language for each piece). Hindi is written in Devanagari and English words in Hinglish speech usually come out in Devanagari too (Whisper's default; there is no script setting).
+
+**Voice profiles (MT-21).** A person records about 20-30 s in Settings, Account, Voice profile. The sherpa speaker model turns it into a 512-number vector, stored encrypted; the recording is deleted. Profiles only name speakers on meetings the person is invited to. Matching uses cosine similarity (`VOICE_MATCH_THRESHOLD`).
+
+**Production on a Linux server.** Run `scripts/setup-transcription.sh` (needs `sudo` for apt, build tools, cmake, about 10 minutes to build). Everything runs from one account; models live in `$PBS_MODELS` (default `~/.local/share/pbs`, 1 GB). Resources, CPU only with the default model (`large-v3-turbo` q5_0):
+
+| Per server | RAM | CPU |
+|---|---|---|
+| Whisper server (loaded once, shared by all meetings) | about 0.7 GB | 4 threads while transcribing; a piece of speech costs about 4-8 CPU-seconds on x86 without a GPU |
+| Sherpa helper (VAD, speaker model) | about 0.4 GB | about 1 core while a meeting streams |
+| Whole-file speaker separation (Stop, uploads) | about 0.25 GB for the minute it runs | 4 cores for roughly the length of the file divided by 10 |
+| Per concurrent live meeting | a few MB of audio buffers | the work is shared by one Whisper queue |
+
+Whisper transcribes one piece at a time (one queue per server). On a 4-core CPU-only box a piece takes longer than the speech lasts, so live text would fall behind in more than one meeting at once; plan about 1 live meeting per 8 cores with `large-v3-turbo`, or use the `small` model (`ggml-small-q5_1.bin`, about 3 times faster, less accurate in Hindi) for 3-4 meetings, or run `whisper-server` on a GPU machine and point `WHISPER_SERVER_URL` at it. On Apple Silicon the server uses the GPU (Metal): this Mac measured 1.3-1.5 s per piece of speech, 691 MB for the server, about 380 MB for the sherpa helper and 4 cores for 8 s at Stop.
+
+Limits: no word-level speaker split (a line two people share goes to the louder one), more than about 6 speakers or similar voices can merge, short interjections under about 1 s inherit the previous speaker, and the first 0.3-0.5 s of a sentence can be missed by the VAD (the engine adds a margin).
+
+### Polarein Notetaker (bot service)
+
+The notetaker is a bot that joins scheduled video meetings as "Polarein Notetaker". PBS decides when and where; the bot itself is the self-hosted open-source Vexa (Apache-2.0), which runs in Docker. PBS drives it through its REST API and answers its speech requests with the local Whisper. Design: decision D-NT in `DECISIONS.md`, behaviour: spec MT-23.
+
+**What you need (none of it is set up on this Mac as of 16 Dec 2026; no real call has been joined):**
+
+1. **Docker** (Docker Engine 26 or newer; Docker Desktop on a Mac, Docker Engine on Linux). Linux (Ubuntu 24.04) is Vexa's production target. Install it yourself; PBS does not.
+2. **The Vexa stack.** `git clone https://github.com/Vexa-ai/vexa.git && cd vexa && make all` pulls the released images (bot included) and prints the API gateway URL (default `http://localhost:18056`) and an API key. Building from source (`make dev`) wants 8 vCPUs and 16 GB of RAM; pulling the images does not.
+3. **Point Vexa's speech at PBS.** In Vexa's `deploy/compose/.env` set:
+   - `TRANSCRIPTION_SERVICE_URL=http://host.docker.internal:8179` (the machine that runs PBS; on Linux use its address on the Docker network, and keep port 8179 closed to everything else)
+   - `TRANSCRIPTION_SERVICE_TOKEN=<a long random value>`
+   Restart the Vexa stack.
+4. **Tell PBS.** In PBS's environment (the process that runs `server/collab.ts`, where the meetings worker runs): `VEXA_API_URL=http://localhost:18056`, `VEXA_API_KEY=<the key make all printed>`, and the same random value as `NOTETAKER_STT_TOKEN` (this starts the speech door on `NOTETAKER_STT_PORT`, default 8179; without the token it stays off). Optional: `VEXA_ZOOM=1` once Vexa has a Zoom Meeting SDK app (see Vexa's `deployment-zoom-sdk` doc), `VEXA_JITSI=1` to let the bot into Jitsi rooms (joins work, live transcripts are not yet proven upstream). Restart the collab process. The Whisper model must be set up as in the section above; the notetaker has no speech engine of its own.
+5. **Check:** Settings, Meetings, "Notetaker" shows the switch; schedule a Google Meet or Teams meeting a few minutes ahead with only yourself in it, open its Details tab: the Notetaker row says "Joins a minute before the start", then "Joining the call", "Waiting to be let in" (let it in from the call) and "In the call".
+
+**The bot's Google account (Meet).** A bot that joins Meet without signing in has to knock and be admitted by the host, and meetings restricted to the organisation's accounts refuse it. For those, create a Google Workspace user named "Polarein Notetaker" (for example `notetaker@yourdomain`), sign the bot in once with Vexa's authenticated-bot flow (Vexa docs: "Authenticated bots", the saved bot account), and keep that account out of any other use. Calendar invitations are not needed: PBS sends the link. Teams meetings that only allow signed-in people need the same with a Microsoft account; Zoom needs the Meeting SDK app.
+
+**Resources per concurrent meeting.** Each bot is its own container with a headless Chromium: plan on about 1 vCPU and 1.5 to 2 GB of RAM per meeting at the same time, plus Vexa's own services (about 2 GB). Speech uses the Whisper process PBS already runs; a busy day with several bots at once makes live lines arrive a few seconds later, not wrong. The bot's audio recording stays in Vexa's storage (Vexa's retention settings apply, not PBS's audio retention); PBS keeps only the transcript.
+
+**Consent.** The bot's name in the participant list is the notice. Settings, Meetings, "Notetaker" sets the name (keep "Notetaker" or "Recorder" in it), and turns the notetaker off for the whole organisation; the switch on a meeting turns it off for that meeting. Tell clients and guests before the first call that a recording bot may join.
+
+**When it does not join:** the meeting page says why in plain words and has Retry. "The notetaker service isn't set up on this server" means `VEXA_API_URL` is missing; "doesn't answer" means the Vexa stack is down; "admission rejected" means the host did not let it in; a meeting that ended before it was let in fails 15 minutes after its planned end. The status of every bot is also in Vexa's own dashboard (`http://localhost:13000`).
 
 ### Anthropic (AI notes)
 
@@ -76,13 +150,6 @@ Jitsi has no Test button.
 The model is set in Settings, Organisation, Meetings, under AI summaries. It is pinned to the repo default. Do not switch it without a test.
 
 Developers: do not put a key in this repo for development. Tests use stubs.
-
-### Deepgram and Sarvam (speech)
-
-1. Create a key in each provider's dashboard.
-2. Paste it in the matching card and press Save.
-3. Press Test connection on each card.
-4. Choose the provider under Settings, Organisation, Meetings, Speech service.
 
 ### Google (Meet links and Calendar)
 
@@ -116,6 +183,24 @@ Notes:
 5. Each person who should host Zoom links needs a Zoom user in the account with the same email address as in PBS.
 
 Zoom uses one organisation app. Individual people do not connect separately.
+
+### Webex (integration)
+
+1. At developer.webex.com, My Webex Apps, create an **Integration**.
+2. Scopes: `meeting:schedules_read`, `meeting:schedules_write`, `spark:kms`.
+3. Redirect URI, exactly: `{APP_URL}/api/connections/webex/callback`
+4. Copy the Client ID and Client secret into Keys and connections, Webex. Press Save.
+5. Each person presses **Connect my Webex account**; Webex meetings are created as them. Then press Test connection. Webex has no organisation-level token, so people who have not connected see "Connect" in the platform menu.
+
+PBS never sends Webex invitees (`sendEmail=false`). Cancelling a planned meeting in PBS deletes the Webex meeting.
+
+### Jitsi (self-hosted, optional)
+
+Leave everything empty to use meet.jit.si. For your own server, enter its address (for example `https://jitsi.example.com`). If the server uses token login (Prosody `token` authentication), also enter the **JWT app ID** and **app secret** that match `APP_ID` and `APP_SECRET` in the server's config. PBS signs an HS256 token into each link, valid until 2 hours after the meeting. Everyone holding the link joins as a moderator; use plain links (no app ID) if that is not what you want.
+
+### Other link
+
+Always available. In Schedule or Start choose **Other link** and paste any `https://` meeting address. PBS stores it as the join link; it cannot update or cancel anything there.
 
 ### Microsoft Teams (Entra app)
 
@@ -151,15 +236,19 @@ Email is set up under Settings, Organisation, Email. It is separate from Keys an
 
 Email is never automatic. People get "Email the link" only when email is in SMTP or Log mode, and only for people who already have access.
 
-### Voice profiles (speaker embedding service)
+### Voice profiles
 
-PBS calls a speaker-embedding service that the organisation runs. PBS does not include it. Enter its address in Keys and connections, Voice profiles, as `VOICE_EMBED_URL`. Press Test connection to check the health address. Until it is set, voice profiles show their own unavailable message.
+They run on this server with the sherpa speaker model (see Local speech to text above). Nothing to set up in Keys and connections. Without `SHERPA_EMBEDDING_MODEL`, recording a profile is off and the page says why.
+
+## Scheduling from PBS
+
+Meetings, Schedule a meeting: kind (video, in person, phone with dial-in), platform (only providers that are on), repeat (2 to 26 meetings, each its own planned meeting), reminder (an Inbox reminder), waiting room (Zoom, Teams, Webex), "Ask me to start transcribing", time zone, agenda and attendees (people in the firm and outside names with emails; outside people are never emailed). Changing the title or time, or cancelling, updates the provider's meeting. If a provider call fails the meeting still saves and the page says what was not synced.
 
 ## Settings, Organisation, Meetings
 
 | Section | What it controls |
 |---|---|
-| Speech service | Which transcription provider is used |
+| Speech service | Status of local Whisper + sherpa, with a Test button (no choice: there is one engine) |
 | AI summaries | The model and the notes behaviour |
 | Consent notice | The text shown before recording starts |
 | Audio retention | How long audio is kept before deletion is due |

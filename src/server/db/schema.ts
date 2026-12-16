@@ -176,6 +176,10 @@ export const pages = pgTable(
     coverPosition: integer("cover_position").notNull().default(50),
     /** 7.6 "stop inheriting": parent shares and the teamspace role stop applying here (src/lib/access.ts). */
     accessRestricted: boolean("access_restricted").notNull().default(false),
+    /** 7.1 Google-style sharing: editors may share (src/lib/access.ts canShare); viewers and commenters may export, print and copy; owner after a transfer (teamspace pages). */
+    editorsCanShare: boolean("editors_can_share").notNull().default(false),
+    viewersCanDownload: boolean("viewers_can_download").notNull().default(true),
+    pageOwnerId: uuid("page_owner_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     /* 1D: table engine (workspace-plan §3.7) */
     /** A row's stored formula/rollup results keyed by database_props.id (src/server/table-engine.ts). Volatile formulas are not stored. */
     computed: jsonb("computed").$type<Record<string, unknown>>(),
@@ -256,6 +260,22 @@ export const databaseProps = pgTable(
     /* end 1D */
   },
   (t) => [index("database_props_order").on(t.databasePageId, t.position)],
+);
+
+/** Workspace option library (docs/migrations/7.2-workspace-options.sql): options created in any Select, Multi-select ('select') or Status column, offered to every table in the workspace. */
+export const workspaceOptions = pgTable(
+  "workspace_options",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().$type<"select" | "status">(),
+    name: text("name").notNull(),
+    color: text("color").notNull(),
+    grp: text("grp").$type<"todo" | "in_progress" | "complete">(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("workspace_options_name").on(t.workspaceId, t.kind, sql`lower(${t.name})`)],
 );
 
 /* 1D: saved views (workspace-plan §3.4, §3.7) */
@@ -341,14 +361,14 @@ export const notifications = pgTable(
     actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
     pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
     /** sent_to_you: someone sent this page, block, row or comment (Send dialog); show: "Show to…", which also toasts. */
-    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting">(),
+    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted">(),
     sourceId: text("source_id").notNull(),
     createdAt: createdAt(),
     readAt: timestamp("read_at", { withTimezone: true }),
     /** Archived (done) in the Inbox: out of All and Unread, kept under Archived. Archiving also marks it read. */
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     /** For sent_to_you and show: what was sent (src/lib/send.ts NotificationDetail). */
-    detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string }>(),
+    detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string; requestId?: string }>(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.sourceId] }), index("notifications_inbox").on(t.userId, t.createdAt)],
 );
@@ -431,9 +451,14 @@ export const pageShares = pgTable(
     level: pageLevel("level").notNull(),
     createdBy: uuid("created_by").notNull().references(() => users.id),
     createdAt: createdAt(),
+    /** 7.1: the share stops applying at this moment (Viewer and Commenter only). */
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    /** 7.1 "Anyone in the workspace": no person or teamspace. */
+    workspaceWide: boolean("workspace_wide").notNull().default(false),
   },
   (t) => [
-    check("page_shares_one_principal", sql`(${t.userId} is null) <> (${t.teamspaceId} is null)`),
+    check("page_shares_one_principal", sql`(${t.userId} is not null)::int + (${t.teamspaceId} is not null)::int + ${t.workspaceWide}::int = 1`),
+    uniqueIndex("page_shares_workspace").on(t.pageId).where(sql`${t.workspaceWide}`),
     uniqueIndex("page_shares_user").on(t.pageId, t.userId),
     uniqueIndex("page_shares_teamspace").on(t.pageId, t.teamspaceId),
     index("page_shares_user_id").on(t.userId),
@@ -457,7 +482,35 @@ export const shareLinks = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
-  (t) => [index("share_links_page").on(t.pageId), check("share_links_level", sql`${t.level} in ('view', 'comment')`)],
+  (t) => [index("share_links_page").on(t.pageId), check("share_links_level", sql`${t.level} in ('view', 'comment', 'edit')`)],
+);
+
+/** 7.1 Request access: pending until an owner or sharer approves (creates the share) or denies. */
+export const pageAccessRequests = pgTable(
+  "page_access_requests",
+  {
+    id: id(),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    message: text("message").notNull().default(""),
+    status: text("status").notNull().default("pending").$type<"pending" | "approved" | "denied">(),
+    level: pageLevel("level"),
+    resolvedBy: uuid("resolved_by").references(() => users.id, { onDelete: "set null" }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("page_access_requests_pending").on(t.pageId, t.userId).where(sql`${t.status} = 'pending'`), check("page_access_requests_status_check", sql`${t.status} in ('pending', 'approved', 'denied')`)],
+);
+
+/** 7.1: who opened a link with its token. Only they get the link's level inside the app (src/server/pages.ts linkLevelFor). */
+export const shareLinkRedemptions = pgTable(
+  "share_link_redemptions",
+  {
+    linkId: uuid("link_id").notNull().references(() => shareLinks.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    redeemedAt: timestamp("redeemed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.linkId, t.userId] })],
 );
 
 /**
@@ -658,8 +711,21 @@ export const databaseForms = pgTable(
     description: text("description"),
     fields: jsonb("fields").$type<Record<string, unknown>[]>().notNull().default([]),
     thankYou: text("thank_you").notNull().default("Thanks, your response has been recorded."),
+    /** Legacy mirror of status = 'open'; status is what is read. */
     enabled: boolean("enabled").notNull().default(true),
     notifyOwners: boolean("notify_owners").notNull().default(true),
+    /** PRD forms: name in the list, who may open it, draft/open/closed, button text, redirect (https), limits, row template, people told. */
+    name: text("name").notNull(),
+    access: text("access").notNull().default("public").$type<"members" | "public">(),
+    status: text("status").notNull().default("open").$type<"draft" | "open" | "closed">(),
+    submitLabel: text("submit_label").notNull().default("Submit"),
+    redirectUrl: text("redirect_url"),
+    acceptUntil: timestamp("accept_until", { withTimezone: true }),
+    maxSubmissions: integer("max_submissions"),
+    submissionsCount: integer("submissions_count").notNull().default(0),
+    rowTemplateId: uuid("row_template_id").references(() => rowTemplates.id, { onDelete: "set null" }),
+    notifyUserIds: uuid("notify_user_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdBy: uuid("created_by").notNull().references(() => users.id),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -667,6 +733,21 @@ export const databaseForms = pgTable(
   (t) => [index("database_forms_db").on(t.databasePageId, t.createdAt)],
 );
 /* end 7.2.11 */
+
+/** One row per answer: counts and abuse limits. ip_hash = sha256(ip + daily salt); the address is never stored. */
+export const formSubmissions = pgTable(
+  "form_submissions",
+  {
+    id: id(),
+    formId: uuid("form_id").notNull().references(() => databaseForms.id, { onDelete: "cascade" }),
+    rowId: uuid("row_id").references(() => pages.id, { onDelete: "set null" }),
+    submittedBy: uuid("submitted_by").references(() => users.id),
+    ipHash: text("ip_hash"),
+    outcome: text("outcome").notNull().$type<"accepted" | "spam_blocked">(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("form_submissions_form").on(t.formId, t.createdAt.desc()), index("form_submissions_ip").on(t.ipHash, t.createdAt)],
+);
 
 /* forms-fix: public form rate limits (H3) */
 /**
@@ -782,9 +863,9 @@ export const teamMembers = pgTable(
 const inList = (col: unknown, values: readonly string[]) => sql`${col} in (${sql.raw(values.map((v) => `'${v}'`).join(", "))})`;
 export const MEETING_LANGUAGES = ["en", "hi", "hinglish"] as const;
 export const MEETING_MODES = ["in_person", "online", "upload", "phone_call", "notes_only"] as const;
-export const MEETING_STATUSES = ["scheduled", "recording", "paused", "processing", "ready", "failed", "cancelled"] as const;
+export const MEETING_STATUSES = ["scheduled", "recording", "paused", "processing", "ready", "failed", "cancelled", "not_recorded"] as const;
 export const MEETING_CONTEXT_TYPES = ["teamspace", "page", "client", "calendar_event", "personal"] as const;
-export const MEETING_PLATFORMS = ["none", "google_meet", "zoom", "teams", "jitsi", "other"] as const;
+export const MEETING_PLATFORMS = ["none", "google_meet", "zoom", "teams", "jitsi", "other", "webex"] as const;
 export const PLATFORM_STATUSES = ["none", "pending", "ready", "needs_connection", "failed"] as const;
 export type MeetingContextType = (typeof MEETING_CONTEXT_TYPES)[number];
 export type ContextAccess = "follow" | "invitees_only";
@@ -858,6 +939,8 @@ export const meetings = pgTable(
     timeZone: text("time_zone"),
     agenda: text("agenda"),
     location: text("location"),
+    /** Schedule options (7.3 providers): waitingRoom, autoTranscribe, reminderMinutes, dialIn, seriesId, recurrence. See lib/meetings/options.ts. */
+    options: jsonb("options").$type<Record<string, unknown>>().notNull().default({}),
     platform: text("platform").notNull().default("none").$type<(typeof MEETING_PLATFORMS)[number]>(),
     joinUrl: text("join_url"),
     platformMeetingId: text("platform_meeting_id"),
@@ -1192,7 +1275,7 @@ export const pageOrigins = pgTable(
   "page_origins",
   {
     pageId: uuid("page_id").primaryKey().references(() => pages.id, { onDelete: "cascade" }),
-    source: text("source").notNull().$type<"meeting">(),
+    source: text("source").notNull().$type<"meeting" | "form">(),
     sourceId: uuid("source_id").notNull(),
     sourceItemId: uuid("source_item_id"),
     createdOn: date("created_on", { mode: "string" }).notNull(),
@@ -1262,7 +1345,7 @@ export const voiceProfiles = pgTable("voice_profiles", {
 /* end 7.3 */
 
 /** 7.3 phase B: workspace keys and app credentials, one row per provider. Secret fields are sealed (src/server/secret-box.ts); only non-secret fields and last-4 hints are readable. */
-export const INTEGRATION_PROVIDERS = ["anthropic", "deepgram", "sarvam", "google", "zoom", "microsoft", "email", "voice_embed", "storage", "jitsi"] as const;
+export const INTEGRATION_PROVIDERS = ["anthropic", "google", "zoom", "microsoft", "email", "storage", "jitsi", "webex", "other"] as const;
 export const integrationCredentials = pgTable(
   "integration_credentials",
   {
@@ -1290,7 +1373,7 @@ export const userConnections = pgTable(
     id: id(),
     workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-    provider: text("provider").notNull().$type<"google" | "zoom" | "microsoft">(),
+    provider: text("provider").notNull().$type<"google" | "zoom" | "microsoft" | "webex">(),
     accountEmail: text("account_email"),
     scopes: text("scopes").array().notNull().default(sql`'{}'::text[]`),
     accessSealed: text("access_sealed"),
@@ -1301,5 +1384,5 @@ export const userConnections = pgTable(
     connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex("user_connections_user_provider").on(t.userId, t.provider), index("user_connections_ws").on(t.workspaceId, t.provider), check("user_connections_provider", inList(t.provider, ["google", "zoom", "microsoft"])), check("user_connections_status", inList(t.status, ["connected", "expired", "revoked", "error"]))],
+  (t) => [uniqueIndex("user_connections_user_provider").on(t.userId, t.provider), index("user_connections_ws").on(t.workspaceId, t.provider), check("user_connections_provider", inList(t.provider, ["google", "zoom", "microsoft", "webex"])), check("user_connections_status", inList(t.status, ["connected", "expired", "revoked", "error"]))],
 );

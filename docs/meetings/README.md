@@ -275,7 +275,7 @@ Deleted meetings go to **Trash**. You can **Restore** a meeting or **Delete fore
 | MT-9 | Real-recording comparison of English, Hindi and Hinglish speech | Needs speech keys and real recordings. The script `scripts/stt-compare.ts` is ready. |
 | MT-15 | Timing targets (words in 3 seconds, notes in 2 minutes) | Needs real speech and AI keys to measure. |
 | MT-20 | Native phone app | A separate project. The web app works in phone browsers. |
-| MT-21 | Voice profiles | Needs the voice service (`VOICE_EMBED_URL`). |
+| MT-21 | Voice profiles | Done: local sherpa speaker model, no external service. |
 | MT-22 | Phone calls become meetings automatically | Stub only. The phone connector is a separate module (7.9). Upload still works. |
 
 ### Not built

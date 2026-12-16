@@ -21,8 +21,10 @@ export const heroPosSchema = z
 export type HeroPos = z.infer<typeof heroPosSchema>;
 export type HeroAlign = HeroPos["align"];
 
-export const FONT_STYLES = ["default", "serif", "mono"] as const;
-export type FontStyle = (typeof FONT_STYLES)[number];
+import { FONT_IDS } from "./page-fonts";
+
+export const FONT_STYLES = FONT_IDS;
+export type FontStyle = string;
 /** Page width: the 720 px reading column, wide (960 px) or the whole window. Replaces the old fullWidth flag, which is still read. */
 export const PAGE_WIDTHS = ["default", "wide", "full"] as const;
 export type PageWidth = (typeof PAGE_WIDTHS)[number];

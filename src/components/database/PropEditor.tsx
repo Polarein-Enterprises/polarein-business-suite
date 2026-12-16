@@ -13,6 +13,7 @@ import { IconClose, IconPencil, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { CELL_REGISTRY, colorOptions, control, Row } from "./cell-registry";
 import { FormulaEditor } from "./FormulaEditor";
+import { createdText, useLibrary } from "./option-library";
 
 /** The table around the column being edited, for the formula editor's suggestions and row preview. Views provide it. */
 export type PropTable = { props: AnyProp[]; rows: AnyRow[]; people: { id: string; name: string; email?: string }[] };
@@ -61,6 +62,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const [name, setName] = useState(prop.name);
   const [description, setDescription] = useState(prop.description ?? "");
   const [options, setOptions] = useState<PropOption[]>(prop.type === "status" ? prop.options.map((o) => ({ ...o, group: groupOf(prop, o) })) : prop.options);
+  const lib = useLibrary(true);
   const [config, setConfig] = useState<PropConfig>(prop.config ?? {});
   const [error, setError] = useState<string | null>(null);
   const [saving, start] = useTransition();
@@ -129,9 +131,9 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       {hasOptions(prop.type) ? (
         <div className="flex flex-col gap-3 border-t border-line pt-4">
           {prop.type === "status" ? (
-            STATUS_GROUPS.map((g) => <Options key={g} title={STATUS_GROUP_LABEL[g]} group={g} all={options} onChange={setOptions} />)
+            STATUS_GROUPS.map((g) => <Options key={g} title={STATUS_GROUP_LABEL[g]} group={g} all={options} onChange={setOptions} names={lib.names} />)
           ) : (
-            <Options title="Options" all={options} onChange={setOptions} />
+            <Options title="Options" all={options} onChange={setOptions} names={lib.names} />
           )}
         </div>
       ) : null}
@@ -191,7 +193,7 @@ function useRelatedProps(props: AnyProp[] | undefined): Record<string, AnyProp[]
 }
 
 /** One list of options: all of them, or one status group's. Removing an option clears it from every row on save. */
-function Options({ title, group, all, onChange }: { title: string; group?: PropOption["group"]; all: PropOption[]; onChange: (o: PropOption[]) => void }) {
+function Options({ title, group, all, onChange, names }: { title: string; group?: PropOption["group"]; all: PropOption[]; onChange: (o: PropOption[]) => void; names: Record<string, string> }) {
   const list = all.filter((o) => !group || o.group === group);
   const put = (id: string, patch: Partial<PropOption>) => onChange(all.map((o) => (o.id === id ? { ...o, ...patch } : o)));
   const add = () => onChange([...all, { id: crypto.randomUUID().slice(0, 8), name: `Option ${all.length + 1}`, color: nextColor(all), ...(group ? { group } : {}) }]);
@@ -204,7 +206,8 @@ function Options({ title, group, all, onChange }: { title: string; group?: PropO
         </button>
       </div>
       {list.map((o) => (
-        <div key={o.id} className="flex items-center gap-2">
+        <div key={o.id} className="flex flex-col gap-0.5">
+        <div className="flex items-center gap-2">
           <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-xs text-xs font-medium" style={{ background: TAG_BG[o.color] ?? TAG_BG.gray, color: TAG_INK[o.color] ?? TAG_INK.gray }}>
             {(o.name.trim()[0] ?? "A").toUpperCase()}
           </span>
@@ -228,6 +231,8 @@ function Options({ title, group, all, onChange }: { title: string; group?: PropO
           <button type="button" onClick={() => onChange(all.filter((x) => x.id !== o.id))} aria-label={`Delete ${o.name}`} className="grid size-7 shrink-0 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
             <IconClose size={14} />
           </button>
+        </div>
+        {o.createdAt || o.createdBy ? <p className="pl-8 text-xs text-ink-3">{createdText(o, names)}</p> : null}
         </div>
       ))}
       {!list.length ? <p className="text-sm text-ink-3">No options.</p> : null}

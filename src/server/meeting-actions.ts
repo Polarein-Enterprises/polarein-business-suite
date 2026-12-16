@@ -7,13 +7,16 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { limited } from "./meetings/ratelimit";
+import type { PlatformId } from "@/lib/integrations";
 import { signStreamToken, type RtRole } from "@/lib/meetings/rt-token";
 import type { MeetingSettings } from "@/lib/meetings/settings";
 import * as admin from "./meetings/admin";
 import * as ask from "./meetings/ask";
+import * as cal from "./meetings/calendar";
 import * as ctxs from "./meetings/context";
 import { MeetingError, workspaceMeta } from "./meetings/core";
 import * as link from "./meetings/link";
+import * as nt from "./meetings/notetaker";
 import * as people from "./meetings/people";
 import * as sharing from "./meetings/sharing";
 import * as svc from "./meetings/service";
@@ -67,12 +70,18 @@ export const searchMeetings = async (q: string) => run((u) => svc.searchMeetings
 export const askMeetings = async (input: unknown) => run(async (u) => (await throttle(u, "ask", 10), ask.askMeetings(u, input)));
 export const getMeeting = async (id: string) => run((u) => svc.getMeeting(u, id));
 export const startMeeting = async (input: unknown) => run(async (u) => (await throttle(u, "create", 30), svc.startMeeting(u, input)), "/meetings");
-export const regenerateJoinLink = async (id: string, platform?: "jitsi" | "google_meet" | "zoom" | "teams") => run(async (u) => { await throttle(u, "link", 10); const r = await link.regenerateLink(u, id, platform); return r.ok ? { ok: true as const } : { ok: false as const, message: r.message }; }, "/meetings");
+export const regenerateJoinLink = async (id: string, platform?: PlatformId, customUrl?: string) => run(async (u) => { await throttle(u, "link", 10); const r = await link.regenerateLink(u, id, platform, customUrl); return r.ok ? { ok: true as const } : { ok: false as const, message: r.message }; }, "/meetings");
 export const removeJoinLink = async (id: string) => run((u) => link.removeLink(u, id), "/meetings");
+/** "Send invitation": emails every attendee the invitation from the organiser's own Gmail (planned Google Meet meetings). */
+export const sendInvitation = async (id: string) => run(async (u) => (await throttle(u, "invite", 10), cal.sendInvitation(u, id)));
 export const shareJoinLink = async (id: string) => run((u) => link.shareJoinLink(u, id));
 export const startUpload = async (input: unknown) => run((u) => svc.startRecordingUpload(u, input), "/meetings");
 export const completeUpload = async (recordingId: string) => run((u) => svc.completeRecordingUpload(u, recordingId), "/meetings");
 export const uploadProgress = async (recordingId: string) => run((u) => svc.chunkProgress(u, recordingId));
+/** MT-23 Polarein Notetaker: the meeting's switch, Retry and Remove. */
+export const setNotetaker = async (id: string, on: boolean) => run((u) => nt.setMeetingNotetaker(u, id, on));
+export const retryNotetaker = async (id: string) => run(async (u) => (await throttle(u, "notetaker", 10), nt.retryNotetaker(u, id)));
+export const removeNotetaker = async (id: string) => run((u) => nt.removeNotetaker(u, id));
 export const pauseMeeting = async (id: string) => run((u) => svc.pauseMeeting(u, id));
 export const resumeMeeting = async (id: string) => run((u) => svc.resumeMeeting(u, id));
 export const stopMeeting = async (id: string) => run((u) => svc.stopMeeting(u, id, "user"), "/meetings");
@@ -80,6 +89,7 @@ export const reportGap = async (recordingId: string, gap: { channel: string; sta
 export const updateMeetingDetails = async (id: string, patch: unknown) => run((u) => svc.updateMeetingDetails(u, id, patch), "/meetings");
 export const setMeetingAttendees = async (id: string, list: unknown) => run((u) => svc.setMeetingAttendees(u, id, list));
 export const assignSpeaker = async (id: string, label: string, attendeeId: string | null) => run((u) => svc.assignSpeaker(u, id, label, attendeeId));
+export const assignSpeakerByName = async (id: string, label: string, name: string) => run((u) => svc.assignSpeakerByName(u, id, label, name));
 export const deleteMeeting = async (id: string) => run((u) => svc.deleteMeeting(u, id), "/meetings");
 export const restoreMeeting = async (id: string) => run((u) => svc.restoreMeeting(u, id), "/meetings");
 export const deleteMeetingForever = async (id: string) => run((u) => svc.deleteMeetingForever(u, id), "/meetings");
@@ -180,6 +190,12 @@ export const deleteMeetingTemplate = async (id: string) => run((u) => tpl.delete
 
 export const getMeetingSettings = async () => run((u) => admin.getMeetingSettings(u));
 export const updateMeetingSettings = async (patch: Partial<MeetingSettings>) => run((u) => admin.updateMeetingSettings(u, patch), "/settings/organisation/meetings");
+export const testSpeechEngine = async () =>
+  run(async (u) => {
+    const { canManageOrg } = await import("@/lib/org");
+    if (!canManageOrg(u.role)) throw new MeetingError("FORBIDDEN", "Only organisation owners and admins can run this test.");
+    return (await import("../../server/stt/health")).speechTest();
+  });
 export const listAudioDue = async () => run((u) => admin.listAudioDue(u));
 export const confirmAudioDeletion = async (recordingIds: string[]) => run((u) => admin.confirmAudioDeletion(u, recordingIds));
 export const extendAudioRetention = async (recordingId: string, days: number) => run((u) => admin.extendAudioRetention(u, recordingId, days));

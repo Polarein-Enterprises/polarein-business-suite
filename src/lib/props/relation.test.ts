@@ -162,3 +162,16 @@ test("rollup fan-out over 500 linked rows finishes in 500 ms or less", () => {
   const ms = performance.now() - t0;
   assert.ok(ms <= 500, `Expected <= 500ms, got ${ms.toFixed(1)}ms`);
 });
+
+test("rollup average, min, max, median, latest and earliest over linked rows (and null over none)", () => {
+  const targetProps: Prop[] = [p("amt", "Amount", "number"), p("d", "Due", "date")];
+  const roll = (fn: NonNullable<Prop["config"]["rollup"]>["fn"], tp: string) => p("r", "R", "rollup", { config: { rollup: { relationPropId: "rel", targetPropId: tp, fn } } });
+  const linked = [row("1", "a", { amt: 10, d: "2026-12-01" }), row("2", "b", { amt: 20, d: "2026-12-09" }), row("3", "c", { amt: 60, d: "2026-12-05" }), row("4", "d", {})];
+  assert.equal(rollupValue(roll("average", "amt"), linked, targetProps, ctx), 30);
+  assert.equal(rollupValue(roll("min", "amt"), linked, targetProps, ctx), 10);
+  assert.equal(rollupValue(roll("max", "amt"), linked, targetProps, ctx), 60);
+  assert.equal(rollupValue(roll("median", "amt"), linked, targetProps, ctx), 20);
+  assert.deepEqual(rollupValue(roll("latest", "d"), linked, targetProps, ctx), { type: "date", start: "2026-12-09", time: false });
+  assert.deepEqual(rollupValue(roll("earliest", "d"), linked, targetProps, ctx), { type: "date", start: "2026-12-01", time: false });
+  assert.equal(rollupValue(roll("average", "amt"), [], targetProps, ctx), null);
+});

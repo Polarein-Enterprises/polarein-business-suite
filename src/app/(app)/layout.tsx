@@ -22,7 +22,7 @@ import { canInvite as canInviteBy, readSecurity } from "@/lib/org-security";
 async function accountLinks(workspaceId: string) {
   const { pages: p, databaseForms: f } = schema;
   const [[bug], [home]] = await Promise.all([
-    db.select({ token: f.token }).from(f).innerJoin(p, eq(p.id, f.databasePageId)).where(and(eq(p.workspaceId, workspaceId), eq(p.title, "PBS Bugs"), isNull(p.deletedAt), eq(f.enabled, true))).limit(1),
+    db.select({ token: f.token }).from(f).innerJoin(p, eq(p.id, f.databasePageId)).where(and(eq(p.workspaceId, workspaceId), eq(p.title, "PBS Bugs"), isNull(p.deletedAt), eq(f.enabled, true), isNull(f.deletedAt))).limit(1),
     db.select({ id: p.id }).from(p).where(and(eq(p.workspaceId, workspaceId), eq(p.title, "PBS — Home"), isNull(p.deletedAt))).limit(1),
   ]);
   return { bugForm: bug?.token ?? null, homeId: home?.id ?? null };
@@ -49,7 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <SettingsShortcut />
       {canInvite ? <InviteDialogHost key={account.currentId} /> : null}
       <LiveToasts key={user.id} enabled={readSettings(user.settings)["notifications.toasts"] !== false} />
-      <RecordPrompt key={`rp${user.id}`} enabled={user.role !== "guest" && readSettings(user.settings)["meetings.askToRecord"] === true} />
+      <RecordPrompt key={`rp${user.id}`} enabled={user.role !== "guest"} />
       {(await getViewAs()) ? <ViewingAsPill name={user.name} /> : null}
       <OfflineUser id={user.id}>
         {/* key: switching organisation remounts the shell, so no client state (tree, drafts, open menus) carries over. */}

@@ -1,5 +1,6 @@
 "use client";
 
+import type { LinkLevel } from "@/lib/access";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -8,10 +9,11 @@ import { Popover as RP } from "radix-ui";
 import { Fragment, useEffect, useRef, useState, useTransition, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { restorePage, setFavorite, updatePageMeta } from "@/server/actions";
 import { setPageCover, updatePageOptions } from "@/server/page-tools";
-import { FAMILIES } from "@/lib/appearance";
+import { fontStack } from "@/lib/page-fonts";
 import { patchPageOptions, resolvePageOptions, type PageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
-import { IconLock, IconStar, IconStarFilled } from "@/components/ui/icons";
+import { IconCommand, IconLock, IconStar, IconStarFilled } from "@/components/ui/icons";
+import { SHORTCUTS_EVENT } from "@/lib/shortcuts";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { CoverHero, HeroControls, PageCover, randomGalleryCover, type CoverValue } from "@/components/page-tools/Cover";
@@ -22,7 +24,7 @@ import { PageStats } from "@/components/page-tools/PageStats";
 import { SELECT_ALL_BLOCKS_EVENT, titleStep } from "@/lib/select-all";
 import { shareTitle, useLiveTitle } from "@/lib/live-page";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
-import { SendButton } from "@/components/share/SendDialog";
+import { SendHost } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { PageModeProvider, PageModeToggle, usePageMode } from "./PageMode";
@@ -159,7 +161,8 @@ function useBlockHash() {
 /** Font style, small text and full width as the editor's own variables (globals.css `.pbs-editor`). */
 function pageStyle(font: PageOptions["font"], small: boolean | undefined): CSSProperties {
   const style: Record<string, string> = {};
-  if (font === "serif" || font === "mono") style["--font-editor"] = style["--font-headings"] = FAMILIES[font].stack;
+  const stack = fontStack(font);
+  if (stack) style["--font-editor"] = style["--font-headings"] = stack;
   // ponytail: small text is the global size (14 px under the 16 px body), so it ignores an Editor font size set in Settings.
   if (small) style["--fs-editor"] = "var(--fs-global, 14px)";
   return style as CSSProperties;
@@ -180,6 +183,7 @@ function PageViewInner({
   level = "edit",
   publicLink = null,
   exportOff = false,
+  copyOff = false,
   titleLock,
   titleAdornment,
 }: {
@@ -203,9 +207,11 @@ function PageViewInner({
   /** My access (7.6): below edit the page is read-only; comment keeps commenting. */
   level?: Level;
   /** The live public link's level, for the "anyone with the link" banner (7.6.12). */
-  publicLink?: "view" | "comment" | null;
+  publicLink?: LinkLevel | null;
   /** Export is limited to owners and admins (Settings ▸ Security) and I'm neither. */
   exportOff?: boolean;
+  /** 7.1: the page turned off download, print and copy for viewers and commenters, and I am one. */
+  copyOff?: boolean;
 }) {
   const router = useRouter();
   const [title, setTitle] = useState(page.title);
@@ -278,7 +284,15 @@ function PageViewInner({
   const canEdit = atLeast(level, "edit");
   const locked = opts.locked || !canEdit || !editing; // Present is read-only too (PageMode.tsx)
   return (
-    <div className="flex flex-col" style={pageStyle(opts.font, opts.smallText)} data-page-font={opts.font}>
+    <div
+      className={cx("flex flex-col", copyOff && "select-none")}
+      style={pageStyle(opts.font, opts.smallText)}
+      data-page-font={opts.font}
+      // 7.1: with download, print and copy off the browser's copy and cut are refused here (the server refuses export, print and Make a copy).
+      onCopy={copyOff ? (e) => e.preventDefault() : undefined}
+      onCut={copyOff ? (e) => e.preventDefault() : undefined}
+      onDragStart={copyOff ? (e) => e.preventDefault() : undefined}
+    >
       <div className={cx("mx-auto flex w-full items-center gap-2", width)}>
         <Crumbs home={home} crumbs={crumbs} title={title} />
         <span className="ml-auto flex items-center gap-1">
@@ -290,14 +304,15 @@ function PageViewInner({
           {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
           <PageModeToggle />
           <ShareButton pageId={page.id} />
-          {/* Phones: Send and Favorites live in the ⋯ menu, so the row keeps to one line. */}
+          {/* Phones: Favorites live in the ⋯ menu, so the row keeps to one line. Send is only in the ⋯ menu. */}
           <PagePresence pageId={page.id} />
           <span className="contents max-[639px]:hidden">
-            <SendButton pageId={page.id} notify={show} />
+            <SendHost pageId={page.id} notify={show} />
             <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
           </span>
           {opts.showComments ? <CommentsButton /> : null}
-          <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} exportOff={exportOff} />
+          <IconButton label="Keyboard shortcuts" icon={<IconCommand size={16} />} onClick={() => window.dispatchEvent(new Event(SHORTCUTS_EVENT))} className="max-[639px]:hidden" />
+          <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} exportOff={exportOff} copyOff={copyOff} canEdit={canEdit} overrides={raw} hasProperties={Boolean(properties)} />
         </span>
       </div>
       {publicLink ? (
@@ -320,7 +335,7 @@ function PageViewInner({
       <article className={cx("mx-auto flex w-full flex-col gap-6", width)}>
         <header className={cx("group/header relative flex flex-col gap-3 max-[767px]:pointer-coarse:pl-3", cover.url ? "pt-6" : "pt-10")}>
           {locked ? (
-            atLeast(level, "comment") && !opts.locked ? (
+            atLeast(level, "comment") && !opts.locked && !opts.showComments ? (
               <div className="pointer-events-none -ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:pointer-events-auto group-hover/header:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:order-last pointer-coarse:opacity-100">
                 <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
                   Add comment
@@ -339,9 +354,12 @@ function PageViewInner({
                   Add cover
                 </Button>
               )}
-              <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
-                Add comment
-              </Button>
+              {/* The top bar's Comments button is the same action while it shows. */}
+              {opts.showComments ? null : (
+                <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
+                  Add comment
+                </Button>
+              )}
             </div>
           )}
           {/* Icon and title: below the cover, or dragged onto it (by the grip or the icon) like a hero banner. */}

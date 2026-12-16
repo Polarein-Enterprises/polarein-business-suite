@@ -16,6 +16,7 @@ import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { IconBell } from "@/components/ui/icons";
+import { formatKeys, keysOf, matches } from "@/lib/shortcuts";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { SIDEBAR_DEFAULT as DEFAULT, SIDEBAR_KEY as KEY, SIDEBAR_MAX as MAX, SIDEBAR_MIN as MIN, SIDEBAR_WIDTH_KEY as WIDTH_KEY } from "@/lib/sidebar";
 
@@ -100,7 +101,7 @@ const peekClose = () => {
 };
 
 const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-const shortcut = () => (isMac() ? "⌘\\" : "Ctrl \\");
+const shortcut = () => formatKeys(keysOf("sidebar"), isMac());
 
 function SidebarGlyph() {
   return (
@@ -167,7 +168,7 @@ export function SidebarControls() {
   useEffect(() => setDrawer(false), [pathname]);
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "\\" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      if (matches(e, keysOf("sidebar"), isMac())) {
         e.preventDefault();
         toggle();
       } else if (e.key === "Escape" && snapshot().drawer) setDrawer(false);

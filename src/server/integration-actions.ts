@@ -8,7 +8,7 @@ import { and, eq } from "drizzle-orm";
 import type { PlatformId } from "@/lib/integrations";
 import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
-import { IntegrationError, listIntegrations, removeIntegration, saveIntegration, testIntegration, type IntegrationView } from "./integrations";
+import { IntegrationError, listIntegrations, removeIntegration, saveIntegration, setEnabled, testIntegration, type IntegrationView } from "./integrations";
 import { platformStates } from "./meetings/platforms";
 import { getCurrentUser } from "./session";
 
@@ -41,9 +41,15 @@ export const removeKeys = async (provider: string) =>
     return listIntegrations(u.workspaceId);
   });
 
+export const setProviderEnabled = async (provider: string, enabled: boolean) =>
+  admin(async (u): Promise<IntegrationView[]> => {
+    await setEnabled(u.workspaceId, u.id, provider, enabled);
+    return listIntegrations(u.workspaceId);
+  });
+
 export const testKeys = async (provider: string) =>
   admin(async (u) => {
-    const result = await testIntegration(u.workspaceId, provider);
+    const result = await testIntegration(u.workspaceId, provider, fetch, u.id);
     return { result, views: await listIntegrations(u.workspaceId) };
   });
 
@@ -101,5 +107,25 @@ export async function myMicrosoftConnection() {
   const u = await getCurrentUser();
   const uc = schema.userConnections;
   const [c] = await db.select({ email: uc.accountEmail, status: uc.status }).from(uc).where(and(eq(uc.userId, u.id), eq(uc.provider, "microsoft")));
+  return c ?? null;
+}
+
+/** Disconnect my Webex account: deletes the stored tokens. */
+export async function disconnectWebex(): Promise<R<null>> {
+  try {
+    const u = await getCurrentUser();
+    const uc = schema.userConnections;
+    await db.delete(uc).where(and(eq(uc.userId, u.id), eq(uc.provider, "webex")));
+    revalidatePath(PATH);
+    return { ok: true, data: null };
+  } catch {
+    return { ok: false, error: "Couldn't disconnect. Try again." };
+  }
+}
+
+export async function myWebexConnection() {
+  const u = await getCurrentUser();
+  const uc = schema.userConnections;
+  const [c] = await db.select({ email: uc.accountEmail, status: uc.status }).from(uc).where(and(eq(uc.userId, u.id), eq(uc.provider, "webex")));
   return c ?? null;
 }

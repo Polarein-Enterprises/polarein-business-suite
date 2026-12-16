@@ -31,7 +31,31 @@ export async function hasMicrophone(): Promise<boolean> {
   }
 }
 
-/** Asks for the microphone (echo cancellation, noise suppression, auto gain on) and, online, the meeting tab. Throws Error(message for the person). */
+export const CALL_CANCELLED = "Call audio was not added.";
+export const CALL_NO_AUDIO = "No sound in that share. Pick the call's Chrome tab and tick Also share tab audio.";
+
+/**
+ * The call's own audio, added on request (the picker is never forced). Chrome only carries audio for a Chrome TAB share
+ * (not Window or Entire screen); there is no API to preselect the tab, so the picker is narrowed to tabs
+ * (monitorTypeSurfaces) and keeps the tab list ready to switch (surfaceSwitching). Chrome doesn't remember the choice.
+ * Throws Error(short message); the video track is stopped at once and never read.
+ */
+export async function acquireCallAudio(): Promise<MediaStream> {
+  let s: MediaStream;
+  try {
+    s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true, preferCurrentTab: false, selfBrowserSurface: "exclude", surfaceSwitching: "include", monitorTypeSurfaces: "exclude", systemAudio: "exclude" } as DisplayMediaStreamOptions);
+  } catch {
+    throw new Error(CALL_CANCELLED);
+  }
+  s.getVideoTracks().forEach((t) => t.stop());
+  if (!s.getAudioTracks().length) {
+    s.getTracks().forEach((t) => t.stop());
+    throw new Error(CALL_NO_AUDIO);
+  }
+  return new MediaStream(s.getAudioTracks());
+}
+
+/** Asks for the microphone (echo cancellation, noise suppression, auto gain on). Throws Error(message for the person). */
 export async function acquireCapture(mode: CaptureMode, deviceId?: string): Promise<CaptureHandle> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser can't record audio. Try Chrome, Edge or Safari.");
   let mic: MediaStream;
@@ -47,32 +71,13 @@ export async function acquireCapture(mode: CaptureMode, deviceId?: string): Prom
     if (name === "MicTimeout") throw new Error(MIC_TIMEOUT);
     throw new Error(name === "NotFoundError" || name === "OverconstrainedError" ? NO_MIC : BLOCKED_MIC);
   }
-  let tab: MediaStream | null = null;
-  if (mode === "online") {
-    if (!canRecordOnline()) {
-      mic.getTracks().forEach((t) => t.stop());
-      throw new Error(ONLINE_NEEDS_CHROME);
-    }
-    try {
-      // Chrome needs video in the request; the video track is stopped at once and never read.
-      tab = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true, preferCurrentTab: false, selfBrowserSurface: "exclude", systemAudio: "exclude" } as DisplayMediaStreamOptions);
-    } catch {
-      mic.getTracks().forEach((t) => t.stop());
-      throw new Error("Sharing the meeting tab was cancelled. Pick the meeting tab and tick 'Also share tab audio'.");
-    }
-    tab.getVideoTracks().forEach((t) => t.stop());
-    if (!tab.getAudioTracks().length) {
-      mic.getTracks().forEach((t) => t.stop());
-      throw new Error(TAB_NO_AUDIO);
-    }
-  }
+  // Online calls record the microphone first; the call audio is added later with acquireCallAudio (never forced).
   const handle: CaptureHandle = {
     mode,
     mic,
-    tab,
+    tab: null,
     stop() {
       mic.getTracks().forEach((t) => t.stop());
-      tab?.getTracks().forEach((t) => t.stop());
     },
   };
   return handle;

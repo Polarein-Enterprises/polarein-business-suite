@@ -6,6 +6,7 @@
  */
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { deleteAudioNow, extendAudioRetention } from "@/server/meeting-actions";
+import { Segmented } from "@/components/ui/Segmented";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Popover } from "@/components/ui/Popover";
@@ -43,13 +44,7 @@ export const AudioPlayer = forwardRef<AudioHandle, { rec: Rec; mode: string; onT
         className="h-9 min-w-0 flex-1"
       />
       {rec.audio.length > 1 ? (
-        <span role="radiogroup" aria-label="Channel" className="flex rounded-sm bg-surface-sunken p-0.5">
-          {rec.audio.map((c) => (
-            <button key={c} type="button" role="radio" aria-checked={channel === c} onClick={() => setChannel(c)} className={cx("h-7 rounded-xs px-2 text-xs font-medium", channel === c ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>
-              {CHANNEL[c] ?? c}
-            </button>
-          ))}
-        </span>
+        <Segmented label="Channel" size="sm" value={channel} onChange={setChannel} options={rec.audio.map((c) => ({ value: c, label: CHANNEL[c] ?? c }))} />
       ) : null}
       <select
         aria-label="Playback speed"

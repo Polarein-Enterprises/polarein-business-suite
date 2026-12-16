@@ -1,6 +1,9 @@
 import "server-only";
+import { workspaceTemplates } from "./template-cache";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Prop, Row } from "@/lib/props/types";
+import { hasStates } from "@/lib/props/more";
+import { defaultOptions } from "@/lib/props/registry";
 import { threadsOf } from "@/lib/threads";
 import { db, schema } from "./db";
 import { deriveTitle, isDerived, primaryOf } from "@/lib/title";
@@ -23,7 +26,8 @@ export async function getProps(databasePageId: string): Promise<Prop[]> {
     .from(databaseProps)
     .where(eq(databaseProps.databasePageId, databasePageId))
     .orderBy(sql`${databaseProps.position} collate "C"`);
-  return rows as Prop[];
+  // Approval, verification and SLA columns made before their states were stored as options have none: filters, groups and labels read them.
+  return rows.map((p) => (!p.options?.length && hasStates(p.type) ? { ...p, options: defaultOptions(p.type as Prop["type"]) } : p)) as Prop[];
 }
 
 /**
@@ -107,10 +111,6 @@ export async function getRowContext(user: CurrentUser, page: { id: string; paren
 }
 
 /** Saved table templates in my workspace, newest first. */
-export function listTemplates(user: CurrentUser) {
-  return db
-    .select({ id: dbTemplates.id, name: dbTemplates.name, description: dbTemplates.description, createdBy: dbTemplates.createdBy })
-    .from(dbTemplates)
-    .where(eq(dbTemplates.workspaceId, user.workspaceId))
-    .orderBy(desc(dbTemplates.createdAt));
+export async function listTemplates(user: CurrentUser) {
+  return (await workspaceTemplates(user.workspaceId)).tables.map((t) => ({ id: t.id, name: t.name, description: t.description, createdBy: t.createdBy }));
 }

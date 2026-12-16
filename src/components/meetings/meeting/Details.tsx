@@ -4,6 +4,11 @@
  * (editable), owner, and the attendee list (Attendees.tsx). What each share can see is in the Share dialog.
  */
 import { useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { Input } from "@/components/ui/Input";
+import { dayKey } from "../list/group";
+import { zonedToUtc } from "../list/sections";
 import { listMeetingTemplates, updateMeetingDetails } from "@/server/meeting-actions";
 import { clock } from "@/lib/meetings/transcript";
 import { AttendeeSection } from "./Attendees";
@@ -26,12 +31,19 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
   const canEdit = view.level === "edit" || view.level === "full";
   const m = view.meeting;
   const [templates, setTemplates] = useState<{ id: string; name: string }[] | null>(null);
+  const [pendingType, setPendingType] = useState<string | null>(null); // a template id ("" = none) waiting for "Also change the note sections?"
   const save = async (patch: Record<string, unknown>) => ((await act(updateMeetingDetails(view.id, patch), fail)) !== undefined ? onChanged() : undefined);
   return (
     <aside aria-label="Meeting details" className="flex flex-col gap-4">
       <dl className="flex flex-col gap-1">
         <Row label="Date">
-          {fmtDate(m.heldAt, view.timeZone, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}, {fmtTime(m.heldAt, view.timeZone)}
+          {canEdit && m.status === "ready" ? (
+            <HeldAt iso={m.heldAt} timeZone={view.timeZone} onSave={(iso) => void save({ heldAt: iso })} />
+          ) : (
+            <>
+              {fmtDate(m.heldAt, view.timeZone, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}, {fmtTime(m.heldAt, view.timeZone)}
+            </>
+          )}
         </Row>
         {m.recordedMs ? <Row label="Length"><span className="num">{clock(m.recordedMs)}</span></Row> : null}
         <Row label="Type">
@@ -40,7 +52,7 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
               aria-label="Meeting type"
               value={m.templateId ?? ""}
               onFocus={() => templates || void act(listMeetingTemplates(), fail).then((t) => t && setTemplates(t.map((x) => ({ id: x.id, name: x.name }))))}
-              onChange={(e) => void save({ templateId: e.target.value || null })}
+              onChange={(e) => e.target.value !== (m.templateId ?? "") && setPendingType(e.target.value)}
               className="-ml-1.5 h-7 w-full rounded-sm border border-transparent bg-transparent px-1 text-sm hover:border-line-input focus:border-accent"
             >
               <option value="">{m.templateSnapshot.name && !m.templateId ? m.templateSnapshot.name : "Blank"}</option>
@@ -71,13 +83,47 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
           {canEdit ? (
             <PagePicker value={view.linkedPage?.id ? { id: view.linkedPage.id, title: view.linkedPage.title } : null} onChange={(p) => void save({ linkedPageId: p?.id ?? null })} className="-ml-1.5" />
           ) : view.linkedPage?.id ? (
-            <Link href={`/p/${view.linkedPage.id}`} className="text-accent hover:underline">{view.linkedPage.title || "Untitled"}</Link>
+            <Link href={`/p/${view.linkedPage.id}`} className="text-accent-text hover:underline">{view.linkedPage.title || "Untitled"}</Link>
           ) : (
             (view.linkedPage?.title ?? <span className="text-ink-3">None</span>)
           )}
         </Row>
       </dl>
       <AttendeeSection view={view} onChanged={onChanged} fail={fail} />
+      <Dialog
+        open={pendingType !== null}
+        onOpenChange={(o) => !o && setPendingType(null)}
+        title="Also change the note sections?"
+        description="Switching replaces the sections the AI notes are written in. Your own notes are never changed."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setPendingType(null)}>Cancel</Button>
+            <Button variant="secondary" onClick={() => (void save({ templateId: pendingType || null }), setPendingType(null))}>Keep sections</Button>
+            <Button variant="primary" onClick={() => (void save({ templateId: pendingType || null, switchSections: true }), setPendingType(null))}>Switch sections</Button>
+          </>
+        }
+      />
     </aside>
+  );
+}
+
+/** The date a held meeting took place, in the workspace time zone; saved with a button so half-typed values never go out. */
+function HeldAt({ iso, timeZone, onSave }: { iso: string; timeZone: string; onSave: (iso: string) => void }) {
+  const at = new Date(iso);
+  const was = { date: dayKey(at, timeZone), time: new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(at) };
+  const [date, setDate] = useState(was.date);
+  const [time, setTime] = useState(was.time);
+  const next = zonedToUtc(date, time, timeZone);
+  const future = next !== null && next.getTime() > Date.now() + 60_000;
+  const dirty = date !== was.date || time !== was.time;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <Input aria-label="Date held" type="date" value={date} max={dayKey(new Date(), timeZone)} onChange={(e) => setDate(e.target.value)} className="num h-8 w-36" />
+      <Input aria-label="Time held" type="time" value={time} onChange={(e) => setTime(e.target.value)} className="num h-8 w-28" />
+      {dirty ? (
+        <Button size="sm" variant="secondary" disabled={!next || future} onClick={() => next && onSave(next.toISOString())}>Save</Button>
+      ) : null}
+      {future ? <span className="w-full text-xs text-danger-ink">A held meeting can't be in the future.</span> : null}
+    </span>
   );
 }

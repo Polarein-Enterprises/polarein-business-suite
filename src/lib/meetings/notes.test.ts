@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NOTE_KINDS, NOTE_LAYOUTS, pickNoteKind } from "./notes";
-import { MAX_TOPICS, NOTES_TOOL, notesRequest, parseNotes, systemBlocks, type MeetingFacts } from "./prompt";
+import { MAX_HEADLINES, NOTES_TOOL, notesRequest, parseNotes, systemBlocks, type MeetingFacts } from "./prompt";
 import { autoFieldMap, dayIn, pickTasksTable, priorityOption, routeItem, startStatus } from "./routing";
 
 test("template selection: override, pinned kind, words, client, else general", () => {
@@ -28,59 +28,70 @@ test("template selection: override, pinned kind, words, client, else general", (
 const refs = new Map([["t1", "seg-1"], ["t2", "seg-2"]]);
 const fake = {
   title: "Login bug and Monday release",
-  tldr: "x".repeat(400),
-  overview: "The team reviewed the login bug and agreed to ship on Monday.",
   language: "hi",
-  topics: [
-    { title: "Login", points: [{ text: "Bug blocks sign-in", segment_ids: ["t1", "t99"] }, { text: "", segment_ids: [] }] },
-    { title: "", points: [{ text: "orphan", segment_ids: [] }] },
-    { title: "Release", points: [{ text: "Ship Monday", segment_ids: ["[t2]"] }] },
+  headlines: [
+    { heading: "Login bug blocks sign-in", bullets: [{ text: "@Priya found it on Monday", segment_ids: ["t1", "t99"] }, { text: "", segment_ids: [] }, { text: "third bullet is cut", segment_ids: [] }] },
+    { heading: "", bullets: [{ text: "orphan", segment_ids: [] }] },
+    { heading: "Release ships Monday", bullets: [{ text: "@Aman confirmed the date", segment_ids: ["[t2]"] }] },
   ],
   decisions: [{ text: "Ship on Monday", segment_ids: ["t2"], decided_by: "Aman" }],
   action_items: [
-    { text: "Fix the login bug", owner_name: "Priya", due_text: "tomorrow", due_date: "2026-12-16", priority: "HIGH", project_hint: "Polyvion", segment_ids: ["t1"] },
+    { text: "Fix the login bug", owner_name: "@Priya", due_text: "tomorrow", due_date: "2026-12-16", priority: "HIGH", project_hint: "Polyvion", segment_ids: ["t1"] },
     { text: "Send banner", due_date: "Friday", priority: "asap", segment_ids: [] },
     { text: "", segment_ids: [] },
   ],
-  open_questions: [{ text: "Who owns QA?", asked_by: "Priya", segment_ids: ["t2"] }],
-  follow_ups: [{ text: "Share the release note", who: "Aman", when_text: "Monday" }],
-  sections: [{ title: "Blockers", items: [{ text: "API key", segment_ids: ["t1"] }] }, { title: "Empty", items: [] }],
+  key_facts: [{ text: "Priya (name unclear) said the key expired", segment_ids: ["t1"] }, { text: "", segment_ids: [] }],
+  open_questions: [{ text: "Who owns QA?", segment_ids: ["t2"] }],
 };
 
 test("notes schema: a fake model response is cleaned to the stored shape", () => {
   const n = parseNotes(fake, refs);
   assert.equal(n.title, "Login bug and Monday release");
-  assert.equal(n.tldr!.length, 280);
   assert.equal(n.language, "hi");
-  assert.deepEqual(n.topics.map((t) => t.title), ["Login", "Release"], "empty topics and points are dropped");
+  assert.deepEqual(n.topics.map((t) => t.title), ["Login bug blocks sign-in", "Release ships Monday"], "empty headlines and bullets are dropped");
   assert.deepEqual(n.topics[0].points[0].segment_ids, ["seg-1"], "unknown refs dropped, known ones mapped");
   assert.deepEqual(n.topics[1].points[0].segment_ids, ["seg-2"]);
-  assert.deepEqual(n.keyPoints.map((k) => k.text), ["Bug blocks sign-in", "Ship Monday"]);
+  assert.deepEqual(n.keyPoints.map((k) => k.text), ["@Priya found it on Monday", "@Aman confirmed the date"]);
+  assert.equal(n.tldr, "Login bug blocks sign-in");
+  assert.equal(n.overview, "Login bug blocks sign-in. Release ships Monday");
   assert.equal(n.decisions[0].text, "Ship on Monday");
   assert.equal(n.actionItems.length, 2);
+  assert.equal(n.actionItems[0].ownerName, "Priya", "the @ is stripped");
   assert.equal(n.actionItems[0].priority, "high");
   assert.equal(n.actionItems[0].projectHint, "Polyvion");
   assert.equal(n.actionItems[0].dueDate, "2026-12-16");
   assert.equal(n.actionItems[1].dueDate, null);
   assert.equal(n.actionItems[1].priority, null);
-  assert.deepEqual(n.openQuestions[0], { id: "q1", text: "Who owns QA?", segment_ids: ["seg-2"], by: "Priya", when: null });
-  assert.equal(n.followUps[0].when, "Monday");
-  assert.deepEqual(n.sections.map((s) => s.title), ["Blockers"]);
-  assert.equal(parseNotes({ ...fake, topics: Array.from({ length: 20 }, (_, i) => ({ title: `T${i}`, points: [{ text: "p", segment_ids: [] }] })) }, refs).topics.length, MAX_TOPICS);
-  assert.throws(() => parseNotes({ overview: "x" }, refs), /missing parts/);
+  assert.deepEqual(n.openQuestions.map((q) => q.text), ["Who owns QA?"]);
+  assert.deepEqual(n.keyFacts.map((f) => f.text), ["Priya (name unclear) said the key expired"]);
+  assert.deepEqual(n.sections.map((s) => s.title), ["Key facts"]);
+  assert.equal(parseNotes({ ...fake, headlines: Array.from({ length: 20 }, (_, i) => ({ heading: `T${i}`, bullets: [{ text: "p", segment_ids: [] }] })) }, refs).topics.length, MAX_HEADLINES);
+  assert.throws(() => parseNotes({ headlines: [] }, refs), /missing parts/);
+  assert.throws(() => parseNotes({ ...fake, headlines: [] }, refs), /no summary/);
   assert.throws(() => parseNotes(null, refs));
 });
 
-test("notes request: one tool call, layout in the facts, tools identical across calls for caching", () => {
+test("notes request: one tool call, the Claude-style parts, tools identical across calls for caching", () => {
   const facts: MeetingFacts = { title: "Sprint retro", heldAt: new Date("2026-12-15T10:00:00Z"), timeZone: "Asia/Kolkata", type: "Retro", linkedTitle: null, attendees: ["Aman"], sections: [], instructions: null, summaryLanguage: "english", notesOnly: false, noteKind: "retro", contextName: "ZZ team A" };
   const system = systemBlocks(facts, "[t1] 0:01 Aman: hi", []);
-  assert.match(system[0].text + system.at(-1)!.text, /What went well; What did not; Ideas; Agreed experiments/);
-  assert.match(system[0].text + system.at(-1)!.text, /ZZ team A/);
+  const text = system[0].text + system.at(-1)!.text;
+  assert.match(text, /ZZ team A/);
+  assert.match(text, /headlines/);
+  assert.match(text, /key_facts/);
+  assert.match(text, /0\.7 facts per minute/);
+  assert.match(text, /Tentative:/);
+  assert.match(text, /### Open questions/);
+  assert.equal(JSON.stringify(NOTES_TOOL).includes("maxItems\":4"), false);
+  for (const k of ["action_items", "decisions", "key_facts", "open_questions"] as const) assert.equal("maxItems" in NOTES_TOOL.input_schema.properties[k], false, `${k} is not capped`);
   const r = notesRequest("claude-opus-5-5", system, false);
   assert.equal(r.tool, NOTES_TOOL.name);
   assert.equal(r.model, "claude-opus-5-5");
+  assert.match(r.messages[0].content, /3 to 6 headlines/);
+  assert.equal(r.max_tokens, 32000);
+  assert.equal(r.stream, true);
   assert.ok(NOTES_TOOL.input_schema.properties.action_items.items.properties.priority.enum.includes("urgent"));
-  assert.deepEqual(NOTES_TOOL.input_schema.required, ["overview", "topics", "decisions", "action_items"]);
+  assert.deepEqual(NOTES_TOOL.input_schema.required, ["headlines", "action_items", "decisions", "key_facts"]);
+  assert.deepEqual(Object.keys(NOTES_TOOL.input_schema.properties), ["title", "headlines", "action_items", "decisions", "key_facts", "open_questions", "language"]);
 });
 
 const A = { id: "a", name: "ZZ team A" };
@@ -119,4 +130,25 @@ test("task table: detection by name, column mapping, priority and status options
   assert.equal(priorityOption(opts, "medium"), null);
   assert.equal(startStatus([{ id: "a", name: "Not started", color: "gray" }, { id: "b", name: "Done", color: "green" }])?.id, "a");
   assert.equal(dayIn(new Date("2026-12-15T20:00:00Z"), "Asia/Kolkata"), "2026-12-16", "the workspace's day, not UTC's");
+});
+
+test("notes page: Claude's layout, top five as Next steps, the rest and the facts in the Full notes toggle", async () => {
+  const { notesBlocks, actionLine } = await import("./notes-page");
+  const n = parseNotes({ ...fake, action_items: ["A", "B", "C", "D", "E", "F", "G"].map((t, i) => ({ text: `Task ${t}`, owner_name: i ? "Priya" : null, due_date: i === 1 ? "2026-12-16" : null, due_text: i === 2 ? "tonight" : null, segment_ids: [] })) }, refs);
+  const b = notesBlocks(n, { title: "Weekly sync", heldAt: new Date("2026-12-16T05:00:00Z"), timeZone: "Asia/Kolkata", link: { meetingId: "m1", startOf: (id) => (id === "seg-1" ? 42_000 : undefined) } });
+  assert.deepEqual(b[0], { type: "heading", level: 1, text: "Weekly sync Meeting Notes - Dec 16, 2026" });
+  assert.deepEqual(b.slice(1, 4), [{ type: "heading", level: 3, text: "Login bug blocks sign-in" }, { type: "bulletListItem", text: "@Priya found it on Monday", suffix: { text: "0:42", href: "/meetings/m1?seg=seg-1" } }, { type: "heading", level: 3, text: "Release ships Monday" }]);
+  const i = b.findIndex((x) => x.type === "heading" && x.text === "Next steps");
+  assert.deepEqual(b.slice(i + 1, i + 6).map((x) => (x as { text: string }).text), ["Task A", "Task B · @Priya · Dec 16, 2026", "Task C · @Priya · tonight", "Task D · @Priya", "Task E · @Priya"]);
+  assert.ok(b.slice(i + 1, i + 6).every((x) => x.type === "checkListItem"));
+  assert.equal(b[i + 6].type, "divider");
+  const toggle = b[i + 7] as { type: string; text: string; children: { type: string; text?: string }[] };
+  assert.equal(toggle.type, "toggleListItem");
+  assert.equal(toggle.text, "Full notes");
+  assert.deepEqual(toggle.children.map((x) => x.text), ["Action items", "Task A", "Task B · @Priya · Dec 16, 2026", "Task C · @Priya · tonight", "Task D · @Priya", "Task E · @Priya", "Task F · @Priya", "Task G · @Priya", "Detailed notes", "Decisions", "Ship on Monday", "Key facts", "Priya (name unclear) said the key expired", "Open questions", "Who owns QA?"]);
+  const fact = toggle.children.find((x) => (x as { text?: string }).text?.startsWith("Priya (name")) as { suffix?: { text: string; href: string } };
+  assert.deepEqual(fact.suffix, { text: "0:42", href: "/meetings/m1?seg=seg-1" });
+  const def = notesBlocks(n, { title: "Meeting, 16 Dec", heldAt: new Date("2026-12-16T05:00:00Z"), timeZone: "Asia/Kolkata" });
+  assert.equal((def[0] as { text: string }).text, "Meeting Notes - Dec 16, 2026");
+  assert.equal(actionLine({ text: "x", ownerName: null, dueText: null, dueDate: null }), "x");
 });

@@ -18,6 +18,7 @@ import { getReckonSync, parseReckonProject } from "./reckon";
 import { getTableProgress } from "./teamspace-progress";
 import { notInlineTable } from "./page-filters";
 import { getCurrentUser, type CurrentUser } from "./session";
+import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { rowWritten } from "./table-engine";
 
 const { pages, databaseProps, teamspaces, teamspaceMembers, users, savedComponents } = schema;
@@ -213,12 +214,8 @@ const blockList = z
 export async function listSavedComponents() {
   return run(async () => {
     const user = await getCurrentUser();
-    const rows = await db
-      .select({ id: savedComponents.id, name: savedComponents.name, description: savedComponents.description, blocks: savedComponents.blocks, createdBy: savedComponents.createdBy })
-      .from(savedComponents)
-      .where(eq(savedComponents.workspaceId, user.workspaceId))
-      .orderBy(desc(savedComponents.createdAt));
-    return rows.map(({ createdBy, ...r }) => ({ ...r, mine: createdBy === user.id }));
+    const rows = (await workspaceTemplates(user.workspaceId)).components;
+    return rows.map((r) => ({ id: r.id, name: r.name, description: r.description, blocks: r.blocks, mine: r.createdBy === user.id }));
   });
 }
 
@@ -228,6 +225,7 @@ export async function saveComponent(input: { name: string; description?: string;
     const user = await getCurrentUser();
     const v = z.object({ name: z.string().trim().min(1, "Give it a name.").max(100), description: z.string().trim().max(200).optional(), blocks: blockList }).parse(input);
     const [row] = await db.insert(savedComponents).values({ workspaceId: user.workspaceId, name: v.name, description: v.description || null, blocks: v.blocks, createdBy: user.id }).returning({ id: savedComponents.id });
+    dropTemplates(user.workspaceId);
     return row.id;
   });
 }
@@ -237,18 +235,21 @@ async function mySaved(id: string) {
   const [row] = await db.select({ createdBy: savedComponents.createdBy }).from(savedComponents).where(and(eq(savedComponents.id, uuid.parse(id)), eq(savedComponents.workspaceId, user.workspaceId)));
   if (!row) throw new AppError("NOT_FOUND", "That component no longer exists.");
   if (row.createdBy !== user.id) throw new AppError("FORBIDDEN", "Only the person who saved this component can change it.");
+  return user;
 }
 
 export async function renameSavedComponent(id: string, name: string) {
   return run(async () => {
-    await mySaved(id);
+    const user = await mySaved(id);
     await db.update(savedComponents).set({ name: z.string().trim().min(1, "Give it a name.").max(100).parse(name) }).where(eq(savedComponents.id, id));
+    dropTemplates(user.workspaceId);
   });
 }
 
 export async function deleteSavedComponent(id: string) {
   return run(async () => {
-    await mySaved(id);
+    const user = await mySaved(id);
     await db.delete(savedComponents).where(eq(savedComponents.id, id));
+    dropTemplates(user.workspaceId);
   });
 }

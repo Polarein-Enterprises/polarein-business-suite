@@ -5,7 +5,7 @@
  * New meeting split button, Schedule and Upload; search (300 ms after typing stops, hits say where they matched);
  * filters kept in the URL (browser only, not saved); then Live now, Today, Upcoming and Recent (grouped by day,
  * 30 at a time) beside a rail with the person's action items and what waits for them.
- * Keys: / search, N new meeting, S schedule, arrows or J and K move between rows.
+ * Keys: / search, N new meeting, S schedule, U upload, arrows or J and K move between rows.
  */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,7 +17,10 @@ import { AskBox } from "./AskBox";
 import { Popover } from "@/components/ui/Popover";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
-import { IconAtRisk, IconCalendar, IconChevronDown, IconClose, IconFilter, IconPlus, IconSearch, IconUpload } from "@/components/ui/icons";
+import { Kbd } from "@/components/ui/Kbd";
+import { IconAtRisk, IconCalendar, IconChevronDown, IconClose, IconFilter, IconPlus, IconSearch, IconUpload, IconVideo } from "@/components/ui/icons";
+import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 import { dateParts, displayTitle } from "@/lib/meetings/templates";
 import type { HomeRails } from "@/server/meetings/home";
@@ -25,7 +28,7 @@ import { deleteMeetingForever, listMeetings, restoreMeeting, searchMeetings } fr
 import { Dialog } from "@/components/ui/Dialog";
 import type { MeetingListItem, MeetingSearchHit } from "@/server/meetings/service";
 import { PagePicker } from "../start/PagePicker";
-import { stateText, usePlatformChoice, type PlatformChoice } from "../start/PlatformPicker";
+import { usePlatformChoice } from "../start/PlatformPicker";
 import { ScheduleDialog } from "../start/ScheduleDialog";
 import { StartDialog, type MeetingFormContext, type StartContext } from "../start/StartDialog";
 import { UploadDialog } from "../start/UploadDialog";
@@ -63,7 +66,8 @@ const CONTEXT_OPTIONS: [string, string][] = [
   ["client", "Client"],
   ["personal", "Personal"],
 ];
-const filterSelect = cx(fieldClass, "border-line-input h-11 w-auto max-w-44 px-2 text-sm min-[768px]:h-8");
+const filterSelect = cx(fieldClass, "border-line-input h-11 w-auto max-w-40 px-2 text-sm min-[768px]:h-8");
+const moreSelect = cx(fieldClass, "border-line-input h-11 w-full px-2 text-base min-[768px]:h-8 min-[768px]:text-sm");
 
 /** 754000 → "12:34"; an hour or more → "1:02:03". */
 const clock = (ms: number) => {
@@ -89,9 +93,11 @@ export function MeetingsHome({
   ctx,
   startContext,
   scheduleContext,
+  openDialog = null,
   ask = false,
 }: {
   ask?: boolean;
+  openDialog?: "start" | "schedule" | null;
   meId: string;
   filter: ListFilter;
   pageTitle: string | null;
@@ -112,9 +118,10 @@ export function MeetingsHome({
   const [pending, startTransition] = useTransition();
   const { status: toast, show } = useUndo(5000);
   const [platform, setPlatform] = usePlatformChoice(ctx.defaultPlatform);
-  const [dialog, setDialog] = useState<"start" | "schedule" | "upload" | null>(startContext ? "start" : scheduleContext ? "schedule" : null);
+  const [dialog, setDialog] = useState<"start" | "schedule" | "upload" | null>(startContext ? "start" : scheduleContext ? "schedule" : openDialog);
   const [page, setPage] = useState(initial);
   const [more, setMore] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const [tabPick, setTabPick] = useState<"upcoming" | "past" | null>(null);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<MeetingSearchHit[] | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -147,6 +154,7 @@ export function MeetingsHome({
       if (e.key === "/") (e.preventDefault(), searchRef.current?.focus());
       else if (ready && e.key.toLowerCase() === "n") (e.preventDefault(), setDialog("start"));
       else if (ready && e.key.toLowerCase() === "s") (e.preventDefault(), setDialog("schedule"));
+      else if (ready && e.key.toLowerCase() === "u") (e.preventDefault(), setDialog("upload"));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -195,30 +203,47 @@ export function MeetingsHome({
   };
 
   const sections = splitSections([...live, ...upcoming, ...page.items], ctx.timeZone, now);
-  const planned = sections.today.length + sections.upcoming.length;
-  const empty = !sections.live.length && !planned && !sections.past.length && !error;
+  const empty = !sections.live.length && !sections.today.length && !sections.upcoming.length && !sections.past.length && !error;
   const row = (m: MeetingListItem, i: number, withDate = false) => <MeetingRow key={m.id} m={m} i={i} timeZone={ctx.timeZone} now={now} withDate={withDate} />;
-  const h2 = "px-2 pb-1 text-md font-semibold text-ink";
+  const h2 = "px-2 pb-1 text-sm font-medium text-ink-3";
+
+  const hasRail = rails.items.length > 0 || rails.attention.length > 0;
+  const planned = sections.today.length + sections.upcoming.length;
+  const upcomingCount = sections.live.length + planned;
+  const tab = tabPick ?? (upcomingCount || !sections.past.length ? "upcoming" : "past");
+  const plannedDays = groupByDay([...sections.today, ...sections.upcoming], ctx.timeZone, now);
+  const tabButton = (id: "upcoming" | "past", label: string) => (
+    <button
+      key={id}
+      id={`tab-${id}`}
+      role="tab"
+      type="button"
+      aria-selected={tab === id}
+      aria-controls="meetings-panel"
+      tabIndex={tab === id ? 0 : -1}
+      onClick={() => setTabPick(id)}
+      className={cx("relative h-10 px-3 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)", tab === id ? "text-ink after:absolute after:inset-x-2 after:bottom-[-1px] after:h-0.5 after:bg-accent" : "text-ink-3 hover:text-ink")}
+    >
+      {label}
+    </button>
+  );
+  const onTabKey = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const next = tab === "upcoming" ? "past" : "upcoming";
+    setTabPick(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  };
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-6">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="text-title font-semibold">Meetings</h1>
         <span className="flex-1" />
-        {canStart ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" icon={<IconUpload size={14} />} disabled={Boolean(blocked)} onClick={() => setDialog("upload")}>
-              Upload recording
-            </Button>
-            <Button asChild variant="ghost">
-              <Link href="/meetings/calendar">Calendar</Link>
-            </Button>
-            <Button variant="secondary" icon={<IconCalendar size={14} />} onClick={() => setDialog("schedule")} shortcut="S">
-              Schedule
-            </Button>
-            <NewMeetingButton disabled={Boolean(blocked)} platforms={ctx.platforms} platform={platform} onPick={(p) => (setPlatform(p), setDialog("start"))} onStart={() => setDialog("start")} />
-          </div>
-        ) : null}
+        <Button asChild variant="ghost">
+          <Link href="/meetings/calendar">Calendar</Link>
+        </Button>
+        {canStart ? <NewMeetingMenu blocked={Boolean(blocked)} onPick={setDialog} /> : null}
         {canStart && blocked ? (
           <p className="flex w-full items-center gap-2 text-sm text-ink-3 sm:justify-end">
             <IconAtRisk size={14} className="shrink-0" />
@@ -227,124 +252,135 @@ export function MeetingsHome({
         ) : null}
       </header>
 
-      {filter.trash ? null : <div className="flex flex-col gap-3">
-        <label className="relative block">
-          <span className="sr-only">Search meetings</span>
-          <IconSearch size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
-          <input
-            ref={searchRef}
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && (setQ(""), searchRef.current?.blur())}
-            placeholder="Search titles, notes, summaries and transcripts"
-            maxLength={200}
-            className={cx(fieldClass, "border-line-input h-11 pr-3 pl-8.5 text-base min-[768px]:h-9")}
-          />
-        </label>
-        {ask && hits === null ? <AskBox /> : null}
-        {hits === null ? (
-          <div className={cx("flex items-center gap-2 transition-opacity max-sm:-mx-4 max-sm:overflow-x-auto max-sm:px-4 max-sm:pb-1 max-sm:*:shrink-0 sm:flex-wrap", pending && "opacity-60")}>
-            <Segmented label="Whose meetings" value={filter.mine ? "mine" : "all"} onChange={(v) => setFilter({ mine: v === "mine" || undefined })} options={[["all", "All I can see"], ["mine", "Mine"]]} />
-            <select aria-label="Context" value={filter.contextType ?? ""} onChange={(e) => setFilter({ contextType: (e.target.value || undefined) as ListFilter["contextType"] })} className={filterSelect}>
-              <option value="">Any context</option>
-              {CONTEXT_OPTIONS.map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
-            {ctx.teamspaces.length ? (
-              <select aria-label="Teamspace" value={filter.teamspaceId ?? ""} onChange={(e) => setFilter({ teamspaceId: e.target.value || undefined })} className={filterSelect}>
-                <option value="">Any teamspace</option>
-                {ctx.teamspaces.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            <select aria-label="Video platform" value={filter.platform ?? ""} onChange={(e) => setFilter({ platform: (e.target.value || undefined) as PlatformId | undefined })} className={filterSelect}>
-              <option value="">Any platform</option>
-              {PLATFORM_IDS.map((p) => (
-                <option key={p} value={p}>
-                  {PLATFORM_LABEL[p]}
-                </option>
-              ))}
-            </select>
-            <span className="flex items-center gap-1.5 text-sm text-ink-3">
-              <input type="date" aria-label="From date" value={filter.from ?? ""} max={filter.to} onChange={(e) => setFilter({ from: e.target.value || undefined })} className={cx(filterSelect, "num")} />
-              to
-              <input type="date" aria-label="To date" value={filter.to ?? ""} min={filter.from} onChange={(e) => setFilter({ to: e.target.value || undefined })} className={cx(filterSelect, "num")} />
-            </span>
-            <Popover
-              align="end"
-              className="w-72 p-3"
-              trigger={
-                <Button size="sm" variant={moreCount ? "secondary" : "ghost"} icon={<IconFilter size={14} />}>
-                  More filters{moreCount ? <span className="num ml-1 text-xs text-accent">{moreCount}</span> : null}
-                </Button>
-              }
-            >
-              <div className="flex flex-col gap-3">
-                <label className="flex flex-col gap-1 text-xs font-medium text-ink-3">
-                  Type
-                  <select value={filter.templateId ?? ""} onChange={(e) => setFilter({ templateId: e.target.value || undefined })} className={cx(filterSelect, "w-full max-w-none text-base")}>
-                    <option value="">Any type</option>
-                    {ctx.templates.map((t) => (
+      {filter.trash ? null : (
+        <div className="flex flex-col gap-3">
+          <label className="relative block">
+            <span className="sr-only">Search meetings</span>
+            <IconSearch size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
+            <input
+              ref={searchRef}
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && (setQ(""), searchRef.current?.blur())}
+              placeholder="Search titles, notes, summaries and transcripts"
+              maxLength={200}
+              className={cx(fieldClass, "border-line-input h-11 pr-3 pl-8.5 text-base min-[768px]:h-9")}
+            />
+          </label>
+          {ask && hits === null ? <AskBox /> : null}
+          {hits === null ? (
+            <div className={cx("flex flex-wrap items-center gap-2 border-b border-line transition-opacity", pending && "opacity-60")}>
+              <div role="tablist" aria-label="Meetings" onKeyDown={onTabKey} className="flex gap-1">
+                {tabButton("upcoming", "Upcoming")}
+                {tabButton("past", "Past")}
+              </div>
+              <span className="flex-1" />
+              <div className="flex items-center gap-2 pb-1.5">
+                <Segmented label="Whose meetings" value={filter.mine ? "mine" : "all"} onChange={(v) => setFilter({ mine: v === "mine" || undefined })} options={[["all", "All"], ["mine", "Mine"]]} />
+                {ctx.teamspaces.length ? (
+                  <select aria-label="Teamspace" value={filter.teamspaceId ?? ""} onChange={(e) => setFilter({ teamspaceId: e.target.value || undefined })} className={filterSelect}>
+                    <option value="">Any teamspace</option>
+                    {ctx.teamspaces.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}
                       </option>
                     ))}
                   </select>
-                </label>
-                <label className="flex flex-col gap-1 text-xs font-medium text-ink-3">
-                  Person
-                  <select value={filter.personId ?? ""} onChange={(e) => setFilter({ personId: e.target.value || undefined })} className={cx(filterSelect, "w-full max-w-none text-base")}>
-                    <option value="">Anyone</option>
-                    {ctx.people.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.id === meId ? `${p.name} (you)` : p.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1 text-xs font-medium text-ink-3">
-                  Status
-                  <select value={filter.status ?? ""} onChange={(e) => setFilter({ status: (e.target.value || undefined) as ListFilter["status"] })} className={cx(filterSelect, "w-full max-w-none text-base")}>
-                    <option value="">Any status</option>
-                    {STATUS_OPTIONS.map(([v, l]) => (
-                      <option key={v} value={v}>
-                        {l}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="flex flex-col items-start gap-1 text-xs font-medium text-ink-3">
-                  Project or client
-                  <PagePicker value={filter.linkedPageId ? { id: filter.linkedPageId, title: pageTitle ?? "Linked page" } : null} onChange={(p) => setFilter({ linkedPageId: p?.id, pageTitle: p?.title ?? null })} placeholder="Any page" />
-                </div>
+                ) : null}
+                <Popover
+                  align="end"
+                  className="w-80 p-3"
+                  trigger={
+                    <Button size="sm" variant={moreCount ? "secondary" : "ghost"} icon={<IconFilter size={14} />}>
+                      More filters{moreCount ? <span className="num ml-1 text-xs text-accent-text">{moreCount}</span> : null}
+                    </Button>
+                  }
+                >
+                  <div className="flex flex-col gap-3">
+                    <MoreField label="Context">
+                      <select value={filter.contextType ?? ""} onChange={(e) => setFilter({ contextType: (e.target.value || undefined) as ListFilter["contextType"] })} className={moreSelect}>
+                        <option value="">Any context</option>
+                        {CONTEXT_OPTIONS.map(([v, l]) => (
+                          <option key={v} value={v}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    </MoreField>
+                    <MoreField label="Video platform">
+                      <div role="group" aria-label="Video platform" className="flex flex-wrap gap-1.5">
+                        {PLATFORM_IDS.map((p) => (
+                          <Tooltip key={p} content={PLATFORM_LABEL[p]}>
+                            <button type="button" aria-pressed={filter.platform === p} aria-label={PLATFORM_LABEL[p]} onClick={() => setFilter({ platform: filter.platform === p ? undefined : p })} className={cx("inline-flex h-8 min-w-9 items-center justify-center rounded-sm border px-2", filter.platform === p ? "border-(--accent-mark) bg-hover" : "border-line-input hover:bg-hover")}>
+                              <ServiceLogo id={SERVICE_FOR[p]} size={16} decorative />
+                            </button>
+                          </Tooltip>
+                        ))}
+                      </div>
+                    </MoreField>
+                    <MoreField label="Type">
+                      <select value={filter.templateId ?? ""} onChange={(e) => setFilter({ templateId: e.target.value || undefined })} className={moreSelect}>
+                        <option value="">Any type</option>
+                        {ctx.templates.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </MoreField>
+                    <MoreField label="Person">
+                      <select value={filter.personId ?? ""} onChange={(e) => setFilter({ personId: e.target.value || undefined })} className={moreSelect}>
+                        <option value="">Anyone</option>
+                        {ctx.people.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.id === meId ? `${p.name} (you)` : p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </MoreField>
+                    <MoreField label="Status">
+                      <select value={filter.status ?? ""} onChange={(e) => setFilter({ status: (e.target.value || undefined) as ListFilter["status"] })} className={moreSelect}>
+                        <option value="">Any status</option>
+                        {STATUS_OPTIONS.map(([v, l]) => (
+                          <option key={v} value={v}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    </MoreField>
+                    <div className="flex flex-col items-start gap-1 text-xs font-medium text-ink-3">
+                      Project or client
+                      <PagePicker value={filter.linkedPageId ? { id: filter.linkedPageId, title: pageTitle ?? "Linked page" } : null} onChange={(p) => setFilter({ linkedPageId: p?.id, pageTitle: p?.title ?? null })} placeholder="Any page" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <MoreField label="From">
+                        <input type="date" value={filter.from ?? ""} max={filter.to} onChange={(e) => setFilter({ from: e.target.value || undefined })} className={cx(moreSelect, "num")} />
+                      </MoreField>
+                      <MoreField label="To">
+                        <input type="date" value={filter.to ?? ""} min={filter.from} onChange={(e) => setFilter({ to: e.target.value || undefined })} className={cx(moreSelect, "num")} />
+                      </MoreField>
+                    </div>
+                  </div>
+                </Popover>
+                {filtered ? (
+                  <Button size="sm" variant="ghost" icon={<IconClose size={12} />} onClick={clearFilters}>
+                    Clear
+                  </Button>
+                ) : null}
               </div>
-            </Popover>
-            {filtered ? (
-              <Button size="sm" variant="ghost" icon={<IconClose size={12} />} onClick={clearFilters}>
-                Clear
-              </Button>
-            ) : null}
-            <Button asChild size="sm" variant="ghost" className="ml-auto">
-              <Link href="/meetings?trash=1">Trash</Link>
-            </Button>
-          </div>
-        ) : null}
-      </div>}
+            </div>
+          ) : null}
+        </div>
+      )}
 
       {filter.trash ? (
         <TrashList items={initial.items} timeZone={ctx.timeZone} onChanged={(m) => (show(m), router.refresh())} />
       ) : hits !== null ? (
         <SearchResults q={q.trim()} hits={hits} error={searchError} timeZone={ctx.timeZone} />
       ) : (
-        <div className="grid items-start gap-10 min-[1024px]:grid-cols-[minmax(0,1fr)_280px] min-[1024px]:gap-12">
-          <div ref={listRef} onKeyDown={moveRow} className={cx("flex min-w-0 flex-col gap-8 transition-opacity", pending && "opacity-60")} aria-busy={pending || undefined}>
+        <div className={cx("grid items-start gap-10", hasRail && "min-[1024px]:grid-cols-[minmax(0,1fr)_280px] min-[1024px]:gap-12")}>
+          <div ref={listRef} onKeyDown={moveRow} id="meetings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className={cx("flex min-w-0 flex-col gap-8 transition-opacity", pending && "opacity-60")} aria-busy={pending || undefined}>
             {error ? (
               <p role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger-ink">
                 <IconAtRisk size={16} className="mt-px shrink-0" />
@@ -354,79 +390,50 @@ export function MeetingsHome({
 
             {empty ? (
               filtered ? (
-                <div className="flex flex-col items-start gap-2 py-6">
-                  <p className="text-base text-ink-2">No meetings match these filters.</p>
-                  <Button size="sm" onClick={clearFilters}>
-                    Clear filters
-                  </Button>
-                </div>
+                <p className="py-6 text-base text-ink-2">No meetings match these filters.</p>
               ) : (
-                <EmptyState canStart={canStart} blocked={blocked} onStart={() => setDialog("start")} onSchedule={() => setDialog("schedule")} />
+                <EmptyState canStart={canStart} />
               )
-            ) : null}
-
-            {sections.live.length ? (
-              <section aria-label="Live now">
-                <h2 className={h2}>Live now</h2>
-                <ul className="flex flex-col">{sections.live.map((m, i) => row(m, i))}</ul>
-              </section>
-            ) : null}
-
-            {!empty ? (
-              planned ? (
-                <>
-                  {sections.today.length ? (
-                    <section aria-label="Today">
-                      <h2 className={h2}>Today</h2>
-                      <ul className="flex flex-col">{sections.today.map((m, i) => row(m, i))}</ul>
-                    </section>
-                  ) : null}
-                  {sections.upcoming.length ? (
-                    <section aria-label="Upcoming">
-                      <h2 className={h2}>Upcoming</h2>
-                      {groupByDay(sections.upcoming, ctx.timeZone, now).map((g) => (
-                        <div key={g.label} className="flex flex-col pt-2 first:pt-0">
-                          <h3 className="px-2 pt-1 pb-0.5 text-xs font-medium text-ink-3">{g.label}</h3>
-                          <ul className="flex flex-col">{g.items.map((m, i) => row(m, i))}</ul>
-                        </div>
-                      ))}
-                    </section>
-                  ) : null}
-                </>
-              ) : !filter.status ? (
-                <section aria-label="Today and upcoming">
-                  <h2 className={h2}>Upcoming</h2>
-                  <p className="flex flex-wrap items-center gap-x-2 px-2 text-base text-ink-3">
-                    Nothing planned.
-                    {canStart ? (
-                      <button type="button" onClick={() => setDialog("schedule")} className="font-medium text-accent underline-offset-4 hover:underline">
-                        Schedule a meeting
-                      </button>
-                    ) : null}
-                  </p>
-                </section>
-              ) : null
-            ) : null}
-
-            {sections.past.length ? (
-              <section aria-label="Recent">
-                <h2 className={h2}>{filter.status ? "Meetings" : "Recent"}</h2>
-                {sections.past.map((g) => (
-                  <div key={g.label} className="flex flex-col pt-2 first:pt-0">
-                    <h3 className="px-2 pt-1 pb-0.5 text-xs font-medium text-ink-3">{g.label}</h3>
+            ) : tab === "upcoming" ? (
+              <>
+                {sections.live.length ? (
+                  <section aria-label="Live now">
+                    <h2 className={h2}>Live now</h2>
+                    <ul className="flex flex-col">{sections.live.map((m, i) => row(m, i))}</ul>
+                  </section>
+                ) : null}
+                {plannedDays.map((g) => (
+                  <section key={g.label} aria-label={g.label} className="flex flex-col">
+                    <h2 className={h2}>{g.label}</h2>
                     <ul className="flex flex-col">{g.items.map((m, i) => row(m, i))}</ul>
-                  </div>
+                  </section>
                 ))}
+                {!upcomingCount ? (
+                  <p className="py-6 text-base text-ink-3">Nothing planned.</p>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {sections.past.map((g) => (
+                  <section key={g.label} aria-label={g.label} className="flex flex-col">
+                    <h2 className={h2}>{g.label}</h2>
+                    <ul className="flex flex-col">{g.items.map((m, i) => row(m, i))}</ul>
+                  </section>
+                ))}
+                {!sections.past.length ? <p className="py-6 text-base text-ink-3">No past meetings yet.</p> : null}
                 {page.nextCursor ? (
-                  <div className="flex flex-col items-center gap-2 pt-6">
+                  <div className="flex flex-col items-center gap-2">
                     <Button onClick={() => void loadMore()} disabled={more.busy}>
                       {more.busy ? "Loading…" : "Load more"}
                     </Button>
                     {more.error ? <p className="text-sm text-danger-ink">{more.error}</p> : null}
                   </div>
                 ) : null}
-              </section>
-            ) : null}
+              </>
+            )}
+            <Link href="/meetings?trash=1" className="w-fit px-2 text-sm text-ink-3 underline-offset-4 hover:text-ink hover:underline">
+              Trash
+            </Link>
           </div>
           <HomeRail rails={rails} timeZone={ctx.timeZone} now={now} />
         </div>
@@ -454,40 +461,56 @@ export function MeetingsHome({
   );
 }
 
-/** Split button: the main part opens Start with the person's platform, the caret picks another (it remembers the choice). */
-function NewMeetingButton({ disabled, platforms, platform, onPick, onStart }: { disabled: boolean; platforms: MeetingFormContext["platforms"]; platform: PlatformChoice; onPick: (p: PlatformChoice) => void; onStart: () => void }) {
+/** The one primary action: Start now, Schedule for later, or add an existing recording. Each dialog has its own video platform choice. */
+function NewMeetingMenu({ blocked, onPick }: { blocked: boolean; onPick: (d: "start" | "schedule" | "upload") => void }) {
   const [open, setOpen] = useState(false);
-  const item = "flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-sm hover:bg-hover focus-visible:bg-hover focus-visible:outline-none";
+  const item = "flex min-h-10 w-full items-center gap-3 rounded-[8px] px-2 text-left text-sm font-medium text-ink hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:opacity-50 pointer-coarse:min-h-11";
+  const go = (d: "start" | "schedule" | "upload") => (setOpen(false), onPick(d));
+  const rows = [
+    { d: "start" as const, label: "Start now", key: "N", icon: <IconVideo size={16} />, tint: "bg-accent-soft text-accent-text", off: blocked },
+    { d: "schedule" as const, label: "Schedule for later", key: "S", icon: <IconCalendar size={16} />, tint: "bg-hover text-ink-2", off: false },
+    { d: "upload" as const, label: "Upload a recording", key: "U", icon: <IconUpload size={16} />, tint: "bg-hover text-ink-2", off: blocked },
+  ];
+  // Arrow keys move between the enabled items; Esc is Radix's.
+  const nav = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const to = e.key === "ArrowDown" ? (at + 1) % items.length : e.key === "ArrowUp" ? (at - 1 + items.length) % items.length : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : -1;
+    if (to >= 0) (e.preventDefault(), items[to]?.focus());
+  };
   return (
-    <div className="inline-flex">
-      <Button variant="primary" icon={<IconPlus size={14} />} disabled={disabled} onClick={onStart} className="rounded-r-none" title={`New meeting with ${platform === "none" ? "no video link" : PLATFORM_LABEL[platform]}`} shortcut="N">
-        New meeting
-      </Button>
-      <Popover
-        open={open}
-        onOpenChange={setOpen}
-        align="end"
-        className="w-64 p-1"
-        trigger={
-          <Button variant="primary" aria-label="Choose video platform" disabled={disabled} className="rounded-l-none border-l border-l-accent-ink/30 px-1.5">
-            <IconChevronDown size={14} />
-          </Button>
-        }
-      >
-        <div role="menu" aria-label="Video platform" className="flex flex-col">
-          <p className="px-2.5 pt-1.5 pb-1 text-xs text-ink-3">Create the meeting with</p>
-          {platforms.map((p) => (
-            <button key={p.id} type="button" role="menuitemradio" aria-checked={platform === p.id} className={item} onClick={() => (setOpen(false), onPick(p.id))}>
-              <span className="flex-1">{PLATFORM_LABEL[p.id]}</span>
-              <span className={cx("text-xs", p.state === "ready" ? "text-success-ink" : "text-ink-3")}>{stateText(p)}</span>
-            </button>
-          ))}
-          <button type="button" role="menuitemradio" aria-checked={platform === "none"} className={item} onClick={() => (setOpen(false), onPick("none"))}>
-            <span className="flex-1">No video link (in person)</span>
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      align="end"
+      className="w-70 max-w-[calc(100vw-24px)] rounded-[12px] border-0 p-1.5 shadow-lg"
+      trigger={
+        <Button variant="primary" icon={<IconPlus size={14} />}>
+          New meeting
+          <span aria-hidden className="mx-0.5 h-4 w-px bg-current opacity-30" />
+          <IconChevronDown size={14} />
+        </Button>
+      }
+    >
+      <div role="menu" aria-label="New meeting" className="flex flex-col" onKeyDown={nav} ref={(el) => void (open && el && !el.contains(document.activeElement) && el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus())}>
+        {rows.map((r) => (
+          <button key={r.d} type="button" role="menuitem" disabled={r.off} className={item} onClick={() => go(r.d)}>
+            <span aria-hidden className={cx("inline-flex size-7 shrink-0 items-center justify-center rounded-[7px]", r.tint)}>{r.icon}</span>
+            <span className="flex-1">{r.label}</span>
+            <Kbd>{r.key}</Kbd>
           </button>
-        </div>
-      </Popover>
-    </div>
+        ))}
+      </div>
+    </Popover>
+  );
+}
+
+function MoreField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1 text-xs font-medium text-ink-3">
+      {label}
+      {children}
+    </label>
   );
 }
 
@@ -516,7 +539,7 @@ function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingS
                 <span className="num shrink-0 text-sm text-ink-3">{dateParts(at, timeZone).date}</span>
               </span>
               <span className="flex items-baseline gap-2 text-sm">
-                <span className="num shrink-0 rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent">{where}</span>
+                <span className="num shrink-0 rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent-text">{where}</span>
                 {h.where === "Title" ? null : <span className="line-clamp-2 text-ink-2">{h.snippet}</span>}
               </span>
             </Link>
@@ -527,24 +550,12 @@ function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingS
   );
 }
 
-function EmptyState({ canStart, blocked, onStart, onSchedule }: { canStart: boolean; blocked: string | null; onStart: () => void; onSchedule: () => void }) {
+/** Only text: the header's New meeting is on screen whenever the person can start one. */
+function EmptyState({ canStart }: { canStart: boolean }) {
   return (
     <div className="flex flex-col items-start gap-3 py-8">
       <h2 className="text-md font-semibold text-ink">{canStart ? "No meetings yet" : "Nothing shared with you yet"}</h2>
-      <p className="max-w-md text-base text-ink-3">
-        {canStart ? "Schedule one for later, or start recording now to get a transcript, notes and action items." : "Meetings shared with you, or held in a teamspace you belong to, show up here."}
-      </p>
-      {canStart ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" icon={<IconPlus size={14} />} disabled={Boolean(blocked)} onClick={onStart}>
-            New meeting
-          </Button>
-          <Button variant="secondary" icon={<IconCalendar size={14} />} onClick={onSchedule}>
-            Schedule
-          </Button>
-          {blocked ? <p className="w-full text-sm text-ink-3">{blocked}</p> : null}
-        </div>
-      ) : null}
+      {canStart ? null : <p className="max-w-md text-base text-ink-3">Meetings shared with you, or held in a teamspace you belong to, show up here.</p>}
     </div>
   );
 }
@@ -564,7 +575,7 @@ function TrashList({ items, timeZone, onChanged }: { items: MeetingListItem[]; t
     <section aria-label="Trash" className="flex max-w-[760px] flex-col gap-2">
       <div className="flex items-center gap-3">
         <h2 className="text-md font-semibold text-ink">Trash</h2>
-        <Link href="/meetings" className="text-sm font-medium text-accent underline-offset-4 hover:underline">Back to meetings</Link>
+        <Link href="/meetings" className="text-sm font-medium text-accent-text underline-offset-4 hover:underline">Back to meetings</Link>
       </div>
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
       {items.length ? (

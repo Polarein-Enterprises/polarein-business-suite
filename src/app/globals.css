@@ -41,49 +41,51 @@
 
   /* Surfaces, back to front: sidebar (sunken) < canvas (page) < raised (cards, inputs) < overlay (menus, dialogs). */
   --canvas: oklch(1 0 0);
-  --surface: oklch(0.985 0.002 265);
-  --surface-sunken: oklch(0.977 0.003 265);
+  --surface: oklch(0.97 0.002 286); /* #f5f5f7 */
+  --surface-sunken: oklch(0.97 0.002 286);
   --surface-raised: oklch(1 0 0);
   --surface-overlay: oklch(1 0 0);
-  --sidebar: oklch(0.977 0.003 265);
+  --sidebar: oklch(0.97 0.002 286);
 
-  /* Ink: primary text about 16:1, secondary 8:1, tertiary 4.9:1 on the canvas (4.6:1 on the sidebar). ink-4 is for icons and disabled text only. */
-  --ink: oklch(0.22 0.006 265);
-  --ink-2: oklch(0.42 0.008 265);
-  --ink-3: oklch(0.55 0.009 265);
-  --ink-4: oklch(0.7 0.007 265);
+  /* Ink (Apple label colours): #1d1d1f, #424245, #6e6e73 (4.9:1 on white), #a1a1a6 (icons, placeholders and disabled only). */
+  --ink: oklch(0.22 0.003 286);
+  --ink-2: oklch(0.38 0.004 286);
+  --ink-3: oklch(0.52 0.004 286);
+  --ink-4: oklch(0.7 0.004 286);
 
-  /* Lines: hairlines between things, stronger for controls. */
-  --line: oklch(0.925 0.003 265);
-  --line-faint: oklch(0.955 0.002 265);
-  --line-strong: oklch(0.87 0.004 265);
-  --line-input: oklch(0.83 0.005 265);
+  /* Lines: black at low opacity, so they sit right on any surface. */
+  --line: oklch(0 0 0 / 0.08);
+  --line-faint: oklch(0 0 0 / 0.05);
+  --line-strong: oklch(0 0 0 / 0.14);
+  --line-input: oklch(0 0 0 / 0.16);
 
   /* State fills: hover, pressed or active, and a field's inner fill. */
-  --hover: oklch(0.22 0.006 265 / 0.045);
-  --active: oklch(0.22 0.006 265 / 0.08);
-  --field: oklch(1 0 0);
+  --hover: oklch(0 0 0 / 0.05);
+  --active: oklch(0 0 0 / 0.09);
+  --field: oklch(0 0 0 / 0.035);
 
   /* Accent lightness and chroma for this theme; the hue comes from data-accent below. */
-  --accent-l: 0.55;
-  --accent-c: 0.2;
-  --accent-h: 262;
+  --accent-l: 0.57;
+  --accent-c: 0.19;
+  --accent-h: 254; /* system blue, #0071e3 */
   --accent-ink: oklch(1 0 0);
 
   /* Semantic: base (icons, bars, 3:1 or more), -ink (text, 4.5:1 or more), -soft (tinted backgrounds). */
-  --success: oklch(0.62 0.15 155);
-  --success-ink: oklch(0.47 0.12 155);
-  --success-soft: oklch(0.96 0.035 155);
-  --warning: oklch(0.75 0.15 70);
-  --warning-ink: oklch(0.5 0.11 60);
-  --warning-soft: oklch(0.97 0.04 85);
-  --danger: oklch(0.58 0.21 27);
-  --danger-hover: oklch(0.52 0.21 27);
-  --danger-ink: oklch(0.5 0.19 27);
+  --success: oklch(0.74 0.18 150); /* #34c759 */
+  --success-ink: oklch(0.5 0.14 150);
+  --success-soft: oklch(0.96 0.04 150);
+  --warning: oklch(0.77 0.17 65); /* #ff9f0a */
+  --warning-ink: oklch(0.5 0.12 55);
+  --warning-soft: oklch(0.97 0.04 75);
+  --danger: oklch(0.63 0.23 27); /* #ff3b30 */
+  --danger-hover: oklch(0.57 0.23 27);
+  --danger-fill: oklch(0.54 0.22 27); /* filled button: white text 5.3:1 */
+  --danger-fill-hover: oklch(0.49 0.22 27);
+  --danger-ink: oklch(0.52 0.21 26);
   --danger-soft: oklch(0.96 0.025 27);
-  --info: oklch(0.6 0.15 245);
-  --info-ink: oklch(0.48 0.14 250);
-  --info-soft: oklch(0.96 0.025 245);
+  --info: oklch(0.6 0.17 250);
+  --info-ink: oklch(0.5 0.16 254);
+  --info-soft: oklch(0.96 0.025 250);
 
   /* Tag palette inputs (select, status, multi-select): soft fill + text at 4.5:1 or more, and a vivid dot colour. */
   --tag-bg-l: 0.945;
@@ -93,14 +95,16 @@
   --tag-dot-l: 0.66;
   --tag-dot-c: 0.15;
 
-  /* Depth: soft layered shadows. xs raised controls, sm cards, md menus and popovers, lg dialogs. */
-  --shadow-xs: 0 1px 2px oklch(0.2 0.01 265 / 0.06);
-  --shadow-sm: 0 1px 2px oklch(0.2 0.01 265 / 0.05), 0 1px 3px oklch(0.2 0.01 265 / 0.07);
-  --shadow-md: 0 0 0 1px oklch(0.2 0.01 265 / 0.06), 0 4px 10px -2px oklch(0.2 0.01 265 / 0.08), 0 12px 28px -6px oklch(0.2 0.01 265 / 0.12);
-  --shadow-lg: 0 0 0 1px oklch(0.2 0.01 265 / 0.06), 0 8px 20px -6px oklch(0.2 0.01 265 / 0.1), 0 28px 64px -12px oklch(0.2 0.01 265 / 0.22);
-  --shadow-drag: 0 0 0 1px oklch(0.2 0.01 265 / 0.08), 0 12px 32px -8px oklch(0.2 0.01 265 / 0.28);
+  /* Depth: soft layered shadows, used by popovers and dialogs (xs/sm barely there). The first layer of md and lg is a hairline ring. */
+  --shadow-xs: 0 1px 1px oklch(0 0 0 / 0.04);
+  --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.05), 0 1px 1px oklch(0 0 0 / 0.03);
+  --shadow-md: 0 0 0 0.5px oklch(0 0 0 / 0.1), 0 4px 12px oklch(0 0 0 / 0.08), 0 16px 40px -8px oklch(0 0 0 / 0.14);
+  --shadow-lg: 0 0 0 0.5px oklch(0 0 0 / 0.1), 0 8px 24px oklch(0 0 0 / 0.1), 0 32px 80px -12px oklch(0 0 0 / 0.24);
+  --shadow-drag: 0 0 0 0.5px oklch(0 0 0 / 0.1), 0 12px 32px -8px oklch(0 0 0 / 0.28);
   /* Dialog and drawer backdrop. */
-  --scrim: oklch(0.2 0.01 265 / 0.32);
+  --scrim: oklch(0 0 0 / 0.3);
+  /* The select chevron in ink-3 (an image cannot read a variable, so each theme carries its own). */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%236e6e73' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
 
   /* Sticky table headers sit under the top bar: 56 px on phones, 64 px from 768 px. */
   --sticky-top: 56px;
@@ -124,122 +128,132 @@
 html[data-theme="dark"],
 html[data-theme="black"] {
   color-scheme: dark;
-  --canvas: oklch(0.2 0.004 265);
-  --surface: oklch(0.22 0.005 265);
-  --surface-sunken: oklch(0.18 0.004 265);
-  --surface-raised: oklch(0.235 0.005 265);
-  --surface-overlay: oklch(0.25 0.006 265);
-  --sidebar: oklch(0.18 0.004 265);
-  --ink: oklch(0.95 0.003 265);
-  --ink-2: oklch(0.79 0.006 265);
-  --ink-3: oklch(0.65 0.008 265);
-  --ink-4: oklch(0.5 0.008 265);
-  --line: oklch(0.29 0.005 265);
-  --line-faint: oklch(0.25 0.005 265);
-  --line-strong: oklch(0.35 0.006 265);
-  --line-input: oklch(0.38 0.007 265);
-  --hover: oklch(0.95 0.003 265 / 0.06);
-  --active: oklch(0.95 0.003 265 / 0.1);
-  --field: oklch(0.95 0.003 265 / 0.03);
-  --accent-l: 0.68;
-  --accent-c: 0.16;
-  --accent-ink: oklch(0.16 0.01 265);
-  --success: oklch(0.7 0.15 155);
-  --success-ink: oklch(0.8 0.13 155);
-  --success-soft: oklch(0.3 0.05 155);
-  --warning: oklch(0.8 0.14 75);
-  --warning-ink: oklch(0.85 0.12 80);
-  --warning-soft: oklch(0.32 0.05 75);
-  --danger: oklch(0.66 0.19 25);
-  --danger-hover: oklch(0.72 0.17 25);
-  --danger-ink: oklch(0.77 0.14 25);
-  --danger-soft: oklch(0.31 0.06 25);
-  --info: oklch(0.7 0.13 245);
-  --info-ink: oklch(0.8 0.1 245);
-  --info-soft: oklch(0.3 0.05 245);
+  --canvas: oklch(0 0 0);
+  --surface: oklch(0.22 0.004 286); /* #1c1c1e */
+  --surface-sunken: oklch(0.22 0.004 286);
+  --surface-raised: oklch(0.27 0.005 286); /* #2c2c2e */
+  --surface-overlay: oklch(0.27 0.005 286);
+  --sidebar: oklch(0.22 0.004 286);
+  --ink: oklch(0.97 0.002 286);
+  --ink-2: oklch(0.84 0.004 286);
+  --ink-3: oklch(0.68 0.005 286);
+  --ink-4: oklch(0.5 0.005 286);
+  --line: oklch(1 0 0 / 0.1);
+  --line-faint: oklch(1 0 0 / 0.06);
+  --line-strong: oklch(1 0 0 / 0.17);
+  --line-input: oklch(1 0 0 / 0.2);
+  --hover: oklch(1 0 0 / 0.07);
+  --active: oklch(1 0 0 / 0.12);
+  --field: oklch(1 0 0 / 0.07);
+  --accent-l: 0.56; /* fill: white text on it is 4.7:1 */
+  --accent-c: 0.19;
+  --accent-text: oklch(0.7 0.17 var(--accent-h)); /* accent as text on a dark surface */
+  --accent-ink: oklch(1 0 0);
+  --success: oklch(0.76 0.19 150);
+  --success-ink: oklch(0.82 0.16 150);
+  --success-soft: oklch(0.3 0.06 150);
+  --warning: oklch(0.8 0.16 70);
+  --warning-ink: oklch(0.85 0.13 75);
+  --warning-soft: oklch(0.32 0.06 70);
+  --danger: oklch(0.67 0.21 25);
+  --danger-hover: oklch(0.73 0.18 25);
+  --danger-fill: oklch(0.54 0.2 25);
+  --danger-fill-hover: oklch(0.49 0.2 25);
+  --danger-ink: oklch(0.77 0.15 25);
+  --danger-soft: oklch(0.31 0.07 25);
+  --info: oklch(0.7 0.15 250);
+  --info-ink: oklch(0.8 0.1 250);
+  --info-soft: oklch(0.3 0.06 250);
   --tag-bg-l: 0.32;
   --tag-bg-c: 0.05;
   --tag-ink-l: 0.87;
   --tag-ink-c: 0.08;
   --tag-dot-l: 0.7;
   --tag-dot-c: 0.14;
-  --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.3);
-  --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.3), 0 1px 3px oklch(0 0 0 / 0.25);
-  --shadow-md: 0 0 0 1px oklch(1 0 0 / 0.07), inset 0 1px 0 oklch(1 0 0 / 0.04), 0 6px 16px -4px oklch(0 0 0 / 0.45), 0 16px 36px -8px oklch(0 0 0 / 0.5);
-  --shadow-lg: 0 0 0 1px oklch(1 0 0 / 0.08), inset 0 1px 0 oklch(1 0 0 / 0.05), 0 12px 28px -8px oklch(0 0 0 / 0.5), 0 32px 72px -16px oklch(0 0 0 / 0.65);
-  --shadow-drag: 0 0 0 1px oklch(1 0 0 / 0.1), 0 16px 40px -8px oklch(0 0 0 / 0.7);
-  --scrim: oklch(0.1 0.005 265 / 0.6);
+  --shadow-xs: 0 1px 1px oklch(0 0 0 / 0.4);
+  --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.4);
+  --shadow-md: 0 0 0 0.5px oklch(1 0 0 / 0.14), 0 6px 20px oklch(0 0 0 / 0.5), 0 20px 48px -8px oklch(0 0 0 / 0.55);
+  --shadow-lg: 0 0 0 0.5px oklch(1 0 0 / 0.14), 0 12px 32px oklch(0 0 0 / 0.55), 0 36px 90px -16px oklch(0 0 0 / 0.7);
+  --shadow-drag: 0 0 0 0.5px oklch(1 0 0 / 0.14), 0 16px 40px -8px oklch(0 0 0 / 0.7);
+  --scrim: oklch(0 0 0 / 0.55);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2398989d' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
 }
 @media (prefers-color-scheme: dark) {
   html[data-theme="system"] {
     color-scheme: dark;
-    --canvas: oklch(0.2 0.004 265);
-    --surface: oklch(0.22 0.005 265);
-    --surface-sunken: oklch(0.18 0.004 265);
-    --surface-raised: oklch(0.235 0.005 265);
-    --surface-overlay: oklch(0.25 0.006 265);
-    --sidebar: oklch(0.18 0.004 265);
-    --ink: oklch(0.95 0.003 265);
-    --ink-2: oklch(0.79 0.006 265);
-    --ink-3: oklch(0.65 0.008 265);
-    --ink-4: oklch(0.5 0.008 265);
-    --line: oklch(0.29 0.005 265);
-    --line-faint: oklch(0.25 0.005 265);
-    --line-strong: oklch(0.35 0.006 265);
-    --line-input: oklch(0.38 0.007 265);
-    --hover: oklch(0.95 0.003 265 / 0.06);
-    --active: oklch(0.95 0.003 265 / 0.1);
-    --field: oklch(0.95 0.003 265 / 0.03);
-    --accent-l: 0.68;
-    --accent-c: 0.16;
-    --accent-ink: oklch(0.16 0.01 265);
-    --success: oklch(0.7 0.15 155);
-    --success-ink: oklch(0.8 0.13 155);
-    --success-soft: oklch(0.3 0.05 155);
-    --warning: oklch(0.8 0.14 75);
-    --warning-ink: oklch(0.85 0.12 80);
-    --warning-soft: oklch(0.32 0.05 75);
-    --danger: oklch(0.66 0.19 25);
-    --danger-hover: oklch(0.72 0.17 25);
-    --danger-ink: oklch(0.77 0.14 25);
-    --danger-soft: oklch(0.31 0.06 25);
-    --info: oklch(0.7 0.13 245);
-    --info-ink: oklch(0.8 0.1 245);
-    --info-soft: oklch(0.3 0.05 245);
+    --canvas: oklch(0 0 0);
+    --surface: oklch(0.22 0.004 286); /* #1c1c1e */
+    --surface-sunken: oklch(0.22 0.004 286);
+    --surface-raised: oklch(0.27 0.005 286); /* #2c2c2e */
+    --surface-overlay: oklch(0.27 0.005 286);
+    --sidebar: oklch(0.22 0.004 286);
+    --ink: oklch(0.97 0.002 286);
+    --ink-2: oklch(0.84 0.004 286);
+    --ink-3: oklch(0.68 0.005 286);
+    --ink-4: oklch(0.5 0.005 286);
+    --line: oklch(1 0 0 / 0.1);
+    --line-faint: oklch(1 0 0 / 0.06);
+    --line-strong: oklch(1 0 0 / 0.17);
+    --line-input: oklch(1 0 0 / 0.2);
+    --hover: oklch(1 0 0 / 0.07);
+    --active: oklch(1 0 0 / 0.12);
+    --field: oklch(1 0 0 / 0.07);
+    --accent-l: 0.56; /* fill: white text on it is 4.7:1 */
+    --accent-c: 0.19;
+    --accent-text: oklch(0.7 0.17 var(--accent-h)); /* accent as text on a dark surface */
+    --accent-ink: oklch(1 0 0);
+    --success: oklch(0.76 0.19 150);
+    --success-ink: oklch(0.82 0.16 150);
+    --success-soft: oklch(0.3 0.06 150);
+    --warning: oklch(0.8 0.16 70);
+    --warning-ink: oklch(0.85 0.13 75);
+    --warning-soft: oklch(0.32 0.06 70);
+    --danger: oklch(0.67 0.21 25);
+    --danger-hover: oklch(0.73 0.18 25);
+    --danger-fill: oklch(0.54 0.2 25);
+    --danger-fill-hover: oklch(0.49 0.2 25);
+    --danger-ink: oklch(0.77 0.15 25);
+    --danger-soft: oklch(0.31 0.07 25);
+    --info: oklch(0.7 0.15 250);
+    --info-ink: oklch(0.8 0.1 250);
+    --info-soft: oklch(0.3 0.06 250);
     --tag-bg-l: 0.32;
     --tag-bg-c: 0.05;
     --tag-ink-l: 0.87;
     --tag-ink-c: 0.08;
     --tag-dot-l: 0.7;
     --tag-dot-c: 0.14;
-    --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.3);
-    --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.3), 0 1px 3px oklch(0 0 0 / 0.25);
-    --shadow-md: 0 0 0 1px oklch(1 0 0 / 0.07), inset 0 1px 0 oklch(1 0 0 / 0.04), 0 6px 16px -4px oklch(0 0 0 / 0.45), 0 16px 36px -8px oklch(0 0 0 / 0.5);
-    --shadow-lg: 0 0 0 1px oklch(1 0 0 / 0.08), inset 0 1px 0 oklch(1 0 0 / 0.05), 0 12px 28px -8px oklch(0 0 0 / 0.5), 0 32px 72px -16px oklch(0 0 0 / 0.65);
-    --shadow-drag: 0 0 0 1px oklch(1 0 0 / 0.1), 0 16px 40px -8px oklch(0 0 0 / 0.7);
-    --scrim: oklch(0.1 0.005 265 / 0.6);
+    --shadow-xs: 0 1px 1px oklch(0 0 0 / 0.4);
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.4);
+    --shadow-md: 0 0 0 0.5px oklch(1 0 0 / 0.14), 0 6px 20px oklch(0 0 0 / 0.5), 0 20px 48px -8px oklch(0 0 0 / 0.55);
+    --shadow-lg: 0 0 0 0.5px oklch(1 0 0 / 0.14), 0 12px 32px oklch(0 0 0 / 0.55), 0 36px 90px -16px oklch(0 0 0 / 0.7);
+    --shadow-drag: 0 0 0 0.5px oklch(1 0 0 / 0.14), 0 16px 40px -8px oklch(0 0 0 / 0.7);
+    --scrim: oklch(0 0 0 / 0.55);
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2398989d' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
   }
 }
-/* Black: the dark theme on a true-black canvas for OLED screens (the pre-15 Dec PBS look). */
+/* Black: the same on pure black everywhere (OLED). */
 html[data-theme="black"] {
-  --canvas: oklch(0 0 0);
-  --surface: oklch(0.13 0 0);
-  --surface-sunken: oklch(0.09 0 0);
-  --surface-raised: oklch(0.16 0.003 265);
-  --surface-overlay: oklch(0.18 0.004 265);
-  --sidebar: oklch(0.09 0.002 265);
-  --line: oklch(0.25 0.004 265);
-  --line-faint: oklch(0.2 0.003 265);
-  --line-strong: oklch(0.33 0.005 265);
+  --surface: oklch(0.15 0.003 286);
+  --surface-sunken: oklch(0.1 0.002 286);
+  --surface-raised: oklch(0.2 0.004 286);
+  --surface-overlay: oklch(0.22 0.004 286);
+  --sidebar: oklch(0.1 0.002 286);
 }
 
 /* Derived tokens: every theme and accent feeds these. */
 :root {
   --accent: oklch(var(--accent-l) var(--accent-c) var(--accent-h));
   --accent-hover: oklch(calc(var(--accent-l) - 0.05) var(--accent-c) var(--accent-h));
+  --accent-text: var(--accent);
   --accent-soft: color-mix(in oklch, var(--accent) 12%, transparent);
   /* Focus ring, selection, checkbox tick, insertion line, links in content. */
   --accent-mark: var(--accent);
+  /* The 3 px ring around a focused field. */
+  --accent-ring: color-mix(in oklch, var(--accent) 35%, transparent);
+  /* Translucent bars (sidebar, top bar); a solid colour where backdrop blur is missing. */
+  --frost-sidebar: color-mix(in oklch, var(--sidebar) 80%, transparent);
+  --frost-bar: color-mix(in oklch, var(--canvas) 78%, transparent);
   --tooltip-bg: var(--ink);
   --tooltip-ink: var(--canvas);
   --tooltip-ink-2: color-mix(in oklch, var(--canvas) 72%, transparent);
@@ -276,9 +290,9 @@ html[data-theme="black"] {
   --elev-3: var(--shadow-lg);
 
   /* Tags: gray, blue, pink, olive, teal, green, amber, red, purple, orange (src/lib/props/registry.ts). */
-  --tag-gray: oklch(var(--tag-dot-l) 0.01 265);
-  --tag-gray-bg: oklch(var(--tag-bg-l) 0.005 265);
-  --tag-gray-ink: oklch(var(--tag-ink-l) 0.012 265);
+  --tag-gray: oklch(var(--tag-dot-l) 0.004 286);
+  --tag-gray-bg: oklch(var(--tag-bg-l) 0.003 286);
+  --tag-gray-ink: oklch(var(--tag-ink-l) 0.006 286);
   --tag-blue: oklch(var(--tag-dot-l) var(--tag-dot-c) 255);
   --tag-blue-bg: oklch(var(--tag-bg-l) var(--tag-bg-c) 255);
   --tag-blue-ink: oklch(var(--tag-ink-l) var(--tag-ink-c) 255);
@@ -315,7 +329,7 @@ html[data-accent="pink"] { --accent-h: 355; }
 html[data-accent="teal"] { --accent-h: 195; --accent-c: 0.11; }
 html[data-accent="green"] { --accent-h: 152; --accent-c: 0.15; }
 html[data-accent="amber"] { --accent-h: 70; --accent-c: 0.15; --accent-l: 0.74; --accent-ink: oklch(0.2 0.02 70); }
-html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); --accent-ink: var(--canvas); --accent-soft: var(--active); }
+html[data-accent="mono"] { --accent-text: var(--ink); --accent: var(--ink); --accent-hover: var(--ink-2); --accent-ink: var(--canvas); --accent-soft: var(--active); }
 
 /* Old name for the face variable, kept so any stray var(--font-archivo) still resolves. */
 :root {
@@ -357,6 +371,7 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-ink: var(--accent-ink);
+  --color-accent-text: var(--accent-text);
   --color-accent-soft: var(--accent-soft);
   /* Semantic */
   --color-success: var(--success);
@@ -367,6 +382,8 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-hover: var(--danger-hover);
+  --color-danger-fill: var(--danger-fill);
+  --color-danger-fill-hover: var(--danger-fill-hover);
   --color-danger-ink: var(--danger-ink);
   --color-danger-soft: var(--danger-soft);
   --color-info: var(--info);
@@ -400,13 +417,10 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   --color-series-other: var(--series-other);
 
   --font-*: initial;
-  /*
-   * Inter (variable, with the optical-size axis, so large titles get Inter Display's tighter shapes) for everything,
-   * declared in app/fonts.ts as --font-inter. Settings ▸ Appearance can swap the family (--font-global).
-   */
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  /* The system stack (San Francisco on Apple devices); Settings ▸ Appearance can swap the family (--font-global). */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 
   /*
    * Type scale (DESIGN.md "Type"). One scale, each size paired with a line height on the 4 px grid and tracking
@@ -417,36 +431,36 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
    */
   --text-*: initial;
   --text-xs: calc(var(--fs-r, var(--fs-global, 14px)) * 12 / 14);
-  --text-xs--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 16 / 14);
-  --text-xs--letter-spacing: 0.002em;
+  --text-xs--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 17 / 14);
+  --text-xs--letter-spacing: 0em;
   --text-sm: calc(var(--fs-r, var(--fs-global, 14px)) * 13 / 14);
-  --text-sm--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
-  --text-sm--letter-spacing: -0.003em;
+  --text-sm--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 19 / 14);
+  --text-sm--letter-spacing: -0.004em;
   --text-base: var(--fs-r, var(--fs-global, 14px));
-  --text-base--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
-  --text-base--letter-spacing: -0.006em;
+  --text-base--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 21 / 14);
+  --text-base--letter-spacing: -0.008em;
   --text-md: calc(var(--fs-r, var(--fs-global, 14px)) * 15 / 14);
-  --text-md--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
-  --text-md--letter-spacing: -0.009em;
-  --text-lg: calc(var(--fs-r, var(--fs-global, 14px)) * 16 / 14);
+  --text-md--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 22 / 14);
+  --text-md--letter-spacing: -0.011em;
+  --text-lg: calc(var(--fs-r, var(--fs-global, 14px)) * 17 / 14);
   --text-lg--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
-  --text-lg--letter-spacing: -0.011em;
+  --text-lg--letter-spacing: -0.016em;
   --text-xl: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
-  --text-xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 28 / 14);
-  --text-xl--letter-spacing: -0.017em;
-  --text-2xl: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
-  --text-2xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 32 / 14);
-  --text-2xl--letter-spacing: -0.019em;
-  --text-3xl: calc(var(--fs-r, var(--fs-global, 14px)) * 30 / 14);
-  --text-3xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 36 / 14);
-  --text-3xl--letter-spacing: -0.021em;
+  --text-xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 26 / 14);
+  --text-xl--letter-spacing: -0.02em;
+  --text-2xl: calc(var(--fs-r, var(--fs-global, 14px)) * 28 / 14);
+  --text-2xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 34 / 14);
+  --text-2xl--letter-spacing: -0.024em;
+  --text-3xl: calc(var(--fs-r, var(--fs-global, 14px)) * 34 / 14);
+  --text-3xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 40 / 14);
+  --text-3xl--letter-spacing: -0.026em;
   /* View titles (h1 of Workspace, Inbox, People, Settings, a teamspace): 24/32, weight 600, the headings family's size. */
-  --text-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 24 / 14);
-  --text-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 32 / 14);
-  --text-title--letter-spacing: -0.021em;
+  --text-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 28 / 14);
+  --text-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 34 / 14);
+  --text-title--letter-spacing: -0.024em;
   /* Page titles above the editor and on a table page: 40/48, weight 700. */
-  --text-page-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 40 / 14);
-  --text-page-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 48 / 14);
+  --text-page-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 34 / 14);
+  --text-page-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 41 / 14);
   --text-page-title--letter-spacing: -0.026em;
   /* A page's emoji icon over its title: 48 px, set solid. */
   --text-page-icon: calc(var(--fs-headings, var(--fs-global, 14px)) * 48 / 14);
@@ -456,21 +470,21 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   --text-hero--line-height: 3.75rem;
   --text-hero--letter-spacing: -0.034em;
   /* THE number of a page (a number view, the dashboard's headline figure): 32/40. */
-  --text-stat: calc(var(--fs-r, var(--fs-global, 14px)) * 32 / 14);
+  --text-stat: calc(var(--fs-r, var(--fs-global, 14px)) * 34 / 14);
   --text-stat--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 40 / 14);
-  --text-stat--letter-spacing: -0.028em;
+  --text-stat--letter-spacing: -0.026em;
 
   /* Hover and colour changes ease in 140 ms (Tailwind's transition-* utilities default to these). */
-  --default-transition-duration: 140ms;
-  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  --default-transition-duration: 180ms;
+  --default-transition-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1);
 
-  /* Radius scale: xs chips and kbd, sm buttons, inputs and rows, md popovers, menus and cards, lg dialogs and sheets. */
+  /* Radius scale (Apple-like): xs chips and kbd, sm buttons, inputs and rows (8), md cards, popovers and menus (12), lg dialogs and sheets (14). */
   --radius-*: initial;
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
 
   /* Elevation */
   --shadow-*: initial;
@@ -518,6 +532,51 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   }
 }
 
+/*
+ * Form controls: the app font, size and colour (the browser's own defaults differ), and one native select look, an
+ * unlayered rule so no utility's padding can put the text under the arrow: appearance none, a chevron 12 px from the
+ * right edge, centred, with room for it on the right; long labels end in an ellipsis.
+ */
+button,
+input,
+select,
+textarea,
+optgroup {
+  font: inherit;
+  letter-spacing: inherit;
+}
+/* Colour lives in @layer base: an unlayered `color: inherit` beats every Tailwind utility (text-accent-ink, text-white) on a button. */
+@layer base {
+  button,
+  input,
+  select,
+  textarea,
+  optgroup {
+    color: inherit;
+  }
+}
+input,
+select,
+textarea {
+  font-weight: 400;
+}
+select option {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface-overlay);
+}
+select:not([multiple], [size]) {
+  appearance: none;
+  padding-right: 2.75rem;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 1rem center;
+  background-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
 /* ------------------------------------------------------------------ */
 /* Base                                                                 */
 /* ------------------------------------------------------------------ */
@@ -526,8 +585,7 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
     background: var(--canvas);
     color: var(--ink);
     font-family: var(--font-sans);
-    /* Inter: contextual alternates, plus a tailed l (cv05) and a serifed capital I (cv08) so Il1 never look alike. */
-    font-feature-settings: "kern", "calt", "cv05", "cv08";
+    font-feature-settings: "kern", "calt";
     font-optical-sizing: auto;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -547,11 +605,11 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
     font-synthesis-weight: none;
   }
 
-  /* Phones read at 15/24 (text-md). */
+  /* Phones read at 15/22 (text-md). */
   @media (max-width: 639px) {
     body {
       font-size: calc(var(--fs-global, 14px) * 15 / 14);
-      line-height: calc(var(--fs-global, 14px) * 24 / 14);
+      line-height: calc(var(--fs-global, 14px) * 22 / 14);
     }
   }
 
@@ -571,9 +629,9 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
     background: color-mix(in oklab, var(--accent-mark) 22%, transparent);
   }
 
-  /* One focus ring everywhere (WCAG 2.4.7, 2.4.13 target): 2 px accent, 2 px offset. */
+  /* One focus ring everywhere (WCAG 2.4.7, 2.4.13 target): 3 px accent at 35 %, 2 px offset. */
   :focus-visible {
-    outline: 2px solid var(--accent-mark);
+    outline: 3px solid var(--accent-ring);
     outline-offset: 2px;
   }
 
@@ -1021,6 +1079,8 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   font-size: var(--text-xs);
   font-weight: 500;
 }
+/* Block menus and submenus (Colors, Turn into) never grow past the screen: they flip and shift, and scroll when still too tall. */
+.bn-menu-dropdown { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
 /* The block menu (drag handle, Mod-/) follows the density's menu row like the app's own menus (DESIGN.md 5C). */
 .pbs-editor .bn-drag-handle-menu .mantine-Menu-item {
   min-height: var(--row-menu);
@@ -1559,7 +1619,7 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
 .pbs-editor .pbs-page-picker { display: flex; flex-direction: column; gap: 4px; width: min(100%, 360px); padding: 4px; background: var(--surface-overlay); border-radius: var(--radius-md); box-shadow: var(--shadow-md); }
 .pbs-editor .pbs-page-picker input { height: 32px; padding: 0 10px; background: var(--field); border: 1px solid var(--line-input); border-radius: var(--radius-sm); color: var(--ink); font-size: 13px; transition: border-color 140ms ease, box-shadow 140ms ease; }
 .pbs-editor .pbs-page-picker input::placeholder { color: var(--ink-3); }
-.pbs-editor .pbs-page-picker input:focus-visible { border-color: var(--accent); outline: 3px solid var(--accent-soft); outline-offset: 0; }
+.pbs-editor .pbs-page-picker input:focus-visible { border-color: var(--accent); outline: 3px solid var(--accent-ring); outline-offset: 0; }
 .pbs-editor .pbs-page-picker ul { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; max-height: 240px; overflow-y: auto; }
 .pbs-editor .pbs-page-picker li { margin: 0; padding: 0; font-size: 13px; }
 .pbs-editor .pbs-page-picker li.text-ink-3 { padding: 6px 8px; }
@@ -1647,7 +1707,7 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   transition: border-color 140ms ease;
 }
 .pbs-editor .pbs-embed-empty input::placeholder { color: var(--ink-3); }
-.pbs-editor .pbs-embed-empty input:focus { border-color: var(--accent); outline: 3px solid var(--accent-soft); outline-offset: 0; }
+.pbs-editor .pbs-embed-empty input:focus { border-color: var(--accent); outline: 3px solid var(--accent-ring); outline-offset: 0; }
 .pbs-editor .pbs-embed-empty button { height: 32px; padding: 0 12px; font-size: 13px; font-weight: 500; color: var(--accent-ink); background: var(--accent); border-radius: var(--radius-sm); box-shadow: var(--shadow-xs); transition: background-color 140ms ease; }
 .pbs-editor .pbs-embed-empty button:hover { background: var(--accent-hover); }
 .pbs-editor .pbs-embed-empty p { width: 100%; font-size: 12px; color: var(--danger-ink); }
@@ -1755,7 +1815,7 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
 .pbs-comments-close:hover { color: var(--ink); background: var(--hover); }
 .pbs-comment-new { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .pbs-comment-new .bn-editor { min-height: 56px; padding: 8px 10px; background: var(--field); border: 1px solid var(--line-input); border-radius: var(--radius-sm); box-shadow: var(--shadow-xs); font-size: 14px; transition: border-color 140ms ease; }
-.pbs-comment-new .bn-editor:focus-within { border-color: var(--accent); outline: 3px solid var(--accent-soft); outline-offset: 0; }
+.pbs-comment-new .bn-editor:focus-within { border-color: var(--accent); outline: 3px solid var(--accent-ring); outline-offset: 0; }
 .pbs-comment-new-bar { display: flex; align-items: center; }
 .pbs-comment-send { margin-left: auto; height: 28px; padding: 0 10px; font-size: 13px; font-weight: 500; color: var(--accent-ink); background: var(--accent); border-radius: var(--radius-sm); box-shadow: var(--shadow-xs); transition: background-color 140ms ease; }
 .pbs-comment-send:hover { background: var(--accent-hover); }
@@ -1763,15 +1823,6 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
 .pbs-comments-empty { font-size: 13px; color: var(--ink-3); }
 .pbs-panel-thread .bn-thread { width: 100% !important; }
 
-/* ProgressBar sheen: a soft light band drifting across the fill. */
-.pbs-sheen {
-  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.25), transparent);
-  animation: pbs-sheen 2.4s ease-in-out infinite;
-}
-@keyframes pbs-sheen {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(100%); }
-}
 
 /*
  * Sidebar collapse and resize (src/components/shell/SidebarCollapse.tsx). State sits on <html>, set before paint.
@@ -2155,11 +2206,11 @@ main table {
 main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Table title"]) {
   font-family: var(--font-headings, var(--font-global));
 }
-/* Phones: page titles step down to 32/40 so a long title doesn't fill the screen. */
+/* Phones: page titles step down to 28/34 so a long title doesn't fill the screen. */
 @media (max-width: 639px) {
   main :is(textarea[aria-label="Page title"], input[aria-label="Table title"]) {
-    font-size: calc(var(--fs-headings, var(--fs-global, 14px)) * 32 / 14);
-    line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 40 / 14);
+    font-size: calc(var(--fs-headings, var(--fs-global, 14px)) * 28 / 14);
+    line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 34 / 14);
   }
 }
 

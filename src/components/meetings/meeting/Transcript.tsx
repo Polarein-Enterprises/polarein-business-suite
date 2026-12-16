@@ -6,7 +6,7 @@
  * Undo edit, show hidden echo lines. "Who is this?" on a speaker name. Times seek the audio when there is some.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { assignSpeaker, editSegment, revertSegment } from "@/server/meeting-actions";
+import { assignSpeaker, assignSpeakerByName, editSegment, revertSegment } from "@/server/meeting-actions";
 import { clock } from "@/lib/meetings/transcript";
 import { Button } from "@/components/ui/Button";
 import { Popover } from "@/components/ui/Popover";
@@ -202,7 +202,7 @@ export function Transcript(p: Props) {
                   type="button"
                   disabled={!p.onSeek}
                   onClick={() => p.onSeek?.(s.startMs)}
-                  className="w-12 shrink-0 pt-0.5 text-left text-xs text-ink-3 num enabled:hover:text-accent disabled:cursor-default"
+                  className="w-12 shrink-0 pt-0.5 text-left text-xs text-ink-3 num enabled:hover:text-accent-text disabled:cursor-default"
                   aria-label={p.onSeek ? `Play from ${clock(s.startMs)}` : undefined}
                 >
                   {clock(s.startMs)}
@@ -281,10 +281,16 @@ export function Transcript(p: Props) {
 
 function Speaker({ label, name, meetingId, attendees, canName, fail, onChanged }: Props & { label: string; name: string }) {
   const [open, setOpen] = useState(false);
+  const [other, setOther] = useState("");
   if (!canName) return <p className="text-sm font-medium text-ink-2">{name}</p>;
   const pick = async (attendeeId: string | null) => {
     setOpen(false);
     if ((await act(assignSpeaker(meetingId, label, attendeeId), fail)) !== undefined) onChanged?.();
+  };
+  const byName = async () => {
+    if (!other.trim()) return;
+    setOpen(false);
+    if ((await act(assignSpeakerByName(meetingId, label, other.trim()), fail)) !== undefined) (setOther(""), onChanged?.());
   };
   return (
     <Popover
@@ -299,7 +305,7 @@ function Speaker({ label, name, meetingId, attendees, canName, fail, onChanged }
     >
       <p className="px-2 py-1.5 text-xs text-ink-3">Who is this?</p>
       {attendees.map((a) => (
-        <button key={a.id} type="button" onClick={() => void pick(a.id)} className={cx("flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11", a.speakerLabel === label && "font-medium text-accent")}>
+        <button key={a.id} type="button" onClick={() => void pick(a.id)} className={cx("flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11", a.speakerLabel === label && "font-medium text-accent-text")}>
           {a.name}
         </button>
       ))}
@@ -308,7 +314,9 @@ function Speaker({ label, name, meetingId, attendees, canName, fail, onChanged }
           Clear the name
         </button>
       ) : null}
-      {!attendees.length ? <p className="px-2 py-1.5 text-sm text-ink-3">Add attendees to name speakers.</p> : null}
+      <form onSubmit={(e) => (e.preventDefault(), e.stopPropagation(), void byName())} className="mt-1 border-t border-line p-1.5">
+        <input value={other} onChange={(e) => setOther(e.target.value)} maxLength={80} placeholder="Someone else: type a name" aria-label="Name" className="h-8 w-full rounded-sm border border-line bg-field px-2 text-sm text-ink outline-none focus:border-accent" />
+      </form>
     </Popover>
   );
 }

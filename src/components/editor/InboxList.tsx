@@ -16,6 +16,9 @@ import { useMotionTokens } from "@/lib/motion";
 import { timeAgo } from "@/lib/teamspace";
 import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-actions";
 import { acceptSuggestion, dismissSuggestion, respondRsvp } from "@/server/meeting-actions";
+import { resolveRequest } from "@/server/access-actions";
+import type { Level } from "@/lib/access";
+import { Avatar } from "@/components/ui/Avatar";
 
 type Item = { id: string; kind: string; createdAt: string; readAt: string | null; archivedAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorId: string | null; actorName: string | null; detail?: InboxDetail };
 type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
@@ -122,7 +125,7 @@ export function InboxList({ items }: { items: Item[] }) {
             >
               <span className="flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover">
                 {t.label}
-                {t.id === "unread" && unread ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent">{unread}</span> : null}
+                {t.id === "unread" && unread ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent-text">{unread}</span> : null}
               </span>
               {on ? <motion.span layoutId="inbox-tab" transition={move.layout} aria-hidden className="absolute inset-x-0 -bottom-px h-0.5 bg-accent" /> : null}
             </button>
@@ -185,7 +188,7 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
         className="flex min-w-0 flex-1 items-start gap-3 rounded-md py-3 pr-3 pl-4 outline-none transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_1px_var(--accent-mark)] pointer-coarse:pr-0"
       >
         <span aria-hidden className={cx("absolute top-[26px] left-1.5 size-2 rounded-full transition-opacity", unread ? "bg-accent" : "opacity-0")} />
-        <Avatar i={i} />
+        <Who i={i} />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className={cx("text-base", unread ? "text-ink" : "text-ink-2")}>
             {s.actor ? <span className={cx(unread ? "font-semibold" : "font-medium", "text-ink")}>{s.actor} </span> : null}
@@ -213,6 +216,7 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
       </div>
       {i.kind === "meeting" && i.detail?.invite && !i.archivedAt ? <InviteReply meetingId={i.pageId} /> : null}
       {i.kind === "meeting" && i.detail?.suggestion && !i.archivedAt ? <SuggestionReply itemId={i.detail.suggestion} /> : null}
+      {i.kind === "access_request" && i.detail?.requestId && !i.archivedAt ? <AccessReply requestId={i.detail.requestId} /> : null}
     </li>
   );
 }
@@ -235,6 +239,33 @@ function SuggestionReply({ itemId }: { itemId: string }) {
         <>
           <Button size="sm" variant="secondary" onClick={() => void go(true)}>Accept</Button>
           <Button size="sm" variant="ghost" onClick={() => void go(false)}>Dismiss</Button>
+        </>
+      )}
+      {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
+    </div>
+  );
+}
+
+/** 7.1 Request access: approve as Viewer, Commenter or Editor, or deny (src/server/access-actions.ts resolveRequest). */
+function AccessReply({ requestId }: { requestId: string }) {
+  const [state, setState] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const go = async (level: Level | null, label: string) => {
+    setError(null);
+    const r = await resolveRequest(requestId, level);
+    if (r.ok) setState(label);
+    else setError(r.error);
+  };
+  return (
+    <div role="group" aria-label="Answer the access request" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+      {state ? (
+        <span role="status" className="text-sm text-ink-3">{state}</span>
+      ) : (
+        <>
+          <Button size="sm" variant="secondary" onClick={() => void go("view", "Gave Viewer access.")}>Viewer</Button>
+          <Button size="sm" variant="secondary" onClick={() => void go("comment", "Gave Commenter access.")}>Commenter</Button>
+          <Button size="sm" variant="secondary" onClick={() => void go("edit", "Gave Editor access.")}>Editor</Button>
+          <Button size="sm" variant="ghost" onClick={() => void go(null, "Denied.")}>Deny</Button>
         </>
       )}
       {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
@@ -269,21 +300,15 @@ function InviteReply({ meetingId }: { meetingId: string }) {
 }
 
 /* Who: the actor's initials on a tint picked from their id; a small badge says what kind of notification it is. */
-const TINTS = [
-  ["--avatar-1", "--tag-blue-ink"],
-  ["--avatar-2", "--tag-green-ink"],
-  ["--avatar-3", "--tag-amber-ink"],
-  ["--avatar-4", "--tag-purple-ink"],
-];
 const BADGE: Record<string, React.ReactNode> = {
-  mention: <span className="text-[10px] leading-none font-semibold">@</span>,
+  mention: <span className="text-xs leading-none font-semibold">@</span>,
   comment_mention: <IconMessage size={10} />,
   sent_to_you: <IconShare size={10} />,
   show: <IconEye size={10} />,
   meeting: <IconMeetings size={10} />,
 };
 
-function Avatar({ i }: { i: Item }) {
+function Who({ i }: { i: Item }) {
   if (!i.actorName) {
     return (
       <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-hover text-ink-2">
@@ -291,13 +316,9 @@ function Avatar({ i }: { i: Item }) {
       </span>
     );
   }
-  const seed = i.actorId ?? i.actorName;
-  const [bg, ink] = TINTS[[...seed].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % TINTS.length];
-  const initials = i.actorName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
   return (
-    <span aria-hidden className="relative grid size-8 shrink-0 place-items-center rounded-full text-xs font-semibold" style={{ background: `var(${bg})`, color: `var(${ink})` }}>
-      {initials}
+    <Avatar name={i.actorName} seed={i.actorId ?? i.actorName} size="lg">
       {BADGE[i.kind] ? <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-canvas text-ink-2 ring-2 ring-canvas">{BADGE[i.kind]}</span> : null}
-    </span>
+    </Avatar>
   );
 }

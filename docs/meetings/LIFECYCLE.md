@@ -1,0 +1,34 @@
+# Meeting lifecycle (one for every meeting)
+
+States: `scheduled` -> live (`recording` / `paused`) -> stopped (`processing`) -> `ready`. Also `not_recorded`, `cancelled`, `failed`.
+Tests: `src/server/meetings/lifecycle.db.test.ts`, `src/components/meetings/live/capture.test.ts`.
+
+| From | Event | To | started_at / ended_at | Notes |
+|---|---|---|---|---|
+| (new) Online, Start now | Start click: mic asked, meeting + link made, call tab opened from the click | `recording` | started set | Mic records at once. No picker. |
+| (new) In person | Start click: mic asked | `recording` | started set | Mic only, no link. |
+| (new) Notes only | chosen in the dialog | `not_recorded` | both empty | No recording, never a summary. |
+| (new) Upload | file sent | `processing` | set when the file is read | ends `ready`, or `failed` (reason shown). |
+| (new) Schedule for later | Schedule | `scheduled` | empty | Link on page and list until it ends. |
+| `scheduled` / `not_recorded` | Start recording | `recording` | started set (kept if set), ended cleared | Same flow as Start now. |
+| `scheduled` | Cancel (owner) | `cancelled` | empty | Only while planned. |
+| `recording` | Add call audio: picker cancelled | `recording` | - | Nothing is sent to the server. Short note; mic keeps going. |
+| `recording` | Add call audio: share has no sound (Window / Entire screen) | `recording` | - | Same; Chrome only gives sound for a Chrome tab. |
+| `recording` | Microphone denied or lost | `recording` | - | Start: nothing is created, retry. Later: "Reconnect microphone". |
+| `recording` <-> `paused` | Pause / Resume | same | - | |
+| `recording` / `paused` | Stop by the person, or heartbeat lost 10 min, paused 30 min, length limit, **with recorded audio or transcript lines** | `processing` | ended set | Transcript kept. `stopped_reason` says why. |
+| `recording` / `paused` | Same, **with nothing recorded** | `not_recorded` | ended set | Link kept. No summary queued, no "Summary failed". Recording and transcript rows removed. |
+| `processing` | transcript final | `ready` | - | Summary and notes follow. `ready` always has a recording or transcript. |
+| `processing` | upload could not be read | `failed` | - | |
+
+Rules
+- The join link shows on the meeting page in every state except `cancelled` (Join and Copy link beside the title). The list shows Join while live and, for a planned meeting, from 15 minutes before until it ends.
+- A `not_recorded` meeting shows the link, Start recording and My notes. No Summary section, no "Notes type".
+- Notes format is Auto (from the meeting type). Another format is offered once in the page's ... menu as "Notes format...". Regenerate shows only after a summary exists; the summary after Stop is automatic.
+- A person can record one meeting at a time.
+
+Audio is not kept
+- Fixed behaviour, no setting. Stop uploads the pieces; finalize joins them, repairs gaps, separates the voices over the whole mic file (and the call channel when there is one), relabels every line, matches voice profiles, finalizes the transcript, and then deletes every audio file of the recording (both channels, an upload, the safety copy) and marks it removed (`delete_status = deleted`, `audio_deleted_at` set). Only the transcript, with speaker labels, stays. Nothing uses the audio afterwards: no later repair, no playback, no download.
+- Live lines on the recorder's mic are "us" while the meeting runs. After finalize the owner's own voice (voice profile match) stays "us" and the other voices on that mic are "Speaker 1", "Speaker 2" (labels `mic_1`, `mic_2`), named after a person when a voice profile matches. A speaker can be renamed on the Transcript tab (click the name; it applies to every line of that voice).
+- Recordings made before this rule keep their files until their retention date or a manual delete; their player and retention controls show as before.
+- Voice profiles keep their embeddings, never audio.

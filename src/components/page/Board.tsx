@@ -14,6 +14,7 @@ import { createReactBlockSpec } from "@blocknote/react";
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { IconDocument } from "@/components/ui/icons";
 import { snapLines, snapMove, snapResize, type Corner, type Lines, type Rect, type Size } from "@/lib/board-snap";
+import { uuid } from "@/lib/uuid";
 
 export type BoardItem = { id: string; kind: "image" | "file" | "text"; x: number; y: number; w: number; h: number; url?: string; name?: string; text?: string };
 
@@ -92,7 +93,7 @@ function Board({ block, editor }: { block: BoardBlock; editor: BoardEditor }) {
 
   /** Adds an item centred on `at` (board coordinates), or cascading from the top left; grows the board to fit. */
   function place(p: Omit<BoardItem, "id" | "x" | "y">, at?: { x: number; y: number }) {
-    const id = crypto.randomUUID();
+    const id = uuid();
     const w = Math.min(p.w, width());
     let pos = { x: 0, y: 0 };
     commit(

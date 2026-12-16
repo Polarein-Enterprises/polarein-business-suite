@@ -12,7 +12,7 @@ import { getRepeat, setRepeat, skipNextRepeat, stopRepeat, type RepeatState } fr
 import { describeRule, FREQS, formatDay, nthOf, weekdayOf, type Freq, type Monthly, type ScheduleInput } from "@/lib/recurrence";
 import { Button, IconButton } from "@/components/ui/Button";
 import { DateField } from "@/components/ui/DatePicker";
-import { fieldClass } from "@/components/ui/Input";
+import { fieldClass, selectClass } from "@/components/ui/Input";
 import { Popover } from "@/components/ui/Popover";
 import { IconRefresh } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
@@ -21,7 +21,7 @@ const UNITS: Record<Freq, [string, string]> = { day: ["day", "days"], week: ["we
 const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WD_LONG = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const NTH = [[1, "1st"], [2, "2nd"], [3, "3rd"], [4, "4th"], [-1, "last"]] as const;
-const selectClass = cx(fieldClass, "h-8 border-line-input px-2 text-base");
+
 const numClass = cx(fieldClass, "num h-8 w-16 border-line-input px-2 text-base");
 const label = "text-sm text-ink-3";
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
@@ -115,7 +115,7 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
                     type="button"
                     aria-pressed={on}
                     onClick={() => setRule({ weekdays: on ? days.filter((x) => x !== i) : [...days, i].sort() })}
-                    className={cx("h-7 rounded-sm px-2 text-sm font-medium transition-colors", on ? "bg-accent-soft text-accent" : "text-ink-3 hover:bg-hover hover:text-ink")}
+                    className={cx("h-7 rounded-sm px-2 text-sm font-medium transition-colors", on ? "bg-accent-soft text-accent-text" : "text-ink-3 hover:bg-hover hover:text-ink")}
                   >
                     {w}
                   </button>

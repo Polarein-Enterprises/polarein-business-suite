@@ -147,7 +147,7 @@ export function PersonDetails({ data, teamspace, onChanged, panel = false }: { d
       <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-2 text-base">
         <dt className="text-ink-3">Email</dt>
         <dd className="truncate">
-          <a href={`mailto:${person.email}`} className="text-accent underline-offset-4 hover:underline">
+          <a href={`mailto:${person.email}`} className="text-accent-text underline-offset-4 hover:underline">
             {person.email}
           </a>
         </dd>
@@ -193,7 +193,7 @@ export function PersonDetails({ data, teamspace, onChanged, panel = false }: { d
       </section>
 
       {panel ? (
-        <Link href={`/people/${person.id}`} className="w-fit text-sm font-medium text-accent underline-offset-4 hover:underline">
+        <Link href={`/people/${person.id}`} className="w-fit text-sm font-medium text-accent-text underline-offset-4 hover:underline">
           View profile
         </Link>
       ) : null}

@@ -10,7 +10,7 @@ import { clock } from "@/lib/meetings/transcript";
 import { askMeetings } from "@/server/meeting-actions";
 import type { AskResult } from "@/server/meetings/ask";
 
-export function AskBox() {
+export function AskBox({ meetingId }: { meetingId?: string } = {}) {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<AskResult | null>(null);
@@ -20,7 +20,7 @@ export function AskBox() {
     if (busy || q.trim().length < 3) return;
     setBusy(true);
     setError(null);
-    const r = await askMeetings({ question: q });
+    const r = await askMeetings({ question: q, meetingId });
     setBusy(false);
     if (r.ok) setRes(r.data);
     else (setRes(null), setError(r.error));

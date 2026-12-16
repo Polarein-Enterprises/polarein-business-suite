@@ -175,5 +175,15 @@ Default built: not built. The plan's 25-per-click limit waits for the email step
 |---|---|---|
 | 1 | Pick the Google consent type (Internal or External) | D4, Google setup |
 | 2 | Confirm Zoom and Teams accounts that will host links | D12 |
-| 3 | Confirm the speech provider order (Deepgram or Sarvam first) | MT-9, MT-15 |
+| 3 | ~~Speech provider order~~ Settled 16 Dec 2026: see D-STT below | MT-9, MT-15 |
 | 4 | Choose a monthly spend limit for the Anthropic key | D18 |
+
+### D-STT. Speech engine (16 Dec 2026)
+Decided: speech to text is local Whisper (whisper.cpp, kept loaded as whisper-server) plus sherpa-onnx (Silero VAD, 3D-Speaker voices, pyannote clean-up). Deepgram and Sarvam were removed with their keys, settings and logos (migration `docs/migrations/7.3-i-whisper-only.sql` turns stored choices into Whisper), and so was the external voice-profile service. Reasons: no paid service or key, audio never leaves the server, English, Hindi and Hinglish all measured acceptable. A paid engine can return later as one more adapter in `server/stt`.
+
+### D-NT. Polarein Notetaker: self-hosted Vexa as the bot, PBS Whisper as the speech engine (16 Dec 2026)
+Decided: a bot called "Polarein Notetaker" joins every scheduled online meeting with a link. The bot is the self-hosted open-source Vexa (Apache-2.0, github.com/Vexa-ai/vexa) run as its own Docker stack and driven only through its REST API behind one adapter (`src/server/meetings/notetaker-bot.ts`), so it can be swapped. Vexa's bot joins Meet, Teams and Zoom (Zoom needs a Meeting SDK app), captures the call audio and sends it in windows to an OpenAI-style speech endpoint; that endpoint is PBS (`server/stt/bot-stt.ts`) and answers with the same loaded Whisper. PBS reads the confirmed lines back over Vexa's transcript API and saves them in the meeting. Reasons: the browser bot, platform joins and speaker names are the hard part and Vexa already has them; the speech stays local, with no key and no audio leaving the machines; the PBS side is small (one adapter, one speech door, one scheduler tick).
+What it costs: speaker names come from the call, not from our voice profiles (the audio is not on the PBS side); Zoom needs a Zoom Meeting SDK app; Jitsi transcripts are not proven upstream; the Vexa stack needs Docker and several GB of RAM per concurrent call (ADMIN.md).
+Consent: the bot's visible name in the participant list is the notice; PBS records when it was announced and writes that as the meeting's consent text. In-person and phone meetings never get a bot. Admins can switch the notetaker off for the organisation or one meeting.
+- [ ] Confirm
+- [ ] Change: ____________________

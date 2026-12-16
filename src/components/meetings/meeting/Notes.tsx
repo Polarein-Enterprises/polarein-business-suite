@@ -209,7 +209,7 @@ export function EnhancedNotes({ meetingId, content, onJump, fail }: { meetingId:
       </div>
       {atAi ? (
         <div role="toolbar" aria-label="AI text" className="sticky top-0 z-10 flex flex-wrap items-center gap-1.5 rounded-sm border border-line bg-overlay px-2 py-1 text-sm shadow-sm pop-in">
-          <span className="mr-1 text-xs font-semibold tracking-wide text-[oklch(0.62_0.19_293)]">AI</span>
+          <span className="mr-1 text-xs font-semibold tracking-wide text-accent-text">AI</span>
           <span className="mr-auto text-ink-3">Added from the transcript. Check it before you rely on it.</span>
           {segs.length && onJump ? <Button size="sm" variant="ghost" onClick={() => onJump(segs[0])}>Jump to moment</Button> : null}
           <Button size="sm" variant="secondary" onClick={() => void keep([atAi])}>Keep</Button>
