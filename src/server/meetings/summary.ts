@@ -91,7 +91,9 @@ async function contextFor(meetingId: string, kindOverride?: string | null) {
  */
 export async function requestSummary(user: User | null, meetingId: string, trigger: "stop" | "upload" | "regenerate" | "retry", requestedBy: string | null = user?.id ?? null, noteKind?: string | null) {
   if (user) await requireMeeting(user, meetingId, "edit");
-  const [{ ws }] = await db.select({ ws: meetings.workspaceId }).from(meetings).where(eq(meetings.id, meetingId));
+  const [{ ws, status }] = await db.select({ ws: meetings.workspaceId, status: meetings.status }).from(meetings).where(eq(meetings.id, meetingId));
+  // Nothing was recorded: no summary is queued and no "failed" one is written.
+  if (status === "not_recorded") return { status: "not_recorded" as const };
   if (!(await aiConfigured(ws))) {
     await db.update(meetings).set({ summaryStatus: "none" }).where(eq(meetings.id, meetingId));
     return { status: "no_key" as const };

@@ -142,7 +142,7 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
       .insert(pages)
       .values({ workspaceId: user.workspaceId, teamspaceId: ctx.pageTeamspaceId, ownerId: user.id, parentId: null, title, iconEmoji: snapshot.iconEmoji ?? null, kind: "meeting", position: generateKeyBetween(null, null), createdBy: user.id, lastEditedBy: user.id, lastEditedAt: now })
       .returning({ id: pages.id });
-    const status = notesOnly ? "ready" : opts.upload ? "processing" : "recording";
+    const status = notesOnly ? "not_recorded" : opts.upload ? "processing" : "recording";
     await tx.insert(meetings).values({
       id: page.id,
       workspaceId: user.workspaceId,
@@ -181,7 +181,7 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
   });
   // In person is just a recording on this device: no video link, whatever platform was sent.
   const link = input.platform && input.mode !== "in_person" && !opts.upload ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
-  return { ...out, link: link && (link.ok ? { ok: true as const } : { ok: false as const, message: link.message }) };
+  return { ...out, link: link && (link.ok ? { ok: true as const, joinUrl: link.joinUrl } : { ok: false as const, message: link.message }) };
 }
 
 /** The recording and its transcript for a meeting that starts capturing now (live) or was uploaded. */
@@ -409,7 +409,9 @@ export const beginSchema = z.object({
 /** Start recording a planned meeting (owner only): consent is taken now, held_at becomes the real start. Notes only just marks it held. */
 export async function beginScheduledMeeting(user: User, meetingId: string, raw: unknown) {
   const a = await requireMeeting(user, meetingId, "full");
-  if (a.meeting.status !== "scheduled") throw new MeetingError("CONFLICT", "This meeting isn't planned any more.");
+  // Planned, or a meeting that ended without a recording ("Not recorded"): both start the same way.
+  if (a.meeting.status !== "scheduled" && a.meeting.status !== "not_recorded") throw new MeetingError("CONFLICT", "This meeting can't be started any more.");
+  const from = a.meeting.status;
   const input = beginSchema.parse(raw);
   const notesOnly = input.mode === "notes_only";
   const { settings } = await workspaceMeta(user.workspaceId);
@@ -424,10 +426,10 @@ export async function beginScheduledMeeting(user: User, meetingId: string, raw: 
     }
     const moved = await tx
       .update(meetings)
-      .set({ status: notesOnly ? "ready" : "recording", mode: input.mode === "notes_only" ? "notes_only" : input.mode, language, heldAt: now, startedAt: notesOnly ? null : now, lastHeartbeatAt: notesOnly ? null : now, consentAckBy: user.id, consentAckAt: now, consentVersion: settings.consentVersion, consentText: consentFor(settings), updatedAt: now })
-      .where(and(eq(meetings.id, meetingId), eq(meetings.status, "scheduled")))
+      .set({ status: notesOnly ? "not_recorded" : "recording", mode: input.mode === "notes_only" ? "notes_only" : input.mode, language, heldAt: from === "scheduled" ? now : a.meeting.heldAt, startedAt: notesOnly ? a.meeting.startedAt : (a.meeting.startedAt ?? now), endedAt: null, lastHeartbeatAt: notesOnly ? null : now, consentAckBy: user.id, consentAckAt: now, consentVersion: settings.consentVersion, consentText: consentFor(settings), updatedAt: now })
+      .where(and(eq(meetings.id, meetingId), eq(meetings.status, from)))
       .returning({ id: meetings.id });
-    if (!moved.length) throw new MeetingError("CONFLICT", "This meeting isn't planned any more.");
+    if (!moved.length) throw new MeetingError("CONFLICT", "This meeting can't be started any more.");
     const recordingId = notesOnly ? null : await openRecording(tx, meetingId, { mode: input.mode, language, provider: provider!, now, clientInfo: input.clientInfo });
     await meetingAudit(tx, user, meetingId, "began", { mode: input.mode });
     return { meetingId, recordingId };
@@ -487,15 +489,25 @@ export async function stopMeeting(by: User | null, meetingId: string, reason: "u
     const ms = rec ? recordedMs(rec.startedAt, now, pauses) : 0;
     const { settings, timeZone } = await workspaceMeta(m.workspaceId, tx);
     const { deleteAfterDate } = await import("../../lib/meetings/access");
+    // Nothing was captured (no safety-copy piece, no transcript line): "Not recorded", not a fake "ready". The join link stays.
+    const [{ chunks }] = await tx.select({ chunks: sql<number>`count(*)::int` }).from(recordingChunks).innerJoin(recordings, eq(recordings.id, recordingChunks.recordingId)).where(eq(recordings.meetingId, meetingId));
+    const [{ lines }] = await tx.select({ lines: sql<number>`count(*)::int` }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, meetingId));
+    if (!chunks && !lines) {
+      await tx.delete(recordings).where(eq(recordings.meetingId, meetingId));
+      await tx.delete(transcripts).where(eq(transcripts.meetingId, meetingId));
+      await tx.update(meetings).set({ status: "not_recorded", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "none", updatedAt: now }).where(eq(meetings.id, meetingId));
+      return { m, empty: true };
+    }
     await tx.update(meetings).set({ status: "processing", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "queued", updatedAt: now }).where(eq(meetings.id, meetingId));
     if (rec) await tx.update(recordings).set({ status: "finalizing", endedAt: now, pauses, durationMs: ms, deleteAfter: deleteAfterDate(now, settings.audioRetentionDays, timeZone), updatedAt: now }).where(eq(recordings.id, rec.id));
     await tx.update(transcripts).set({ status: "finalizing", updatedAt: now }).where(eq(transcripts.meetingId, meetingId));
     if (rec) await enqueue(tx, "finalize", { recordingId: rec.id }, { dedupe: `finalize:${rec.id}`, runAt: new Date(now.getTime() + 4000) });
-    return m;
+    return { m, empty: false };
   });
   if (!stopped) return { already: true };
+  if (stopped.empty) return { already: false, notRecorded: true };
   await queueAfterTranscript(meetingId, "stop", by?.id ?? null);
-  return { already: false };
+  return { already: false, notRecorded: false };
 }
 
 /** After Stop or an upload's transcript: the summary (waits up to 60 s for repairs) and each notepad's enhance. */

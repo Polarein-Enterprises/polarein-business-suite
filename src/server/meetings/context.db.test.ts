@@ -174,7 +174,7 @@ test("meeting contexts: access precedence, scheduling, move, trash and delete", 
     await assert.rejects(svc.cancelMeeting(tsMember, sm), /owner/);
     await svc.cancelMeeting(creator, sm);
     assert.equal((await db.select().from(meetings).where(eq(meetings.id, sm)))[0].status, "cancelled");
-    await assert.rejects(svc.beginScheduledMeeting(creator, sm, { mode: "in_person", consent: true }), /isn't planned/);
+    await assert.rejects(svc.beginScheduledMeeting(creator, sm, { mode: "in_person", consent: true }), /can't be started/);
     const { meetingId: bm } = await svc.scheduleMeeting(creator, { title: "ZZ ctx begin", startsAt: soon });
     await assert.rejects(svc.beginScheduledMeeting(creator, bm, { mode: "in_person", consent: false }));
     const began = await svc.beginScheduledMeeting(creator, bm, { mode: "in_person", consent: true });

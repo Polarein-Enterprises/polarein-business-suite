@@ -37,6 +37,8 @@ export function statusChip(m: Row, now = new Date()): { label: string; tone: Ton
       return { label: "Processing", tone: "info" };
     case "failed":
       return { label: "Failed", tone: "danger" };
+    case "not_recorded":
+      return { label: "Not recorded", tone: "neutral" };
     default:
       if (m.summaryStatus === "queued" || m.summaryStatus === "running") return { label: "Summary pending", tone: "warning" };
       if (m.summaryStatus === "failed") return { label: "Summary failed", tone: "danger" };

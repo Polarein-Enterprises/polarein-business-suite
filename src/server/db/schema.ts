@@ -819,7 +819,7 @@ export const teamMembers = pgTable(
 const inList = (col: unknown, values: readonly string[]) => sql`${col} in (${sql.raw(values.map((v) => `'${v}'`).join(", "))})`;
 export const MEETING_LANGUAGES = ["en", "hi", "hinglish"] as const;
 export const MEETING_MODES = ["in_person", "online", "upload", "phone_call", "notes_only"] as const;
-export const MEETING_STATUSES = ["scheduled", "recording", "paused", "processing", "ready", "failed", "cancelled"] as const;
+export const MEETING_STATUSES = ["scheduled", "recording", "paused", "processing", "ready", "failed", "cancelled", "not_recorded"] as const;
 export const MEETING_CONTEXT_TYPES = ["teamspace", "page", "client", "calendar_event", "personal"] as const;
 export const MEETING_PLATFORMS = ["none", "google_meet", "zoom", "teams", "jitsi", "other", "webex"] as const;
 export const PLATFORM_STATUSES = ["none", "pending", "ready", "needs_connection", "failed"] as const;
