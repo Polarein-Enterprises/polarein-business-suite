@@ -101,6 +101,8 @@
   --shadow-drag: 0 0 0 0.5px oklch(0 0 0 / 0.1), 0 12px 32px -8px oklch(0 0 0 / 0.28);
   /* Dialog and drawer backdrop. */
   --scrim: oklch(0 0 0 / 0.3);
+  /* The select chevron in ink-3 (an image cannot read a variable, so each theme carries its own). */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%236e6e73' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
 
   /* Sticky table headers sit under the top bar: 56 px on phones, 64 px from 768 px. */
   --sticky-top: 56px;
@@ -169,6 +171,7 @@ html[data-theme="black"] {
   --shadow-lg: 0 0 0 0.5px oklch(1 0 0 / 0.14), 0 12px 32px oklch(0 0 0 / 0.55), 0 36px 90px -16px oklch(0 0 0 / 0.7);
   --shadow-drag: 0 0 0 0.5px oklch(1 0 0 / 0.14), 0 16px 40px -8px oklch(0 0 0 / 0.7);
   --scrim: oklch(0 0 0 / 0.55);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2398989d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
 }
 @media (prefers-color-scheme: dark) {
   html[data-theme="system"] {
@@ -218,6 +221,7 @@ html[data-theme="black"] {
     --shadow-lg: 0 0 0 0.5px oklch(1 0 0 / 0.14), 0 12px 32px oklch(0 0 0 / 0.55), 0 36px 90px -16px oklch(0 0 0 / 0.7);
     --shadow-drag: 0 0 0 0.5px oklch(1 0 0 / 0.14), 0 16px 40px -8px oklch(0 0 0 / 0.7);
     --scrim: oklch(0 0 0 / 0.55);
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2398989d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
   }
 }
 /* Black: the same on pure black everywhere (OLED). */
@@ -514,6 +518,42 @@ html[data-accent="mono"] { --accent: var(--ink); --accent-hover: var(--ink-2); -
   50% {
     opacity: 0.55;
   }
+}
+
+/*
+ * Form controls: the app font, size and colour (the browser's own defaults differ), and one native select look, an
+ * unlayered rule so no utility's padding can put the text under the arrow: appearance none, a chevron 12 px from the
+ * right edge, centred, with room for it on the right; long labels end in an ellipsis.
+ */
+button,
+input,
+select,
+textarea,
+optgroup {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+input,
+select,
+textarea {
+  font-weight: 400;
+}
+select option {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface-overlay);
+}
+select:not([multiple], [size]) {
+  appearance: none;
+  padding-right: 2.25rem;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 /* ------------------------------------------------------------------ */

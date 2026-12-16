@@ -348,7 +348,8 @@ function Row({
 type Value = string | number | boolean | undefined;
 type ControlProps = { id: string; def: SettingDef; value: Value; fallback: Value; set: SetFn; describedBy: string; labelledBy: string };
 
-const selectClass = cx(sharedSelect, "min-[640px]:w-56");
+/** Fits its longest option on wide screens, up to 18 rem; full width on phones. */
+const selectClass = cx(sharedSelect, "min-[640px]:w-auto min-[640px]:max-w-72");
 /** Focus ring for a visually hidden radio, drawn on the visible element that wraps it. */
 const radioFocus = "has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--accent-mark)";
 
@@ -517,7 +518,7 @@ function FamilyControl({ id, def, value, set, describedBy, global }: ControlProp
   const [text, setText] = useState(stored && !isFamilyId(stored) ? stored : "");
   const [error, setError] = useState("");
   const selected = customMode ? "custom" : (stored ?? (isGlobal ? DEFAULTS["global.fontFamily"] : ""));
-  const inherited = def.section === "code" ? "Default (Mono)" : `Inherited (${familyLabel(global)})`;
+  const inherited = def.section === "code" ? "Default · Mono" : `Inherited · ${short(familyLabel(global))}`;
   return (
     <div className="flex flex-col gap-1.5">
       <select
@@ -579,9 +580,11 @@ function NumberControl({ id, def, value, fallback: fb, set, describedBy }: Contr
     setDraft((d) => (d !== "" && Number(d) === shown ? d : (shown?.toString() ?? "")));
   }, [shown]);
   const [min, max, step] = lh ? [LH_MIN, LH_MAX, 0.1] : def.kind === "number" ? [def.min ?? 0, def.max ?? 9999, 1] : [SIZE_MIN, SIZE_MAX, 1];
+  const unit = def.unit ?? "px";
   const valid = (n: number) => Number.isFinite(n) && n >= min && n <= max && (lh || Number.isInteger(n));
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-[640px]:max-w-56">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="relative w-24" title={`${min} to ${max}${lh ? "" : ` ${unit}`}`}>
       <Input
         id={id}
         type="number"
@@ -590,7 +593,7 @@ function NumberControl({ id, def, value, fallback: fb, set, describedBy }: Contr
         max={max}
         step={step}
         value={draft}
-        placeholder={fallback === undefined ? "Inherited" : undefined}
+        placeholder={fallback === undefined ? "Auto" : String(fallback)}
         aria-describedby={describedBy}
         aria-invalid={draft !== "" && !valid(Number(draft)) ? true : undefined}
         onChange={(e) => {
@@ -601,12 +604,10 @@ function NumberControl({ id, def, value, fallback: fb, set, describedBy }: Contr
           } else if (valid(Number(v))) set(def.key, lh ? Math.round(Number(v) * 100) / 100 : Number(v));
         }}
         onBlur={() => setDraft(shown?.toString() ?? "")}
-        className="num max-w-24"
+        className={cx("num [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none", !lh && "pr-8")}
       />
-      <span className="text-sm text-ink-3">
-        {lh ? `${min} to ${max}` : `${def.unit ?? "px"}, ${min} to ${max}`}
-        {fallback === undefined && value === undefined ? " · inherited" : ""}
-      </span>
+      {lh ? null : <span aria-hidden className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-sm text-ink-3">{unit}</span>}
+      </div>
       {def.key === "ui.sidebarWidth" ? <span className="basis-full text-xs text-ink-3">Or drag the sidebar edge to resize.</span> : null}
     </div>
   );
