@@ -2,13 +2,16 @@
 
 /* A database row's properties, as a compact editable list above its page body. */
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useOptimistic, useState, useTransition, type ReactNode } from "react";
-import { setCell, updateProp } from "@/server/database-actions";
+import { addProp, setCell, updateProp } from "@/server/database-actions";
 import type { PropOption, RowMeta } from "@/lib/props/types";
 import type { AnyProp as Prop } from "@/lib/props/registry";
 import { IconTable } from "@/components/ui/icons";
 import { Cell, type Person } from "./cells";
 import { PropLabelMenu } from "./PropLabel";
+import { enableDependencies } from "@/server/relation-actions";
+import { AddColumn, DEPENDENCY } from "./AddPropertyPopup";
 
 const isBlank = (v: unknown) => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
 const NO_PLACEHOLDER = new Set<string>(["checkbox", "formula", "rollup", "button", "subtable", "created_time", "edited_time", "created_by", "edited_by", "unique_id", "rating", "progress", "sla", "status_history", "vote", "verification", "approval"]);
@@ -42,6 +45,7 @@ export function RowProps({
 }) {
   const [state, update] = useOptimistic({ props, values }, (s, f: (s: { props: Prop[]; values: Record<string, unknown> }) => typeof s) => f(s));
   const [, start] = useTransition();
+  const router = useRouter();
   // Renames, icons and retypes show at once; the server's answer (a new `props`) replaces them.
   const [local, setLocal] = useState<Record<string, Partial<Prop> | "delete">>({});
   useEffect(() => setLocal({}), [props]);
@@ -89,7 +93,19 @@ export function RowProps({
           );
         })}
         {!shown.length ? <p className="py-2 text-sm text-ink-3">This table has no columns besides its title.</p> : null}
-        {footer}
+        {footer !== undefined ? footer : canEditSchema && database.id ? (
+          <AddColumn
+            label="Add a property"
+            props={state.props}
+            onAdd={async (name, type) => {
+              if (type === DEPENDENCY) (await enableDependencies(database.id), router.refresh());
+              if (type === DEPENDENCY) return undefined;
+              const r = await addProp(database.id, { name, type: type as never });
+              router.refresh();
+              return r.ok ? r.data : undefined;
+            }}
+          />
+        ) : null}
       </dl>
     </section>
   );
