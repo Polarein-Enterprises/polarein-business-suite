@@ -1,6 +1,6 @@
 // Local Whisper adapter: whisper.cpp (MIT) run as a child process on this server. Free, no network, no key.
 // Config (env only): WHISPER_BIN (default: whisper-cli on PATH), WHISPER_MODEL (path to the ggml .bin). Speakers: see diarize.ts.
-// Whisper has no diarization; live text arrives in ~20 s pieces (it is a batch model), one transcription at a time.
+// Whisper has no diarization; live text arrives in ~15 s pieces (it is a batch model), one transcription at a time.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants } from 'node:fs';
@@ -12,7 +12,7 @@ import { assignSpeakers, diarizationAvailable, diarize } from './diarize';
 import { BYTES_PER_MS, SttError, normLang, type FileResult, type Language, type LiveSession, type SpeechProvider, type SttSegment } from './types';
 
 const exec = promisify(execFile);
-const LIVE_PIECE_MS = 20_000;
+const LIVE_PIECE_MS = 15_000;
 const THREADS = 4;
 
 export const whisperBin = (env = process.env) => env.WHISPER_BIN || 'whisper-cli';

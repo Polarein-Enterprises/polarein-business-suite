@@ -179,6 +179,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
         </div>
         {!online ? <p className="text-sm text-ink-3">{ONLINE_NEEDS_CHROME}</p> : null}
         {mode === "online" ? (
+          <>
           <div className="flex flex-wrap items-center gap-2 text-sm text-ink-3">
             <Button
               size="sm"
@@ -189,6 +190,16 @@ function StartForm({ templates, people, defaultLanguage, timeZone, aiReady, plat
             </Button>
             Paste it in the call chat.
           </div>
+          <details className="text-sm text-ink-3">
+            <summary className="cursor-pointer text-ink-2">How the call's sound is captured</summary>
+            <ul className="mt-1 flex list-disc flex-col gap-1 pl-5">
+              <li>Join Meet, Teams or Zoom in a browser tab. When Chrome or Edge asks what to share, pick that tab and tick “Also share tab audio”.</li>
+              <li>Teams or Zoom desktop apps: share the whole screen and tick “Also share system audio”. This works on Windows and ChromeOS; on a Mac, Chrome can't share system audio, so use the web version of the call.</li>
+              <li>Safari and Firefox can't share a tab's sound, so use Chrome or Edge, or record the call another way and upload it.</li>
+              <li>Your microphone is saved as you. Everyone else on the call is separated into Speaker 1, 2 and so on when you stop; rename them once and it applies to the whole meeting.</li>
+            </ul>
+          </details>
+          </>
         ) : (
           <p className="hidden text-sm text-ink-3 pointer-coarse:block">Keep this screen on while recording.</p>
         )}

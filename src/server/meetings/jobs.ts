@@ -124,10 +124,39 @@ export async function repairGaps(recordingId: string, attempt: number) {
       await rm(cut, { force: true });
     }
   }
+  await relabelSpeakers(m.id).catch((e) => console.warn("[meetings] speaker separation failed:", (e as Error).message.slice(0, 200)));
   await finalizeTranscript(m.id);
   await suggestSpeakers(m.id).catch(() => undefined);
   // Repairs that land after the summary was written: offer "Regenerate summary" (spec Stop logic 4).
   if (added && m.summaryStatus === "ready") await db.update(meetings).set({ transcriptEditedSinceSummary: true }).where(eq(meetings.id, m.id));
+}
+
+/**
+ * Local Whisper has no speakers while live, so at Stop the one channel that carries several voices (the meeting tab
+ * online, the room mic in person) is separated over its whole file and its lines become speaker_1, speaker_2...
+ * The "us" mic line stays the recorder. Echo is suppressed first, because it needs the "us"/"them" labels.
+ */
+async function relabelSpeakers(meetingId: string) {
+  const { diarizationAvailable, diarize, assignSpeakers } = await import("../../../server/stt/diarize");
+  const [row] = await db.select({ m: meetings, t: transcripts }).from(meetings).innerJoin(transcripts, eq(transcripts.meetingId, meetings.id)).where(eq(meetings.id, meetingId));
+  if (!row || row.t.provider !== "whisper" || !diarizationAvailable()) return;
+  const channel = row.m.mode === "online" ? "tab" : row.m.mode === "in_person" ? "mic" : null;
+  const [rec] = channel ? await db.select().from(recordings).where(eq(recordings.meetingId, meetingId)).limit(1) : [];
+  const file = channel && rec?.finalFiles[channel];
+  if (!channel || !file) return;
+  const { suppressEchoSegments } = await import("./service");
+  await suppressEchoSegments(db, row.t.id);
+  const segs = await db.select().from(schema.transcriptSegments).where(and(eq(schema.transcriptSegments.transcriptId, row.t.id), eq(schema.transcriptSegments.channel, channel)));
+  if (!segs.length) return;
+  const wav = path.join(recordingDir(row.m.workspaceId, rec.id), `diarize-${channel}.wav`);
+  try {
+    await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
+    const turns = await diarize(wav, rec.durationMs ?? row.m.recordedMs);
+    const out = assignSpeakers(segs.map((x) => ({ startMs: x.startMs, endMs: x.endMs, text: x.text })), turns);
+    for (const [i, x] of segs.entries()) if (out[i].speaker && out[i].speaker !== x.speakerLabel) await db.update(schema.transcriptSegments).set({ speakerLabel: out[i].speaker! }).where(eq(schema.transcriptSegments.id, x.id));
+  } finally {
+    await rm(wav, { force: true });
+  }
 }
 
 /* meetings.transcribe_upload (MT-8, MT-22) ------------------------------------------------------------------- */
