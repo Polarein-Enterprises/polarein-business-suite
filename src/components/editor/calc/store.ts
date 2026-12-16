@@ -98,7 +98,8 @@ function recompute(st: Store) {
   for (const t of wanted) tableState[t] = st.data.has(key(t)) ? "ready" : st.missing.has(key(t)) ? "missing" : "loading";
   st.snap = { blocks, solved, tables, tableState };
   st.subs.forEach((f) => f());
-  void ensure(st, [...wanted]);
+  // Later, not now: the first recompute runs while a block renders, and a server action started there updates the router mid-render.
+  setTimeout(() => void ensure(st, [...wanted]), 0);
 }
 
 async function ensure(st: Store, names: string[]) {

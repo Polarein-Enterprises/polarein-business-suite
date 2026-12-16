@@ -404,7 +404,12 @@ function CollabEditor({
     >
       <BlockThreadMarks />
       <PlainGridBars />
-      <SuggestionMenuController triggerCharacter="/" getItems={async (query) => filterSuggestionItems(slashItems(editor, { noDatabase: description }), query)} />
+      <SuggestionMenuController triggerCharacter="/" getItems={async (query) => {
+          // BlockNote ranks in menu order, so "graph" put Paragraph (it contains "graph") above Graph: titles that start with the query go first.
+          const q = query.trim().toLowerCase();
+          const hits = filterSuggestionItems(slashItems(editor, { noDatabase: description }), query);
+          return q ? [...hits.filter((i) => i.title.toLowerCase().startsWith(q)), ...hits.filter((i) => !i.title.toLowerCase().startsWith(q))] : hits;
+        }} />
       <SuggestionMenuController triggerCharacter="@" getItems={async (query) => mentionItems(editor, dirRef.current, query)} />
       <SideMenuController sideMenu={(props) => <SideMenu {...props} dragHandleMenu={PbsDragHandleMenu} />} />
       <FormattingToolbarController formattingToolbar={() => <FormattingToolbar>
