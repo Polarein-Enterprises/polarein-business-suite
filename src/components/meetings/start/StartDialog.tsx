@@ -207,7 +207,7 @@ function StartForm({ templates, people, defaultLanguage, timeZone, platforms, is
               icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
               onClick={() => void navigator.clipboard.writeText(RECORDING_MESSAGE).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
             >
-              {copied ? "Copied" : "Copy recording notice for the chat"}
+              {copied ? "Copied" : "Copy recording notice for the call chat"}
             </Button>
           ) : null}
           {["zoom", "teams", "webex"].includes(platform) ? (
