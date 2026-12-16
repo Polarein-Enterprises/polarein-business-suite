@@ -20,8 +20,13 @@ test("settings: defaults for missing or bad keys; consent edits bump the version
   assert.equal(patchMeetingSettings(next, { maxMeetingMinutes: 60 }).consentVersion, 2);
   assert.match(consentFor(next), /for 30 days/);
   assert.throws(() => patchMeetingSettings(s, { audioRetentionDays: 45 }));
-  assert.equal(effectiveProvider({ sttProvider: "deepgram" }, ["sarvam"]), "sarvam");
-  assert.equal(effectiveProvider({ sttProvider: "sarvam" }, ["deepgram", "sarvam"]), "sarvam");
+  assert.equal(effectiveProvider({ sttProvider: "dev-fake" }, ["whisper"]), "whisper");
+  assert.equal(effectiveProvider({ sttProvider: "dev-fake" }, ["whisper", "dev-fake"]), "dev-fake");
+  // Settings saved before 7.3-i pointed at the paid services; they read as "no choice" and land on Whisper.
+  const old = readMeetingSettings({ meetings: { sttProvider: "deepgram" } });
+  assert.equal(old.sttProvider, null);
+  assert.equal(effectiveProvider(old, ["whisper"]), "whisper");
+  assert.equal(readMeetingSettings({ meetings: { sttProvider: "sarvam" } }).sttProvider, null);
   assert.equal(effectiveProvider({ sttProvider: null }, []), null);
 });
 

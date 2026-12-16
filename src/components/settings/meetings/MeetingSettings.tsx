@@ -11,7 +11,6 @@ import { useState, useTransition } from "react";
 import { consentFor, DEFAULT_MODEL, LANGUAGE_LABEL, RETENTION_DAYS, type MeetingSettings, type SttProviderId } from "@/lib/meetings/settings";
 import type { TaskFieldMap, TemplateSection } from "@/server/db/schema";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
-import { Tooltip } from "@/components/ui/Tooltip";
 import { confirmAudioDeletion, extendAudioRetention, testLocalWhisper, updateMeetingSettings } from "@/server/meeting-actions";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -50,15 +49,13 @@ function WhisperTest() {
         const r = await testLocalWhisper();
         setMsg(r.ok ? { ok: r.data.ok, text: r.data.message } : { ok: false, text: r.error });
       })}>
-        {pending ? "Testing…" : "Test Local Whisper"}
+        {pending ? "Testing…" : "Test"}
       </Button>
       {msg ? <span role="status" className={msg.ok ? "text-success-ink" : "text-danger-ink"}>{msg.text}</span> : null}
     </div>
   );
 }
 
-const PROVIDERS: Record<SttProviderId, string> = { deepgram: "Deepgram", sarvam: "Sarvam", whisper: "Local Whisper (free, on this server)", "dev-fake": "Fake (development only)" };
-const PROVIDER_KEY: Record<SttProviderId, string> = { deepgram: "DEEPGRAM_API_KEY", sarvam: "SARVAM_API_KEY", whisper: "WHISPER_BIN and WHISPER_MODEL", "dev-fake": "PBS_STT_FAKE=1" };
 /** Current Claude models; a stored id that isn't listed still shows. */
 const MODELS = [
   ["claude-sonnet-5-5", "Claude Sonnet 5.5 (recommended)"],
@@ -113,9 +110,7 @@ export function MeetingSettingsPage({
     </AutoField>
   );
 
-  const providers = (Object.keys(PROVIDERS) as SttProviderId[]).filter((p) => p !== "dev-fake" || server.fake || v.sttProvider === "dev-fake");
-  const chosen = v.sttProvider;
-  const effective = chosen && server.configured.includes(chosen) ? chosen : (server.configured[0] ?? null);
+  const ready = server.configured.length > 0;
   const modelListed = MODELS.some(([id]) => id === v.summaryModel);
 
   return (
@@ -125,50 +120,21 @@ export function MeetingSettingsPage({
       </p>
 
       <fieldset disabled={!canManage} className="contents">
-        <Section title="Speech service" hint="Turns the audio into a transcript. API keys live on the server and are never shown here.">
-          <AutoField label="Service" status={status("sttProvider")} className="max-w-sm">
-            {(p) => (
-              <div {...p} role="radiogroup" aria-label="Service" className="flex flex-wrap gap-1.5">
-                {[null, ...providers].map((id) => {
-                  const name = id ? PROVIDERS[id] : "Automatic (first one set up)";
-                  const on = (chosen ?? null) === id;
-                  return (
-                    <Tooltip key={id ?? "auto"} content={name}>
-                      <button type="button" role="radio" aria-checked={on} aria-label={name} onClick={() => put("sttProvider", id)} className={cx("inline-flex h-8 min-w-9 items-center justify-center rounded-sm border px-2.5 text-sm", on ? "border-(--accent-mark) bg-hover" : "border-line-input hover:bg-hover")}>
-                        {id && id !== "dev-fake" ? <ServiceLogo id={SERVICE_FOR[id]} size={20} decorative /> : id ? "Fake" : "Automatic"}
-                      </button>
-                    </Tooltip>
-                  );
-                })}
-              </div>
-            )}
-          </AutoField>
-          <ul className="flex flex-col gap-1 text-sm">
-            {providers.map((id) => {
-              const ok = server.configured.includes(id);
-              return (
-                <li key={id} className="flex items-center gap-2">
-                  <span aria-hidden className={cx("size-2 shrink-0 rounded-full", ok ? "bg-success" : "bg-line-strong")} />
-                  {id !== "dev-fake" ? <ServiceLogo id={SERVICE_FOR[id]} size={16} label={PROVIDERS[id]} /> : null}
-                  <span className="text-ink-2">
-                    {id === "dev-fake" ? `${PROVIDERS[id]}: ` : ""}{ok ? (id === "dev-fake" ? "turned on (PBS_STT_FAKE=1)" : "key set up on the server") : <>not set up (the server needs <code className="num">{PROVIDER_KEY[id]}</code>)</>}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-          {server.configured.includes("whisper") ? <WhisperTest /> : null}
-          {!effective ? (
-            <p role="alert" className="text-sm text-danger-ink">
-              No speech service is set up on this server, so recording and uploads are off. Ask whoever runs the server to add a Deepgram or Sarvam key, or to install Local Whisper (free).
-            </p>
-          ) : chosen && chosen !== effective ? (
-            <p className="text-sm text-warning-ink">
-              {PROVIDERS[chosen]} isn’t set up on the server, so new meetings use {PROVIDERS[effective]}.
-            </p>
-          ) : (
-            <p className="text-sm text-ink-3">New meetings use {PROVIDERS[effective]}.</p>
-          )}
+        <Section title="Speech service" hint="Turns the audio into a transcript. It runs on this server; nothing is sent to an outside service.">
+          <div className="flex flex-col gap-2 text-sm">
+            <div className="flex items-center gap-2">
+              <span aria-hidden className={cx("size-2 shrink-0 rounded-full", ready ? "bg-success" : "bg-danger")} />
+              <ServiceLogo id={SERVICE_FOR.whisper} size={16} label="Whisper" />
+              <span className="font-medium text-ink">Local Whisper + sherpa</span>
+              <span className="text-ink-3">{ready ? "set up on this server" : "not set up"}</span>
+            </div>
+            <WhisperTest />
+            {!ready ? (
+              <p role="alert" className="text-danger-ink">
+                Recording and uploads are off. Ask whoever runs the server to run <code className="num">scripts/setup-transcription.sh</code> and restart.
+              </p>
+            ) : null}
+          </div>
           <AutoField label="Default language" status={status("defaultLanguage")} hint="What people speak in most meetings. Templates and the meeting page can change it." className="max-w-sm">
             {(p) => (
               <select {...p} value={v.defaultLanguage} className={selectClass} onChange={(e) => put("defaultLanguage", e.target.value as MeetingSettings["defaultLanguage"])}>

@@ -17,7 +17,7 @@ create table if not exists integration_credentials (
   updated_by uuid references users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint integration_credentials_provider check (provider in ('anthropic','deepgram','sarvam','google','zoom','microsoft','email','voice_embed','storage','jitsi')),
+  constraint integration_credentials_provider check (provider in ('anthropic','google','zoom','microsoft','email','storage','jitsi')),
   constraint integration_credentials_status check (status in ('empty','saved','ok','failed')),
   unique (workspace_id, provider)
 );

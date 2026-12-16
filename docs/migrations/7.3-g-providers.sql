@@ -2,7 +2,7 @@
 -- (waiting room, auto-transcribe prompt, reminder, dial-in, series id, recurrence rule).
 begin;
 alter table integration_credentials drop constraint if exists integration_credentials_provider;
-alter table integration_credentials add constraint integration_credentials_provider check (provider in ('anthropic','deepgram','sarvam','google','zoom','microsoft','email','voice_embed','storage','jitsi','webex','other'));
+alter table integration_credentials add constraint integration_credentials_provider check (provider in ('anthropic','google','zoom','microsoft','email','storage','jitsi','webex','other'));
 alter table user_connections drop constraint if exists user_connections_provider;
 alter table user_connections add constraint user_connections_provider check (provider in ('google','zoom','microsoft','webex'));
 alter table meetings add column if not exists options jsonb not null default '{}'::jsonb;

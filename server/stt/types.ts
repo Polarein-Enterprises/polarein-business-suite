@@ -3,7 +3,7 @@
 
 export type Channel = 'mic' | 'tab' | 'upload';
 export type Language = 'en' | 'hi' | 'hinglish';
-export type ProviderId = 'sarvam' | 'deepgram' | 'whisper' | 'dev-fake';
+export type ProviderId = 'whisper' | 'dev-fake';
 
 export interface SttSegment {
   startMs: number; // relative to the start of this audio stream
@@ -54,13 +54,6 @@ export interface SpeechProvider {
 
 /** 16 kHz * 2 bytes per sample. */
 export const BYTES_PER_MS = 32;
-
-/** Provider speaker id (0, '0', 1, ...) -> 'speaker_1', 'speaker_2', ... */
-export function normSpeaker(id: unknown): string | undefined {
-  if (id === undefined || id === null || id === '') return undefined;
-  const n = Number(id);
-  return Number.isInteger(n) && n >= 0 ? `speaker_${n + 1}` : `speaker_${String(id)}`;
-}
 
 /** 'hi-IN' -> 'hi', 'en' -> 'en'. */
 export function normLang(code: unknown): string | undefined {

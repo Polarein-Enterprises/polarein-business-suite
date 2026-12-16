@@ -1,7 +1,7 @@
 "use client";
 
 /*
- * Settings ▸ Organisation ▸ Keys & connections (7.3 phase B). One hairline-divided list: AI, speech, video platforms,
+ * Settings ▸ Organisation ▸ Keys & connections (7.3 phase B). One hairline-divided list: AI, video platforms,
  * the rest. Secrets are write-only: the server sends "set" and the last 4 characters, never the value. Server:
  * src/server/integration-actions.ts, lookup src/server/integrations.ts.
  */
@@ -34,7 +34,6 @@ export type KeysProps = {
 
 const GROUPS: [IntegrationView["group"], string][] = [
   ["ai", "AI"],
-  ["speech", "Speech to text"],
   ["video", "Meeting providers"],
   ["other", "Other"],
 ];

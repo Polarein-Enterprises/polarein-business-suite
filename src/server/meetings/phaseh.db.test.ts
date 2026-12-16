@@ -1,6 +1,6 @@
 /*
  * 7.3 phase H against Postgres, with stub fetches only (no provider or Claude is ever called): database-backed limits,
- * Sarvam test connection, per-person Microsoft Teams, Meet spaces for instant meetings, email invitations with an .ics
+ * per-person Microsoft Teams, Meet spaces for instant meetings, email invitations with an .ics
  * file and the hourly email limit, AI tie-breaking of action-item routing. Skipped without DATABASE_URL; run:
  * pnpm tsx --env-file=.env --test src/server/meetings/phaseh.db.test.ts
  */
@@ -47,7 +47,7 @@ test("limits are counted in Postgres and shared", { skip, timeout: 30_000 }, asy
   }
 });
 
-test("phase H: Sarvam test, Microsoft per person, Meet space, invitations, AI routing tie-break", { skip, timeout: 120_000 }, async () => {
+test("phase H: Microsoft per person, Meet space, invitations, AI routing tie-break", { skip, timeout: 120_000 }, async () => {
   const { db, schema } = await import("../db");
   const integ = await import("../integrations");
   const plat = await import("./platforms");
@@ -67,19 +67,8 @@ test("phase H: Sarvam test, Microsoft per person, Meet space, invitations, AI ro
     const ctx = { workspaceId: ws.id, userId: owner.id, email: owner.email };
     const input = { title: "Sync", startsAt: new Date(Date.now() + 3600_000), endsAt: new Date(Date.now() + 7200_000), timeZone: "UTC", attendeeEmails: [] as string[] };
 
-    // 1. Sarvam: no call without a key; the key goes in the documented header; only a refusal fails.
+    // 1. Microsoft per person. No app saved: inert (needs_key), no call.
     const none = stub({});
-    assert.equal((await integ.testIntegration(ws.id, "sarvam", none.f)).ok, false);
-    assert.equal(none.calls.length, 0);
-    await integ.saveIntegration(ws.id, owner.id, "sarvam", { apiKey: "sarvam-secret-12345" });
-    const okS = stub({ [integ.ENDPOINTS.sarvam]: () => ({ body: { language_code: "en-IN" } }) });
-    assert.equal((await integ.testIntegration(ws.id, "sarvam", okS.f)).ok, true);
-    assert.equal(headersOf(okS.calls[0].init)["api-subscription-key"], "sarvam-secret-12345");
-    const r403 = await integ.testIntegration(ws.id, "sarvam", stub({ [integ.ENDPOINTS.sarvam]: () => ({ status: 403, body: {} }) }).f);
-    assert.ok(!r403.ok && !/sarvam-secret/.test(r403.message));
-    assert.equal((await integ.testIntegration(ws.id, "sarvam", stub({ [integ.ENDPOINTS.sarvam]: () => ({ status: 500, body: {} }) }).f)).ok, false);
-
-    // 2. Microsoft per person. No app saved: inert (needs_key), no call.
     assert.equal((await plat.PLATFORMS.teams.availability(ctx)).state, "needs_key");
     assert.equal(await plat.microsoftAccessToken(ctx, none.f), null);
     await integ.saveIntegration(ws.id, owner.id, "microsoft", { tenantId: "tid", clientId: "mid", clientSecret: "ms-secret-00001" });

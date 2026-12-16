@@ -12,7 +12,7 @@ export type ServiceId = keyof typeof LOGOS | "link" | "phone";
 export type ServiceSize = 16 | 20 | 24 | 28;
 
 /** Provider ids PBS stores (credentials, meetings, speech) to the logo that stands for them. */
-export const SERVICE_FOR: Record<string, ServiceId> = { google: "google_meet", google_meet: "google_meet", teams: "teams", microsoft: "teams", zoom: "zoom", webex: "webex", jitsi: "jitsi", other: "link", anthropic: "anthropic", deepgram: "deepgram", sarvam: "sarvam", whisper: "openai" };
+export const SERVICE_FOR: Record<string, ServiceId> = { google: "google_meet", google_meet: "google_meet", teams: "teams", microsoft: "teams", zoom: "zoom", webex: "webex", jitsi: "jitsi", other: "link", anthropic: "anthropic", whisper: "openai" };
 export const SERVICE_LABEL: Record<string, string> = { link: "Other link", phone: "Phone dial-in", ...Object.fromEntries(Object.entries(LOGOS).map(([k, v]) => [k, v.label])) };
 
 export function ServiceLogo({ id, size = 20, decorative, label, className }: { id: ServiceId; size?: ServiceSize; decorative?: boolean; label?: string; className?: string }) {

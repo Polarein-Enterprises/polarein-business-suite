@@ -3,12 +3,10 @@
  * (src/server/integrations.ts) and the tests share it. Secret fields are sealed at rest and never sent to the browser.
  */
 export type FieldDef = { key: string; label: string; secret: boolean; env?: string; hint?: string; placeholder?: string; /** Not needed for the provider to count as set up. */ optional?: boolean };
-export type ProviderDef = { id: string; label: string; group: "ai" | "speech" | "video" | "other"; blurb: string; usedBy: string; fields: FieldDef[]; connectable?: boolean; testable: boolean };
+export type ProviderDef = { id: string; label: string; group: "ai" | "video" | "other"; blurb: string; usedBy: string; fields: FieldDef[]; connectable?: boolean; testable: boolean };
 
 export const PROVIDERS: ProviderDef[] = [
   { id: "anthropic", label: "AI notes (Anthropic)", group: "ai", blurb: "Writes summaries, enhanced notes and action items.", usedBy: "Summaries, enhanced notes", fields: [{ key: "apiKey", label: "API key", secret: true, env: "ANTHROPIC_API_KEY", placeholder: "sk-ant-…" }], testable: true },
-  { id: "deepgram", label: "Transcription: Deepgram", group: "speech", blurb: "Live and uploaded transcripts.", usedBy: "Transcripts", fields: [{ key: "apiKey", label: "API key", secret: true, env: "DEEPGRAM_API_KEY" }], testable: true },
-  { id: "sarvam", label: "Transcription: Sarvam", group: "speech", blurb: "Indian-language live and uploaded transcripts.", usedBy: "Transcripts", fields: [{ key: "apiKey", label: "API key", secret: true, env: "SARVAM_API_KEY" }], testable: true },
   {
     id: "google",
     label: "Google Meet and Calendar",
@@ -75,7 +73,6 @@ export const PROVIDERS: ProviderDef[] = [
     testable: true,
   },
   { id: "other", label: "Other link", group: "video", blurb: "Paste any meeting link (Whereby, BlueJeans, a phone bridge page, anything that opens in a browser). PBS stores it as the join link. There is nothing to set up; this switch only turns it on or off.", usedBy: "Pasted links", fields: [], testable: false },
-  { id: "voice_embed", label: "Voice profiles", group: "other", blurb: "The speaker-embedding service address.", usedBy: "Voice profiles", fields: [{ key: "url", label: "Service address", secret: false, env: "VOICE_EMBED_URL", placeholder: "http://localhost:8000" }], testable: true },
 ];
 export const providerDef = (id: string) => PROVIDERS.find((p) => p.id === id);
 

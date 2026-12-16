@@ -9,7 +9,7 @@ export const RETENTION_DAYS = [7, 14, 30, 60, 90, 180, 365] as const;
 export const DEFAULT_CONSENT =
   "This meeting will be recorded and turned into a transcript and notes. Please tell everyone who is here or on the call. The audio is kept for {days} days and then deleted once the owner or an Admin confirms. The transcript and notes are kept.";
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
-export const STT_PROVIDERS = ["deepgram", "sarvam", "whisper", "dev-fake"] as const;
+export const STT_PROVIDERS = ["whisper", "dev-fake"] as const;
 export type SttProviderId = (typeof STT_PROVIDERS)[number];
 export const LANGUAGE_LABEL = { en: "English", hi: "Hindi", hinglish: "Automatic (English, Hindi or both)" } as const;
 
@@ -68,12 +68,12 @@ export function patchMeetingSettings(current: MeetingSettings, patch: Partial<Me
 export const consentFor = (s: Pick<MeetingSettings, "consentText" | "audioRetentionDays">) => s.consentText.replaceAll("{days}", String(s.audioRetentionDays));
 
 /**
- * The speech service new meetings use: the admin's choice when its key is configured, else the first configured
- * one (dev-fake only in development with PBS_STT_FAKE=1). null: Start and Upload are off.
+ * The speech engine new meetings use. Local Whisper is the only real engine, so the saved choice only matters for
+ * the test-only dev-fake (development with PBS_STT_FAKE=1). null: Start and Upload are off.
  */
 export function effectiveProvider(s: Pick<MeetingSettings, "sttProvider">, configured: readonly SttProviderId[]): SttProviderId | null {
   if (s.sttProvider && configured.includes(s.sttProvider)) return s.sttProvider;
   return configured[0] ?? null;
 }
-export const NO_PROVIDER = "Ask an Admin to choose a speech service";
+export const NO_PROVIDER = "Local transcription isn't set up on this server. Ask an Admin to run scripts/setup-transcription.sh";
 export const NO_AI_KEY = "Add your Anthropic key in Settings ▸ Keys & connections (an admin can) to get summaries.";

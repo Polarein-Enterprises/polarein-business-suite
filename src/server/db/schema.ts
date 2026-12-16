@@ -1301,7 +1301,7 @@ export const voiceProfiles = pgTable("voice_profiles", {
 /* end 7.3 */
 
 /** 7.3 phase B: workspace keys and app credentials, one row per provider. Secret fields are sealed (src/server/secret-box.ts); only non-secret fields and last-4 hints are readable. */
-export const INTEGRATION_PROVIDERS = ["anthropic", "deepgram", "sarvam", "google", "zoom", "microsoft", "email", "voice_embed", "storage", "jitsi", "webex", "other"] as const;
+export const INTEGRATION_PROVIDERS = ["anthropic", "google", "zoom", "microsoft", "email", "storage", "jitsi", "webex", "other"] as const;
 export const integrationCredentials = pgTable(
   "integration_credentials",
   {

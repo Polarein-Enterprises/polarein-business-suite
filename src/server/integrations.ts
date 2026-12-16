@@ -170,9 +170,6 @@ export async function removeIntegration(workspaceId: string, actorId: string, pr
 
 export const ENDPOINTS = {
   anthropicModels: () => (process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com/v1/messages").replace(/\/messages$/, "/models"),
-  deepgram: "https://api.deepgram.com/v1/projects",
-  // Sarvam has no account endpoint; language detection of one word is the cheapest authenticated call.
-  sarvam: "https://api.sarvam.ai/text-lid",
   googleToken: "https://oauth2.googleapis.com/token",
   zoomToken: "https://zoom.us/oauth/token",
   webexToken: "https://webexapis.com/v1/access_token",
@@ -218,13 +215,6 @@ export async function testIntegration(workspaceId: string, provider: string, f: 
     if (provider === "anthropic") {
       const r = await f(ENDPOINTS.anthropicModels(), { headers: { "x-api-key": c.apiKey, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(15_000) });
       out = r.ok ? { ok: true, message: "The key works." } : { ok: false, message: r.status === 401 || r.status === 403 ? "Anthropic refused this key." : "Anthropic didn't answer as expected. Try again." };
-    } else if (provider === "deepgram") {
-      const r = await f(ENDPOINTS.deepgram, { headers: { authorization: `Token ${c.apiKey}` }, signal: AbortSignal.timeout(15_000) });
-      out = r.ok ? { ok: true, message: "The key works." } : { ok: false, message: r.status === 401 || r.status === 403 ? "Deepgram refused this key." : "Deepgram didn't answer as expected. Try again." };
-    } else if (provider === "sarvam") {
-      const r = await f(ENDPOINTS.sarvam, { method: "POST", headers: { "api-subscription-key": c.apiKey, "content-type": "application/json" }, body: JSON.stringify({ input: "hello" }), signal: AbortSignal.timeout(15_000) });
-      // Only a refusal of the key is a failure; a 4xx about the request body still means Sarvam accepted the key.
-      out = r.status === 401 || r.status === 403 ? { ok: false, message: "Sarvam refused this key." } : r.status < 500 ? { ok: true, message: "The key works." } : { ok: false, message: "Sarvam didn't answer as expected. Try again." };
     } else if (provider === "google") {
       // A made-up code: "invalid_grant" means Google accepted the client, "invalid_client" means it did not.
       const r = await f(ENDPOINTS.googleToken, { method: "POST", headers: FORM, body: form({ grant_type: "authorization_code", code: "pbs-connection-test", client_id: c.clientId, client_secret: c.clientSecret, redirect_uri: "http://localhost/test" }), signal: AbortSignal.timeout(15_000) });
@@ -250,9 +240,6 @@ export async function testIntegration(workspaceId: string, provider: string, f: 
         const r = await f(ENDPOINTS.webexMe, { headers: { authorization: `Bearer ${t}` }, signal: AbortSignal.timeout(15_000) });
         out = r.ok ? { ok: true, message: "Webex accepted your connection." } : { ok: false, message: "Webex refused the connection. Connect your account again." };
       }
-    } else if (provider === "voice_embed") {
-      const r = await f(`${c.url.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(8000) });
-      out = r.ok ? { ok: true, message: "The service answered." } : { ok: false, message: "The service answered with an error." };
     } else out = { ok: false, message: "There is no test for this one." };
   } catch {
     out = { ok: false, message: "Couldn't reach the service." };
