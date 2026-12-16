@@ -334,6 +334,13 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     icon: icons.page,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "linkToPage" }),
   });
+  add("Basic blocks", {
+    title: "Meeting",
+    subtext: "A link to a meeting page, from your meetings",
+    aliases: ["meeting", "call", "transcript", "standup"],
+    icon: icons4A.meetings,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "meetingLink" }),
+  });
   add("Advanced", {
     title: "Breadcrumb",
     subtext: "The path to this page",

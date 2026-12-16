@@ -154,6 +154,11 @@ const linkToPageHTML = (block) => {
   return { dom: /^[0-9a-f-]{36}$/.test(pageId) ? el("p", {}, el("a", { href: `/p/${pageId}` }, title || "Untitled")) : el("span") };
 };
 const linkToPage = createBlockSpec({ type: "linkToPage", propSchema: { pageId: { default: "" }, title: { default: "" } }, content: "none" }, { render: linkToPageHTML, toExternalHTML: linkToPageHTML });
+const meetingLinkHTML = (block) => {
+  const { meetingId, title } = block.props;
+  return { dom: /^[0-9a-f-]{36}$/.test(meetingId) ? el("p", {}, el("a", { href: `/meetings/${meetingId}` }, title || "Untitled meeting")) : el("span") };
+};
+const meetingLink = createBlockSpec({ type: "meetingLink", propSchema: { meetingId: { default: "" }, title: { default: "" }, heldAt: { default: "" } }, content: "none" }, { render: meetingLinkHTML, toExternalHTML: meetingLinkHTML });
 /* end 4A */
 /* Page calculations and graphs (src/lib/calc): export as one line of text, from the last result kept in the block. */
 const calcText = (block) => {
@@ -178,7 +183,7 @@ const graph = createBlockSpec({ type: "graph", propSchema: { config: { default: 
 const editor = ServerBlockNoteEditor.create(
   {
     schema: BlockNoteSchema.create({
-      blockSpecs: { ...defaultBlockSpecs, video: video(), embed: embed(), component: component(), callout: callout(), columnList: columnList(), column: column(), board: board(), equation: equation(), linkToPage: linkToPage(), calc: calc(), graph: graph() },
+      blockSpecs: { ...defaultBlockSpecs, video: video(), embed: embed(), component: component(), callout: callout(), columnList: columnList(), column: column(), board: board(), equation: equation(), linkToPage: linkToPage(), meetingLink: meetingLink(), calc: calc(), graph: graph() },
       inlineContentSpecs: { ...defaultInlineContentSpecs, mention, inlineEquation },
     }),
   },

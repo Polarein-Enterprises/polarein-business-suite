@@ -22,6 +22,7 @@ import { breadcrumbBlock } from "./blocks/breadcrumb";
 import { meetingListBlock } from "./blocks/meetingList";
 import { equationBlock, inlineEquationSpec } from "./blocks/equation";
 import { linkToPageBlock } from "./blocks/linkToPage";
+import { meetingLinkBlock } from "./blocks/meetingLink";
 import { linkMentionSpec } from "./blocks/linkMention"; // 4C
 import { reminderSpec } from "./blocks/reminder"; // 4C
 import { buttonBlock } from "./blocks/button"; // 4B
@@ -250,6 +251,7 @@ export const pageSchema = BlockNoteSchema.create({
     breadcrumb: breadcrumbBlock(),
     meeting_list: meetingListBlock(),
     linkToPage: linkToPageBlock(),
+    meetingLink: meetingLinkBlock(),
     // 4B: synced blocks, interactive buttons, inline tables and linked database views.
     synced: syncedBlock(),
     button: buttonBlock(),
