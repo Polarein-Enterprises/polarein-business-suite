@@ -233,7 +233,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         }}
       >
         <Tooltip content={userName} side="right">
-          <DM.Trigger className="sb-row h-10! w-full rounded-sm! pr-4! outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+          <DM.Trigger className="sb-row h-10! w-full rounded-sm! pr-4 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
             <span className="sb-ico">
               <Avatar name={userName} size="xs" />
             </span>

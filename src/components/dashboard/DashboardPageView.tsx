@@ -22,6 +22,7 @@ import { ComponentBody } from "@/components/editor/components/ComponentBlock";
 import { Settings } from "@/components/editor/components/Settings";
 import { Destinations } from "@/components/page-tools/Destinations";
 import { usePageActions } from "@/components/page-tools/PageMenu";
+import { MakeCopyDialog } from "@/components/share/MakeCopy";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendHost } from "@/components/share/SendDialog";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -73,6 +74,7 @@ function DashboardPageViewInner({
   const [tables, setTables] = useState<{ id: string; title: string; iconEmoji: string | null }[] | null>(null);
   const [removing, setRemoving] = useState<DashboardWidget | null>(null);
   const [moving, setMoving] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [, start] = useTransition();
   const { status, show } = useUndo();
   const actions = usePageActions(page.id, home.href, show);
@@ -202,8 +204,8 @@ function DashboardPageViewInner({
                 </DM.Item>
                 {canEdit ? (
                   <>
-                    <DM.Item className={itemClass} onSelect={actions.duplicate}>
-                      <IconCopy size={15} /> Duplicate
+                    <DM.Item className={itemClass} onSelect={() => setCopying(true)}>
+                      <IconCopy size={15} /> Duplicate…
                     </DM.Item>
                     <DM.Item className={itemClass} onSelect={() => setMoving(true)}>
                       <IconArrowUpRight size={15} /> Move to…
@@ -346,6 +348,7 @@ function DashboardPageViewInner({
           </>
         }
       />
+      {copying ? <MakeCopyDialog pageId={page.id} onClose={() => setCopying(false)} /> : null}
       {moving ? (
         <Dialog open onOpenChange={(o) => !o && setMoving(false)} title="Move to" description={`Move “${title || "Untitled dashboard"}”.`}>
           <Destinations

@@ -16,6 +16,7 @@ import { db, schema } from "./db";
 import { changeLiveDoc, replaceBody } from "./live-doc";
 import { insertPages, moveTargets, pageSubtree, resolveHome, touch } from "./page-data";
 import { AppError, requirePage } from "./pages";
+import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser } from "./session";
 
 const { pages, pageTemplates, pageVersions, users, files } = schema;
@@ -85,11 +86,7 @@ export async function listMoveTargets() {
 /** Saved page templates for the "Page ▸" menu. A read. */
 export async function listPageTemplates() {
   const user = await getCurrentUser();
-  const rows = await db
-    .select({ id: pageTemplates.id, name: pageTemplates.name, createdBy: pageTemplates.createdBy, content: pageTemplates.content })
-    .from(pageTemplates)
-    .where(eq(pageTemplates.workspaceId, user.workspaceId))
-    .orderBy(pageTemplates.name);
+  const rows = [...(await workspaceTemplates(user.workspaceId)).pages].sort((a, b) => a.name.localeCompare(b.name));
   return rows.map((t) => ({ id: t.id, name: t.name, icon: t.content[0]?.iconEmoji ?? null, subpages: t.content.length - 1, mine: t.createdBy === user.id }));
 }
 
@@ -119,9 +116,11 @@ export async function savePageTemplate(pageId: string, input: { name: string; in
       if (!t) throw new AppError("NOT_FOUND", "That template no longer exists.");
       if (t.createdBy !== user.id) throw new AppError("FORBIDDEN", "Only the person who saved this template can replace it.");
       await db.update(pageTemplates).set({ name: v.name, content, updatedAt: new Date() }).where(eq(pageTemplates.id, v.replaceId));
+      dropTemplates(user.workspaceId);
       return v.replaceId;
     }
     const [t] = await db.insert(pageTemplates).values({ workspaceId: user.workspaceId, name: v.name, content, createdBy: user.id }).returning({ id: pageTemplates.id });
+    dropTemplates(user.workspaceId);
     return t.id;
   }, false);
 }
@@ -131,6 +130,7 @@ export async function renamePageTemplate(templateId: string, name: string) {
     const user = await getCurrentUser();
     const v = z.object({ id: uuid, name: z.string().trim().min(1, "Give the template a name.").max(100) }).parse({ id: templateId, name });
     await db.update(pageTemplates).set({ name: v.name, updatedAt: new Date() }).where(and(eq(pageTemplates.id, v.id), eq(pageTemplates.workspaceId, user.workspaceId)));
+    dropTemplates(user.workspaceId);
   }, false);
 }
 
@@ -143,6 +143,7 @@ export async function deletePageTemplate(templateId: string) {
     if (!t) return;
     if (t.createdBy !== user.id) throw new AppError("FORBIDDEN", "Only the person who saved this template can delete it.");
     await db.delete(pageTemplates).where(eq(pageTemplates.id, id));
+    dropTemplates(user.workspaceId);
   }, false);
 }
 
@@ -155,7 +156,8 @@ export async function createPageFromTemplate(input: { teamspaceId?: string | nul
     let content: TemplatePage[];
     if (builtin) content = [{ key: "root", parent: null, title: builtin.name, iconEmoji: builtin.icon, coverUrl: null, coverPosition: 50, options: {}, state: b64(await blocksToState(builtin.blocks)) }];
     else {
-      const [t] = await db.select({ content: pageTemplates.content }).from(pageTemplates).where(and(eq(pageTemplates.id, uuid.parse(v.template)), eq(pageTemplates.workspaceId, user.workspaceId)));
+      const id = uuid.parse(v.template);
+      const t = (await workspaceTemplates(user.workspaceId)).pages.find((x) => x.id === id);
       if (!t) throw new AppError("NOT_FOUND", "That template no longer exists.");
       content = t.content;
     }

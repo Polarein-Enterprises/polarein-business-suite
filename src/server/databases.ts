@@ -1,4 +1,5 @@
 import "server-only";
+import { workspaceTemplates } from "./template-cache";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Prop, Row } from "@/lib/props/types";
 import { threadsOf } from "@/lib/threads";
@@ -107,10 +108,6 @@ export async function getRowContext(user: CurrentUser, page: { id: string; paren
 }
 
 /** Saved table templates in my workspace, newest first. */
-export function listTemplates(user: CurrentUser) {
-  return db
-    .select({ id: dbTemplates.id, name: dbTemplates.name, description: dbTemplates.description, createdBy: dbTemplates.createdBy })
-    .from(dbTemplates)
-    .where(eq(dbTemplates.workspaceId, user.workspaceId))
-    .orderBy(desc(dbTemplates.createdAt));
+export async function listTemplates(user: CurrentUser) {
+  return (await workspaceTemplates(user.workspaceId)).tables.map((t) => ({ id: t.id, name: t.name, description: t.description, createdBy: t.createdBy }));
 }

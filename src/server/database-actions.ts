@@ -29,6 +29,7 @@ import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeam
 import { propForCell, propForSchema } from "./prop-access";
 import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
 import { linkPayrollMonthRows, onlyViewable } from "./relations";
+import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { compileAll, compileFormula, crossCycleMessage, crossRels, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute, syncTitles, tableNotify } from "./table-engine";
 
@@ -168,7 +169,8 @@ export async function createDatabase(input: { teamspaceId?: string | null; paren
     let def: Definition | undefined = BUILTIN_TEMPLATES.find((t) => t.key === v.template)?.definition;
     let name = "";
     if (!def) {
-      const [saved] = await db.select().from(dbTemplates).where(and(eq(dbTemplates.id, uuid.parse(v.template)), eq(dbTemplates.workspaceId, user.workspaceId)));
+      const id = uuid.parse(v.template);
+      const saved = (await workspaceTemplates(user.workspaceId)).tables.find((x) => x.id === id);
       if (!saved) throw new AppError("NOT_FOUND", "That template no longer exists.");
       def = saved.definition;
       name = saved.name;
@@ -785,6 +787,7 @@ export async function saveDbTemplate(databaseId: string, input: { name: string; 
       ...(v.includeRows ? { rows: rows.map((r) => ({ title: r.title, props: r.props ?? {} })) } : {}),
     };
     const [t] = await db.insert(dbTemplates).values({ workspaceId: user.workspaceId, name: v.name, description: v.description || null, definition, createdBy: user.id }).returning({ id: dbTemplates.id });
+    dropTemplates(user.workspaceId);
     return t.id;
   });
 }
@@ -794,6 +797,7 @@ export async function renameDbTemplate(templateId: string, name: string) {
     const user = await getCurrentUser();
     const v = z.object({ id: uuid, name: z.string().trim().min(1, "Give the template a name.").max(100) }).parse({ id: templateId, name });
     await db.update(dbTemplates).set({ name: v.name }).where(and(eq(dbTemplates.id, v.id), eq(dbTemplates.workspaceId, user.workspaceId)));
+    dropTemplates(user.workspaceId);
   });
 }
 
@@ -805,6 +809,7 @@ export async function deleteDbTemplate(templateId: string) {
     if (!t) return;
     if (t.createdBy !== user.id) throw new AppError("FORBIDDEN", "Only the person who saved this template can delete it.");
     await db.delete(dbTemplates).where(eq(dbTemplates.id, uuid.parse(templateId)));
+    dropTemplates(user.workspaceId);
   });
 }
 

@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { SIDEBAR_SCRIPT } from "@/lib/sidebar";
 import { DEFAULTS, resolveSettings, toDataAttrs } from "@/lib/appearance";
 import { getSignedInUser, getWorkspace } from "@/server/session";
+import { BuildWatcher } from "@/components/shell/BuildWatcher";
+import { buildId } from "@/server/build-id";
 import { TooltipProvider } from "@/components/ui/Tooltip";
 import { fontVariables } from "./fonts";
 import "./globals.css";
@@ -48,6 +50,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <script dangerouslySetInnerHTML={{ __html: SIDEBAR_SCRIPT }} />
       </head>
       <body className="min-h-dvh bg-canvas text-ink antialiased">
+        <BuildWatcher id={buildId()} />
         <TooltipProvider>{children}</TooltipProvider>
       </body>
     </html>

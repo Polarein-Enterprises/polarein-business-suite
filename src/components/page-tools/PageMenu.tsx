@@ -8,11 +8,11 @@
 import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
-import { duplicatePage, movePage, trashPage } from "@/server/actions";
+import { movePage, trashPage } from "@/server/actions";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
 import { BASE_FONTS, MORE_FONTS, fontLabel } from "@/lib/page-fonts";
 import { UNDO_EVENT } from "@/components/editor/CommentsButton";
-import type { FontStyle, PageOptionKey, PageWidth, ResolvedPageOptions } from "@/lib/page-options";
+import type { FontStyle, PageOptionKey, PageOptions, PageWidth, ResolvedPageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
@@ -22,10 +22,8 @@ import {
   IconClock,
   IconCopy,
   IconDocument,
-  IconEye,
   IconLink,
   IconMore,
-  IconSliders,
   IconStar,
   IconTrash,
   IconUndo,
@@ -54,6 +52,7 @@ const WIDTHS: [PageWidth, string][] = [
   ["wide", "Wide"],
   ["full", "Full"],
 ];
+const OVERRIDABLE = ["showBacklinks", "showComments", "showInlineComments", "showProperties"] as const;
 const STYLES = BASE_FONTS.map((b) => [b.id, b.label, b.stack] as [FontStyle, string, string]);
 
 /** "More fonts": a searchable list, each name drawn in its own face (which is what makes the browser fetch that font). */
@@ -124,7 +123,7 @@ const wordCount = () => {
 /** Undo in the editor: the same editor.undo() its Mod-Z runs. */
 const undoInEditor = () => window.dispatchEvent(new Event(UNDO_EVENT));
 
-/** Copy link, Duplicate, Move to Trash: shared with the sidebar row menu if it wants them. */
+/** Copy link, Move to Trash: shared with the sidebar row menu if it wants them. */
 export function usePageActions(pageId: string, homeHref: string, notify: Notify) {
   const router = useRouter();
   const [, start] = useTransition();
@@ -133,12 +132,6 @@ export function usePageActions(pageId: string, homeHref: string, notify: Notify)
       await navigator.clipboard.writeText(new URL(`/p/${pageId}`, location.origin).href);
       notify("Link copied");
     },
-    duplicate: () =>
-      start(async () => {
-        const r = await duplicatePage(pageId);
-        if (!r.ok) return notify(r.error);
-        router.push(`/p/${r.data}`);
-      }),
     trash: () =>
       start(async () => {
         const r = await trashPage(pageId);
@@ -164,6 +157,8 @@ export function PageMenu({
   exportOff = false,
   copyOff = false,
   canEdit = true,
+  overrides = {},
+  hasProperties = false,
 }: {
   page: { id: string; title: string };
   homeHref: string;
@@ -178,9 +173,13 @@ export function PageMenu({
   /** 7.1: download, print and copy are off for me (a viewer or commenter, and the page turned them off). */
   copyOff?: boolean;
   canEdit?: boolean;
+  /** This page's own (stored) options, to show "Reset to defaults" only when one is set. */
+  overrides?: PageOptions;
+  /** A table row: the property bar applies. */
+  hasProperties?: boolean;
 }) {
   const router = useRouter();
-  const [dialog, setDialog] = useState<null | "move" | "import" | "template" | "customize" | "history" | "copy">(null);
+  const [dialog, setDialog] = useState<null | "move" | "import" | "template" | "history" | "copy">(null);
   const [words, setWords] = useState(0);
   useEffect(() => {
     const open = () => setDialog("history");
@@ -238,8 +237,7 @@ export function PageMenu({
             {item(<IconLink size={15} />, "Copy link", () => void actions.copyLink())}
             {item(<IconArrowUpRight size={15} />, "Send…", () => openSend())}
             {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: "Full screen" })}
-            {canEdit && !copyOff ? item(<IconCopy size={15} />, "Duplicate", actions.duplicate) : null}
-            {copyOff ? null : item(<IconCopy size={15} />, "Make a copy…", () => setDialog("copy"))}
+            {copyOff ? null : item(<IconCopy size={15} />, "Duplicate…", () => setDialog("copy"))}
             {item(<IconMeetings size={15} />, "New meeting", () => router.push(`/meetings?new=1&ctx=page:${page.id}`))}
             {item(<IconArrowUpRight size={15} />, "Move to…", () => setDialog("move"))}
             {item(<IconTrash size={15} />, "Move to Trash", actions.trash)}
@@ -262,7 +260,11 @@ export function PageMenu({
                 </DM.Item>
               ))}
             </div>
-            {item(<IconSliders size={15} />, "Customize page", () => setDialog("customize"))}
+            {toggle("Backlinks", "showBacklinks", opts.showBacklinks)}
+            {toggle("Comments button", "showComments", opts.showComments)}
+            {toggle("Inline comments", "showInlineComments", opts.showInlineComments)}
+            {hasProperties ? toggle("Property bar", "showProperties", opts.showProperties) : null}
+            {OVERRIDABLE.some((k) => overrides[k] !== undefined) ? item(<IconUndo size={15} />, "Reset to defaults", () => OVERRIDABLE.forEach((k) => setOption(k, null))) : null}
             {sep}
             {/* While locked the top bar shows an "Unlock" button, so the toggle waits until then. */}
             {opts.locked && canEdit ? null : toggle("Lock page", "locked", opts.locked)}
@@ -273,17 +275,6 @@ export function PageMenu({
             {item(<IconUndo size={15} />, "Undo", undoInEditor, { disabled: opts.locked, hint: /Mac/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘Z" : "Ctrl+Z" })}
             {item(<IconClock size={15} />, "Page history", () => setDialog("history"))}
             {item(<IconActivity size={15} />, "Page analytics", openPageAnalytics) /* 5B */}
-            <DM.Sub>
-              <DM.SubTrigger className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
-                <IconEye size={15} /> <span className="flex-1">Comments</span> <IconChevronRight size={14} className="text-ink-3" />
-              </DM.SubTrigger>
-              <DM.Portal>
-                <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-60`}>
-                  {toggle("Page comments", "showComments", opts.showComments)}
-                  {toggle("Inline comments", "showInlineComments", opts.showInlineComments)}
-                </DM.SubContent>
-              </DM.Portal>
-            </DM.Sub>
             {sep}
             {item(<IconUpload size={15} />, "Import Markdown", () => setDialog("import"), { disabled: opts.locked })}
             {copyOff ? null : <DM.Sub>
@@ -348,48 +339,9 @@ export function PageMenu({
       {dialog === "copy" ? <MakeCopyDialog pageId={page.id} onClose={() => setDialog(null)} /> : null}
       {dialog === "import" ? <ImportDialog pageId={page.id} onClose={() => setDialog(null)} notify={notify} /> : null}
       {dialog === "template" ? <TemplateDialog page={page} onClose={() => setDialog(null)} notify={notify} /> : null}
-      {dialog === "customize" ? <CustomizeDialog opts={opts} setOption={setOption} onClose={() => setDialog(null)} /> : null}
       <HistoryPanel pageId={page.id} open={dialog === "history"} onOpenChange={close} locked={opts.locked} />
       <PageAnalytics pageId={page.id} /* 5B */ />
     </>
-  );
-}
-
-function CustomizeDialog({ opts, setOption, onClose }: { opts: ResolvedPageOptions; setOption: SetOption; onClose: () => void }) {
-  const rows: [PageOptionKey & ("showBacklinks" | "showComments" | "showProperties"), string, string][] = [
-    ["showBacklinks", "Backlinks", "Pages that link to this one, under the title."],
-    ["showComments", "Page comments", "The comments button in the page header."],
-    ["showProperties", "Property bar", "A table row's properties, under the title."],
-  ];
-  return (
-    <Dialog
-      open
-      onOpenChange={(o) => !o && onClose()}
-      title="Customize page"
-      description="Choose what this page shows. Your defaults are in Settings ▸ Pages."
-      footer={
-        <>
-          <Button variant="ghost" onClick={() => rows.forEach(([k]) => setOption(k, null))}>
-            Use my defaults
-          </Button>
-          <DialogClose asChild>
-            <Button variant="primary">Done</Button>
-          </DialogClose>
-        </>
-      }
-    >
-      <div className="flex flex-col">
-        {rows.map(([key, label, hint]) => (
-          <label key={key} className="flex items-start gap-3 border-b border-line py-3 last:border-b-0">
-            <input type="checkbox" checked={opts[key]} onChange={(e) => setOption(key, e.target.checked)} className="mt-0.5 size-4 accent-(--color-accent)" />
-            <span className="flex flex-col">
-              <span className="text-base text-ink">{label}</span>
-              <span className="text-sm text-ink-3">{hint}</span>
-            </span>
-          </label>
-        ))}
-      </div>
-    </Dialog>
   );
 }
 
