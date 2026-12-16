@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconAtRisk } from "@/components/ui/icons";
+import { IconAtRisk, IconNotetaker } from "@/components/ui/icons";
+import { Switch } from "@/components/ui/Switch";
 import { addAttendees, scheduleMeeting } from "@/server/meeting-actions";
 import { dayKey } from "../list/group";
 import { zonedToUtc } from "../list/sections";
@@ -41,7 +42,7 @@ export function ScheduleDialog({ open, onOpenChange, startContext, platform, onP
   );
 }
 
-function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspaces, startContext, platform, onPlatform, onDone }: MeetingFormContext & { startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void; onDone: (message: string) => void }) {
+function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspaces, notetaker, startContext, platform, onPlatform, onDone }: MeetingFormContext & { startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void; onDone: (message: string) => void }) {
   const now = useMemo(() => new Date(), []);
   const today = dayKey(now, timeZone);
   const ids = useId();
@@ -64,6 +65,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const [times, setTimes] = useState(4);
   const [waitingRoom, setWaitingRoom] = useState(false);
   const [autoTranscribe, setAutoTranscribe] = useState(false);
+  const [bot, setBot] = useState(notetaker.enabled);
   const [reminder, setReminder] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,7 +97,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
       context: contextInput(context),
       platform: video ? platform : null,
       customUrl: video && platform === "other" ? customUrl.trim() : undefined,
-      options: { ...(waitingRoom && video ? { waitingRoom: true } : {}), ...(autoTranscribe ? { autoTranscribe: true } : {}), ...(reminder ? { reminderMinutes: reminder } : {}), ...(kind === "phone" && dialIn.trim() ? { dialIn: dialIn.trim() } : {}) },
+      options: { ...(waitingRoom && video ? { waitingRoom: true } : {}), ...(autoTranscribe ? { autoTranscribe: true } : {}), ...(video && bot !== notetaker.enabled ? { notetaker: bot } : {}), ...(reminder ? { reminderMinutes: reminder } : {}), ...(kind === "phone" && dialIn.trim() ? { dialIn: dialIn.trim() } : {}) },
       recurrence: repeat === "none" ? undefined : { freq: repeat, interval: every, count: times },
       startsAt: startsAt.toISOString(),
       endsAt: new Date(startsAt.getTime() + minutes * 60_000).toISOString(),
@@ -211,6 +213,12 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
               </select>
             )}
           </Field>
+          {video ? (
+            <label title={notetaker.name} className="flex w-fit items-center gap-2 text-ink-2">
+              <IconNotetaker size={18} />
+              <Switch checked={bot} onChange={(e) => setBot(e.target.checked)} aria-label={notetaker.name} />
+            </label>
+          ) : null}
           {video && ["zoom", "teams", "webex"].includes(platform) ? (
             <label className="flex items-start gap-2 text-sm text-ink-2">
               <input type="checkbox" className={checkboxClass} checked={waitingRoom} onChange={(e) => setWaitingRoom(e.target.checked)} />

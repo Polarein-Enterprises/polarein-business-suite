@@ -525,3 +525,15 @@ export const IconUnread = make(
     <circle cx="10" cy="10" r="2.25" fill="currentColor" stroke="none" />
   </>,
 );
+
+/** Polarein Notetaker: a small bot that sits in the call and takes the notes. */
+export const IconNotetaker = make(
+  "IconNotetaker",
+  <>
+    <rect x="3.5" y="6.5" width="13" height="9.5" rx="3" />
+    <path d="M10 6.5V4M8.5 4h3" />
+    <circle cx="7.5" cy="11" r="0.9" fill="currentColor" stroke="none" />
+    <circle cx="12.5" cy="11" r="0.9" fill="currentColor" stroke="none" />
+    <path d="M8 13.6h4" />
+  </>,
+);

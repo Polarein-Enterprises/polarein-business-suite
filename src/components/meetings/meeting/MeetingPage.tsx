@@ -37,6 +37,7 @@ import { RsvpBar, TransferOwner } from "./Attendees";
 import { Details } from "./Details";
 import { MeetingShare } from "./MeetingShare";
 import { JoinLink } from "./JoinLink";
+import { Notetaker } from "./Notetaker";
 import type { NotesHandle } from "./Notes";
 import { Summary } from "./Summary";
 import { Transcript } from "./Transcript";
@@ -367,6 +368,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
           <div className="flex max-w-xl flex-col gap-6">
             {m.agenda || m.location || (canEdit && planned) ? <Agenda view={view} canEdit={canEdit} onChanged={refresh} fail={fail} /> : null}
             {m.status !== "cancelled" ? <JoinLink view={view} isAdmin={me.isAdmin} onChanged={refresh} fail={fail} /> : null}
+            {m.status !== "cancelled" ? <Notetaker view={view} onChanged={refresh} fail={fail} /> : null}
             {detailsPanel}
           </div>
         ) : null}

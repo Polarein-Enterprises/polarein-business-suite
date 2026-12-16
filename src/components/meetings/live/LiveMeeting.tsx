@@ -17,6 +17,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { Transcript, type LivePartial } from "../meeting/Transcript";
+import { Notetaker } from "../meeting/Notetaker";
 import { Page, SidePanel, useWide } from "../meeting/Panel";
 import { RecordingPill } from "./RecordingPill";
 import type { NotesHandle } from "../meeting/Notes";
@@ -54,6 +55,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
   const lastMs = useRef(-1);
   const nameOf = speakerNamer(view);
   const canWatch = view.scope.transcript;
+  const bot = view.meeting.notetaker.captures; // the notetaker is recording: no browser is capturing, the lines arrive from the server
 
   const startedAt = view.meeting.startedAt ? new Date(view.meeting.startedAt) : new Date();
   const elapsed = recordedMs(startedAt, new Date(now), pauses);
@@ -131,6 +133,12 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
     const t = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(t);
   }, [status]);
+
+  useEffect(() => {
+    if (!bot || !canWatch) return;
+    const i = setInterval(() => void catchUp(), 4000);
+    return () => clearInterval(i);
+  }, [bot, canWatch, catchUp]);
 
   useEffect(() => setStatus(view.meeting.status as "recording" | "paused"), [view.meeting.status]);
 
@@ -230,7 +238,8 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
 
   const notices = (
     <div className="flex flex-col gap-2 empty:hidden">
-      {owner && !capturing ? (
+      {bot ? <Notetaker view={view} onChanged={() => router.refresh()} fail={fail} /> : null}
+      {owner && !capturing && !bot ? (
         <Notice tone="warn" action={<Button size="sm" variant="primary" onClick={() => void resumeHere()}>Resume recording here</Button>}>
           Still recording, but not from this window. If that window closed, resume here; the time in between shows as a gap.{resumeError ? ` ${resumeError}` : ""}
         </Notice>

@@ -123,6 +123,7 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
         defaultPlatform: startPlatform,
         isAdmin: canManageOrg(user.role),
         teamspaces,
+        notetaker: { enabled: settings.notetakerEnabled, name: settings.notetakerName },
       }}
     />
   );

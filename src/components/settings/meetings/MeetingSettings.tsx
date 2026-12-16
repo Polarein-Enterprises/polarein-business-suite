@@ -15,6 +15,8 @@ import { confirmAudioDeletion, extendAudioRetention, testSpeechEngine, updateMee
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input, Textarea } from "@/components/ui/Input";
+import { Switch } from "@/components/ui/Switch";
+import { IconNotetaker } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { AutoField, READ_ONLY_NOTE, Section, saveOn, selectClass, useAutosave } from "../org/autosave";
 import { MeetingTemplates } from "./MeetingTemplates";
@@ -221,6 +223,25 @@ export function MeetingSettingsPage({
             {num("audioReminderDays", "Remind again every (days)", 1, 30, "While audio waits for someone to confirm.")}
           </div>
           <p className="text-sm text-ink-3">Backups taken before audio is deleted keep it until they expire.</p>
+        </Section>
+
+        <Section title="Notetaker" hint="A bot that joins your scheduled video meetings as a visible participant, listens and writes the transcript. Its name in the call is the notice people see. In-person and phone meetings never get one.">
+          <label className="flex items-center gap-2 text-base text-ink">
+            <Switch checked={v.notetakerEnabled} onChange={(e) => put("notetakerEnabled", e.target.checked)} />
+            <IconNotetaker size={18} className="text-ink-3" />
+            Notetaker joins scheduled meetings
+          </label>
+          <AutoField label="Name in the call" status={status("notetakerName")} hint="2 to 60 characters. Applies to meetings the bot joins from now on." className="max-w-sm">
+            {(p) => (
+              <Input
+                {...p}
+                value={v.notetakerName}
+                maxLength={60}
+                onChange={(e) => put("notetakerName", e.target.value, false)}
+                {...saveOn((x) => commit("notetakerName", { notetakerName: x.trim() }, x.trim().length < 2 ? "The name needs at least 2 characters." : null))}
+              />
+            )}
+          </AutoField>
         </Section>
 
         <Section title="Ask across meetings" hint="A search box on the Meetings page that answers questions from past meetings the person can open, with links to where it was said. Needs an Anthropic key to write the answer. Clients never see it.">
