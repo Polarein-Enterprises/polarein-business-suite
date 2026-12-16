@@ -42,7 +42,7 @@ export type MeetingFormContext = { templates: TemplateOption[]; people: Person[]
 export const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8");
 export const checkboxClass = "mt-0.5 size-4 shrink-0 accent-(--accent)";
 /** Footer that stays at the bottom of the scrolling dialog (Dialog pads p-6, p-5 on phones). */
-export const stickyFooter = "sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-wrap items-center gap-2 border-t border-line bg-overlay px-5 py-3 sm:-mx-6 sm:-mb-6 sm:px-6";
+export const stickyFooter = "sticky -bottom-5 z-10 -mx-5 -mb-5 flex flex-wrap items-center gap-2 border-t border-line bg-overlay px-5 py-3 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6";
 
 /** A small (i) whose text lives in a tooltip, for help that would otherwise be a line under a field. */
 export { InfoTip };

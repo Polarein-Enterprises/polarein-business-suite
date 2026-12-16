@@ -11,6 +11,7 @@ import { updateSettings } from "@/server/settings-actions";
 import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 
 export type PlatformState = { id: PlatformId; label: string; state: "ready" | "needs_key" | "needs_connection"; hint: string };
+const ORDER: PlatformId[] = ["google_meet", "teams", "zoom", "webex", "jitsi", "other"];
 export type PlatformChoice = PlatformId | "none";
 
 export const stateText = (p: PlatformState) => (p.state === "ready" ? "Ready" : p.state === "needs_connection" ? "Connect" : "Add key");
@@ -25,7 +26,7 @@ export function usePlatformChoice(initial: PlatformChoice): [PlatformChoice, (p:
 export function PlatformSelect({ value, onChange, platforms, id }: { value: PlatformChoice; onChange: (p: PlatformChoice) => void; platforms: PlatformState[]; id?: string }) {
   return (
     <div id={id} role="radiogroup" aria-label="Video platform" style={{ "--n": platforms.length } as React.CSSProperties} className="grid w-full grid-cols-4 gap-1.5 sm:[grid-template-columns:repeat(var(--n),1fr)]">
-      {platforms.map((p) => {
+      {[...platforms].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id)).map((p) => {
         const name = PLATFORM_LABEL[p.id];
         const full = p.state === "ready" ? name : `${name} (${stateText(p).toLowerCase()})`;
         const on = value === p.id;
