@@ -245,7 +245,7 @@ function DayCell({
         <span
           className={cx(
             "num inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-xs max-sm:text-sm",
-            isToday ? "bg-accent font-semibold text-accent-ink max-sm:bg-transparent max-sm:px-0 max-sm:text-accent" : inMonth ? "text-ink-2" : "text-ink-4",
+            isToday ? "bg-accent font-semibold text-accent-ink max-sm:bg-transparent max-sm:px-0 max-sm:text-accent-text" : inMonth ? "text-ink-2" : "text-ink-4",
           )}
         >
           <span className="max-sm:hidden">{dayLabel}</span>

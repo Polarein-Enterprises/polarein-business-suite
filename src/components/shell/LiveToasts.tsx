@@ -61,7 +61,7 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
         return (
           <div key={i.id} role="status" aria-live="polite" data-state="open" className="toast-in relative flex flex-col gap-2 overflow-hidden rounded-md bg-overlay p-3 text-sm shadow-lg">
             {/* Time left before the oldest pop-up goes; the timer restarts whenever the list changes, and so does the bar. */}
-            {n === items.length - 1 ? <span key={items.map((x) => x.id).join()} aria-hidden className="toast-timer text-accent" style={{ "--toast-ms": `${TOAST_MS}ms` } as CSSProperties} /> : null}
+            {n === items.length - 1 ? <span key={items.map((x) => x.id).join()} aria-hidden className="toast-timer text-accent-text" style={{ "--toast-ms": `${TOAST_MS}ms` } as CSSProperties} /> : null}
             <p className="text-ink">
               {i.kind === "reminder" ? (
                 <>

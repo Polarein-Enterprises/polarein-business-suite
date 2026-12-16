@@ -109,7 +109,7 @@ export function ActionItems({ view, people, startOf, onJump, notify, fail }: { v
         <span className="flex h-8 w-32 items-center justify-end gap-1 text-sm">
           {isSent ? (
             item.taskRowId && !taskDeleted ? (
-              <Link href={`/p/${item.taskRowId}`} className="flex items-center gap-1 rounded-xs text-accent hover:underline" title={taskTitle ?? undefined}>
+              <Link href={`/p/${item.taskRowId}`} className="flex items-center gap-1 rounded-xs text-accent-text hover:underline" title={taskTitle ?? undefined}>
                 Open task <IconArrowUpRight size={12} />
               </Link>
             ) : (
@@ -218,7 +218,7 @@ function SendDialog({ view, rows, picked, setPicked, onClose, onSent, fail }: { 
         {!targets ? <p className="text-sm text-ink-3">Loading destinations…</p> : null}
         {targets && !targets.length ? (
           <p className="text-sm text-ink-2">
-            No task destinations yet. An Admin or member can add one in <Link className="text-accent hover:underline" href="/settings/organisation/meetings">Settings ▸ Meetings</Link>.
+            No task destinations yet. An Admin or member can add one in <Link className="text-accent-text hover:underline" href="/settings/organisation/meetings">Settings ▸ Meetings</Link>.
           </p>
         ) : null}
         {targets?.length ? (

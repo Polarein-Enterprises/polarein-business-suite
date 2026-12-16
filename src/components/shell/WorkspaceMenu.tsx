@@ -147,7 +147,7 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
                   <span className={w.deletesOn ? "truncate text-ink-3" : "truncate text-ink"}>{w.name}</span>
                   <span className="num text-xs text-ink-3">{w.deletesOn ? `Deletes ${w.deletesOn}` : memberCount(w.members)}</span>
                 </span>
-                {w.id === account.currentId ? <IconCheck size={16} className="shrink-0 text-accent" aria-label="Current organisation" /> : i < 9 ? <Kbd className="max-[767px]:hidden">{`${mod}${i + 1}`}</Kbd> : null}
+                {w.id === account.currentId ? <IconCheck size={16} className="shrink-0 text-accent-text" aria-label="Current organisation" /> : i < 9 ? <Kbd className="max-[767px]:hidden">{`${mod}${i + 1}`}</Kbd> : null}
               </DM.Item>
             ))}
             <DM.Separator className="my-1 h-px bg-line" />

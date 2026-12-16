@@ -132,7 +132,7 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
                                     <DM.RadioGroup value={t.visibility} onValueChange={(v) => v !== t.visibility && update(t.id, { visibility: v as Visibility })}>
                                       {(Object.keys(VISIBILITY) as Visibility[]).map((v) => (
                                         <DM.RadioItem key={v} value={v} disabled={t.isDefault && v !== "open"} className={itemClass}>
-                                          <span className="w-[15px] text-accent" aria-hidden>
+                                          <span className="w-[15px] text-accent-text" aria-hidden>
                                             <DM.ItemIndicator>✓</DM.ItemIndicator>
                                           </span>
                                           {VISIBILITY[v]}

@@ -47,7 +47,7 @@ export function SessionsList({ rows }: { rows: SessionRow[] }) {
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium text-ink">{r.device}</span>
-                {r.current ? <span className="rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent">This device</span> : null}
+                {r.current ? <span className="rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent-text">This device</span> : null}
               </div>
               <p className="text-xs text-ink-3" suppressHydrationWarning>
                 {KIND[r.kind]} · {r.ip ?? "Location unknown"} · Signed in {when(r.signedInAt)} · Last active {r.current ? "now" : timeAgo(new Date(r.lastActive))}

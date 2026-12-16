@@ -47,7 +47,7 @@ export function PlatformSelect({ value, onChange, platforms, id }: { value: Plat
 export function PlatformNote({ choice, platforms, isAdmin }: { choice: PlatformChoice; platforms: PlatformState[]; isAdmin: boolean }) {
   const p = platforms.find((x) => x.id === choice);
   if (!p || p.state === "ready") return null;
-  const cls = "inline-flex h-8 items-center gap-1.5 rounded-sm border border-line-input px-2.5 text-sm font-medium text-accent hover:bg-hover";
+  const cls = "inline-flex h-8 items-center gap-1.5 rounded-sm border border-line-input px-2.5 text-sm font-medium text-accent-text hover:bg-hover";
   const logo = <ServiceLogo id={SERVICE_FOR[p.id]} size={16} decorative />;
   if (p.state === "needs_connection") {
     const who = p.id === "webex" ? "webex" : "google";

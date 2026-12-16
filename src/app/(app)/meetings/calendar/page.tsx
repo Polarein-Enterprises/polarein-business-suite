@@ -53,7 +53,7 @@ export default async function MeetingsCalendar({ searchParams }: { searchParams:
           const label = fmt.format(new Date(`${d}T00:00:00Z`));
           return (
             <section key={d} aria-label={label} className="flex flex-col border-t border-line py-2">
-              <h2 className={`px-2 text-sm font-medium ${d === today ? "text-accent" : "text-ink-3"}`}>
+              <h2 className={`px-2 text-sm font-medium ${d === today ? "text-accent-text" : "text-ink-3"}`}>
                 {label}
                 {d === today ? " · Today" : ""}
                 {list.length ? null : <span className="ml-2 font-normal text-ink-4">No meetings</span>}

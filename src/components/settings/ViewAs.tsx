@@ -47,7 +47,7 @@ export function ViewingAsPill({ name }: { name: string }) {
       <button
         type="button"
         disabled={pending}
-        className="h-6 rounded-full px-2 font-medium text-accent transition-colors hover:bg-hover disabled:opacity-50"
+        className="h-6 rounded-full px-2 font-medium text-accent-text transition-colors hover:bg-hover disabled:opacity-50"
         onClick={() => start(async () => void (await setViewAs(null), router.refresh()))}
       >
         Stop

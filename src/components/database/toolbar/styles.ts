@@ -10,7 +10,7 @@ export const typeItem = `${itemBase} text-ink-2 hover:text-ink focus-visible:tex
 export const dangerItem = `${itemBase} text-danger-ink hover:bg-danger-soft`;
 export { checkClass };
 /** A toolbar trigger (ghost Button) whose setting is on: an accent chip. `!` beats the ghost variant's own fill and ink. */
-export const activeTrigger = "bg-accent-soft! text-accent! hover:brightness-95";
+export const activeTrigger = "bg-accent-soft! text-accent-text! hover:brightness-95";
 
 /** Moves item `from` to index `to` (drag lists in the toolbar). */
 export function moveItem<T>(list: T[], from: number, to: number): T[] {

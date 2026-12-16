@@ -309,7 +309,7 @@ function Row({
           {modified ? (
             <>
               <span className="text-xs text-ink-3">Modified</span>
-              <button type="button" onClick={() => set(def.key, undefined)} className="-mx-1 rounded-xs px-1 text-xs font-medium text-accent hover:bg-hover">
+              <button type="button" onClick={() => set(def.key, undefined)} className="-mx-1 rounded-xs px-1 text-xs font-medium text-accent-text hover:bg-hover">
                 Reset
               </button>
             </>

@@ -115,7 +115,7 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
                     type="button"
                     aria-pressed={on}
                     onClick={() => setRule({ weekdays: on ? days.filter((x) => x !== i) : [...days, i].sort() })}
-                    className={cx("h-7 rounded-sm px-2 text-sm font-medium transition-colors", on ? "bg-accent-soft text-accent" : "text-ink-3 hover:bg-hover hover:text-ink")}
+                    className={cx("h-7 rounded-sm px-2 text-sm font-medium transition-colors", on ? "bg-accent-soft text-accent-text" : "text-ink-3 hover:bg-hover hover:text-ink")}
                   >
                     {w}
                   </button>

@@ -538,7 +538,7 @@ function BottomBar({ guest }: { guest: boolean }) {
             aria-current={active ? "page" : undefined}
             className="press flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium [--press-scale:0.94]"
           >
-            <span className={cx("relative flex h-7 w-12 items-center justify-center rounded-full transition-colors", active ? "text-accent" : "text-ink-3")}>
+            <span className={cx("relative flex h-7 w-12 items-center justify-center rounded-full transition-colors", active ? "text-accent-text" : "text-ink-3")}>
               {/* The active pill glides between tabs. */}
               {active ? <motion.span layoutId="bottom-bar-pill" transition={springs.layout} aria-hidden className="absolute inset-0 rounded-full bg-accent-soft" /> : null}
               <Icon size={19} className="relative" />

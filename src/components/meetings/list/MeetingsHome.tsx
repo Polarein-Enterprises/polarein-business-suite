@@ -293,7 +293,7 @@ export function MeetingsHome({
                   className="w-80 p-3"
                   trigger={
                     <Button size="sm" variant={moreCount ? "secondary" : "ghost"} icon={<IconFilter size={14} />}>
-                      More filters{moreCount ? <span className="num ml-1 text-xs text-accent">{moreCount}</span> : null}
+                      More filters{moreCount ? <span className="num ml-1 text-xs text-accent-text">{moreCount}</span> : null}
                     </Button>
                   }
                 >
@@ -467,7 +467,7 @@ function NewMeetingMenu({ blocked, onPick }: { blocked: boolean; onPick: (d: "st
   const item = "flex min-h-10 w-full items-center gap-3 rounded-[8px] px-2 text-left text-sm font-medium text-ink hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:opacity-50 pointer-coarse:min-h-11";
   const go = (d: "start" | "schedule" | "upload") => (setOpen(false), onPick(d));
   const rows = [
-    { d: "start" as const, label: "Start now", key: "N", icon: <IconVideo size={16} />, tint: "bg-accent-soft text-accent", off: blocked },
+    { d: "start" as const, label: "Start now", key: "N", icon: <IconVideo size={16} />, tint: "bg-accent-soft text-accent-text", off: blocked },
     { d: "schedule" as const, label: "Schedule for later", key: "S", icon: <IconCalendar size={16} />, tint: "bg-hover text-ink-2", off: false },
     { d: "upload" as const, label: "Upload a recording", key: "U", icon: <IconUpload size={16} />, tint: "bg-hover text-ink-2", off: blocked },
   ];
@@ -539,7 +539,7 @@ function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingS
                 <span className="num shrink-0 text-sm text-ink-3">{dateParts(at, timeZone).date}</span>
               </span>
               <span className="flex items-baseline gap-2 text-sm">
-                <span className="num shrink-0 rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent">{where}</span>
+                <span className="num shrink-0 rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent-text">{where}</span>
                 {h.where === "Title" ? null : <span className="line-clamp-2 text-ink-2">{h.snippet}</span>}
               </span>
             </Link>
@@ -575,7 +575,7 @@ function TrashList({ items, timeZone, onChanged }: { items: MeetingListItem[]; t
     <section aria-label="Trash" className="flex max-w-[760px] flex-col gap-2">
       <div className="flex items-center gap-3">
         <h2 className="text-md font-semibold text-ink">Trash</h2>
-        <Link href="/meetings" className="text-sm font-medium text-accent underline-offset-4 hover:underline">Back to meetings</Link>
+        <Link href="/meetings" className="text-sm font-medium text-accent-text underline-offset-4 hover:underline">Back to meetings</Link>
       </div>
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
       {items.length ? (
