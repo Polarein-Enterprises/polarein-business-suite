@@ -192,7 +192,7 @@ export function CommandPalette() {
           <RD.Content
             aria-describedby={undefined}
             onCloseAutoFocus={(e) => e.preventDefault()}
-            className="pop-in fixed inset-x-0 top-[max(8px,env(safe-area-inset-top))] z-50 mx-auto flex max-h-[calc(100dvh-16px)] w-[calc(100%-16px)] max-w-xl flex-col min-[640px]:top-[12dvh] min-[640px]:max-h-[70dvh] min-[640px]:w-[calc(100%-2rem)] palette-glow overflow-hidden rounded-lg bg-overlay shadow-lg"
+            className="pop-in fixed inset-x-0 top-[max(8px,env(safe-area-inset-top))] z-50 mx-auto flex max-h-[calc(100dvh-16px)] w-[calc(100%-16px)] max-w-xl flex-col min-[640px]:top-[12dvh] min-[640px]:max-h-[70dvh] min-[640px]:w-[calc(100%-2rem)] overflow-hidden rounded-lg bg-overlay shadow-lg"
           >
             <RD.Title className="sr-only">Search and commands</RD.Title>
             <div className="flex h-13 shrink-0 items-center gap-3 border-b border-line px-4">

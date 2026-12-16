@@ -16,13 +16,13 @@ import { fontLabel } from "./page-fonts";
 import { FONT_STYLES, PAGE_OPTION_DEFAULTS } from "./page-options";
 import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from "./sidebar";
 
-/** Preset families. Inter and Switzer are bundled (src/app/fonts.ts), the rest are system stacks. */
+/** Preset families. The app chrome uses the system stack (San Francisco on Apple devices). Inter and Switzer stay bundled (src/app/fonts.ts) as choices. */
 export const FAMILIES = {
+  system: { label: "System (San Francisco)", stack: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif' },
   inter: { label: "Inter", stack: 'var(--font-inter), "Inter Variable", Inter, system-ui, -apple-system, sans-serif' },
   switzer: { label: "Switzer", stack: "var(--font-reckon-sans), ui-sans-serif, system-ui, sans-serif" },
-  system: { label: "System sans", stack: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' },
   serif: { label: "Serif", stack: 'Georgia, ui-serif, "Times New Roman", serif' },
-  mono: { label: "Mono", stack: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' },
+  mono: { label: "Mono", stack: 'ui-monospace, "SF Mono", Menlo, monospace' },
 } as const;
 export type FamilyId = keyof typeof FAMILIES;
 export const isFamilyId = (v: string): v is FamilyId => Object.hasOwn(FAMILIES, v);
@@ -62,7 +62,7 @@ type ChoiceValue<K extends ChoiceKey> = (typeof CHOICES)[K][number][0];
 const firstOf = <K extends ChoiceKey>(k: K) => CHOICES[k][0][0] as ChoiceValue<K>;
 
 export const DEFAULTS = {
-  "global.fontFamily": "inter",
+  "global.fontFamily": "system",
   "global.fontSize": 14,
   "editor.lineHeight": 1.625,
   "ui.theme": firstOf("ui.theme"),
@@ -130,7 +130,7 @@ const family = z
   .trim()
   .min(1, "Font family can't be empty.")
   .max(200)
-  .refine((v) => isFamilyId(v) || CUSTOM_RE.test(v), "Use inter, switzer, system, serif, mono, or a font-family list of letters, digits, spaces, hyphens, commas and quotes.");
+  .refine((v) => isFamilyId(v) || CUSTOM_RE.test(v), "Use system, inter, switzer, serif, mono, or a font-family list of letters, digits, spaces, hyphens, commas and quotes.");
 const size = z.number().int("Font size must be a whole number.").min(SIZE_MIN, `Font size must be ${SIZE_MIN} to ${SIZE_MAX}.`).max(SIZE_MAX, `Font size must be ${SIZE_MIN} to ${SIZE_MAX}.`);
 const lineHeight = z.number().min(LH_MIN, `Line height must be ${LH_MIN} to ${LH_MAX}.`).max(LH_MAX, `Line height must be ${LH_MIN} to ${LH_MAX}.`);
 const bool = z.boolean("Use true or false.").optional();
@@ -343,7 +343,7 @@ export function resolveSettings(builtin: Settings, workspace: unknown, user: unk
 export function toCssVars(input: Settings): Record<string, string> {
   const s = readSettings(input);
   const vars: Record<string, string> = {
-    "--font-global": familyStack(s["global.fontFamily"] ?? DEFAULTS["global.fontFamily"]) ?? FAMILIES.inter.stack,
+    "--font-global": familyStack(s["global.fontFamily"] ?? DEFAULTS["global.fontFamily"]) ?? FAMILIES.system.stack,
     "--fs-global": `${s["global.fontSize"] ?? DEFAULTS["global.fontSize"]}px`,
   };
   for (const sec of SECTIONS) {

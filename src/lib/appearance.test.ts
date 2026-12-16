@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { DEFAULTS, FAMILIES, parseSettingsJson, readSettings, readWorkspaceSettings, resolveSettings, sanitizeFamily, settingsSchema, toCssText, toCssVars, toDataAttrs } from "./appearance";
 import { workspaceSettingsSchema } from "./workspace-settings";
 
-test("defaults: Switzer at 14px, no section variables", () => {
-  assert.deepEqual(toCssVars({}), { "--font-global": FAMILIES.inter.stack, "--fs-global": "14px" });
+test("defaults: system font at 14px, no section variables", () => {
+  assert.deepEqual(toCssVars({}), { "--font-global": FAMILIES.system.stack, "--fs-global": "14px" });
 });
 
 test("sections only set their own variables", () => {
@@ -25,7 +25,7 @@ test("stored values are clamped and sanitised, junk dropped", () => {
   assert.deepEqual(readSettings(null), {});
   assert.deepEqual(readSettings(["x"]), {});
   // Defaults are not kept as "modified".
-  assert.deepEqual(readSettings({ "global.fontFamily": "inter", "global.fontSize": 14 }), {});
+  assert.deepEqual(readSettings({ "global.fontFamily": "system", "global.fontSize": 14 }), {});
 });
 
 test("custom families keep only letters, digits, spaces, hyphens, commas and paired quotes", () => {
@@ -40,7 +40,7 @@ test("custom families keep only letters, digits, spaces, hyphens, commas and pai
 });
 
 test("the JSON editor is strict", () => {
-  assert.deepEqual(parseSettingsJson(`{"global.fontSize": 16, "global.fontFamily": "inter"}`), { ok: true, settings: { "global.fontSize": 16 } });
+  assert.deepEqual(parseSettingsJson(`{"global.fontSize": 16, "global.fontFamily": "system"}`), { ok: true, settings: { "global.fontSize": 16 } });
   assert.deepEqual(parseSettingsJson(""), { ok: true, settings: {} });
   const bad = parseSettingsJson(`{"global.fontSize": 40, "sidebar.fontFamily": "x;y", "foo": 1}`);
   assert.equal(bad.ok, false);

@@ -4,19 +4,21 @@ import localFont from "next/font/local";
 /*
  * Typefaces, in one place (DESIGN.md "Type").
  *
+ * The app chrome uses the system stack (San Francisco on Apple devices), declared in globals.css as --font-sans, so it
+ * ships no font file. Inter and Switzer below stay bundled only as choices in Settings ▸ Appearance ▸ Font family.
+ *
  * Inter by Rasmus Andersson, SIL Open Font License 1.1. next/font downloads it at build time and serves it from
  * this app (no request to Google from the browser). Variable weight plus the optical-size axis (opsz 14–32), so
- * page titles get Inter Display's tighter shapes automatically. It is the UI, editor and table face
- * (`--font-inter`, read by globals.css as --font-sans).
+ * page titles get Inter Display's tighter shapes automatically (`--font-inter`, the "Inter" family choice).
  *
- * Switzer (Indian Type Foundry, ITF Free Font License 2.0, ./fonts/switzer/FFL.txt) stays bundled as a choice in
- * Settings ▸ Appearance ▸ Font family. Its files must not be modified or redistributed, so this repo stays private.
+ * Switzer (Indian Type Foundry, ITF Free Font License 2.0, ./fonts/switzer/FFL.txt) stays bundled as a choice. Its files must not be modified or redistributed, so this repo stays private.
  */
 export const inter = Inter({
   subsets: ["latin", "latin-ext"],
   axes: ["opsz"],
   variable: "--font-inter",
   display: "swap",
+  preload: false,
 });
 
 export const reckonSans = localFont({
