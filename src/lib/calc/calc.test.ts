@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextName, pageScope, parseCalc, showValue, solveCalcs, stringifyCalc, tableRefs, type CalcBlock, type CalcConfig } from "./index";
+import { nextName, pageScope, parseCalc, resolveTable, showValue, solveCalcs, stringifyCalc, tableRefs, type CalcBlock, type CalcConfig } from "./index";
 import { compile, evaluate } from "../formula";
 
 const inp = (id: string, name: string, value: number, extra: Partial<CalcConfig> = {}): CalcBlock => ({ id, cfg: { ...parseCalc("{}"), name, value, ...extra } });
@@ -107,4 +107,12 @@ test("config parsing survives junk; names; display", () => {
   assert.equal(showValue(0.25, { unit: "", format: { kind: "percent" } }), "25%");
   assert.equal(showValue([1, 2, 3, 4, 5, 6, 7], { unit: "" }), "[1, 2, 3, 4, 5, 6, … 7 items]");
   assert.equal(showValue(null, { unit: "" }), "");
+});
+
+test("resolveTable: by id, by unique title, ambiguous titles are an error", () => {
+  const t = [{ id: "a1", title: "Inline table" }, { id: "b2", title: "Inline table" }, { id: "c3", title: "Expenses" }];
+  assert.deepEqual(resolveTable(t, "B2"), { table: t[1] });
+  assert.deepEqual(resolveTable(t, " expenses "), { table: t[2] });
+  assert.deepEqual(resolveTable(t, "Inline table"), { error: "More than one table is called Inline table — pick it from the list." });
+  assert.equal(resolveTable(t, "Nope"), null);
 });
