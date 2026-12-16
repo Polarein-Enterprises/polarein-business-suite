@@ -32,7 +32,6 @@ import {
   IconUpload,
   IconArrowUpRight,
   IconPlay,
-  IconUsers,
   IconPage,
 } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
@@ -172,7 +171,6 @@ export function PageMenu({
             {sep}
             {item(<IconLink size={15} />, "Copy link", () => void actions.copyLink())}
             {item(<IconArrowUpRight size={15} />, "Send…", () => openSend())}
-            {item(<IconUsers size={15} />, "Show to…", () => openSend({ mode: "show" }))}
             {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: "Full screen" })}
             {item(<IconCopy size={15} />, "Duplicate", actions.duplicate)}
             {item(<IconMeetings size={15} />, "New meeting", () => router.push(`/meetings?new=1&ctx=page:${page.id}`))}

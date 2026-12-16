@@ -501,6 +501,14 @@ export const IconMessage = make(
   "IconMessage",
   <path d="M3.5 5a1.5 1.5 0 011.5-1.5h10A1.5 1.5 0 0116.5 5v7a1.5 1.5 0 01-1.5 1.5H8.5l-3.5 3v-3a1.5 1.5 0 01-1.5-1.5z" />,
 );
+/** Comments: a speech bubble with two lines of text (distinct from IconMessage, the plain bubble used for feedback). */
+export const IconComments = make(
+  "IconComments",
+  <>
+    <path d="M3.5 5a1.5 1.5 0 011.5-1.5h10A1.5 1.5 0 0116.5 5v7a1.5 1.5 0 01-1.5 1.5H8.5l-3.5 3v-3a1.5 1.5 0 01-1.5-1.5z" />
+    <path d="M7 7.25h6M7 10h3.5" />
+  </>,
+);
 /** Inbox: archive a notification (a box with its lid). */
 export const IconArchive = make(
   "IconArchive",

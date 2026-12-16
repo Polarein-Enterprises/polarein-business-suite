@@ -38,7 +38,7 @@ import { parentItemProp } from "@/lib/views/apply";
 import type { ViewSpec, ViewType } from "@/lib/views/spec";
 import { CommentsButton } from "@/components/editor/CommentsButton";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
-import { SendButton } from "@/components/share/SendDialog";
+import { SendHost } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
 import { PageModeProvider, PageModeToggle, usePageMode } from "@/components/page/PageMode";
 import { itemClass, menuClass } from "./AddMenu";
@@ -336,7 +336,7 @@ function DatabaseViewInner({
             {lvlRo ? <span className="mr-1 text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span> : null}
             <PageModeToggle />
             <ShareButton pageId={page.id} />
-            <SendButton pageId={page.id} />
+            <SendHost pageId={page.id} />
             <CommentsButton />
           </>
         }

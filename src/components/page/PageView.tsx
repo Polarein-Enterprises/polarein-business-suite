@@ -22,7 +22,7 @@ import { PageStats } from "@/components/page-tools/PageStats";
 import { SELECT_ALL_BLOCKS_EVENT, titleStep } from "@/lib/select-all";
 import { shareTitle, useLiveTitle } from "@/lib/live-page";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
-import { SendButton } from "@/components/share/SendDialog";
+import { SendHost } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { PageModeProvider, PageModeToggle, usePageMode } from "./PageMode";
@@ -290,10 +290,10 @@ function PageViewInner({
           {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
           <PageModeToggle />
           <ShareButton pageId={page.id} />
-          {/* Phones: Send and Favorites live in the ⋯ menu, so the row keeps to one line. */}
+          {/* Phones: Favorites live in the ⋯ menu, so the row keeps to one line. Send is only in the ⋯ menu. */}
           <PagePresence pageId={page.id} />
           <span className="contents max-[639px]:hidden">
-            <SendButton pageId={page.id} notify={show} />
+            <SendHost pageId={page.id} notify={show} />
             <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
           </span>
           {opts.showComments ? <CommentsButton /> : null}

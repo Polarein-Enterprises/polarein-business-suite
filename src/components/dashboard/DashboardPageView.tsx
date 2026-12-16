@@ -22,7 +22,7 @@ import { Settings } from "@/components/editor/components/Settings";
 import { Destinations } from "@/components/page-tools/Destinations";
 import { usePageActions } from "@/components/page-tools/PageMenu";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
-import { SendButton } from "@/components/share/SendDialog";
+import { SendHost } from "@/components/share/SendDialog";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
@@ -177,7 +177,7 @@ function DashboardPageViewInner({
           {mayEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
           <PageModeToggle />
           <ShareButton pageId={page.id} />
-          <SendButton pageId={page.id} notify={show} />
+          <SendHost pageId={page.id} notify={show} />
           <IconButton
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
             icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />}

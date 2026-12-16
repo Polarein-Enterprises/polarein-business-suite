@@ -181,8 +181,8 @@ const sendInput = z.object({
   message: z.string().max(5000, "Keep the message under 5,000 characters.").default(""),
   access: z.enum(SEND_ACCESS),
   includeSnapshot: z.boolean().default(true),
-  /** app: PBS delivers (Inbox and email); mail: the person's own mail app; show: Inbox plus a live pop-up. */
-  via: z.enum(["app", "mail", "show"]),
+  /** app: PBS delivers (Inbox and email); mail: the person's own mail app. */
+  via: z.enum(["app", "mail"]),
 });
 export type SendInput = z.input<typeof sendInput>;
 
@@ -198,7 +198,6 @@ export async function sendItem(input: SendInput) {
     if (recipients.length > MAX_RECIPIENTS) throw new AppError("VALIDATION", `Send to ${MAX_RECIPIENTS} people or fewer at a time.`);
     const members = recipients.filter((r) => r.kind === "member");
     const outsiders = recipients.filter((r) => r.kind === "outsider");
-    if (v.via === "show" && outsiders.length) throw new AppError("VALIDATION", "Show to… is for people in PBS. Use Send for email addresses.");
 
     // Everything that can refuse comes before anything is granted or sent.
     const cfg = await emailConfig(user.workspaceId);
@@ -247,7 +246,7 @@ export async function sendItem(input: SendInput) {
     if (v.via !== "mail" && members.length) {
       const detail = { subject, message: message.slice(0, 2000), ...(item.blockId ? { blockId: item.blockId } : {}), label: itemLabel(item) };
       await db.insert(notifications).values(
-        members.map((m) => ({ workspaceId: user.workspaceId, userId: m.id, actorId: user.id, pageId: page.id, kind: v.via === "show" ? ("show" as const) : ("sent_to_you" as const), sourceId: `send:${randomUUID()}`, detail })),
+        members.map((m) => ({ workspaceId: user.workspaceId, userId: m.id, actorId: user.id, pageId: page.id, kind: "sent_to_you" as const, sourceId: `send:${randomUUID()}`, detail })),
       );
     }
 
