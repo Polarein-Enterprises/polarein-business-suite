@@ -11,7 +11,7 @@ import { numberedNotes } from "./enhance";
 import { clock } from "./transcript";
 import type { NoteKind } from "./notes";
 
-export const PROMPT_VERSION = "meeting-notes-3";
+export const PROMPT_VERSION = "meeting-notes-4";
 export const MAX_POINTS = 500;
 export const MAX_ACTIONS = 500;
 export const MAX_HEADLINES = 6;
