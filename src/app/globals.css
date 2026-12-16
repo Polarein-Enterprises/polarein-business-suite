@@ -79,6 +79,8 @@
   --warning-soft: oklch(0.97 0.04 75);
   --danger: oklch(0.63 0.23 27); /* #ff3b30 */
   --danger-hover: oklch(0.57 0.23 27);
+  --danger-fill: oklch(0.54 0.22 27); /* filled button: white text 5.3:1 */
+  --danger-fill-hover: oklch(0.49 0.22 27);
   --danger-ink: oklch(0.52 0.21 26);
   --danger-soft: oklch(0.96 0.025 27);
   --info: oklch(0.6 0.17 250);
@@ -155,6 +157,8 @@ html[data-theme="black"] {
   --warning-soft: oklch(0.32 0.06 70);
   --danger: oklch(0.67 0.21 25);
   --danger-hover: oklch(0.73 0.18 25);
+  --danger-fill: oklch(0.54 0.2 25);
+  --danger-fill-hover: oklch(0.49 0.2 25);
   --danger-ink: oklch(0.77 0.15 25);
   --danger-soft: oklch(0.31 0.07 25);
   --info: oklch(0.7 0.15 250);
@@ -206,6 +210,8 @@ html[data-theme="black"] {
     --warning-soft: oklch(0.32 0.06 70);
     --danger: oklch(0.67 0.21 25);
     --danger-hover: oklch(0.73 0.18 25);
+    --danger-fill: oklch(0.54 0.2 25);
+    --danger-fill-hover: oklch(0.49 0.2 25);
     --danger-ink: oklch(0.77 0.15 25);
     --danger-soft: oklch(0.31 0.07 25);
     --info: oklch(0.7 0.15 250);
@@ -376,6 +382,8 @@ html[data-accent="mono"] { --accent-text: var(--ink); --accent: var(--ink); --ac
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-hover: var(--danger-hover);
+  --color-danger-fill: var(--danger-fill);
+  --color-danger-fill-hover: var(--danger-fill-hover);
   --color-danger-ink: var(--danger-ink);
   --color-danger-soft: var(--danger-soft);
   --color-info: var(--info);
