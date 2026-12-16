@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { isMac, keysOf, matches } from "@/lib/shortcuts";
 
 /** sessionStorage: the last page outside Settings (Esc / ← go back to it) and the last settings page (⌘, reopens it). */
 export const SETTINGS_FROM = "pbs.settings.from";
@@ -16,7 +17,7 @@ export function SettingsShortcut() {
   }, [path]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "," && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      if (matches(e, keysOf("settings"), isMac())) {
         e.preventDefault();
         router.push(sessionStorage.getItem(SETTINGS_LAST) ?? "/settings/account");
       }

@@ -12,7 +12,8 @@ import { setPageCover, updatePageOptions } from "@/server/page-tools";
 import { fontStack } from "@/lib/page-fonts";
 import { patchPageOptions, resolvePageOptions, type PageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
-import { IconLock, IconStar, IconStarFilled } from "@/components/ui/icons";
+import { IconCommand, IconLock, IconStar, IconStarFilled } from "@/components/ui/icons";
+import { SHORTCUTS_EVENT } from "@/lib/shortcuts";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { CoverHero, HeroControls, PageCover, randomGalleryCover, type CoverValue } from "@/components/page-tools/Cover";
@@ -310,6 +311,7 @@ function PageViewInner({
             <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
           </span>
           {opts.showComments ? <CommentsButton /> : null}
+          <IconButton label="Keyboard shortcuts" icon={<IconCommand size={16} />} onClick={() => window.dispatchEvent(new Event(SHORTCUTS_EVENT))} className="max-[639px]:hidden" />
           <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} exportOff={exportOff} copyOff={copyOff} canEdit={canEdit} overrides={raw} hasProperties={Boolean(properties)} />
         </span>
       </div>

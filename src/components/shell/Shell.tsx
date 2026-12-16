@@ -616,7 +616,7 @@ export function Shell({
           <TopBar />
           <main
             id="main"
-            className="@container mx-auto w-full max-w-[1244px] px-4 pt-6 pb-[calc(96px+env(safe-area-inset-bottom))] min-[768px]:px-5 min-[768px]:pt-10 min-[768px]:pb-12 min-[1180px]:px-8"
+            className="@container mx-auto w-full max-w-[1244px] has-[[data-page-width=full]]:max-w-none px-4 pt-6 pb-[calc(96px+env(safe-area-inset-bottom))] min-[768px]:px-5 min-[768px]:pt-10 min-[768px]:pb-12 min-[1180px]:px-8"
           >
             {children}
           </main>

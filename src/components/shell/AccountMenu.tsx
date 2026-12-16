@@ -208,7 +208,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         label: "Help",
         icon: <IconQuestion size={20} />,
         sub: [
-          { label: "Keyboard shortcuts", hint: "?", run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
+          { label: "Keyboard shortcuts", hint: isMac() ? "⌘/" : "Ctrl+/", run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
           ...(account.homeId ? [{ label: "What’s new", href: `/p/${account.homeId}` }] : []),
         ],
       },

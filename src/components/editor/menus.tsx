@@ -205,7 +205,7 @@ export const pbsShortcuts = createExtension(({ editor }) => ({
       return true;
     },
     "Mod-d": () => editor.isEditable && duplicateBlocks(editor),
-    "Mod-/": () => editor.isEditable && openBlockMenu(editor),
+    "Mod-Alt-/": () => editor.isEditable && openBlockMenu(editor),
     "Mod-Shift-h": () => {
       if (!editor.isEditable) return false;
       const active = editor.getActiveStyles() as Colors;
@@ -384,7 +384,9 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     icon: icons4B.table,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "linkedView" }),
   });
-  return items;
+  // One run per group (a group split in two renders two headings with the same React key, e.g. "Media").
+  const order = [...new Set(items.map((i) => i.group))];
+  return items.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
 }
 
 /** 4A & 4B slash-menu icons, on the same 20 × 20 grid. */

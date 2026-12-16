@@ -14,7 +14,7 @@ import { searchPages } from "@/server/search";
 import { updateSettings } from "@/server/settings-actions";
 import { CHOICES } from "@/lib/appearance";
 import type { SearchHit } from "@/lib/search";
-import { formatKeys, isMac, PALETTE_EVENT, shortcutFor, SHORTCUTS, SHORTCUTS_EVENT, type ShortcutId } from "@/lib/shortcuts";
+import { formatKeys, isMac, keysOf, PALETTE_EVENT, shortcutFor, SHORTCUTS_EVENT, type ShortcutId } from "@/lib/shortcuts";
 import { openSend } from "@/components/share/SendDialog";
 import { OPEN_SHARE_EVENT } from "@/components/share/SharePopover";
 import { COMMENTS_EVENT } from "@/components/editor/CommentsButton";
@@ -29,7 +29,6 @@ type Command = { id: string; label: string; icon: ReactNode; shortcut?: Shortcut
 type Item = { kind: "page"; hit: SearchHit } | { kind: "command"; cmd: Command };
 
 const PAGE_RE = /^\/p\/([0-9a-f-]{36})(?:\/|$)/;
-const keysOf = (id: ShortcutId) => SHORTCUTS.find((s) => s.id === id)!.keys;
 const html = () => document.documentElement;
 
 export function CommandPalette() {

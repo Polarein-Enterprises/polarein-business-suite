@@ -40,7 +40,8 @@ import { menuClass, itemClass } from "@/components/database/AddMenu";
 import { Destinations, type Destination } from "./Destinations";
 import { HistoryPanel, formatWhen } from "./HistoryPanel";
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
-import { IconActivity, IconChevronDown, IconMeetings } from "@/components/ui/icons"; // 5B
+import { IconActivity, IconChevronDown } from "@/components/ui/icons"; // 5B
+import { formatKeys, isMac, keysOf } from "@/lib/shortcuts";
 import { SwitchTrack } from "@/components/ui/Switch";
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
@@ -115,7 +116,8 @@ function MoreFonts({ value, disabled, onPick }: { value: string; disabled: boole
 
 /** Words in the page body as shown (the editor's text, split on whitespace). */
 const wordCount = () => {
-  const text = document.querySelector<HTMLElement>("[data-page-body] .bn-editor")?.innerText ?? "";
+  const editors = [...document.querySelectorAll<HTMLElement>("[data-page-body] .bn-editor")];
+  const text = (editors.length ? editors : [...document.querySelectorAll<HTMLElement>("[data-page-body]")]).map((e) => e.innerText).join(" ");
   return text.trim() ? text.trim().split(/\s+/).length : 0;
 };
 
@@ -234,9 +236,8 @@ export function PageMenu({
             {sep}
             {item(<IconLink size={15} />, "Copy link", () => void actions.copyLink())}
             {item(<IconArrowUpRight size={15} />, "Send…", () => openSend())}
-            {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: "Full screen" })}
+            {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: formatKeys(keysOf("present"), isMac()) })}
             {copyOff ? null : item(<IconCopy size={15} />, "Duplicate…", () => setDialog("copy"))}
-            {item(<IconMeetings size={15} />, "New meeting", () => router.push(`/meetings?new=1&ctx=page:${page.id}`))}
             {item(<IconArrowUpRight size={15} />, "Move to…", () => setDialog("move"))}
             {item(<IconTrash size={15} />, "Move to Trash", actions.trash)}
             {sep}
