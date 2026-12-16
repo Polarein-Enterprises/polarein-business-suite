@@ -5,7 +5,7 @@
  * no Session Replay. Page content, props and salary data are never attached by this app; exception messages
  * are the one thing the SDK carries, so keep sensitive values out of Error messages.
  */
-import type { ErrorEvent, init } from "@sentry/nextjs";
+import type { ErrorEvent, Log, init } from "@sentry/nextjs";
 
 type TransactionEvent = Parameters<NonNullable<NonNullable<Parameters<typeof init>[0]>["beforeSendTransaction"]>>[0];
 
@@ -33,8 +33,24 @@ export function scrubEvent<T extends ErrorEvent | TransactionEvent>(event: T): T
     }
     if (typeof b.message === "string") b.message = b.message.replace(EMAIL, "[email]");
   }
+  if (typeof event.message === "string") event.message = event.message.replace(EMAIL, "[email]");
+  if ("logentry" in event && event.logentry?.message) event.logentry.message = event.logentry.message.replace(EMAIL, "[email]");
   for (const ex of "exception" in event ? event.exception?.values ?? [] : []) if (ex.value) ex.value = ex.value.replace(EMAIL, "[email]");
   return event;
+}
+
+const SENSITIVE_KEY = /password|token|secret|cookie|authorization|salary|ctc|aadhaar|bank|account|ifsc|(^|[^a-z])pan([^a-z]|$)/i;
+
+/** Masks emails in the message and string attributes; drops attributes whose key looks sensitive. */
+export function scrubLog(log: Log): Log {
+  log.message = String(log.message).replace(EMAIL, "[email]");
+  if (log.attributes) {
+    for (const [k, v] of Object.entries(log.attributes)) {
+      if (SENSITIVE_KEY.test(k)) delete log.attributes[k];
+      else if (typeof v === "string") log.attributes[k] = v.replace(EMAIL, "[email]");
+    }
+  }
+  return log;
 }
 
 const num = (v: string | undefined) => (v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined);
@@ -53,6 +69,7 @@ export function sentryOptions(service: Service, dsn: string | undefined, release
     tracesSampleRate: num(process.env.SENTRY_TRACES_SAMPLE_RATE) ?? (dev ? 1.0 : 0.1),
     initialScope: { tags: { service } },
     beforeSend: (e: ErrorEvent) => scrubEvent(e),
+    beforeSendLog: scrubLog,
     beforeSendTransaction: (e: TransactionEvent) => scrubEvent(e),
   };
 }
