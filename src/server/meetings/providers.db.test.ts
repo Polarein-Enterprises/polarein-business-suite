@@ -13,6 +13,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 const skip = !process.env.DATABASE_URL;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
 process.env.MEETINGS_DATA_DIR = tmp;
+process.env.PBS_STT_FAKE = "1";
 const realFetch = globalThis.fetch;
 
 after(async () => {
