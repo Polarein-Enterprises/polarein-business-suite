@@ -1,0 +1,217 @@
+/*
+ * 7.2.5 relations (TB-5) against Postgres (skipped without DATABASE_URL;
+ * pnpm exec tsx --env-file=.env --test src/server/relations.db.test.ts). Own workspace "ZZ relations", deleted at the end.
+ */
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { createRequire } from "node:module";
+import { and, eq, inArray } from "drizzle-orm";
+import type { PropConfig as C } from "@/lib/props/types";
+import { databaseProps, pageShares, pages, rowLinks, users, workspaces } from "./db/schema";
+
+after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
+
+const skip = !process.env.DATABASE_URL;
+const req = createRequire(`${process.cwd()}/src/server/x.ts`);
+const stub = (id: string, exports: object) => {
+  const f = id.startsWith(".") ? `${process.cwd()}/src/server/${id.slice(2)}.ts` : req.resolve(id);
+  req.cache[f] = { id: f, filename: f, loaded: true, exports } as never;
+};
+const load = <T,>(m: string) => req(`${process.cwd()}/src/server/${m}.ts`) as T;
+let me: typeof users.$inferSelect;
+stub("server-only", {});
+stub("next/cache", { revalidatePath: () => {}, refresh: () => {} });
+stub("./session", { getCurrentUser: async () => me, getSignedInUser: async () => me });
+
+test("relations (TB-5): create, link, cap, search, shrink, trash, access, retype, delete both", { skip }, async () => {
+  const { db } = load<typeof import("./db/index")>("db/index");
+  const A = load<typeof import("./database-actions")>("database-actions");
+  const R = load<typeof import("./relation-actions")>("relation-actions");
+  const { attachLinks, searchLinkableRows } = load<typeof import("./relations")>("relations");
+  const [ws] = await db.insert(workspaces).values({ name: "ZZ relations" }).returning();
+  try {
+    const tag = Date.now();
+    const person = (name: string, role: "owner" | "member") => db.insert(users).values({ workspaceId: ws.id, email: `${name}-${tag}@example.com`, name, role }).returning().then((r) => r[0]);
+    const [owner, editor, stranger] = [await person("owner", "owner"), await person("editor", "member"), await person("stranger", "member")];
+    const mkTable = (title: string) => db.insert(pages).values({ workspaceId: ws.id, ownerId: owner.id, createdBy: owner.id, position: "a0", title, kind: "database" }).returning().then((r) => r[0]);
+    const [tasks, projects] = [await mkTable("ZZ Tasks"), await mkTable("ZZ Projects")];
+    await db.insert(pageShares).values([
+      { pageId: tasks.id, userId: editor.id, level: "edit", createdBy: owner.id },
+      { pageId: projects.id, userId: editor.id, level: "view", createdBy: owner.id },
+    ]);
+    const rows = (parent: typeof tasks, n: number, prefix: string, off = 0) =>
+      db.insert(pages).values(Array.from({ length: n }, (_, i) => ({ workspaceId: ws.id, ownerId: owner.id, createdBy: owner.id, parentId: parent.id, position: `a${String(i + off).padStart(4, "0")}`, title: `${prefix} ${i + 1}`, props: {}, rowNumber: i + 1 + off, lastEditedAt: new Date(Date.now() - (n - i) * 1000) }))).returning();
+
+    // Create: the relation panel saves the config; the other table gets a paired field, named as asked, and this side takes the other table's name.
+    me = owner;
+    const added = await A.addProp(tasks.id, { name: "Relation", type: "relation" });
+    assert.ok(added.ok);
+    const relId = (added as { data: string }).data;
+    const saved = await A.updateProp(relId, { config: { relation: { databaseId: projects.id, pairedPropId: "auto", limit: 1, pairedName: "Open tasks", pairedLimit: null } } as never });
+    assert.ok(saved.ok, JSON.stringify(saved));
+    const [fwd] = await db.select().from(databaseProps).where(eq(databaseProps.id, relId));
+    assert.equal(fwd.name, "ZZ Projects");
+    const backId = (fwd.config as C).relation!.pairedPropId!;
+    const [back] = await db.select().from(databaseProps).where(eq(databaseProps.id, backId));
+    assert.equal(back.name, "Open tasks");
+    assert.equal(back.databasePageId, projects.id);
+    assert.equal((back.config as C).relation!.pairedPropId, relId);
+    assert.equal((back.config as C).relation!.limit, null);
+
+    // Retyping a relation is refused either way.
+    const rt = await A.changePropType(relId, "text");
+    assert.equal(rt.ok, false);
+    // The related table can't be swapped.
+    const other = await mkTable("ZZ Other");
+    const sw = await A.updateProp(relId, { config: { relation: { databaseId: other.id, pairedPropId: backId, limit: 1 } } as never });
+    assert.equal(sw.ok, false);
+
+    // Allow several on the project side, one per task: linking a second project replaces the first, and both sides follow.
+    const [t1, t2, t3] = await rows(tasks, 3, "T");
+    const ps = await rows(projects, 120, "P");
+    const link = (u: typeof owner, rowId: string, propId: string, ids: string[]) => ((me = u), R.setRelationLinks(rowId, propId, ids));
+    assert.ok((await link(owner, t1.id, relId, [ps[0].id])).ok);
+    assert.ok((await link(owner, t1.id, relId, [ps[1].id])).ok);
+    const backLinks = async (pid: string) => (await db.select().from(rowLinks).where(and(eq(rowLinks.propId, backId), eq(rowLinks.fromRowId, pid)))).map((l) => l.toRowId);
+    assert.deepEqual(await backLinks(ps[0].id), []);
+    assert.deepEqual(await backLinks(ps[1].id), [t1.id]);
+
+    // Edit on the source table and only view on the target table is enough; the target row isn't edited, the source row is.
+    const before = (await db.select().from(pages).where(eq(pages.id, ps[2].id)))[0].lastEditedAt;
+    const viaEditor = await link(editor, t2.id, relId, [ps[2].id]);
+    assert.ok(viaEditor.ok, JSON.stringify(viaEditor));
+    assert.deepEqual(await backLinks(ps[2].id), [t2.id]);
+    assert.equal((await db.select().from(pages).where(eq(pages.id, ps[2].id)))[0].lastEditedAt?.getTime(), before?.getTime());
+    assert.equal((await db.select().from(pages).where(eq(pages.id, t2.id)))[0].lastEditedBy, editor.id);
+    // ...but not on a row of a table they can only view, and someone with no access can't link at all.
+    assert.equal((await link(editor, ps[3].id, backId, [t3.id])).ok, false);
+    assert.equal((await link(stranger, t3.id, relId, [ps[3].id])).ok, false);
+
+    // Search: by title and by row ID, newest edit first, 30 a page, already linked left out.
+    me = owner;
+    const first = await searchLinkableRows(owner, projects.id, "", 0, { rowId: t1.id, propId: relId });
+    assert.equal(first.rows.length, 30);
+    assert.equal(first.next, 30);
+    assert.equal(first.rows[0].title, "P 120");
+    assert.ok(!first.rows.some((r) => r.id === ps[1].id));
+    assert.equal((await searchLinkableRows(owner, projects.id, "", 90, { rowId: t1.id, propId: relId })).next, null);
+    assert.deepEqual((await searchLinkableRows(owner, projects.id, "P 77")).rows.map((r) => r.title), ["P 77"]);
+    assert.deepEqual((await searchLinkableRows(owner, projects.id, "#45")).rows.map((r) => r.title), ["P 45"]);
+    assert.deepEqual((await searchLinkableRows(owner, projects.id, "p-45")).rows.map((r) => r.title), ["P 45"]);
+    assert.deepEqual((await searchLinkableRows(stranger, projects.id, "P 77")).rows, []);
+
+    // 500 links in one cell are accepted, the 501st is LIMIT (the project side allows several).
+    const big = await rows(tasks, 501, "B", 10);
+    assert.ok((await link(owner, ps[10].id, backId, big.slice(0, 500).map((r) => r.id))).ok);
+    const over = await link(owner, ps[10].id, backId, big.map((r) => r.id));
+    assert.equal(over.ok, false);
+    assert.match((over as { error: string }).error, /500/);
+    assert.equal((await link(owner, t1.id, relId, [ps[10].id])).ok, false); // ps[10] is full on its side
+  } finally {
+    await cleanup(ws.id);
+  }
+  async function cleanup(wsId: string) {
+    const ids = (await db.select({ id: pages.id }).from(pages).where(eq(pages.workspaceId, wsId))).map((r) => r.id);
+    if (ids.length) {
+      await db.update(pages).set({ parentId: null }).where(eq(pages.workspaceId, wsId));
+      await db.delete(databaseProps).where(inArray(databaseProps.databasePageId, ids));
+      await db.delete(pages).where(eq(pages.workspaceId, wsId));
+    }
+    await db.delete(users).where(eq(users.workspaceId, wsId));
+    await db.delete(workspaces).where(eq(workspaces.id, wsId));
+  }
+  void attachLinks;
+});
+
+test("relations (TB-5): shrink to one, trash and restore, hidden titles, create row, self relation, delete both sides", { skip }, async () => {
+  const { db } = load<typeof import("./db/index")>("db/index");
+  const A = load<typeof import("./database-actions")>("database-actions");
+  const R = load<typeof import("./relation-actions")>("relation-actions");
+  const { attachLinks } = load<typeof import("./relations")>("relations");
+  const [ws] = await db.insert(workspaces).values({ name: "ZZ relations 2" }).returning();
+  try {
+    const tag = Date.now();
+    const person = (name: string, role: "owner" | "member") => db.insert(users).values({ workspaceId: ws.id, email: `${name}-${tag}@example.com`, name, role }).returning().then((r) => r[0]);
+    const [owner, outsider] = [await person("owner", "owner"), await person("outsider", "member")];
+    const mkTable = (title: string) => db.insert(pages).values({ workspaceId: ws.id, ownerId: owner.id, createdBy: owner.id, position: "a0", title, kind: "database" }).returning().then((r) => r[0]);
+    const [tasks, clients] = [await mkTable("ZZ Tasks"), await mkTable("ZZ Clients")];
+    await db.insert(pageShares).values({ pageId: tasks.id, userId: outsider.id, level: "edit", createdBy: owner.id });
+    const mkRows = (parent: typeof tasks, titles: string[]) => db.insert(pages).values(titles.map((title, i) => ({ workspaceId: ws.id, ownerId: owner.id, createdBy: owner.id, parentId: parent.id, position: `a${i}`, title, props: {}, rowNumber: i + 1 }))).returning();
+    const [t1, t2] = await mkRows(tasks, ["T1", "T2"]);
+    const [c1, c2, c3] = await mkRows(clients, ["C1", "C2", "C3"]);
+    me = owner;
+    const relId = ((await A.addProp(tasks.id, { name: "Clients", type: "relation" })) as { data: string }).data;
+    await A.updateProp(relId, { config: { relation: { databaseId: clients.id, pairedPropId: "auto", limit: null, pairedName: "Tasks" } } as never });
+    const [rel] = await db.select().from(databaseProps).where(eq(databaseProps.id, relId));
+    const backId = (rel.config as C).relation!.pairedPropId!;
+    const sumId = ((await A.addProp(clients.id, { name: "Task count", type: "rollup", config: { rollup: { relationPropId: backId, targetPropId: ((await A.addProp(tasks.id, { name: "Note", type: "text" })) as { data: string }).data, fn: "count_all" } } as never })) as { data: string }).data;
+    const count = async (id: string) => ((await db.select().from(pages).where(eq(pages.id, id)))[0].computed as Record<string, unknown>)[sumId];
+    const links = async (propId: string, from: string) => (await db.select().from(rowLinks).where(and(eq(rowLinks.propId, propId), eq(rowLinks.fromRowId, from)))).map((l) => l.toRowId);
+
+    assert.ok((await R.setRelationLinks(t1.id, relId, [c1.id, c2.id, c3.id])).ok);
+    assert.equal(await count(c1.id), 1);
+
+    // Trash hides the link and the rollup; restoring brings both back.
+    await db.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, c3.id));
+    const cell = { id: t1.id, props: {} as Record<string, unknown> };
+    await attachLinks(owner, [{ id: relId, type: "relation" }], [cell]);
+    assert.deepEqual((cell.props[relId] as { title: string }[]).map((l) => l.title), ["C1", "C2"]);
+    // A save from a client that never saw the trashed row keeps its link.
+    assert.ok((await R.setRelationLinks(t1.id, relId, [c1.id])).ok);
+    assert.deepEqual((await links(relId, t1.id)).sort(), [c1.id, c3.id].sort());
+    await db.update(pages).set({ deletedAt: null }).where(eq(pages.id, c3.id));
+    await attachLinks(owner, [{ id: relId, type: "relation" }], [(cell.props = {}, cell)]);
+    assert.deepEqual((cell.props[relId] as { title: string }[]).map((l) => l.title), ["C1", "C3"]);
+
+    // Someone who can open Tasks but not Clients gets no titles.
+    const seen = { id: t1.id, props: {} as Record<string, unknown> };
+    await attachLinks(outsider, [{ id: relId, type: "relation" }], [seen]);
+    assert.ok((seen.props[relId] as { restricted?: boolean }[]).every((l) => l.restricted));
+
+    // Create new row from the picker: made in the target table and linked on both sides.
+    const made = await R.createLinkedRow(t2.id, relId, "ZZ New client");
+    assert.ok(made.ok, JSON.stringify(made));
+    const newId = (made as { data: { row: { id: string } } }).data.row.id;
+    const [row] = await db.select().from(pages).where(eq(pages.id, newId));
+    assert.equal(row.parentId, clients.id);
+    assert.deepEqual(await links(backId, newId), [t2.id]);
+
+    // Switch "Allow several" off on the Clients side of Tasks: T1 keeps its first link and the mirror goes too.
+    await R.setRelationLinks(t1.id, relId, [c1.id, c2.id]);
+    assert.ok((await R.relationShrinkImpact(relId, "this")) >= 1);
+    assert.ok((await A.updateProp(relId, { config: { relation: { databaseId: clients.id, pairedPropId: backId, limit: 1 } } as never })).ok);
+    assert.equal((await links(relId, t1.id)).length, 1);
+    assert.deepEqual(await links(backId, c2.id), []);
+    assert.equal(await count(c2.id), 0);
+
+    // Self relation: a row can't link to itself; two fields in one table.
+    const addedSelf = await A.addProp(tasks.id, { name: "Blocked by", type: "relation" });
+    const selfId = (addedSelf as { data: string }).data;
+    assert.ok((await A.updateProp(selfId, { config: { relation: { databaseId: tasks.id, pairedPropId: "auto", limit: null, pairedName: "Blocking" } } as never })).ok);
+    const [selfRel] = await db.select().from(databaseProps).where(eq(databaseProps.id, selfId));
+    assert.equal((await db.select().from(databaseProps).where(eq(databaseProps.id, (selfRel.config as C).relation!.pairedPropId!)))[0].databasePageId, tasks.id);
+    assert.equal((await R.setRelationLinks(t1.id, selfId, [t1.id])).ok, false);
+    assert.ok((await R.setRelationLinks(t1.id, selfId, [t2.id])).ok);
+    assert.deepEqual(await links((selfRel.config as C).relation!.pairedPropId!, t2.id), [t1.id]);
+
+    // Moving the table to another home keeps links (they're by row id).
+    await db.update(pages).set({ ownerId: outsider.id }).where(eq(pages.id, clients.id));
+    assert.equal((await links(relId, t1.id)).length, 1);
+    await db.update(pages).set({ ownerId: owner.id }).where(eq(pages.id, clients.id));
+
+    // Deleting either side deletes both, with their links; the rollup shows an error.
+    assert.equal((await A.deleteProp(backId, true)).ok, true);
+    assert.equal((await db.select().from(databaseProps).where(inArray(databaseProps.id, [relId, backId]))).length, 0);
+    assert.equal((await db.select().from(rowLinks).where(inArray(rowLinks.propId, [relId, backId]))).length, 0);
+    assert.ok(JSON.stringify(await count(c1.id)).includes("deleted"));
+  } finally {
+    const ids = (await db.select({ id: pages.id }).from(pages).where(eq(pages.workspaceId, ws.id))).map((r) => r.id);
+    if (ids.length) {
+      await db.update(pages).set({ parentId: null }).where(eq(pages.workspaceId, ws.id));
+      await db.delete(databaseProps).where(inArray(databaseProps.databasePageId, ids));
+      await db.delete(pages).where(eq(pages.workspaceId, ws.id));
+    }
+    await db.delete(users).where(eq(users.workspaceId, ws.id));
+    await db.delete(workspaces).where(eq(workspaces.id, ws.id));
+  }
+});

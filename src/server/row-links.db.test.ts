@@ -72,7 +72,8 @@ test("against the database: Task -> Project row links are two-sided, cross-teams
     assert.deepEqual((cell.props[back] as { title: string }[]).map((l) => l.title).sort(), ["T1", "T2"]);
 
     // Someone who can't open the Projects table can neither link to its rows nor see them.
-    await assert.rejects(db.transaction((tx) => setRowLinks(tx, outsider, { id: t1.id, parentId: tasks.id }, relProp, [p1.id])));
+    const [p2] = await db.insert(pages).values({ ...rowBase, teamspaceId: tsB.id, parentId: projects.id, title: "P2", rowNumber: 2 }).returning();
+    await assert.rejects(db.transaction((tx) => setRowLinks(tx, outsider, { id: t1.id, parentId: tasks.id }, relProp, [p1.id, p2.id])));
     const seen = { id: t1.id, props: {} as Record<string, unknown> };
     await attachLinks(outsider, [{ id: rel, type: "relation" }], [seen]);
     assert.deepEqual(seen.props[rel], [{ id: p1.id, title: "Restricted row", restricted: true }]);

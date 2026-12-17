@@ -12,7 +12,7 @@ import { getCurrentUser } from "@/server/session";
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 const TOO_BIG = `Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`;
-const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION: 400, CONFLICT: 409 } as const;
+const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION: 400, CONFLICT: 409, LIMIT: 413 } as const;
 
 export async function POST(request: Request) {
   // ponytail: formData() buffers the whole body in memory; the Content-Length check stops honest oversize

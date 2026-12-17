@@ -28,7 +28,7 @@ import { getDatabase, getProps, listTemplates, workspacePeople } from "./databas
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireUnlockedSchema } from "./pages";
 import { propForCell, propForSchema } from "./prop-access";
 import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
-import { linkPayrollMonthRows, onlyViewable } from "./relations";
+import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink } from "./relations";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { readLibrary, stampOptions } from "./workspace-options";
@@ -124,33 +124,65 @@ async function syncRelationPartner(
   propId: string,
   prevCfg: PropConfig["relation"],
   nextCfg: PropConfig["relation"],
+  selfName = "",
 ): Promise<PropConfig["relation"]> {
   if (!nextCfg) return undefined;
-  const { pairedName, ...cfg } = nextCfg;
-  nextCfg = cfg; // pairedName only names a new partner; it isn't stored
+  const { pairedName, pairedLimit, ...cfg } = nextCfg;
+  nextCfg = cfg; // pairedName and pairedLimit only shape the other side; they aren't stored here
+  // TB-5 (9): the related table is fixed once chosen; to change it, delete both sides and make a new relation.
+  if (prevCfg?.databaseId && prevCfg.databaseId !== nextCfg.databaseId) throw new AppError("VALIDATION", "A relation can't point at another table. Delete both sides and make a new relation.");
   await requirePage(user, nextCfg.databaseId, "view");
   // Sentinel "auto" from PropEditor creates a paired column on the target table.
   if (nextCfg.pairedPropId === "auto") {
-    requireUnlockedSchema(await requirePage(user, nextCfg.databaseId, "edit"));
+    // TB-5 (1): the other table gets a field too, so full access on both.
+    await requirePage(user, database.id, "full");
+    requireUnlockedSchema(await requirePage(user, nextCfg.databaseId, "full"));
     const partnerId = crypto.randomUUID();
-    const [last] = await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, nextCfg.databaseId)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1);
+    const sibs = await tx.select({ p: databaseProps.position, n: databaseProps.name }).from(databaseProps).where(eq(databaseProps.databasePageId, nextCfg.databaseId)).orderBy(sql`${databaseProps.position} collate "C" desc`);
+    const taken = new Set(sibs.map((x) => x.n.toLowerCase()));
+    const base = pairedName?.trim() || database.title || "Related";
+    let name = base;
+    for (let i = 2; taken.has(name.toLowerCase()) || (nextCfg.databaseId === database.id && name.toLowerCase() === selfName.toLowerCase()); i++) name = `${base.slice(0, 55)} ${i}`;
     await tx.insert(databaseProps).values({
       id: partnerId,
       databasePageId: nextCfg.databaseId,
-      name: pairedName?.trim() || database.title || "Related",
+      name,
       type: "relation",
       options: [],
-      config: { relation: { databaseId: database.id, pairedPropId: propId, limit: null } },
-      position: generateKeyBetween(last?.p ?? null, null),
+      config: { relation: { databaseId: database.id, pairedPropId: propId, limit: pairedLimit ?? null } },
+      position: generateKeyBetween(sibs[0]?.p ?? null, null),
     });
     return { ...nextCfg, pairedPropId: partnerId };
   }
+  const partnerId = nextCfg.pairedPropId;
+  const [partner] = partnerId ? await tx.select().from(databaseProps).where(eq(databaseProps.id, partnerId)) : [];
   if (prevCfg?.pairedPropId && prevCfg.pairedPropId !== nextCfg.pairedPropId) {
-    const [partner] = await tx.select().from(databaseProps).where(eq(databaseProps.id, prevCfg.pairedPropId));
-    if (partner?.type === "relation") {
-      const pc = (partner.config ?? {}) as PropConfig;
-      if (pc.relation) await tx.update(databaseProps).set({ config: { ...pc, relation: { ...pc.relation, pairedPropId: null } } }).where(eq(databaseProps.id, partner.id));
+    const [old] = await tx.select().from(databaseProps).where(eq(databaseProps.id, prevCfg.pairedPropId));
+    if (old?.type === "relation") {
+      const pc = (old.config ?? {}) as PropConfig;
+      if (pc.relation) await tx.update(databaseProps).set({ config: { ...pc, relation: { ...pc.relation, pairedPropId: null } } }).where(eq(databaseProps.id, old.id));
     }
+  }
+  // Edit relation: the other side's name and "Allow several" change from this panel too.
+  if (partner?.type === "relation" && (pairedName !== undefined || pairedLimit !== undefined)) {
+    await requirePage(user, partner.databasePageId, "full");
+    const pc = (partner.config ?? {}) as PropConfig;
+    const set: Partial<typeof databaseProps.$inferInsert> = {};
+    if (pairedName?.trim() && pairedName.trim() !== partner.name) {
+      const clash = await tx.select({ id: databaseProps.id }).from(databaseProps).where(and(eq(databaseProps.databasePageId, partner.databasePageId), sql`lower(${databaseProps.name}) = ${pairedName.trim().toLowerCase()}`, sql`${databaseProps.id} <> ${partner.id}`));
+      if (clash.length) throw new AppError("VALIDATION", `A property named "${pairedName.trim()}" already exists in that table.`);
+      set.name = pairedName.trim();
+    }
+    if (pairedLimit !== undefined && pc.relation && (pc.relation.limit ?? null) !== pairedLimit) {
+      set.config = { ...pc, relation: { ...pc.relation, limit: pairedLimit } };
+    }
+    if (Object.keys(set).length) await tx.update(databaseProps).set(set).where(eq(databaseProps.id, partner.id));
+    if (set.config && pairedLimit === 1) await shrinkToOneLink(tx, user, { id: partner.id, databasePageId: partner.databasePageId }, { id: propId, databasePageId: database.id });
+    await tableNotify(tx, partner.databasePageId);
+  }
+  // This side switched to "one row": keep each row's first link.
+  if (nextCfg.limit === 1 && prevCfg && prevCfg.limit !== 1) {
+    await shrinkToOneLink(tx, user, { id: propId, databasePageId: database.id }, partner ? { id: partner.id, databasePageId: partner.databasePageId } : null);
   }
   return nextCfg;
 }
@@ -347,7 +379,7 @@ export async function addProp(databaseId: string, input: { name: string; type: P
       const id = crypto.randomUUID();
       let config = compiledConfig(v.type, v.config as PropConfig | undefined, [...existing, { id, name: v.name, type: v.type, config: {} }], id);
       if (v.type === "relation" && config.relation) {
-        const partner = await syncRelationPartner(tx, user, database, id, undefined, config.relation);
+        const partner = await syncRelationPartner(tx, user, database, id, undefined, config.relation, v.name);
         config = { ...config, relation: partner };
       }
       const candidate = { id, name: v.name, type: v.type, options: defaultOptions(v.type), config, description: v.description ?? null } as Parameters<typeof findCrossCycle>[1]["prop"];
@@ -392,8 +424,17 @@ export async function updateProp(propId: string, patch: { name?: string; options
         const was = (prop.config as PropConfig)?.relation;
         if (nextCfg.relation && was && nextCfg.relation.databaseId === was.databaseId && (was.parentItem || was.blockedBy)) nextCfg = { ...nextCfg, relation: { ...nextCfg.relation, ...(was.parentItem ? { parentItem: true } : {}), ...(was.blockedBy ? { blockedBy: true } : {}) } };
         if (prop.type === "relation") {
-          const partner = await syncRelationPartner(tx, user, database, prop.id, (prop.config as PropConfig)?.relation, nextCfg.relation);
+          const partner = await syncRelationPartner(tx, user, database, prop.id, (prop.config as PropConfig)?.relation, nextCfg.relation, v.name ?? prop.name);
           nextCfg = partner ? { ...nextCfg, relation: partner } : nextCfg;
+          // TB-5 (2): a new relation still named "Relation" takes the other table's name.
+          if (v.name === undefined && !(prop.config as PropConfig)?.relation?.databaseId && nextCfg.relation?.databaseId && /^Relation( \d+)?$/.test(prop.name)) {
+            const [t] = await tx.select({ title: pages.title }).from(pages).where(eq(pages.id, nextCfg.relation.databaseId));
+            const taken = new Set(all.filter((p) => p.id !== prop.id && p.id !== nextCfg.relation?.pairedPropId).map((p) => p.name.toLowerCase()));
+            let nm = (t?.title || "Related").slice(0, 55);
+            const base = nm;
+            for (let i = 2; taken.has(nm.toLowerCase()); i++) nm = `${base} ${i}`;
+            set.name = nm;
+          }
         }
         if (prop.config?.title) nextCfg = { ...nextCfg, title: prop.config.title }; // the property editor doesn't carry the title settings
         const candidate = { ...prop, name: v.name ?? prop.name, config: nextCfg } as Parameters<typeof findCrossCycle>[1]["prop"];
@@ -468,6 +509,7 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
     const { prop, database } = await requireProp(user, propId);
     requireUnlockedSchema(database);
     if (prop.type === to) return;
+    if (prop.type === "relation" || to === "relation") throw new AppError("VALIDATION", "A relation can't change type. Delete both sides and make a new one.");
     const primary = primaryOf(await getProps(database.id));
     if (primary?.id === prop.id) return changePrimaryType(user, prop, database, to === "title" ? "text" : to, confirmed === true);
     if (to === "title") throw new AppError("VALIDATION", "Use Set as title column to make this column the title.");
@@ -618,6 +660,13 @@ export async function updateTitleSettings(databaseId: string, input: { template:
   });
 }
 
+/** Rollups and formulas of a table that read through the relation `relId` just deleted show their error (the engine sees no such relation). */
+async function recomputeReaders(tx: DbTx, tableId: string, relId: string, workspaceId: string) {
+  const props = await loadProps(tx, tableId);
+  const ids = props.filter((p) => p.config?.rollup?.relationPropId === relId).map((p) => p.id);
+  if (ids.length) await recompute(tx, { id: tableId, workspaceId }, null, null); // ponytail: whole table; narrow to the rollups' downstream if big tables show it
+}
+
 /** Deletes a column and its values. The title column stays. Formulas that read it show an error until edited. Dependents (TB-13) need `confirmed`. */
 export async function deleteProp(propId: string, confirmed = false) {
   return run(async () => {
@@ -626,16 +675,23 @@ export async function deleteProp(propId: string, confirmed = false) {
     requireUnlockedSchema(database);
     if (prop.type === "title" || prop.config?.title) throw new AppError("VALIDATION", "Every row needs a title column. Set another column as the title first, then delete this one.");
     requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed === true);
+    // TB-5 (9): deleting either side of a relation deletes both.
+    const pairedId = prop.type === "relation" ? (prop.config as PropConfig)?.relation?.pairedPropId : null;
+    const [pairedRow] = pairedId ? await db.select().from(databaseProps).where(eq(databaseProps.id, pairedId)) : [];
+    const partner = pairedRow?.type === "relation" ? pairedRow : null;
+    if (partner) {
+      const pdb = await requirePage(user, partner.databasePageId, "full");
+      requireUnlockedSchema(pdb);
+      requireImpactConfirmed(await propImpactFor(user, partner as never, pdb as never), confirmed === true);
+    }
     await db.transaction(async (tx) => {
-      const pairedId = prop.type === "relation" ? (prop.config as PropConfig)?.relation?.pairedPropId : null;
-      if (pairedId) {
-        const [partner] = await tx.select().from(databaseProps).where(eq(databaseProps.id, pairedId));
-        if (partner?.type === "relation") {
-          const pc = (partner.config ?? {}) as PropConfig;
-          if (pc.relation) await tx.update(databaseProps).set({ config: { ...pc, relation: { ...pc.relation, pairedPropId: null } } }).where(eq(databaseProps.id, partner.id));
-        }
+      if (partner) {
+        await tx.delete(databaseProps).where(eq(databaseProps.id, partner.id));
+        await tableNotify(tx, partner.databasePageId);
+        await recomputeReaders(tx, partner.databasePageId, partner.id, user.workspaceId);
       }
       await tx.delete(databaseProps).where(eq(databaseProps.id, prop.id));
+      if (prop.type === "relation") await recomputeReaders(tx, database.id, prop.id, user.workspaceId);
       await tableNotify(tx, database.id);
       await tx.execute(sql`update pages set props = props - ${prop.id}::text where parent_id = ${database.id} and props ? ${prop.id}::text`);
       await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);

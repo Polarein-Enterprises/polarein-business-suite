@@ -40,7 +40,7 @@ export type PropConfig = {
   uniqueId?: { prefix: string };                       // A–Z0–9, 0–8 chars
   formula?: { text: string; ast: unknown; deps: string[]; type: FType; volatile: boolean; error: string|null; format?: NumberFormat; /** Display only: the cell also shows the formula as an equation. */ latex?: boolean };
   /** `parentItem` / `blockedBy` (L1): the "Parent item" side of sub-items, the "Blocked by" side of dependencies. */
-  relation?: { databaseId: string; pairedPropId: string|null; limit: 1|null; parentItem?: boolean; blockedBy?: boolean; /** Name for the column a new two-way relation ("auto") adds on the target table; not stored. */ pairedName?: string }; // Phase 3
+  relation?: { databaseId: string; pairedPropId: string|null; limit: 1|null; parentItem?: boolean; blockedBy?: boolean; /** Name for the column a new two-way relation ("auto") adds on the target table; not stored. */ pairedName?: string; /** "Allow several" for the other side of a two-way relation: 1 or null; applied on save, not stored here. */ pairedLimit?: 1|null }; // Phase 3
   rollup?: { relationPropId: string; targetPropId: string; fn: CalcFn; filter?: FilterGroup; format?: NumberFormat; /** The target column's type, set on save (a duration target shows hh:mm). */ targetType?: PropType }; // Phase 3
   /** The template every row's table is made from (src/lib/subtable.ts SUBTABLE_TEMPLATES); a new column starts as a checklist. */
   subtable?: { template: string };

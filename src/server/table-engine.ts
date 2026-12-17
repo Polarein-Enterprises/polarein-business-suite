@@ -110,6 +110,11 @@ export function computeRow(row: Row, props: Prop[], ctx: EngineCtx, only?: Set<s
   const rel = ctx.rel;
   for (const p of props) {
     if (!isRollup(p) || (only && !only.has(p.id))) continue;
+    // TB-5 (9): its relation was deleted, so it shows an error whatever audience it reads for.
+    if (!props.some((x) => x.id === p.config.rollup!.relationPropId && x.type === "relation")) {
+      if (mode === "store") computed[p.id] = { error: "The relation this rollup reads was deleted." };
+      continue;
+    }
     if (vol.has(p.id) !== (mode === "volatile")) {
       if (mode === "store") delete computed[p.id];
       continue;

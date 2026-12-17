@@ -12,12 +12,13 @@ import { refresh as refreshRoute, revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Prop, PropConfig } from "@/lib/props/types";
 import { db, schema } from "./db";
+import { nextRowNumbers, recompute } from "./table-engine";
 import { getProps } from "./databases";
-import { AppError, requirePage, requireUnlockedSchema } from "./pages";
+import { AppError, lastSiblingPosition, requirePage, requireUnlockedSchema } from "./pages";
 import { listViewableDatabases, onlyViewable, searchLinkableRows, setRowLinks, viewableRowIds } from "./relations";
 import { getCurrentUser } from "./session";
 
-const { databaseProps, pages } = schema;
+const { databaseProps, pages, rowLinks } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
 async function run<T>(fn: () => Promise<T>, refresh = true): Promise<Result<T>> {
@@ -119,10 +120,62 @@ export async function pasteRelationLinks(databaseId: string, input: z.input<type
   }, false);
 }
 
-/** Searches rows in a related table that the viewer can open. */
-export async function searchRelationTargets(targetDatabaseId: string, query = "") {
+/** Searches rows in a related table that the viewer can open, 30 at a time, leaving out the rows `exclude` (the cell being edited) already links. */
+export async function searchRelationTargets(targetDatabaseId: string, query = "", cursor = 0, exclude?: { rowId: string; propId: string }) {
   const user = await getCurrentUser();
-  return searchLinkableRows(user, uuid.parse(targetDatabaseId), z.string().max(200).parse(query));
+  const ex = exclude ? z.object({ rowId: uuid, propId: uuid }).parse(exclude) : undefined;
+  return searchLinkableRows(user, uuid.parse(targetDatabaseId), z.string().max(200).parse(query), z.number().int().min(0).max(100000).parse(cursor), ex);
+}
+
+/** "Create new row" at the bottom of the picker: a row with this title in the related table, linked from `rowId` (two-way, recomputed). */
+export async function createLinkedRow(rowId: string, propId: string, title: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const rId = uuid.parse(rowId);
+    const pId = uuid.parse(propId);
+    const name = z.string().trim().min(1, "Type a title for the new row.").max(500).parse(title);
+    const [prop] = await db.select().from(databaseProps).where(eq(databaseProps.id, pId));
+    if (!prop || prop.type !== "relation") throw new AppError("NOT_FOUND", "That relation column no longer exists.");
+    const database = await requirePage(user, prop.databasePageId, "edit");
+    if (database.deletedAt) throw new AppError("CONFLICT", "Restore this table from Trash to edit it.");
+    const targetId = (prop.config as PropConfig)?.relation?.databaseId;
+    if (!targetId) throw new AppError("VALIDATION", "Set up this relation's related table first.");
+    const target = await requirePage(user, targetId, "edit");
+    if (target.deletedAt || target.kind !== "database") throw new AppError("CONFLICT", "The related table is in Trash.");
+    const [row] = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, rId), eq(pages.parentId, database.id)));
+    if (!row?.parentId) throw new AppError("VALIDATION", "That row isn't in this table.");
+    const out = await db.transaction(async (tx) => {
+      const [rowNumber] = await nextRowNumbers(tx, target.id, 1);
+      const position = generateKeyBetween(await lastSiblingPosition(target, target.id), null);
+      const [made] = await tx
+        .insert(pages)
+        .values({ workspaceId: user.workspaceId, teamspaceId: target.teamspaceId, ownerId: target.ownerId, parentId: target.id, title: name, props: {}, position, rowNumber, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() })
+        .returning({ id: pages.id, title: pages.title });
+      await recompute(tx, target, [made.id]);
+      const have = await tx.select({ id: rowLinks.toRowId }).from(rowLinks).where(and(eq(rowLinks.propId, pId), eq(rowLinks.fromRowId, rId)));
+      const rel = (prop.config as PropConfig).relation!;
+      const ids = rel.limit === 1 ? [made.id] : [...have.map((h) => h.id), made.id];
+      const rows = await setRowLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, ids, [made.id]);
+      return { made, rows };
+    });
+    refreshRoute();
+    return { row: { id: out.made.id, title: out.made.title }, rows: await onlyViewable(user, out.rows) };
+  }, false);
+}
+
+/**
+ * Impact preview for switching "Allow several" off (TB-5 logic 10, TB-13 `single_link`): how many rows hold more than
+ * one link in this relation column (`side` "this"), or in its paired column on the other table ("other").
+ */
+export async function relationShrinkImpact(propId: string, side: "this" | "other" = "this") {
+  const user = await getCurrentUser();
+  const [prop] = await db.select().from(databaseProps).where(eq(databaseProps.id, uuid.parse(propId)));
+  if (!prop || prop.type !== "relation") return 0;
+  await requirePage(user, prop.databasePageId, "view");
+  const id = side === "this" ? prop.id : (prop.config as PropConfig)?.relation?.pairedPropId;
+  if (!id) return 0;
+  const rows = await db.execute<{ n: string }>(sql`select count(*) as n from (select 1 from row_links l join pages p on p.id = l.to_row_id and p.deleted_at is null where l.prop_id = ${id} group by l.from_row_id having count(*) > 1) x`);
+  return Number([...rows][0]?.n ?? 0);
 }
 
 /** Lists tables in the workspace that the viewer can open, for PropEditor's relation target picker. */

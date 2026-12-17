@@ -17,7 +17,7 @@ import { getCurrentUser } from "@/server/session";
 import { parseSpreadsheetBuffer, SpreadsheetError } from "@/server/spreadsheet";
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
-const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION: 400, CONFLICT: 409 } as const;
+const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION: 400, CONFLICT: 409, LIMIT: 413 } as const;
 const MAX_BODY = MAX_IMPORT_BYTES + 1024 * 1024; // 11 MB: the file plus the form fields
 const TOO_BIG = `Files up to ${MAX_IMPORT_BYTES / 1024 / 1024} MB can be imported.`;
 const query = z.object({
