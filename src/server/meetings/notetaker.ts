@@ -9,7 +9,7 @@
 import { and, eq, isNull, lte, sql } from "drizzle-orm";
 import { botConfigured, botConsentText, dueForDispatch, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
 import { db, schema } from "../db";
-import { MeetingError, requireMeeting, workspaceMeta } from "./core";
+import { MeetingError, notify, requireMeeting, workspaceMeta } from "./core";
 import { botAdapter, BotUnavailable, type BotLine } from "./notetaker-bot";
 import { appendTranscriptSegments, heartbeatMeeting, openRecording, providerFor, stopMeeting } from "./service";
 
@@ -134,7 +134,12 @@ async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) 
   // The bot left (everyone else left, or the meeting ended) or failed.
   const captured = cur.capture;
   if (bot.state === "left") {
-    if (captured) await stopMeeting(null, m.id, "user").catch((e) => console.error("[notetaker] stop", e instanceof Error ? e.message : e));
+    // The call really ended (the bot was told so, or was left alone): stop now, whatever the planned end said. Notes are queued by stopMeeting.
+    if (captured) {
+      const r = await stopMeeting(null, m.id, "user").catch((e) => (console.error("[notetaker] stop", e instanceof Error ? e.message : e), null));
+      if (r && "already" in r && !r.already && !r.notRecorded)
+        await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-ended:${m.id}`, subject: "The meeting ended. Writing the notes now." }).catch(() => undefined);
+    }
     return void (await mutate(m.id, (_c, c) => (c ? { ...c, state: "left", since: nowIso(), error: undefined } : undefined)));
   }
   await mutate(m.id, (_c, c) => (c ? { ...c, state: "failed", error: bot.reason ?? "The notetaker couldn't join.", since: nowIso(), retryAt: c.state === "in_call" || c.capture ? undefined : c.attempts < MAX_AUTO_TRIES ? new Date(now.getTime() + RETRY_MS).toISOString() : undefined } : undefined));

@@ -42,12 +42,12 @@ export function Notetaker({ view, onChanged, fail }: { view: View; onChanged: ()
         {n.label ? (
           <span role="status" className="flex items-center gap-1.5 text-sm text-ink-2">
             <span aria-hidden className={cx("size-2 rounded-full", TONE[n.state!])} />
-            {n.label}
+            {n.state === "in_call" && view.meeting.status === "recording" ? "Joined, transcribing" : n.state === "left" && view.meeting.status === "processing" ? "Ended, writing notes" : n.label}
           </span>
         ) : n.reason ? (
           <span className="text-sm text-ink-3">{n.reason}</span>
         ) : view.meeting.status === "scheduled" ? (
-          <span className="text-sm text-ink-3">Joins a minute before the start</span>
+          <span className="text-sm text-ink-3">{view.meeting.options.autoTranscribe ? `Notetaker joins at ${fmtTime(view.meeting.heldAt, view.timeZone)}` : "Joins a minute before the start"}</span>
         ) : null}
         <span className="ml-auto flex items-center gap-2">
           {n.canRemove && canEdit ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => removeNotetaker(view.id))}>Remove notetaker</Button> : null}

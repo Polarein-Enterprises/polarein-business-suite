@@ -437,7 +437,7 @@ function TabBar({ tabs, value, onChange }: { tabs: { id: Tab; label: string }[];
 /** Dial-in number and the schedule options set when the meeting was planned. */
 function Extras({ m }: { m: View["meeting"] }) {
   const o = m.options;
-  const bits = [o.waitingRoom ? "Waiting room on" : null, o.autoTranscribe ? "Asks to start transcribing" : null, o.reminderMinutes ? `Reminder ${o.reminderMinutes >= 1440 ? "1 day" : `${o.reminderMinutes} min`} before` : null, o.seriesId ? "Part of a repeating series" : null].filter(Boolean);
+  const bits = [o.waitingRoom ? "Waiting room on" : null, o.autoTranscribe ? "Transcribes automatically" : null, o.reminderMinutes ? `Reminder ${o.reminderMinutes >= 1440 ? "1 day" : `${o.reminderMinutes} min`} before` : null, o.seriesId ? "Part of a repeating series" : null].filter(Boolean);
   return (
     <>
       {m.dialIn ? <p className="text-base text-ink">Dial-in: {m.dialIn}</p> : null}

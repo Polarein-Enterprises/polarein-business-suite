@@ -137,6 +137,33 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     assert.equal((await row(a)).status, "processing", "the meeting is stopped and goes on to its summary");
     assert.equal((await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, t.id))).length, 4);
 
+    // Real end: a call that runs past its planned end is not cut, and one that ends early stops at once
+    reset();
+    const long = await plan({ title: "runs long", options: { autoTranscribe: true } }); // autoTranscribe alone asks for the bot (the organisation default is also on here)
+    await nt.notetakerTick(closeTo(0));
+    fake.status = { state: "active" };
+    fake.lines = [{ speaker: "Ana Rao", text: "Still talking.", startMs: 1000, endMs: 2000 }];
+    await nt.notetakerTick(closeTo(1000));
+    await nt.notetakerTick(at(45 * 60_000)); // 15 minutes after the planned end, bot still in the call
+    assert.equal((await row(long)).status, "recording", "not stopped at the planned end");
+    fake.status = { state: "left" };
+    await nt.notetakerTick(at(46 * 60_000));
+    assert.equal((await row(long)).status, "processing", "stopped when the call really ended");
+    assert.ok((await row(long)).endedAt, "ended time is recorded");
+    const [note] = await db.select().from(schema.notifications).where(eq(schema.notifications.pageId, long));
+    assert.ok(note, "the owner is told in the app");
+    await nt.notetakerTick(at(47 * 60_000));
+    assert.equal(fake.joins.length, 1, "never a second bot after the end " + JSON.stringify(fake.joins));
+    const early = await plan({ title: "ends early" });
+    reset();
+    await nt.notetakerTick(closeTo(0));
+    fake.status = { state: "active" };
+    fake.lines = [{ speaker: "Ana Rao", text: "Quick one.", startMs: 1000, endMs: 2000 }];
+    await nt.notetakerTick(closeTo(1000));
+    fake.status = { state: "left" };
+    await nt.notetakerTick(at(5 * 60_000)); // planned end is 30 minutes in
+    assert.equal((await row(early)).status, "processing", "stopped long before the planned end");
+
     // Retries
     reset();
     const r = await plan({ title: "retry" });

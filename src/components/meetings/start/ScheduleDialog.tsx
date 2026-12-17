@@ -238,7 +238,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
           <label className="flex items-start gap-2 text-sm text-ink-2">
             <input type="checkbox" className={checkboxClass} checked={autoTranscribe} onChange={(e) => setAutoTranscribe(e.target.checked)} />
             <span className="inline-flex items-center gap-1">
-              Prompt to transcribe <InfoTip text="Asks you to start transcribing when the meeting begins. You still confirm the recording notice." />
+              Transcribe automatically <InfoTip text="Starts transcribing at the start time with no click: the notetaker joins the call, or your open PBS tab records the microphone if it does not. It stops when the meeting really ends, then writes the notes. Turning this on is your consent to record." />
             </span>
           </label>
       </>

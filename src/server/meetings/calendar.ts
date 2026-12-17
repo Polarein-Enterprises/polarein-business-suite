@@ -11,6 +11,7 @@ import { MeetingError, meetingAudit, requireMeeting, workspaceMeta, type User } 
 import { attendeeEmails, pbsUrl } from "./link";
 import { PLATFORMS, type EventRef, type PlatformCtx } from "./platforms";
 import type { PlatformId } from "../../lib/integrations";
+import { autoStartDue, MIC_NOTICE_LEAD_MS } from "../../lib/meetings/notetaker";
 
 const { meetings, pages, users } = schema;
 type Fetch = typeof fetch;
@@ -138,4 +139,23 @@ export async function dueRecordPrompts(user: User, now = new Date(), opts: { onl
     .orderBy(asc(meetings.heldAt))
     .limit(3);
   return rows.filter(() => user.role !== "guest").map((r) => ({ id: r.id, title: r.title || "Meeting", startsAt: r.heldAt.toISOString() }));
+}
+
+export type AutoItem = { id: string; title: string; startsAt: string; mode: "online" | "in_person"; /** Start the microphone now, with no click. */ start: boolean };
+
+/**
+ * "Transcribe automatically" meetings the person owns that are still planned, from 10 minutes ahead (for the microphone
+ * notice) to their planned end. The owner's open tab starts the microphone itself when `start` is true (see autoStartDue).
+ */
+export async function dueAutoStarts(user: User, now = new Date()): Promise<AutoItem[]> {
+  if (user.role === "guest") return [];
+  const rows = await db
+    .select({ m: meetings, title: pages.title })
+    .from(meetings)
+    .innerJoin(pages, eq(pages.id, meetings.id))
+    .where(and(eq(meetings.ownerUserId, user.id), isNull(pages.deletedAt), eq(meetings.status, "scheduled"), sql`${meetings.options}->>'autoTranscribe' = 'true'`, between(meetings.heldAt, new Date(now.getTime() - 3 * 3600_000), new Date(now.getTime() + MIC_NOTICE_LEAD_MS))))
+    .orderBy(asc(meetings.heldAt))
+    .limit(3);
+  const { settings } = await workspaceMeta(user.workspaceId);
+  return rows.map(({ m, title }) => ({ id: m.id, title: title || "Meeting", startsAt: m.heldAt.toISOString(), mode: m.mode === "in_person" ? "in_person" : "online", start: autoStartDue(now, m, settings) }));
 }

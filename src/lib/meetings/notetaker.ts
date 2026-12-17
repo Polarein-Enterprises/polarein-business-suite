@@ -65,11 +65,31 @@ export const readNt = (options: unknown): Nt | null => {
   return nt && (NT_STATES as readonly string[]).includes(nt.state) ? nt : null;
 };
 
-/** The meeting's switch: its own choice, else the organisation's. */
+/** The meeting's switch: its own choice, else "Transcribe automatically" (the owner asked for it), else the organisation's. */
 export const notetakerWanted = (options: unknown, settings: Pick<MeetingSettings, "notetakerEnabled">) => {
-  const own = (options as { notetaker?: unknown } | null)?.notetaker;
-  return typeof own === "boolean" ? own : settings.notetakerEnabled;
+  const o = options as { notetaker?: unknown; autoTranscribe?: unknown } | null;
+  if (typeof o?.notetaker === "boolean") return o.notetaker;
+  return o?.autoTranscribe === true ? true : settings.notetakerEnabled;
 };
+
+/** Browser fallback: how long after the start the owner's open tab waits for the bot before it records the microphone itself. */
+export const BOT_WAIT_MS = 60_000;
+/** The microphone notice shows this long before an automatic start. */
+export const MIC_NOTICE_LEAD_MS = 10 * 60_000;
+
+/**
+ * The owner's open PBS tab starts the microphone by itself (no click) when the meeting is set to transcribe automatically,
+ * its start time has come, and no bot is expected to take it: no bot service or switch off, or the bot had BOT_WAIT_MS and still
+ * has not joined (a failed bot does not need the wait). The meeting is still "scheduled" here, so nobody records it yet.
+ */
+export function autoStartDue(now: Date, m: DueInput, settings: Pick<MeetingSettings, "notetakerEnabled">, bot: { configured: boolean; platforms?: BotPlatforms } = { configured: botConfigured() }): boolean {
+  if (m.status !== "scheduled" || (m.options as { autoTranscribe?: unknown } | null)?.autoTranscribe !== true) return false;
+  const late = now.getTime() - m.heldAt.getTime();
+  if (late < 0) return false;
+  const nt = readNt(m.options);
+  const botExpected = bot.configured && !noBotReason(m, settings, bot.platforms) && !(nt?.state === "failed" && nt.attempts >= MAX_AUTO_TRIES);
+  return botExpected ? late >= BOT_WAIT_MS : true;
+}
 
 export type DueInput = { status: string; mode: string; platform: string; joinUrl: string | null; heldAt: Date; scheduledEnd: Date | null; options: unknown };
 /** Why a meeting gets no bot (null: it gets one). In-person, phone and link-less meetings never do. */

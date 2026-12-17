@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MEETING_DEFAULTS } from "./settings";
-import { botConfigured, dueForDispatch, LEAD_MS, MAX_AUTO_TRIES, noBotReason, notetakerView, notetakerWanted, overdue, readNt, type DueInput, type Nt } from "./notetaker";
+import { autoStartDue, BOT_WAIT_MS, botConfigured, dueForDispatch, LEAD_MS, MAX_AUTO_TRIES, noBotReason, notetakerView, notetakerWanted, overdue, readNt, type DueInput, type Nt } from "./notetaker";
 
 test("notetaker is off by default; needs VEXA_API_URL", () => {
   assert.equal(MEETING_DEFAULTS.notetakerEnabled, false);
@@ -74,4 +74,30 @@ test("what the meeting page shows: state label, Retry only when it can, Remove o
   assert.equal(v({ status: "ready", options: { nt: nt({ state: "left" }) } }).canRetry, false);
   assert.equal(v({ mode: "in_person", joinUrl: null }).eligible, false);
   assert.equal(readNt({ nt: { state: "bogus" } }), null);
+});
+
+test("Transcribe automatically asks for the bot unless the meeting's own switch says no", () => {
+  assert.equal(notetakerWanted({ autoTranscribe: true }, off), true);
+  assert.equal(notetakerWanted({ autoTranscribe: true, notetaker: false }, on), false);
+  assert.equal(dueForDispatch(at(0), meet({ options: { autoTranscribe: true } }), off), true);
+});
+
+test("browser fallback: waits a minute for the bot, starts at once when no bot is expected, never without the setting", () => {
+  const auto = meet({ options: { autoTranscribe: true } });
+  const bot = { configured: true };
+  assert.equal(autoStartDue(at(-1000), auto, on, bot), false, "before the start time");
+  assert.equal(autoStartDue(at(0), auto, on, bot), false, "the bot gets its minute");
+  assert.equal(autoStartDue(at(BOT_WAIT_MS), auto, on, bot), true, "bot has not joined after a minute");
+  assert.equal(autoStartDue(at(0), auto, on, { configured: false }), true, "no bot service: start at once");
+  assert.equal(autoStartDue(at(0), meet({ options: { autoTranscribe: true, notetaker: false } }), on, bot), true, "bot switched off");
+  assert.equal(autoStartDue(at(0), meet({ mode: "in_person", joinUrl: null, options: { autoTranscribe: true } }), on, bot), true, "in person has no bot");
+  assert.equal(autoStartDue(at(0), meet({ options: { autoTranscribe: true, nt: nt({ attempts: MAX_AUTO_TRIES }) } }), on, bot), true, "the bot gave up");
+  assert.equal(autoStartDue(at(BOT_WAIT_MS), meet(), on, bot), false, "no autoTranscribe: only ever a prompt");
+  assert.equal(autoStartDue(at(BOT_WAIT_MS), meet({ status: "recording", options: { autoTranscribe: true } }), on, bot), false, "already taken");
+});
+
+test("the bot's call keeps going past the planned end; only a real end or the backstop stops it", () => {
+  // The bot already in the call is never judged by the planned end (overdue only judges a bot not let in).
+  assert.equal(overdue(at(45 * 60_000), meet()), false);
+  assert.equal(dueForDispatch(at(45 * 60_000), meet({ status: "recording" }), on), false, "never sent a second bot");
 });
