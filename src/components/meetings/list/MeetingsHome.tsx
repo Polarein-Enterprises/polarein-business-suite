@@ -120,6 +120,8 @@ export function MeetingsHome({
   const [platform, setPlatform] = usePlatformChoice(ctx.defaultPlatform);
   const [dialog, setDialog] = useState<"start" | "schedule" | "upload" | null>(startContext ? "start" : scheduleContext ? "schedule" : openDialog);
   const [page, setPage] = useState(initial);
+  // router.refresh() (after Schedule, Cancel, ...) hands down a new first page: show it.
+  useEffect(() => setPage(initial), [initial]);
   const [more, setMore] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const [tabPick, setTabPick] = useState<"upcoming" | "past" | null>(null);
   const [q, setQ] = useState("");

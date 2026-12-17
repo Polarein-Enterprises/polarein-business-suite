@@ -27,7 +27,7 @@ export function Popover({ trigger, children, side = "bottom", align = "start", c
           align={align}
           sideOffset={6}
           collisionPadding={12}
-          className={cx("pop-in z-50 w-80 max-w-[calc(100vw-24px)] rounded-md bg-overlay p-4 text-sm text-ink shadow-md", className)}
+          className={cx("pop-in z-50 w-80 max-w-[calc(100vw-24px)] max-h-(--radix-popover-content-available-height) overflow-y-auto rounded-md bg-overlay p-4 text-sm text-ink shadow-md", className)}
         >
           {children}
         </RP.Content>
