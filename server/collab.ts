@@ -22,6 +22,7 @@ import * as Y from "yjs";
 import { readWorkspaceSettings } from "../src/lib/appearance";
 import { verifyCollabToken } from "../src/lib/collab-token";
 import { STAT_SQL, statParams } from "../src/lib/page-events";
+import { syncActionDone } from "./meeting-actions-sync";
 import { notifyMentions } from "./notify-mentions";
 
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 5 });
@@ -118,6 +119,8 @@ const server = new Server({
     for (const u of uids) await sql.unsafe(STAT_SQL.edit, statParams(documentName, u, "edit")).catch((e) => console.error("[analytics]", e));
     // WS-7 mention notifications (server/notify-mentions.ts). A failed notice must never fail the save.
     await notifyMentions(sql, documentName, document).catch((e) => console.error("[mentions]", e));
+    // 7.3 a ticked action item on a meeting's notes page is done in its Action items tab (server/meeting-actions-sync.ts).
+    await syncActionDone(sql, documentName, document).catch((e) => console.error("[actions]", e));
     // Everyone has left: the session is idle, keep what they did. Otherwise throttle.
     if (document.getConnectionsCount() === 0) await snapshot(documentName);
     else await scheduleSnapshot(documentName);

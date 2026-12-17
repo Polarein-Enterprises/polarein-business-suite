@@ -7,7 +7,7 @@
  */
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { addActionItem, listActionItems, listTaskTargets, sendActionItems, updateActionItem } from "@/server/meeting-actions";
+import { addActionItem, listActionItems, listTaskTargets, sendActionItems, setActionDone, updateActionItem } from "@/server/meeting-actions";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
@@ -38,6 +38,10 @@ export function ActionItems({ view, people, startOf, onJump, notify, fail }: { v
     setRows((rs) => rs?.map((r) => (r.item.id === id ? { ...r, item: { ...r.item, ...p } } : r)) ?? rs);
     if ((await act(updateActionItem(id, p), fail)) === undefined) void load();
   };
+  const tick = async (id: string, done: boolean) => {
+    setRows((rs) => rs?.map((r) => (r.item.id === id ? { ...r, item: { ...r.item, doneAt: done ? new Date() : null } } : r)) ?? rs);
+    if ((await act(setActionDone(id, done), fail)) === undefined) void load();
+  };
   const add = async () => {
     const row = await act(addActionItem(view.id, { text: "New action item" }), fail);
     if (row) await load();
@@ -58,7 +62,17 @@ export function ActionItems({ view, people, startOf, onJump, notify, fail }: { v
       <li key={item.id} className={cx("flex flex-wrap items-start gap-x-2 gap-y-1 border-b border-line-faint py-2", item.status === "dismissed" && "opacity-60")}>
         <input
           type="checkbox"
+          aria-label={`Done: ${item.text}`}
+          title="Done"
+          disabled={!canEdit}
+          checked={Boolean(item.doneAt)}
+          onChange={(e) => void tick(item.id, e.target.checked)}
+          className="mt-2 size-4 rounded-full accent-(--color-accent)"
+        />
+        <input
+          type="checkbox"
           aria-label={`Select ${item.text}`}
+          title="Select to send"
           disabled={off}
           checked={picked.has(item.id)}
           onChange={(e) => setPicked((s) => (e.target.checked ? new Set(s).add(item.id) : new Set([...s].filter((x) => x !== item.id))))}
@@ -73,7 +87,7 @@ export function ActionItems({ view, people, startOf, onJump, notify, fail }: { v
             aria-label="Action item"
             onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== item.text && void patch(item.id, { text: e.target.value.trim() })}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            className={cx(cell, "w-full text-base")}
+            className={cx(cell, "w-full text-base", item.doneAt && "text-ink-3 line-through")}
           />
           <span className="flex flex-wrap items-center gap-x-2 px-1.5 text-xs text-ink-3">
             {item.source === "ai" ? "From the notes" : "Added by hand"}

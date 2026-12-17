@@ -4,7 +4,7 @@
  * Only this meeting's content goes to Claude; a linked page's title is left out when it sits under a restricted
  * page (the salary tables), and nothing else from the workspace is sent.
  */
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -15,7 +15,8 @@ import { notesBlocks } from "../../lib/meetings/notes-page";
 import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
 import { cleanValue } from "../../lib/props/registry";
 import type { Prop } from "../../lib/props/types";
-import { appendBlocks, type AppendBlock } from "../collab-append";
+import { setChecks } from "../../lib/meetings/action-blocks";
+import { appendBlocks, withDoc, type AppendBlock } from "../collab-append";
 import { db, schema } from "../db";
 import { loadProps, nextRowNumbers, recompute } from "../table-engine";
 import { aiConfigured, callTool, ClaudeError } from "./ai";
@@ -172,13 +173,27 @@ export async function runSummary(summaryId: string, attempt: number) {
 export async function writeNotesPage(meetingId: string, ctx: Awaited<ReturnType<typeof contextFor>>, parsed: ReturnType<typeof parseNotes>) {
   try {
     const [row] = await db.select({ title: pages.title, props: pages.props }).from(pages).where(eq(pages.id, meetingId));
-    const blocks = notesBlocks(parsed, { title: row?.title || parsed.title || "", heldAt: ctx.m.heldAt, timeZone: ctx.facts.timeZone, link: { meetingId, startOf: (id) => ctx.segs.find((x) => x.id === id)?.startMs } });
+    const { people, members } = await notesPeople(meetingId, ctx.m.workspaceId);
+    const blocks = notesBlocks({ ...parsed, actionItems: await notesActions(meetingId) }, { title: row?.title || parsed.title || "", heldAt: ctx.m.heldAt, timeZone: ctx.facts.timeZone, people, members, link: { meetingId, startOf: (id) => ctx.segs.find((x) => x.id === id)?.startMs } });
     await db.execute(sql`insert into page_versions (page_id, state, editor_ids) select page_id, state, '{}'::uuid[] from page_docs where page_id = ${meetingId}`);
     await appendBlocks(meetingId, blocks, true);
     await db.update(pages).set({ props: { ...(row?.props ?? {}), notesAt: Date.now() } }).where(eq(pages.id, meetingId));
   } catch (e) {
     console.error("[meetings] the notes page couldn't be written:", (e as Error).message);
   }
+}
+
+/** The meeting's live action items as the notes page lists them: stored ids (the box is linked to the item), done ticks, owners. */
+export async function notesActions(meetingId: string) {
+  const items = await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`);
+  return items.map((i) => ({ id: i.id, text: i.text, ownerName: i.ownerName, ownerUserId: i.ownerUserId, dueText: i.dueText, dueDate: i.dueDate, done: Boolean(i.doneAt), segmentIds: i.sourceSegmentIds }));
+}
+
+/** People an @name in the notes may become a chip for: the attendees, then the workspace's active members. Nobody else. */
+export async function notesPeople(meetingId: string, workspaceId: string) {
+  const att = await db.select({ id: meetingAttendees.userId, name: meetingAttendees.displayName }).from(meetingAttendees).where(and(eq(meetingAttendees.meetingId, meetingId), isNotNull(meetingAttendees.userId)));
+  const members = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.workspaceId, workspaceId), eq(users.active, true)));
+  return { people: att.map((a) => ({ id: a.id!, name: a.name })), members };
 }
 
 /** Meetings summarised before the notes became a page: write their page from the stored summary (once; run at worker start). */
@@ -191,13 +206,12 @@ export async function backfillNotesPages() {
     .where(and(eq(meetingSummaries.isCurrent, true), eq(meetingSummaries.status, "ready"), ne(meetingSummaries.trigger, "manual"), isNull(pages.deletedAt), sql`${pages.props}->>'notesAt' is null`))
     .limit(200);
   for (const r of rows) {
-    const items = await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, r.s.meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`);
     const { timeZone } = await workspaceMeta(r.ws);
     const facts = [...r.s.sections.flatMap((x) => x.items), ...r.s.followUps.map((q) => ({ ...q, text: `Follow-up: ${q.text}` }))];
     const segs = await db.select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, r.s.meetingId));
     const starts = new Map(segs.map((x) => [x.id, x.startMs]));
     const topics = r.s.topics.length ? r.s.topics : [{ title: "Summary", points: r.s.keyPoints }];
-    const blocks = notesBlocks({ topics, decisions: r.s.decisions, keyFacts: facts, openQuestions: r.s.openQuestions, actionItems: items.map((i) => ({ text: i.text, ownerName: i.ownerName, dueText: i.dueText, dueDate: i.dueDate })) }, { title: r.title, heldAt: r.heldAt, timeZone, link: { meetingId: r.s.meetingId, startOf: (id) => starts.get(id) } });
+    const blocks = notesBlocks({ topics, decisions: r.s.decisions, keyFacts: facts, openQuestions: r.s.openQuestions, actionItems: await notesActions(r.s.meetingId) }, { title: r.title, heldAt: r.heldAt, timeZone, ...(await notesPeople(r.s.meetingId, r.ws)), link: { meetingId: r.s.meetingId, startOf: (id) => starts.get(id) } });
     await appendBlocks(r.s.meetingId, blocks, true);
     await db.update(pages).set({ props: sql`coalesce(${pages.props}, '{}'::jsonb) || ${JSON.stringify({ notesAt: Date.now() })}::jsonb` }).where(eq(pages.id, r.s.meetingId));
   }
@@ -221,16 +235,22 @@ async function saveSummary(s: typeof meetingSummaries.$inferSelect, ctx: Awaited
       .update(meetingSummaries)
       .set({ status: "ready", isCurrent: true, overview: parsed.overview, keyPoints: [...parsed.keyPoints, ...carried.keyPoints], decisions: [...parsed.decisions, ...carried.decisions], noteKind: ctx.facts.noteKind ?? null, title: parsed.title, tldr: parsed.tldr, topics: [...parsed.topics, ...carried.topics], openQuestions: [...parsed.openQuestions, ...carried.openQuestions], followUps: parsed.followUps, sections: parsed.sections, inputHash: ctx.inputHash, inputTokens: usage.input_tokens ?? null, outputTokens: usage.output_tokens ?? null, cachedTokens: usage.cache_read_input_tokens ?? null, error: null, finishedAt: new Date(), updatedAt: new Date() })
       .where(eq(meetingSummaries.id, s.id));
-    // Regenerating (logic 8): sent, dismissed and person items stay; older proposed AI items are replaced; a new item
-    // that matches a kept one (same owner or none, 80% of the same words) is skipped.
+    // Regenerating (logic 8): a new item that matches an existing one (same owner or none, 80% of the same words) keeps
+    // that row, so its id, done tick and any edit stay; sent, dismissed and person items stay; only older proposed AI
+    // items that nothing matches are replaced.
     const existing = await tx.select().from(meetingActionItems).where(eq(meetingActionItems.meetingId, s.meetingId)).orderBy(sql`${meetingActionItems.position} collate "C"`);
-    const stale = existing.filter((i) => i.source === "ai" && i.status === "proposed");
-    if (stale.length) await tx.delete(meetingActionItems).where(inArray(meetingActionItems.id, stale.map((i) => i.id)));
-    const kept = existing.filter((i) => !stale.includes(i));
-    let pos = kept.at(-1)?.position ?? null;
+    const matched = new Set<string>();
+    const fresh: { a: (typeof parsed.actionItems)[number]; owner: string | null }[] = [];
     for (const a of parsed.actionItems) {
       const owner = matchActionOwner(a.ownerName, people);
-      if (kept.some((k) => (!k.ownerUserId || !owner || k.ownerUserId === owner) && wordOverlap(a.text, k.text) >= 0.8)) continue;
+      const m = existing.find((k) => !matched.has(k.id) && (!k.ownerUserId || !owner || k.ownerUserId === owner) && wordOverlap(a.text, k.text) >= 0.8);
+      if (m) matched.add(m.id);
+      else fresh.push({ a, owner });
+    }
+    const stale = existing.filter((i) => i.source === "ai" && i.status === "proposed" && !i.doneAt && !matched.has(i.id));
+    if (stale.length) await tx.delete(meetingActionItems).where(inArray(meetingActionItems.id, stale.map((i) => i.id)));
+    let pos = existing.filter((i) => !stale.includes(i)).at(-1)?.position ?? null;
+    for (const { a, owner } of fresh) {
       pos = generateKeyBetween(pos, null);
       await tx.insert(meetingActionItems).values({ meetingId: s.meetingId, summaryId: s.id, source: "ai", text: a.text, detail: a.detail, ownerUserId: owner, ownerName: a.ownerName, dueDate: a.dueDate, dueText: a.dueText, priority: a.priority, projectHint: a.projectHint, sourceStartMs: a.segmentIds.length ? (ctx.segs.find((x) => x.id === a.segmentIds[0])?.startMs ?? null) : null, sourceSegmentIds: a.segmentIds, position: pos });
     }
@@ -422,6 +442,21 @@ export async function listActionItems(user: User, meetingId: string) {
     .leftJoin(pages, eq(pages.id, meetingActionItems.taskRowId))
     .where(eq(meetingActionItems.meetingId, meetingId))
     .orderBy(sql`${meetingActionItems.position} collate "C"`);
+}
+
+/**
+ * Ticks an action item done (or not) from the Action items tab: the database first, then the check boxes on the notes page
+ * (collab merges it live). If the page can't be reached the tick is undone, so the tab and the page never disagree.
+ */
+export async function setActionDone(user: User, itemId: string, done: boolean) {
+  const [i] = await db.select().from(meetingActionItems).where(eq(meetingActionItems.id, uuid.parse(itemId)));
+  if (!i) throw new MeetingError("NOT_FOUND", "This action item is gone.");
+  await requireMeeting(user, i.meetingId, "edit", "action_items");
+  await db.update(meetingActionItems).set({ doneAt: done ? new Date() : null, doneBy: done ? user.id : null, updatedAt: new Date() }).where(eq(meetingActionItems.id, i.id));
+  await withDoc(i.meetingId, (doc) => setChecks(doc, new Map([[i.id, done]]))).catch(async () => {
+    await db.update(meetingActionItems).set({ doneAt: i.doneAt, doneBy: i.doneBy }).where(eq(meetingActionItems.id, i.id));
+    throw new MeetingError("CONFLICT", "The notes page couldn't be reached, so this wasn't changed. Try again.");
+  });
 }
 
 export async function addActionItem(user: User, meetingId: string, raw: unknown) {

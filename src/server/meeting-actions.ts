@@ -162,6 +162,7 @@ export const copySummaryToPage = async (id: string, pageId?: string | null) => r
 export const listActionItems = async (id: string) => run((u) => sum.listActionItems(u, id));
 export const addActionItem = async (id: string, input: unknown) => run((u) => sum.addActionItem(u, id, input));
 export const updateActionItem = async (itemId: string, patch: unknown) => run((u) => sum.updateActionItem(u, itemId, patch));
+export const setActionDone = async (itemId: string, done: boolean) => run((u) => sum.setActionDone(u, itemId, done));
 export const sendActionItems = async (id: string, itemIds: string[], targetId: string) => run((u) => sum.sendActionItems(u, id, itemIds, targetId));
 /* Action items to each teamspace's task table (phase D) */
 export const reviewActionItems = async (id: string) => run((u) => tasks.reviewActionItems(u, id));
