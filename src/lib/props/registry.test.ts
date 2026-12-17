@@ -139,3 +139,11 @@ test("relation config keeps the name for a new two-way partner (trimmed) so the 
   const c = parseConfig("relation", { relation: { databaseId: "11111111-1111-4111-8111-111111111111", pairedPropId: "auto", limit: null, pairedName: "  Tasks " } });
   assert.equal(c.relation?.pairedName, "Tasks");
 });
+
+test("Created by shows the form's name for rows a form made, the person otherwise", () => {
+  const p = prop("created_by");
+  const people = new Map([["u1", { name: "Aman" }]]);
+  const row = (meta: AnyRow["meta"]): AnyRow => ({ id: "r", title: "", props: {}, meta });
+  assert.equal(textOf(p, valueOf(row({ createdBy: "u1" }), p), { people }), "Aman");
+  assert.equal(textOf(p, valueOf(row({ createdBy: "u1", createdVia: "Form: Bug report" }), p), { people }), "Form: Bug report");
+});

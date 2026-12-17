@@ -57,7 +57,7 @@ export type PropConfig = {
   button?: { label: string; actions: unknown[] };                                         // Phase 4
 };
 export type Prop = { id: string; name: string; type: PropType; options: PropOption[]; config: PropConfig; description: string|null };
-export type RowMeta = { createdAt: string; createdBy: string; editedAt: string|null; editedBy: string|null; number: number|null };
+export type RowMeta = { createdAt: string; createdBy: string; createdVia?: string | null; editedAt: string|null; editedBy: string|null; number: number|null };
 export type Row = { id: string; title: string; props: Record<string, unknown>; computed: Record<string, unknown>; meta: RowMeta };
 export type CalcFn = "count_all"|"count_values"|"count_unique"|"count_empty"|"count_not_empty"|"percent_empty"|"percent_not_empty"
   |"sum"|"average"|"median"|"min"|"max"|"range"|"earliest"|"latest"|"date_range"|"checked"|"unchecked"|"percent_checked"|"percent_unchecked"|"show_original"|"show_unique";

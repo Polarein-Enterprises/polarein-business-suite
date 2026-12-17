@@ -771,10 +771,10 @@ export const REGISTRY: Record<PropType, PropDef> = {
     group: "auto",
     editable: false,
     valueSchema: z.string(),
-    read: meta("createdBy"),
-    text: (_, v, ctx) => (typeof v === "string" ? names([v], ctx) : ""),
+    read: (row) => row.meta?.createdVia ?? row.meta?.createdBy ?? null,
+    text: (_, v, ctx) => (typeof v === "string" ? (v.startsWith("Form: ") ? v : names([v], ctx)) : ""),
     ops: LIST_OPS,
-    toFormula: (_, v, ctx) => (typeof v === "string" ? { id: v, name: ctx?.people?.get(v)?.name ?? "" } : null),
+    toFormula: (_, v, ctx) => (typeof v === "string" ? { id: v, name: v.startsWith("Form: ") ? v : (ctx?.people?.get(v)?.name ?? "") } : null),
     defaultWidth: 160,
   }),
   edited_by: def({

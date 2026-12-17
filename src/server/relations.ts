@@ -17,7 +17,7 @@ import { attachSubtables } from "./subtable";
 import { attachStatusHistory } from "./more-types";
 import { nextRowNumbers, recompute, withOnRead, type EngineCtx } from "./table-engine";
 
-const { pages, databaseProps, rowLinks, pageShares } = schema;
+const { pages, databaseProps, rowLinks, pageShares, pageOrigins, databaseForms } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
 
 export type LinkItem = { id: string; title: string; restricted?: boolean };
@@ -79,7 +79,20 @@ export async function onlyViewable<T extends { id: string }>(user: CurrentUser, 
 export async function withReadValues<R extends Row>(user: CurrentUser, databaseId: string, rows: R[], props: Prop[], people: { id: string; name: string }[], now = new Date()): Promise<R[]> {
   const ctx: EngineCtx = { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now };
   // Sub-table counts go in before the on-read pass, so formulas over them see them.
-  return withOnRead(db, databaseId, await attachStatusHistory(await attachSubtables(rows, props), props), props, ctx, (targets) => viewableRowIds(user, targets));
+  return withOnRead(db, databaseId, await attachFormOrigins(await attachStatusHistory(await attachSubtables(rows, props), props), props), props, ctx, (targets) => viewableRowIds(user, targets));
+}
+
+/** Rows made by a form show "Form: <name>" in their Created by column (the origin is in page_origins). Skipped when the table has no such column. */
+async function attachFormOrigins<R extends Row>(rows: R[], props: Prop[]): Promise<R[]> {
+  if (!rows.length || !props.some((p) => p.type === "created_by")) return rows;
+  const found = await db
+    .select({ id: pageOrigins.pageId, name: databaseForms.name })
+    .from(pageOrigins)
+    .innerJoin(databaseForms, eq(databaseForms.id, pageOrigins.sourceId))
+    .where(and(eq(pageOrigins.source, "form"), inArray(pageOrigins.pageId, rows.map((r) => r.id))));
+  if (!found.length) return rows;
+  const via = new Map(found.map((f) => [f.id, `Form: ${f.name}`]));
+  return rows.map((r) => (via.has(r.id) ? { ...r, meta: { ...r.meta, createdVia: via.get(r.id)! } } : r));
 }
 
 /**
