@@ -846,11 +846,19 @@ export const parseConfig = (type: PropType, raw: unknown): PropConfig => {
   const icon = (raw as { icon?: unknown } | null)?.icon; // every type can carry a label icon
   return typeof icon === "string" && isIconEmojiValue(icon) ? { ...c, icon } : c;
 };
+const DATE_TYPES = new Set<string>(["date", "created_time", "edited_time"]);
+/** Rollups say Min/Max for dates too; rollups saved as earliest/latest read as min/max. */
+export const rollupFn = (fn: CalcFn): CalcFn => (fn === "earliest" ? "min" : fn === "latest" ? "max" : fn);
+/** The calculation to run on a date column for a rollup's min/max (earliest/latest underneath). */
+export function rollupCalcFn(fn: CalcFn, target: AnyProp): CalcFn {
+  const f = rollupFn(fn);
+  return (f === "min" || f === "max") && DATE_TYPES.has(asTypeOf(target)) ? (f === "min" ? "earliest" : "latest") : f;
+}
 /** The result type a formula or rollup's values are filtered and totalled as. */
 function asType(p: AnyProp): PropType {
   if (p.type === "rollup") {
     const fn = p.config?.rollup?.fn;
-    if (fn === "earliest" || fn === "latest") return "date";
+    if (fn === "earliest" || fn === "latest" || ((fn === "min" || fn === "max") && DATE_TYPES.has(p.config?.rollup?.targetType ?? ""))) return "date";
     if (fn === "show_original" || fn === "show_unique") return "multi_select";
     return "number";
   }
@@ -861,11 +869,11 @@ export const opsOf = (p: AnyProp) => REGISTRY[p.type === "formula" || p.type ===
 export const calcsOf = (p: AnyProp) => REGISTRY[p.type === "formula" || p.type === "rollup" ? asType(p) : p.type].calcs;
 /**
  * TB-6 (2): what a rollup may calculate on a property. Every type can count (all rows, or filled cells); a number
- * (or a formula or rollup giving one) adds sum, average, min, max; a date adds earliest and latest; a checkbox its
+ * (or a formula or rollup giving one) adds sum, average, min, max; a date adds min and max (earliest and latest dates); a checkbox its
  * checked counts. Text and status can only count (a status rollup narrows with its filter). Lists of values are always allowed.
  */
 export function rollupFnsFor(target: AnyProp): CalcFn[] {
-  const own = calcsOf(target).filter((f) => !(f === "percent_checked" && asTypeOf(target) !== "checkbox"));
+  const own = calcsOf(target).filter((f) => !(f === "percent_checked" && asTypeOf(target) !== "checkbox")).map(rollupFn);
   return [...new Set<CalcFn>(["count_all", "count_values", ...own, "show_original", "show_unique"])];
 }
 const asTypeOf = (p: AnyProp) => (p.type === "formula" || p.type === "rollup" ? asType(p) : p.type);

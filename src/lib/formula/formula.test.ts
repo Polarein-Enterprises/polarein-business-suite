@@ -433,3 +433,18 @@ test("formulaToLatex: display-only equation from the AST", async () => {
   assert.equal(tex("sqrt(2) / 4"), "\\frac{\\sqrt{2}}{4}");
   assert.equal(tex("2 ^ 3"), "2^{3}");
 });
+
+test("17 Dec review: column references, date arithmetic and nested calls", () => {
+  const D0 = { due: D("2026-12-20") };
+  assert.equal(run("{Basic} * 2", { basic: 21 }), 42);
+  assert.equal(run('prop("Basic") * 2', { basic: 21 }), 42);
+  assert.deepEqual(run('dateAdd({Due}, 3, "days")', D0), D("2026-12-23"));
+  assert.deepEqual(run('dateSubtract({Due}, 1, "weeks")', D0), D("2026-12-13"));
+  // add() takes numbers and text, not dates: the error says what to use instead
+  assert.match(errs("add({Due}, 3)")[0]?.message ?? "", /dateAdd/);
+  // nested calls
+  assert.equal(run('if(dateBetween(now(), {Due}, "days") > 3, "late", "ok")', D0), "ok");
+  assert.equal(run('if(dateBetween(now(), {Due}, "days") > 3, "late", "ok")', { due: D("2026-12-01") }), "late");
+  assert.equal(run('if(not empty({Due}), if(dateBetween({Due}, now(), "days") > 3, "far", "soon"), "none")', D0), "far");
+  assert.equal(run('round(max({Basic}, abs(-3)) * 1.5)', { basic: 2 }), 5);
+});

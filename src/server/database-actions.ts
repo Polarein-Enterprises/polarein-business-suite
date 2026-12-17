@@ -14,7 +14,7 @@ import { cleanValue, convertColumn, OPTION_COLORS, PROP_TYPES, type Prop } from 
 import { renameImpact } from "@/lib/prop-impact";
 import { BUILTIN_TEMPLATES, instantiate, type DefConfig, type Definition } from "@/lib/db-templates";
 import { uniquePropName } from "@/lib/props/names";
-import { defaultOptions, descriptionSchema, parseConfig, REGISTRY, rollupFnsFor } from "@/lib/props/registry";
+import { defaultOptions, descriptionSchema, parseConfig, REGISTRY, rollupFn, rollupFnsFor } from "@/lib/props/registry";
 import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { ACTOR_TYPES } from "@/lib/props/more";
 import { bindActor } from "./more-types";
@@ -95,7 +95,7 @@ function compiledConfig(type: Prop["type"], config: PropConfig | undefined, prop
     // TB-6 (2): the calculation has to suit the property (sum of text, earliest of a number: refused).
     const rel = (props as { id: string; related?: Prop[] }[]).find((p) => p.id === r.relationPropId)?.related;
     const target = rel?.find((p) => p.id === r.targetPropId);
-    if (target && !rollupFnsFor(target).includes(r.fn)) throw new AppError("VALIDATION", `${target.name} can't be calculated as ${CALC_LABEL[r.fn].toLowerCase()}. Pick one of: ${rollupFnsFor(target).filter((f) => f !== "show_original" && f !== "show_unique").map((f) => CALC_LABEL[f].toLowerCase()).join(", ")}.`);
+    if (target && !rollupFnsFor(target).includes(rollupFn(r.fn))) throw new AppError("VALIDATION", `${target.name} can't be calculated as ${CALC_LABEL[r.fn].toLowerCase()}. Pick one of: ${rollupFnsFor(target).filter((f) => f !== "show_original" && f !== "show_unique").map((f) => CALC_LABEL[f].toLowerCase()).join(", ")}.`);
   }
   return parseConfig(type, c);
 }

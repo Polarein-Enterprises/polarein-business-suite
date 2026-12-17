@@ -171,7 +171,8 @@ test("rollup average, min, max, median, latest and earliest over linked rows (an
   assert.equal(rollupValue(roll("min", "amt"), linked, targetProps, ctx), 10);
   assert.equal(rollupValue(roll("max", "amt"), linked, targetProps, ctx), 60);
   assert.equal(rollupValue(roll("median", "amt"), linked, targetProps, ctx), 20);
-  assert.deepEqual(rollupValue(roll("latest", "d"), linked, targetProps, ctx), { type: "date", start: "2026-12-09", time: false });
-  assert.deepEqual(rollupValue(roll("earliest", "d"), linked, targetProps, ctx), { type: "date", start: "2026-12-01", time: false });
+  // Dates: Min/Max give the earliest/latest date; rollups saved as earliest/latest keep working.
+  for (const fn of ["max", "latest"] as const) assert.deepEqual(rollupValue(roll(fn, "d"), linked, targetProps, ctx), { type: "date", start: "2026-12-09", time: false }, fn);
+  for (const fn of ["min", "earliest"] as const) assert.deepEqual(rollupValue(roll(fn, "d"), linked, targetProps, ctx), { type: "date", start: "2026-12-01", time: false }, fn);
   assert.equal(rollupValue(roll("average", "amt"), [], targetProps, ctx), null);
 });

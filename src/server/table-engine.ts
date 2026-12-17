@@ -17,7 +17,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { principalLevels, type Level } from "@/lib/access";
 import { compile, evaluate, formulaConfig } from "@/lib/formula";
 import type { DefConfig } from "@/lib/db-templates";
-import { REGISTRY, textOf, valueOf } from "@/lib/props/registry";
+import { REGISTRY, rollupCalcFn, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropConfig, Row } from "@/lib/props/types";
 import { deriveTitle, isDerived, parseTemplate, primaryOf } from "@/lib/title";
 import { calculate, compileFilter, type ViewCtx } from "@/lib/views/apply";
@@ -528,9 +528,10 @@ export function rollupResult(p: Prop, linked: Row[], targetProps: Prop[], ctx: E
     if (hidden) vals.push(...Array<string>(r.fn === "show_unique" ? 1 : hidden).fill("Restricted row"));
     return { value: (r.fn === "show_unique" ? [...new Set(vals)] : vals).slice(0, 500), skipped: 0 };
   }
-  const v = calculate(r.fn, rows, target, vctx);
-  const skipped = SKIPS_ERRORS.has(r.fn) ? rows.filter((row) => isErr(row.computed?.[target.id])).length : 0;
-  return { value: (r.fn === "earliest" || r.fn === "latest") && typeof v === "string" ? { type: "date", start: v, time: false } : v, skipped };
+  const fn = rollupCalcFn(r.fn, target);
+  const v = calculate(fn, rows, target, vctx);
+  const skipped = SKIPS_ERRORS.has(fn) ? rows.filter((row) => isErr(row.computed?.[target.id])).length : 0;
+  return { value: (fn === "earliest" || fn === "latest") && typeof v === "string" ? { type: "date", start: v, time: false } : v, skipped };
 }
 const SKIPS_ERRORS = new Set(["sum", "average", "median", "min", "max", "range", "earliest", "latest"]);
 const isErr = (v: unknown) => typeof v === "object" && v !== null && "error" in v;

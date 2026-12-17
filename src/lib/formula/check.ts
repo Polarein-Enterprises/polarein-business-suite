@@ -88,7 +88,7 @@ export function closest(name: string, candidates: string[]): string | null {
 
 const KIND_NAME: Record<ParamKind, string> = { number: "a number", text: "text", boolean: "true/false", date: "a date", person: "a person", page: "a page", list: "a list", any: "a value" };
 const fits = (t: T, kinds: ParamKind[]) => t.k === "any" || t.k === "empty" || kinds.includes("any") || kinds.includes(t.k as ParamKind);
-const hint = (t: T, want: string) => (t.k === "text" && want.includes("number") ? " Use toNumber() to turn text into a number." : t.k !== "text" && want === "text" ? " Use format() to turn it into text." : "");
+const hint = (t: T, want: string) => (t.k === "text" && want.includes("number") ? " Use toNumber() to turn text into a number." : t.k !== "text" && want === "text" ? " Use format() to turn it into text." : t.k === "date" && want.includes("number") ? " To move a date, use dateAdd(date, amount, unit); to compare dates, dateBetween()." : "");
 
 /** Path of property ids from selfId back to itself through formula deps, or null. */
 export function findCycle(props: Prop[], selfId: string, deps: string[]): string[] | null {

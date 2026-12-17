@@ -151,12 +151,12 @@ test("Created by shows the form's name for rows a form made, the person otherwis
 test("rollup calculations suit the property (TB-6 item 2)", () => {
   const p = (type: PropType, config: PropConfig = {}): AnyProp => ({ id: "x", name: "X", type, options: [], config, description: null });
   const fns = (a: AnyProp) => rollupFnsFor(a).filter((f) => f !== "show_original" && f !== "show_unique");
-  assert.ok(fns(p("number")).includes("sum") && fns(p("number")).includes("average") && !fns(p("number")).includes("earliest"));
-  assert.ok(fns(p("date")).includes("earliest") && fns(p("date")).includes("latest") && !fns(p("date")).includes("sum"));
-  assert.ok(fns(p("created_time")).includes("latest") && fns(p("edited_time")).includes("earliest"));
+  assert.ok(fns(p("number")).includes("sum") && fns(p("number")).includes("average") && !fns(p("number")).includes("date_range"));
+  assert.ok(fns(p("date")).includes("min") && fns(p("date")).includes("max") && !fns(p("date")).includes("earliest") && !fns(p("date")).includes("sum"));
+  assert.ok(fns(p("created_time")).includes("max") && fns(p("edited_time")).includes("min"));
   for (const t of ["text", "status", "select"] as const) assert.ok(fns(p(t)).every((f) => f.startsWith("count_") || f.startsWith("percent_") ), t);
   for (const t of ["text", "status", "person", "url"] as const) assert.ok(fns(p(t)).includes("count_all") && fns(p(t)).includes("count_values") && !fns(p(t)).includes("sum"), t);
   assert.ok(fns(p("rollup", { rollup: { relationPropId: "r", targetPropId: "t", fn: "sum" } })).includes("max"));
-  assert.ok(fns(p("rollup", { rollup: { relationPropId: "r", targetPropId: "t", fn: "latest" } })).includes("earliest"));
+  assert.ok(fns(p("rollup", { rollup: { relationPropId: "r", targetPropId: "t", fn: "max" } })).includes("min"));
   assert.ok(!fns(p("status")).includes("percent_checked"));
 });

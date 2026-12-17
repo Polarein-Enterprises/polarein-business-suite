@@ -126,7 +126,7 @@ export function kindOf(p: Pick<Prop, "type" | "config">): Kind {
     case "formula": return FTYPE_KIND[p.config?.formula?.type ?? "empty"] ?? "none";
     case "rollup": {
       const fn = p.config?.rollup?.fn;
-      if (fn === "earliest" || fn === "latest") return "date";
+      if (fn === "earliest" || fn === "latest" || ((fn === "min" || fn === "max") && ["date", "created_time", "edited_time"].includes(p.config?.rollup?.targetType ?? ""))) return "date";
       if (fn === "show_original" || fn === "show_unique") return "list";
       return "number";
     }

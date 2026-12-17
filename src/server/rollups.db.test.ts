@@ -88,6 +88,9 @@ test("rollups: every function on a set with empty and error cells; empty semanti
     // Dates: earliest and latest ignore the empty one
     assert.deepEqual(await val("earliest", w.due), { type: "date", start: "2026-01-15", time: false });
     assert.deepEqual(await val("latest", w.due), { type: "date", start: "2026-06-30", time: false });
+    // Min and Max on a date column are the same two answers (earliest/latest above are the old names).
+    assert.deepEqual(await val("min", w.due), { type: "date", start: "2026-01-15", time: false });
+    assert.deepEqual(await val("max", w.due), { type: "date", start: "2026-06-30", time: false });
     // Per = Hours / Div: 5, error (divided by zero), 0, 5. Sum and average skip the error cell.
     assert.equal(await val("sum", w.per), 10);
     assert.equal(Math.round(((await val("average", w.per)) as number) * 1000) / 1000, 3.333);

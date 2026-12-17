@@ -6,7 +6,7 @@
  */
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { CalcFn, NumberFormat, Prop, PropConfig, PropType } from "@/lib/props/types";
-import { ALL_TYPES, DATE_DEFAULT, OPTION_COLORS, rollupFnsFor, type AnyProp } from "@/lib/props/registry";
+import { ALL_TYPES, DATE_DEFAULT, OPTION_COLORS, rollupFn, rollupFnsFor, type AnyProp } from "@/lib/props/registry";
 import { CALC_LABEL, type FilterGroup } from "@/lib/views/spec";
 import { CURRENCIES, currencyName, formatNumber } from "@/lib/number-format";
 import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation-actions";
@@ -357,7 +357,7 @@ function RollupEditor({ prop, config, set, props = [], people = [] }: ConfigEdit
   const target = targetProps.find((p) => p.id === curTargetId);
   const fns = target ? rollupFnsFor(target) : (["count_all", "count_values"] as CalcFn[]);
   // TB-6 (2): only calculations that suit the property; a saved one that no longer suits falls back to Count all.
-  const curFn: CalcFn = r?.fn && fns.includes(r.fn) ? r.fn : "count_all";
+  const curFn: CalcFn = r?.fn && fns.includes(rollupFn(r.fn)) ? rollupFn(r.fn) : "count_all";
   const put = (patch: Partial<NonNullable<PropConfig["rollup"]>>) =>
     set({ ...config, rollup: { relationPropId: curRelId, targetPropId: curTargetId, fn: curFn, ...(r?.filter ? { filter: r.filter } : {}), ...(r?.format ? { format: r.format } : {}), ...patch } });
   // A new relation (or a target that no longer exists) saves the first column the Property list shows.
