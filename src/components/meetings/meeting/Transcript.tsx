@@ -360,8 +360,8 @@ function Speaker({ label, name, meetingId, attendees, canName, fail, onChanged }
           Clear the name
         </button>
       ) : null}
-      <form onSubmit={(e) => (e.preventDefault(), e.stopPropagation(), void byName())} className="mt-1 border-t border-line p-1.5">
-        <input value={other} onChange={(e) => setOther(e.target.value)} maxLength={80} placeholder="Someone else: type a name" aria-label="Name" className="h-8 w-full rounded-sm border border-line bg-field px-2 text-sm text-ink outline-none focus:border-accent" />
+      <form onSubmit={(e) => (e.preventDefault(), e.stopPropagation())} className="mt-1 border-t border-line p-1.5">
+        <input value={other} onChange={(e) => setOther(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), e.stopPropagation(), void byName())} maxLength={80} placeholder="Someone else: type a name" aria-label="Name" className="h-8 w-full rounded-sm border border-line bg-field px-2 text-sm text-ink outline-none focus:border-accent" />
       </form>
     </Popover>
   );

@@ -180,8 +180,7 @@ export function TargetDialog({ draft, onClose, onSaved }: { draft: Draft; onClos
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={draft.id ? `Edit ${draft.name}` : "Add destination"}
-      description="Pick a table you can add rows to, then the field each part of an action item goes into."
+      title={<span title="Pick a table you can add rows to, then the field each part of an action item goes into.">{draft.id ? `Edit ${draft.name}` : "Add destination"}</span>}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>

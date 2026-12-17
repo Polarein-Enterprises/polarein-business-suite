@@ -76,8 +76,7 @@ function ShareDialog({ view, fail, onClose }: { view: View; fail: (m: string) =>
       open
       onOpenChange={(o) => !o && onClose()}
       className="max-w-xl"
-      title={`Share “${view.title || "Untitled meeting"}”`}
-      description="Everyone you add sees the summary. You choose what else. Nothing is emailed."
+      title={<span title="Everyone you add sees the summary. You choose what else. Nothing is emailed.">{`Share “${view.title || "Untitled meeting"}”`}</span>}
     >
       <div className="flex flex-col gap-5">
         <div className="flex flex-wrap items-center gap-2">

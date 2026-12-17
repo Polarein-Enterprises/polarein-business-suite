@@ -219,8 +219,7 @@ function SendDialog({ view, rows, picked, setPicked, onClose, onSent, fail }: { 
     <Dialog
       open
       onOpenChange={(o) => !o && !sending && onClose()}
-      title="Send to tasks"
-      description="Each ticked item becomes a row in the table, linked back to this meeting."
+      title={<span title="Each ticked item becomes a row in the table, linked back to this meeting.">Send to tasks</span>}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={sending}>Cancel</Button>
