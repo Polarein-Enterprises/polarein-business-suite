@@ -139,7 +139,7 @@ const bulkEditable = (p: Prop) => p.type !== "title" && (REGISTRY[p.type]?.edita
 type OnStep = (before: CellSnap, after: CellSnap) => void;
 
 /** The selected rows with their bulk actions (duplicate, move to Trash); shared by the floating bar and the table action bar. */
-export function useBulkRows(v: ViewProps, sel: RowSelection) {
+export function useBulkRows(v: ViewProps, sel: RowSelection, onTrashed?: (ids: string[]) => void) {
   const rows = useMemo(() => {
     const all = new Map(v.state.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]).map((r) => [r.id, r]));
     return sel.selected.map((id) => all.get(id)).filter((r): r is TableRow => Boolean(r));
@@ -170,6 +170,7 @@ export function useBulkRows(v: ViewProps, sel: RowSelection) {
           const r = await trashPage(id);
           if (!r.ok) return r;
         }
+        onTrashed?.(ids);
         tableChanged(v.databaseId);
         return { ok: true as const };
       },
@@ -179,8 +180,8 @@ export function useBulkRows(v: ViewProps, sel: RowSelection) {
 }
 
 /** The floating bar for 1+ selected rows (as Notion). Hidden for read-only viewers. */
-export function BulkBar({ v, sel, onStep }: { v: ViewProps; sel: RowSelection; onStep?: OnStep }) {
-  const { rows, duplicate, trash } = useBulkRows(v, sel);
+export function BulkBar({ v, sel, onStep, onTrashed }: { v: ViewProps; sel: RowSelection; onStep?: OnStep; onTrashed?: (ids: string[]) => void }) {
+  const { rows, duplicate, trash } = useBulkRows(v, sel, onTrashed);
   if (v.readOnly || !rows.length) return null;
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-20 z-40 flex justify-center px-3 md:bottom-6">

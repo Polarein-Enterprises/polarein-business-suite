@@ -18,7 +18,7 @@ import { useDndMonitor } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
-import { updatePageMeta } from "@/server/actions";
+import { restorePage, trashPage, updatePageMeta } from "@/server/actions";
 import { addProp, changePropType, deleteProp, duplicateProp, inspectPropImpact, restoreTitleColumn, setCell, setTitleColumn, updateProp } from "@/server/database-actions";
 import { Dialog } from "@/components/ui/Dialog";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
@@ -371,7 +371,7 @@ export function TableView(view: ViewProps) {
    * it wrote). Cmd/Ctrl+Z on the grid undoes, Shift+Cmd/Ctrl+Z (or Ctrl+Y) redoes; a focused text input keeps its
    * own undo. Steps rewrite cells through the same server actions, so locks and access apply as for any edit.
    */
-  type Step = { before: CellSnap; after: CellSnap; links?: LinkWrite[] };
+  type Step = { before: CellSnap; after: CellSnap; links?: LinkWrite[]; trashed?: string[] }; // trashed: rows moved to Trash by the bulk bar (undo restores them)
   const history = useRef<History<Step>>({ past: [], future: [] });
   const rowById = useMemo(() => new Map(flatRows.map((r) => [r.id, r])), [flatRows]);
   const record = (before: CellSnap, after: CellSnap, links?: LinkWrite[]) => {
@@ -393,11 +393,24 @@ export function TableView(view: ViewProps) {
       });
     }
   };
+  /** Undo of "Move to trash" brings the rows back from Trash; redo trashes them again. */
+  const rowsTrash = async (ids: string[], restore: boolean) => {
+    for (const id of ids) {
+      const r = await (restore ? restorePage(id) : trashPage(id));
+      if (!r.ok) return say(r.error);
+    }
+    tableChanged(databaseId);
+  };
+  const onTrashed = (ids: string[]) => {
+    history.current = pushStep(history.current, { before: { cells: [], titles: [] }, after: { cells: [], titles: [] }, trashed: ids });
+    say(`Moved ${ids.length} ${ids.length === 1 ? "row" : "rows"} to Trash`, () => undoRedo("undo"));
+  };
   const undoRedo = (dir: "undo" | "redo") => {
     if (ro) return;
     const { h, step } = moveStep(history.current, dir);
     if (!step) return;
     history.current = h;
+    if (step.trashed) return void rowsTrash(step.trashed, dir === "undo");
     if (dir === "undo") return writeSnap(step.before);
     writeSnap(step.after);
     if (step.links) pasteLinks(step.links);
@@ -947,7 +960,7 @@ export function TableView(view: ViewProps) {
   const colAction = (propId: string, action: "type" | "delete" | "edit") => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action } }));
 
   /* The action bar: what the selection (rows, else a column, else a cell, else nothing) can do. Handlers are the menus' own. */
-  const bulk = useBulkRows(view, rowSel);
+  const bulk = useBulkRows(view, rowSel, onTrashed);
   const selProp = colSel ? cols.find((p) => p.id === colSel) : undefined;
   const selIdx = selProp ? cols.indexOf(selProp) : -1;
   const A = (id: string, label: string, icon: ReactNode, onClick: () => void, extra?: Partial<BarAction>): BarAction => ({ id, label, icon, onClick, ...extra });
@@ -1216,7 +1229,7 @@ export function TableView(view: ViewProps) {
       </div>
       {peek}
       {titleDialog && primary ? <TitleSettings databaseId={databaseId} props={state.props} rows={allRowsOf(state)} people={people} spec={spec} setSpec={setSpec} specReadOnly={specReadOnly} onSetTitle={setTitleCol} onClose={() => setTitleDialog(false)} say={(t) => say(t)} /> : null}
-      <BulkBar v={view} sel={rowSel} onStep={record} />
+      <BulkBar v={view} sel={rowSel} onStep={record} onTrashed={onTrashed} />
       {view.toast ? null : <UndoStatus status={localToast.status} toast />}
     </div>
     </CellCommandsContext.Provider>
