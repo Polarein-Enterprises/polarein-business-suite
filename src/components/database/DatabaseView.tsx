@@ -32,7 +32,8 @@ import { Field, Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import type { GalleryEditor } from "@/components/editor/components/Gallery";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
-import { IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import { RepeatMenu } from "./RepeatMenu";
+import { IconClose, IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
 import { useMotionTokens } from "@/lib/motion";
 import type { Prop } from "@/lib/props/types";
 import { parentItemProp } from "@/lib/views/apply";
@@ -245,6 +246,8 @@ function DatabaseViewInner({
   const [, start] = useTransition();
   const [adding, startAdd] = useTransition();
   const [focusRow, setFocusRow] = useState<string | null>(null);
+  /** 7.2.18: the row just made by New (any entry point), so its Repeat control is offered at creation. Same RepeatMenu as the row page. */
+  const [justAdded, setJustAdded] = useState<string | null>(null);
 
   const act: ViewProps["act"] = (f, call) =>
     new Promise<void>((resolve) =>
@@ -302,7 +305,7 @@ function DatabaseViewInner({
   const newRow = (templateId?: string | null) =>
     startAdd(async () => {
       const r = await addRowFrom(page.id, { viewId: active.id, templateId });
-      if (r.ok) setFocusRow(r.data);
+      if (r.ok) (setFocusRow(r.data), setJustAdded(r.data));
       else toast.show(r.error);
     });
 
@@ -499,6 +502,13 @@ function DatabaseViewInner({
           viewDefaultId={spec.defaultTemplateId ?? null}
           onViewDefault={specReadOnly ? undefined : (id) => setSpec({ defaultTemplateId: id })}
         />}
+      {justAdded && !ro ? (
+        <div className="flex items-center gap-1 self-start rounded-md border border-line px-2 py-1 text-sm text-ink-3">
+          New row
+          <RepeatMenu key={justAdded} rowId={justAdded} />
+          <IconButton size="sm" label="Dismiss" icon={<IconClose size={14} />} onClick={() => setJustAdded(null)} />
+        </div>
+      ) : null}
       <UndoStatus status={toast.status} toast />
     </article>
   );
