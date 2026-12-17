@@ -294,6 +294,10 @@ Claude chose each default below without asking. Aman should confirm or change ea
 12. **Push the unpushed commits?** The repo is 9 commits ahead of `origin/main`. Push them?
 13. **Rename PRD headings to show both numbers?** Should the PRD headings show both the TB-n and 7.2.n numbers (see 10.5)?
 
+## 15. Decisions on 18 Dec 2026
+
+- **Keep as is** ("keep them all"): the 7.1 shortcut changes (block menu ⌥⌘/, shortcuts window ⌘/ with ? still working, slash menu sorted by group); the 16 Dec removals not named in the notes stay removed (Switch organisation, Invite teammates, Log out, desktop Add to Favorites); the attendee picker keeps both "Add everyone" and "Select all".
+
 ## 14. What was not captured
 
 - **Source.** 333 user messages were extracted from the PBS session transcripts, 14 and 15 Dec 2026, with `jq`. The output is `/private/tmp/claude-501/s/212776632223/scratchpad/user-messages.tsv`.
