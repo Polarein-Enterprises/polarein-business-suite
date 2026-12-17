@@ -148,3 +148,12 @@ test("M5 merge fills only empty fields by default, overwrites when asked, keeps 
   const preview = mergePreview(cur, inc, props);
   assert.deepEqual(preview.map((c) => [c.name, c.existingEmpty]), [["Name", false], ["City", false], ["Phone", true]]);
 });
+
+test("PBS-7.2.20 titles match ignoring case and extra whitespace; auto uses email only when the file fills it", () => {
+  assert.equal(normalizeMatchKey("title", "  Acme   Ltd "), normalizeMatchKey("title", "acme ltd"));
+  const props = [mk({ id: "t", name: "Name", type: "title" }), mk({ id: "e", name: "Email", type: "email" })];
+  const existing: Row[] = [{ id: "r1", title: "Acme Ltd", props: {}, computed: {}, meta: { createdAt: "2026-12-01T00:00:00Z", createdBy: "u1", editedAt: null, editedBy: null, number: 1 } }];
+  const res = detectImportDuplicates({ incoming: [{ rowIndex: 0, title: "ACME  ltd", cells: {} }], existing, props, matchPropId: "auto" });
+  assert.equal(res.matchedPropId, "t");
+  assert.equal(res.matches.length, 1);
+});

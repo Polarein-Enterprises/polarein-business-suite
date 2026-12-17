@@ -354,7 +354,7 @@ export function normalizeMatchKey(type: PropType | undefined, raw: unknown): str
     if (s.startsWith("+")) return `+${digits}`;
     return digits.length >= 10 ? digits.slice(-10) : digits;
   }
-  return s.toLowerCase();
+  return s.toLowerCase().replace(/\s+/g, " "); // "Acme  Ltd" and "acme ltd" are one name
 }
 
 /** Detects duplicates between incoming rows and existing database rows on `matchPropId` (or auto-picked email/phone). */
@@ -367,7 +367,8 @@ export function detectImportDuplicates(input: {
   const { incoming, existing, props, matchPropId } = input;
   const targetProp =
     matchPropId === "auto"
-      ? props.find((p) => p.type === "email") ?? props.find((p) => p.type === "phone") ?? props.find((p) => p.type === "title")
+      ? // Email or phone only when the file fills it; otherwise the title.
+        (["email", "phone"] as const).map((t) => props.find((p) => p.type === t)).find((p) => p && incoming.some((r) => r.cells[p.id])) ?? props.find((p) => p.type === "title")
       : props.find((p) => p.id === matchPropId);
   if (!targetProp) return { matchedPropId: null, matches: [] };
 
