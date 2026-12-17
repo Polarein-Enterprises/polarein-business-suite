@@ -1,20 +1,19 @@
 "use client";
 /*
  * The account menu (owner, 15 Dec 2026): the person's name at the foot of the sidebar opens it, above the trigger.
- * Settings, profile, appearance, help, organisations, invite, templates, trash, install, log out (guests: no invite or templates). Radix DropdownMenu gives the
+ * Settings, profile, appearance, help, organisations, invite, templates, trash, log out (guests: no invite or templates). Radix DropdownMenu gives the
  * keyboard (Enter/Space opens, arrows move, → or hover opens a submenu, Esc closes back to the trigger). Phones
  * (the sidebar is the drawer): the same rows in a bottom sheet, submenus listed inline.
  */
 import { DropdownMenu as DM } from "radix-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition, type ReactNode } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import { signOut } from "@/server/auth-actions";
 import { updateSettings } from "@/server/settings-actions";
 import { CHOICES } from "@/lib/appearance";
 import { isMac, SHORTCUTS_EVENT } from "@/lib/shortcuts";
-import { Button } from "@/components/ui/Button";
-import { Dialog, Sheet } from "@/components/ui/Dialog";
+import { Sheet } from "@/components/ui/Dialog";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cx } from "@/components/ui/cx";
 import {
@@ -23,7 +22,6 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronRight,
-  IconDownload,
   IconGear,
   IconLogOut,
   IconMessage,
@@ -38,7 +36,6 @@ import type { Account } from "./WorkspaceMenu";
 import { Avatar } from "@/components/ui/Avatar";
 
 type Row = { label: string; icon?: ReactNode; hint?: string; href?: string; newTab?: boolean; checked?: boolean; run?: () => void; sub?: Row[] };
-type InstallPrompt = Event & { prompt: () => Promise<void> };
 
 /** Icon · label · the right-hand hint (check, shortcut, submenu chevron or external-link arrow). */
 function Body({ r, inSheet }: { r: Row; inSheet?: boolean }) {
@@ -127,56 +124,11 @@ function SheetRow({ r, done }: { r: Row; done: () => void }) {
   );
 }
 
-/** Get the app: the browser's own install prompt when it offers one (src/app/manifest.ts), else how to install. */
-function InstallDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const [prompt, setPrompt] = useState<InstallPrompt | null>(null);
-  useEffect(() => {
-    const keep = (e: Event) => (e.preventDefault(), setPrompt(e as InstallPrompt));
-    window.addEventListener("beforeinstallprompt", keep);
-    return () => window.removeEventListener("beforeinstallprompt", keep);
-  }, []);
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Install PBS"
-      description="Open PBS in its own window, from the Dock, taskbar or home screen."
-      footer={
-        prompt ? (
-          <Button variant="primary" onClick={() => void prompt.prompt().then(() => (setPrompt(null), onOpenChange(false)))}>
-            Install
-          </Button>
-        ) : (
-          <Button onClick={() => onOpenChange(false)}>Done</Button>
-        )
-      }
-    >
-      {prompt ? null : (
-        <ul className="flex flex-col gap-2 text-base text-ink-2">
-          <li>
-            <span className="font-medium text-ink">Chrome or Edge:</span> the install icon at the right of the address bar, or ⋮ › Cast, save and share › Install page as app.
-          </li>
-          <li>
-            <span className="font-medium text-ink">Safari on Mac:</span> File › Add to Dock.
-          </li>
-          <li>
-            <span className="font-medium text-ink">iPhone or iPad:</span> Share › Add to Home Screen.
-          </li>
-          <li>
-            <span className="font-medium text-ink">Android:</span> ⋮ › Install app (or Add to Home screen).
-          </li>
-        </ul>
-      )}
-    </Dialog>
-  );
-}
-
 export function AccountMenu({ account, userName, workspaceName }: { account: Account; userName: string; workspaceName: string }) {
   const router = useRouter();
   const [, start] = useTransition();
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState(false);
-  const [install, setInstall] = useState(false);
 
   const mac = isMac();
   const theme = typeof document === "undefined" ? undefined : document.documentElement.dataset.theme;
@@ -217,7 +169,6 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
     [
       ...(guest ? [] : [{ label: "Templates", icon: <IconTemplate size={20} />, href: "/templates" }]),
       { label: "Trash", icon: <IconTrash size={20} />, href: "/trash" },
-      { label: "Get the app", icon: <IconDownload size={20} />, run: () => setInstall(true) },
     ],
     [{ label: "Log out", icon: <IconLogOut size={20} />, run: () => start(() => signOut()) }],
   ];
@@ -277,7 +228,6 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
           ))}
         </nav>
       </Sheet>
-      <InstallDialog open={install} onOpenChange={setInstall} />
     </>
   );
 }
