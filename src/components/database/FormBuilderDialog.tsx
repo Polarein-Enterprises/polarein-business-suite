@@ -253,6 +253,11 @@ export function FormsDialog({
             <div className="grid gap-3 border-t border-line pt-3">
               <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-ink-2">
                 <Segmented label="Status" value={active.status} onChange={(status) => patchLocal(active.id, { status })} options={[{ value: "draft", label: "Draft", disabled: readOnly }, { value: "open", label: "Open", disabled: readOnly }, { value: "closed", label: "Closed", disabled: readOnly }]} />
+                {active.status === "open" && active.maxSubmissions !== null && active.submissionsCount >= active.maxSubmissions ? (
+                  <span className="text-sm text-warning-ink">Closed (answer limit reached)</span>
+                ) : active.status === "open" && active.acceptUntil && new Date(active.acceptUntil) <= new Date() ? (
+                  <span className="text-sm text-warning-ink">Closed (date passed)</span>
+                ) : null}
                 <Segmented
                   label="Who can open it"
                   value={active.access}
