@@ -181,6 +181,11 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
   });
   // In person is just a recording on this device: no video link, whatever platform was sent.
   const link = input.platform && input.mode !== "in_person" && !opts.upload ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
+  // Start now with a video link: the notetaker knocks in at once (same claim as the scheduler, so never two bots). The browser
+  // already records the mic, so the bot is presence only (enterCall sets capture=false for a meeting that is not "scheduled").
+  if (link?.ok && mode === "online" && !notesOnly) {
+    await import("./notetaker").then((n) => n.sendNow(out.meetingId, user.workspaceId)).catch((e) => console.error("[notetaker] start-now", e instanceof Error ? e.message : e));
+  }
   return { ...out, link: link && (link.ok ? { ok: true as const, joinUrl: link.joinUrl } : { ok: false as const, message: link.message }) };
 }
 

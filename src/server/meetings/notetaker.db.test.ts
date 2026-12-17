@@ -252,6 +252,21 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     const [ht] = await db.select().from(transcripts).where(eq(transcripts.meetingId, human));
     assert.equal((await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, ht.id))).length, 0);
 
+    // Start now with a link: one bot at once when wanted, none when the switch is off; "Send notetaker now" is idempotent.
+    await svc.stopMeeting(owner, human, "user"); // one live recording per person
+    reset();
+    const live = await svc.startMeeting(owner, { title: "ZZ start now", mode: "online", platform: "jitsi", attendees: [], consent: true });
+    assert.equal(fake.joins.length, 1, "Start now with a link and the notetaker wanted sends one bot");
+    assert.equal((await state(live.meetingId))?.state, "requested");
+    await svc.stopMeeting(owner, live.meetingId, "user");
+    reset();
+    const quiet = await svc.startMeeting(owner, { title: "ZZ start now off", mode: "online", platform: "jitsi", attendees: [], consent: true, options: { notetaker: false } });
+    assert.equal(fake.joins.length, 0, "switch off: no bot");
+    await nt.retryNotetaker(owner, quiet.meetingId); // "Send notetaker now"
+    await nt.retryNotetaker(owner, quiet.meetingId).catch(() => undefined);
+    assert.equal(fake.joins.length, 1, "sent once, a second press sends nothing");
+    await svc.stopMeeting(owner, quiet.meetingId, "user");
+
     // Guard: a tick scoped to another workspace never touches this workspace's due meeting.
     reset();
     const guarded = await plan({ title: "other workspace tick" });

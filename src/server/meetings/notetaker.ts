@@ -258,3 +258,12 @@ export async function retryNotetaker(user: Parameters<typeof requireMeeting>[0],
   await dispatch(fresh, settings.notetakerName, new Date(), { manual: true });
 }
 
+
+/** Start now with a link: sends the bot if the meeting wants one (switch, else org default) and this server has the bot service. Never throws for "no". */
+export async function sendNow(meetingId: string, workspaceId: string) {
+  if (!botConfigured()) return false;
+  const { settings } = await workspaceMeta(workspaceId);
+  const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
+  if (!m || noBotReason(m, settings)) return false;
+  return dispatch(m, settings.notetakerName, new Date(), { manual: true });
+}
