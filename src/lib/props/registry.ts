@@ -118,6 +118,7 @@ const formulaSchema = z.object({
   volatile: z.boolean(),
   error: z.string().max(500).nullable(),
   format: numberFormatSchema.optional(),
+  latex: z.boolean().optional(),
 });
 
 /* ---------- dates ---------- */

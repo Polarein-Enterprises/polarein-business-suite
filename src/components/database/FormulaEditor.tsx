@@ -204,7 +204,10 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
     const el = area.current;
     const a = replace ? 0 : (el?.selectionStart ?? text.length), b = replace ? text.length : (el?.selectionEnd ?? text.length);
     change(text.slice(0, a) + ins + text.slice(b), a + ins.length);
-    requestAnimationFrame(() => el?.focus());
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(a + ins.length, a + ins.length);
+    });
   };
   const equation = useMemo(() => {
     if (!compiled.ast) return null;

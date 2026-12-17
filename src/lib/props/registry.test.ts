@@ -160,3 +160,8 @@ test("rollup calculations suit the property (TB-6 item 2)", () => {
   assert.ok(fns(p("rollup", { rollup: { relationPropId: "r", targetPropId: "t", fn: "max" } })).includes("min"));
   assert.ok(!fns(p("status")).includes("percent_checked"));
 });
+
+test("parseConfig keeps the formula's display-only latex flag", () => {
+  const f = { text: "1", ast: null, deps: [], type: "number", volatile: false, error: null, latex: true };
+  assert.equal(parseConfig("formula", { formula: f }).formula?.latex, true);
+});
