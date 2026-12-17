@@ -88,6 +88,9 @@ export function EmbeddedDatabaseView({
   claim?: { hostPageId: string; blockId: string; onClaimed: (viewId: string) => void };
 }) {
   const [viewId, setViewId] = useState(shownId);
+  /** The tab on screen now: a load that answers after a tab switch must not overwrite the new tab's spec or rows. */
+  const viewIdNow = useRef(viewId);
+  viewIdNow.current = viewId;
   const { editing } = usePageMode();
   useEffect(() => setViewId(shownId), [shownId]);
   const box = useRef<HTMLDivElement>(null);
@@ -131,6 +134,7 @@ export function EmbeddedDatabaseView({
           specOverride,
           opts: { shown: nextShown, search: q, window: win.current },
         });
+        if (viewIdNow.current !== viewId) return;
         if (!res.ok) {
           setStatus("error");
           setError(res.error);
@@ -200,6 +204,7 @@ export function EmbeddedDatabaseView({
   refresh.current = () => void reload(specReadOnly ? spec : undefined, shown, search);
 
   const applySpecPatch = (patch: Partial<ViewSpec>) => {
+    if (payload.viewId !== viewId) return; // the tab just changed and `spec` is still the old tab's: never save it into the new one
     const next = { ...spec, ...patch };
     setSpecState(next);
     if (!specReadOnly) {
