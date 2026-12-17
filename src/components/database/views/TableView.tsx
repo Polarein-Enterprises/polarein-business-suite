@@ -10,6 +10,7 @@
  */
 import { usePageMode } from "@/components/page/PageMode";
 import { Popover as RP } from "radix-ui";
+import { RowCommentsButton } from "../RowCommentsButton";
 import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -31,7 +32,7 @@ import { normalizeLinks } from "../RelationCell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconComments, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
 import { formatDay } from "@/lib/recurrence";
 import { convertColumn, TYPE_LABEL } from "@/lib/db-props";
 import { explainError, parseTSV, planPaste, toTSV, type LinkWrite } from "@/lib/grid-clipboard";
@@ -668,17 +669,7 @@ export function TableView(view: ViewProps) {
                     />
             );
             const isOpenCol = p.id === openColId;
-            const COMMENT = isOpenCol || p.type === "title" ? (
-              <a
-                href={`/p/${r.id}?comments=1`}
-                onClick={(e) => L.current.nav(e, `/p/${r.id}?comments=1`)}
-                aria-label={commentCounts[r.id] ? `${commentCounts[r.id]} comment${commentCounts[r.id] === 1 ? "" : "s"} on ${r.title || "Untitled"}` : `Comment on ${r.title || "Untitled"}`}
-                className={"num mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink"}
-              >
-                <IconComments size={13} />
-                {commentCounts[r.id] || null}
-              </a>
-            ) : null;
+            const COMMENT = isOpenCol || p.type === "title" ? <RowCommentsButton rowId={r.id} title={r.title} count={commentCounts[r.id] ?? 0} level={view.level ?? (ro ? "view" : "edit")} userName={view.userName ?? ""} /> : null;
             return (
               <td
                 key={p.id}

@@ -167,11 +167,14 @@ const LABEL: Record<Status, string> = {
  */
 const PbsSideMenu = (props: React.ComponentProps<typeof SideMenu>) => <SideMenu {...props} dragHandleMenu={PbsDragHandleMenu} />;
 
-export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly = false, embedded = false, description = false, onEditor }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean; embedded?: boolean; description?: boolean; onEditor?: (editor: GalleryEditor | null) => void }) {
+export type InlineComments = { onClose: () => void; onCount?: (open: number) => void };
+export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly: commentsOnlyProp = false, embedded: embeddedProp = false, description = false, onEditor, inline }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean; embedded?: boolean; description?: boolean; onEditor?: (editor: GalleryEditor | null) => void; /** A table row's comment popup: only the comments panel, open, inside the host's popover. */ inline?: InlineComments }) {
+  const commentsOnly = commentsOnlyProp || !!inline;
+  const embedded = embeddedProp || !!inline;
   const { conn, status } = useProvider(pageId);
   useEffect(() => (embedded || commentsOnly || !conn ? undefined : registerLivePage(pageId, conn.provider)), [conn, pageId, embedded, commentsOnly]);
   const dir = useDirectory();
-  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(!!inline);
   // ?comments opens the panel (a table row's comment link).
   const wantsComments = useSearchParams().has("comments");
   useEffect(() => {
@@ -216,7 +219,7 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
   return (
     <DirectoryContext.Provider value={dir}>
       <HostPageContext.Provider value={pageId}>
-      <div ref={wrap} className="pbs-editor relative flex flex-col gap-2" onMouseOver={hoverComment ? trackHover : undefined}>
+      <div ref={wrap} className={inline ? "pbs-editor pbs-comments-inline relative flex flex-col gap-2" : "pbs-editor relative flex flex-col gap-2"} onMouseOver={hoverComment ? trackHover : undefined}>
         {conn && dir ? (
           <CollabEditor
             key={conn.doc.guid}
@@ -229,7 +232,8 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
             commentsOnly={commentsOnly}
             description={description}
             commentsOpen={commentsOpen}
-            onCloseComments={() => setCommentsOpen(false)}
+            onCloseComments={() => (inline ? inline.onClose() : setCommentsOpen(false))}
+            onCount={inline?.onCount}
             target={target}
             onClearTarget={() => setTarget(null)}
             onEditor={announce}
@@ -280,6 +284,7 @@ function CollabEditor({
   description,
   commentsOpen,
   onCloseComments,
+  onCount,
   target,
   onClearTarget,
   onEditor,
@@ -300,6 +305,7 @@ function CollabEditor({
   pageId: string;
   commentsOpen: boolean;
   onCloseComments: () => void;
+  onCount?: (open: number) => void;
 }) {
   const dirRef = useRef(dir);
   dirRef.current = dir;
@@ -431,7 +437,7 @@ function CollabEditor({
       <FloatingComposerController floatingComposer={Composer} />
       <FloatingThreadController floatingThread={FloatingThread} />
       {pasted ? <PastePrompt editor={editor} pasted={pasted} onDone={() => setPasted(null)} /> : null}
-      <AnimatePresence>{commentsOpen ? <CommentsPanel key="comments" pageId={pageId} onClose={onCloseComments} target={target} onClearTarget={onClearTarget} /> : null}</AnimatePresence>
+      <AnimatePresence>{commentsOpen ? <CommentsPanel key="comments" pageId={pageId} onClose={onCloseComments} onCount={onCount} target={target} onClearTarget={onClearTarget} /> : null}</AnimatePresence>
     </BlockNoteView>
   );
 }

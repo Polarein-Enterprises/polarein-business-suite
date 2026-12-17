@@ -93,6 +93,9 @@ export type ViewProps = {
   /** The view can't be saved by this viewer (a shared view below Can edit, or database locked). */
   specReadOnly: boolean;
   commentCounts: Record<string, number>;
+  /** My access and name, for the row comment popup (omitted: edit, or view when read-only). */
+  level?: Level;
+  userName?: string;
   /** Rows made from a meeting action item: row id to meeting id (7.3), for the "From meeting" mark in table cells. */
   meetingOrigins?: Record<string, string>;
   newRow: (templateId?: string | null) => void;
@@ -473,6 +476,8 @@ function DatabaseViewInner({
           dbLocked={locked}
           specReadOnly={specReadOnly}
           commentCounts={commentCounts}
+          level={level}
+          userName={userName}
           meetingOrigins={meetingOrigins}
           newRow={newRow}
           adding={adding}

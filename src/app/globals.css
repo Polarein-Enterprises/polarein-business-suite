@@ -1804,6 +1804,7 @@ select:not([multiple], [size]) {
   background: var(--surface-overlay);
   box-shadow: var(--shadow-lg);
 }
+.pbs-editor.pbs-comments-inline .pbs-comments { position: static; width: 100%; max-height: min(520px, calc(var(--radix-popover-content-available-height, 80vh) - 24px)); height: auto; border: 0; border-radius: 0; padding: 0; box-shadow: none; background: transparent; }
 .pbs-comments > header { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); }
 .pbs-comments > header h2 { font-size: var(--text-md); font-weight: 600; }
 .pbs-comments > header [role="tablist"] { display: flex; align-self: stretch; gap: 12px; }

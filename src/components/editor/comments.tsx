@@ -28,7 +28,7 @@ import {
   useThreads,
 } from "@blocknote/react";
 import { motion } from "motion/react";
-import { useContext, useRef, useState, type ComponentProps } from "react";
+import { useContext, useEffect, useRef, useState, type ComponentProps } from "react";
 import type * as Y from "yjs";
 import { useMotionTokens } from "@/lib/motion";
 import { uploadFile } from "@/lib/upload-client";
@@ -249,7 +249,7 @@ function PanelThread({ thread, threadStore, pageId, referenceText, selected, onS
 }
 
 /** Side panel: page comments plus every block thread, open or resolved. Rendered inside BlockNoteView. */
-export function CommentsPanel({ pageId, onClose, target = null, onClearTarget = () => {} }: { pageId: string; onClose: () => void; target?: BlockTarget | null; onClearTarget?: () => void }) {
+export function CommentsPanel({ pageId, onClose, onCount, target = null, onClearTarget = () => {} }: { pageId: string; onClose: () => void; onCount?: (open: number) => void; target?: BlockTarget | null; onClearTarget?: () => void }) {
   const editor = useBlockNoteEditor<any, any, any>();
   const comments = editor.getExtension(CommentsExtension)!;
   const threads = useThreads();
@@ -259,6 +259,8 @@ export function CommentsPanel({ pageId, onClose, target = null, onClearTarget = 
   const all = [...threads.values()].filter((t) => !t.deletedAt);
   const list = all.filter((t) => t.resolved === (tab === "resolved")).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const count = (resolved: boolean) => all.filter((t) => t.resolved === resolved).length;
+  const openN = count(false);
+  useEffect(() => onCount?.(openN), [onCount, openN]);
   const m = useMotionTokens();
   // Slides 24 px in from the right on the layout spring and back out in 120 ms (Editor wraps it in AnimatePresence);
   // on phones it is a bottom sheet (globals.css) and rises instead. Reduced motion: fades only. A closing panel ignores the pointer.
