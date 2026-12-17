@@ -45,13 +45,13 @@ test("cycles are found and named; blocks that read them show an error", () => {
 
 test("errors: unknown names, bad types, repeats, empty formulas", () => {
   assert.match(val([fx("a", "A", "Nope + 1")], "a").error!, /nothing called "Nope"/);
-  assert.match(val([inp("a", "A", 1), fx("b", "B", "1 / (A - 1)")], "b").error!, /divide by zero/);
+  assert.match(val([inp("a", "A", 1), fx("b", "B", "1 / (A - 1)")], "b").error!, /ivided by zero/);
   const dup = solveCalcs([inp("a", "A", 1), inp("b", "a", 2), fx("c", "C", "A + 1")]);
   assert.equal(dup.get("c")!.value, 2); // the first A wins
   assert.match(dup.get("b")!.error ?? "", /already called/);
   assert.match(val([fx("a", "A", "  ")], "a").error!, /Type a formula/);
   const txt = solveCalcs([inp("a", "T", 0, { input: "text", value: "hi" }), fx("b", "B", "T * 2")]);
-  assert.match(txt.get("b")!.error!, /needs a number|works on numbers/);
+  assert.match(txt.get("b")!.error!, /needs a number|use toNumber/);
 });
 
 test("types flow through the chain: toggles, text, lists", () => {

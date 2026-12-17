@@ -149,7 +149,7 @@ export function buildMath(): Record<string, Fn> {
       params: [p("part", "number"), p("whole", "number")],
       help: "percent(part, whole): part as a percentage of whole, as in percent(25, 200) = 12.5.",
       returns: ret(N),
-      impl: ([a, b]) => (num(b, "percent") === 0 ? fail("Can't divide by zero.") : checkNum((num(a, "percent") / num(b, "percent")) * 100)),
+      impl: ([a, b]) => (num(b, "percent") === 0 ? fail("Divided by zero") : checkNum((num(a, "percent") / num(b, "percent")) * 100)),
     },
     percentOf: two("percentOf", "percentOf(percent, whole): the share of whole, as in percentOf(18, 500) = 90.", (a, b) => (a * b) / 100),
     percentChange: {
