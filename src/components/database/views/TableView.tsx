@@ -442,14 +442,16 @@ export function TableView(view: ViewProps) {
 
   const fillDownSelection = () => {
     if (ro || !sel) return;
-    const srcR = sel.r1 > sel.r0 ? sel.r0 : sel.r0 > 0 ? sel.r0 - 1 : -1;
-    if (srcR < 0) return;
+    // A range copies its top row down it. One cell copies the cell above (PRD); on the first row nothing is above, so it copies itself down the rest.
+    const single = sel.r1 === sel.r0;
+    const srcR = !single || sel.r0 === 0 ? sel.r0 : sel.r0 - 1;
+    const endR = single && sel.r0 === 0 ? flatRows.length - 1 : sel.r1;
     const src = flatRows[srcR];
     if (!src) return;
     const cells: { rowId: string; propId: string; value: unknown }[] = [];
     const titles: { rowId: string; title: string }[] = [];
-    const startR = sel.r1 > sel.r0 ? sel.r0 + 1 : sel.r0;
-    for (let r = startR; r <= sel.r1; r++) {
+    const startR = single && sel.r0 > 0 ? sel.r0 : sel.r0 + 1;
+    for (let r = startR; r <= endR; r++) {
       const dst = flatRows[r];
       if (!dst) continue;
       for (let c = sel.c0; c <= sel.c1; c++) {
