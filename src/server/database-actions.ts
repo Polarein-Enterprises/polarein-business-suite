@@ -100,7 +100,9 @@ type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 /** C1: a rollup, or a formula reading through a relation, needs Can view on every table it reads from. */
 async function requireCrossTargets(user: CurrentUser, candidate: Parameters<typeof findCrossCycle>[1]["prop"], props: Prop[]) {
   for (const relId of crossRels(candidate as unknown as Parameters<typeof crossRels>[0], props)) {
-    const target = props.find((p) => p.id === relId)?.config?.relation?.databaseId;
+    const rel = props.find((p) => p.id === relId);
+    if (rel?.config?.links) continue; // 7.2.5: a relation that links any object reads no table's rows
+    const target = rel?.config?.relation?.databaseId;
     if (!target) throw new AppError("VALIDATION", "Pick a relation for this property first.");
     await requirePage(user, target, "view");
   }

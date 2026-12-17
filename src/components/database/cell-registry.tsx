@@ -10,6 +10,7 @@ import { ALL_TYPES, CALC_FNS, DATE_DEFAULT, OPTION_COLORS, type AnyProp } from "
 import { CALC_LABEL, type FilterGroup } from "@/lib/views/spec";
 import { CURRENCIES, currencyName, formatNumber } from "@/lib/number-format";
 import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation-actions";
+import { KIND_LABEL, OBJECT_KINDS } from "@/lib/object-links";
 import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { Cell, CellDisplay, type Person } from "./cells";
@@ -208,12 +209,55 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
     };
   }, [saved?.databaseId, savedPair]);
   const twoWay = Boolean(rel?.pairedPropId);
+  // 7.2.5: "Link to": one table's rows (two-way) or any kind of object (one-way).
+  const anyMode = Boolean(config.links);
+  const modeLocked = exists || Boolean(prop.config?.links);
+  const [find, setFind] = useState("");
+  const shown = find.trim() ? dbs.filter((d) => `${d.title} ${d.teamspace ?? ""}`.toLowerCase().includes(find.trim().toLowerCase())) : dbs;
   const target = dbs.find((d) => d.id === rel?.databaseId);
   const otherSeveral = (rel?.pairedLimit !== undefined ? rel.pairedLimit : (partner?.config?.relation?.limit ?? null)) !== 1;
   return (
     <>
-      <Row label="Related to">
+      <Row label="Link to">
+        {() => (
+          <div role="group" aria-label="Link to" className="flex gap-1">
+            {([["Table rows", false], ["Anything", true]] as const).map(([label, any]) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={anyMode === any}
+                disabled={modeLocked && anyMode !== any}
+                onClick={() => !modeLocked && set(any ? { ...config, relation: undefined, links: { kinds: [...OBJECT_KINDS] } } : { ...config, links: undefined })}
+                className={cx("h-8 rounded-sm px-3 text-sm outline-none transition-colors disabled:opacity-40", anyMode === any ? "bg-active text-ink" : "text-ink-3 hover:bg-hover hover:text-ink")}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </Row>
+      {anyMode ? (
+        <div className="flex flex-col gap-2 pl-[132px]">
+          {OBJECT_KINDS.map((k) => {
+            const on = config.links!.kinds.includes(k);
+            return (
+              <Check
+                key={k}
+                label={KIND_LABEL[k]}
+                checked={on}
+                onChange={(want) => {
+                  const kinds = want ? OBJECT_KINDS.filter((x) => x === k || config.links!.kinds.includes(x)) : config.links!.kinds.filter((x) => x !== k);
+                  if (kinds.length) set({ ...config, links: { kinds } });
+                }}
+              />
+            );
+          })}
+        </div>
+      ) : null}
+      {anyMode ? null : <Row label="Related to">
         {(id) => (
+          <div className="flex flex-col gap-1.5">
+          {!exists ? <input aria-label="Search tables" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search tables…" className={control} /> : null}
           <select
             id={id}
             value={rel?.databaseId ?? ""}
@@ -225,7 +269,7 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
             className={control}
           >
             <option value="">Choose a table…</option>
-            {dbs.map((d) => (
+            {shown.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.iconEmoji ? `${d.iconEmoji} ` : ""}
                 {d.title || "Untitled"}
@@ -233,9 +277,10 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
               </option>
             ))}
           </select>
+          </div>
         )}
-      </Row>
-      {rel?.databaseId ? (
+      </Row>}
+      {!anyMode && rel?.databaseId ? (
         <div className="flex flex-col gap-2 pl-[132px]">
           <Check label="Allow several rows" checked={rel.limit !== 1} onChange={(on) => set({ ...config, relation: { ...rel, limit: on ? null : 1 } })} />
           <Check
@@ -246,7 +291,7 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
           {twoWay ? <Check label="Allow several rows on the target table" checked={otherSeveral} onChange={(on) => set({ ...config, relation: { ...rel, pairedLimit: on ? null : 1 } })} /> : null}
         </div>
       ) : null}
-      {twoWay && (rel?.pairedPropId === "auto" || partner) ? (
+      {!anyMode && twoWay && (rel?.pairedPropId === "auto" || partner) ? (
         <Row label="Name on target">
           {(id) => (
             <input

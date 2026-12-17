@@ -449,7 +449,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     label: "Relation",
     group: "advanced",
     editable: false,
-    configSchema: z.object({ relation: z.object({ databaseId: z.uuid(), pairedPropId: z.string().max(64).nullable(), limit: z.literal(1).nullable(), parentItem: z.boolean().optional(), blockedBy: z.boolean().optional(), pairedName: z.string().trim().max(60).optional(), pairedLimit: z.literal(1).nullable().optional() }).optional() }) as z.ZodType<PropConfig>,
+    configSchema: z.object({ relation: z.object({ databaseId: z.uuid(), pairedPropId: z.string().max(64).nullable(), limit: z.literal(1).nullable(), parentItem: z.boolean().optional(), blockedBy: z.boolean().optional(), pairedName: z.string().trim().max(60).optional(), pairedLimit: z.literal(1).nullable().optional() }).optional(), links: z.object({ kinds: z.array(z.enum(["page", "table", "row", "dashboard", "meeting", "teamspace", "person"])).min(1).max(7) }).optional() }) as z.ZodType<PropConfig>,
     valueSchema: z.unknown(),
     read: (row, prop) => (Array.isArray(row.props?.[prop.id]) ? row.props[prop.id] : []),
     text: (_, v) =>

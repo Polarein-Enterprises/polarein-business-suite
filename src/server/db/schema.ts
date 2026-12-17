@@ -700,6 +700,26 @@ export const rowLinks = pgTable(
 );
 /* end 3C */
 
+/* 7.2.5: a relation field can also link teamspaces and people (docs/migrations/7.2.5-object-links.sql); pages of every kind use row_links. */
+export const objectLinks = pgTable(
+  "object_links",
+  {
+    id: id(),
+    propId: uuid("prop_id").notNull().references(() => databaseProps.id, { onDelete: "cascade" }),
+    fromRowId: uuid("from_row_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    teamspaceId: uuid("teamspace_id").references(() => teamspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    position: sortKey("position"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("object_links_teamspace").on(t.propId, t.fromRowId, t.teamspaceId).where(sql`${t.teamspaceId} is not null`),
+    uniqueIndex("object_links_user").on(t.propId, t.fromRowId, t.userId).where(sql`${t.userId} is not null`),
+    index("object_links_from").on(t.propId, t.fromRowId),
+  ],
+);
+
 /* 7.2.11: forms (TB-11) */
 export const databaseForms = pgTable(
   "database_forms",

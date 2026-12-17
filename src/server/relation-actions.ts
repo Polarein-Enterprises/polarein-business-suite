@@ -15,6 +15,8 @@ import { db, schema } from "./db";
 import { nextRowNumbers, recompute } from "./table-engine";
 import { getProps } from "./databases";
 import { AppError, lastSiblingPosition, requirePage, requireUnlockedSchema } from "./pages";
+import { OBJECT_KINDS } from "@/lib/object-links";
+import { kindsOf, searchObjects, setObjectLinks } from "./object-links";
 import { listViewableDatabases, onlyViewable, searchLinkableRows, setRowLinks, viewableRowIds } from "./relations";
 import { getCurrentUser } from "./session";
 
@@ -51,10 +53,23 @@ export async function setRelationLinks(rowId: string, propId: string, targetRowI
     if (database.deletedAt) throw new AppError("CONFLICT", "Restore this table from Trash to edit it.");
     const [row] = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, rId), eq(pages.parentId, database.id)));
     if (!row || !row.parentId) throw new AppError("VALIDATION", "That row isn't in this table.");
-    const rows = await db.transaction((tx) => setRowLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, targets));
+    const rows = await db.transaction(async (tx) =>
+      (prop.config as PropConfig)?.links
+        ? setObjectLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, await kindsOf(tx, user, targets)) // 7.2.5: a relation that links any object
+        : setRowLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, targets),
+    );
     refreshRoute();
     return { rows: await onlyViewable(user, rows) };
   }, false);
+}
+
+const kindSchema = z.enum(OBJECT_KINDS);
+
+/** The picker of a relation that links any object: one search over the kinds the field allows (empty `kinds`: all), 30 at a time. */
+export async function searchLinkObjects(kinds: string[], query = "", cursor = 0, exclude?: { rowId: string; propId: string }) {
+  const user = await getCurrentUser();
+  const ex = exclude ? z.object({ rowId: uuid, propId: uuid }).parse(exclude) : undefined;
+  return searchObjects(user, z.array(kindSchema).max(7).parse(kinds), z.string().max(200).parse(query), z.number().int().min(0).max(100000).parse(cursor), ex);
 }
 
 const pasteInput = z.array(z.object({ rowId: uuid, propId: uuid, text: z.string().max(5000) })).max(1000, "Paste at most 1000 relation cells at a time.");

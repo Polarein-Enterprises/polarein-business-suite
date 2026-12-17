@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import { createRequire } from "node:module";
 import { and, eq, inArray } from "drizzle-orm";
 import type { PropConfig as C } from "@/lib/props/types";
-import { databaseProps, pageShares, pages, rowLinks, users, workspaces } from "./db/schema";
+import { databaseProps, objectLinks, pageShares, pages, rowLinks, teamspaceMembers, teamspaces, users, workspaces } from "./db/schema";
 
 after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
 
@@ -211,6 +211,127 @@ test("relations (TB-5): shrink to one, trash and restore, hidden titles, create 
       await db.delete(databaseProps).where(inArray(databaseProps.databasePageId, ids));
       await db.delete(pages).where(eq(pages.workspaceId, ws.id));
     }
+    await db.delete(users).where(eq(users.workspaceId, ws.id));
+    await db.delete(workspaces).where(eq(workspaces.id, ws.id));
+  }
+});
+
+test("relations that link any object (7.2.5): kinds, access, search, trash, delete, counts", { skip }, async () => {
+  const { db } = load<typeof import("./db/index")>("db/index");
+  const A = load<typeof import("./database-actions")>("database-actions");
+  const R = load<typeof import("./relation-actions")>("relation-actions");
+  const { attachLinks } = load<typeof import("./relations")>("relations");
+  const { searchObjects } = load<typeof import("./object-links")>("object-links");
+  const [ws] = await db.insert(workspaces).values({ name: "ZZ relations 3" }).returning();
+  try {
+    const tag = Date.now();
+    const person = (name: string, role: "owner" | "member") => db.insert(users).values({ workspaceId: ws.id, email: `${name}-${tag}@example.com`, name, role }).returning().then((r) => r[0]);
+    const [owner, other, stranger] = [await person("owner", "owner"), await person("other", "member"), await person("stranger", "member")];
+    const [tsA, tsB] = await db.insert(teamspaces).values([{ workspaceId: ws.id, name: "ZZ Alpha", visibility: "private", createdBy: owner.id }, { workspaceId: ws.id, name: "ZZ Beta", visibility: "private", createdBy: owner.id }]).returning();
+    await db.insert(teamspaceMembers).values([
+      { teamspaceId: tsA.id, userId: owner.id, role: "owner", sidebarPosition: "a0" },
+      { teamspaceId: tsB.id, userId: other.id, role: "owner", sidebarPosition: "a0" },
+      { teamspaceId: tsA.id, userId: stranger.id, role: "member", sidebarPosition: "a0" },
+    ]);
+    const mk = (v: Partial<typeof pages.$inferInsert>) => db.insert(pages).values({ workspaceId: ws.id, teamspaceId: tsA.id, ownerId: null, createdBy: owner.id, position: "a0", title: "ZZ", ...v }).returning().then((r) => r[0]);
+    const host = await mk({ title: "ZZ Host", kind: "database" });
+    const [h1] = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: tsA.id, createdBy: owner.id, parentId: host.id, position: "a0", title: "H1", props: {}, rowNumber: 1 }).returning();
+    const page = await mk({ title: "ZZ Page one" });
+    const table = await mk({ title: "ZZ Table one", kind: "database" });
+    const dash = await mk({ title: "ZZ Dash one", kind: "dashboard" });
+    const meet = await mk({ title: "ZZ Meet one", kind: "meeting" });
+    const [rowOfTable] = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: tsA.id, createdBy: owner.id, parentId: table.id, position: "a0", title: "ZZ Row one", props: {}, rowNumber: 1 }).returning();
+    const hidden = await mk({ title: "ZZ Page secret", teamspaceId: tsB.id });
+
+    me = owner;
+    const relId = ((await A.addProp(host.id, { name: "Links", type: "relation" })) as { data: string }).data;
+    const saved = await A.updateProp(relId, { config: { links: { kinds: ["page", "table", "row", "dashboard", "meeting", "teamspace", "person"] } } as never });
+    assert.ok(saved.ok, JSON.stringify(saved));
+    const countRes = await A.addProp(host.id, { name: "How many", type: "formula", config: { formula: { text: 'prop("Links").length()' } } as never });
+    assert.ok(countRes.ok, JSON.stringify(countRes));
+    const countId = (countRes as { data: string }).data;
+    const [cur] = await db.select().from(databaseProps).where(eq(databaseProps.id, relId));
+    assert.equal(cur.config.relation, undefined); // not a table relation: no paired field, no target table
+
+    // Search every kind with one box, grouped by kind; what the viewer can't open is left out.
+    const hits = await searchObjects(owner, [], "ZZ", 0, { rowId: h1.id, propId: relId });
+    const kinds = new Set(hits.items.map((i) => i.kind));
+    for (const k of ["page", "table", "row", "dashboard", "meeting", "teamspace"]) assert.ok(kinds.has(k as never), k);
+    assert.ok(!hits.items.some((i) => i.id === hidden.id)); // in a private teamspace the owner isn't in
+    const tsOnly = await searchObjects(owner, ["teamspace"], "", 0);
+    assert.deepEqual(tsOnly.items.map((i) => i.title), ["ZZ Alpha"]); // owner isn't in Beta
+    assert.deepEqual((await searchObjects(owner, ["person"], "other")).items.map((i) => i.title), ["other"]);
+    assert.equal((await searchObjects(other, ["page"], "secret")).items.length, 1); // a member of that teamspace finds it
+    assert.deepEqual((await searchObjects(owner, ["page"], "secret")).items, []);
+    assert.deepEqual((await searchObjects(stranger, ["page"], "secret")).items, []);
+    assert.deepEqual((await searchObjects(owner, ["row"], "Row one")).items.map((i) => i.title), ["ZZ Row one"]);
+
+    // Link one of each kind through the views' write path (ids only).
+    const ids = [page.id, table.id, rowOfTable.id, dash.id, meet.id, tsA.id, other.id];
+    const res = await R.setRelationLinks(h1.id, relId, ids);
+    assert.ok(res.ok, JSON.stringify(res));
+    const cell = async (u: typeof owner) => {
+      const c = { id: h1.id, props: {} as Record<string, unknown> };
+      await attachLinks(u, [{ id: relId, type: "relation", config: cur.config as never }], [c]);
+      return (c.props[relId] ?? []) as { id: string; title: string; kind?: string; restricted?: boolean }[];
+    };
+    const mine = await cell(owner);
+    assert.deepEqual(mine.map((i) => i.kind), ["page", "table", "row", "dashboard", "meeting", "teamspace", "person"]);
+    assert.equal((await db.select().from(rowLinks).where(eq(rowLinks.propId, relId))).length, 5);
+    assert.equal((await db.select().from(objectLinks).where(eq(objectLinks.propId, relId))).length, 2);
+    // No back-links were written anywhere.
+    assert.equal((await db.select().from(rowLinks).where(eq(rowLinks.fromRowId, page.id))).length, 0);
+    // The counting formula sees all seven.
+    const { withReadValues } = load<typeof import("./relations")>("relations");
+    const { getProps } = load<typeof import("./databases")>("databases");
+    const counted = async (u: typeof owner) => {
+      const [r] = await db.select().from(pages).where(eq(pages.id, h1.id));
+      const meta = { createdAt: "2026-12-01T00:00:00Z", createdBy: owner.id, editedAt: null, editedBy: null, number: 1 };
+      return (await withReadValues(u, host.id, [{ id: r.id, title: r.title, props: r.props ?? {}, computed: r.computed ?? {}, meta }], await getProps(host.id), []))[0].computed[countId];
+    };
+    assert.equal(await counted(owner), 7);
+
+    // Already linked are left out of the picker; a kind the field doesn't allow is refused.
+    assert.ok(!(await searchObjects(owner, [], "ZZ", 0, { rowId: h1.id, propId: relId })).items.some((i) => ids.includes(i.id)));
+    await A.updateProp(relId, { config: { links: { kinds: ["page"] } } as never });
+    assert.equal((await R.setRelationLinks(h1.id, relId, [...ids])).ok, true); // already linked ones stay; nothing new added
+    assert.equal((await R.setRelationLinks(h1.id, relId, [...ids, hidden.id])).ok, false);
+    await A.updateProp(relId, { config: { links: { kinds: ["page", "table", "row", "dashboard", "meeting", "teamspace", "person"] } } as never });
+
+    // A viewer who can't open the objects sees only restricted entries (the cell shows "N linked rows"); people stay visible.
+    const theirs = await cell(other);
+    assert.ok(theirs.filter((i) => i.kind !== "person").every((i) => i.restricted));
+    assert.ok(theirs.find((i) => i.kind === "person" && !i.restricted));
+
+    // Trash hides, restore brings back; the link stays through a save that never saw it.
+    await db.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, page.id));
+    assert.equal((await cell(owner)).length, 6);
+    assert.ok((await R.setRelationLinks(h1.id, relId, (await cell(owner)).map((i) => i.id))).ok);
+    await db.update(pages).set({ deletedAt: null }).where(eq(pages.id, page.id));
+    assert.equal((await cell(owner)).length, 7);
+
+    // Hard delete: the page, the teamspace link's teamspace, and the person all take their links with them.
+    await db.delete(rowLinks).where(eq(rowLinks.toRowId, dash.id));
+    assert.equal((await cell(owner)).length, 6);
+    await db.update(users).set({ active: false }).where(eq(users.id, other.id));
+    assert.equal((await cell(owner)).some((i) => i.kind === "person"), false);
+    await db.update(users).set({ active: true }).where(eq(users.id, other.id));
+    await db.delete(objectLinks).where(eq(objectLinks.userId, other.id));
+    assert.equal((await cell(owner)).some((i) => i.kind === "person"), false);
+
+    // Opening and moving: a link is by id, so moving the host table keeps it.
+    await db.update(pages).set({ teamspaceId: tsB.id }).where(eq(pages.id, host.id));
+    assert.equal((await cell(owner)).length, 5);
+  } finally {
+    const ids = (await db.select({ id: pages.id }).from(pages).where(eq(pages.workspaceId, ws.id))).map((r) => r.id);
+    if (ids.length) {
+      await db.update(pages).set({ parentId: null }).where(eq(pages.workspaceId, ws.id));
+      await db.delete(databaseProps).where(inArray(databaseProps.databasePageId, ids));
+      await db.delete(pages).where(eq(pages.workspaceId, ws.id));
+    }
+    const tsIds = (await db.select({ id: teamspaces.id }).from(teamspaces).where(eq(teamspaces.workspaceId, ws.id))).map((r) => r.id);
+    if (tsIds.length) await db.delete(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds));
+    await db.delete(teamspaces).where(eq(teamspaces.workspaceId, ws.id));
     await db.delete(users).where(eq(users.workspaceId, ws.id));
     await db.delete(workspaces).where(eq(workspaces.id, ws.id));
   }

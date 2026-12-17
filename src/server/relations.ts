@@ -9,7 +9,8 @@ import "server-only";
 import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { atLeast } from "@/lib/access";
-import type { Prop, Row } from "@/lib/props/types";
+import { pageObjectKind, type ObjectKind } from "@/lib/object-links";
+import type { Prop, PropConfig, Row } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels } from "./pages";
 import type { CurrentUser } from "./session";
@@ -17,13 +18,13 @@ import { attachSubtables } from "./subtable";
 import { attachStatusHistory } from "./more-types";
 import { nextRowNumbers, recompute, withOnRead, type EngineCtx } from "./table-engine";
 
-const { pages, databaseProps, rowLinks, pageShares, pageOrigins, databaseForms } = schema;
+const { pages, databaseProps, rowLinks, objectLinks, teamspaces, users, pageShares, pageOrigins, databaseForms } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
 
 /** TB-5: most links one relation cell holds (either side of a two-way relation). */
 export const LINK_CAP = 500;
 
-export type LinkItem = { id: string; title: string; restricted?: boolean };
+export type LinkItem = { id: string; title: string; restricted?: boolean; /** Set for relations that link any object (7.2.5). */ kind?: ObjectKind; icon?: string | null };
 
 /**
  * Which of `targetRows` `user` can open (at least `view`): loads the rows and their ancestors in one query and
@@ -104,47 +105,73 @@ async function attachFormOrigins<R extends Row>(rows: R[], props: Prop[]): Promi
  */
 export async function attachLinks<R extends Pick<Row, "id" | "props">>(
   user: CurrentUser,
-  props: Pick<Prop, "id" | "type">[],
+  props: (Pick<Prop, "id" | "type"> & { config?: PropConfig })[],
   rows: R[],
 ): Promise<Map<string, string>> {
   const rowTitles = new Map<string, string>();
   const relIds = props.filter((p) => p.type === "relation").map((p) => p.id);
   if (!relIds.length || !rows.length) return rowTitles;
+  const anyIds = new Set(props.filter((p) => p.type === "relation" && p.config?.links).map((p) => p.id)); // 7.2.5: link any object
 
   const rowIds = rows.map((r) => r.id);
   const links = await db
-    .select({ propId: rowLinks.propId, fromRowId: rowLinks.fromRowId, toRowId: rowLinks.toRowId })
+    .select({ propId: rowLinks.propId, fromRowId: rowLinks.fromRowId, toRowId: rowLinks.toRowId, position: rowLinks.position })
     .from(rowLinks)
     .where(and(inArray(rowLinks.propId, relIds), inArray(rowLinks.fromRowId, rowIds)))
     .orderBy(sql`${rowLinks.position} collate "C"`);
-  if (!links.length) return rowTitles;
+  const objs = anyIds.size
+    ? await db
+        .select({ propId: objectLinks.propId, fromRowId: objectLinks.fromRowId, teamspaceId: objectLinks.teamspaceId, userId: objectLinks.userId, position: objectLinks.position })
+        .from(objectLinks)
+        .where(and(inArray(objectLinks.propId, [...anyIds]), inArray(objectLinks.fromRowId, rowIds)))
+    : [];
+  if (!links.length && !objs.length) return rowTitles;
 
   const toIds = [...new Set(links.map((l) => l.toRowId))];
-  const targetRows = await db
-    .select({ id: pages.id, title: pages.title, parentId: pages.parentId, accessRestricted: pages.accessRestricted })
-    .from(pages)
-    .where(and(inArray(pages.id, toIds), isNull(pages.deletedAt)));
+  const targetRows = toIds.length
+    ? await db
+        .select({ id: pages.id, title: pages.title, parentId: pages.parentId, accessRestricted: pages.accessRestricted, kind: pages.kind, iconEmoji: pages.iconEmoji, parentKind: sql<string | null>`(select d.kind from pages d where d.id = pages.parent_id)` })
+        .from(pages)
+        .where(and(inArray(pages.id, toIds), isNull(pages.deletedAt)))
+    : [];
 
   const allowed = await viewableRowIds(user, targetRows);
   const targetMap = new Map(targetRows.map((r) => [r.id, r]));
 
-  const byCell = new Map<string, LinkItem[]>();
+  const byCell = new Map<string, { pos: string; item: LinkItem }[]>();
+  const put = (k: string, pos: string, item: LinkItem) => byCell.set(k, [...(byCell.get(k) ?? []), { pos, item }]);
   for (const l of links) {
     const t = targetMap.get(l.toRowId);
     if (!t) continue;
     const restricted = !allowed.has(t.id);
     const title = restricted ? "Restricted row" : t.title || "Untitled";
     rowTitles.set(t.id, title);
-    const k = `${l.propId}:${l.fromRowId}`;
-    const list = byCell.get(k) ?? [];
-    list.push({ id: t.id, title, ...(restricted ? { restricted: true } : {}) });
-    byCell.set(k, list);
+    const kind = anyIds.has(l.propId) ? (pageObjectKind(t.kind, t.parentKind === "database") ?? "page") : undefined;
+    put(`${l.propId}:${l.fromRowId}`, l.position, { id: t.id, title, ...(restricted ? { restricted: true } : {}), ...(kind ? { kind, ...(restricted ? {} : { icon: t.iconEmoji }) } : {}) });
+  }
+  if (objs.length) {
+    const tsIds = [...new Set(objs.flatMap((o) => (o.teamspaceId ? [o.teamspaceId] : [])))];
+    const userIds = [...new Set(objs.flatMap((o) => (o.userId ? [o.userId] : [])))];
+    const mine = new Set(await myTeamspaceIds(user));
+    const tsMap = new Map((tsIds.length ? await db.select({ id: teamspaces.id, name: teamspaces.name }).from(teamspaces).where(inArray(teamspaces.id, tsIds)) : []).map((t) => [t.id, t.name]));
+    const userMap = new Map((userIds.length ? await db.select({ id: users.id, name: users.name }).from(users).where(and(inArray(users.id, userIds), eq(users.active, true))) : []).map((u) => [u.id, u.name]));
+    for (const o of objs) {
+      const id = (o.teamspaceId ?? o.userId)!;
+      const kind: ObjectKind = o.teamspaceId ? "teamspace" : "person";
+      const name = o.teamspaceId ? tsMap.get(id) : userMap.get(id);
+      if (name === undefined) continue; // an inactive person is hidden, like a trashed page
+      const restricted = kind === "teamspace" && !mine.has(id);
+      rowTitles.set(id, restricted ? "Restricted row" : name);
+      put(`${o.propId}:${o.fromRowId}`, o.position, { id, title: restricted ? "Restricted row" : name, kind, ...(restricted ? { restricted: true } : {}) });
+    }
   }
 
   for (const r of rows) {
     for (const relId of relIds) {
       const items = byCell.get(`${relId}:${r.id}`);
-      if (items?.length) r.props[relId] = items;
+      if (!items?.length) continue;
+      if (anyIds.has(relId)) items.sort((a, b) => (a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : 0));
+      r.props[relId] = items.map((i) => i.item);
     }
   }
   return rowTitles;

@@ -25,7 +25,7 @@ import type { FilterGroup } from "@/lib/views/spec";
 import type { db as Db } from "./db";
 import { schema } from "./db";
 
-const { pages, databaseProps, users, rowLinks, pageShares } = schema;
+const { pages, databaseProps, users, rowLinks, objectLinks, teamspaces, pageShares } = schema;
 type Tx = Parameters<Parameters<typeof Db.transaction>[0]>[0] | typeof Db;
 export type Computed = Record<string, unknown>;
 /**
@@ -375,6 +375,19 @@ async function loadRelCtx(tx: Tx, props: (Prop & { related?: Prop[] })[], relIds
     const k = `${l.prop}:${l.from}`;
     if (ok && !ok.has(t.id)) hidden.set(k, (hidden.get(k) ?? 0) + 1);
     else byKey.set(k, [...(byKey.get(k) ?? []), t]);
+  }
+  // 7.2.5: teamspaces and people linked by a relation count as linked items (formulas can count them; rollups never read them).
+  const objs = rowIds.length ? await tx.select().from(objectLinks).where(and(inArray(objectLinks.propId, relIds), inArray(objectLinks.fromRowId, rowIds))).orderBy(sql`${objectLinks.position} collate "C"`) : [];
+  if (objs.length) {
+    const tsNames = new Map((await tx.select({ id: teamspaces.id, name: teamspaces.name, v: teamspaces.visibility }).from(teamspaces).where(inArray(teamspaces.id, [...new Set(objs.flatMap((o) => (o.teamspaceId ? [o.teamspaceId] : [])))]))).map((t) => [t.id, t.v === "private" ? "" : t.name]));
+    const uNames = new Map((await tx.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.active, true), inArray(users.id, [...new Set(objs.flatMap((o) => (o.userId ? [o.userId] : [])))])))).map((u) => [u.id, u.name]));
+    for (const o of objs) {
+      const id = (o.teamspaceId ?? o.userId)!;
+      const title = o.teamspaceId ? tsNames.get(id) : uNames.get(id);
+      if (title === undefined) continue;
+      const k = `${o.propId}:${o.fromRowId}`;
+      byKey.set(k, [...(byKey.get(k) ?? []), { id, title, props: {}, computed: {}, meta: { createdAt: o.createdAt.toISOString(), createdBy: o.createdBy, editedAt: null, editedBy: null, number: null } }]);
+    }
   }
   const relProps = new Map(props.filter((p) => p.type === "relation").map((p) => [p.id, p.related ?? []]));
   return { rows: (rel, row) => byKey.get(`${rel}:${row}`) ?? [], props: (rel) => relProps.get(rel) ?? [], hidden: (rel, row) => hidden.get(`${rel}:${row}`) ?? 0 };
