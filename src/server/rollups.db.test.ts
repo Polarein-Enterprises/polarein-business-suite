@@ -212,3 +212,32 @@ test("rollups: a chain of more than 10 steps is deeper than the limit; a short c
   assert.equal(crossDepth(tables, start), 11);
   assert.equal(crossDepth(tables, { tableId: "t9", prop: tables.get("t9")![1] }), 2);
 });
+
+test("rollups: a project with 10,000 linked tasks updates within 2 s of a task changing", { skip }, async () => {
+  await inTx(async (tx, me) => {
+    const { recompute } = await import("./table-engine");
+    const w = await world(tx, me);
+    const base = { workspaceId: me.ws, ownerId: me.id, createdBy: me.id, position: "a0" };
+    const status = w.status.id;
+    const many: { id: string }[] = [];
+    for (let i0 = 0; i0 < 10000; i0 += 2000) {
+      const part = await tx
+        .insert(pages)
+        .values(Array.from({ length: 2000 }, (_, j) => ({ ...base, parentId: w.tasks.id, title: `B${i0 + j}`, rowNumber: 100 + i0 + j, props: { [w.hours.id]: 1, [status]: (i0 + j) % 2 ? "s-done" : "s-todo" } })))
+        .returning({ id: pages.id });
+      many.push(...part);
+    }
+    for (let i0 = 0; i0 < many.length; i0 += 2000) await tx.insert(rowLinks).values(many.slice(i0, i0 + 2000).map((r, j) => ({ propId: w.rel, fromRowId: w.p1.id, toRowId: r.id, position: `a${i0 + j}`, createdBy: me.id })));
+    const sum = await w.addRollup("Big sum", w.hours, "sum");
+    const open = await w.addRollup("Big open", w.name, "count_all", { op: "and", children: [{ propId: status, op: "group_is_not", value: "complete" }] });
+    assert.equal(await sum.read(), 10035);
+    const before = (await open.read()) as number;
+    await tx.update(pages).set({ props: { [w.hours.id]: 1, [status]: "s-done" } }).where(eq(pages.id, many[0].id));
+    const t0 = performance.now();
+    await recompute(tx, { id: w.tasks.id, workspaceId: me.ws }, [many[0].id], [status]);
+    const ms = performance.now() - t0;
+    assert.equal(await open.read(), before - 1);
+    console.log(`10,000-row rollup refresh: ${ms.toFixed(0)} ms`);
+    assert.ok(ms < 2000, `took ${ms.toFixed(0)} ms`);
+  });
+});
