@@ -578,6 +578,20 @@ export async function uploadRecordingChunk(user: User, recordingId: string, inpu
   return { ok: true, sha256: hash, duplicate: false };
 }
 
+/**
+ * "Recover recording" (MT-16): the browser has re-sent its saved pieces through the chunks route (idempotent per
+ * channel and number); this closes the meeting if the closed tab left it live, so it goes on to finalize and
+ * transcribe. Safe to repeat: a second call finds the meeting already closed and changes nothing.
+ */
+export async function recoverInterruptedMeeting(user: User, meetingId: string) {
+  await requireMeeting(user, meetingId, "full");
+  const rec = await liveRecording(uuid.parse(meetingId));
+  if (!rec) throw new MeetingError("NOT_FOUND", "This meeting has no recording to recover.");
+  const stopped = await stopMeeting(user, meetingId, "user");
+  const [{ stored }] = await db.select({ stored: sql<number>`count(*)::int` }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
+  return { stoppedNow: !stopped.already, stored };
+}
+
 /** The highest stored seq per channel, so an interrupted upload resumes from the first missing piece. */
 export async function chunkProgress(user: User, recordingId: string) {
   const [rec] = await db.select().from(recordings).where(eq(recordings.id, uuid.parse(recordingId)));

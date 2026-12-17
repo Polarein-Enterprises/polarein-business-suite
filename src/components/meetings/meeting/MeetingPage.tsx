@@ -33,6 +33,7 @@ import { MoveDialog } from "./MoveDialog";
 import { HistoryPanel } from "@/components/page-tools/HistoryPanel";
 import { AskBox } from "@/components/meetings/list/AskBox";
 import { LiveMeeting } from "../live/LiveMeeting";
+import { RecoverRecording } from "../live/RecoverRecording";
 import { ActionItems } from "./ActionItems";
 import { AudioPlayer, Retention, type AudioHandle } from "./Audio";
 import { RsvpBar, TransferOwner } from "./Attendees";
@@ -62,7 +63,7 @@ export function MeetingPage({ view, people, me, initial, teamspaces, consentText
   const header = <Header view={view} me={me} teamspaces={teamspaces} consentText={consentText} notify={show} fail={fail} onChanged={() => router.refresh()} />;
   return (
     <div className="mx-auto w-full max-w-[1200px]">
-      {live ? <LiveMeeting view={view} header={header} fail={fail} /> : <Finished view={view} header={header} people={people} me={me} initial={initial} notify={show} fail={fail} />}
+      {live ? <LiveMeeting view={view} header={header} fail={fail} /> : (<>{view.isOwner ? <RecoverRecording meetingId={view.id} recordingIds={view.recordings.filter((r) => r.kind !== "upload").map((r) => r.id)} /> : null}<Finished view={view} header={header} people={people} me={me} initial={initial} notify={show} fail={fail} /></>)}
       <UndoStatus status={toast} toast />
     </div>
   );

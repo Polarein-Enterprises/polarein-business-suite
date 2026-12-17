@@ -22,7 +22,7 @@ Marks: **Present** (built as the PRD says), **Built now** (was missing, built in
 | MT-13 | Share by link, what-they-can-see, PDF export | Present | `meeting/MeetingShare.tsx`, export under the ••• menu |
 | MT-14 | Consent notice; audio deleted after period on confirm | Different | Consent notice as the PRD says. Audio is not kept for a period: it is deleted as soon as transcription and speaker separation finish (Aman's rule, 17 Dec); only the transcript stays. The one old recording kept on purpose is 343b84c3. | Start dialog, `meeting/Audio.tsx` |
 | MT-15 | Timing targets (words in 3 s, notes in 2 min) | Excluded | Speech is local Whisper now; the notes need Aman's Claude key. Not measured. |
-| MT-16 | No audio lost on drop; gaps marked | Present | `live/recorder.ts` |
+| MT-16 | No audio lost on drop; gaps marked | Present | `live/recorder.ts`, `live/safety-store.ts` (IndexedDB copy, 500 MB cap), `live/RecoverRecording.tsx` |
 | MT-17 | Pause, resume, edit transcript, regenerate | Present | Live bar, Transcript tab, Notes tab |
 | MT-18 | Prompt to record when a planned meeting begins | Present | In-app prompt for PBS-planned meetings (7.4 synced events arrive with 7.4) |
 | MT-19 | Ask across past meetings | Present | `list/AskBox.tsx`; key-gated |
@@ -94,4 +94,4 @@ Scheduling before a meeting is held, guests and clients as invitees, context mod
 - **Gaps fixed** (`8e7ae66`, `91e7438`): notes-only meetings can be summarized and end ready; Try again on a failed upload; Enhance retries for 30 minutes; Add destination inside Send to tasks; Add to project page in the menu; default attendees in the template editor; warning 10 minutes before the max recording length; transcript toggles (text size, auto-scroll, timestamps, Show edits, Jump to latest); Stop confirm only under 30 s; Switch microphone; 5 s no-frames gap in the gateway; keep-screen-on note.
 - **Restart needed:** the max-length warning and the gateway gap live in the collab process.
 - **Not browser-tested yet.**
-- **Still open:** consent default wording (still says audio is kept N days); "More filters" and "Link options" folds against the keep-all-visible rule; IndexedDB crash recovery; chunking for 2-hour meetings; share to groups; about 10 dead wrapper functions in `src/server/meeting-actions.ts` (uploadProgress, findTranscriptHit, addManualPoint, updateSummary, listSummaryVersions, setCurrentSummary, createTasksTable, listShareScopes, setShareScope).
+- **Still open:** consent default wording (still says audio is kept N days); "More filters" and "Link options" folds against the keep-all-visible rule; chunking for 2-hour meetings; share to groups; about 10 dead wrapper functions in `src/server/meeting-actions.ts` (uploadProgress, findTranscriptHit, addManualPoint, updateSummary, listSummaryVersions, setCurrentSummary, createTasksTable, listShareScopes, setShareScope).

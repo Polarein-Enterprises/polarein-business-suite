@@ -85,6 +85,8 @@ export const removeNotetaker = async (id: string) => run((u) => nt.removeNotetak
 export const pauseMeeting = async (id: string) => run((u) => svc.pauseMeeting(u, id));
 export const resumeMeeting = async (id: string) => run((u) => svc.resumeMeeting(u, id));
 export const stopMeeting = async (id: string) => run((u) => svc.stopMeeting(u, id, "user"), "/meetings");
+/** "Recover recording": after the saved pieces were re-sent, closes the meeting the closed tab left open. */
+export const recoverInterruptedMeeting = async (id: string) => run((u) => svc.recoverInterruptedMeeting(u, id), "/meetings");
 export const reportGap = async (recordingId: string, gap: { channel: string; startMs: number; endMs: number; reason: string }) => run((u) => svc.reportCaptureGap(u, recordingId, gap));
 export const updateMeetingDetails = async (id: string, patch: unknown) => run((u) => svc.updateMeetingDetails(u, id, patch), "/meetings");
 export const setMeetingAttendees = async (id: string, list: unknown) => run((u) => svc.setMeetingAttendees(u, id, list));

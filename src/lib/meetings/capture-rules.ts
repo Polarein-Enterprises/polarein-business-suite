@@ -15,3 +15,36 @@ export function silenceGap(lastWall: number, atMs: number, now: number): { start
   const quiet = now - lastWall;
   return quiet >= SILENCE_MS ? { startMs: Math.round(atMs), endMs: Math.round(atMs + quiet) } : null;
 }
+
+/* Safety copy in the browser (MT-16): the IndexedDB store holds each unsent piece until the server confirms it. */
+
+/** The local store holds at most 500 MB; beyond that pieces go to the server only and the bar says so. */
+export const LOCAL_CAP_BYTES = 500 * 1024 * 1024;
+export const OUT_OF_SPACE = "This device is out of space for the safety copy. The live transcript continues.";
+export const fitsLocalCap = (usedBytes: number, size: number) => usedBytes + size <= LOCAL_CAP_BYTES;
+
+type Piece = { channel: string; seq: number; startMs: number; durationMs: number };
+/** Recovery sends pieces oldest first: by number, then channel. */
+export const inSendOrder = <T extends Piece>(list: T[]): T[] => [...list].sort((a, b) => a.seq - b.seq || a.channel.localeCompare(b.channel));
+
+/**
+ * What to do with a piece after its upload: "ack" (server answered 200 with the same hash: delete the local copy),
+ * "drop" (refused for good: recording closed, not ours, too large; retrying cannot help) or "retry" (keep it).
+ */
+export function sendVerdict(status: number, hashMatches: boolean): "ack" | "drop" | "retry" {
+  if (status >= 200 && status < 300 && hashMatches) return "ack";
+  return [403, 404, 409, 413].includes(status) ? "drop" : "retry";
+}
+
+/** Stretches between a channel's pieces that no piece covers (a missing piece), to be reported as gaps. */
+export function pieceHoles(list: Piece[], minMs = 1000): { channel: string; startMs: number; endMs: number }[] {
+  const out: { channel: string; startMs: number; endMs: number }[] = [];
+  for (const ch of new Set(list.map((p) => p.channel))) {
+    const mine = list.filter((p) => p.channel === ch).sort((a, b) => a.seq - b.seq);
+    for (let i = 1; i < mine.length; i++) {
+      const from = mine[i - 1].startMs + mine[i - 1].durationMs;
+      if (mine[i].startMs - from >= minMs) out.push({ channel: ch, startMs: from, endMs: mine[i].startMs });
+    }
+  }
+  return out;
+}

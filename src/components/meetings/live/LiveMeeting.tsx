@@ -1,7 +1,7 @@
 "use client";
 /*
  * 7.3 live meeting (MT-2, MT-6, MT-7, MT-16, MT-17): the recording bar (timer, level meters, connection, Pause/Resume,
- * Stop) over two panes, the live transcript and the person's notepad; phones show one pane at a time.
+ * Stop) over two panes side by side, the live transcript on the left and the person's notepad on the right; narrow screens show one pane at a time.
  * - The owner who came from the Start dialog takes the capture handle and records (LiveRecorder). After a reload
  *   there's no handle: "Resume recording on this device" asks for the microphone again.
  * - Everyone else (and the owner before resuming) watches the transcript through the gateway's watch role.
@@ -18,7 +18,9 @@ import { cx } from "@/components/ui/cx";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { Transcript, type LivePartial } from "../meeting/Transcript";
 import { Notetaker } from "../meeting/Notetaker";
-import { Page, SidePanel, useWide } from "../meeting/Panel";
+import { useWide } from "../meeting/Panel";
+import { RecoverRecording } from "./RecoverRecording";
+import { OUT_OF_SPACE } from "@/lib/meetings/capture-rules";
 import { RecordingPill, type Mics } from "./RecordingPill";
 import { needsStopConfirm } from "@/lib/meetings/capture-rules";
 import type { NotesHandle } from "../meeting/Notes";
@@ -57,8 +59,8 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
   const [micList, setMicList] = useState<Mics["devices"]>([]);
   const [micId, setMicId] = useState("");
   const wide = useWide();
-  const [panelPick, setPanelOpen] = useState<boolean | null>(null);
-  const panelOpen = panelPick ?? wide; // open beside the notes on wide screens, a sheet on demand elsewhere
+  const [pane, setPane] = useState<"notes" | "transcript">("notes"); // narrow screens show one pane at a time
+  const [noSpace, setNoSpace] = useState(false);
   const [now, setNow] = useState(0); // set after mount, so the server and the browser render the same timer
   const recorder = useRef<LiveRecorder | null>(null);
   const notes = useRef<NotesHandle>(null);
@@ -113,6 +115,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
       onMessage,
       onSocket,
       onBacklog: setBacklog,
+      onNoSpace: () => setNoSpace(true),
       onTrackEnded: setLost,
       onWake: setWakeHeld,
     });
@@ -307,6 +310,8 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
           {lost === "tab" ? "Sharing stopped. Them is not being recorded." : "The microphone was lost. Us is not being recorded."}
         </Notice>
       ) : null}
+      {noSpace ? <Notice tone="warn">{OUT_OF_SPACE}</Notice> : null}
+      {owner && !capturing && !bot ? <RecoverRecording meetingId={view.id} recordingIds={view.recordings.filter((r) => r.kind !== "upload").map((r) => r.id)} /> : null}
       {conn ? <Notice tone="quiet">{conn.text}</Notice> : null}
       {capturing && (!wakeHeld || (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches)) ? <Notice tone="quiet">Keep this screen on while recording.</Notice> : null}
     </div>
@@ -314,15 +319,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
 
   return (
     <>
-      <Page
-        panel={
-          transcriptMain ? null : (
-            <SidePanel open={panelOpen} onClose={() => setPanelOpen(false)} title="Live transcript">
-              {transcript}
-            </SidePanel>
-          )
-        }
-      >
+      <div className="min-w-0 pb-28">
         <div className="flex flex-col gap-4">
           {header}
           <div className="flex flex-wrap items-center gap-2 text-sm text-ink-3">
@@ -350,21 +347,39 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
             ) : null}
             <span className="ml-auto flex items-center gap-1">
               {view.notepad ? <Button size="sm" variant="ghost" shortcut="⌃⇧T" onClick={() => notes.current?.insertTime(elapsed)}>Timestamp</Button> : null}
-              {!transcriptMain && canWatch ? (
-                <Button size="sm" variant="ghost" aria-pressed={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>
-                  Transcript
-                </Button>
-              ) : null}
             </span>
           </div>
           {notices}
           {transcriptMain ? (
             <div className="flex h-[calc(100dvh-16rem)] flex-col">{transcript}</div>
           ) : (
-            <MyNotes ref={notes} meetingId={view.id} version={view.notepad!.version} content={view.notepad!.content} sections={sections} live fail={fail} />
+            <>
+              {!wide && canWatch ? (
+                <div role="tablist" aria-label="Meeting panes" className="flex gap-1">
+                  {(["notes", "transcript"] as const).map((p) => (
+                    <Button key={p} size="sm" variant="ghost" role="tab" aria-selected={pane === p} aria-pressed={pane === p} onClick={() => setPane(p)}>
+                      {p === "notes" ? "Notepad" : "Transcript"}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+              {/* MT-2: Transcript on the left, Notepad on the right; one at a time under 1100 px. The notepad stays mounted so typing is never lost on a tab switch. */}
+              <div className={cx("grid min-w-0 gap-8", wide && canWatch ? "grid-cols-2" : "grid-cols-1")}>
+                {canWatch ? (
+                  <section aria-label="Transcript" className={cx("min-w-0 flex-col", wide || pane === "transcript" ? "flex h-[calc(100dvh-16rem)]" : "hidden")}>
+                    <h2 className="pb-2 text-sm font-medium text-ink-2">Transcript</h2>
+                    {transcript}
+                  </section>
+                ) : null}
+                <section aria-label="Notepad" className={cx("min-w-0", !wide && canWatch && pane !== "notes" && "hidden")}>
+                  {wide && canWatch ? <h2 className="pb-2 text-sm font-medium text-ink-2">Notepad</h2> : null}
+                  <MyNotes ref={notes} meetingId={view.id} version={view.notepad!.version} content={view.notepad!.content} sections={sections} live fail={fail} />
+                </section>
+              </div>
+            </>
           )}
         </div>
-      </Page>
+      </div>
 
       <RecordingPill paused={paused} ms={now ? elapsed : null} levels={capturing ? levelList : []} canControl={capturing || owner} canPause={capturing} onPause={() => void togglePause()} mics={capturing && micList.length > 1 ? { devices: micList, current: micId, onPick: (id) => void switchMic(id) } : undefined} onStop={() => (needsStopConfirm(elapsed) ? setConfirmStop(true) : void stop())} />
 

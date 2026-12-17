@@ -10,7 +10,10 @@
  */
 import { recordedMs } from "@/lib/meetings/transcript";
 import { reportGap, streamToken } from "@/server/meeting-actions";
+import { fitsLocalCap } from "@/lib/meetings/capture-rules";
 import { realtimeBase, type CaptureHandle } from "./capture";
+import { sendPiece } from "./chunk-upload";
+import { deletePiece, listPieces, putPiece, usedBytes } from "./safety-store";
 
 export type Channel = "mic" | "tab";
 export type SocketState = "connecting" | "live" | "reconnecting" | "refused";
@@ -116,12 +119,7 @@ registerProcessor("pbs-pcm16", Pcm16);`;
 const RECORDER_TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"];
 const pieceType = () => RECORDER_TYPES.find((t) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(t)) ?? "";
 
-async function sha256(buf: ArrayBuffer) {
-  const h = await crypto.subtle.digest("SHA-256", buf);
-  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-type Piece = { channel: Channel; seq: number; startMs: number; durationMs: number; blob: Blob };
+type Piece = { channel: Channel; seq: number; startMs: number; durationMs: number; blob: Blob; stored: boolean };
 type Pipe = { stream: MediaStream; source: MediaStreamAudioSourceNode; node: AudioWorkletNode; rec: MediaRecorder | null; pieceStart: number; lostAt: number | null };
 
 export type RecorderEvents = {
@@ -130,6 +128,8 @@ export type RecorderEvents = {
   onSocket(s: SocketState, message?: string): void;
   /** Safety-copy pieces not yet stored on the server. */
   onBacklog(n: number): void;
+  /** The 500 MB local store is full: new pieces go to the server only. */
+  onNoSpace?(): void;
   onTrackEnded(channel: Channel): void;
   /** Whether the screen wake lock is held (false: unsupported or refused), after each request. */
   onWake?(held: boolean): void;
@@ -142,6 +142,7 @@ export class LiveRecorder {
   private seq: Record<Channel, number> = { mic: 0, tab: 0 };
   private queue: Piece[] = [];
   private uploading = false;
+  private localBytes = 0;
   private sock: ReturnType<typeof connectGateway> | null = null;
   private ping: ReturnType<typeof setInterval> | undefined;
   private socketLostAt: number | null = null;
@@ -169,6 +170,9 @@ export class LiveRecorder {
     } catch {
       /* offline: numbering from 0 only collides with nothing on a fresh recording */
     }
+    // Pieces left on this device by an earlier window keep their numbers (they are what Recover recording sends).
+    for (const p of await listPieces(this.recordingId)) this.seq[p.channel] = Math.max(this.seq[p.channel], p.seq + 1);
+    this.localBytes = await usedBytes();
     this.ctx = new AudioContext();
     await this.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" })));
     this.sink = this.ctx.createGain();
@@ -226,7 +230,7 @@ export class LiveRecorder {
       rec.ondataavailable = (e) => {
         if (!e.data.size) return;
         const end = this.now();
-        this.enqueue({ channel, seq: this.seq[channel]++, startMs: pipe.pieceStart, durationMs: Math.max(0, end - pipe.pieceStart), blob: e.data });
+        void this.enqueue({ channel, seq: this.seq[channel]++, startMs: pipe.pieceStart, durationMs: Math.max(0, end - pipe.pieceStart), blob: e.data, stored: false });
         pipe.pieceStart = end;
       };
       rec.start(10_000);
@@ -315,8 +319,12 @@ export class LiveRecorder {
     this.ev.onWake?.(this.wake !== null);
   }
 
-  // ponytail: the safety-copy backlog lives in memory, not IndexedDB, so a closed tab loses unsent pieces; add IndexedDB with recoverInterruptedMeeting.
-  private enqueue(p: Piece) {
+  /** Written to IndexedDB first (up to the 500 MB cap), then sent; the local copy goes once the server confirms it. */
+  private async enqueue(p: Piece) {
+    if (fitsLocalCap(this.localBytes, p.blob.size)) {
+      p.stored = await putPiece({ recordingId: this.recordingId, ...p });
+      if (p.stored) this.localBytes += p.blob.size;
+    } else this.ev.onNoSpace?.(); // ponytail: the piece waits in memory only; the server copy still follows
     this.queue.push(p);
     this.ev.onBacklog(this.queue.length);
     void this.drain();
@@ -328,20 +336,16 @@ export class LiveRecorder {
     let wait = 1000;
     while (this.queue.length) {
       const p = this.queue[0];
-      try {
-        const buf = await p.blob.arrayBuffer();
-        const hash = await sha256(buf);
-        const q = new URLSearchParams({ channel: p.channel, seq: String(p.seq), startMs: String(Math.round(p.startMs)), durationMs: String(Math.round(p.durationMs)), sha256: hash });
-        const r = await fetch(`/api/meetings/recordings/${this.recordingId}/chunks?${q}`, { method: "PUT", body: buf, headers: { "Content-Type": p.blob.type || "audio/webm" } });
-        const ok = r.ok && ((await r.json()) as { sha256?: string }).sha256 === hash;
-        if (ok || [403, 404, 409, 413].includes(r.status)) {
-          this.queue.shift(); // stored, or refused for good (recording closed): retrying can't help
-          this.ev.onBacklog(this.queue.length);
-          wait = 1000;
-          continue;
+      const verdict = await sendPiece(this.recordingId, p);
+      if (verdict !== "retry") {
+        this.queue.shift(); // stored on the server, or refused for good (recording closed): retrying can't help
+        if (p.stored) {
+          await deletePiece({ recordingId: this.recordingId, channel: p.channel, seq: p.seq });
+          this.localBytes -= p.blob.size;
         }
-      } catch {
-        /* offline: retry below */
+        this.ev.onBacklog(this.queue.length);
+        wait = 1000;
+        continue;
       }
       await new Promise((r) => setTimeout(r, wait));
       wait = Math.min(wait * 2, 15_000);
