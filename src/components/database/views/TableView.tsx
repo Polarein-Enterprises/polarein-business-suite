@@ -40,7 +40,7 @@ import { COLOR_VAR, REGISTRY, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropOption, PropType } from "@/lib/props/types";
 import { ALL, collapsedGroupSet, compileFilter, groupPath, parentItemProp, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
 import { visibleProps, type GroupBy, type ViewSpec } from "@/lib/views/spec";
-import { canBeTitle, convertPreview, isDerived, primaryOf } from "@/lib/title";
+import { canBeTitle, isDerived, primaryOf } from "@/lib/title";
 import { openSend } from "@/components/share/SendDialog";
 import type { TableRow } from "@/server/views";
 import { Cell, OptionChip, TitleInput, TYPE_ICON } from "../cells";
@@ -939,7 +939,6 @@ export function TableView(view: ViewProps) {
     const undo = (r.data as { undo?: Parameters<typeof restoreTitleColumn>[1] } | undefined)?.undo;
     say(`The title column is now ${t === "text" ? "Text" : TYPE_LABEL[t]}`, undo ? () => void restoreTitleColumn(p.id, undo).then((x) => !x.ok && say(x.error)) : undefined);
   };
-  const titleRows = () => allRowsOf(state).map((r) => ({ title: r.title, value: primary ? (r.props[primary.id] ?? null) : null }));
   // The gear's "Title settings" asks the table to open its dialog.
   useEffect(() => {
     const h = () => setTitleDialog(true);
@@ -1151,7 +1150,6 @@ export function TableView(view: ViewProps) {
                         onDelete={(confirmed) => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id, confirmed === true))}
                         primary={p.id === primary?.id}
                         titleCandidates={state.props.filter((x) => x.id !== primary?.id && canBeTitle(x.type))}
-                        rowsFor={titleRows}
                         onSetTitle={setTitleCol}
                         onRetypeTitle={(t, confirmed) => void retypeTitle(p, t, confirmed)}
                         onTitleSettings={() => setTitleDialog(true)}
@@ -1341,7 +1339,6 @@ function ColumnMenu({
   say,
   primary,
   titleCandidates,
-  rowsFor,
   onSetTitle,
   onRetypeTitle,
   onTitleSettings,
@@ -1350,7 +1347,6 @@ function ColumnMenu({
   /** This is the table's title column (src/lib/title.ts): its type converts in place, it can't be deleted, another column can replace it. */
   primary: boolean;
   titleCandidates: Prop[];
-  rowsFor: () => { title: string; value: unknown }[];
   onSetTitle: (p: Prop) => void;
   onRetypeTitle: (t: PropType, confirmed?: boolean) => void;
   onTitleSettings: () => void;
@@ -1374,7 +1370,6 @@ function ColumnMenu({
   const [confirm, setConfirm] = useState(false);
   const [editing, setEditing] = useState(false);
   const [pickTitle, setPickTitle] = useState(false);
-  const [retype, setRetype] = useState<PropType | null>(null);
   const [impactPrompt, setImpactPrompt] = useState<{ actionLabel: string; description: string; impact: PropImpact; run: () => void } | null>(null);
   const withImpactCheck = (actionLabel: string, description: string, fn: (confirmed?: boolean) => void, action?: "rename") => {
     void inspectPropImpact(prop.id, action)
@@ -1461,7 +1456,7 @@ function ColumnMenu({
                     list={TYPE_LIST.filter((t) => canBeTitle(t))}
                     current={prop.type === "title" ? "text" : prop.type}
                     onPick={(t) => {
-                      if (t !== (prop.type === "title" ? "text" : prop.type)) setRetype(t);
+                      if (t !== (prop.type === "title" ? "text" : prop.type)) onRetypeTitle(t);
                       setOpen(false);
                     }}
                   />
@@ -1574,7 +1569,6 @@ function ColumnMenu({
         </RP.Content>
       </RP.Portal>
       {editing ? <PropEditor prop={prop} open onOpenChange={setEditing} /> : null}
-      {retype ? <RetypeTitleDialog prop={prop} to={retype} rows={rowsFor()} onClose={() => setRetype(null)} onConfirm={() => (onRetypeTitle(retype), setRetype(null))} /> : null}
       <Dialog
         open={Boolean(impactPrompt)}
         onOpenChange={(o) => !o && setImpactPrompt(null)}
@@ -1609,38 +1603,3 @@ function ColumnMenu({
   );
 }
 
-/** Preview before the title column converts: a few names before and after, and how many would be lost. */
-function RetypeTitleDialog({ prop, to, rows, onClose, onConfirm }: { prop: Prop; to: PropType; rows: { title: string; value: unknown }[]; onClose: () => void; onConfirm: () => void }) {
-  const pv = convertPreview(prop, to, rows);
-  const label = to === "text" ? "Text" : TYPE_LABEL[to];
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Change the title column to ${label}`} description="Every row keeps a title: it is built from this column's values.">
-      <div className="flex flex-col gap-3">
-        {pv.auto ? (
-          <p className="text-sm text-ink-2">{label} fills itself in, so the current values are replaced.</p>
-        ) : pv.samples.length ? (
-          <ul className="flex flex-col gap-1 text-sm">
-            {pv.samples.map((x, i) => (
-              <li key={i} className="flex items-center gap-2">
-                <span className="max-w-[45%] truncate text-ink-2">{x.before}</span>
-                <span className="text-ink-4">→</span>
-                <span className={cx("max-w-[45%] truncate", x.after ? "text-ink" : "text-ink-3")}>{x.after || "empty"}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-ink-3">No values yet.</p>
-        )}
-        {pv.lost ? <p className="text-sm text-danger">{pv.lost} of {pv.total} value{pv.total === 1 ? "" : "s"} can&apos;t convert and will be empty (shown as the fallback title). You can undo right after.</p> : null}
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" onClick={onConfirm}>
-            Change to {label}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
-  );
-}
