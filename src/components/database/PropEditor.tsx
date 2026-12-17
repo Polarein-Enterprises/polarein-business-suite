@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useState, useTransition } from "r
 import { inspectPropImpact, loadPropTable, updateProp } from "@/server/database-actions";
 import { getTargetDatabaseProps } from "@/server/relation-actions";
 import { renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
+import { uuid } from "@/lib/uuid";
 import type { PropConfig, PropOption } from "@/lib/props/types";
 import { groupOf, TAG_BG, TAG_INK, hasOptions, nextColor, REGISTRY, STATUS_GROUP_LABEL, STATUS_GROUPS, type AnyProp, type AnyRow } from "@/lib/props/registry";
 import { Dialog } from "@/components/ui/Dialog";
@@ -196,7 +197,7 @@ function useRelatedProps(props: AnyProp[] | undefined): Record<string, AnyProp[]
 function Options({ title, group, all, onChange, names }: { title: string; group?: PropOption["group"]; all: PropOption[]; onChange: (o: PropOption[]) => void; names: Record<string, string> }) {
   const list = all.filter((o) => !group || o.group === group);
   const put = (id: string, patch: Partial<PropOption>) => onChange(all.map((o) => (o.id === id ? { ...o, ...patch } : o)));
-  const add = () => onChange([...all, { id: crypto.randomUUID().slice(0, 8), name: `Option ${all.length + 1}`, color: nextColor(all), ...(group ? { group } : {}) }]);
+  const add = () => onChange([...all, { id: uuid().slice(0, 8), name: `Option ${all.length + 1}`, color: nextColor(all), ...(group ? { group } : {}) }]);
   return (
     <section aria-label={title} className="flex flex-col gap-1">
       <div className="flex items-center justify-between">

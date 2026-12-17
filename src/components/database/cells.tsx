@@ -4,6 +4,7 @@
 import { Popover as RP } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { uuid } from "@/lib/uuid";
 import type { PropOption, PropType } from "@/lib/props/types";
 import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
 import katex from "katex";
@@ -477,12 +478,12 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
     }
   };
   // A workspace option is added to this column under a new id with its name, colour, group and creator.
-  const fromLibrary = (l: LibraryOption) => add({ id: crypto.randomUUID().slice(0, 8), name: l.name, color: l.color, ...(l.group ? { group: l.group } : {}), createdBy: l.createdBy, createdAt: l.createdAt });
+  const fromLibrary = (l: LibraryOption) => add({ id: uuid().slice(0, 8), name: l.name, color: l.color, ...(l.group ? { group: l.group } : {}), createdBy: l.createdBy, createdAt: l.createdAt });
   const create = async () => {
     const name = q.trim();
     if (!name) return;
     if (known) return fromLibrary(known);
-    await add({ id: crypto.randomUUID().slice(0, 8), name, color: nextColor(prop.options), ...(prop.type === "status" ? { group: "todo" as const } : {}) });
+    await add({ id: uuid().slice(0, 8), name, color: nextColor(prop.options), ...(prop.type === "status" ? { group: "todo" as const } : {}) });
   };
   return (
     <Picker
