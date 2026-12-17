@@ -9,12 +9,12 @@ import { OpenBlockersBadge, useOpenBlockers } from "./more/BlockerWarning";
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { searchRelationTargets, setRelationLinks } from "@/server/relation-actions";
+import { createLinkedRow, searchRelationTargets, setRelationLinks } from "@/server/relation-actions";
 import type { LinkItem } from "@/server/relations";
 import type { AnyProp } from "@/lib/props/registry";
 import { cx } from "@/components/ui/cx";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
-import { IconCheck, IconPlus } from "@/components/ui/icons";
+import { IconCheck, IconClose, IconPlus } from "@/components/ui/icons";
 
 type TargetOption = { id: string; title: string; iconEmoji: string | null };
 
@@ -49,39 +49,49 @@ export function useGridReturn() {
   };
 }
 
-export function RelationDisplay({ value }: { value: unknown }) {
+export function RelationDisplay({ value, onRemove }: { value: unknown; onRemove?: (id: string) => void }) {
   const items = normalizeLinks(value);
   if (!items.length) return null;
+  const hidden = items.filter((i) => i.restricted).length;
   return (
     <span className="flex min-w-0 items-center gap-1 overflow-hidden">
       {items.map((item) =>
-        item.restricted ? (
-          <span key={item.id} className="inline-flex h-5 max-w-40 shrink-0 items-center rounded-xs bg-hover px-1.5 text-sm text-ink-3">
-            <span className="truncate">Restricted row</span>
+        item.restricted ? null : (
+          <span key={item.id} className="group/chip inline-flex h-5 max-w-40 shrink-0 items-center rounded-xs bg-hover text-sm font-medium text-ink-2 transition-colors hover:bg-active hover:text-ink">
+            <Link href={`/p/${item.id}`} onClick={(e) => e.stopPropagation()} className="min-w-0 truncate px-1.5 underline-offset-2 hover:underline">
+              {item.title || "Untitled"}
+            </Link>
+            {onRemove ? (
+              <span
+                role="button"
+                aria-label={`Unlink ${item.title || "Untitled"}`}
+                onClick={(e) => (e.stopPropagation(), e.preventDefault(), onRemove(item.id))}
+                className="mr-0.5 hidden size-4 shrink-0 cursor-pointer place-items-center rounded-xs text-ink-3 hover:text-ink group-hover/chip:grid"
+              >
+                <IconClose size={10} />
+              </span>
+            ) : null}
           </span>
-        ) : (
-          <Link
-            key={item.id}
-            href={`/p/${item.id}`}
-            onClick={(e) => e.stopPropagation()}
-            className="inline-flex h-5 max-w-40 shrink-0 items-center gap-1 rounded-xs bg-hover px-1.5 text-sm font-medium text-ink-2 underline-offset-2 transition-colors hover:bg-active hover:text-ink hover:underline"
-          >
-            <span className="truncate">{item.title || "Untitled"}</span>
-          </Link>
         ),
       )}
+      {hidden ? (
+        <span className="inline-flex h-5 shrink-0 items-center rounded-xs bg-hover px-1.5 text-sm text-ink-3">
+          <span className="truncate">{hidden} linked {hidden === 1 ? "row" : "rows"}</span>
+        </span>
+      ) : null}
     </span>
   );
 }
 
 /** The empty-query target list, fetched when the pointer reaches a cell so the picker opens with options; reused for 5 s. */
 const warm = new Map<string, { at: number; p: ReturnType<typeof searchRelationTargets> }>();
-function emptyTargets(id: string) {
-  const hit = warm.get(id);
+function emptyTargets(id: string, ex?: { rowId: string; propId: string }) {
+  const key = `${id}:${ex?.rowId}:${ex?.propId}`;
+  const hit = warm.get(key);
   if (hit && Date.now() - hit.at < 5000) return hit.p;
-  const p = searchRelationTargets(id, "");
-  warm.set(id, { at: Date.now(), p });
-  p.catch(() => warm.delete(id));
+  const p = searchRelationTargets(id, "", 0, ex);
+  warm.set(key, { at: Date.now(), p });
+  p.catch(() => warm.delete(key));
   return p;
 }
 
@@ -104,6 +114,7 @@ export function RelationCell({
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [options, setOptions] = useState<TargetOption[]>([]);
+  const [next, setNext] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState<LinkItem[] | null>(null);
   const [, start] = useTransition();
@@ -119,17 +130,18 @@ export function RelationCell({
     if (!open || !targetDbId) return;
     let live = true;
     setLoading(true);
+    const ex = rowId ? { rowId, propId: prop.id } : undefined;
     const t = setTimeout(() => {
-      (q ? searchRelationTargets(targetDbId, q) : emptyTargets(targetDbId))
-        .then((rows) => live && setOptions(rows))
-        .catch(() => live && setOptions([]))
+      (q ? searchRelationTargets(targetDbId, q, 0, ex) : emptyTargets(targetDbId, ex))
+        .then((r) => live && (setOptions(r.rows), setNext(r.next)))
+        .catch(() => live && (setOptions([]), setNext(null)))
         .finally(() => live && setLoading(false));
     }, q ? 120 : 0);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [open, targetDbId, q]);
+  }, [open, targetDbId, q, rowId, prop.id]);
 
   if (!targetDbId || !rowId) {
     return (
@@ -138,6 +150,31 @@ export function RelationCell({
       </span>
     );
   }
+
+  const more = () => {
+    if (next === null || !targetDbId) return;
+    setLoading(true);
+    void searchRelationTargets(targetDbId, q, next, rowId ? { rowId, propId: prop.id } : undefined)
+      .then((r) => (setOptions((o) => [...o, ...r.rows.filter((x) => !o.some((y) => y.id === x.id))]), setNext(r.next)))
+      .finally(() => setLoading(false));
+  };
+
+  const create = () => {
+    const title = q.trim();
+    if (!title || !rowId) return;
+    start(async () => {
+      const r = await createLinkedRow(rowId, prop.id, title);
+      if (!r.ok) return void toast.show(r.error);
+      const item = { id: r.data.row.id, title: r.data.row.title || "Untitled" };
+      setQ("");
+      const nextItems = limitOne ? [item] : [...current.filter((c) => c.id !== item.id), item];
+      setDraft(nextItems);
+      if (limitOne) setOpen(false);
+      if (onLinks) void onLinks(nextItems);
+    });
+  };
+
+  const unlink = (id: string) => toggle({ id, title: "", iconEmoji: null });
 
   const toggle = (opt: TargetOption) => {
     const exists = selectedIds.has(opt.id);
@@ -168,12 +205,12 @@ export function RelationCell({
       <RP.Trigger
         ref={back.trigger}
         aria-label={label}
-        onPointerEnter={() => void emptyTargets(targetDbId).catch(() => {})}
+        onPointerEnter={() => void emptyTargets(targetDbId, rowId ? { rowId, propId: prop.id } : undefined).catch(() => {})}
         className="flex h-9 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:rounded-sm data-[state=open]:outline-1 data-[state=open]:-outline-offset-1 data-[state=open]:outline-(--accent-mark)"
       >
         {current.length ? (
           <>
-            <RelationDisplay value={current} />
+            <RelationDisplay value={current} onRemove={unlink} />
             {stillBlocked ? <OpenBlockersBadge n={stillBlocked} /> : null}
           </>
         ) : (
@@ -195,6 +232,7 @@ export function RelationCell({
                 e.preventDefault();
                 if (!q.trim()) setOpen(false);
                 else if (options[0]) toggle(options[0]);
+                else return create();
                 setQ("");
               } else if (e.key === "Backspace" && !q && last) {
                 e.preventDefault();
@@ -206,7 +244,7 @@ export function RelationCell({
             className="mb-1 h-8 w-full border-b border-line bg-transparent px-2 text-base text-ink outline-none placeholder:text-ink-4"
           />
           <div className="flex max-h-64 flex-col overflow-y-auto">
-            {options.map((opt) => {
+            {[...current.filter((c) => !c.restricted && (!q || c.title.toLowerCase().includes(q.toLowerCase()))).map((c): TargetOption => ({ id: c.id, title: c.title, iconEmoji: null })), ...options.filter((o) => !selectedIds.has(o.id))].map((opt) => {
               const on = selectedIds.has(opt.id);
               return (
                 <button
@@ -226,9 +264,20 @@ export function RelationCell({
                 </button>
               );
             })}
+            {next !== null ? (
+              <button type="button" onClick={more} disabled={loading} className="flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm text-ink-3 outline-none hover:bg-hover hover:text-ink">
+                {loading ? "Loading…" : "Load more"}
+              </button>
+            ) : null}
             {loading && !options.length ? <p className="px-2 py-1.5 text-sm text-ink-3">Loading…</p> : null}
-            {!loading && !options.length ? <p className="px-2 py-1.5 text-sm text-ink-3">No rows match.</p> : null}
+            {!loading && !options.length && !current.length ? <p className="px-2 py-1.5 text-sm text-ink-3">No rows match.</p> : null}
           </div>
+          {q.trim() ? (
+            <button type="button" onClick={create} className="mt-1 flex min-h-8 w-full items-center gap-2 rounded-sm border-t border-line px-2 text-left text-base text-ink-2 outline-none hover:bg-hover hover:text-ink">
+              <IconPlus size={12} className="shrink-0" />
+              <span className="truncate">Create “{q.trim()}”</span>
+            </button>
+          ) : null}
         </RP.Content>
       </RP.Portal>
       {toast.status ? <UndoStatus status={toast.status} toast /> : null}

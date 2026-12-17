@@ -185,8 +185,9 @@ function DateEditor({ config, set, range = true }: ConfigEditorProps & { range?:
   );
 }
 
-function RelationEditor({ config, set }: ConfigEditorProps) {
-  const [dbs, setDbs] = useState<{ id: string; title: string; iconEmoji: string | null }[]>([]);
+function RelationEditor({ prop, config, set }: ConfigEditorProps) {
+  const [dbs, setDbs] = useState<{ id: string; title: string; iconEmoji: string | null; teamspace: string | null; privateTeamspace: boolean }[]>([]);
+  const [partner, setPartner] = useState<AnyProp | null>(null);
   useEffect(() => {
     let live = true;
     void listLinkableDatabases().then((list) => live && setDbs(list));
@@ -195,7 +196,20 @@ function RelationEditor({ config, set }: ConfigEditorProps) {
     };
   }, []);
   const rel = config.relation;
+  const saved = prop.config?.relation;
+  const exists = Boolean(saved?.databaseId); // TB-5 (9): the related table is fixed once saved
+  const savedPair = saved?.pairedPropId && saved.pairedPropId !== "auto" ? saved.pairedPropId : null;
+  useEffect(() => {
+    if (!saved?.databaseId || !savedPair) return;
+    let live = true;
+    void getTargetDatabaseProps(saved.databaseId).then((list) => live && setPartner((list as AnyProp[]).find((p) => p.id === savedPair) ?? null));
+    return () => {
+      live = false;
+    };
+  }, [saved?.databaseId, savedPair]);
   const twoWay = Boolean(rel?.pairedPropId);
+  const target = dbs.find((d) => d.id === rel?.databaseId);
+  const otherSeveral = (rel?.pairedLimit !== undefined ? rel.pairedLimit : (partner?.config?.relation?.limit ?? null)) !== 1;
   return (
     <>
       <Row label="Related to">
@@ -203,9 +217,10 @@ function RelationEditor({ config, set }: ConfigEditorProps) {
           <select
             id={id}
             value={rel?.databaseId ?? ""}
+            disabled={exists}
             onChange={(e) => {
               const databaseId = e.target.value;
-              set({ ...config, relation: databaseId ? { databaseId, pairedPropId: rel?.pairedPropId ?? null, limit: rel?.limit ?? null } : undefined });
+              set({ ...config, relation: databaseId ? { databaseId, pairedPropId: rel?.pairedPropId ?? "auto", limit: rel?.limit ?? null } : undefined });
             }}
             className={control}
           >
@@ -214,6 +229,7 @@ function RelationEditor({ config, set }: ConfigEditorProps) {
               <option key={d.id} value={d.id}>
                 {d.iconEmoji ? `${d.iconEmoji} ` : ""}
                 {d.title || "Untitled"}
+                {d.teamspace ? ` · ${d.teamspace}` : ""}
               </option>
             ))}
           </select>
@@ -221,27 +237,31 @@ function RelationEditor({ config, set }: ConfigEditorProps) {
       </Row>
       {rel?.databaseId ? (
         <div className="flex flex-col gap-2 pl-[132px]">
-          <Check label="Limit to 1 row" checked={rel.limit === 1} onChange={(on) => set({ ...config, relation: { ...rel, limit: on ? 1 : null } })} />
+          <Check label="Allow several rows" checked={rel.limit !== 1} onChange={(on) => set({ ...config, relation: { ...rel, limit: on ? null : 1 } })} />
           <Check
             label="Show on target table (two-way)"
             checked={twoWay}
-            onChange={(on) => set({ ...config, relation: { ...rel, pairedPropId: on ? (rel.pairedPropId || "auto") : null } })}
+            onChange={(on) => set({ ...config, relation: { ...rel, pairedPropId: on ? (savedPair || "auto") : null } })}
           />
+          {twoWay ? <Check label="Allow several rows on the target table" checked={otherSeveral} onChange={(on) => set({ ...config, relation: { ...rel, pairedLimit: on ? null : 1 } })} /> : null}
         </div>
       ) : null}
-      {rel?.pairedPropId === "auto" ? (
+      {twoWay && (rel?.pairedPropId === "auto" || partner) ? (
         <Row label="Name on target">
           {(id) => (
             <input
               id={id}
-              value={rel.pairedName ?? ""}
-              maxLength={100}
+              value={rel?.pairedName ?? partner?.name ?? ""}
+              maxLength={60}
               placeholder="This table's name"
-              onChange={(e) => set({ ...config, relation: { ...rel, pairedName: e.target.value } })}
+              onChange={(e) => set({ ...config, relation: { ...rel!, pairedName: e.target.value } })}
               className={control}
             />
           )}
         </Row>
+      ) : null}
+      {!exists && target?.privateTeamspace ? (
+        <p role="note" className="pl-[132px] text-sm text-ink-3">Everyone who can open this table sees how many rows are linked, and rollups will show totals from it</p>
       ) : null}
     </>
   );

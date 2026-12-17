@@ -3,7 +3,7 @@
 /* Edit property: name, description, the type's options (format, date, limits, prefix, formula) and, for select-like types, the option list with status groups. */
 import { createContext, useContext, useEffect, useState, useTransition } from "react";
 import { inspectPropImpact, loadPropTable, updateProp } from "@/server/database-actions";
-import { getTargetDatabaseProps } from "@/server/relation-actions";
+import { getTargetDatabaseProps, relationShrinkImpact } from "@/server/relation-actions";
 import { renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { uuid } from "@/lib/uuid";
 import type { PropConfig, PropOption } from "@/lib/props/types";
@@ -67,6 +67,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const [config, setConfig] = useState<PropConfig>(prop.config ?? {});
   const [error, setError] = useState<string | null>(null);
   const [saving, start] = useTransition();
+  const [shrink, setShrink] = useState<{ n: number; patch: Parameters<typeof updateProp>[1] } | null>(null);
   const [impactWarn, setImpactWarn] = useState<{ impact: PropImpact; patch: Parameters<typeof updateProp>[1] } | null>(null);
   const table = useTable(prop.id);
   const ConfigEditor = CELL_REGISTRY[prop.type].ConfigEditor;
@@ -87,6 +88,14 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       if (hasOptions(prop.type) && JSON.stringify(options) !== JSON.stringify(prop.options)) patch.options = options;
       if (JSON.stringify(config) !== JSON.stringify(prop.config ?? {})) patch.config = config;
       if (!Object.keys(patch).length) return close();
+      // TB-5 (10): "Allow several" switched off: count the rows that lose links, then ask inline.
+      if (prop.type === "relation" && patch.config && !shrink) {
+        const was = prop.config?.relation;
+        const now = patch.config.relation;
+        const here = now?.limit === 1 && was?.limit !== 1 && was?.databaseId ? await relationShrinkImpact(prop.id, "this") : 0;
+        const there = now?.pairedLimit === 1 && was?.pairedPropId ? await relationShrinkImpact(prop.id, "other") : 0;
+        if (here + there > 0) return setShrink({ n: here + there, patch });
+      }
       if (patch.name !== undefined) {
         const res = await inspectPropImpact(prop.id, "rename");
         if (res.ok && res.data.total > 0) {
@@ -142,6 +151,21 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         <p role="alert" className="text-sm text-danger-ink">
           {error}
         </p>
+      ) : null}
+      {shrink ? (
+        <div className="rounded-md border border-line bg-warning-soft p-3 text-sm">
+          <p className="mb-2 font-medium text-ink">
+            {shrink.n} {shrink.n === 1 ? "row has" : "rows have"} several links. Only the first stays.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setShrink(null)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="primary" disabled={saving} onClick={() => void commitSave(shrink.patch)}>
+              Keep one link
+            </Button>
+          </div>
+        </div>
       ) : null}
       {impactWarn ? (
         <div className="rounded-md border border-line bg-warning-soft p-3 text-sm">
