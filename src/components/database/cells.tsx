@@ -354,11 +354,40 @@ function FormulaEquation({ ast, result }: { ast: FormulaAst; result: string }) {
   );
 }
 
+/** TB-7 (10): a formula cell showing "Error"; a click says why and links to the formula editor. */
+function FormulaErrorCell({ propId, message }: { propId: string; message: string }) {
+  return (
+    <RP.Root>
+      <RP.Trigger className="flex h-9 w-full items-center px-2 text-left text-sm text-danger-ink outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">Error</RP.Trigger>
+      <RP.Portal>
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 flex w-64 flex-col gap-2 rounded-md bg-overlay p-3 text-sm text-ink">
+          <span>{message}</span>
+          <RP.Close asChild>
+            <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action: "edit" } }))} className="self-start text-accent hover:underline">
+              Edit formula
+            </button>
+          </RP.Close>
+        </RP.Content>
+      </RP.Portal>
+    </RP.Root>
+  );
+}
+
 /** A value shown read-only: computed and automatic types, and any type where editing isn't allowed. */
 export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
-  if (err) return <span className="flex h-9 items-center px-2 text-sm text-danger-ink" title={err}>Error</span>;
+  if (err) return prop.type === "formula" ? <FormulaErrorCell propId={prop.id} message={err} /> : <span className="flex h-9 items-center px-2 text-sm text-danger-ink" title={err}>Error</span>;
+  if (prop.type === "formula" && Array.isArray(value) && value.length)
+    return ( // TB-7 (12): a list result shows as chips
+      <span className="flex h-9 min-w-0 items-center gap-1 overflow-hidden px-2">
+        {value.map((x, i) => (
+          <span key={i} className="max-w-40 shrink-0 truncate rounded-xs bg-hover px-1.5 text-sm text-ink-2">
+            {x && typeof x === "object" ? String((x as { name?: string; title?: string; start?: string }).name ?? (x as { title?: string }).title ?? (x as { start?: string }).start ?? "") : String(x)}
+          </span>
+        ))}
+      </span>
+    );
   if (prop.type === "relation") return <span className="flex h-9 min-w-0 items-center px-2"><RelationDisplay value={value} /></span>;
   const f = prop.type === "formula" ? prop.config?.formula : undefined;
   if (f?.latex && f.ast) return <FormulaEquation ast={f.ast as FormulaAst} result={typeof value === "number" ? formatNumber(value, f.format) : textOf(prop, value, { people: map })} />;

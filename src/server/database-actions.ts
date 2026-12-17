@@ -19,6 +19,7 @@ import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { ACTOR_TYPES } from "@/lib/props/more";
 import { bindActor } from "./more-types";
 import type { PropConfig } from "@/lib/props/types";
+import { render as renderFormula } from "@/lib/formula";
 import { PAYROLL_MONTHS_META } from "@/lib/templates/salary";
 import { canBeTemplatePart, canBeTitle, parseTemplate, planSwap, primaryOf, swapColumns, swapRow, titleConfigSchema, type TitleConfig } from "@/lib/title";
 import { CALC_LABEL, defaultSpec, readViewSpec } from "@/lib/views/spec";
@@ -32,7 +33,7 @@ import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink, viewableRowIds } f
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { readLibrary, stampOptions } from "./workspace-options";
-import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, engineCtx, existingPeopleRows, findCrossCycle, loadProps, narrowerAccess, nextRowNumbers, planPeopleRows, previewFormula, reachableProps, recompute, rollupBreakdown, rollupsLostProp, syncTitles, tableNotify } from "./table-engine";
+import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, engineCtx, existingPeopleRows, findCrossCycle, loadProps, narrowerAccess, nextRowNumbers, planPeopleRows, previewFormula, reachableProps, recompute, relatedOf, rollupBreakdown, rollupsLostProp, syncTitles, tableNotify } from "./table-engine";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -459,6 +460,14 @@ export async function updateProp(propId: string, patch: { name?: string; options
         set.config = (icon ? { ...rest, icon } : rest) as PropConfig;
       }
       if (Object.keys(set).length) await tx.update(databaseProps).set(set).where(eq(databaseProps.id, prop.id));
+      // TB-7 edge case: a renamed field rewrites the text of every formula that reads it, here or through a relation.
+      if (set.name !== undefined && set.name !== prop.name)
+        for (const p of await formulasMentioning(tx, prop.id)) {
+          if (!p.config.formula?.ast) continue;
+          const mine = await loadProps(tx, p.databasePageId);
+          await tx.update(databaseProps).set({ config: { ...p.config, formula: { ...p.config.formula, text: renderFormula(p.config.formula.ast, mine, relatedOf(mine)) } } }).where(eq(databaseProps.id, p.id));
+          await tableNotify(tx, p.databasePageId);
+        }
       await tableNotify(tx, database.id); // 7.2.15: renames and option edits show on every open screen
       if (set.config) await recompute(tx, database, null, [prop.id]);
       if (!v.options) return;
@@ -707,13 +716,22 @@ export async function deleteProp(propId: string, confirmed = false) {
       await tableNotify(tx, database.id);
       await tx.execute(sql`update pages set props = props - ${prop.id}::text where parent_id = ${database.id} and props ? ${prop.id}::text`);
       await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
-      for (const p of await loadProps(tx, database.id)) {
-        if (!p.config.formula?.deps?.includes(prop.id)) continue;
-        await tx.update(databaseProps).set({ config: { ...p.config, formula: { ...p.config.formula, error: `This formula reads ${prop.name}, which was deleted.` } } }).where(eq(databaseProps.id, p.id));
-        await tx.execute(sql`update pages set computed = computed - ${p.id}::text where parent_id = ${database.id} and computed ? ${p.id}::text`);
+      // TB-7 (11): formulas that read it, here or through a relation from another table, show the error.
+      for (const p of await formulasMentioning(tx, prop.id)) {
+        const message = `The field {${prop.name}} was deleted. Restore it or edit this formula.`;
+        await tx.update(databaseProps).set({ config: { ...p.config, formula: { ...p.config.formula!, error: message } } }).where(eq(databaseProps.id, p.id));
+        await tx.execute(sql`update pages set computed = coalesce(computed, '{}'::jsonb) || jsonb_build_object(${p.id}::text, jsonb_build_object('error', ${message}::text)) where parent_id = ${p.databasePageId} and deleted_at is null`);
       }
     });
   });
+}
+
+/** Formula columns, in any table, whose stored formula names the field `fieldId` (its id is in the AST). */
+async function formulasMentioning(tx: Pick<typeof db, "select">, fieldId: string) {
+  return tx
+    .select({ id: databaseProps.id, databasePageId: databaseProps.databasePageId, config: databaseProps.config })
+    .from(databaseProps)
+    .where(and(eq(databaseProps.type, "formula"), sql`${databaseProps.config}::text like ${`%${fieldId}%`}`)) as Promise<{ id: string; databasePageId: string; config: PropConfig }[]>;
 }
 
 /** TB-6: the linked rows one rollup cell counted, with the value read from each (a read, limited to rows the person can open). */
