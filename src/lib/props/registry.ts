@@ -198,7 +198,7 @@ const SELECT_OPS = ["is", "is_not", "empty", "not_empty"] as const;
 const LIST_OPS = ["contains", "not_contains", "empty", "not_empty"] as const;
 const DATE_OPS = ["is", "before", "after", "on_or_before", "on_or_after", "between", "relative", "empty", "not_empty"] as const;
 const CHECK_OPS = ["checked", "unchecked"] as const;
-export type PropOp = (typeof TEXT_OPS | typeof NUMBER_OPS | typeof LIST_OPS | typeof DATE_OPS | typeof CHECK_OPS)[number] | "group_is";
+export type PropOp = (typeof TEXT_OPS | typeof NUMBER_OPS | typeof LIST_OPS | typeof DATE_OPS | typeof CHECK_OPS)[number] | "group_is" | "group_is_not";
 
 const COUNTS: CalcFn[] = ["count_all", "count_values", "count_unique", "count_empty", "count_not_empty", "percent_empty", "percent_not_empty"];
 const NUM_CALCS: CalcFn[] = [...COUNTS, "sum", "average", "median", "min", "max", "range"];
@@ -338,7 +338,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     clean: (p, v) => cleanOption(p, v),
     text: (p, v) => optName(p, v),
     compare: (p, a, b) => optIdx(p, a) - optIdx(p, b),
-    ops: [...SELECT_OPS, "group_is"],
+    ops: [...SELECT_OPS, "group_is", "group_is_not"],
     calcs: [...COUNTS, "percent_checked"],
     csvIn: (p, s) => p.options.find((o) => o.name.toLowerCase() === s.trim().toLowerCase())?.id ?? null,
     defaultWidth: 160,

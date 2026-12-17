@@ -13,7 +13,7 @@ export type RelativeDate =
 export type FilterOp =
   | "is" | "is_not" | "contains" | "not_contains" | "starts_with" | "ends_with" | "empty" | "not_empty"
   | "eq" | "neq" | "gt" | "lt" | "gte" | "lte"
-  | "group_is"
+  | "group_is" | "group_is_not"
   | "before" | "after" | "on_or_before" | "on_or_after" | "between" | "relative"
   | "checked" | "unchecked";
 
@@ -138,7 +138,7 @@ export const OPS: Record<Kind, FilterOp[]> = {
   text: ["is", "is_not", "contains", "not_contains", "starts_with", "ends_with", "empty", "not_empty"],
   number: ["eq", "neq", "gt", "lt", "gte", "lte", "empty", "not_empty"],
   select: ["is", "is_not", "empty", "not_empty"],
-  status: ["is", "is_not", "group_is", "empty", "not_empty"],
+  status: ["is", "is_not", "group_is", "group_is_not", "empty", "not_empty"],
   list: ["contains", "not_contains", "empty", "not_empty"],
   date: ["is", "before", "after", "on_or_before", "on_or_after", "between", "relative", "empty", "not_empty"],
   checkbox: ["checked", "unchecked"],
@@ -150,7 +150,7 @@ export const OP_LABEL: Record<FilterOp, string> = {
   is: "is", is_not: "is not", contains: "contains", not_contains: "does not contain", starts_with: "starts with", ends_with: "ends with",
   empty: "is empty", not_empty: "is not empty",
   eq: "=", neq: "≠", gt: ">", lt: "<", gte: "≥", lte: "≤",
-  group_is: "group is",
+  group_is: "group is", group_is_not: "group is not",
   before: "is before", after: "is after", on_or_before: "is on or before", on_or_after: "is on or after", between: "is between", relative: "is within",
   checked: "is checked", unchecked: "is not checked",
 };
