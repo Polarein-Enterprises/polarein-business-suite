@@ -1,6 +1,6 @@
 # Meetings: PRD check (7.3, MT-1 to MT-22)
 
-Source: `docs/spec/7.3.md` (PRD), `docs/spec/7.3-build-plan.md` (section 12 final status), checked against the code on branch 7.3, 16 Dec 2026.
+Source: `docs/spec/7.3.md` (PRD), `docs/spec/7.3-build-plan.md` (section 12 final status), checked against the code on branch 7.3, 16 Dec 2026; updated 18 Dec 2026 (see the section at the end).
 Marks: **Present** (built as the PRD says), **Built now** (was missing, built in the UX pass), **Excluded** (needs a paid key or an outside service; kept out on purpose), **Different** (built another way; reason given).
 
 ## Items MT-1 to MT-22
@@ -13,15 +13,15 @@ Marks: **Present** (built as the PRD says), **Built now** (was missing, built in
 | MT-4 | Summary: key points, decisions, action items (plus title, TL;DR, open questions, follow-ups) | Present | `meeting/Summary.tsx` |
 | MT-5 | Templates per meeting type | Present | Settings, Organisation, Meetings |
 | MT-6 | In-person via device mic | Present | `live/capture.ts`, `live/recorder.ts` |
-| MT-7 | Speakers: separate, name in one click, Us / Them, company from email domain | Present | `meeting/Transcript.tsx`; real diarisation needs a speech key |
+| MT-7 | Speakers: separate, name in one click, Us / Them, company from email domain | Present | `meeting/Transcript.tsx`; voices are separated at Stop on the machine (sherpa-onnx), no speech key needed |
 | MT-8 | Upload a recording | Present | `start/UploadDialog.tsx` (now in the New meeting menu) |
 | MT-9 | English, Hindi, Hinglish speech comparison | Excluded | Needs speech keys and real recordings. `scripts/stt-compare.ts` is ready. |
 | MT-10 | Date, attendees, type, link to project or client | Present | Details tab. Date of a held meeting is now editable (Built now, below). |
 | MT-11 | Action items to tasks in any table | Present | `meeting/ActionItems.tsx`, `meeting/ReviewTasks.tsx` |
 | MT-12 | Search by title, notes, transcript, speaker | Present | Search box, palette. No 7.7 index exists to feed (live search instead). |
 | MT-13 | Share by link, what-they-can-see, PDF export | Present | `meeting/MeetingShare.tsx`, export under the ••• menu |
-| MT-14 | Consent notice; audio deleted after period on confirm | Present | Start dialog, `meeting/Audio.tsx` |
-| MT-15 | Timing targets (words in 3 s, notes in 2 min) | Excluded | Needs real STT and AI keys to measure |
+| MT-14 | Consent notice; audio deleted after period on confirm | Different | Consent notice as the PRD says. Audio is not kept for a period: it is deleted as soon as transcription and speaker separation finish (Aman's rule, 17 Dec); only the transcript stays. The one old recording kept on purpose is 343b84c3. | Start dialog, `meeting/Audio.tsx` |
+| MT-15 | Timing targets (words in 3 s, notes in 2 min) | Excluded | Speech is local Whisper now; the notes need Aman's Claude key. Not measured. |
 | MT-16 | No audio lost on drop; gaps marked | Present | `live/recorder.ts` |
 | MT-17 | Pause, resume, edit transcript, regenerate | Present | Live bar, Transcript tab, Notes tab |
 | MT-18 | Prompt to record when a planned meeting begins | Present | In-app prompt for PBS-planned meetings (7.4 synced events arrive with 7.4) |
@@ -30,7 +30,7 @@ Marks: **Present** (built as the PRD says), **Built now** (was missing, built in
 | MT-21 | Voice profiles | Done | Enrolment and matching run locally on the sherpa speaker model; live and uploaded transcripts name matched people |
 | MT-22 | Calls on company numbers become meetings | Excluded | Stub only (`POST /api/meetings/phone` answers 501); the phone connector is 7.9 AU-10 |
 
-Counts: Present 17, Excluded 5 (MT-9, MT-15, MT-20, MT-21 service, MT-22 connector).
+Counts (18 Dec): Present or done 18 (MT-21 is done), Different 1 (MT-14, audio), Excluded 4 (MT-9, MT-15, MT-20, MT-22).
 
 ## Options on the MT-1 feature card
 
@@ -75,3 +75,11 @@ Scheduling before a meeting is held, guests and clients as invitees, context mod
 - Schedule dialog: removed "Copy recording notice for the call chat"; it now lives once in the meeting page More menu.
 - Start dialog: removed "Type" and "Language" selects (server uses the workspace's most used type, same rule as Schedule, and the template or workspace default language; the default is now "Automatic", which Whisper detects for English, Hindi and Hinglish). Both stay editable on the meeting page and in Settings.
 - Start dialog: removed "Copy recording notice for the call chat"; it lives once in the meeting page More menu.
+
+## 18 Dec 2026 update
+
+- **Done:** adding or removing an attendee on a planned Google Meet meeting updates the calendar event (`pushAttendees`, sendUpdates=none, no mail from Google or PBS; ••• Send invitation emails people). "Version history" of the notes page is offered to everyone who can edit the meeting, not only the owner.
+- **Schedule dialog:** the "Kind of meeting" select (Video call, In person, Phone) is not the PRD's meeting type (template) and it is how an in-person or dial-in meeting is planned, so it stays. The type select is already gone (see above).
+- **Not in the PRD, not built (waiting for Aman):** ticking a to-do on the notes page updating the Action items tab (the PRD's action item has Proposed, Sent and Dismissed, no done state, and the tab's tick means "select to send"); @names in AI notes as mention chips (a chip notifies the person in the Inbox when the notes are written).
+- **Notes about the PRD:** the PRD's separate Summary and Enhanced tabs are now one notes page (the meeting's own page, editable and shared like any page; History holds earlier versions). `listSummaryVersions` and `setCurrentSummary` still exist on the server.
+- **Page History restore** (`restorePageVersion`, 7.1) has no edit-level check on the server; the meeting page only shows it to editors.
