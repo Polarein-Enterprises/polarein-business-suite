@@ -1449,7 +1449,22 @@ function ColumnMenu({
                 onEnter={() => (commit(), setOpen(false))}
                 onEscape={() => ((cancelled.current = true), setName(prop.name), setOpen(false))}
                 onIcon={onIcon}
+                trailing={
+                  !primary ? (
+                    <button type="button" aria-label="Delete column" title="Delete column" className="grid size-9 shrink-0 place-items-center rounded-sm border border-line-input text-danger transition-colors hover:bg-danger-soft" onClick={askDelete}>
+                      <IconTrash size={16} />
+                    </button>
+                  ) : undefined
+                }
               />
+              {confirm && !primary ? (
+                <span className="flex items-center gap-2 px-2">
+                  <span className="flex-1 text-sm text-ink-2">Delete it and its values?</span>
+                  <Button size="sm" variant="danger" onClick={() => (onDelete(), setOpen(false))}>
+                    Delete
+                  </Button>
+                </span>
+              ) : null}
               <div className="flex flex-col">
                 <p className="px-2 pb-1 text-xs font-medium text-ink-3">Type</p>
                 {primary ? (
@@ -1547,24 +1562,6 @@ function ColumnMenu({
                   </div>
                 ) : null}
               </>
-            ) : null}
-            {!schemaLocked && !primary ? (
-              confirm ? (
-                <span className="flex items-center gap-2 px-2 pt-1">
-                  <span className="flex-1 text-sm text-ink-2">Delete it and its values?</span>
-                  <Button size="sm" variant="danger" onClick={() => (onDelete(), setOpen(false))}>
-                    Delete
-                  </Button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className={dangerItem}
-                  onClick={askDelete}
-                >
-                  <IconTrash size={14} /> Delete column
-                </button>
-              )
             ) : null}
           </div>
         </RP.Content>
