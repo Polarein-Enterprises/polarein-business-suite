@@ -24,7 +24,7 @@ import { enableDependencies, enableSubItems } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
 import { createView, deleteView, duplicateView, moveView, previewView, setViewPersonal, updateView } from "@/server/view-actions";
 import type { DateWindow, TableRow, ViewData, ViewTab } from "@/server/views";
-import { useTableStream } from "@/components/editor/components/data";
+import { tableChanged, useTableStream } from "@/components/editor/components/data";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
@@ -256,7 +256,11 @@ function DatabaseViewInner({
         update(f);
         const r = await call();
         if (!r.ok) toast.show(r.error);
-        else update(mergeComputed(r));
+        else {
+          update(mergeComputed(r));
+          // Form-made rows show "Form: <name>" in Created by, added on the server at load; a new Created by column needs a fresh load.
+          if (!props.some((x) => x.type === "created_by") && f({ props, data: effectiveData }).props.some((x) => x.type === "created_by")) router.refresh();
+        }
         resolve();
       }),
     );
@@ -868,7 +872,7 @@ function Header({
           </DM.Root>
         </span>
       </div>
-      {readOnly ? null : <TableHistoryPanel tableId={page.id} open={history} onOpenChange={setHistory} locked={locked} onRestored={() => router.refresh()} />}
+      {readOnly ? null : <TableHistoryPanel tableId={page.id} open={history} onOpenChange={setHistory} locked={locked} onRestored={() => (tableChanged(page.id), router.refresh())} />}
       <header className="flex flex-col gap-3 pt-4">
         <RP.Root open={iconOpen} onOpenChange={(o) => setIconOpen(o && !readOnly)}>
           <RP.Trigger asChild>

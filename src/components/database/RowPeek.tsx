@@ -45,6 +45,7 @@ export function RowPeek({
   onTitle,
   onClose,
   rows,
+  total,
   onNav,
   onMode,
   addProp,
@@ -59,6 +60,8 @@ export function RowPeek({
   onClose: () => void;
   /** The view's rows in order: ↑/↓ (or the arrows in the bar) step through them without closing the peek. */
   rows?: TableRow[];
+  /** The table's real row count (rows holds only what is loaded); shown after "of". */
+  total?: number;
   onNav?: (row: TableRow) => void;
   onMode?: (mode: "side" | "center") => void;
   /** "Add a property": the column picker (TableView's AddColumn), shown when the schema isn't locked. */
@@ -102,7 +105,7 @@ export function RowPeek({
                 <IconChevronDown size={15} />
               </button>
               <span className="mr-1 text-xs text-ink-4 tabular-nums">
-                {at + 1} of {rows.length}
+                {at + 1} of {Math.max(total ?? 0, rows.length)}
               </span>
             </>
           ) : null}

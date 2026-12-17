@@ -400,6 +400,7 @@ export function TableView(view: ViewProps) {
       if (!r.ok) return say(r.error);
     }
     tableChanged(databaseId);
+    router.refresh(); // restored/trashed rows come back from the server with their full data
   };
   const onTrashed = (ids: string[]) => {
     history.current = pushStep(history.current, { before: { cells: [], titles: [] }, after: { cells: [], titles: [] }, trashed: ids });

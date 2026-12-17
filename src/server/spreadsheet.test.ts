@@ -140,6 +140,7 @@ test("M5 merge fills only empty fields by default, overwrites when asked, keeps 
   assert.deepEqual(over.props, { city: "Mumbai", ph: "98450 12345" });
   assert.equal(over.title, "Alice K");
   assert.deepEqual(over.before, { city: "Pune", ph: null });
+  assert.equal(planMerge(cur, { title: " alice ", cells: {} }, "overwrite", { title: true }).title, undefined); // the match key keeps its value
 
   // Two imported rows matching one existing row: the second sees the first's result.
   const second = planMerge({ title: "Alice", props: fill.props }, { title: "", cells: { ph: "99999 00000", city: "" } }, "fill");

@@ -408,12 +408,14 @@ export function planMerge(
   cur: { title: string; props: Record<string, unknown> },
   inc: { title: string; cells: Record<string, unknown> },
   mode: MergeMode,
+  /** The column the rows were matched on: its existing value stays (casing and spacing of the file never rewrite it). */
+  key?: { title?: boolean; propId?: string | null },
 ): { title: string | undefined; props: Record<string, unknown>; before: Record<string, unknown>; changed: boolean } {
   const props = { ...cur.props };
   const before: Record<string, unknown> = {};
-  const title = inc.title && inc.title !== cur.title && (mode === "overwrite" || !cur.title) ? inc.title : undefined;
+  const title = !key?.title && inc.title && inc.title !== cur.title && (mode === "overwrite" || !cur.title) ? inc.title : undefined;
   for (const [id, v] of Object.entries(inc.cells)) {
-    if (isEmptyValue(v)) continue;
+    if (isEmptyValue(v) || id === key?.propId) continue;
     const old = cur.props[id];
     if (JSON.stringify(old) === JSON.stringify(v)) continue;
     if (mode === "fill" && !isEmptyValue(old)) continue;
@@ -428,8 +430,9 @@ export function mergePreview(
   cur: { title: string; props: Record<string, unknown> },
   inc: { title: string; cells: Record<string, unknown> },
   props: Prop[],
+  key?: { title?: boolean; propId?: string | null },
 ): FieldChange[] {
-  const plan = planMerge(cur, inc, "overwrite");
+  const plan = planMerge(cur, inc, "overwrite", key);
   const out: FieldChange[] = [];
   const titleProp = props.find((p) => p.type === "title");
   if (plan.title !== undefined) out.push({ name: titleProp?.name ?? "Name", before: cur.title, after: plan.title, existingEmpty: !cur.title });

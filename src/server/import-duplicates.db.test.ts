@@ -57,6 +57,7 @@ test("against the database: re-import detects duplicates, then merge / skip / ke
 
     await importIntoTable(me, table, sheets, cfg("merge", "overwrite"));
     assert.equal(((await rows()).find((r) => /^acme/i.test(r.title))!.props as Record<string, unknown>)[city], "Mumbai");
+    assert.equal((await rows()).find((r) => /^acme/i.test(r.title))!.title, "Acme Ltd"); // overwrite never rewrites the matched title
 
     const kept = await importIntoTable(me, table, sheets, cfg("keep"));
     assert.equal(kept.inserted, 2);
