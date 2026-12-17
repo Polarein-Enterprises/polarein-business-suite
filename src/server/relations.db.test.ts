@@ -319,9 +319,18 @@ test("relations that link any object (7.2.5): kinds, access, search, trash, dele
     await db.delete(objectLinks).where(eq(objectLinks.userId, other.id));
     assert.equal((await cell(owner)).some((i) => i.kind === "person"), false);
 
+    // A long list: 45 pages in one cell all show, in order, and the picker pages through them 30 at a time.
+    const many = await db.insert(pages).values(Array.from({ length: 45 }, (_, i) => ({ workspaceId: ws.id, teamspaceId: tsA.id, createdBy: owner.id, position: `b${String(i).padStart(3, "0")}`, title: `ZZ Many ${i}` }))).returning();
+    assert.ok((await R.setRelationLinks(h1.id, relId, [...(await cell(owner)).map((i) => i.id), ...many.map((m) => m.id)])).ok);
+    assert.equal((await cell(owner)).length, 5 + 45);
+    const p1 = await searchObjects(owner, ["page"], "ZZ Many", 0);
+    assert.equal(p1.items.length, 30);
+    assert.equal(p1.next, 30);
+    assert.equal((await searchObjects(owner, ["page"], "ZZ Many", 30)).items.length, 15);
+
     // Opening and moving: a link is by id, so moving the host table keeps it.
     await db.update(pages).set({ teamspaceId: tsB.id }).where(eq(pages.id, host.id));
-    assert.equal((await cell(owner)).length, 5);
+    assert.equal((await cell(owner)).length, 5 + 45);
   } finally {
     const ids = (await db.select({ id: pages.id }).from(pages).where(eq(pages.workspaceId, ws.id))).map((r) => r.id);
     if (ids.length) {
