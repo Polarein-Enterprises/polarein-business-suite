@@ -227,7 +227,7 @@ test("relations that link any object (7.2.5): kinds, access, search, trash, dele
     const tag = Date.now();
     const person = (name: string, role: "owner" | "member") => db.insert(users).values({ workspaceId: ws.id, email: `${name}-${tag}@example.com`, name, role }).returning().then((r) => r[0]);
     const [owner, other, stranger] = [await person("owner", "owner"), await person("other", "member"), await person("stranger", "member")];
-    const [tsA, tsB] = await db.insert(teamspaces).values([{ workspaceId: ws.id, name: "ZZ Alpha", visibility: "private", createdBy: owner.id }, { workspaceId: ws.id, name: "ZZ Beta", visibility: "private", createdBy: owner.id }]).returning();
+    const [tsA, tsB] = await db.insert(teamspaces).values([{ workspaceId: ws.id, name: "ZZ Alpha", iconEmoji: "🚀", visibility: "private", createdBy: owner.id }, { workspaceId: ws.id, name: "ZZ Beta", visibility: "private", createdBy: owner.id }]).returning();
     await db.insert(teamspaceMembers).values([
       { teamspaceId: tsA.id, userId: owner.id, role: "owner", sidebarPosition: "a0" },
       { teamspaceId: tsB.id, userId: other.id, role: "owner", sidebarPosition: "a0" },
@@ -260,6 +260,8 @@ test("relations that link any object (7.2.5): kinds, access, search, trash, dele
     assert.ok(!hits.items.some((i) => i.id === hidden.id)); // in a private teamspace the owner isn't in
     const tsOnly = await searchObjects(owner, ["teamspace"], "", 0);
     assert.deepEqual(tsOnly.items.map((i) => i.title), ["ZZ Alpha"]); // owner isn't in Beta
+    assert.equal(tsOnly.items[0].iconEmoji, "🚀"); // the teamspace's own icon rides along
+    assert.equal(tsOnly.items[0].iconUrl, null);
     assert.deepEqual((await searchObjects(owner, ["person"], "other")).items.map((i) => i.title), ["other"]);
     assert.equal((await searchObjects(other, ["page"], "secret")).items.length, 1); // a member of that teamspace finds it
     assert.deepEqual((await searchObjects(owner, ["page"], "secret")).items, []);
@@ -277,6 +279,7 @@ test("relations that link any object (7.2.5): kinds, access, search, trash, dele
     };
     const mine = await cell(owner);
     assert.deepEqual(mine.map((i) => i.kind), ["page", "table", "row", "dashboard", "meeting", "teamspace", "person"]);
+    assert.equal((mine.find((i) => i.kind === "teamspace") as { icon?: string }).icon, "🚀");
     assert.equal((await db.select().from(rowLinks).where(eq(rowLinks.propId, relId))).length, 5);
     assert.equal((await db.select().from(objectLinks).where(eq(objectLinks.propId, relId))).length, 2);
     // No back-links were written anywhere.

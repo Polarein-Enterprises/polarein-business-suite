@@ -24,7 +24,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
 /** TB-5: most links one relation cell holds (either side of a two-way relation). */
 export const LINK_CAP = 500;
 
-export type LinkItem = { id: string; title: string; restricted?: boolean; /** Set for relations that link any object (7.2.5). */ kind?: ObjectKind; icon?: string | null };
+export type LinkItem = { id: string; title: string; restricted?: boolean; /** Set for relations that link any object (7.2.5). */ kind?: ObjectKind; icon?: string | null; /** A teamspace's uploaded icon (/api/files/...). */ iconUrl?: string | null };
 
 /**
  * Which of `targetRows` `user` can open (at least `view`): loads the rows and their ancestors in one query and
@@ -153,16 +153,17 @@ export async function attachLinks<R extends Pick<Row, "id" | "props">>(
     const tsIds = [...new Set(objs.flatMap((o) => (o.teamspaceId ? [o.teamspaceId] : [])))];
     const userIds = [...new Set(objs.flatMap((o) => (o.userId ? [o.userId] : [])))];
     const mine = new Set(await myTeamspaceIds(user));
-    const tsMap = new Map((tsIds.length ? await db.select({ id: teamspaces.id, name: teamspaces.name }).from(teamspaces).where(inArray(teamspaces.id, tsIds)) : []).map((t) => [t.id, t.name]));
+    const tsMap = new Map((tsIds.length ? await db.select({ id: teamspaces.id, name: teamspaces.name, icon: teamspaces.iconEmoji, iconUrl: teamspaces.iconUrl }).from(teamspaces).where(inArray(teamspaces.id, tsIds)) : []).map((t) => [t.id, t])); // name, icon_emoji, icon_url
     const userMap = new Map((userIds.length ? await db.select({ id: users.id, name: users.name }).from(users).where(and(inArray(users.id, userIds), eq(users.active, true))) : []).map((u) => [u.id, u.name]));
     for (const o of objs) {
       const id = (o.teamspaceId ?? o.userId)!;
       const kind: ObjectKind = o.teamspaceId ? "teamspace" : "person";
-      const name = o.teamspaceId ? tsMap.get(id) : userMap.get(id);
+      const ts = o.teamspaceId ? tsMap.get(id) : undefined;
+      const name = o.teamspaceId ? ts?.name : userMap.get(id);
       if (name === undefined) continue; // an inactive person is hidden, like a trashed page
       const restricted = kind === "teamspace" && !mine.has(id);
       rowTitles.set(id, restricted ? "Restricted row" : name);
-      put(`${o.propId}:${o.fromRowId}`, o.position, { id, title: restricted ? "Restricted row" : name, kind, ...(restricted ? { restricted: true } : {}) });
+      put(`${o.propId}:${o.fromRowId}`, o.position, { id, title: restricted ? "Restricted row" : name, kind, ...(restricted ? { restricted: true } : ts ? { icon: ts.icon, iconUrl: ts.iconUrl } : {}) });
     }
   }
 

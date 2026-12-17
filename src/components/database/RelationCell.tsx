@@ -15,17 +15,22 @@ import type { LinkItem } from "@/server/relations";
 import type { AnyProp } from "@/lib/props/registry";
 import { cx } from "@/components/ui/cx";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
+import { Avatar } from "@/components/ui/Avatar";
+import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { IconCheck, IconClose, IconDashboard, IconDocument, IconMeetings, IconPage, IconPlus, IconTable, IconUser, IconWorkspace } from "@/components/ui/icons";
 
 // Lazy: PropEditor → cell-registry → cells → RelationCell would be an import cycle.
 const PropEditor = lazy(() => import("./PropEditor").then((m) => ({ default: m.PropEditor })));
 
-type TargetOption = { id: string; title: string; iconEmoji: string | null; kind?: ObjectKind; hint?: string | null };
+type TargetOption = { id: string; title: string; iconEmoji: string | null; iconUrl?: string | null; kind?: ObjectKind; hint?: string | null };
 
 const KIND_ICON = { page: IconPage, table: IconTable, row: IconDocument, dashboard: IconDashboard, meeting: IconMeetings, teamspace: IconWorkspace, person: IconUser } as const;
 /** The emoji of a page, else its kind's icon (relations that link any object, 7.2.5). */
-function KindMark({ kind, icon, size = 12 }: { kind?: ObjectKind; icon?: string | null; size?: number }) {
+function KindMark({ kind, icon, iconUrl, title = "", size = 12 }: { kind?: ObjectKind; icon?: string | null; iconUrl?: string | null; title?: string; size?: number }) {
   if (!kind) return null;
+  // Same as the sidebar: the teamspace's own icon, else its first letter.
+  if (kind === "teamspace") return <TeamspaceIcon emoji={icon} url={iconUrl} size={Math.max(size, 14)} fallback={<span className="grid shrink-0 place-items-center rounded-full bg-active text-ink-2" style={{ width: Math.max(size, 14), height: Math.max(size, 14), fontSize: 9, fontWeight: 600 }}>{title.trim().charAt(0).toUpperCase() || "?"}</span>} />;
+  if (kind === "person") return <Avatar name={title} seed={title} size="xs" className="size-4 text-[8px]" />;
   if (icon) return <span className="shrink-0 text-xs leading-none">{icon}</span>;
   const I = KIND_ICON[kind];
   return <I size={size} className="shrink-0 text-ink-3" />;
@@ -37,9 +42,9 @@ export function normalizeLinks(value: unknown): LinkItem[] {
     .map((x): LinkItem | null => {
       if (typeof x === "string") return { id: x, title: x };
       if (x && typeof x === "object" && "id" in x && typeof (x as { id: unknown }).id === "string") {
-        const o = x as { id: string; title?: unknown; restricted?: unknown; kind?: unknown; icon?: unknown };
+        const o = x as { id: string; title?: unknown; restricted?: unknown; kind?: unknown; icon?: unknown; iconUrl?: unknown };
         const kind = OBJECT_KINDS.find((k) => k === o.kind);
-        return { id: o.id, title: typeof o.title === "string" ? o.title : "Untitled", ...(o.restricted ? { restricted: true } : {}), ...(kind ? { kind } : {}), ...(typeof o.icon === "string" ? { icon: o.icon } : {}) };
+        return { id: o.id, title: typeof o.title === "string" ? o.title : "Untitled", ...(o.restricted ? { restricted: true } : {}), ...(kind ? { kind } : {}), ...(typeof o.icon === "string" ? { icon: o.icon } : {}), ...(typeof o.iconUrl === "string" ? { iconUrl: o.iconUrl } : {}) };
       }
       return null;
     })
@@ -73,7 +78,7 @@ export function RelationDisplay({ value, onRemove }: { value: unknown; onRemove?
         item.restricted ? null : (
           <span key={item.id} className="group/chip inline-flex h-5 max-w-40 shrink-0 items-center rounded-xs bg-hover text-sm font-medium text-ink-2 transition-colors hover:bg-active hover:text-ink">
             <Link href={objectHref(item.kind, item.id)} onClick={(e) => e.stopPropagation()} className="flex min-w-0 items-center gap-1 px-1.5 underline-offset-2 hover:underline">
-              <KindMark kind={item.kind} icon={item.icon} size={11} />
+              <KindMark kind={item.kind} icon={item.icon} iconUrl={item.iconUrl} title={item.title} size={11} />
               <span className="truncate">{item.title || "Untitled"}</span>
             </Link>
             {onRemove ? (
@@ -151,7 +156,7 @@ export function RelationCell({
     const ex = rowId ? { rowId, propId: prop.id } : undefined;
     const t = setTimeout(() => {
       (anyKinds
-        ? searchLinkObjects(kindFilter ? [kindFilter] : anyKinds, q, 0, ex).then((r) => ({ rows: r.items.map((i): TargetOption => ({ id: i.id, title: i.title, iconEmoji: i.iconEmoji, kind: i.kind, hint: i.hint })), next: r.next }))
+        ? searchLinkObjects(kindFilter ? [kindFilter] : anyKinds, q, 0, ex).then((r) => ({ rows: r.items.map((i): TargetOption => ({ id: i.id, title: i.title, iconEmoji: i.iconEmoji, iconUrl: i.iconUrl, kind: i.kind, hint: i.hint })), next: r.next }))
         : q
           ? searchRelationTargets(targetDbId!, q, 0, ex)
           : emptyTargets(targetDbId!, ex)
@@ -190,7 +195,7 @@ export function RelationCell({
     setLoading(true);
     const ex = rowId ? { rowId, propId: prop.id } : undefined;
     void (anyKinds
-      ? searchLinkObjects(kindFilter ? [kindFilter] : anyKinds, q, next, ex).then((r) => ({ rows: r.items.map((i): TargetOption => ({ id: i.id, title: i.title, iconEmoji: i.iconEmoji, kind: i.kind, hint: i.hint })), next: r.next }))
+      ? searchLinkObjects(kindFilter ? [kindFilter] : anyKinds, q, next, ex).then((r) => ({ rows: r.items.map((i): TargetOption => ({ id: i.id, title: i.title, iconEmoji: i.iconEmoji, iconUrl: i.iconUrl, kind: i.kind, hint: i.hint })), next: r.next }))
       : searchRelationTargets(targetDbId!, q, next, ex)
     )
       .then((r) => (setOptions((o) => [...o, ...r.rows.filter((x) => !o.some((y) => y.id === x.id))]), setNext(r.next)))
@@ -219,8 +224,8 @@ export function RelationCell({
     const next: LinkItem[] = exists
       ? current.filter((c) => c.id !== opt.id)
       : limitOne
-        ? [{ id: opt.id, title: opt.title || "Untitled", ...(opt.kind ? { kind: opt.kind, icon: opt.iconEmoji } : {}) }]
-        : [...current, { id: opt.id, title: opt.title || "Untitled", ...(opt.kind ? { kind: opt.kind, icon: opt.iconEmoji } : {}) }];
+        ? [{ id: opt.id, title: opt.title || "Untitled", ...(opt.kind ? { kind: opt.kind, icon: opt.iconEmoji, iconUrl: opt.iconUrl } : {}) }]
+        : [...current, { id: opt.id, title: opt.title || "Untitled", ...(opt.kind ? { kind: opt.kind, icon: opt.iconEmoji, iconUrl: opt.iconUrl } : {}) }];
 
     setDraft(next);
     if (limitOne && !exists) setOpen(false);
@@ -292,7 +297,7 @@ export function RelationCell({
           ) : null}
           <div className="flex max-h-64 flex-col overflow-y-auto">
             {(() => {
-              const list = [...current.filter((c) => !c.restricted && (!q || c.title.toLowerCase().includes(q.toLowerCase())) && (!kindFilter || c.kind === kindFilter)).map((c): TargetOption => ({ id: c.id, title: c.title, iconEmoji: c.icon ?? null, kind: c.kind })), ...options.filter((o) => !selectedIds.has(o.id))];
+              const list = [...current.filter((c) => !c.restricted && (!q || c.title.toLowerCase().includes(q.toLowerCase())) && (!kindFilter || c.kind === kindFilter)).map((c): TargetOption => ({ id: c.id, title: c.title, iconEmoji: c.icon ?? null, iconUrl: c.iconUrl, kind: c.kind })), ...options.filter((o) => !selectedIds.has(o.id))];
               // Linked ones first as ticked, then the matches; with several kinds the matches are grouped by kind.
               const ordered = anyKinds ? [...list.filter((o) => selectedIds.has(o.id)), ...OBJECT_KINDS.flatMap((k) => list.filter((o) => !selectedIds.has(o.id) && o.kind === k))] : list;
               return ordered.map((opt, i) => {
@@ -309,7 +314,7 @@ export function RelationCell({
                     "flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-base text-ink-2 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-(--accent-mark)",
                   )}
                 >
-                  {opt.kind ? <KindMark kind={opt.kind} icon={opt.iconEmoji} size={14} /> : null}
+                  {opt.kind ? <KindMark kind={opt.kind} icon={opt.iconEmoji} iconUrl={opt.iconUrl} title={opt.title} size={14} /> : null}
                   <span className="flex-1 truncate">
                     {!opt.kind && opt.iconEmoji ? `${opt.iconEmoji} ` : ""}
                     {opt.title || "Untitled"}

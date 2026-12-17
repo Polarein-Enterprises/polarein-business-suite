@@ -19,8 +19,8 @@ const { pages, rowLinks, objectLinks, users } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
 
 export const OBJECT_PAGE = 30;
-export type ObjectHit = { kind: ObjectKind; id: string; title: string; iconEmoji: string | null; hint: string | null };
-type Row = { kind: ObjectKind; id: string; title: string; icon: string | null; hint: string | null; at: string | null };
+export type ObjectHit = { kind: ObjectKind; id: string; title: string; iconEmoji: string | null; iconUrl: string | null; hint: string | null };
+type Row = { kind: ObjectKind; id: string; title: string; icon: string | null; icon_url: string | null; hint: string | null; at: string | null };
 
 /**
  * One search over every kind a relation may link (title contains `query`), recent first, 30 at a time (`cursor` is the
@@ -42,7 +42,7 @@ export async function searchObjects(
   const parts = [] as ReturnType<typeof sql>[];
   if (fromPages)
     parts.push(sql`
-      select (case when d.id is not null then 'row' when p.kind = 'database' then 'table' else p.kind end) as kind, p.id::text as id, p.title, p.icon_emoji as icon, d.title as hint,
+      select (case when d.id is not null then 'row' when p.kind = 'database' then 'table' else p.kind end) as kind, p.id::text as id, p.title, p.icon_emoji as icon, null as icon_url, d.title as hint,
         coalesce(p.last_edited_at, p.created_at) as at
       from pages p left join pages d on d.id = p.parent_id and d.kind = 'database'
       where p.workspace_id = ${user.workspaceId} and p.deleted_at is null and p.kind in ('page', 'database', 'dashboard', 'meeting')
@@ -51,12 +51,12 @@ export async function searchObjects(
         ${exclude ? sql`and not exists (select 1 from row_links l where l.prop_id = ${exclude.propId} and l.from_row_id = ${exclude.rowId} and l.to_row_id = p.id)` : sql``}`);
   if (want.includes("teamspace") && ts.length)
     parts.push(sql`
-      select 'teamspace' as kind, t.id::text as id, t.name as title, null as icon, null as hint, t.created_at as at
+      select 'teamspace' as kind, t.id::text as id, t.name as title, t.icon_emoji as icon, t.icon_url as icon_url, null as hint, t.created_at as at
       from teamspaces t where t.workspace_id = ${user.workspaceId} and t.id in (${sql.join(ts.map((i) => sql`${i}::uuid`), sql`, `)}) and (${q === ""} or t.name ilike ${pattern})
         ${exclude ? sql`and not exists (select 1 from object_links o where o.prop_id = ${exclude.propId} and o.from_row_id = ${exclude.rowId} and o.teamspace_id = t.id)` : sql``}`);
   if (want.includes("person"))
     parts.push(sql`
-      select 'person' as kind, u.id::text as id, u.name as title, null as icon, u.email as hint, u.created_at as at
+      select 'person' as kind, u.id::text as id, u.name as title, null as icon, null as icon_url, u.email as hint, u.created_at as at
       from users u where u.workspace_id = ${user.workspaceId} and u.active and (${q === ""} or u.name ilike ${pattern} or u.email ilike ${pattern})
         ${exclude ? sql`and not exists (select 1 from object_links o where o.prop_id = ${exclude.propId} and o.from_row_id = ${exclude.rowId} and o.user_id = u.id)` : sql``}`);
   if (!parts.length) return { items: [], next: null };
@@ -69,7 +69,7 @@ export async function searchObjects(
   const pageHits = raw.filter((r) => r.kind !== "teamspace" && r.kind !== "person");
   const ok = await viewableRowIds(user, pageHits.map((r) => ({ id: r.id, parentId: null, accessRestricted: false })));
   return {
-    items: raw.filter((r) => r.kind === "teamspace" || r.kind === "person" || ok.has(r.id)).map((r) => ({ kind: r.kind, id: r.id, title: r.title, iconEmoji: r.icon, hint: r.hint })),
+    items: raw.filter((r) => r.kind === "teamspace" || r.kind === "person" || ok.has(r.id)).map((r) => ({ kind: r.kind, id: r.id, title: r.title, iconEmoji: r.icon, iconUrl: r.icon_url, hint: r.hint })),
     next: raw.length === OBJECT_PAGE ? cursor + OBJECT_PAGE : null,
   };
 }
