@@ -4,6 +4,9 @@
 export const STOP_CONFIRM_UNDER_MS = 30_000;
 export const needsStopConfirm = (recordedMs: number) => recordedMs < STOP_CONFIRM_UNDER_MS;
 
+/** MEETINGS_LIVE_TRANSCRIPT=1: words appear while recording. Unset (the default): record now, transcribe once after Stop. Server only. */
+export const liveTranscriptOn = (env: Record<string, string | undefined> = process.env) => env.MEETINGS_LIVE_TRANSCRIPT === "1";
+
 /** The gateway calls a channel silent when no frame arrived for 5 seconds. */
 export const SILENCE_MS = 5_000;
 

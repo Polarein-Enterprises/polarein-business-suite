@@ -4,7 +4,8 @@
  * and schedules the periodic ones: the stale check every minute, audio reminders hourly (they only act on dates
  * that are due and repeat per the reminder interval), the Trash purge daily, the Polarein Notetaker scheduler every 15 s (MT-23).
  * A handler throws RetryLater to run again later; any other error counts a try (1, 5, 15 minutes; failed after 3).
- * A job left "running" for 30 minutes (process died) is queued again.
+ * A job left "running" for 30 minutes (14 hours for the two that transcribe a whole recording) is queued again; so is every
+ * job still "running" when this process starts, because the process that ran it is gone.
  */
 import { sql } from "drizzle-orm";
 import { db } from "../src/server/db";
@@ -14,6 +15,8 @@ import { RetryLater } from "../src/server/meetings/summary";
 type Job = { id: string; kind: string; payload: Record<string, unknown>; attempts: number };
 const CONCURRENCY = 4;
 const BACKOFF = [60_000, 300_000, 900_000];
+/** A job "running" this long is taken as dead and queued again. Transcribing a whole meeting after Stop takes hours, the rest minutes. */
+const STUCK_MINUTES = { long: 14 * 60, other: 30 };
 
 async function handle(job: Job) {
   const p = job.payload as Record<string, string & number>;
@@ -79,7 +82,7 @@ async function finish(job: Job, error?: unknown) {
 
 /** One pass: requeue stuck jobs, then run what's due (up to CONCURRENCY at once). Returns the jobs run. Exported for tests. */
 export async function drain(max = 50) {
-  await db.execute(sql`update meeting_jobs set status = 'queued', updated_at = now() where status = 'running' and locked_at < now() - interval '30 minutes'`);
+  await db.execute(sql`update meeting_jobs set status = 'queued', updated_at = now() where status = 'running' and locked_at < now() - make_interval(mins => case when kind in ('repair_gaps', 'transcribe_upload') then ${STUCK_MINUTES.long}::int else ${STUCK_MINUTES.other}::int end)`);
   let ran = 0;
   const lane = async () => {
     while (ran < max) {
@@ -120,7 +123,8 @@ export function startMeetingsWorker(every = 2000) {
       busy = false;
     }
   };
-  void tick();
+  // ponytail: one worker process. With two, a start would re-run the other's jobs: then drop this and rely on STUCK_MINUTES.
+  void db.execute(sql`update meeting_jobs j set status = 'queued', updated_at = now() where j.status = 'running'${scopeFilter()}`).catch((e) => console.error("[meetings]", e)).then(tick);
   // Notes written before they were pages get their page once (the collab server is listening by now).
   setTimeout(() => void import("../src/server/meetings/summary").then((m) => m.backfillNotesPages()).catch((e) => console.error("[meetings] notes pages:", e instanceof Error ? e.message : e)), 15_000);
   return setInterval(tick, every);

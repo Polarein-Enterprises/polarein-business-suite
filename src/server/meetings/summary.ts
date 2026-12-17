@@ -37,7 +37,7 @@ export class RetryLater extends Error {
   }
 }
 const SUMMARY_DELAYS = [30_000, 120_000, 600_000];
-const WAIT_FOR_REPAIRS_MS = 5 * 60_000; // gap repair and speaker separation of a long recording
+const WAIT_FOR_REPAIRS_MS = 14 * 3600_000; // notes wait for the transcript: after Stop both channels of a 2-hour meeting are transcribed (up to 6 h each) and separated
 
 /* Context ---------------------------------------------------------------------------------------------- */
 
@@ -142,7 +142,7 @@ export async function runSummary(summaryId: string, attempt: number) {
   const [s] = await db.select().from(meetingSummaries).where(eq(meetingSummaries.id, summaryId));
   if (!s || s.status === "ready" || s.status === "failed") return;
   const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, s.meetingId));
-  // Wait for the transcript (gap repair) up to 60 s after the request, then go with what there is.
+  // Wait for the transcript (transcription after Stop, gap repair) up to WAIT_FOR_REPAIRS_MS after the request, then go with what there is.
   if (t && t.status !== "ready" && Date.now() - s.createdAt.getTime() < WAIT_FOR_REPAIRS_MS) throw new RetryLater(5000, false);
   // The transcript is final here: no real speech and no typed notes means no AI call, just the quiet "too short" state.
   const pre = await contextFor(s.meetingId, s.noteKind);

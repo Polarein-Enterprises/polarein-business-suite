@@ -20,6 +20,7 @@ process.env.MEETINGS_DATA_DIR = tmp;
 // Speech models installed on a dev machine must not change this test's fake transcript (the speaker clean-up would relabel it).
 for (const k of ["SHERPA_SEGMENTATION_MODEL", "SHERPA_EMBEDDING_MODEL", "SHERPA_VAD_MODEL"]) delete process.env[k];
 process.env.PBS_STT_FAKE = "1";
+process.env.MEETINGS_LIVE_TRANSCRIPT = "1"; // these checks are about the live transcript path
 process.env.PBS_STT_POLL_MS = "200";
 process.env.ANTHROPIC_API_KEY = "test-key";
 process.env.COLLAB_SECRET ??= "y".repeat(40);

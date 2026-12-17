@@ -156,6 +156,8 @@ export class LiveRecorder {
     private handle: CaptureHandle,
     private clock: { startedAt: Date; pauses: { wall_start: string; wall_end?: string }[] },
     private ev: RecorderEvents,
+    /** False: no frames to the gateway; the safety copy is transcribed after Stop. */
+    private live = true,
   ) {}
 
   /** Recording time now: wall time since start minus pauses (matches the server's recordedMs). */
@@ -210,7 +212,7 @@ export class LiveRecorder {
     const node = new AudioWorkletNode(ctx, "pbs-pcm16");
     node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; rms: number }>) => {
       this.ev.onLevel(channel, this.paused ? 0 : Math.min(1, e.data.rms * 4));
-      if (this.paused || this.stopped) return;
+      if (this.paused || this.stopped || !this.live) return;
       const frame = new Uint8Array(e.data.pcm.byteLength + 1);
       frame[0] = channel === "mic" ? 0 : 1;
       frame.set(new Uint8Array(e.data.pcm), 1);

@@ -8,13 +8,14 @@ import { appendFile, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
 import { coverageHoles } from "../../lib/meetings/transcript";
 import { db, schema } from "../db";
 import type { FinalFile, RecordingChannel } from "../db/schema";
 import { seal } from "../secret-box";
 import { enqueue, notify, recordingDir, storageKey, storagePath, workspaceMeta } from "./core";
 import { getSpeechProvider, knownProvider, SttError, type ProviderId, type SttSegment } from "./providers";
-import { appendTranscriptSegments, extFor, finalizeTranscript, queueAfterTranscript, stopMeeting } from "./service";
+import { appendTranscriptSegments, extFor, finalizeTranscript, queueAfterTranscript, reportCaptureGap, stopMeeting } from "./service";
 import { RetryLater } from "./summary";
 import { alignLabels, assignProfiles, meanEmbedding, type Profile } from "../../../server/stt/cluster";
 import { embedFile, embedPcm, embeddingAvailable } from "../../../server/stt/sherpa";
@@ -33,9 +34,9 @@ export async function probe(file: string): Promise<{ durationMs: number; hasVide
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Sends a file to the provider's batch API and polls every 5 s, up to `maxMs`. */
-async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000): Promise<SttSegment[]> {
+async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000, diarize = true): Promise<SttSegment[]> {
   const p = await getSpeechProvider(workspaceId, knownProvider(provider));
-  const { jobId } = await p.transcribeFile({ filePath, language, diarize: true });
+  const { jobId } = await p.transcribeFile({ filePath, language, diarize });
   const until = Date.now() + maxMs;
   while (Date.now() < until) {
     const r = await p.getFileResult(jobId);
@@ -89,6 +90,9 @@ export async function finalizeRecording(recordingId: string) {
     total += size;
     await db.delete(recordingChunks).where(and(eq(recordingChunks.recordingId, rec.id), eq(recordingChunks.channel, channel)));
     await rm(dir, { recursive: true, force: true });
+    // No live transcript: the whole channel is one gap, so repair_gaps transcribes all of it from the joined file.
+    const whole = rec.durationMs ?? m.recordedMs ?? 0;
+    if (!liveTranscriptOn() && whole > 0) await reportCaptureGap(null, rec.id, { channel, startMs: 0, endMs: whole, reason: "unknown" });
   }
   await db.update(recordings).set({ status: "ready", finalFiles: files, totalBytes: total, updatedAt: new Date() }).where(eq(recordings.id, rec.id));
   await enqueue(db, "repair_gaps", { recordingId: rec.id }, { dedupe: `repair:${rec.id}` });
@@ -104,6 +108,9 @@ async function dropAudio(recordingId: string) {
 }
 
 /* meetings.repair_gaps ---------------------------------------------------------------------------------------- */
+
+/** Longest one gap's transcription may take: a 2-hour channel on a slow CPU-only engine (about real time) with room to spare. */
+const REPAIR_MAX_MS = 6 * 3600_000;
 
 /** Transcribes each open gap from the safety copy (source repair); a gap with no audio becomes unrecoverable. */
 export async function repairGaps(recordingId: string, attempt: number) {
@@ -123,7 +130,8 @@ export async function repairGaps(recordingId: string, attempt: number) {
     const cut = path.join(recordingDir(m.workspaceId, rec.id), `gap-${g.id}.flac`);
     try {
       await ffmpeg(["-ss", String(g.startMs / 1000), "-to", String(g.endMs / 1000), "-i", storagePath(f.storage_key), "-ac", "1", "-ar", "16000", cut]);
-      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, 30 * 60_000);
+      // Without a live transcript relabelSpeakers below separates the voices over the whole file once: no second pass here.
+      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, REPAIR_MAX_MS, liveTranscriptOn());
       const saved = await appendTranscriptSegments(m.id, rec.id, g.channel, segs, "repair", { mode: m.mode, offsetMs: g.startMs });
       added += saved.length;
       await db.update(recordingGaps).set({ status: "repaired", repairedAt: new Date(), updatedAt: new Date() }).where(eq(recordingGaps.id, g.id));

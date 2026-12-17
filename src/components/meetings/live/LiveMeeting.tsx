@@ -66,8 +66,9 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
   const notes = useRef<NotesHandle>(null);
   const lastMs = useRef(-1);
   const nameOf = speakerNamer(view);
-  const canWatch = view.scope.transcript;
   const bot = view.meeting.notetaker.captures; // the notetaker is recording: no browser is capturing, the lines arrive from the server
+  const liveText = view.liveTranscript || bot; // off: recorded now, transcribed after Stop (MEETINGS_LIVE_TRANSCRIPT)
+  const canWatch = view.scope.transcript && liveText;
 
   const startedAt = view.meeting.startedAt ? new Date(view.meeting.startedAt) : new Date();
   const elapsed = recordedMs(startedAt, new Date(now), pauses);
@@ -118,7 +119,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
       onNoSpace: () => setNoSpace(true),
       onTrackEnded: setLost,
       onWake: setWakeHeld,
-    });
+    }, view.liveTranscript);
     recorder.current = r;
     setCapturing(true);
     try {
@@ -237,7 +238,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
     setStopping(false);
     setConfirmStop(false);
     if (ok === undefined) return;
-    if (out?.unsent) fail(`${out.unsent} piece${out.unsent === 1 ? "" : "s"} of the safety copy couldn't be sent. The live transcript is saved.`);
+    if (out?.unsent) fail(`${out.unsent} piece${out.unsent === 1 ? "" : "s"} of the safety copy couldn't be sent.${view.liveTranscript ? " The live transcript is saved." : ""}`);
     router.refresh();
   };
 

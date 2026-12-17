@@ -10,6 +10,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { blocksPlainText, keepBlocks, removeBlocks, type NoteBlock } from "../../lib/meetings/enhance";
+import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
 import { consentFor, effectiveProvider, NO_PROVIDER, type SttProviderId } from "../../lib/meetings/settings";
 import { BLANK_SNAPSHOT, titleFromPattern } from "../../lib/meetings/templates";
 import { delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, splitLong, wordCount, type Seg } from "../../lib/meetings/transcript";
@@ -737,7 +738,9 @@ export async function getTranscript(user: User, meetingId: string, opts: { after
     .where(and(eq(transcriptSegments.transcriptId, t.id), opts.hidden ? undefined : eq(transcriptSegments.isSuppressed, false), opts.afterMs !== undefined ? sql`${transcriptSegments.startMs} > ${opts.afterMs}` : undefined))
     .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id));
   const recs = await db.select({ id: recordings.id, pauses: recordings.pauses }).from(recordings).where(eq(recordings.meetingId, meetingId));
-  const gaps = recs.length ? await db.select({ id: recordingGaps.id, channel: recordingGaps.channel, startMs: recordingGaps.startMs, endMs: recordingGaps.endMs, reason: recordingGaps.reason, status: recordingGaps.status }).from(recordingGaps).where(and(inArray(recordingGaps.recordingId, recs.map((r) => r.id)), ne(recordingGaps.status, "repaired"))) : [];
+  // Transcribing after Stop: the whole recording is one open "gap" until it is done; the page's steps say so, not a "Not recorded" bar.
+  const transcribing = t.status === "finalizing" && !liveTranscriptOn();
+  const gaps = recs.length && !transcribing ? await db.select({ id: recordingGaps.id, channel: recordingGaps.channel, startMs: recordingGaps.startMs, endMs: recordingGaps.endMs, reason: recordingGaps.reason, status: recordingGaps.status }).from(recordingGaps).where(and(inArray(recordingGaps.recordingId, recs.map((r) => r.id)), ne(recordingGaps.status, "repaired"))) : [];
   return {
     transcript: { id: t.id, status: t.status, provider: t.provider, segmentCount: t.segmentCount, wordCount: t.wordCount, metrics: { p50: t.metrics.p50, p95: t.metrics.p95 } },
     segments,
@@ -1149,6 +1152,7 @@ export async function getMeeting(user: User, meetingId: string) {
       : null;
   return {
     id: m.id,
+    liveTranscript: liveTranscriptOn(),
     stats: stats && { views: stats.views, viewers: stats.viewers, lastEdit: stats.le ? { name: stats.le_name, at: new Date(stats.le).toISOString() } : null },
     title: a.title,
     level: a.level,

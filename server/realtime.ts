@@ -18,7 +18,7 @@ import { eq, sql } from "drizzle-orm";
 import { WebSocketServer, type WebSocket } from "ws";
 import { Sentry } from "./sentry";
 import { verifyStreamToken } from "../src/lib/meetings/rt-token";
-import { silenceGap } from "../src/lib/meetings/capture-rules";
+import { liveTranscriptOn, silenceGap } from "../src/lib/meetings/capture-rules";
 import { db, schema } from "../src/server/db";
 import { meetingAccess } from "../src/server/meetings/core";
 import { getSpeechProvider, type ProviderId } from "../src/server/meetings/providers";
@@ -150,6 +150,7 @@ function channelState(room: Room, ch: Channel): ChannelState {
 }
 
 function onFrame(room: Room, data: Buffer) {
+  if (!liveTranscriptOn()) return; // transcribed after Stop from the safety copy (jobs.ts finalizeRecording)
   const ch = CHANNELS[data[0]];
   if (!ch) return;
   const pcm = new Uint8Array(data.buffer, data.byteOffset + 1, data.byteLength - 1);

@@ -13,6 +13,7 @@ const skip = !process.env.DATABASE_URL;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
 process.env.MEETINGS_DATA_DIR = tmp;
 process.env.PBS_STT_FAKE = "1";
+process.env.MEETINGS_LIVE_TRANSCRIPT = "1"; // these checks are about the live transcript path
 
 after(async () => {
   rmSync(tmp, { recursive: true, force: true });
