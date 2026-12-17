@@ -783,3 +783,16 @@ export async function existingPeopleRows(tx: Tx, databaseId: string, personPropI
   const rows = await tx.select({ props: pages.props, createdAt: pages.createdAt }).from(pages).where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt)));
   return rows.map((r) => ({ person: personOf(r.props?.[personPropId]), month: monthPropId ? monthOf(r.props?.[monthPropId]) : null, props: r.props ?? {}, createdAt: r.createdAt.toISOString() }));
 }
+
+/** TB-7 (Preview on row): the formula `text` worked out on one row, reading through the relations the person can open. A read. */
+export async function previewFormula(tx: Tx, rowId: string, selfId: string, text: string, ctx: EngineCtx, allowed: (rows: LinkedRowMeta[]) => Promise<Set<string>>) {
+  const [rec] = await tx.select({ ...rowCols, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, rowId), isNull(pages.deletedAt)));
+  if (!rec?.parentId) return { error: "That row no longer exists." };
+  const props = await loadProps(tx, rec.parentId);
+  const c = compile(text, props, { selfId, related: relatedOf(props) });
+  if (!c.ast) return { error: c.errors[0]?.message ?? "Type a formula." };
+  const relIds = [...new Set([...c.deps.filter((d) => props.find((x) => x.id === d)?.type === "relation"), ...crossReads(c.ast).map(([r]) => r)])];
+  const rel = relIds.length ? await loadRelCtx(tx, props, relIds, [rowId], allowed) : undefined;
+  const v = evaluate(c.ast, { row: toRow(rec), props, people: ctx.people, now: ctx.now, ...(rel ? { related: (id: string) => rel.rows(id, rowId), relatedProps: (id: string) => rel.props(id) } : {}) });
+  return typeof v === "object" && v !== null && !Array.isArray(v) && "error" in v ? { error: (v as { error: string }).error } : { value: storable(v) };
+}

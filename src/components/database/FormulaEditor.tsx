@@ -10,7 +10,10 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NumberFormat, PropConfig } from "@/lib/props/types";
-import { compile, evaluate, formulaConfig, FUNCS, isError, KEYWORDS, render, toText, type FormulaProp, type FormulaRow, type FValue } from "@/lib/formula";
+import { compile, evaluate, formulaConfig, FUNCS, isError, KEYWORDS, propType, render, toText, type FormulaProp, type FormulaRow, type FValue } from "@/lib/formula";
+import { formulaPreview } from "@/server/database-actions";
+import { IconCheck, IconSearch } from "@/components/ui/icons";
+import { TYPE_ICON } from "./cells";
 import { formatNumber } from "@/lib/number-format";
 import { formulaToLatex } from "@/lib/formula/latex";
 import katex from "katex";
@@ -34,6 +37,7 @@ export type FormulaEditorProps = {
   onChange: (formula: Formula) => void;
 };
 
+type Entry = { key: string; section: string; group?: string; label: string; sub: string; type?: string; help?: string; insert: string; used?: boolean; replace?: boolean };
 type Item = { label: string; help: string; insert: string; kind: "property" | "function" };
 const MAX_ITEMS = 8;
 const FN_ITEMS: Item[] = [
@@ -45,25 +49,33 @@ const FN_ITEMS: Item[] = [
 /** The function reference, by group; every name is looked up in FUNCS, so help text is never written twice. */
 const GROUPS: { title: string; names: string }[] = [
   { title: "Math", names: "add subtract multiply divide mod pow abs round ceil floor trunc sqrt cbrt exp ln log10 log2 min max sign pi e clamp percent percentOf percentChange" },
-  { title: "Statistics", names: "sum mean median mode count countIf sumIf averageIf product variance stdev percentile range correl" },
-  { title: "Date", names: "now today formatDate parseDate dateAdd dateSubtract dateBetween dateRange dateStart dateEnd year month day date hour minute week timestamp" },
-  { title: "Text", names: "length substring contains test match replace replaceAll lower upper trim repeat padStart padEnd format join split toNumber link style" },
+  { title: "Statistics", names: "sum average mean median mode count countIf sumIf averageIf product variance stdev percentile range correl" },
+  { title: "Date", names: "now today formatDate parseDate dateAdd dateSubtract dateBetween dateRange dateStart dateEnd year month day weekday date hour minute week timestamp" },
+  { title: "Text", names: "length substring contains test match replace replaceAll lower upper trim repeat padStart padEnd format join split toNumber toText left right link style" },
   { title: "Logic", names: "if ifs and or not empty equal unequal" },
   { title: "Lists and relations", names: "at first last slice concat sort reverse unique includes find findIndex filter some every map flat name email id" },
+  { title: "Status", names: "group" },
   { title: "Finance", names: "compound fv pv pmt npv irr" },
 ];
 const EXAMPLES: { label: string; text: string }[] = [
-  { label: "Math", text: 'round(prop("Price") * prop("Qty") * 1.18, 2)' },
-  { label: "Date", text: 'dateBetween(prop("Due"), now(), "days")' },
-  { label: "Text", text: 'upper(prop("Name")) + " – " + format(prop("Hours"))' },
-  { label: "If / else", text: 'if(prop("Done"), "Shipped", "Open")' },
-  { label: "Rollup", text: 'prop("Lines").map(current.prop("Amount")).sum()' },
+  { label: "Math", text: "round({Price} * {Qty} * 1.18, 2)" },
+  { label: "Days left", text: 'dateBetween({Due}, today(), "days")' },
+  { label: "Join text", text: '{Name} & " - " & toText({Hours})' },
+  { label: "If / else", text: 'if({Done}, "Shipped", "Open")' },
+  { label: "Pulled", text: "sum({Tasks}.{Hours})" },
 ];
 
 /** What to suggest at the caret: inside prop("…") or {…} only properties; after a word, functions then properties. */
-function suggest(text: string, caret: number, props: FormulaProp[]): { from: number; items: Item[] } | null {
+function suggest(text: string, caret: number, props: FormulaProp[], related?: Record<string, FormulaProp[]>): { from: number; items: Item[] } | null {
   const before = text.slice(0, caret);
-  const propItem = (p: FormulaProp, insert: string): Item => ({ label: p.name, help: `${p.type.replace("_", " ")} property`, insert, kind: "property" });
+  const pulled = /\{([^{}]+)\}\.(\{?)([^{}]*)$/.exec(before); // {Relation}.{ opens that relation's columns
+  if (pulled) {
+    const rel = props.find((p) => p.type === "relation" && p.name === pulled[1]);
+    const q = pulled[3].toLowerCase();
+    const items = (rel ? (related?.[rel.id] ?? []) : []).filter((p) => p.name.toLowerCase().includes(q)).map((p): Item => ({ label: p.name, help: `${p.type.replace("_", " ")} field`, insert: `${pulled[2] ? "" : "{"}${p.name}}`, kind: "property" }));
+    if (items.length) return { from: caret - pulled[3].length, items: items.slice(0, MAX_ITEMS) };
+  }
+  const propItem = (p: FormulaProp, insert: string): Item => ({ label: p.name, help: `${p.type.replace("_", " ")} field`, insert, kind: "property" });
   const quoted = /prop\(\s*["“]([^"”]*)$/.exec(before);
   if (quoted) {
     const q = quoted[1].toLowerCase();
@@ -82,7 +94,7 @@ function suggest(text: string, caret: number, props: FormulaProp[]): { from: num
   const w = word[0].toLowerCase();
   const fns = FN_ITEMS.filter((f) => f.label.toLowerCase().startsWith(w) && f.label.toLowerCase() !== w);
   const afterDot = before[word.index - 1] === ".";
-  const ps = afterDot ? [] : props.filter((p) => p.name.toLowerCase().startsWith(w)).map((p) => propItem(p, `prop(${JSON.stringify(p.name)})`));
+  const ps = afterDot ? [] : props.filter((p) => p.name.toLowerCase().startsWith(w)).map((p) => propItem(p, `{${p.name}}`));
   const items = [...fns, ...ps].slice(0, MAX_ITEMS);
   return items.length ? { from: word.index, items } : null;
 }
@@ -118,17 +130,59 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
   const [closedAt, setClosedAt] = useState<string | null>(null);
   const [rowId, setRowId] = useState(rows[0]?.id ?? "");
   const [latex, setLatex] = useState(Boolean(value?.latex));
-  const [group, setGroup] = useState<string | null>(null);
+  const [group, setGroup] = useState<string>("Fields");
+  const [q, setQ] = useState("");
+  const [pick, setPick] = useState(0);
+  const [remote, setRemote] = useState<{ value?: FValue; error?: string } | null>(null);
 
   const compiled = useMemo(() => compile(text, props, { selfId: prop.id, related }), [text, props, prop.id, related]);
   const emit = (t: string, f: NumberFormat | undefined, l = latex) => onChange(formulaConfig(compile(t, props, { selfId: prop.id, related }), f, l));
   // Hand the host the compiled config once, so a new formula starts with its error (Save disabled).
   useEffect(() => emit(text, format), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sugg = caret !== null && closedAt !== text ? suggest(text, caret, props) : null;
+  const sugg = caret !== null && closedAt !== text ? suggest(text, caret, props, related) : null;
   const peopleMap = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name, email: p.email }])), [people]);
   const row = rows.find((r) => r.id === rowId) ?? rows[0];
   const preview = useMemo(() => (compiled.ast && row ? evaluate(compiled.ast, { row, props, people: peopleMap }) : null), [compiled.ast, row, props, peopleMap]);
+
+  // A formula that reads through a relation is worked out on the server, which can read the linked rows.
+  const pulls = Boolean(compiled.ast) && (compiled.deps.some((d) => props.find((p) => p.id === d)?.type === "relation") || JSON.stringify(compiled.ast).includes('"rel"'));
+  useEffect(() => {
+    if (!pulls || !row) return setRemote(null);
+    let live = true;
+    const t = setTimeout(() => void formulaPreview(row.id, prop.id, text).then((res) => live && setRemote(res.ok ? (res.data as { value?: FValue; error?: string }) : { error: res.error })), 350);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [pulls, row?.id, text, prop.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown: FValue | { error: string } | null = pulls && remote ? (remote.error !== undefined ? { error: remote.error } : (remote.value ?? null)) : preview;
+
+  // Every remaining data point the formula can use: this table's fields, each relation's fields, the functions, examples.
+  const entries = useMemo(() => {
+    const out: Entry[] = [];
+    const typeOf = (p: FormulaProp) => {
+      const t = propType(p);
+      return t.k === "list" || t.k === "page" ? "list" : t.k === "any" ? "value" : t.k;
+    };
+    for (const p of props) {
+      if (p.id === prop.id) continue;
+      out.push({ key: `f-${p.id}`, section: "Fields", label: p.name, sub: typeOf(p), type: p.type, insert: `{${p.name}}`, used: text.includes(`{${p.name}}`) });
+      if (p.type === "relation")
+        for (const c of related?.[p.id] ?? [])
+          out.push({ key: `r-${p.id}-${c.id}`, section: "Fields", group: `{${p.name}}`, label: c.name, sub: typeOf(c), type: c.type, insert: `{${p.name}}.{${c.name}}`, used: text.includes(`{${p.name}}.{${c.name}}`) });
+    }
+    for (const g of GROUPS)
+      for (const n of g.names.split(" ").filter((n) => FUNCS[n])) out.push({ key: `fn-${n}`, section: g.title, label: n, sub: "", help: FUNCS[n].help, insert: `${n}(`, used: new RegExp(`\\b${n}\\(`, "i").test(text) });
+    for (const x of EXAMPLES) out.push({ key: `ex-${x.label}`, section: "Examples", label: x.label, sub: "", help: x.text, insert: x.text, replace: true });
+    return out;
+  }, [props, related, prop.id, text]);
+  const needle = q.trim().toLowerCase();
+  // A search finds names first (fields, functions, groups), then words in the one-line help.
+  const byName = needle ? entries.filter((e) => `${e.label} ${e.group ?? ""} ${e.section}`.toLowerCase().includes(needle)) : [];
+  const listed = needle ? [...byName, ...entries.filter((e) => !byName.includes(e) && (e.help ?? "").toLowerCase().includes(needle))] : entries.filter((e) => e.section === group);
+  const pickAt = Math.min(pick, Math.max(listed.length - 1, 0));
+  const use = (e: Entry) => insertText(e.insert, e.replace);
 
   const change = (t: string, c: number | null) => {
     setText(t);
@@ -193,7 +247,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
           {compiled.ast ? <span className="text-sm text-ink-3">Returns {compiled.type === "list" ? "a list" : compiled.type}</span> : null}
         </div>
         <div className="relative">
-          <div aria-hidden className={cx(box, "pointer-events-none rounded-sm border-transparent text-ink")}>
+          <div aria-hidden className={cx(box, "pointer-events-none rounded-sm border-transparent bg-field text-ink")}>
             {mirror}
           </div>
           <textarea
@@ -203,7 +257,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
             spellCheck={false}
             autoComplete="off"
             maxLength={2000}
-            placeholder='prop("Hours") * 2'
+            placeholder="{Hours} * 2"
             aria-invalid={showErrors || undefined}
             aria-describedby={showErrors ? `${id}-errors` : undefined}
             aria-controls={sugg ? `${id}-list` : undefined}
@@ -226,7 +280,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
                 setClosedAt(text);
               }
             }}
-            className={cx(fieldClass, box, "absolute inset-0 resize-none overflow-hidden border-line-input text-transparent caret-ink selection:bg-accent-soft")}
+            className={cx(fieldClass, box, "absolute inset-0 resize-none overflow-hidden border-line-input bg-transparent! text-transparent caret-ink selection:bg-accent-soft focus-visible:bg-transparent!")}
           />
           {sugg ? (
             <ul id={`${id}-list`} role="listbox" aria-label="Suggestions" className="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-md bg-overlay p-1 shadow-md">
@@ -281,8 +335,8 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
       {row && compiled.ast ? (
         <div className="grid grid-cols-[120px_minmax(0,1fr)] items-baseline gap-3">
           <span className="text-sm text-ink-2">Result</span>
-          <output aria-live="polite" className={cx("num min-w-0 break-words text-base", isError(preview) ? "text-danger-ink" : "text-ink")}>
-            {isError(preview) ? preview.error : <Result value={preview as FValue} format={format} />}
+          <output aria-live="polite" className={cx("num min-w-0 break-words text-base", isError(shown) ? "text-danger-ink" : "text-ink")}>
+            {isError(shown) ? shown.error : <Result value={shown as FValue} format={format} />}
           </output>
         </div>
       ) : null}
@@ -303,42 +357,69 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
       ) : null}
 
       <div className="flex flex-col gap-2 border-t border-line pt-3">
-        <div role="tablist" aria-label="Function groups" className="flex flex-wrap gap-1">
-          {GROUPS.map((g) => (
-            <button key={g.title} type="button" role="tab" aria-selected={group === g.title} onClick={() => setGroup(group === g.title ? null : g.title)} className={cx("h-7 rounded-sm px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink", group === g.title && "bg-hover text-ink")}>
-              {g.title}
-            </button>
-          ))}
-          <button type="button" role="tab" aria-selected={group === "Examples"} onClick={() => setGroup(group === "Examples" ? null : "Examples")} className={cx("h-7 rounded-sm px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink", group === "Examples" && "bg-hover text-ink")}>
-            Examples
-          </button>
+        <div className="relative">
+          <IconSearch size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-4" />
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => (setQ(e.target.value), setPick(0))}
+            placeholder="Search fields and functions"
+            aria-label="Search fields and functions"
+            aria-controls={`${id}-fields`}
+            aria-activedescendant={listed[pickAt] ? `${id}-${listed[pickAt].key}` : undefined}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                setPick((a) => (listed.length ? (Math.min(a, listed.length - 1) + (e.key === "ArrowDown" ? 1 : listed.length - 1)) % listed.length : 0));
+              } else if (e.key === "Enter" && listed[pickAt]) {
+                e.preventDefault();
+                use(listed[pickAt]);
+              } else if (e.key === "Escape" && q) {
+                e.preventDefault();
+                e.stopPropagation();
+                setQ("");
+              }
+            }}
+            className={cx(fieldClass, "h-8 w-full border-line-input pl-8 pr-2 text-base")}
+          />
         </div>
-        {group === "Examples" ? (
-          <ul className="flex max-h-40 flex-col overflow-y-auto">
-            {EXAMPLES.map((x) => (
-              <li key={x.label}>
-                <button type="button" onClick={() => insertText(x.text, true)} className="flex min-h-8 w-full items-baseline gap-3 rounded-sm px-2 text-left hover:bg-hover">
-                  <span className="w-16 shrink-0 text-sm text-ink-3">{x.label}</span>
-                  <code className="min-w-0 truncate text-sm text-ink">{x.text}</code>
+        {needle ? null : (
+          <div role="tablist" aria-label="Fields and functions" className="flex flex-wrap gap-1">
+            {["Fields", ...GROUPS.map((g) => g.title), "Examples"].map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={group === t} onClick={() => (setGroup(t), setPick(0))} className={cx("h-7 rounded-sm px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink", group === t && "bg-hover text-ink")}>
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+        <ul id={`${id}-fields`} role="listbox" aria-label="Fields and functions" className="flex max-h-56 flex-col overflow-y-auto">
+          {listed.map((e, i) => {
+            const Icon = e.type ? (TYPE_ICON[e.type as keyof typeof TYPE_ICON] ?? TYPE_ICON.text) : null;
+            const head = (needle ? e.group ?? e.section : e.group) && (i === 0 || (listed[i - 1].group ?? (needle ? listed[i - 1].section : undefined)) !== (e.group ?? (needle ? e.section : undefined)));
+            return (
+              <li key={e.key} role="presentation">
+                {head ? <div className="px-2 pb-0.5 pt-2 text-xs text-ink-3">{needle ? (e.group ?? e.section) : e.group}</div> : null}
+                <button
+                  id={`${id}-${e.key}`}
+                  type="button"
+                  role="option"
+                  aria-selected={i === pickAt}
+                  title={e.help ?? (e.sub ? `${e.label}: ${e.sub}` : undefined)}
+                  onMouseEnter={() => setPick(i)}
+                  onClick={() => use(e)}
+                  className={cx("flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left hover:bg-hover", i === pickAt && "bg-hover")}
+                >
+                  {Icon ? <Icon size={14} className="shrink-0 text-ink-4" /> : null}
+                  <code className={cx("shrink-0 truncate text-sm text-ink", Icon ? "max-w-40" : "w-24")}>{e.label}</code>
+                  <span className="min-w-0 flex-1 truncate text-sm text-ink-3">{e.help ?? ""}</span>
+                  {e.sub ? <span className="shrink-0 text-xs text-ink-3">{e.sub}</span> : null}
+                  {e.used ? <IconCheck size={13} aria-label="Used in this formula" className="shrink-0 text-accent" /> : null}
                 </button>
               </li>
-            ))}
-          </ul>
-        ) : group ? (
-          <ul className="flex max-h-40 flex-col overflow-y-auto">
-            {GROUPS.find((g) => g.title === group)!
-              .names.split(" ")
-              .filter((n) => FUNCS[n])
-              .map((n) => (
-                <li key={n}>
-                  <button type="button" onClick={() => insertText(`${n}(`)} className="flex min-h-8 w-full items-baseline gap-3 rounded-sm px-2 text-left hover:bg-hover">
-                    <code className="w-24 shrink-0 truncate text-sm text-ink">{n}</code>
-                    <span className="min-w-0 truncate text-sm text-ink-3">{FUNCS[n].help}</span>
-                  </button>
-                </li>
-              ))}
-          </ul>
-        ) : null}
+            );
+          })}
+          {listed.length ? null : <li className="px-2 py-2 text-sm text-ink-3">Nothing matches</li>}
+        </ul>
       </div>
 
       {compiled.type === "number" ? (

@@ -32,7 +32,7 @@ import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink, viewableRowIds } f
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { readLibrary, stampOptions } from "./workspace-options";
-import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, engineCtx, existingPeopleRows, findCrossCycle, loadProps, narrowerAccess, nextRowNumbers, planPeopleRows, reachableProps, recompute, rollupBreakdown, rollupsLostProp, syncTitles, tableNotify } from "./table-engine";
+import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, engineCtx, existingPeopleRows, findCrossCycle, loadProps, narrowerAccess, nextRowNumbers, planPeopleRows, previewFormula, reachableProps, recompute, rollupBreakdown, rollupsLostProp, syncTitles, tableNotify } from "./table-engine";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -725,6 +725,15 @@ export async function rollupRows(rowId: string, propId: string) {
     const p = props.find((x) => x.id === uuid.parse(propId) && x.type === "rollup");
     if (!p?.config?.rollup) throw new AppError("VALIDATION", "That isn't a rollup.");
     return rollupBreakdown(db, row.id, p, props, await engineCtx(db, user.workspaceId), (t) => viewableRowIds(user, t));
+  }, false);
+}
+
+/** TB-7: a formula's value on one row, reading through relations (the editor's "Preview on row"). A read. */
+export async function formulaPreview(rowId: string, propId: string, text: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const row = await requirePage(user, uuid.parse(rowId), "view");
+    return previewFormula(db, row.id, uuid.parse(propId), text.slice(0, 2000), await engineCtx(db, user.workspaceId), (t) => viewableRowIds(user, t));
   }, false);
 }
 
