@@ -246,7 +246,7 @@ function Steps({ view, fail, onChanged }: { view: View; fail: (m: string) => voi
     ...(rec ? [{ label: "Finishing audio", state: (rec.status === "ready" ? "ready" : rec.status === "failed" ? "failed" : "running") as StepState }] : []),
     ...(t ? [{ label: "Finishing transcript", state: (t === "ready" ? "ready" : t === "failed" ? "failed" : "running") as StepState }] : []),
     ...(view.notepad && view.aiConfigured ? [{ label: "Writing your notes", state: view.notepad.enhanceStatus as StepState, retry: () => void act(enhanceNotes(view.id), fail).then(onChanged) }] : []),
-    ...(view.scope.summary && view.aiConfigured ? [{ label: "Writing the summary", state: view.meeting.summaryStatus as StepState, retry: () => void act(requestSummary(view.id, "retry"), fail).then(onChanged) }] : []),
+    ...(view.scope.summary && view.aiConfigured ? [{ label: `Writing the summary${view.meeting.summaryProgress ? ` (${view.meeting.summaryProgress})` : ""}`, state: view.meeting.summaryStatus as StepState, retry: () => void act(requestSummary(view.id, "retry"), fail).then(onChanged) }] : []),
   ].filter((s) => s.state !== "none");
   return (
     <ol className="flex flex-wrap gap-x-6 gap-y-2 text-ink-2" aria-label="Processing">
