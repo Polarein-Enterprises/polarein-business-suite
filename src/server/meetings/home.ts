@@ -34,7 +34,7 @@ export async function homeRails(user: User) {
       select m.id, p.title, m.held_at
       from meetings m join pages p on p.id = m.id
       where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.owner_user_id = ${user.id}
-        and (m.status = 'failed' or (m.status = 'ready' and m.summary_status = 'failed'))
+        and (m.status = 'failed' or (m.status = 'ready' and m.summary_status = 'failed' and not exists (select 1 from meeting_summaries s where s.meeting_id = m.id and s.error = 'Not enough conversation to summarize.')))
       order by m.held_at desc limit 5`),
   ]);
   const attention: Attention[] = [

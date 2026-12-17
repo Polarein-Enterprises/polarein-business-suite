@@ -144,9 +144,16 @@ export async function runSummary(summaryId: string, attempt: number) {
   const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, s.meetingId));
   // Wait for the transcript (gap repair) up to 60 s after the request, then go with what there is.
   if (t && t.status !== "ready" && Date.now() - s.createdAt.getTime() < WAIT_FOR_REPAIRS_MS) throw new RetryLater(5000, false);
+  // The transcript is final here: no real speech and no typed notes means no AI call, just the quiet "too short" state.
+  const pre = await contextFor(s.meetingId, s.noteKind);
+  if (pre.speechMs < 30_000 && !pre.notes.some((x) => x.n.plainText.trim())) {
+    await db.update(meetingSummaries).set({ status: "failed", error: "Not enough conversation to summarize.", finishedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
+    await db.update(meetings).set({ summaryStatus: "none", summaryProgress: null }).where(eq(meetings.id, s.meetingId));
+    return;
+  }
   await db.update(meetingSummaries).set({ status: "running", startedAt: s.startedAt ?? new Date(), attempt: attempt + 1 }).where(eq(meetingSummaries.id, s.id));
   await db.update(meetings).set({ summaryStatus: "running" }).where(eq(meetings.id, s.meetingId));
-  const ctx = await contextFor(s.meetingId, s.noteKind);
+  const ctx = pre;
   try {
     if (!ctx.segs.length && !ctx.notes.some((x) => x.n.plainText.trim())) throw new ClaudeError("Not enough conversation to summarize.", false);
     const parts = splitParts(ctx.promptSegs);
