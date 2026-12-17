@@ -2,6 +2,7 @@
  * Copy of a page tree (PBS-7.2.1). Lives outside actions.ts ("use server") so it can take a transaction and be
  * tested against Postgres; duplicatePage checks access and calls it.
  */
+import type { PropConfig } from "@/lib/props/types";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { remapViewSpec } from "@/lib/db-templates";
@@ -69,7 +70,20 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
     const locked = src.filter((p) => restricted(p)).map((p) => ({ pageId: newId.get(p.id)!, userId, level: "full" as const, createdBy: userId }));
     if (locked.length) await tx.insert(schema.pageShares).values(locked);
     if (!cols.length) return;
-    await tx.insert(schema.databaseProps).values(cols.map((c) => ({ ...c, id: newCol.get(c.id)!, databasePageId: newId.get(c.databasePageId)!, config: remapIds(c.config, newCol), createdAt: undefined })));
+    // TB-5: a relation whose other end isn't in the copy turns into a text field (its links aren't copied); a pair copied together points at the copies.
+    const inCopy = (c: (typeof cols)[number]) => {
+      const rel = c.type === "relation" ? (c.config as PropConfig).relation : undefined;
+      return rel ? newId.has(rel.databaseId) && Boolean(rel.pairedPropId && newCol.has(rel.pairedPropId)) : true;
+    };
+    await tx.insert(schema.databaseProps).values(
+      cols.map((c) => {
+        const base = { ...c, id: newCol.get(c.id)!, databasePageId: newId.get(c.databasePageId)!, createdAt: undefined };
+        if (c.type === "relation" && !inCopy(c)) return { ...base, type: "text" as const, options: [], config: (c.config as PropConfig).icon ? { icon: (c.config as PropConfig).icon } : {} };
+        const config = remapIds(c.config as PropConfig, newCol);
+        if (c.type === "relation" && config.relation) config.relation = { ...config.relation, databaseId: newId.get(config.relation.databaseId)! };
+        return { ...base, config };
+      }),
+    );
     const views = await tx.select().from(schema.databaseViews).where(and(inArray(schema.databaseViews.databasePageId, dbIds), isNull(schema.databaseViews.hostPageId), isNull(schema.databaseViews.ownerId)));
     if (views.length) await tx.insert(schema.databaseViews).values(views.map((v) => ({ ...v, id: undefined, databasePageId: newId.get(v.databasePageId)!, spec: remapViewSpec(v.spec, newCol), createdBy: userId, createdAt: undefined, updatedAt: undefined })));
   };
