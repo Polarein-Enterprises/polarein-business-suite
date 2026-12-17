@@ -481,14 +481,9 @@ const filters = new WeakMap<object, (r: Row) => boolean>();
  */
 export const rollupValue = (p: Prop, linked: Row[], targetProps: Prop[], ctx: EngineCtx, hidden = 0): unknown => rollupResult(p, linked, targetProps, ctx, hidden).value;
 
-/** The rollup's value, and how many linked cells held an error that a sum, average, min, max or median skipped. */
-export function rollupResult(p: Prop, linked: Row[], targetProps: Prop[], ctx: EngineCtx, hidden = 0): { value: unknown; skipped: number } {
+/** The linked rows that pass the rollup's filter (the ones it counts), and the context its calculation runs in. */
+function counted(p: Prop, linked: Row[], targetProps: Prop[], ctx: EngineCtx) {
   const r = p.config.rollup!;
-  const target = targetProps.find((x) => x.id === r.targetPropId);
-  // TB-6 (9): a deleted property (its name was kept when it was deleted) turns the rollup to error and names it.
-  if (!target) return { value: { error: `${r.gone?.[r.targetPropId] ?? "The property"} was deleted. Pick another property or delete this rollup.` }, skipped: 0 };
-  const lost = filterPropIds(r.filter).find((id) => !targetProps.some((x) => x.id === id));
-  if (lost) return { value: { error: `The filter reads ${r.gone?.[lost] ?? "a property"}, which was deleted. Edit the filter.` }, skipped: 0 };
   let names = peopleNames.get(ctx.people);
   if (!names) peopleNames.set(ctx.people, (names = new Map([...ctx.people].map(([id, u]) => [id, u.name]))));
   const vctx: ViewCtx = { me: "", timeZone: "Asia/Kolkata", weekStart: "monday", now: ctx.now, people: names };
@@ -498,6 +493,35 @@ export function rollupResult(p: Prop, linked: Row[], targetProps: Prop[], ctx: E
     if (!f) filters.set(r, (f = compileFilter(r.filter as FilterGroup, targetProps, vctx) as (row: Row) => boolean));
     rows = rows.filter(f);
   }
+  return { rows, vctx };
+}
+
+/**
+ * TB-6 (click a rollup cell): the linked rows a rollup counted for one row, with the value read from each.
+ * `allowed` limits them to rows the person can open; the rest are only counted as `hidden`.
+ */
+export async function rollupBreakdown(tx: Tx, rowId: string, p: Prop, props: Prop[], ctx: EngineCtx, allowed: (rows: LinkedRowMeta[]) => Promise<Set<string>>) {
+  const r = p.config.rollup!;
+  const rel = await loadRelCtx(tx, await withRelated(tx, props), [r.relationPropId], [rowId], allowed);
+  const targetProps = rel.props(r.relationPropId);
+  const target = targetProps.find((x) => x.id === r.targetPropId);
+  if (!target) return { items: [], hidden: 0, skipped: 0, target: null };
+  const { rows } = counted(p, rel.rows(r.relationPropId, rowId), targetProps, ctx);
+  const items = rows.slice(0, 200).map((row) => {
+    const err = row.computed?.[target.id];
+    return { id: row.id, title: row.title, value: isErr(err) ? "Error" : textOf(target, valueOf(row, target), { people: ctx.people, now: ctx.now }), error: isErr(err) };
+  });
+  return { items, total: rows.length, hidden: rel.hidden?.(r.relationPropId, rowId) ?? 0, skipped: rows.filter((row) => isErr(row.computed?.[target.id])).length, target: target.name };
+}
+/** The rollup's value, and how many linked cells held an error that a sum, average, min, max or median skipped. */
+export function rollupResult(p: Prop, linked: Row[], targetProps: Prop[], ctx: EngineCtx, hidden = 0): { value: unknown; skipped: number } {
+  const r = p.config.rollup!;
+  const target = targetProps.find((x) => x.id === r.targetPropId);
+  // TB-6 (9): a deleted property (its name was kept when it was deleted) turns the rollup to error and names it.
+  if (!target) return { value: { error: `${r.gone?.[r.targetPropId] ?? "The property"} was deleted. Pick another property or delete this rollup.` }, skipped: 0 };
+  const lost = filterPropIds(r.filter).find((id) => !targetProps.some((x) => x.id === id));
+  if (lost) return { value: { error: `The filter reads ${r.gone?.[lost] ?? "a property"}, which was deleted. Edit the filter.` }, skipped: 0 };
+  const { rows, vctx } = counted(p, linked, targetProps, ctx);
   if (r.fn === "show_original" || r.fn === "show_unique") {
     const vals: (string | number)[] = rows.map((row) => valueOf(row, target)).map((v) => (typeof v === "number" ? v : textOf(target, v, { people: ctx.people, now: ctx.now }))).filter((v) => v !== "");
     // Linked rows the viewer can't open show as the relation cell shows them (C1).

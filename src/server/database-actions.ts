@@ -28,11 +28,11 @@ import { getDatabase, getProps, listTemplates, workspacePeople } from "./databas
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireUnlockedSchema } from "./pages";
 import { propForCell, propForSchema } from "./prop-access";
 import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
-import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink } from "./relations";
+import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink, viewableRowIds } from "./relations";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { readLibrary, stampOptions } from "./workspace-options";
-import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute, rollupsLostProp, syncTitles, tableNotify } from "./table-engine";
+import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, engineCtx, existingPeopleRows, findCrossCycle, loadProps, narrowerAccess, nextRowNumbers, planPeopleRows, reachableProps, recompute, rollupBreakdown, rollupsLostProp, syncTitles, tableNotify } from "./table-engine";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -714,6 +714,31 @@ export async function deleteProp(propId: string, confirmed = false) {
       }
     });
   });
+}
+
+/** TB-6: the linked rows one rollup cell counted, with the value read from each (a read, limited to rows the person can open). */
+export async function rollupRows(rowId: string, propId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const row = await requirePage(user, uuid.parse(rowId), "view");
+    const props = await loadProps(db, row.parentId ?? "");
+    const p = props.find((x) => x.id === uuid.parse(propId) && x.type === "rollup");
+    if (!p?.config?.rollup) throw new AppError("VALIDATION", "That isn't a rollup.");
+    return rollupBreakdown(db, row.id, p, props, await engineCtx(db, user.workspaceId), (t) => viewableRowIds(user, t));
+  }, false);
+}
+
+/** TB-6 (8): whether a rollup reading through `relationPropId` crosses into a table that some people who can open this one can't (a read). */
+export async function rollupExposure(propId: string, relationPropId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const { database } = await requireProp(user, z.uuid().parse(propId));
+    const rel = (await loadProps(db, database.id)).find((p) => p.id === relationPropId && p.type === "relation");
+    const targetId = rel?.config?.relation?.databaseId;
+    if (!targetId) return { narrower: false, target: "" };
+    const target = await requirePage(user, targetId, "view");
+    return { narrower: await narrowerAccess(db, database.id, targetId), target: target.title };
+  }, false);
 }
 
 /** 7.2.13 Inspects everything depending on a column before deleting, renaming or retyping it (src/server/prop-impact.ts). */

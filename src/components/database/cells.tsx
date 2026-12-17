@@ -2,6 +2,7 @@
 
 /* Cell editors and displays, one per property type. Shared by the table view, a row page's property list and component blocks. */
 import { Popover as RP } from "radix-ui";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { uuid } from "@/lib/uuid";
@@ -45,6 +46,7 @@ import { OptionMenu } from "./OptionMenu";
 import { DateReminder } from "./DateReminder"; // 4C
 import { RelationCell, RelationDisplay, useGridReturn } from "./RelationCell"; // 3C
 import type { LinkItem } from "@/server/relations";
+import { rollupRows } from "@/server/database-actions";
 import { RunActionButton } from "./ButtonConfig"; // 4B
 import { buttonActionsListSchema } from "@/lib/buttons";
 import { SubtableCell, useSlash } from "./SubtableCell";
@@ -272,6 +274,8 @@ export const Cell = memo(function Cell({
       return <RelationCell prop={prop} value={value} rowId={row?.id} label={label} onLinks={onLinks} />;
     case "subtable":
       return <SubtableCell prop={prop} row={row} label={label} />;
+    case "rollup":
+      return <RollupCell prop={prop} value={value} row={row} people={people} label={label} />;
     case "button": {
       const cfg = prop.config?.button;
       const parsed = buttonActionsListSchema.safeParse(cfg?.actions ?? []);
@@ -285,6 +289,53 @@ export const Cell = memo(function Cell({
       return <CellDisplay prop={prop} value={row ? valueOf(row, prop) : value} people={people} />;
   }
 });
+
+type Counted = { items: { id: string; title: string; value: string; error: boolean }[]; total?: number; hidden: number; skipped: number; target: string | null };
+
+/** A rollup's value. Click it to see the linked rows it counted (TB-6); a paused rollup says its source table is in Trash. */
+function RollupCell({ prop, value, row, people, label }: { prop: Prop; value: unknown; row?: AnyRow; people: Person[]; label: string }) {
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState<Counted | null>(null);
+  const v = row ? valueOf(row, prop) : value;
+  const paused = Boolean(prop.config?.rollup?.paused);
+  const skipped = Number(row?.computed?.[`${prop.id}:skipped`] ?? 0);
+  const tip = [paused ? "Source table is in Trash" : "", skipped ? `${skipped} error${skipped === 1 ? "" : "s"} skipped` : ""].filter(Boolean).join(" · ");
+  useEffect(() => {
+    if (!open || !row) return;
+    let live = true;
+    setList(null);
+    void rollupRows(row.id, prop.id).then((r) => live && setList(r.ok ? (r.data as Counted) : { items: [], hidden: 0, skipped: 0, target: null }));
+    return () => {
+      live = false;
+    };
+  }, [open, row?.id, prop.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = (
+    <span className={cx("-mx-2 flex min-w-0 flex-1 items-center", paused && "opacity-60")} title={tip || undefined}>
+      <span className="min-w-0 flex-1">
+        <CellDisplay prop={prop} value={v} people={people} />
+      </span>
+      {paused ? <span className="truncate pr-2 text-xs text-ink-3">Source table is in Trash</span> : null}
+    </span>
+  );
+  if (!row) return shown;
+  return (
+    <Picker label={label} display={shown} open={open} setOpen={setOpen}>
+      <div className="flex max-h-72 flex-col overflow-y-auto">
+        {list === null ? <span className="px-2 py-1.5 text-sm text-ink-3">Loading…</span> : null}
+        {list?.items.map((i) => (
+          <Link key={i.id} href={`/p/${i.id}`} className="flex items-center justify-between gap-3 rounded-sm px-2 py-1.5 text-sm hover:bg-hover">
+            <span className="truncate">{i.title || "Untitled"}</span>
+            <span className={cx("num shrink-0", i.error ? "text-danger-ink" : "text-ink-3")}>{i.value}</span>
+          </Link>
+        ))}
+        {list && !list.items.length && !list.hidden ? <span className="px-2 py-1.5 text-sm text-ink-3">No rows counted</span> : null}
+        {list?.hidden ? <span className="px-2 py-1.5 text-sm text-ink-3">{list.hidden} restricted row{list.hidden === 1 ? "" : "s"}</span> : null}
+        {list?.skipped ? <span className="px-2 py-1.5 text-xs text-ink-3">{list.skipped} error{list.skipped === 1 ? "" : "s"} skipped</span> : null}
+        {list?.total && list.total > list.items.length ? <span className="px-2 py-1.5 text-xs text-ink-3">Showing {list.items.length} of {list.total}</span> : null}
+      </div>
+    </Picker>
+  );
+}
 
 /** Display-only: the formula set as an equation, then its result. */
 function FormulaEquation({ ast, result }: { ast: FormulaAst; result: string }) {

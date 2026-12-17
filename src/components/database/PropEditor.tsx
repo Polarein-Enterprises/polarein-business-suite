@@ -2,7 +2,7 @@
 
 /* Edit property: name, description, the type's options (format, date, limits, prefix, formula) and, for select-like types, the option list with status groups. */
 import { createContext, useContext, useEffect, useState, useTransition } from "react";
-import { inspectPropImpact, loadPropTable, updateProp } from "@/server/database-actions";
+import { inspectPropImpact, loadPropTable, rollupExposure, updateProp } from "@/server/database-actions";
 import { getTargetDatabaseProps, relationShrinkImpact } from "@/server/relation-actions";
 import { renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { uuid } from "@/lib/uuid";
@@ -72,6 +72,20 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const table = useTable(prop.id);
   const ConfigEditor = CELL_REGISTRY[prop.type].ConfigEditor;
   const formulaError = prop.type === "formula" && Boolean(config.formula?.error);
+  // TB-6 (8): a changed rollup that reads a table some of this table's viewers can't open needs an "I understand" first.
+  const relId = prop.type === "rollup" ? config.rollup?.relationPropId : undefined;
+  const rollupChanged = JSON.stringify(config.rollup) !== JSON.stringify(prop.config?.rollup);
+  const [exposed, setExposed] = useState<string | null>(null);
+  const [ack, setAck] = useState(false);
+  useEffect(() => {
+    if (!relId) return setExposed(null);
+    let live = true;
+    void rollupExposure(prop.id, relId).then((r) => live && setExposed(r.ok && r.data.narrower ? r.data.target : null));
+    return () => {
+      live = false;
+    };
+  }, [relId, prop.id]);
+  const needsAck = rollupChanged && exposed !== null && !ack;
   const related = useRelatedProps(prop.type === "formula" ? table?.props : undefined);
   const commitSave = (patch: Parameters<typeof updateProp>[1]) =>
     start(async () => {
@@ -120,6 +134,14 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         </Row>
       </div>
       {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} props={table?.props} people={table?.people} /></div> : null}
+      {rollupChanged && exposed !== null ? (
+        <label className="flex items-start gap-2 text-sm text-ink-2">
+          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-(--accent)" />
+          <span>
+            People who can open this table but not {exposed || "that table"} will see these values. <span className="font-medium text-ink">I understand</span>
+          </span>
+        </label>
+      ) : null}
       {prop.type === "formula" ? (
         <div className="flex flex-col gap-3 border-t border-line pt-4">
           {/* Mounted once the related tables' columns are in, so the first compile already sees them. */}
@@ -189,7 +211,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         <Button type="button" variant="ghost" onClick={close}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={saving || !name.trim() || formulaError}>
+        <Button type="submit" variant="primary" disabled={saving || !name.trim() || formulaError || needsAck}>
           {saving ? "Saving…" : "Save"}
         </Button>
       </div>
