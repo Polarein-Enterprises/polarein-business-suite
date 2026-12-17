@@ -120,8 +120,15 @@ export function computeRow(row: Row, props: Prop[], ctx: EngineCtx, only?: Set<s
       continue;
     }
     const relId = p.config.rollup!.relationPropId;
-    if (rel) computed[p.id] = storable(rollupValue(p, rel.rows(relId, row.id), rel.props(relId), ctx, rel.hidden?.(relId, row.id)));
-    else if (mode === "volatile") computed[p.id] = null;
+    // TB-6 (9): the source table is in Trash, so the rollup is paused and keeps its last value.
+    if (p.config.rollup!.paused) continue;
+    if (rel) {
+      const out = rollupResult(p, rel.rows(relId, row.id), rel.props(relId), ctx, rel.hidden?.(relId, row.id));
+      computed[p.id] = storable(out.value);
+      // TB-6 (5): sum and average skip error cells; the cell says how many on hover.
+      if (out.skipped) computed[`${p.id}:skipped`] = out.skipped;
+      else delete computed[`${p.id}:skipped`];
+    } else if (mode === "volatile") computed[p.id] = null;
   }
   for (const p of order.order) {
     if (only && !only.has(p.id)) continue;
@@ -139,7 +146,7 @@ export function computeRow(row: Row, props: Prop[], ctx: EngineCtx, only?: Set<s
   }
   // Results of columns that are no longer formulas don't linger.
   const formulaIds = new Set(props.filter((p) => p.type === "formula" || p.type === "rollup" || p.type === "subtable" || p.type === "status_history").map((p) => p.id));
-  for (const k of Object.keys(computed)) if (!formulaIds.has(k)) delete computed[k];
+  for (const k of Object.keys(computed)) if (!formulaIds.has(k.replace(/:skipped$/, ""))) delete computed[k]; // "<rollup id>:skipped" = error cells a rollup skipped
   return computed;
 }
 
@@ -337,7 +344,7 @@ async function dependents(tx: Tx, tableId: string, dirty: Set<string> | null): P
       propIds: readers
         .filter((p) =>
           isRollup(p)
-            ? p.config.rollup!.relationPropId === rel.id && (!dirty || dirty.has(p.config.rollup!.targetPropId))
+            ? p.config.rollup!.relationPropId === rel.id && (!dirty || [p.config.rollup!.targetPropId, ...filterPropIds(p.config.rollup!.filter)].some((id) => dirty.has(id)))
             : isFormula(p) && crossReads(p.config.formula!.ast).some(([r, c]) => r === rel.id && (!dirty || dirty.has(c))),
         )
         .map((p) => p.id),
@@ -472,10 +479,16 @@ const filters = new WeakMap<object, (r: Row) => boolean>();
  * ponytail: a filter on relative dates ("this month") is stored like any value and refreshes on the next write
  * that reaches the row, not at midnight; evaluate such rollups on read if that shows.
  */
-export function rollupValue(p: Prop, linked: Row[], targetProps: Prop[], ctx: EngineCtx, hidden = 0): unknown {
+export const rollupValue = (p: Prop, linked: Row[], targetProps: Prop[], ctx: EngineCtx, hidden = 0): unknown => rollupResult(p, linked, targetProps, ctx, hidden).value;
+
+/** The rollup's value, and how many linked cells held an error that a sum, average, min, max or median skipped. */
+export function rollupResult(p: Prop, linked: Row[], targetProps: Prop[], ctx: EngineCtx, hidden = 0): { value: unknown; skipped: number } {
   const r = p.config.rollup!;
   const target = targetProps.find((x) => x.id === r.targetPropId);
-  if (!target) return { error: "The rolled-up property no longer exists." };
+  // TB-6 (9): a deleted property (its name was kept when it was deleted) turns the rollup to error and names it.
+  if (!target) return { value: { error: `${r.gone?.[r.targetPropId] ?? "The property"} was deleted. Pick another property or delete this rollup.` }, skipped: 0 };
+  const lost = filterPropIds(r.filter).find((id) => !targetProps.some((x) => x.id === id));
+  if (lost) return { value: { error: `The filter reads ${r.gone?.[lost] ?? "a property"}, which was deleted. Edit the filter.` }, skipped: 0 };
   let names = peopleNames.get(ctx.people);
   if (!names) peopleNames.set(ctx.people, (names = new Map([...ctx.people].map(([id, u]) => [id, u.name]))));
   const vctx: ViewCtx = { me: "", timeZone: "Asia/Kolkata", weekStart: "monday", now: ctx.now, people: names };
@@ -489,13 +502,21 @@ export function rollupValue(p: Prop, linked: Row[], targetProps: Prop[], ctx: En
     const vals: (string | number)[] = rows.map((row) => valueOf(row, target)).map((v) => (typeof v === "number" ? v : textOf(target, v, { people: ctx.people, now: ctx.now }))).filter((v) => v !== "");
     // Linked rows the viewer can't open show as the relation cell shows them (C1).
     if (hidden) vals.push(...Array<string>(r.fn === "show_unique" ? 1 : hidden).fill("Restricted row"));
-    return (r.fn === "show_unique" ? [...new Set(vals)] : vals).slice(0, 500);
+    return { value: (r.fn === "show_unique" ? [...new Set(vals)] : vals).slice(0, 500), skipped: 0 };
   }
   const v = calculate(r.fn, rows, target, vctx);
-  return (r.fn === "earliest" || r.fn === "latest") && typeof v === "string" ? { type: "date", start: v, time: false } : v;
+  const skipped = SKIPS_ERRORS.has(r.fn) ? rows.filter((row) => isErr(row.computed?.[target.id])).length : 0;
+  return { value: (r.fn === "earliest" || r.fn === "latest") && typeof v === "string" ? { type: "date", start: v, time: false } : v, skipped };
 }
+const SKIPS_ERRORS = new Set(["sum", "average", "median", "min", "max", "range", "earliest", "latest"]);
+const isErr = (v: unknown) => typeof v === "object" && v !== null && "error" in v;
 
 export type TableProps = Map<string, Prop[]>;
+/** Every column a rollup's filter reads (TB-6 item 1: they belong in depends_on). */
+export function filterPropIds(g: unknown): string[] {
+  const kids = (g as { children?: unknown[] } | undefined)?.children;
+  return kids ? kids.flatMap((c) => ((c as { children?: unknown }).children ? filterPropIds(c) : [(c as { propId: string }).propId])) : [];
+}
 /**
  * A path from `start` back to itself through formulas, rollups and relation formulas, across tables: nodes are
  * "tableId/propId". `tables` holds the columns of every table reachable from the start (see reachableProps).
@@ -503,20 +524,7 @@ export type TableProps = Map<string, Prop[]>;
 export function findCrossCycle(tables: TableProps, start: { tableId: string; prop: Prop }): string[] | null {
   const key = (t: string, p: string) => `${t}/${p}`;
   const startKey = key(start.tableId, start.prop.id);
-  const find = (t: string, id: string) => (id === start.prop.id && t === start.tableId ? start.prop : tables.get(t)?.find((p) => p.id === id));
-  const targetOf = (t: string, relId: string) => find(t, relId)?.config?.relation?.databaseId;
-  const edges = (t: string, p: Prop): [string, string][] => {
-    if (p.type === "formula" && p.config?.formula?.ast) {
-      const same = (p.config.formula.deps ?? []).map((d): [string, string] => [t, d]);
-      const cross = crossReads(p.config.formula.ast).flatMap(([rel, c]): [string, string][] => (targetOf(t, rel) ? [[targetOf(t, rel)!, c]] : []));
-      return [...same, ...cross];
-    }
-    if (p.type === "rollup" && p.config?.rollup) {
-      const target = targetOf(t, p.config.rollup.relationPropId);
-      return target ? [[target, p.config.rollup.targetPropId]] : [];
-    }
-    return [];
-  };
+  const { find, edges } = crossGraph(tables, start);
   const seen = new Set<string>();
   const walk = (t: string, p: Prop, path: string[], depth: number): string[] | null => {
     for (const [nt, nid] of edges(t, p)) {
@@ -531,6 +539,45 @@ export function findCrossCycle(tables: TableProps, start: { tableId: string; pro
     return null;
   };
   return walk(start.tableId, start.prop, [startKey], 0);
+}
+
+/** TB-6 (3): the longest chain of formulas and rollups the start column reads, across tables (call after findCrossCycle found no loop). */
+export function crossDepth(tables: TableProps, start: { tableId: string; prop: Prop }): number {
+  const { find, edges } = crossGraph(tables, start);
+  const memo = new Map<string, number>();
+  const depth = (t: string, p: Prop, open: Set<string>): number => {
+    const k = `${t}/${p.id}`;
+    if (memo.has(k)) return memo.get(k)!;
+    if (open.has(k)) return 0;
+    open.add(k);
+    let best = 0;
+    for (const [nt, nid] of edges(t, p)) {
+      const next = find(nt, nid);
+      if (next) best = Math.max(best, 1 + depth(nt, next, open));
+    }
+    open.delete(k);
+    memo.set(k, best);
+    return best;
+  };
+  return depth(start.tableId, start.prop, new Set());
+}
+
+function crossGraph(tables: TableProps, start: { tableId: string; prop: Prop }) {
+  const find = (t: string, id: string) => (id === start.prop.id && t === start.tableId ? start.prop : tables.get(t)?.find((p) => p.id === id));
+  const targetOf = (t: string, relId: string) => find(t, relId)?.config?.relation?.databaseId;
+  const edges = (t: string, p: Prop): [string, string][] => {
+    if (p.type === "formula" && p.config?.formula?.ast) {
+      const same = (p.config.formula.deps ?? []).map((d): [string, string] => [t, d]);
+      const cross = crossReads(p.config.formula.ast).flatMap(([rel, c]): [string, string][] => (targetOf(t, rel) ? [[targetOf(t, rel)!, c]] : []));
+      return [...same, ...cross];
+    }
+    if (p.type === "rollup" && p.config?.rollup) {
+      const target = targetOf(t, p.config.rollup.relationPropId);
+      return target ? [p.config.rollup.targetPropId, ...filterPropIds(p.config.rollup.filter)].map((id): [string, string] => [target, id]) : [];
+    }
+    return [];
+  };
+  return { find, edges };
 }
 
 /** The columns of every table reachable from `tableId` through relations (at most 10 tables), for findCrossCycle. */
@@ -574,6 +621,49 @@ export async function rowWritten(tx: Tx, pageId: string) {
   if (!row?.parentId || row.parentKind !== "database") return;
   if (row.number === null) await tx.update(pages).set({ rowNumber: (await nextRowNumbers(tx, row.parentId, 1))[0] }).where(eq(pages.id, row.id));
   await recompute(tx, { id: row.parentId, workspaceId: row.workspaceId }, [row.id]);
+}
+
+/** The ids among `pageIds` that are tables. */
+export async function tablesAmong(tx: Tx, pageIds: string[]): Promise<string[]> {
+  return pageIds.length ? (await tx.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, pageIds), eq(pages.kind, "database")))).map((r) => r.id) : [];
+}
+
+/**
+ * TB-6 (9): rollups that read the tables `tableIds` (through a relation) are paused while a table is in Trash and
+ * resume when it is back. Call before rowsChanged, which then leaves paused rollups with their last values.
+ */
+export async function setRollupsPaused(tx: Tx, tableIds: string[], paused: boolean) {
+  if (!tableIds.length) return;
+  const rels = await tx.select({ id: databaseProps.id }).from(databaseProps).where(and(eq(databaseProps.type, "relation"), inArray(sql`${databaseProps.config}->'relation'->>'databaseId'`, tableIds)));
+  if (!rels.length) return;
+  const rollups = await tx
+    .select({ id: databaseProps.id, tableId: databaseProps.databasePageId, config: databaseProps.config })
+    .from(databaseProps)
+    .where(and(eq(databaseProps.type, "rollup"), inArray(sql`${databaseProps.config}->'rollup'->>'relationPropId'`, rels.map((r) => r.id))));
+  for (const r of rollups) {
+    const cfg = r.config as Prop["config"];
+    if (Boolean(cfg.rollup?.paused) === paused) continue;
+    const { paused: _, ...rest } = cfg.rollup!;
+    await tx.update(databaseProps).set({ config: { ...cfg, rollup: paused ? { ...rest, paused: true } : rest } }).where(eq(databaseProps.id, r.id));
+    await tableNotify(tx, r.tableId);
+  }
+}
+
+/**
+ * TB-6 (9): call before deleting a property. Rollups anywhere that read it (as the property or in their filter)
+ * remember its name; call the returned function after the delete and they turn to error ("Budget was deleted").
+ */
+export async function rollupsLostProp(tx: Tx, prop: { id: string; name: string }): Promise<() => Promise<void>> {
+  const readers = await tx
+    .select({ id: databaseProps.id, tableId: databaseProps.databasePageId, config: databaseProps.config, workspaceId: pages.workspaceId })
+    .from(databaseProps)
+    .innerJoin(pages, eq(pages.id, databaseProps.databasePageId))
+    .where(and(eq(databaseProps.type, "rollup"), sql`${databaseProps.config}::text like ${`%${prop.id}%`}`));
+  const hit = readers.map((r) => ({ ...r, config: r.config as Prop["config"] })).filter((r) => r.config.rollup && (r.config.rollup.targetPropId === prop.id || filterPropIds(r.config.rollup.filter).includes(prop.id)));
+  for (const r of hit) await tx.update(databaseProps).set({ config: { ...r.config, rollup: { ...r.config.rollup!, gone: { ...r.config.rollup!.gone, [prop.id]: prop.name } } } }).where(eq(databaseProps.id, r.id));
+  return async () => {
+    for (const r of hit) await recompute(tx, { id: r.tableId, workspaceId: r.workspaceId }, null, [r.id]);
+  };
 }
 
 /**

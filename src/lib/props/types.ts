@@ -43,7 +43,7 @@ export type PropConfig = {
   relation?: { databaseId: string; pairedPropId: string|null; limit: 1|null; parentItem?: boolean; blockedBy?: boolean; /** Name for the column a new two-way relation ("auto") adds on the target table; not stored. */ pairedName?: string; /** "Allow several" for the other side of a two-way relation: 1 or null; applied on save, not stored here. */ pairedLimit?: 1|null }; // Phase 3
   /** 7.2.5: a relation that links any of these kinds of object (pages, tables, rows, dashboards, meetings, teamspaces, people) instead of one table's rows; one-way. */
   links?: { kinds: ("page"|"table"|"row"|"dashboard"|"meeting"|"teamspace"|"person")[] };
-  rollup?: { relationPropId: string; targetPropId: string; fn: CalcFn; filter?: FilterGroup; format?: NumberFormat; /** The target column's type, set on save (a duration target shows hh:mm). */ targetType?: PropType }; // Phase 3
+  rollup?: { relationPropId: string; targetPropId: string; fn: CalcFn; filter?: FilterGroup; format?: NumberFormat; /** The target column's type, set on save (a duration target shows hh:mm). */ targetType?: PropType; /** TB-6 (9): set while the source table is in Trash: the rollup keeps its last value. */ paused?: boolean; /** TB-6 (9): names of deleted properties this rollup read, so its error can name them. */ gone?: Record<string, string> }; // Phase 3
   /** The template every row's table is made from (src/lib/subtable.ts SUBTABLE_TEMPLATES); a new column starts as a checklist. */
   subtable?: { template: string };
   /** The "more" types (src/lib/props/more.ts). */

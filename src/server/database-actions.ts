@@ -32,7 +32,7 @@ import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink } from "./relations
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { readLibrary, stampOptions } from "./workspace-options";
-import { compileAll, compileFormula, crossCycleMessage, crossRels, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute, syncTitles, tableNotify } from "./table-engine";
+import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, existingPeopleRows, findCrossCycle, loadProps, nextRowNumbers, planPeopleRows, reachableProps, recompute, rollupsLostProp, syncTitles, tableNotify } from "./table-engine";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -88,7 +88,7 @@ function compiledConfig(type: Prop["type"], config: PropConfig | undefined, prop
   if (type === "rollup" && c.rollup) {
     // The target column's type, from the relation's related columns (loadProps), so a duration rollup shows hh:mm.
     // ponytail: set on save only; retyping the target leaves it stale until the rollup is saved again.
-    const { targetType: _, ...r } = c.rollup;
+    const { targetType: _, paused: __, gone: ___, ...r } = c.rollup; // set by the server only
     const t = (props as { id: string; related?: Prop[] }[]).find((p) => p.id === r.relationPropId)?.related?.find((p) => p.id === r.targetPropId)?.type;
     c.rollup = t ? { ...r, targetType: t } : r;
     // TB-6 (2): the calculation has to suit the property (sum of text, earliest of a number: refused).
@@ -116,7 +116,11 @@ async function assertNoCrossCycle(tx: DbTx, databaseId: string, candidate: Param
   if (candidate.type !== "formula" && candidate.type !== "rollup") return;
   const tables = await reachableProps(tx, databaseId, [candidate]);
   const path = findCrossCycle(tables, { tableId: databaseId, prop: candidate });
-  if (!path) return;
+  if (!path) {
+    // TB-6 (3) and TB-7 (8): a chain of more than 10 steps is refused.
+    if (crossDepth(tables, { tableId: databaseId, prop: candidate }) > 10) throw new AppError("VALIDATION", `This ${candidate.type} depends on too many other formulas and rollups. Shorten the chain.`);
+    return;
+  }
   const ids = [...new Set(path.map((k) => k.split("/")[0]))];
   const rows = ids.length ? await tx.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, ids)) : [];
   const names = new Map(rows.map((r) => [r.id, r.title]));
@@ -696,7 +700,9 @@ export async function deleteProp(propId: string, confirmed = false) {
         await tableNotify(tx, partner.databasePageId);
         await recomputeReaders(tx, partner.databasePageId, partner.id, user.workspaceId);
       }
+      const recomputeLost = await rollupsLostProp(tx, prop); // before it goes: rollups that read it keep its name for their error
       await tx.delete(databaseProps).where(eq(databaseProps.id, prop.id));
+      await recomputeLost();
       if (prop.type === "relation") await recomputeReaders(tx, database.id, prop.id, user.workspaceId);
       await tableNotify(tx, database.id);
       await tx.execute(sql`update pages set props = props - ${prop.id}::text where parent_id = ${database.id} and props ? ${prop.id}::text`);

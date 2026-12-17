@@ -472,7 +472,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     group: "advanced",
     editable: false,
     configSchema: z.object({
-      rollup: z.object({ relationPropId: z.string().max(64), targetPropId: z.string().max(64), fn: z.enum(CALC_FNS), filter: z.unknown().optional(), format: numberFormatSchema.optional(), targetType: z.enum(ALL_TYPES).optional() }).optional(),
+      rollup: z.object({ relationPropId: z.string().max(64), targetPropId: z.string().max(64), fn: z.enum(CALC_FNS), filter: z.unknown().optional(), format: numberFormatSchema.optional(), targetType: z.enum(ALL_TYPES).optional(), paused: z.boolean().optional(), gone: z.record(z.string(), z.string()).optional() }).optional(),
     }) as z.ZodType<PropConfig>,
     valueSchema: z.unknown(),
     read: (row, prop) => row.computed?.[prop.id] ?? null,

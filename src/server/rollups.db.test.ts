@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import { eq } from "drizzle-orm";
 import type { CalcFn, Prop } from "../lib/props/types";
 import { databaseProps, pages, rowLinks, users } from "./db/schema";
-import { compileFormula, findCrossCycle, type TableProps } from "./table-engine";
+import { compileFormula, crossDepth, findCrossCycle, type TableProps } from "./table-engine";
 
 after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
 const skip = !process.env.DATABASE_URL;
@@ -109,10 +109,12 @@ test("rollups: a filter counts only matching rows, and trashing a linked row low
     const hrs = await w.addRollup("Open hours", w.hours, "sum", notDone);
     assert.equal(await hrs.read(), 25);
     // Marking T2 Done drops the open count by one.
-    const { rowsChanged } = await import("./table-engine");
+    const { rowsChanged, recompute } = await import("./table-engine");
+    // The way a cell edit reaches the engine: only Status changed; the filter column alone must refresh the rollup.
     await tx.update(pages).set({ props: { [w.div.id]: 0, [w.status.id]: "s-done" } }).where(eq(pages.id, w.trows[1].id));
-    await w.recompute(w.tasks.id);
+    await recompute(tx, { id: w.tasks.id, workspaceId: me.ws }, [w.trows[1].id], [w.status.id]);
     assert.equal(await open.read(), 2);
+    assert.equal(await hrs.read(), 5);
     // Trash and restore.
     await tx.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, w.trows[2].id));
     await rowsChanged(tx, [w.trows[2].id]);
@@ -155,4 +157,58 @@ test("rollups: loops across tables are refused with the field names; chains over
     [tb, [prop(relB, "As", "relation", { relation: { databaseId: ta, pairedPropId: relA, limit: null } }), sub]],
   ]);
   assert.ok(findCrossCycle(tables, { tableId: ta, prop: total }));
+});
+
+test("rollups: errors skipped are counted; a deleted property or filter column turns the rollup to error naming it; a trashed source pauses it", { skip }, async () => {
+  await inTx(async (tx, me) => {
+    const { rollupsLostProp, setRollupsPaused, rowsChanged } = await import("./table-engine");
+    const w = await world(tx, me);
+    const sum = await w.addRollup("Per sum", w.per, "sum");
+    const raw = async () => (await tx.select({ c: pages.computed }).from(pages).where(eq(pages.id, w.p1.id)))[0].c as Record<string, unknown>;
+    assert.equal(await sum.read(), 10);
+    assert.equal((await raw())[`${sum.r.id}:skipped`], 1);
+    const notDone = { op: "and", children: [{ propId: w.status.id, op: "group_is_not", value: "complete" }] };
+    const open = await w.addRollup("Open", w.name, "count_all", notDone);
+    const hours = await w.addRollup("Hours total", w.hours, "sum");
+    assert.equal(await open.read(), 3);
+    // Source table in Trash: paused, last values kept even though its rows are trashed too.
+    await setRollupsPaused(tx, [w.tasks.id], true);
+    await tx.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, w.tasks.id));
+    await tx.update(pages).set({ deletedAt: new Date() }).where(eq(pages.parentId, w.tasks.id));
+    await rowsChanged(tx, w.trows.map((r) => r.id));
+    assert.equal(await hours.read(), 35);
+    assert.equal(await open.read(), 3);
+    await tx.update(pages).set({ deletedAt: null }).where(eq(pages.id, w.tasks.id));
+    await tx.update(pages).set({ deletedAt: null }).where(eq(pages.parentId, w.tasks.id));
+    await setRollupsPaused(tx, [w.tasks.id], false);
+    await rowsChanged(tx, w.trows.map((r) => r.id));
+    assert.equal(await hours.read(), 35);
+    // Delete the filter column Status: the filtered rollup errors and names it; the others are unaffected.
+    const after = await rollupsLostProp(tx, { id: w.status.id, name: "Status" });
+    await tx.delete(databaseProps).where(eq(databaseProps.id, w.status.id));
+    await after();
+    assert.deepEqual(((await open.read()) as { error: string }).error.includes("Status"), true);
+    assert.equal(await hours.read(), 35);
+    // Delete the rolled-up property: error "Hours was deleted ...".
+    const after2 = await rollupsLostProp(tx, { id: w.hours.id, name: "Hours" });
+    await tx.delete(databaseProps).where(eq(databaseProps.id, w.hours.id));
+    await after2();
+    assert.match(((await hours.read()) as { error: string }).error, /^Hours was deleted/);
+  });
+});
+
+test("rollups: a chain of more than 10 steps is deeper than the limit; a short chain is not", () => {
+  const n = 12;
+  const tables: TableProps = new Map();
+  const ts = Array.from({ length: n }, (_, i) => `t${i}`);
+  ts.forEach((t, i) => {
+    const ps = [prop(`rel${i}`, "Next", "relation", { relation: { databaseId: ts[i + 1] ?? t, pairedPropId: null, limit: null } })];
+    if (i < n - 1) ps.push(prop(`r${i}`, "R", "rollup", { rollup: { relationPropId: `rel${i}`, targetPropId: `r${i + 1}`, fn: "sum" } }));
+    else ps.push(prop(`r${i}`, "R", "number"));
+    tables.set(t, ps);
+  });
+  const start = { tableId: "t0", prop: tables.get("t0")![1] };
+  assert.equal(findCrossCycle(tables, start), null);
+  assert.equal(crossDepth(tables, start), 11);
+  assert.equal(crossDepth(tables, { tableId: "t9", prop: tables.get("t9")![1] }), 2);
 });
