@@ -314,7 +314,11 @@ export async function staleMeetingCheck(now = new Date()) {
     const silent = !m.lastHeartbeatAt || now.getTime() - m.lastHeartbeatAt.getTime() > 10 * 60_000;
     const longPause = m.status === "paused" && open && now.getTime() - Date.parse(open.wall_start) > 30 * 60_000;
     const { recordedMs } = await import("../../lib/meetings/transcript");
-    const tooLong = rec && recordedMs(rec.startedAt, now, rec.pauses) > settings.maxMeetingMinutes * 60_000;
+    const ms = rec ? recordedMs(rec.startedAt, now, rec.pauses) : 0;
+    const tooLong = rec && ms > settings.maxMeetingMinutes * 60_000;
+    // 10 minutes before the longest recording time the owner is told once (the notification's source id makes it idempotent).
+    if (!silent && !longPause && !tooLong && ms >= (settings.maxMeetingMinutes - 10) * 60_000)
+      await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-maxwarn:${m.id}`, subject: "Your meeting will stop in 10 minutes", message: `Meetings stop at ${settings.maxMeetingMinutes} minutes. Stop and start again to keep recording.` });
     if (!silent && !longPause && !tooLong) continue;
     await stopMeeting(null, m.id, tooLong ? "limit_reached" : "auto_stale");
     stopped++;

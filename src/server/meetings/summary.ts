@@ -10,6 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { fallbackContent, planErrors, planToContent, type NoteBlock } from "../../lib/meetings/enhance";
 import { NOTE_KINDS, pickNoteKind, type NoteKind } from "../../lib/meetings/notes";
+import { enhanceRetryDelay } from "../../lib/meetings/enhance";
 import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, PROMPT_VERSION, systemBlocks, transcriptLines, type MeetingFacts } from "../../lib/meetings/prompt";
 import { notesBlocks } from "../../lib/meetings/notes-page";
 import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
@@ -95,7 +96,11 @@ export async function requestSummary(user: User | null, meetingId: string, trigg
   if (user) await requireMeeting(user, meetingId, "edit");
   const [{ ws, status }] = await db.select({ ws: meetings.workspaceId, status: meetings.status }).from(meetings).where(eq(meetings.id, meetingId));
   // Nothing was recorded: no summary is queued and no "failed" one is written.
-  if (status === "not_recorded") return { status: "not_recorded" as const };
+  // A notes-only meeting (typed notes, no recording) can still be summarized from its notes.
+  if (status === "not_recorded") {
+    const typed = await db.select({ t: meetingNotes.plainText }).from(meetingNotes).where(eq(meetingNotes.meetingId, meetingId));
+    if (!typed.some((x) => x.t?.trim())) return { status: "not_recorded" as const };
+  }
   if (!(await aiConfigured(ws))) {
     await db.update(meetings).set({ summaryStatus: "none" }).where(eq(meetings.id, meetingId));
     return { status: "no_key" as const };
@@ -256,6 +261,8 @@ async function saveSummary(s: typeof meetingSummaries.$inferSelect, ctx: Awaited
     }
     await recount(tx, s.meetingId);
     await tx.update(meetings).set({ summaryStatus: "ready", transcriptEditedSinceSummary: false, updatedAt: new Date() }).where(eq(meetings.id, s.meetingId));
+    // Notes only: the summary is what finishes the meeting.
+    await tx.update(meetings).set({ status: "ready" }).where(and(eq(meetings.id, s.meetingId), eq(meetings.status, "not_recorded")));
     const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, s.meetingId), ne(meetingActionItems.status, "dismissed")));
     await notify(tx, {
       workspaceId: ctx.m.workspaceId,
@@ -411,12 +418,14 @@ export async function runEnhance(meetingId: string, userId: string, requestedAt:
     }
     const content = errs.length ? fallbackContent(plan, blocks, validSegs, randomUUID) : planToContent(plan, blocks, validSegs, randomUUID);
     await db.update(meetingNotes).set({ enhancedContent: content, enhancedFromVersion: n.version, enhancedAt: new Date(), enhanceStatus: "ready", enhanceError: null, updatedAt: new Date() }).where(eq(meetingNotes.id, n.id));
+    await db.update(meetings).set({ status: "ready", updatedAt: new Date() }).where(and(eq(meetings.id, meetingId), eq(meetings.status, "not_recorded")));
     await notify(db, { workspaceId: ctx.m.workspaceId, userIds: [userId], actorId: null, meetingId, sourceId: `notes-enhanced:${meetingId}:${n.version}`, subject: `Your notes for ${ctx.title || "the meeting"} are ready` });
   } catch (e) {
     const err = e instanceof ClaudeError ? e : new ClaudeError("Enhancing failed.", true);
-    if (err.retryable && attempt + 1 < 3) {
+    const wait = err.retryable ? enhanceRetryDelay(requestedAt, Date.now()) : null;
+    if (wait !== null) {
       await db.update(meetingNotes).set({ enhanceStatus: "queued", enhanceError: "We couldn't enhance your notes yet. We'll keep trying." }).where(eq(meetingNotes.id, n.id));
-      throw new RetryLater([60_000, 600_000][attempt] ?? 600_000);
+      throw new RetryLater(wait, false); // uncounted: the 30 minutes, not the try count, ends it
     }
     await db.update(meetingNotes).set({ enhanceStatus: "failed", enhanceError: err.message }).where(eq(meetingNotes.id, n.id));
   }

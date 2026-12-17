@@ -14,6 +14,7 @@ import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconPlus, IconWarning } from "@/components/ui/icons";
 import { Chips } from "./Summary";
 import { ReviewTasks } from "./ReviewTasks";
+import { TargetDialog } from "@/components/settings/meetings/TaskTargets";
 import { act, type Person, type View } from "./shared";
 
 type Row = Extract<Awaited<ReturnType<typeof listActionItems>>, { ok: true }>["data"][number];
@@ -192,13 +193,14 @@ function SendDialog({ view, rows, picked, setPicked, onClose, onSent, fail }: { 
   const [targetId, setTargetId] = useState("");
   const [sending, setSending] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  useEffect(() => {
+  const [adding, setAdding] = useState(false);
+  const loadTargets = (pick?: string) =>
     void act(listTaskTargets(view.id), fail).then((r) => {
       if (!r) return;
       setTargets(r.targets);
-      setTargetId(r.defaultId && r.targets.some((t) => t.id === r.defaultId) ? r.defaultId : (r.targets.find((t) => t.canAdd)?.id ?? ""));
+      setTargetId(pick ?? (r.defaultId && r.targets.some((t) => t.id === r.defaultId) ? r.defaultId : (r.targets.find((t) => t.canAdd)?.id ?? "")));
     });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => loadTargets(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const t = targets?.find((x) => x.id === targetId);
   const chosen = rows.filter((r) => picked.has(r.item.id));
   const send = async () => {
@@ -230,22 +232,20 @@ function SendDialog({ view, rows, picked, setPicked, onClose, onSent, fail }: { 
     >
       <div className="flex flex-col gap-3">
         {!targets ? <p className="text-sm text-ink-3">Loading destinations…</p> : null}
-        {targets && !targets.length ? (
-          <p className="text-sm text-ink-2">
-            No task destinations yet. An Admin or member can add one in <Link className="text-accent-text hover:underline" href="/settings/organisation/meetings">Settings ▸ Meetings</Link>.
-          </p>
-        ) : null}
-        {targets?.length ? (
-          <label className="flex flex-col gap-1.5 text-sm text-ink-3">
-            Destination
-            <select value={targetId} onChange={(e) => setTargetId(e.target.value)} className="h-8 rounded-sm border border-line-input bg-field px-2 text-sm text-ink">
+        {targets ? (
+          <div className="flex items-end gap-2">
+            <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm text-ink-3">
+              Destination
+              <select value={targetId} onChange={(e) => setTargetId(e.target.value)} className="h-8 rounded-sm border border-line-input bg-field px-2 text-sm text-ink">
               {targets.map((x) => (
                 <option key={x.id} value={x.id} disabled={!x.canAdd}>
                   {x.name} ({x.tableTitle}){x.canAdd ? "" : " · you can't add rows"}
                 </option>
               ))}
-            </select>
-          </label>
+              </select>
+            </label>
+            <Button icon={<IconPlus size={14} />} onClick={() => setAdding(true)}>Add destination</Button>
+          </div>
         ) : null}
         {t ? (
           <ul className="flex flex-col gap-0.5 rounded-sm bg-surface-sunken px-3 py-2 text-xs text-ink-2">
@@ -274,6 +274,7 @@ function SendDialog({ view, rows, picked, setPicked, onClose, onSent, fail }: { 
           ))}
         </ul>
       </div>
+      {adding ? <TargetDialog draft={{ name: "", tableId: "", fieldMap: { title: "" }, isDefault: !targets?.length }} onClose={() => setAdding(false)} onSaved={(id) => (setAdding(false), loadTargets(id))} /> : null}
     </Dialog>
   );
 }

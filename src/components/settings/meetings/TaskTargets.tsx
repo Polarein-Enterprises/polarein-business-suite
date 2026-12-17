@@ -31,7 +31,7 @@ const FIELDS: [Key, string, string[]][] = [
   ["meeting_link", "Meeting link", ["url", "text"]],
 ];
 const FIXED_TYPES = ["status", "select", "checkbox"];
-type Draft = { id?: string; name: string; tableId: string; fieldMap: TaskFieldMap; isDefault: boolean };
+export type Draft = { id?: string; name: string; tableId: string; fieldMap: TaskFieldMap; isDefault: boolean };
 
 export function TaskTargets({ targets }: { targets: TargetRow[] }) {
   const router = useRouter();
@@ -129,7 +129,7 @@ export function TaskTargets({ targets }: { targets: TargetRow[] }) {
   );
 }
 
-function TargetDialog({ draft, onClose, onSaved }: { draft: Draft; onClose: () => void; onSaved: () => void }) {
+export function TargetDialog({ draft, onClose, onSaved }: { draft: Draft; onClose: () => void; onSaved: (id?: string) => void }) {
   const [d, setD] = useState(draft);
   const [tables, setTables] = useState<{ id: string; title: string; iconEmoji: string | null }[] | null>(null);
   const [cols, setCols] = useState<Col[] | null>(null);
@@ -172,7 +172,7 @@ function TargetDialog({ draft, onClose, onSaved }: { draft: Draft; onClose: () =
       const clean = Object.fromEntries(Object.entries(map).filter(([, v]) => v !== "" && v !== undefined)) as TaskFieldMap;
       const r = await saveTaskTarget({ ...d, name: d.name.trim(), fieldMap: clean });
       if (!r.ok) return setError(r.error);
-      onSaved();
+      onSaved((r.data as { id?: string } | undefined)?.id);
     });
   };
 

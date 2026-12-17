@@ -33,6 +33,7 @@ export type TemplateRow = {
   defaultMode: "in_person" | "online" | null;
   defaultLanguage: keyof typeof LANGUAGE_LABEL | null;
   defaultTaskTargetId: string | null;
+  defaultAttendeeIds: string[];
   useCount: number;
 };
 export type TargetRow = { id: string; name: string; tableId: string; tableTitle: string; fieldMap: TaskFieldMap; isDefault: boolean; canAdd: boolean; problems: string[] };
@@ -77,6 +78,7 @@ export function MeetingSettingsPage({
   settings,
   server,
   templates,
+  people,
   targets,
   audio,
 }: {
@@ -84,6 +86,7 @@ export function MeetingSettingsPage({
   settings: MeetingSettings;
   server: { configured: SttProviderId[]; fake: boolean; ai: boolean; speech: { ok: boolean; hint: string | null; checks: { id: string; label: string; ok: boolean; detail: string }[] } };
   templates: TemplateRow[];
+  people: { id: string; name: string; email?: string }[];
   targets: TargetRow[];
   audio: AudioDue | null;
 }) {
@@ -260,7 +263,7 @@ export function MeetingSettingsPage({
       </fieldset>
 
       {audio ? <AudioDueList audio={audio} /> : null}
-      <MeetingTemplates templates={templates} targets={targets} />
+      <MeetingTemplates templates={templates} people={people} targets={targets} />
       <TaskTargets targets={targets} />
     </div>
   );
