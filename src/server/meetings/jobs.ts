@@ -304,8 +304,8 @@ export async function transcribeUploadedRecording(recordingId: string, attempt: 
 /* meetings.stale_check (every minute) ----------------------------------------------------------------------- */
 
 /** Stops meetings with no heartbeat for 10 minutes, paused over 30 minutes, or past the longest recording. */
-export async function staleMeetingCheck(now = new Date()) {
-  const live = await db.select({ m: meetings }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(and(inArray(meetings.status, ["recording", "paused"]), isNull(pages.deletedAt)));
+export async function staleMeetingCheck(now = new Date(), workspaceId?: string) {
+  const live = await db.select({ m: meetings }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(and(inArray(meetings.status, ["recording", "paused"]), isNull(pages.deletedAt), workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
   let stopped = 0;
   for (const { m } of live) {
     const { settings } = await workspaceMeta(m.workspaceId);

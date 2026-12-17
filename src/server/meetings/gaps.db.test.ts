@@ -126,12 +126,12 @@ test("notes-only summary, upload try again, max-length warning", { skip, timeout
     const warns = async () => (await db.select().from(notifications).where(and(eq(notifications.pageId, live.meetingId), eq(notifications.sourceId, `meeting-maxwarn:${live.meetingId}`)))).length;
     const early = new Date(start.getTime() + warnAt - 60_000);
     await db.update(meetings).set({ lastHeartbeatAt: early }).where(eq(meetings.id, live.meetingId));
-    await jobs.staleMeetingCheck(early);
+    await jobs.staleMeetingCheck(early, ws.id);
     assert.equal(await warns(), 0);
     const at = new Date(start.getTime() + warnAt + 30_000);
     await db.update(meetings).set({ lastHeartbeatAt: at }).where(eq(meetings.id, live.meetingId));
-    await jobs.staleMeetingCheck(at);
-    await jobs.staleMeetingCheck(at);
+    await jobs.staleMeetingCheck(at, ws.id);
+    await jobs.staleMeetingCheck(at, ws.id);
     assert.equal(await warns(), 1);
     assert.equal((await row(live.meetingId)).status, "recording"); // still going: only warned
   } finally {

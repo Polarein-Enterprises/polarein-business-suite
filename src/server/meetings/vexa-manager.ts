@@ -17,12 +17,12 @@ const mem = { inFlight: false, idleSince: null as number | null, lastFailAt: nul
 export const vexaBlocking = (env: Record<string, string | undefined> = process.env) => vexaCfg(env).auto && mem.up !== true;
 
 /** Planned online meetings that want the bot, not over, starting within windowMs of now (no limit: windowMs undefined). Earliest first. */
-export async function neededMeetings(now: Date, windowMs?: number, limit = 50) {
+export async function neededMeetings(now: Date, windowMs?: number, limit = 50, workspaceId?: string) {
   const rows = await db
     .select({ m: meetings })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, windowMs === undefined ? undefined : lte(meetings.heldAt, new Date(now.getTime() + windowMs)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt)))
+    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, windowMs === undefined ? undefined : lte(meetings.heldAt, new Date(now.getTime() + windowMs)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt), workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined))
     .orderBy(meetings.heldAt)
     .limit(limit);
   const cache = new Map<string, Awaited<ReturnType<typeof workspaceMeta>>["settings"]>();
@@ -45,15 +45,15 @@ async function audit(action: string, workspaceId: string | undefined, detail: Re
 export type VexaDeps = { cfg?: VexaCfg; probe?: () => Promise<Probe>; start?: (c: VexaCfg) => Promise<void>; stop?: (c: VexaCfg) => Promise<void> };
 
 /** One pass. Returns the decision (for tests); a start or stop runs in the background and is awaited only via `settle`. */
-export async function vexaTick(now = new Date(), d: VexaDeps = {}) {
+export async function vexaTick(now = new Date(), d: VexaDeps = {}, workspaceId?: string) {
   const cfg = d.cfg ?? vexaCfg();
   if (!cfg.auto) return null;
   const t = now.getTime();
   const probe = await (d.probe ?? probeVexa)();
   mem.up = probe.up;
-  const soon = await neededMeetings(now, Math.max(cfg.startBeforeMs, cfg.stopIdleMs));
+  const soon = await neededMeetings(now, Math.max(cfg.startBeforeMs, cfg.stopIdleMs), 50, workspaceId);
   const needSoon = soon.some((m) => m.heldAt.getTime() <= t + cfg.startBeforeMs);
-  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(meetings).where(sql`${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call')`);
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(meetings).where(and(sql`${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call')`, workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
   const decision = decideVexa({ now: t, cfg, up: probe.up, bots: probe.bots, pbsActive: n > 0, needSoon, needWithinIdle: soon.length > 0, idleSince: mem.idleSince, starting: mem.inFlight, lastFailAt: mem.lastFailAt });
   mem.idleSince = decision.idleSince;
   if (decision.action === "hold") return decision;

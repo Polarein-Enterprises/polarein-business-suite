@@ -41,10 +41,11 @@ const audit = (m: Pick<MeetingRow, "id" | "workspaceId">, actorId: string | null
 /* Scheduler ------------------------------------------------------------------------------------------------ */
 
 /** One pass: send bots that are due, then look after the ones in or heading for a call. Returns what it did (for tests). */
-export async function notetakerTick(now = new Date()) {
+/** workspaceId: only that workspace's meetings (tests); the real worker passes none. */
+export async function notetakerTick(now = new Date(), workspaceId?: string) {
   const out = { dispatched: 0, polled: 0 };
   if (!botConfigured()) return out; // no bot service on this server: nothing to send or follow, and nothing written
-  await vexaTick(now).catch((e) => console.error("[vexa]", e instanceof Error ? e.message : e)); // switches the Vexa stack on or off (VEXA_AUTO=1)
+  await vexaTick(now, {}, workspaceId).catch((e) => console.error("[vexa]", e instanceof Error ? e.message : e)); // switches the Vexa stack on or off (VEXA_AUTO=1)
   const settings = new Map<string, Awaited<ReturnType<typeof workspaceMeta>>["settings"]>();
   const settingsOf = async (ws: string) => settings.get(ws) ?? (settings.set(ws, (await workspaceMeta(ws)).settings), settings.get(ws)!);
   // Candidates: planned online meetings starting within a minute (or running) that are not over.
@@ -52,7 +53,7 @@ export async function notetakerTick(now = new Date()) {
     .select({ m: meetings })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, lte(meetings.heldAt, new Date(now.getTime() + 60_000)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt)));
+    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, lte(meetings.heldAt, new Date(now.getTime() + 60_000)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt), workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
   for (const { m } of planned) {
     if (vexaBlocking()) break; // the stack is still starting: a join now would fail for good, so wait for the next tick
     if (!dueForDispatch(now, m, await settingsOf(m.workspaceId))) continue;
@@ -62,7 +63,7 @@ export async function notetakerTick(now = new Date()) {
     .select({ m: meetings, gone: pages.deletedAt })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(sql`${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call')`);
+    .where(and(sql`${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call')`, workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
   for (const { m, gone } of active) {
     await follow(m, Boolean(gone), (await settingsOf(m.workspaceId)).notetakerName, now).catch((e) => console.error("[notetaker]", m.id, e instanceof Error ? e.message : e));
     out.polled++;
