@@ -213,7 +213,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
               {types ? (
                 <div className="max-h-64 overflow-y-auto py-1">
                   <TypeGrid
-                    list={TYPE_LIST}
+                    list={TYPE_LIST.filter((t) => t !== "relation")} /* TB-13: no conversion to or from a relation; add one with Add column */
                     current={prop.type}
                     onPick={(t: PropType) => {
                       setOpen(false);
@@ -224,7 +224,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
                 </div>
               ) : null}
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
-                <IconPencil size={14} /> Edit property
+                <IconPencil size={14} /> {prop.type === "relation" ? "Edit relation" : "Edit property"}
               </button>
               {onHide ? (
                 <button type="button" className={typeItem} onClick={() => (onHide(), setOpen(false))}>

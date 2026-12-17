@@ -944,7 +944,7 @@ export function TableView(view: ViewProps) {
     window.addEventListener("pbs:title-settings", h);
     return () => window.removeEventListener("pbs:title-settings", h);
   }, []);
-  const colAction = (propId: string, action: "type" | "delete") => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action } }));
+  const colAction = (propId: string, action: "type" | "delete" | "edit") => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action } }));
 
   /* The action bar: what the selection (rows, else a column, else a cell, else nothing) can do. Handlers are the menus' own. */
   const bulk = useBulkRows(view, rowSel);
@@ -974,6 +974,7 @@ export function TableView(view: ViewProps) {
           A("asc", "Sort ascending", <IconSort size={14} />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "asc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "asc" }),
           A("desc", "Sort descending", <IconSort size={14} className="rotate-180" />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "desc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "desc" }),
           ...(specReadOnly ? [] : [A("filter", "Filter by this column", <IconFilter size={14} />, () => (setSpec({ filter: spec.filter.op === "and" ? { ...spec.filter, children: [...spec.filter.children, { propId: selProp.id, op: "not_empty" }] } : { op: "and", children: [spec.filter, { propId: selProp.id, op: "not_empty" }] } }), say(`Filtering: ${selProp.name} is not empty. Edit it in Filter.`)))]),
+          ...(schemaLocked || selProp.type !== "relation" ? [] : [A("editrel", "Edit relation", <IconPencil size={14} />, () => colAction(selProp.id, "edit"))]),
           ...(schemaLocked ? [] : [A("type", "Change type", <IconText size={14} />, () => colAction(selProp.id, "type"))]),
           ...(schemaLocked || title || !canBeTitle(selProp.type) ? [] : [A("settitle", "Set as title", <IconPencil size={14} />, () => setTitleCol(selProp))]),
           ...(schemaLocked || !title ? [] : [A("titlesettings", "Title settings", <IconPencil size={14} />, () => setTitleDialog(true))]),
@@ -1394,8 +1395,9 @@ function ColumnMenu({
   // The table action bar asks this column's menu to open its type list or start a delete.
   useEffect(() => {
     const h = (e: Event) => {
-      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" | "rename"; kind?: string }>).detail;
+      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" | "rename" | "edit"; kind?: string }>).detail;
       if (d.propId !== prop.id || (d.action === "rename" && d.kind !== "column")) return;
+      if (d.action === "edit") return setEditing(true);
       setOpen(true);
       if (d.action === "delete") askDelete();
     };
@@ -1477,7 +1479,7 @@ function ColumnMenu({
           <div className={cx("flex flex-col", !schemaLocked && "border-t border-line pt-2")}>
             {!schemaLocked && prop.type !== "title" ? (
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
-                <IconPencil size={14} /> Edit property
+                <IconPencil size={14} /> {prop.type === "relation" ? "Edit relation" : "Edit property"}
               </button>
             ) : null}
             {!schemaLocked && !primary && prop.type !== "title" && !isOptimisticId(prop.id) ? (

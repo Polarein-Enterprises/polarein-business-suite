@@ -8,7 +8,7 @@
 import { OpenBlockersBadge, useOpenBlockers } from "./more/BlockerWarning";
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState, useTransition } from "react";
+import { Fragment, Suspense, lazy, useEffect, useRef, useState, useTransition } from "react";
 import { createLinkedRow, searchLinkObjects, searchRelationTargets, setRelationLinks } from "@/server/relation-actions";
 import { KIND_LABEL, OBJECT_KINDS, objectHref, parseKinds, type ObjectKind } from "@/lib/object-links";
 import type { LinkItem } from "@/server/relations";
@@ -16,6 +16,9 @@ import type { AnyProp } from "@/lib/props/registry";
 import { cx } from "@/components/ui/cx";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { IconCheck, IconClose, IconDashboard, IconDocument, IconMeetings, IconPage, IconPlus, IconTable, IconUser, IconWorkspace } from "@/components/ui/icons";
+
+// Lazy: PropEditor → cell-registry → cells → RelationCell would be an import cycle.
+const PropEditor = lazy(() => import("./PropEditor").then((m) => ({ default: m.PropEditor })));
 
 type TargetOption = { id: string; title: string; iconEmoji: string | null; kind?: ObjectKind; hint?: string | null };
 
@@ -123,6 +126,7 @@ export function RelationCell({
 }) {
   const targetDbId = prop.config?.relation?.databaseId;
   const anyKinds = prop.config?.links ? parseKinds(prop.config.links.kinds) : null; // 7.2.5: links any object
+  const [setup, setSetup] = useState(false);
   const [kindFilter, setKindFilter] = useState<ObjectKind | null>(null);
   const limitOne = prop.config?.relation?.limit === 1;
   const [open, setOpen] = useState(false);
@@ -162,10 +166,21 @@ export function RelationCell({
     };
   }, [open, targetDbId, q, rowId, prop.id, kindFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if ((!targetDbId && !anyKinds) || !rowId) {
+  if (!targetDbId && !anyKinds) {
+    // A relation with no target yet (Change type to Relation): the cell opens its settings.
+    return (
+      <>
+        <button type="button" onClick={() => setSetup(true)} className="flex h-9 w-full items-center px-2 text-left text-sm text-ink-3 outline-none hover:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">
+          Configure relation
+        </button>
+        {setup ? <Suspense fallback={null}><PropEditor prop={prop} open onOpenChange={setSetup} /></Suspense> : null}
+      </>
+    );
+  }
+  if (!rowId) {
     return (
       <span className="flex h-9 items-center px-2 text-sm text-ink-3">
-        {targetDbId || anyKinds ? <RelationDisplay value={value} /> : "Configure relation"}
+        <RelationDisplay value={value} />
       </span>
     );
   }

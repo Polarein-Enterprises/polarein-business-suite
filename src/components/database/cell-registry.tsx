@@ -13,6 +13,8 @@ import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation
 import { KIND_LABEL, OBJECT_KINDS } from "@/lib/object-links";
 import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
+import { useRouter } from "next/navigation";
+import { deleteProp } from "@/server/database-actions";
 import { Cell, CellDisplay, type Person } from "./cells";
 import { FilterEditor } from "./toolbar/FilterEditor";
 import { ButtonActionListEditor } from "./ButtonConfig";
@@ -208,6 +210,15 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
       live = false;
     };
   }, [saved?.databaseId, savedPair]);
+  const router = useRouter();
+  const [delErr, setDelErr] = useState<string | null>(null);
+  const [delSure, setDelSure] = useState(false);
+  const removeBoth = async (confirmed: boolean) => {
+    const r = await deleteProp(prop.id, confirmed);
+    if (r.ok) return router.refresh();
+    setDelErr(r.error);
+    setDelSure(/Confirm to continue/.test(r.error));
+  };
   const twoWay = Boolean(rel?.pairedPropId);
   // 7.2.5: "Link to": one table's rows (two-way) or any kind of object (one-way).
   const anyMode = Boolean(config.links);
@@ -256,7 +267,7 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
       ) : null}
       {anyMode ? null : <Row label="Related to">
         {(id) => (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5" title={exists ? "The related table can't change. Delete this relation and make a new one." : undefined}>
           {!exists ? <input aria-label="Search tables" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search tables…" className={control} /> : null}
           <select
             id={id}
@@ -304,6 +315,14 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
             />
           )}
         </Row>
+      ) : null}
+      {exists || prop.config?.links ? (
+        <div className="flex flex-col items-start gap-1 pl-[132px]">
+          <button type="button" onClick={() => void removeBoth(delSure)} title="Deletes this field and the one on the other table, with their links" className="h-8 rounded-sm px-2 text-sm text-danger-ink outline-none transition-colors hover:bg-hover focus-visible:outline-1 focus-visible:outline-(--accent-mark)">
+            {delSure ? "Delete anyway" : "Delete relation"}
+          </button>
+          {delErr ? <span role="alert" className="text-sm text-danger-ink">{delErr}</span> : null}
+        </div>
       ) : null}
       {!exists && target?.privateTeamspace ? (
         <p role="note" className="pl-[132px] text-sm text-ink-3">Everyone who can open this table sees how many rows are linked, and rollups will show totals from it</p>
