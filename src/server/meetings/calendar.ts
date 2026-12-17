@@ -56,6 +56,26 @@ export async function pushProviderChange(actor: User, meetingId: string, kind: "
   }
 }
 
+/** After attendees are added or removed on a planned Google Meet meeting: put the new guest list on the event (sendUpdates=none, no mail). Never throws; `platform_error` says when it failed. */
+export async function pushAttendees(actor: User, meetingId: string, f?: Fetch): Promise<boolean> {
+  const [row] = await db.select({ m: meetings }).from(meetings).where(eq(meetings.id, meetingId));
+  if (!row || row.m.status !== "scheduled" || row.m.platform !== "google_meet" || row.m.platformStatus !== "ready" || !row.m.externalEventId) return true;
+  try {
+    const ctx = await eventCtx(actor, row.m.platformCreatedBy);
+    const emails = (await attendeeEmails(meetingId)).filter((e) => e !== ctx.email && e !== actor.email);
+    const r = await PLATFORMS.google_meet.syncAttendees!(ctx, { externalEventId: row.m.externalEventId, platformMeetingId: row.m.platformMeetingId, notify: false }, emails, f);
+    if (!r.ok) {
+      await note(meetingId, r.message);
+      return false;
+    }
+    if (row.m.platformError) await note(meetingId, null);
+    return true;
+  } catch {
+    await note(meetingId, "The guest list couldn't be updated on the calendar event.");
+    return false;
+  }
+}
+
 /** "Send invitation": (re)sends the invitation email for a planned Google Meet meeting to every attendee, from the organiser's own Gmail. */
 export async function sendInvitation(actor: User, meetingId: string, f?: Fetch): Promise<{ sent: number }> {
   await requireMeeting(actor, meetingId, "edit");

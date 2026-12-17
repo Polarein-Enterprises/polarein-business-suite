@@ -96,6 +96,7 @@ export async function addAttendees(user: User, meetingId: string, raw: unknown) 
     await notify(tx, { workspaceId: user.workspaceId, userIds: fresh.map((p) => p.id), actorId: user.id, meetingId, sourceId: `meeting-invite:${meetingId}`, subject: `invited you to ${a.title || "a meeting"}`, message: "Open the meeting to say if you can come.", invite: true });
     if (fresh.length) await meetingAudit(tx, user, meetingId, "attendees_added", { users: fresh.map((p) => p.id), guests: fresh.filter((p) => p.role === "guest").length });
   });
+  if (fresh.length) await (await import("./calendar")).pushAttendees(user, meetingId);
   return { added: fresh.length, skipped: people.length - fresh.length };
 }
 
@@ -111,6 +112,7 @@ export async function removeAttendee(user: User, meetingId: string, attendeeId: 
     if (row.guestUserId) await tx.delete(pageShares).where(and(eq(pageShares.pageId, meetingId), eq(pageShares.userId, row.guestUserId)));
     await meetingAudit(tx, user, meetingId, "attendee_removed", { userId: row.userId, name: row.displayName });
   });
+  await (await import("./calendar")).pushAttendees(user, meetingId);
 }
 
 /** Editor, Attendee, Optional or Viewer. Owner only: it decides what the person can do. */

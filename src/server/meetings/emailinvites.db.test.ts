@@ -124,6 +124,22 @@ test("email invitations: Gmail sends REQUEST, update and CANCEL as the organiser
     const sent = g.calls.slice(from);
     assert.equal(sent.filter((c) => c.url.includes("gmail.googleapis.com")).length, 1);
     assert.match(sent.find((c) => c.method === "PATCH")!.url, /sendUpdates=none/);
+    // Adding or removing an attendee later puts the new guest list on the event: sendUpdates=none, no mail at all.
+    const late = await person("Late", "member");
+    const peopleSvc = await import("./people");
+    const b4 = g.calls.length;
+    await peopleSvc.addAttendees(owner, id2, { userIds: [late.id] });
+    const add = g.calls.slice(b4);
+    assert.equal(add.length > 0 && add.every((c) => !c.url.includes("gmail")), true);
+    const pa = add.find((c) => c.method === "PATCH")!;
+    assert.match(pa.url, /sendUpdates=none/);
+    assert.ok((JSON.parse(pa.body).attendees as { email: string }[]).some((a) => a.email === late.email));
+    const lateRow = (await db.select().from(schema.meetingAttendees).where(eq(schema.meetingAttendees.userId, late.id)))[0];
+    const b5 = g.calls.length;
+    await peopleSvc.removeAttendee(owner, id2, lateRow.id);
+    const pr = g.calls.slice(b5).find((c) => c.method === "PATCH")!;
+    assert.ok(!(JSON.parse(pr.body).attendees as { email: string }[]).some((a) => a.email === late.email));
+    assert.equal(g.calls.slice(b5).some((c) => c.url.includes("gmail")), false);
     await db.update(userConnections).set({ scopes: ["https://www.googleapis.com/auth/calendar.events"] }).where(eq(userConnections.userId, owner.id));
     await assert.rejects(cal.sendInvitation(owner, id2), /Reconnect Google to send invitations from your email/);
     const before = g.calls.length;

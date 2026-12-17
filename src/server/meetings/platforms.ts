@@ -110,6 +110,8 @@ export interface MeetingPlatform {
   createLink(ctx: PlatformCtx, m: LinkInput, f?: Fetch): Promise<LinkResult>;
   /** Moves or renames the provider's event (emails attendees only when the meeting has Email invitations on). Missing for platforms with nothing to update. */
   updateLink?(ctx: PlatformCtx, ref: EventRef, m: LinkInput, f?: Fetch): Promise<SyncResult>;
+  /** Puts the guest list on the provider's event, silently (no mail from the provider, none from PBS). */
+  syncAttendees?(ctx: PlatformCtx, ref: EventRef, emails: string[], f?: Fetch): Promise<SyncResult>;
   cancelLink?(ctx: PlatformCtx, ref: EventRef, f?: Fetch): Promise<SyncResult>;
   /** (Re)sends the invitation email to every attendee from the organiser's own mailbox. */
   sendInvite?(ctx: PlatformCtx, ref: EventRef, m: LinkInput, f?: Fetch): Promise<SyncResult>;
@@ -245,6 +247,19 @@ const google: MeetingPlatform = {
       const to = (e?.attendees ?? []).filter((a) => a.email && !a.self && !a.organizer).map((a) => a.email!);
       if (!e?.iCalUID || !e.start?.dateTime || !e.end?.dateTime) return { ok: true };
       return await sendMail(ctx, t.token, { method: "CANCEL", uid: e.iCalUID, sequence: (e.sequence ?? 0) + 1, to, title: e.summary ?? "Meeting", startsAt: new Date(e.start.dateTime), endsAt: new Date(e.end.dateTime), timeZone: e.start.timeZone ?? "UTC" }, f);
+    } catch {
+      return unreachable("Google");
+    }
+  },
+  async syncAttendees(ctx, ref, emails, f = fetch) {
+    if (!ref.externalEventId) return { ok: true };
+    const t = await googleAccessToken(ctx, f);
+    if (!t.ok) return { ok: false, message: t.message };
+    try {
+      const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=none`, { method: "PATCH", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify({ attendees: emails.map((email) => ({ email })) }), signal: AbortSignal.timeout(20_000) });
+      if (r.status === 404 || r.status === 410) return { ok: false, message: "The Google Calendar event was deleted there, so the guest list wasn't updated." };
+      if (!r.ok) return { ok: false, message: "Google Calendar didn't accept the guest list. The meeting changed here but not there." };
+      return { ok: true };
     } catch {
       return unreachable("Google");
     }

@@ -278,6 +278,7 @@ export async function setMeetingAttendees(user: User, meetingId: string, raw: un
     if (fresh.length) await tx.insert(meetingAttendees).values(fresh);
     await notify(tx, { workspaceId: user.workspaceId, userIds: added.map((m) => m.id), actorId: user.id, meetingId, sourceId: `meeting-invite:${meetingId}`, subject: `added you to the meeting ${a.title}`, invite: true });
   });
+  await (await import("./calendar")).pushAttendees(user, meetingId);
 }
 
 /** "Who is this?": the attendee now owns the speaker label (any previous owner of it lets go). attendeeId null clears it. */
