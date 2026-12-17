@@ -859,6 +859,16 @@ function asType(p: AnyProp): PropType {
 }
 export const opsOf = (p: AnyProp) => REGISTRY[p.type === "formula" || p.type === "rollup" ? asType(p) : p.type].ops;
 export const calcsOf = (p: AnyProp) => REGISTRY[p.type === "formula" || p.type === "rollup" ? asType(p) : p.type].calcs;
+/**
+ * TB-6 (2): what a rollup may calculate on a property. Every type can count (all rows, or filled cells); a number
+ * (or a formula or rollup giving one) adds sum, average, min, max; a date adds earliest and latest; a checkbox its
+ * checked counts. Text and status can only count (a status rollup narrows with its filter). Lists of values are always allowed.
+ */
+export function rollupFnsFor(target: AnyProp): CalcFn[] {
+  const own = calcsOf(target).filter((f) => !(f === "percent_checked" && asTypeOf(target) !== "checkbox"));
+  return [...new Set<CalcFn>(["count_all", "count_values", ...own, "show_original", "show_unique"])];
+}
+const asTypeOf = (p: AnyProp) => (p.type === "formula" || p.type === "rollup" ? asType(p) : p.type);
 
 /**
  * Gives a config's property ids their new values (duplicate, templates). Formula ASTs, rollups, relations and
