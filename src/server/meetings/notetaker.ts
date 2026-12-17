@@ -10,6 +10,7 @@ import { and, eq, isNull, lte, sql } from "drizzle-orm";
 import { botConfigured, botConsentText, dueForDispatch, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
 import { db, schema } from "../db";
 import { MeetingError, notify, requireMeeting, workspaceMeta } from "./core";
+import { vexaBlocking, vexaTick } from "./vexa-manager";
 import { botAdapter, BotUnavailable, type BotLine } from "./notetaker-bot";
 import { appendTranscriptSegments, heartbeatMeeting, openRecording, providerFor, stopMeeting } from "./service";
 
@@ -43,6 +44,7 @@ const audit = (m: Pick<MeetingRow, "id" | "workspaceId">, actorId: string | null
 export async function notetakerTick(now = new Date()) {
   const out = { dispatched: 0, polled: 0 };
   if (!botConfigured()) return out; // no bot service on this server: nothing to send or follow, and nothing written
+  await vexaTick(now).catch((e) => console.error("[vexa]", e instanceof Error ? e.message : e)); // switches the Vexa stack on or off (VEXA_AUTO=1)
   const settings = new Map<string, Awaited<ReturnType<typeof workspaceMeta>>["settings"]>();
   const settingsOf = async (ws: string) => settings.get(ws) ?? (settings.set(ws, (await workspaceMeta(ws)).settings), settings.get(ws)!);
   // Candidates: planned online meetings starting within a minute (or running) that are not over.
@@ -52,6 +54,7 @@ export async function notetakerTick(now = new Date()) {
     .innerJoin(pages, eq(pages.id, meetings.id))
     .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, lte(meetings.heldAt, new Date(now.getTime() + 60_000)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt)));
   for (const { m } of planned) {
+    if (vexaBlocking()) break; // the stack is still starting: a join now would fail for good, so wait for the next tick
     if (!dueForDispatch(now, m, await settingsOf(m.workspaceId))) continue;
     if (await dispatch(m, (await settingsOf(m.workspaceId)).notetakerName, now)) out.dispatched++;
   }

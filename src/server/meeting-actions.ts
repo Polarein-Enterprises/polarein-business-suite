@@ -79,6 +79,7 @@ export const startUpload = async (input: unknown) => run((u) => svc.startRecordi
 export const completeUpload = async (recordingId: string) => run((u) => svc.completeRecordingUpload(u, recordingId), "/meetings");
 export const uploadProgress = async (recordingId: string) => run((u) => svc.chunkProgress(u, recordingId));
 /** MT-23 Polarein Notetaker: the meeting's switch, Retry and Remove. */
+export const getNotetakerStack = async () => run(async (u) => (await import("./meetings/vexa-manager")).vexaStatus(u.workspaceId));
 export const setNotetaker = async (id: string, on: boolean) => run((u) => nt.setMeetingNotetaker(u, id, on));
 export const retryNotetaker = async (id: string) => run(async (u) => (await throttle(u, "notetaker", 10), nt.retryNotetaker(u, id)));
 export const removeNotetaker = async (id: string) => run((u) => nt.removeNotetaker(u, id));
