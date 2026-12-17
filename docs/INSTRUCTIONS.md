@@ -300,6 +300,8 @@ Claude chose each default below without asking. Aman should confirm or change ea
 
 - **18 Dec 2026, in chat:** "implement every logic of notes as the claudes note taker does". This overrides the earlier "not in the PRD" holds: ticking a checkbox on the notes page updates the Action items tab (and the reverse), and @names in the notes are real mention chips (only for attendees and workspace members; chips written by the notes generator never notify anyone). Regenerate keeps ticked items.
 
+- **18 Dec 2026, in chat (relations, extends the PRD):** "in relation we must be able link a page, a table, a teamspace and all other variables that we are using, there must be an option to search". A relation field can link any linkable PBS object, not only rows of one table, and its picker has a search box. Built as phase 2 of PBS-7.2.5, after the TB-5 conformance work.
+
 ## 14. What was not captured
 
 - **Source.** 333 user messages were extracted from the PBS session transcripts, 14 and 15 Dec 2026, with `jq`. The output is `/private/tmp/claude-501/s/212776632223/scratchpad/user-messages.tsv`.
