@@ -12,8 +12,8 @@ export type CurrentUser = typeof schema.users.$inferSelect;
 /** Dev-only "View as" (src/server/dev-actions.ts): a person id in my workspace that stands in for me. */
 export const VIEW_AS_COOKIE = "pbs_view_as";
 export const viewAsAllowed = () => process.env.NODE_ENV !== "production";
-/** Dev only, PBS_DEV_AUTOLOGIN=1: no session means PBS_DEV_USER_EMAIL is signed in. Never in production. */
-export const devAutologin = () => process.env.NODE_ENV !== "production" && process.env.PBS_DEV_AUTOLOGIN === "1";
+/** PBS_DEV_AUTOLOGIN=1: no session means PBS_DEV_USER_EMAIL is signed in. Never in production unless PBS_PLAIN_HTTP=1 (the Docker run on a trusted office network, same as `pnpm dev`). */
+export const devAutologin = () => (process.env.NODE_ENV !== "production" || process.env.PBS_PLAIN_HTTP === "1") && process.env.PBS_DEV_AUTOLOGIN === "1";
 const devEmail = () => process.env.PBS_DEV_USER_EMAIL ?? "aman.raj@polarein.com";
 
 /** Who is signed in (the session's email, else the dev autologin email), or null. */

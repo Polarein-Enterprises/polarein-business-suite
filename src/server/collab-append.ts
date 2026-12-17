@@ -92,7 +92,7 @@ export function appendToDoc(doc: Y.Doc, blocks: AppendBlock[], replace = false) 
  */
 export async function withDoc(pageId: string, edit: (doc: Y.Doc) => void) {
   const doc = new Y.Doc();
-  const provider = new HocuspocusProvider({ url: process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234", name: pageId, document: doc, token: serviceToken(pageId, "capture") });
+  const provider = new HocuspocusProvider({ url: process.env.COLLAB_INTERNAL_URL ?? process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234", name: pageId, document: doc, token: serviceToken(pageId, "capture") });
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("The page couldn't be reached for saving. Try again.")), Number(process.env.COLLAB_APPEND_TIMEOUT_MS ?? 10_000));

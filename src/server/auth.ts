@@ -19,7 +19,7 @@ const { sessions, users, workspaces } = schema;
 
 export const cookieOptions = (maxAgeSeconds: number) => ({
   httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
+  secure: process.env.NODE_ENV === "production" && process.env.PBS_PLAIN_HTTP !== "1", // PBS_PLAIN_HTTP=1: office network over http, where browsers drop Secure cookies
   sameSite: "lax" as const,
   path: "/",
   maxAge: maxAgeSeconds,

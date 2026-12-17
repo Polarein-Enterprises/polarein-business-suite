@@ -10,7 +10,7 @@ import * as Y from "yjs";
 import { serviceToken } from "@/lib/collab-token";
 import { AppError } from "./pages";
 
-const URL = process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234";
+const URL = process.env.COLLAB_INTERNAL_URL ?? process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234";
 export const FRAGMENT = "document-store";
 
 /** fn gets the synced live doc; whatever it returns comes back once the server has the change. */
