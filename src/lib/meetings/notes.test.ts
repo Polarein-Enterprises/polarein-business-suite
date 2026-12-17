@@ -152,3 +152,13 @@ test("notes page: Claude's layout, top five as Next steps, the rest and the fact
   assert.equal((def[0] as { text: string }).text, "Meeting Notes - Dec 16, 2026");
   assert.equal(actionLine({ text: "x", ownerName: null, dueText: null, dueDate: null }), "x");
 });
+
+test("@names become chips only for known people; first names need to be unique", async () => {
+  const { resolvePerson, withChips } = await import("./notes-page");
+  const people = [{ id: "1", name: "Priya Sharma" }, { id: "2", name: "Rohit Kumar" }, { id: "3", name: "Rohit Rao" }];
+  const who = (n: string) => resolvePerson(n, people);
+  assert.deepEqual(withChips("@Priya Sharma ships it", who), [{ mention: { id: "1", label: "Priya Sharma" } }, " ships it"]);
+  assert.deepEqual(withChips("ask @Priya, then @Zed", who), ["ask ", { mention: { id: "1", label: "Priya Sharma" } }, ", then @Zed"]);
+  assert.equal(withChips("@Rohit knows", who), undefined, "two Rohits: stays text");
+  assert.equal(withChips("no names", who), undefined);
+});

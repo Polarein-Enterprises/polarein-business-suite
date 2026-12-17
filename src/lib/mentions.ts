@@ -7,10 +7,13 @@
  */
 import * as Y from "yjs";
 
+/** `by` on a chip the notes generator writes: such a chip never notifies (a person typing @name has their own id there). */
+export const SILENT_MENTION = "notes-generator";
+
 export type PersonMention = { userId: string; mentionId: string; by: string; inComment: boolean; blockId: string; text: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const ok = (m: { kind?: unknown; id?: unknown; mid?: unknown }) => m.kind === "user" && typeof m.id === "string" && UUID.test(m.id) && typeof m.mid === "string" && m.mid.length > 0 && m.mid.length <= 64;
+const ok = (m: { kind?: unknown; id?: unknown; mid?: unknown; by?: unknown }) => m.by !== SILENT_MENTION && m.kind === "user" && typeof m.id === "string" && UUID.test(m.id) && typeof m.mid === "string" && m.mid.length > 0 && m.mid.length <= 64;
 const clip = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 200);
 
 /** A block's inline text for the Inbox snippet; mention chips read as "@Label". */
