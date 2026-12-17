@@ -88,3 +88,10 @@ Scheduling before a meeting is held, guests and clients as invitees, context mod
   - Not done: editing an item's text in the tab does not rewrite its line on the page; free-form edits to the page body are replaced by Regenerate (the old body stays in History).
 - **Notes about the PRD:** the PRD's separate Summary and Enhanced tabs are now one notes page (the meeting's own page, editable and shared like any page; History holds earlier versions). `listSummaryVersions` and `setCurrentSummary` still exist on the server.
 - **Page History restore** (`restorePageVersion`, 7.1) is checked: `requireVersion` calls `requirePage`, which needs edit access by default, so viewers cannot restore.
+
+## 17 Dec 2026 update
+
+- **Gaps fixed** (`8e7ae66`, `91e7438`): notes-only meetings can be summarized and end ready; Try again on a failed upload; Enhance retries for 30 minutes; Add destination inside Send to tasks; Add to project page in the menu; default attendees in the template editor; warning 10 minutes before the max recording length; transcript toggles (text size, auto-scroll, timestamps, Show edits, Jump to latest); Stop confirm only under 30 s; Switch microphone; 5 s no-frames gap in the gateway; keep-screen-on note.
+- **Restart needed:** the max-length warning and the gateway gap live in the collab process.
+- **Not browser-tested yet.**
+- **Still open:** consent default wording (still says audio is kept N days); "More filters" and "Link options" folds against the keep-all-visible rule; IndexedDB crash recovery; chunking for 2-hour meetings; share to groups; about 10 dead wrapper functions in `src/server/meeting-actions.ts` (uploadProgress, findTranscriptHit, addManualPoint, updateSummary, listSummaryVersions, setCurrentSummary, createTasksTable, listShareScopes, setShareScope).

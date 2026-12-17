@@ -302,6 +302,13 @@ Claude chose each default below without asking. Aman should confirm or change ea
 
 - **18 Dec 2026, in chat (relations, extends the PRD):** "in relation we must be able link a page, a table, a teamspace and all other variables that we are using, there must be an option to search". A relation field can link any linkable PBS object, not only rows of one table, and its picker has a search box. Built as phase 2 of PBS-7.2.5, after the TB-5 conformance work.
 
+- **17 Dec 2026, review decisions (Aman):**
+  - Forms open on a schedule for chosen users (Chosen people access, Opens date-time with Repeat, Inbox notification). Built in `0f63706`.
+  - Rollup earliest/latest become Min/Max for dates (`d9bb59f`).
+  - Tables get version history with restore (`3825e2f`).
+  - One Ctrl+Z per change, including Move to Trash (`09678b4`).
+  - Import auto-maps columns and asks once how to handle duplicates: Merge, Skip or Keep both (`427b13f`).
+
 ## 14. What was not captured
 
 - **Source.** 333 user messages were extracted from the PBS session transcripts, 14 and 15 Dec 2026, with `jq`. The output is `/private/tmp/claude-501/s/212776632223/scratchpad/user-messages.tsv`.

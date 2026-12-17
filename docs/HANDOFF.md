@@ -84,8 +84,9 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (18 Dec 2026)
 
-- Branch `7.3`, latest commit `f3659b0`. `origin/7.3-Meetings` is at `448434b`. Nine commits are **committed but not pushed** (`2f60a01` to `f3659b0`). Aman has not asked for a push. Check with `git log --oneline origin/7.3-Meetings..7.3`.
-- Last recorded checks (17 Dec): typecheck clean, and `pnpm test` 569 passed, 0 failed. DB tests skip unless run alone. Run both again before the next push.
+- Branch `7.3`, latest commit before this docs commit `09678b4`. `origin/7.3-Meetings` is at `448434b`. 31 commits are **committed but not pushed**. Aman has not asked for a push. Check with `git log --oneline origin/7.3-Meetings..7.3`.
+- Last recorded checks (17 Dec, end of day): typecheck clean, and `pnpm test` 644 tests, 587 passed, 0 failed, 57 skipped (DB tests skip unless run alone). Run both again before the next push.
+- **None of the 17 Dec work below has been browser-tested** (the testing agents were stopped by Aman). Restart the stack (§8) first, so the collab-process changes load.
 - `.env` holds Aman's local secrets. Never print them, and never commit `.env`.
 
 ### 4.1 Module 7.3 Meetings (current)
@@ -188,18 +189,35 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 - The DB test `src/server/workspace-options.db.test.ts` passes.
 - **Browser check passed on 18 Dec.** No code change was needed after `5af3ff9`. Feature is complete for this handoff; not pushed.
 
+### 4.4 Work done on 17 Dec (all committed on `7.3`, not pushed, not browser-tested)
+- **Forms** (`0f63706`): the save bug had no server cause; the builder now shows Saved or the real error inline. New "Chosen people" access, an "Opens" date-time with Repeat, and the scheduler `server/forms-opening.ts` (started from `server/collab.ts`, **needs a stack restart**) that notifies the chosen people in the Inbox. Migration `docs/migrations/7.2-forms-schedule.sql` is applied. Condition and workflow triggers are **not built**.
+- **Formulas and rollups** (`d9bb59f`): the formula complaints were already fixed; `add()` has a date hint; date rollups show Min/Max (the old earliest/latest are mapped on read); a same-table relation by ID already worked.
+- **Import** (`427b13f`): one Merge / Skip / Keep both choice with fill or overwrite, titles matched ignoring whitespace, fuzzy column auto-mapping, and the Auto key column only when the file has values.
+- **Workload view** already existed (`1538b12`), no change. **Board "New" status bug not reproduced**: an empty status shows under "No Status" (question for Aman below). BoardView is memoised for speed (`889073e`); client timing is unmeasured.
+- **Table version history and restore** (`3825e2f`, migration `7.2-table-versions.sql` applied, table ••• menu Page history). **One Ctrl+Z undoes Move to Trash** (`09678b4`). **Repeat chip after New row** (`cd06756`). Limits: row page bodies are not in snapshots; two-way relation partners are not re-synced on restore.
+- **7.3 gaps** (`8e7ae66`, `91e7438`): notes-only Summarize and Enhance, Try again on a failed upload, Enhance retries for 30 minutes, Add destination inside Send to tasks, Add to project page, default attendees in the template editor, warning before the max recording length (**needs restart**), transcript toggles (Show edits, Jump to latest), Stop confirm only under 30 s, Switch microphone, 5 s no-frames gap in `server/realtime.ts` (**needs restart**), keep-screen-on note.
+
+**Aman's open decisions (ask in one message):**
+1. Consent default wording still says audio is kept N days; that is now false.
+2. "More filters" (Meetings list) and "Link options" folds against the keep-all-visible rule.
+3. IndexedDB crash recovery (large).
+4. Chunking for 2-hour meetings (large).
+5. Share to groups.
+6. About 10 dead wrapper functions in `src/server/meeting-actions.ts`: uploadProgress, findTranscriptHit, addManualPoint, updateSummary, listSummaryVersions, setCurrentSummary, createTasksTable, listShareScopes, setShareScope (copySummaryToPage is now used). Delete?
+7. Should an empty status on the Board count as the first To-do option?
+8. Row templates from New; group-by in view settings; KPI tiles; multi-cell aggregate bar; form workflow triggers.
+
 ---
 
 ## 5. Plan for 19 Dec, in this order
 
-1. Run `git fetch origin` and check `git status -sb`. Start the stack (§8). Restart the collab process so `0abd8ae` takes effect. Confirm http://localhost:3100 loads and a table opens.
-2. Ask Aman, in one message, the five open items: notes checkbox and Action items (§4.1, 1), @name mention chips (§4.1, 2), "Kind of meeting" select (§4.1, 3), workspace template scope (§4.2), and time with dates in view mode (§4.2). Build only what he approves (rule 1).
-3. Build the approved items through Sonnet agents (rule 4). Typecheck, run the affected DB tests one file at a time, and check in the built-in browser on localhost.
-4. Check the Forms builder and public form page in the built-in browser (§4.2).
-5. Final PRD pass for 7.3: `docs/spec/7.3.md` against `docs/meetings/PRD-CHECK.md`. When that is complete, 7.3 is finished. Only then may 7.4 be planned. Do not start 7.4 build work.
-6. Daily Morning Scrum: wait for Aman to enable the Gmail API, add the `gmail.send` scope, reconnect Google and set `APP_URL` (§4.1). Send the invitation with ••• ▸ Send invitation only when Aman asks, because it emails real people (rule 5).
-7. Update the **PBS Tasks** table in PBS only with Aman's OK (rule 11). Push to `origin 7.3:7.3-Meetings` only when he says.
-8. Before the end of each working day, update §4 and §5 of this file.
+1. Run `git fetch origin` and check `git status -sb`. **Restart the whole stack** (§8) so the collab-process changes load (forms-opening, realtime, meetings summary and jobs, max-length warning). Confirm http://localhost:3100 loads and a table opens.
+2. Browser-test everything in §4.4 in the built-in browser (rule 13): Forms builder, scheduled opening and the public form page; import Merge/Skip/Keep both; table Page history and restore; Ctrl+Z after Move to Trash; Repeat after New row; the 7.3 gap fixes. Fix what breaks through Sonnet agents (rule 4).
+3. Ask Aman, in one message, the open decisions in §4.4, plus the older ones still open: workspace template scope (§4.2) and time with dates in view mode (§4.2). Build only what he approves (rule 1).
+4. Final PRD pass for 7.3: `docs/spec/7.3.md` against `docs/meetings/PRD-CHECK.md`. When that is complete, 7.3 is finished. Only then may 7.4 be planned. Do not start 7.4 build work.
+5. Daily Morning Scrum: wait for Aman to enable the Gmail API, add the `gmail.send` scope, reconnect Google and set `APP_URL` (§4.1). Send the invitation with ••• ▸ Send invitation only when Aman asks, because it emails real people (rule 5).
+6. Update the **PBS Tasks** table in PBS only with Aman's OK (rule 11). Push to `origin 7.3:7.3-Meetings` only when he says.
+7. Before the end of each working day, update §4 and §5 of this file.
 
 ---
 
