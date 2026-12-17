@@ -9,7 +9,7 @@
  * ponytail: no reordering inside a column, no column drag (manual group order) and no swimlanes; a sub-group's
  * rows show flat in their column. Add them with a position-per-view store.
  */
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDndMonitor, useDraggable } from "@dnd-kit/core";
 import { DragCard, handles, noNativeDrag, useDropTarget, type DragData } from "@/components/dnd/DndProvider";
 import { addRow, setCell } from "@/server/database-actions";
@@ -42,10 +42,14 @@ export function BoardView(v: ViewProps) {
   const { link, peek } = useRowOpen(v);
   const rowOrder = useMemo(() => state.data.groups.flatMap(rowsOf).map((r) => r.id), [state.data.groups]);
   const rowSel = useRowSelection(rowOrder);
-  const card = cardOf(spec);
-  const fields = visibleProps(spec, state.props).filter((p) => p.type !== "title");
+  // Stable between renders so the memoized cards below skip work while another card is dragged or selected.
+  const card = useMemo(() => cardOf(spec), [spec.card]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fields = useMemo(() => visibleProps(spec, state.props).filter((p) => p.type !== "title"), [spec.props, state.props]); // eslint-disable-line react-hooks/exhaustive-deps
   const writable = Boolean(groupProp && boardGroupable(groupProp) && !ro);
   const [dragging, setDragging] = useState<string | null>(null);
+  // Handlers a card reads when it renders or is clicked: a ref keeps the card's props stable (link and selection are new closures every render).
+  const latest = useRef({ link, rowSel, selectable: !ro });
+  latest.current = { link, rowSel, selectable: !ro };
 
   /** Moves a row between columns in the shown result, so the card lands before the server confirms. */
   const moveCard = (row: TableRow, from: string, to: string, value: unknown) => (s: ViewState): ViewState => {
@@ -120,7 +124,7 @@ export function BoardView(v: ViewProps) {
             onMore={g.sub ? undefined : () => loadMore(g.key, g.rows.length)}
           >
             {rowsOf(g).map((r, i) => (
-              <BoardCard key={r.id} row={r} i={i} from={g.key} scope={databaseId} card={card} fields={fields} people={people} link={link(r)} draggable={writable} dimmed={dragging === r.id} props={state.props} selected={rowSel.has(r.id)} select={selectOnClick(rowSel, r.id, !ro)} />
+              <BoardCard key={r.id} row={r} i={i} from={g.key} scope={databaseId} card={card} fields={fields} people={people} draggable={writable} dimmed={dragging === r.id} props={state.props} selected={rowSel.has(r.id)} openIn={spec.openIn} latest={latest} />
             ))}
           </Column>
         ))}
@@ -177,7 +181,9 @@ function Column({
   );
 }
 
-function BoardCard({
+type Latest = { current: { link: ReturnType<typeof useRowOpen>["link"]; rowSel: ReturnType<typeof useRowSelection>; selectable: boolean } };
+
+const BoardCard = memo(function BoardCard({
   row,
   i,
   from,
@@ -186,15 +192,12 @@ function BoardCard({
   fields,
   props,
   people,
-  link,
   draggable,
   dimmed,
   selected,
-  select,
+  latest,
 }: {
   selected: boolean;
-  /** Cmd/Shift-click selection (selectOnClick in BulkBar.tsx). */
-  select: ReturnType<typeof selectOnClick>;
   row: TableRow;
   i: number;
   from: string;
@@ -203,11 +206,14 @@ function BoardCard({
   fields: Prop[];
   props: Prop[];
   people: ViewProps["people"];
-  link: ReturnType<ReturnType<typeof useRowOpen>["link"]>;
   draggable: boolean;
   dimmed: boolean;
+  /** Part of the memo key: the link's click behaviour depends on it. */
+  openIn: ViewProps["spec"]["openIn"];
+  latest: Latest;
 }) {
   const label = row.title || "Untitled";
+  const link = latest.current.link(row);
   const body = (
     <>
       <CardPreview row={row} card={card} props={props} />
@@ -217,6 +223,14 @@ function BoardCard({
       </div>
     </>
   );
+  return <DragShell row={row} i={i} from={from} scope={scope} label={label} body={body} draggable={draggable} dimmed={dimmed} selected={selected} latest={latest} />;
+});
+
+/**
+ * The draggable wrapper. dnd-kit re-renders every draggable on each pointer move; `body` is the same element between
+ * those renders, so React skips the card's contents and only this shell updates.
+ */
+function DragShell({ row, i, from, scope, label, body, draggable, dimmed, selected, latest }: { row: TableRow; i: number; from: string; scope: string; label: string; body: ReactNode; draggable: boolean; dimmed: boolean; selected: boolean; latest: Latest }) {
   const d = useDraggable({
     id: `row:${row.id}`,
     disabled: !draggable,
@@ -238,7 +252,7 @@ function BoardCard({
       style={{ "--i": i } as React.CSSProperties}
       {...(draggable ? h.pointer : {})}
       {...noNativeDrag}
-      {...select}
+      onClickCapture={(e) => latest.current.rowSel && selectOnClick(latest.current.rowSel, row.id, latest.current.selectable).onClickCapture?.(e)}
       className={cx(
         "enter group relative flex touch-manipulation flex-col overflow-hidden rounded-md border border-line bg-surface-raised lift",
         dimmed && "opacity-40",
