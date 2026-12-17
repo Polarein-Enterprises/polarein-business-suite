@@ -18,11 +18,12 @@ import { eq, sql } from "drizzle-orm";
 import { WebSocketServer, type WebSocket } from "ws";
 import { Sentry } from "./sentry";
 import { verifyStreamToken } from "../src/lib/meetings/rt-token";
+import { silenceGap } from "../src/lib/meetings/capture-rules";
 import { db, schema } from "../src/server/db";
 import { meetingAccess } from "../src/server/meetings/core";
 import { getSpeechProvider, type ProviderId } from "../src/server/meetings/providers";
 import { attendeeProfiles, nameSpeaker } from "../src/server/meetings/jobs";
-import { appendTranscriptSegments, heartbeatMeeting } from "../src/server/meetings/service";
+import { appendTranscriptSegments, heartbeatMeeting, reportCaptureGap } from "../src/server/meetings/service";
 import type { LiveSession, SttSegment } from "./stt";
 
 type Channel = "mic" | "tab";
@@ -44,6 +45,9 @@ type ChannelState = {
   /** [recording ms, wall ms] marks, for the live-text delay. */
   marks: [number, number][];
   closing: boolean;
+  /** Wall time of the last frame (null: none since the start, a resume or a reconnect) and whether a 5 s silence gap is already recorded. */
+  lastWall: number | null;
+  silent: boolean;
 };
 type Room = { workspaceId: string; meetingId: string; recordingId: string; mode: string; language: "en" | "hi" | "hinglish"; provider: ProviderId; watchers: Set<WebSocket>; capture: WebSocket | null; channels: Partial<Record<Channel, ChannelState>> };
 const rooms = new Map<string, Room>();
@@ -142,7 +146,7 @@ async function saveFinals(room: Room, ch: Channel, st: ChannelState, segs: SttSe
 }
 
 function channelState(room: Room, ch: Channel): ChannelState {
-  return (room.channels[ch] ??= { session: null, opening: null, atMs: 0, sessionBase: 0, held: [], heldMs: 0, tries: 0, marks: [], closing: false });
+  return (room.channels[ch] ??= { session: null, opening: null, atMs: 0, sessionBase: 0, held: [], heldMs: 0, tries: 0, marks: [], closing: false, lastWall: null, silent: false });
 }
 
 function onFrame(room: Room, data: Buffer) {
@@ -151,6 +155,13 @@ function onFrame(room: Room, data: Buffer) {
   const pcm = new Uint8Array(data.buffer, data.byteOffset + 1, data.byteLength - 1);
   const st = channelState(room, ch);
   if (st.closing) return;
+  const now = Date.now();
+  if (st.silent && st.lastWall !== null) {
+    const g = silenceGap(st.lastWall, st.atMs, now);
+    if (g) void reportCaptureGap(null, room.recordingId, { channel: ch, ...g, reason: "network" }).catch(() => undefined);
+  }
+  st.silent = false;
+  st.lastWall = now;
   st.atMs += pcm.byteLength / BYTES_PER_MS;
   st.marks.push([st.atMs, Date.now()]);
   if (st.marks.length > 600) st.marks.splice(0, st.marks.length - 600);
@@ -180,7 +191,22 @@ async function flush(room: Room) {
 }
 
 function reopen(room: Room) {
-  for (const st of Object.values(room.channels)) if (st) st.closing = false;
+  for (const st of Object.values(room.channels)) if (st) (st.closing = false, (st.lastWall = null), (st.silent = false));
+}
+
+/** Spec Recording logic 4: no frames for 5 s on a channel that was sending is a gap (the safety copy fills it after Stop). */
+function checkSilence() {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    if (!room.capture || room.capture.readyState !== room.capture.OPEN) continue;
+    for (const [ch, st] of Object.entries(room.channels) as [Channel, ChannelState][]) {
+      if (!st || st.closing || st.silent || st.lastWall === null) continue;
+      const g = silenceGap(st.lastWall, st.atMs, now);
+      if (!g) continue;
+      st.silent = true;
+      void reportCaptureGap(null, room.recordingId, { channel: ch, ...g, reason: "network" }).catch(() => undefined);
+    }
+  }
 }
 
 async function onConnection(ws: WebSocket, req: IncomingMessage) {
@@ -228,6 +254,8 @@ async function onConnection(ws: WebSocket, req: IncomingMessage) {
           void old.finish().catch(() => old.close());
         }
         st.atMs = at;
+        st.lastWall = null; // the browser reports its own gap for a dropped link
+        st.silent = false;
       }
     else if (msg.type === "ping") void heartbeatMeeting(room.meetingId);
     else if (msg.type === "pause" || msg.type === "stop") void flush(room).then(() => broadcast(room, { type: "status", state: msg.type === "pause" ? "paused" : "stopped" }));
@@ -248,6 +276,7 @@ export function startRealtime(port = Number(process.env.REALTIME_PORT ?? 1235), 
   const server = createServer((_, res) => res.writeHead(404).end());
   const wss = new WebSocketServer({ server, maxPayload: 1 << 20 });
   wss.on("connection", (ws, req) => void onConnection(ws, req).catch((e) => (Sentry.captureException(e, { tags: { service: "realtime" } }), ws.close(1011, "Server error"))));
+  setInterval(checkSilence, 1000).unref();
   setInterval(() => {
     const now = Date.now();
     for (const [t, exp] of usedTokens) if (exp < now) usedTokens.delete(t);

@@ -2,8 +2,9 @@
 /*
  * 7.3 transcript (MT-2, MT-9, MT-17): one list for the live view and the finished meeting. Final lines with speaker and
  * time, grey partial text while live, grey bars for gaps, thin lines for pauses. Live: follows the newest line until
- * the person scrolls up ("Jump to live"). Finished: search, click a line to fix it (Enter saves, Escape cancels),
+ * the person scrolls up ("Jump to latest"). Finished: search, click a line to fix it (Enter saves, Escape cancels),
  * Undo edit, show hidden echo lines. "Who is this?" on a speaker name. Times seek the audio when there is some.
+ * Per-person view options kept in the browser (MT-2, MT-17): text size, auto-scroll, timestamps, show edits.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { assignSpeaker, assignSpeakerByName, editSegment, revertSegment } from "@/server/meeting-actions";
@@ -13,6 +14,10 @@ import { Popover } from "@/components/ui/Popover";
 import { cx } from "@/components/ui/cx";
 import { IconChevronDown, IconChevronUp, IconPlus, IconSearch } from "@/components/ui/icons";
 import { act, fmtTime, GAP_REASON, type Gap, type Pause, type Segment } from "./shared";
+
+const PREFS_KEY = "pbs.transcript.prefs";
+type Prefs = { large: boolean; autoScroll: boolean; times: boolean; edits: boolean };
+const DEFAULT_PREFS: Prefs = { large: false, autoScroll: true, times: true, edits: true };
 
 export type LivePartial = { channel: string; text: string; startMs: number };
 
@@ -55,6 +60,25 @@ function highlight(text: string, q: string): ReactNode {
 export function Transcript(p: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
+  const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
+  useEffect(() => {
+    try {
+      setPrefs({ ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") });
+    } catch {
+      /* keep the defaults */
+    }
+  }, []);
+  const setPref = (k: keyof Prefs, v: boolean) =>
+    setPrefs((cur) => {
+      const next = { ...cur, [k]: v };
+      try {
+        localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+      } catch {
+        /* private mode: the choice lasts until reload */
+      }
+      return next;
+    });
+  const text = prefs.large ? "text-lg" : "text-base";
   const [q, setQ] = useState(p.initialQuery ?? "");
   const [hit, setHit] = useState(0);
   const [editing, setEditing] = useState<string | null>(null);
@@ -86,8 +110,11 @@ export function Transcript(p: Props) {
 
   // Live: keep the newest line in view while following.
   useEffect(() => {
-    if (p.live && follow && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [p.live, follow, p.segments.length, p.partials]);
+    const el = box.current;
+    if (!p.live || !el) return;
+    if (follow && prefs.autoScroll) el.scrollTop = el.scrollHeight;
+    else setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 48); // auto-scroll off: new lines may push the end out of view
+  }, [p.live, follow, prefs.autoScroll, p.segments.length, p.partials]);
 
   useEffect(() => {
     if (!p.focus) return;
@@ -118,6 +145,21 @@ export function Transcript(p: Props) {
 
   return (
     <div className={cx("relative flex min-h-0 flex-col", p.className)}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-2 text-sm text-ink-3">
+        <span role="group" aria-label="Text size" className="flex rounded-sm border border-line p-px">
+          {(["Normal", "Large"] as const).map((l) => (
+            <button key={l} type="button" aria-pressed={prefs.large === (l === "Large")} onClick={() => setPref("large", l === "Large")} className={cx("h-6 rounded-xs px-2 text-xs", prefs.large === (l === "Large") ? "bg-hover font-medium text-ink" : "hover:text-ink")}>
+              {l}
+            </button>
+          ))}
+        </span>
+        {([["autoScroll", "Auto-scroll"], ["times", "Show timestamps"], ...(p.live ? [] : [["edits", "Show edits"]])] as [keyof Prefs, string][]).map(([k, l]) => (
+          <label key={k} className="flex items-center gap-1.5">
+            <input type="checkbox" checked={prefs[k]} onChange={(e) => setPref(k, e.target.checked)} className="accent-(--color-accent)" />
+            {l}
+          </label>
+        ))}
+      </div>
       {!p.live ? (
         <div className="flex flex-wrap items-center gap-2 pb-3">
           <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-sm border border-line-input bg-field px-2 text-sm focus-within:border-accent">
@@ -198,7 +240,7 @@ export function Transcript(p: Props) {
                   s.isSuppressed && "opacity-50",
                 )}
               >
-                <button
+                {prefs.times ? <button
                   type="button"
                   disabled={!p.onSeek}
                   onClick={() => p.onSeek?.(s.startMs)}
@@ -206,7 +248,7 @@ export function Transcript(p: Props) {
                   aria-label={p.onSeek ? `Play from ${clock(s.startMs)}` : undefined}
                 >
                   {clock(s.startMs)}
-                </button>
+                </button> : null}
                 <div className="min-w-0 flex-1">
                   {showName ? <Speaker label={s.speakerLabel} name={p.nameOf(s.speakerLabel)} {...p} /> : null}
                   {isEditing ? (
@@ -221,7 +263,7 @@ export function Transcript(p: Props) {
                           if (e.key === "Escape") setEditing(null);
                         }}
                         aria-label="Line text"
-                        className="w-full resize-none rounded-sm border border-accent bg-field px-2 py-1 text-base text-ink outline-none"
+                        className={cx("w-full resize-none rounded-sm border border-accent bg-field px-2 py-1 text-ink outline-none", text)}
                       />
                       <span className="flex gap-1.5">
                         <Button size="sm" variant="primary" onClick={() => void save(s)}>Save</Button>
@@ -229,13 +271,13 @@ export function Transcript(p: Props) {
                       </span>
                     </div>
                   ) : p.canEdit && !s.isSuppressed ? (
-                    <button type="button" onClick={() => (setEditing(s.id), setDraft(s.text))} className="w-full cursor-text rounded-xs text-left text-base text-ink hover:bg-hover/60" title="Click to fix this line">
+                    <button type="button" onClick={() => (setEditing(s.id), setDraft(s.text))} className={cx("w-full cursor-text rounded-xs text-left text-ink hover:bg-hover/60", text)} title="Click to fix this line">
                       {highlight(s.text, q)}
                     </button>
                   ) : (
-                    <p className="text-base text-ink">{highlight(s.text, q)}</p>
+                    <p className={cx("text-ink", text)}>{highlight(s.text, q)}</p>
                   )}
-                  {s.edited && !isEditing ? (
+                  {s.edited && !isEditing && prefs.edits ? (
                     <span className="mt-0.5 flex items-center gap-2 text-xs text-ink-3">
                       edited
                       {p.canEdit ? <button type="button" onClick={() => void undo(s)} className="rounded-xs hover:text-ink hover:underline">Undo edit</button> : null}
@@ -260,8 +302,8 @@ export function Transcript(p: Props) {
             ?.filter((x) => x.text)
             .map((x) => (
               <li key={`partial-${x.channel}`} className="mt-2 flex gap-3 px-2 py-1">
-                <span className="w-12 shrink-0 pt-0.5 text-xs text-ink-4 num">{clock(x.startMs)}</span>
-                <p className="min-w-0 flex-1 text-base text-ink-3 italic">{x.text}</p>
+                {prefs.times ? <span className="w-12 shrink-0 pt-0.5 text-xs text-ink-4 num">{clock(x.startMs)}</span> : null}
+                <p className={cx("min-w-0 flex-1 text-ink-3 italic", text)}>{x.text}</p>
               </li>
             ))}
         </ol>
@@ -269,10 +311,14 @@ export function Transcript(p: Props) {
       {p.live && !follow ? (
         <button
           type="button"
-          onClick={() => setFollow(true)}
+          onClick={() => {
+            setFollow(true);
+            const el = box.current;
+            if (el) el.scrollTop = el.scrollHeight;
+          }}
           className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-accent px-3 py-1 text-sm font-medium text-accent-ink shadow-md pop-in"
         >
-          Jump to live
+          Jump to latest
         </button>
       ) : null}
     </div>

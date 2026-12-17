@@ -19,7 +19,8 @@ import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { Transcript, type LivePartial } from "../meeting/Transcript";
 import { Notetaker } from "../meeting/Notetaker";
 import { Page, SidePanel, useWide } from "../meeting/Panel";
-import { RecordingPill } from "./RecordingPill";
+import { RecordingPill, type Mics } from "./RecordingPill";
+import { needsStopConfirm } from "@/lib/meetings/capture-rules";
 import type { NotesHandle } from "../meeting/Notes";
 import { act, LANGUAGES, speakerNamer, type Gap, type Pause, type Segment, type View } from "../meeting/shared";
 import { acquireCallAudio, acquireCapture, takePendingCapture, type CaptureMode } from "./capture";
@@ -52,6 +53,9 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
   const [callMsg, setCallMsg] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [wakeHeld, setWakeHeld] = useState(true);
+  const [micList, setMicList] = useState<Mics["devices"]>([]);
+  const [micId, setMicId] = useState("");
   const wide = useWide();
   const [panelPick, setPanelOpen] = useState<boolean | null>(null);
   const panelOpen = panelPick ?? wide; // open beside the notes on wide screens, a sheet on demand elsewhere
@@ -110,6 +114,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
       onSocket,
       onBacklog: setBacklog,
       onTrackEnded: setLost,
+      onWake: setWakeHeld,
     });
     recorder.current = r;
     setCapturing(true);
@@ -165,6 +170,36 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
       setCallOn(true);
     } catch (e) {
       setCallMsg((e as Error).message);
+    }
+  };
+
+  // Microphone choices: listed while recording, refreshed when a device is plugged in or out.
+  useEffect(() => {
+    if (!capturing || !navigator.mediaDevices?.enumerateDevices) return;
+    const list = async () => {
+      const all = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === "audioinput" && d.deviceId);
+      setMicList(all.map((d, i) => ({ id: d.deviceId, label: d.label || `Microphone ${i + 1}` })));
+      setMicId(recorder.current?.micDeviceId() ?? "");
+    };
+    void list();
+    navigator.mediaDevices.addEventListener("devicechange", list);
+    return () => navigator.mediaDevices.removeEventListener("devicechange", list);
+  }, [capturing]);
+
+  /** The new microphone is opened first and swapped in, so nothing is lost; the old one is released after. */
+  const switchMic = async (id: string) => {
+    if (!recorder.current || id === micId) return;
+    try {
+      await recorder.current.reattach("mic", (await acquireCapture("in_person", id)).mic);
+      setMicId(id);
+      setLost((l) => (l === "mic" ? null : l));
+      try {
+        localStorage.setItem("pbs.mic", id);
+      } catch {
+        /* not remembered */
+      }
+    } catch (e) {
+      fail((e as Error).message);
     }
   };
 
@@ -273,6 +308,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
         </Notice>
       ) : null}
       {conn ? <Notice tone="quiet">{conn.text}</Notice> : null}
+      {capturing && (!wakeHeld || (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches)) ? <Notice tone="quiet">Keep this screen on while recording.</Notice> : null}
     </div>
   );
 
@@ -330,13 +366,13 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
         </div>
       </Page>
 
-      <RecordingPill paused={paused} ms={now ? elapsed : null} levels={capturing ? levelList : []} canControl={capturing || owner} canPause={capturing} onPause={() => void togglePause()} onStop={() => setConfirmStop(true)} />
+      <RecordingPill paused={paused} ms={now ? elapsed : null} levels={capturing ? levelList : []} canControl={capturing || owner} canPause={capturing} onPause={() => void togglePause()} mics={capturing && micList.length > 1 ? { devices: micList, current: micId, onPick: (id) => void switchMic(id) } : undefined} onStop={() => (needsStopConfirm(elapsed) ? setConfirmStop(true) : void stop())} />
 
       <Dialog
         open={confirmStop}
         onOpenChange={(o) => !stopping && setConfirmStop(o)}
         title="Stop the recording?"
-        description={elapsed < 30_000 ? "This meeting is under 30 seconds long. It may be too short to summarise." : "The transcript is finished and your notes and the summary are written next. You can't resume after stopping."}
+        description="This meeting is under 30 seconds long. It may be too short to summarise."
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirmStop(false)} disabled={stopping}>Keep recording</Button>

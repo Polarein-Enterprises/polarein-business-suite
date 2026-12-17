@@ -131,6 +131,8 @@ export type RecorderEvents = {
   /** Safety-copy pieces not yet stored on the server. */
   onBacklog(n: number): void;
   onTrackEnded(channel: Channel): void;
+  /** Whether the screen wake lock is held (false: unsupported or refused), after each request. */
+  onWake?(held: boolean): void;
 };
 
 export class LiveRecorder {
@@ -192,6 +194,9 @@ export class LiveRecorder {
     void this.lockScreen();
     document.addEventListener("visibilitychange", this.onVisible);
   }
+
+  /** The microphone in use, for the device picker. */
+  micDeviceId = () => this.pipes.mic?.stream.getAudioTracks()[0]?.getSettings().deviceId;
 
   channels = () => Object.keys(this.pipes) as Channel[];
 
@@ -305,8 +310,9 @@ export class LiveRecorder {
     try {
       this.wake = await (navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock?.request("screen") ?? null;
     } catch {
-      /* not allowed or not supported */
+      this.wake = null; // not allowed or not supported
     }
+    this.ev.onWake?.(this.wake !== null);
   }
 
   // ponytail: the safety-copy backlog lives in memory, not IndexedDB, so a closed tab loses unsent pieces; add IndexedDB with recoverInterruptedMeeting.
