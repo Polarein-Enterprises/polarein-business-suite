@@ -736,7 +736,7 @@ export const databaseForms = pgTable(
     notifyOwners: boolean("notify_owners").notNull().default(true),
     /** PRD forms: name in the list, who may open it, draft/open/closed, button text, redirect (https), limits, row template, people told. */
     name: text("name").notNull(),
-    access: text("access").notNull().default("public").$type<"members" | "public">(),
+    access: text("access").notNull().default("public").$type<"members" | "public" | "chosen">(),
     status: text("status").notNull().default("open").$type<"draft" | "open" | "closed">(),
     submitLabel: text("submit_label").notNull().default("Submit"),
     redirectUrl: text("redirect_url"),
@@ -746,6 +746,10 @@ export const databaseForms = pgTable(
     rowTemplateId: uuid("row_template_id").references(() => rowTemplates.id, { onDelete: "set null" }),
     notifyUserIds: uuid("notify_user_ids").array().notNull().default(sql`'{}'::uuid[]`),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    /** Scheduled opening (migration 7.2-forms-schedule): next time it opens by itself, how it repeats, and the chosen people. */
+    opensAt: timestamp("opens_at", { withTimezone: true }),
+    opensRepeat: text("opens_repeat").$type<"daily" | "weekly" | "monthly">(),
+    chosenUserIds: uuid("chosen_user_ids").array().notNull().default(sql`'{}'::uuid[]`),
     createdBy: uuid("created_by").notNull().references(() => users.id),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

@@ -31,7 +31,7 @@ export default async function PublicFormPage({ params }: { params: Promise<{ tok
     <div className="min-h-dvh bg-canvas text-ink">
       <div className="flex h-11 items-center justify-between gap-4 border-b border-line px-4 text-sm text-ink-3">
         <span className="min-w-0 truncate">{form.tableTitle || "Form"}</span>
-        <span className="shrink-0">{form.access === "public" ? "Anyone with the link" : "Signed-in members"}</span>
+        <span className="shrink-0">{form.access === "public" ? "Anyone with the link" : form.access === "chosen" ? "Chosen people" : "Signed-in members"}</span>
       </div>
       <main className="mx-auto w-full max-w-[640px] px-4 pt-10 pb-24 sm:px-6 sm:pt-16">
         <PublicFormClient {...form} />

@@ -3,6 +3,8 @@
  */
 import { z } from "zod";
 import { cleanValue } from "./db-props";
+import { nextOccurrence } from "./recurrence";
+import { dateIn } from "./views/apply";
 import { isMore } from "./props/more";
 import { REGISTRY } from "./props/registry";
 import type { Prop } from "./props/types";
@@ -43,7 +45,10 @@ export const formUpdateSchema = z.object({
   enabled: z.boolean().optional(),
   notifyOwners: z.boolean().optional(),
   status: z.enum(["draft", "open", "closed"]).optional(),
-  access: z.enum(["members", "public"]).optional(),
+  access: z.enum(["members", "public", "chosen"]).optional(),
+  chosenUserIds: z.array(z.uuid()).max(100, "Choose at most 100 people.").optional(),
+  opensAt: z.string().datetime({ offset: true }).nullable().optional(),
+  opensRepeat: z.enum(["daily", "weekly", "monthly"]).nullable().optional(),
   submitLabel: z.string().trim().min(1, "Give the button some text.").max(30).optional(),
   redirectUrl: httpsUrl.nullable().optional(),
   acceptUntil: z.string().datetime({ offset: true }).nullable().optional(),
@@ -147,8 +152,9 @@ export function isHoneypotTripped(value: unknown): boolean {
 const UNSUPPORTED_FORM_TYPES = new Set(["person", "formula", "rollup", "relation", "button", "subtable", "created_time", "created_by", "edited_time", "edited_by", "unique_id", "verification", "approval", "sla", "status_history", "signature", "vote"]);
 
 /** Person questions only on members forms (a public link would list the workspace's people). */
-export function isFormEligibleProp(prop: Pick<Prop, "type">, access: "members" | "public" = "public"): boolean {
-  return (prop.type === "person" && access === "members") || !UNSUPPORTED_FORM_TYPES.has(prop.type);
+export type FormAccess = "members" | "public" | "chosen";
+export function isFormEligibleProp(prop: Pick<Prop, "type">, access: FormAccess = "public"): boolean {
+  return (prop.type === "person" && access !== "public") || !UNSUPPORTED_FORM_TYPES.has(prop.type);
 }
 
 /**
@@ -171,7 +177,7 @@ export function buildFormRowPayload(input: {
   submitted: Record<string, unknown>;
   uploadedFiles: Record<string, { name: string; url: string }[]>;
   todayISO: string;
-  access?: "members" | "public";
+  access?: FormAccess;
 }): { ok: true; title: string; cells: Record<string, unknown> } | { ok: false; error: string } {
   const propMap = new Map(input.props.map((p) => [p.id, p]));
   const titleProp = input.props.find((p) => p.type === "title");
@@ -227,4 +233,25 @@ export function buildFormRowPayload(input: {
   }
 
   return { ok: true, title: rowTitle, cells };
+}
+
+const TZ = "Asia/Kolkata";
+const REPEAT_FREQ = { daily: "day", weekly: "week", monthly: "month" } as const;
+/**
+ * The next time a scheduled form opens after `after`: the same India wall time on the next day, week or month
+ * (recurrence.ts maths; the 31st falls back to a month's last day). Null when it doesn't repeat. India has no DST, so the offset is fixed.
+ */
+export function nextOpening(opensAt: Date, repeat: keyof typeof REPEAT_FREQ | null, after: Date): Date | null {
+  if (!repeat) return null;
+  const start = dateIn(opensAt, TZ);
+  const clock = opensAt.getTime() - Date.parse(`${start}T00:00:00+05:30`);
+  const series = { rule: { freq: REPEAT_FREQ[repeat], interval: 1 }, start } as const;
+  let day: string | null = start;
+  for (let i = 0; i < 4000; i++) {
+    day = nextOccurrence(series, day);
+    if (!day) return null;
+    const at = new Date(Date.parse(`${day}T00:00:00+05:30`) + clock);
+    if (at > after) return at;
+  }
+  return null;
 }
