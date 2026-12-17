@@ -7,7 +7,7 @@ import { PLATFORM_IDS } from "../integrations";
 
 export const RETENTION_DAYS = [7, 14, 30, 60, 90, 180, 365] as const;
 export const DEFAULT_CONSENT =
-  "This meeting will be recorded and turned into a transcript and notes. Please tell everyone who is here or on the call. The audio is kept for {days} days and then deleted once the owner or an Admin confirms. The transcript and notes are kept.";
+  "This meeting will be recorded and turned into a transcript and notes. Please tell everyone who is here or on the call. The audio is deleted as soon as the transcript is ready. Only the transcript and notes are kept.";
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
 export const STT_PROVIDERS = ["whisper", "dev-fake"] as const;
 export type SttProviderId = (typeof STT_PROVIDERS)[number];

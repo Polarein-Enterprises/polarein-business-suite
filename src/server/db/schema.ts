@@ -996,6 +996,7 @@ export const meetings = pgTable(
     consentVersion: integer("consent_version"),
     consentText: text("consent_text"),
     summaryStatus: text("summary_status").notNull().default("none").$type<JobStatus>(),
+    summaryProgress: text("summary_progress"),
     transcriptEditedSinceSummary: boolean("transcript_edited_since_summary").notNull().default(false),
     actionItemsTotal: smallint("action_items_total").notNull().default(0),
     actionItemsSent: smallint("action_items_sent").notNull().default(0),

@@ -11,7 +11,7 @@ import { numberedNotes } from "./enhance";
 import { clock } from "./transcript";
 import type { NoteKind } from "./notes";
 
-export const PROMPT_VERSION = "meeting-notes-4";
+export const PROMPT_VERSION = "meeting-notes-5";
 export const MAX_POINTS = 500;
 export const MAX_ACTIONS = 500;
 export const MAX_HEADLINES = 6;
@@ -203,7 +203,7 @@ export function systemBlocks(f: MeetingFacts, transcript: string, allNotes: { au
   ];
 }
 
-export function notesRequest(model: string, system: ReturnType<typeof systemBlocks>, notesOnly: boolean) {
+export function notesRequest(model: string, system: ReturnType<typeof systemBlocks>, notesOnly: boolean, part?: { n: number; of: number }) {
   return {
     model,
     tool: NOTES_TOOL.name,
@@ -215,7 +215,7 @@ export function notesRequest(model: string, system: ReturnType<typeof systemBloc
     messages: [
       {
         role: "user" as const,
-        content: `Call the ${NOTES_TOOL.name} tool: a title, 3 to 6 headlines (the summary${notesOnly ? ", written from the notes only: say so in the first bullet" : ""}), every action item with owner and due date as said, every decision, any open questions, and the exhaustive chronological key facts (about 0.7 per minute of conversation).`,
+        content: `Call the ${NOTES_TOOL.name} tool: a title, 3 to 6 headlines (the summary${notesOnly ? ", written from the notes only: say so in the first bullet" : ""}), every action item with owner and due date as said, every decision, any open questions, and the exhaustive chronological key facts (about 0.7 per minute of conversation).${part ? ` The transcript is part ${part.n} of ${part.of} of a longer meeting; the parts are merged afterwards, so write notes for this part only.` : ""}`,
       },
     ],
   };

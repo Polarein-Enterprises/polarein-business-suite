@@ -12,6 +12,7 @@ import { fallbackContent, planErrors, planToContent, type NoteBlock } from "../.
 import { NOTE_KINDS, pickNoteKind, type NoteKind } from "../../lib/meetings/notes";
 import { enhanceRetryDelay } from "../../lib/meetings/enhance";
 import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, PROMPT_VERSION, systemBlocks, transcriptLines, type MeetingFacts } from "../../lib/meetings/prompt";
+import { mergeNotes, splitParts, withRetries } from "../../lib/meetings/parts";
 import { notesBlocks } from "../../lib/meetings/notes-page";
 import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
 import { cleanValue } from "../../lib/props/registry";
@@ -20,8 +21,8 @@ import { setChecks } from "../../lib/meetings/action-blocks";
 import { appendBlocks, withDoc, type AppendBlock } from "../collab-append";
 import { db, schema } from "../db";
 import { loadProps, nextRowNumbers, recompute } from "../table-engine";
-import { aiConfigured, callTool, ClaudeError } from "./ai";
-import { enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
+import { aiConfigured, callTool, ClaudeError, type ClaudeUsage } from "./ai";
+import { adminIds, enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
 
 const { teamspaces, meetings, meetingAttendees, meetingNotes, meetingSummaries, meetingActionItems, meetingTaskTargets, meetingTemplates, transcripts, transcriptSegments, pages, users } = schema;
 const uuid = z.uuid();
@@ -59,7 +60,8 @@ async function contextFor(meetingId: string, kindOverride?: string | null) {
         .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id))
     : [];
   const owners = new Map(attendees.filter((a) => a.speakerLabel).map((a) => [a.speakerLabel!, a.displayName]));
-  const lines = transcriptLines(segs.map((s) => ({ id: s.id, startMs: s.startMs, speaker: speakerName(s.label, owners, m.mode, owner?.name), text: s.text })));
+  const promptSegs = segs.map((s) => ({ id: s.id, startMs: s.startMs, endMs: s.endMs, speaker: speakerName(s.label, owners, m.mode, owner?.name), text: s.text }));
+  const lines = transcriptLines(promptSegs);
   // The linked page's title, unless it sits under a restricted page (salary tables) or the owner can't see it.
   const linked = m.linkedPageId && owner ? await pageLevel(owner, m.linkedPageId) : null;
   const [tpl] = m.templateId ? await db.select({ kind: meetingTemplates.noteKind, name: meetingTemplates.name }).from(meetingTemplates).where(eq(meetingTemplates.id, m.templateId)) : [];
@@ -83,7 +85,7 @@ async function contextFor(meetingId: string, kindOverride?: string | null) {
   const system = systemBlocks(facts, lines.text, noteTexts);
   const speechMs = segs.reduce((n, s) => n + (s.endMs - s.startMs), 0);
   const inputHash = createHash("sha256").update(JSON.stringify([settings.summaryModel, PROMPT_VERSION, system])).digest("hex");
-  return { m, attendees, transcript, segs, refs: lines.refs, notes, facts, system, settings, speechMs, inputHash, title: page?.title ?? "" };
+  return { m, attendees, transcript, segs, promptSegs, noteTexts, refs: lines.refs, notes, facts, system, settings, speechMs, inputHash, title: page?.title ?? "" };
 }
 
 /* Summary ------------------------------------------------------------------------------------------------ */
@@ -147,17 +149,33 @@ export async function runSummary(summaryId: string, attempt: number) {
   const ctx = await contextFor(s.meetingId, s.noteKind);
   try {
     if (!ctx.segs.length && !ctx.notes.some((x) => x.n.plainText.trim())) throw new ClaudeError("Not enough conversation to summarize.", false);
-    const { input, usage } = await callTool(ctx.m.workspaceId, notesRequest(s.model, ctx.system, ctx.facts.notesOnly));
-    let parsed: ReturnType<typeof parseNotes>;
-    try {
-      parsed = parseNotes(input, ctx.refs);
-    } catch (e) {
-      throw new ClaudeError(`The AI answer didn't fit: ${(e as Error).message}`, true);
+    const parts = splitParts(ctx.promptSegs);
+    const results: { parsed: ReturnType<typeof parseNotes>; usage: ClaudeUsage }[] = [];
+    for (const [i, part] of (parts.length > 1 ? parts : [null]).entries()) {
+      const progress = part ? `part ${i + 1} of ${parts.length}` : null;
+      await db.update(meetings).set({ summaryProgress: progress }).where(eq(meetings.id, s.meetingId));
+      const lines = part ? transcriptLines(part) : null;
+      const system = lines ? systemBlocks(ctx.facts, lines.text, ctx.noteTexts) : ctx.system;
+      const refs = lines?.refs ?? ctx.refs;
+      // Each part is tried again on its own, so a failure in part 3 doesn't redo parts 1 and 2.
+      results.push(
+        await withRetries(async () => {
+          const { input, usage } = await callTool(ctx.m.workspaceId, notesRequest(s.model, system, ctx.facts.notesOnly, part ? { n: i + 1, of: parts.length } : undefined));
+          try {
+            return { parsed: parseNotes(input, refs), usage };
+          } catch (e) {
+            throw new ClaudeError(`The AI answer didn't fit: ${(e as Error).message}`, true);
+          }
+        }),
+      );
     }
+    const parsed = mergeNotes(results.map((r) => r.parsed));
+    const usage: ClaudeUsage = { input_tokens: results.reduce((n, r) => n + (r.usage.input_tokens ?? 0), 0), output_tokens: results.reduce((n, r) => n + (r.usage.output_tokens ?? 0), 0), cache_read_input_tokens: results.reduce((n, r) => n + (r.usage.cache_read_input_tokens ?? 0), 0) };
     await saveSummary(s, ctx, parsed, usage);
     await writeNotesPage(s.meetingId, ctx, parsed);
   } catch (e) {
     const err = e instanceof ClaudeError ? e : new ClaudeError("Writing the summary failed.", true);
+    await db.update(meetings).set({ summaryProgress: null }).where(eq(meetings.id, s.meetingId));
     if (err.retryable && attempt + 1 < 3) {
       await db.update(meetingSummaries).set({ status: "queued", error: err.message }).where(eq(meetingSummaries.id, s.id));
       await db.update(meetings).set({ summaryStatus: "queued" }).where(eq(meetings.id, s.meetingId));
@@ -166,7 +184,9 @@ export async function runSummary(summaryId: string, attempt: number) {
     await db.update(meetingSummaries).set({ status: "failed", error: err.message, finishedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
     const [cur] = await db.select({ id: meetingSummaries.id }).from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, s.meetingId), eq(meetingSummaries.isCurrent, true)));
     await db.update(meetings).set({ summaryStatus: cur ? "ready" : "failed" }).where(eq(meetings.id, s.meetingId));
-    await notify(db, { workspaceId: ctx.m.workspaceId, userIds: [ctx.m.ownerUserId], actorId: null, meetingId: s.meetingId, sourceId: `summary-failed:${s.id}`, subject: `The summary for ${ctx.title || "your meeting"} couldn't be written`, message: err.message });
+    // An account problem (credit, key, model) is for an Admin to fix, so they hear of it too (spec: out of credit).
+    const adminProblem = !err.retryable && /Admin should/.test(err.message);
+    await notify(db, { workspaceId: ctx.m.workspaceId, userIds: adminProblem ? [ctx.m.ownerUserId, ...(await adminIds(ctx.m.workspaceId))] : [ctx.m.ownerUserId], actorId: null, meetingId: s.meetingId, sourceId: `summary-failed:${s.id}`, subject: `The summary for ${ctx.title || "your meeting"} couldn't be written`, message: err.message });
   }
 }
 
@@ -260,7 +280,7 @@ async function saveSummary(s: typeof meetingSummaries.$inferSelect, ctx: Awaited
       await tx.insert(meetingActionItems).values({ meetingId: s.meetingId, summaryId: s.id, source: "ai", text: a.text, detail: a.detail, ownerUserId: owner, ownerName: a.ownerName, dueDate: a.dueDate, dueText: a.dueText, priority: a.priority, projectHint: a.projectHint, sourceStartMs: a.segmentIds.length ? (ctx.segs.find((x) => x.id === a.segmentIds[0])?.startMs ?? null) : null, sourceSegmentIds: a.segmentIds, position: pos });
     }
     await recount(tx, s.meetingId);
-    await tx.update(meetings).set({ summaryStatus: "ready", transcriptEditedSinceSummary: false, updatedAt: new Date() }).where(eq(meetings.id, s.meetingId));
+    await tx.update(meetings).set({ summaryStatus: "ready", summaryProgress: null, transcriptEditedSinceSummary: false, updatedAt: new Date() }).where(eq(meetings.id, s.meetingId));
     // Notes only: the summary is what finishes the meeting.
     await tx.update(meetings).set({ status: "ready" }).where(and(eq(meetings.id, s.meetingId), eq(meetings.status, "not_recorded")));
     const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, s.meetingId), ne(meetingActionItems.status, "dismissed")));
