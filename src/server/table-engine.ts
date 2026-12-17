@@ -23,6 +23,7 @@ import { deriveTitle, isDerived, parseTemplate, primaryOf } from "@/lib/title";
 import { calculate, compileFilter, type ViewCtx } from "@/lib/views/apply";
 import type { FilterGroup } from "@/lib/views/spec";
 import type { db as Db } from "./db";
+import { autoSnapshot } from "./table-versions";
 import { schema } from "./db";
 
 const { pages, databaseProps, users, rowLinks, objectLinks, teamspaces, pageShares } = schema;
@@ -308,6 +309,7 @@ export const TABLE_CHANNEL = "pbs_table";
  */
 export async function tableNotify(tx: Tx, tableId: string) {
   await tx.execute(sql`select pg_notify(${TABLE_CHANNEL}, ${tableId})`);
+  await autoSnapshot(tx, tableId); // table history: at most one version per 5 minutes
 }
 
 /** Ids of the cells' related-table columns a formula reads through a relation: [relationId, columnId] pairs. */

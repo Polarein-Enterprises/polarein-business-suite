@@ -33,7 +33,8 @@ import { cx } from "@/components/ui/cx";
 import type { GalleryEditor } from "@/components/editor/components/Gallery";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { RepeatMenu } from "./RepeatMenu";
-import { IconClose, IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import { TableHistoryPanel } from "@/components/page-tools/TableHistoryPanel";
+import { IconClock, IconClose, IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
 import { useMotionTokens } from "@/lib/motion";
 import type { Prop } from "@/lib/props/types";
 import { parentItemProp } from "@/lib/views/apply";
@@ -743,6 +744,7 @@ function Header({
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const [iconOpen, setIconOpen] = useState(false);
+  const [history, setHistory] = useState(false);
   const [, start] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const sep = <span className="text-ink-3">/</span>;
@@ -828,6 +830,11 @@ function Header({
                   <IconTable size={15} /> Save as template…
                 </DM.Item>
                 {!readOnly ? (
+                  <DM.Item className={itemClass} onSelect={() => setHistory(true)}>
+                    <IconClock size={15} /> Page history
+                  </DM.Item>
+                ) : null}
+                {!readOnly ? (
                   <>
                     <DM.Item className={itemClass} onSelect={onToggleLock}>
                       <IconLock size={15} /> {locked ? "Unlock database" : "Lock database"}
@@ -861,6 +868,7 @@ function Header({
           </DM.Root>
         </span>
       </div>
+      {readOnly ? null : <TableHistoryPanel tableId={page.id} open={history} onOpenChange={setHistory} locked={locked} onRestored={() => router.refresh()} />}
       <header className="flex flex-col gap-3 pt-4">
         <RP.Root open={iconOpen} onOpenChange={(o) => setIconOpen(o && !readOnly)}>
           <RP.Trigger asChild>

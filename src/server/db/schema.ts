@@ -314,6 +314,21 @@ export const dbTemplates = pgTable("db_templates", {
   createdAt: createdAt(),
 });
 
+/** 7.2 table history (docs/migrations/7.2-table-versions.sql): a table's columns, views, rows and links at a moment (src/server/table-versions.ts). */
+export const tableVersions = pgTable(
+  "table_versions",
+  {
+    id: id(),
+    databasePageId: uuid("database_page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    snapshot: jsonb("snapshot").$type<Record<string, unknown>>().notNull(),
+    label: text("label"),
+    auto: boolean("auto").notNull().default(true),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("table_versions_db").on(t.databasePageId, t.createdAt)],
+);
+
 /* 7.1 page history and templates --------------------------------------- */
 
 /**
