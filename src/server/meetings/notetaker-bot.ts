@@ -36,7 +36,7 @@ export function mapVexaStatus(status: string | undefined, data: Record<string, u
     case "needs_help":
       return { state: "failed", reason: "The bot needs someone to help it past a sign-in or a check." };
     case "failed": {
-      const why = (data?.error_details ?? data?.last_error ?? data?.failure_reason) as unknown;
+      const why = (data?.error_details ?? data?.last_error ?? data?.failure_reason ?? data?.reason) as unknown;
       return { state: "failed", reason: (typeof why === "string" ? why : why ? JSON.stringify(why) : "The bot couldn't join the call.").slice(0, 300) };
     }
     default:

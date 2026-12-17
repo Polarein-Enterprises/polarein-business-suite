@@ -5,7 +5,7 @@
  * VEXA_AUTO=1 turns it on, VEXA_DIR (checkout, default /Users/aman/vexa), VEXA_PROJECT (compose project, default
  * vexa-v012, as in Vexa's Makefile), VEXA_START_BEFORE_MIN (10), VEXA_STOP_IDLE_MIN (15).
  * Only Vexa's own compose project is touched: `up -d --no-build` and `stop` (containers and data stay, nothing is pulled
- * or rebuilt). Never prunes, never quits Docker Desktop.
+ * or rebuilt). Never prunes, never quits Docker.
  */
 import { execFile } from "node:child_process";
 
@@ -92,15 +92,15 @@ export const shellRunner: Runner = (cmd, args, { cwd, timeoutMs }) =>
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const composeArgs = (c: Pick<VexaCfg, "project">, ...rest: string[]) => ["compose", "-p", c.project, "-f", "docker-compose.yml", ...rest];
 
-/** Starts Docker Desktop if needed, brings Vexa's existing containers up, waits for the gateway. Throws with the reason. */
+/** Starts Docker (colima if installed, else Docker Desktop) if needed, brings Vexa's existing containers up, waits for the gateway. Throws with the reason. */
 export async function startVexa(cfg: VexaCfg, d: { run?: Runner; probe?: () => Promise<Probe>; wait?: (ms: number) => Promise<unknown>; dockerWaitMs?: number; healthWaitMs?: number } = {}) {
   const run = d.run ?? shellRunner, probe = d.probe ?? probeVexa, wait = d.wait ?? sleep;
   const dockerWait = d.dockerWaitMs ?? 180_000, healthWait = d.healthWaitMs ?? 180_000;
   if ((await run("docker", ["info"], { timeoutMs: 20_000 })).code !== 0) {
-    await run("open", ["-a", "Docker"], { timeoutMs: 20_000 });
+    if ((await run("colima", ["start"], { timeoutMs: 180_000 })).code !== 0) await run("open", ["-a", "Docker"], { timeoutMs: 20_000 });
     let ok = false;
     for (let t = 0; t < dockerWait && !ok; t += 5000) ((await wait(5000)), (ok = (await run("docker", ["info"], { timeoutMs: 20_000 })).code === 0));
-    if (!ok) throw new Error("Docker Desktop did not start in time.");
+    if (!ok) throw new Error("Docker did not start in time.");
   }
   const up = await run("docker", composeArgs(cfg, "up", "-d", "--no-build"), { cwd: `${cfg.dir}/deploy/compose`, timeoutMs: 180_000 });
   if (up.code !== 0) throw new Error(`docker compose up failed: ${up.out.trim().slice(-200)}`);

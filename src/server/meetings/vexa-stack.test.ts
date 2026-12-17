@@ -58,15 +58,30 @@ test("start: opens Docker when needed, runs compose up without build, waits for 
   const run: Runner = async (cmd, args, o) => {
     calls.push(`${cmd} ${args.join(" ")}${o.cwd ? ` @${o.cwd}` : ""}`);
     if (cmd === "open") dockerUp = true;
+    if (cmd === "colima") return { code: 1, out: "" };
     return { code: cmd === "docker" && args[0] === "info" && !dockerUp ? 1 : 0, out: "" };
   };
   let probes = 0;
   const probe = async (): Promise<Probe> => ({ up: ++probes >= 2, bots: 0 });
   await startVexa(cfg, { run, probe, wait: async () => undefined });
-  assert.deepEqual(calls, ["docker info", "open -a Docker", "docker info", "docker compose -p vexa-v012 -f docker-compose.yml up -d --no-build @/v/deploy/compose"]);
+  assert.deepEqual(calls, ["docker info", "colima start", "open -a Docker", "docker info", "docker compose -p vexa-v012 -f docker-compose.yml up -d --no-build @/v/deploy/compose"]);
   assert.equal(probes, 2);
   calls.length = 0;
   await stopVexa(cfg, run);
   assert.deepEqual(calls, ["docker compose -p vexa-v012 -f docker-compose.yml stop @/v/deploy/compose"]);
-  await assert.rejects(startVexa(cfg, { run: async () => ({ code: 1, out: "boom" }), probe, wait: async () => undefined, dockerWaitMs: 10_000 }), /Docker Desktop/);
+  await assert.rejects(startVexa(cfg, { run: async () => ({ code: 1, out: "boom" }), probe, wait: async () => undefined, dockerWaitMs: 10_000 }), /Docker did not start/);
+});
+
+test("start: colima is tried first and open is not called when colima works", async () => {
+  const cfg = vexaCfg({ VEXA_AUTO: "1", VEXA_API_URL: "http://v", VEXA_DIR: "/v" });
+  const cmds: string[] = [];
+  let up = false;
+  const run: Runner = async (cmd, args) => {
+    cmds.push(cmd);
+    if (cmd === "colima") up = true;
+    return { code: cmd === "docker" && args[0] === "info" && !up ? 1 : 0, out: "" };
+  };
+  await startVexa(cfg, { run, probe: async () => ({ up: true, bots: 0 }), wait: async () => undefined });
+  assert.ok(cmds.includes("colima"));
+  assert.ok(!cmds.includes("open"));
 });
