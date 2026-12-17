@@ -387,7 +387,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
         {tab === "actions" ? <ActionItems view={view} people={people} startOf={startOf} onJump={jumpTo} notify={notify} fail={fail} /> : null}
         {tab === "transcript" ? <div className="flex h-[70dvh] min-h-[420px] flex-col">{transcriptPanel}</div> : null}
         {tab === "details" ? (
-          <div className="flex max-w-xl flex-col gap-6">
+          <div className="flex flex-col gap-6">
             {m.agenda || m.location || (canEdit && planned) ? <Agenda view={view} canEdit={canEdit} onChanged={refresh} fail={fail} /> : null}
             {m.status !== "cancelled" ? <JoinLink view={view} isAdmin={me.isAdmin} onChanged={refresh} fail={fail} /> : null}
             {m.status !== "cancelled" ? <Notetaker view={view} onChanged={refresh} fail={fail} /> : null}
@@ -457,7 +457,7 @@ function Agenda({ view, canEdit, onChanged, fail }: { view: View; canEdit: boole
       </div>
     );
   return (
-    <div className="flex max-w-2xl flex-col gap-4">
+    <div className="flex flex-col gap-4">
       <Extras m={m} />
       <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-2">
         Agenda
