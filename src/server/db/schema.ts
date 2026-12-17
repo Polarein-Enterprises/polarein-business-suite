@@ -1251,6 +1251,9 @@ export const meetingActionItems = pgTable(
     sentBy: uuid("sent_by").references(() => users.id),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     sendError: text("send_error"),
+    /** Ticked on the notes page or in the Action items tab (one list); not the same as sent to tasks. */
+    doneAt: timestamp("done_at", { withTimezone: true }),
+    doneBy: uuid("done_by").references(() => users.id),
     position: sortKey("position"),
     createdBy: uuid("created_by").references(() => users.id),
     createdAt: createdAt(),

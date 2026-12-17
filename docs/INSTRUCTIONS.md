@@ -298,6 +298,8 @@ Claude chose each default below without asking. Aman should confirm or change ea
 
 - **Keep as is** ("keep them all"): the 7.1 shortcut changes (block menu ⌥⌘/, shortcuts window ⌘/ with ? still working, slash menu sorted by group); the 16 Dec removals not named in the notes stay removed (Switch organisation, Invite teammates, Log out, desktop Add to Favorites); the attendee picker keeps both "Add everyone" and "Select all".
 
+- **18 Dec 2026, in chat:** "implement every logic of notes as the claudes note taker does". This overrides the earlier "not in the PRD" holds: ticking a checkbox on the notes page updates the Action items tab (and the reverse), and @names in the notes are real mention chips (only for attendees and workspace members; chips written by the notes generator never notify anyone). Regenerate keeps ticked items.
+
 ## 14. What was not captured
 
 - **Source.** 333 user messages were extracted from the PBS session transcripts, 14 and 15 Dec 2026, with `jq`. The output is `/private/tmp/claude-501/s/212776632223/scratchpad/user-messages.tsv`.
