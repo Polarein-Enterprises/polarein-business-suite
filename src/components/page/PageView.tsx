@@ -16,6 +16,8 @@ import { IconCommand, IconLock, IconStar, IconStarFilled } from "@/components/ui
 import { SHORTCUTS_EVENT } from "@/lib/shortcuts";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
+import { useAtMention } from "@/components/ui/AtMention";
+import { notifyTextMentions } from "@/server/mention-actions";
 import { CoverHero, HeroControls, PageCover, randomGalleryCover, type CoverValue } from "@/components/page-tools/Cover";
 import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButton";
 import { PageMenu, type SetOption } from "@/components/page-tools/PageMenu";
@@ -283,6 +285,8 @@ function PageViewInner({
   const width = { default: "max-w-[720px]", wide: "max-w-[960px]", full: "max-w-none" }[opts.width];
   const canEdit = atLeast(level, "edit");
   const locked = opts.locked || !canEdit || !editing; // Present is read-only too (PageMode.tsx)
+  // "@" in the title offers people; a picked person is told once per page title.
+  const at = useAtMention({ ref: titleRef, set: saveTitle, off: locked || Boolean(titleLock), onPick: (p, text) => void notifyTextMentions({ pageId: page.id, field: "title", userIds: [p.id], text }).catch(() => {}) });
   return (
     <div
       className={cx("flex flex-col", copyOff && "select-none")}
@@ -376,8 +380,11 @@ function PageViewInner({
               value={titleLock?.raw ?? title}
               maxLength={500}
               readOnly={locked || Boolean(titleLock)}
-              onChange={(e) => saveTitle(e.target.value)}
+              onChange={(e) => (at.change(e.target.value), saveTitle(e.target.value))}
+              onBlur={at.close}
+              {...at.aria}
               onKeyDown={(e) => {
+                if (at.key(e)) return e.preventDefault();
                 if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a") {
                   // First press: the title's text (native). Second: every block of the page, the title copied with them.
                   const t = e.currentTarget;
@@ -398,6 +405,7 @@ function PageViewInner({
               style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
               className="min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
             />
+            {at.menu}
             {titleAdornment ? <div className="flex h-[1lh] shrink-0 items-center text-page-title"><span className="text-base">{titleAdornment}</span></div> : null}
             </div>
           </CoverHero>

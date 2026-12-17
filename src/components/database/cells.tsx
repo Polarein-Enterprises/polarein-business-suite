@@ -41,6 +41,8 @@ import {
   type IconProps,
 } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { MentionText, useAtMention, useMentionParts } from "@/components/ui/AtMention";
+import { notifyTextMentions } from "@/server/mention-actions";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { OptionMenu } from "./OptionMenu";
 import { DateReminder } from "./DateReminder"; // 4C
@@ -109,10 +111,15 @@ function DraftInput({
   onDone,
   slashRow,
   slashProp,
+  mention,
+  className,
   ...rest
-}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; onDone?: () => void; /** The row and column of a Title or Text cell: "/" opens the row's command menu (SubtableCell.tsx). */ slashRow?: string; slashProp?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; onDone?: () => void; /** The row and column of a Title or Text cell: "/" opens the row's command menu (SubtableCell.tsx). */ slashRow?: string; slashProp?: string; /** Title and Text cells: "@" offers people. With the row's page and the field, a picked person is notified once the text is saved. */ mention?: { pageId?: string; field: string } } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
   const ref = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(value);
+  const [focused, setFocused] = useState(false);
+  const at = useAtMention({ ref, set: setDraft, off: !mention || rest.readOnly });
+  const chips = useMentionParts(mention ? value : "");
   useEffect(() => {
     if (document.activeElement !== ref.current) setDraft(value);
   }, [value]);
@@ -121,32 +128,50 @@ function DraftInput({
     if (draft === value) return;
     if (parse && !parse(draft)) return setDraft(value);
     onCommit(draft);
+    const userIds = at.taken(draft);
+    if (mention?.pageId && userIds.length) void notifyTextMentions({ pageId: mention.pageId, field: mention.field, userIds, text: draft }).catch(() => {});
   };
-  return (
+  const input = (
     <>
       <input
         ref={ref}
         value={draft}
-        onChange={(e) => (slash.change(e.target.value, draft), setDraft(e.target.value))}
-        onBlur={() => (commit(), onDone?.())}
+        onChange={(e) => (slash.change(e.target.value, draft), at.change(e.target.value), setDraft(e.target.value))}
+        onFocus={() => setFocused(true)}
+        onBlur={() => (setFocused(false), at.close(), commit(), onDone?.())}
         onKeyDown={(e) => {
-          if (slash.key(e)) return e.preventDefault();
+          if (slash.key(e) || at.key(e)) return e.preventDefault();
           if (e.key === "Enter") ref.current?.blur();
           if (e.key === "Escape") {
             setDraft(value);
             requestAnimationFrame(() => ref.current?.blur());
           }
         }}
-        className={inputClass}
+        className={className ?? inputClass}
         {...rest}
+        {...at.aria}
+        style={chips && !focused ? { ...rest.style, color: "transparent" } : rest.style}
       />
       {slash.menu}
+      {at.menu}
     </>
+  );
+  if (!mention) return input;
+  // Not focused, the saved text shows over the input with its "@Name" runs as chips; focused, it is plain text to edit.
+  return (
+    <span className="relative block min-w-0 flex-1">
+      {input}
+      {chips && !focused ? (
+        <span aria-hidden className={cx(className ?? inputClass, "pointer-events-none absolute inset-0 flex items-center overflow-hidden")}>
+          <MentionText parts={chips} />
+        </span>
+      ) : null}
+    </span>
   );
 }
 
-export function TitleInput({ value, onCommit, ...rest }: { value: string; onCommit: (v: string) => void; slashRow?: string; slashProp?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
-  return <DraftInput value={value} onCommit={onCommit} placeholder="Untitled" maxLength={500} {...rest} />;
+export function TitleInput({ value, onCommit, mentionRow, ...rest }: { value: string; onCommit: (v: string) => void; slashRow?: string; slashProp?: string; /** The row, where there is no "/" menu (the row peek): who to tell about an "@". */ mentionRow?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+  return <DraftInput value={value} onCommit={onCommit} placeholder="Untitled" maxLength={500} mention={{ pageId: rest.slashRow ?? mentionRow, field: "title" }} {...rest} />;
 }
 
 /** A link-like text cell (URL, email, phone): the input, plus a button that opens the link. */
@@ -244,7 +269,7 @@ export const Cell = memo(function Cell({
     case "title":
       return null;
     case "text":
-      return <DraftInput aria-label={label} value={(value as string) ?? ""} onCommit={(v) => onChange(v || null)} slashRow={row?.id} slashProp={prop.id} />;
+      return <DraftInput aria-label={label} value={(value as string) ?? ""} onCommit={(v) => onChange(v || null)} slashRow={row?.id} slashProp={prop.id} mention={{ pageId: row?.id, field: prop.id }} />;
     case "url":
       return <LinkCell value={value} label={label} onChange={onChange} open="Open" href={(v) => (/^[a-z]+:/i.test(v) ? v : v.includes("@") ? `mailto:${v}` : `https://${v}`)} />;
     case "email":

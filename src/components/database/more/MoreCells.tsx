@@ -19,6 +19,8 @@ import { uploadFile } from "@/lib/upload-client";
 import { whoAmI } from "@/server/more-actions";
 import { IconArrowUpRight, IconLink } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { useAtMention } from "@/components/ui/AtMention";
+import { notifyTextMentions } from "@/server/mention-actions";
 import type { Person } from "../cells";
 
 type Props = { prop: AnyProp; value: unknown; label: string; onChange: (v: unknown) => void; row?: AnyRow; people: Person[] };
@@ -354,14 +356,22 @@ function VerificationCell({ prop, value, label, onChange, people }: Props) {
   );
 }
 
-function ApprovalCell({ prop, value, label, onChange, people }: Props) {
+function ApprovalCell({ prop, value, label, onChange, people, row }: Props) {
+  const commentRef = useRef<HTMLTextAreaElement>(null);
   const cfg = approvalConfig(prop.config);
   const me = useMe();
   const state = approvalState(value);
   const v = (value && typeof value === "object" ? value : null) as { state: string; by: string; at: string; comment?: string } | null;
   const [comment, setComment] = useState("");
   const allowed = Boolean(me && cfg.approvers.includes(me.id));
-  const decide = (s: "approved" | "rejected" | "changes", close: () => void) => (onChange({ state: s, by: me!.id, at: new Date().toISOString(), ...(comment.trim() ? { comment: comment.trim() } : {}) }), setComment(""), close());
+  const at = useAtMention({ ref: commentRef, set: setComment });
+  const decide = (s: "approved" | "rejected" | "changes", close: () => void) => {
+    onChange({ state: s, by: me!.id, at: new Date().toISOString(), ...(comment.trim() ? { comment: comment.trim() } : {}) });
+    const userIds = at.taken(comment);
+    if (row?.id && userIds.length) void notifyTextMentions({ pageId: row.id, field: `${prop.id}:comment`, userIds, text: comment }).catch(() => {});
+    setComment("");
+    close();
+  };
   return (
     <Pop label={label} display={<StateChip type="approval" id={state} />}>
       {(close) => (
@@ -375,13 +385,14 @@ function ApprovalCell({ prop, value, label, onChange, people }: Props) {
           ) : null}
           {allowed ? (
             <>
-              <textarea value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000} rows={2} placeholder="Comment (optional)" aria-label="Comment" className={cx(smallInput, "h-auto py-1.5")} />
+              <textarea ref={commentRef} value={comment} onChange={(e) => (at.change(e.target.value), setComment(e.target.value))} onKeyDown={(e) => at.key(e) && e.preventDefault()} {...at.aria} maxLength={1000} rows={2} placeholder="Comment (optional)" aria-label="Comment" className={cx(smallInput, "h-auto py-1.5")} />
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={btnPrimary} onClick={() => decide("approved", close)}>Approve</button>
                 <button type="button" className={btnSoft} onClick={() => decide("changes", close)}>Request changes</button>
                 <button type="button" className={btnSoft} onClick={() => decide("rejected", close)}>Reject</button>
                 {v ? <button type="button" className={btnSoft} onClick={() => (onChange(null), close())}>Reset</button> : null}
               </div>
+              {at.menu}
             </>
           ) : (
             <p className="text-sm text-ink-3">Only the listed approvers can decide.</p>

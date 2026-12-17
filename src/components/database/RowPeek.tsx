@@ -144,6 +144,7 @@ export function RowPeek({
             value={row.title}
             readOnly={readOnly || !titleEditable(props)}
             onCommit={onTitle}
+            mentionRow={row.id}
             aria-label="Row title"
             // A long title ends in an ellipsis; hovering shows all of it.
             title={titleEditable(props) ? row.title || undefined : `${row.title} (comes from the table's title column or template)`}
