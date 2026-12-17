@@ -110,7 +110,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged }: 
                 </>
               ) : null}
               <a href={`/meetings/${view.id}/export`} target="_blank" rel="noopener" className={menuItem}>Export PDF…</a>
-              {view.summary && view.scope.summary && view.level === "full" ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>Version history</button> : null}
+              {view.summary && view.scope.summary && (view.level === "full" || view.level === "edit") ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>Version history</button> : null}
               {view.summary && view.scope.summary ? <button type="button" onClick={() => setDialog("ask")} className={menuItem}>Ask about this meeting…</button> : null}
               {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void navigator.clipboard.writeText("This meeting is being recorded")} className={menuItem}>Copy recording notice for the call chat</button> : null}
               {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>Add to calendar (.ics)</a> : null}
