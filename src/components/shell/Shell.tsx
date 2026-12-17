@@ -461,7 +461,7 @@ function SidebarPanel({
         <SidebarLink item={MY_DAY} />
       </nav>
       {/* layoutScroll: the gliding current-page fill measures rows correctly while the tree is scrolled. */}
-      <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-y-auto px-(--sb-x) sb-full:block">
+      <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-(--sb-x) sb-full:block">
         <WorkspaceTree sidebar={sidebar} workspaceId={account.currentId} inSidebar />
       </motion.div>
       <div className="mt-auto flex flex-col gap-px sb-full:mt-0">
