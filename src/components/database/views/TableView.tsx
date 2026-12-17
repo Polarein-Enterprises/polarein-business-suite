@@ -487,7 +487,13 @@ export function TableView(view: ViewProps) {
     if (!wrapRef.current?.contains(target)) return;
     const editing = isTypingTarget(target);
     if (editing) {
-      if (e.key === "Escape") {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "d") {
+        // Clicking a text, number or title cell focuses its input; fill down still works there (Cmd+D has no native use in an input).
+        e.preventDefault();
+        target.blur();
+        wrapRef.current?.focus();
+        fillDownSelection();
+      } else if (e.key === "Escape") {
         e.preventDefault();
         target.blur();
         wrapRef.current?.focus();
