@@ -88,7 +88,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 - Branch `7.3`. Unpushed commits: run `git log --oneline origin/7.3-Meetings..7.3`. There were 13 before this docs commit. Aman has not asked for a push.
 - Checks on the combined tree, 18 Dec: `pnpm typecheck` clean. `pnpm test` 670 tests, 610 passed, 0 failed, 60 skipped (DB tests skip unless run alone). Run both again before the next push.
-- **The running image was built from commit `fe53076`.** It has every commit up to and including that one. The three UI commits after it (`9550279`, `1acaf0a`, `9ffa431`) are committed but **not in the running image yet**. Aman has not approved that rebuild. Steps are in §8.
+- **The running image is built from the commit named by the `pbs-app:<hash>` tag that `pbs-app:latest` points to** (check with `docker images pbs-app`). On 18 Dec it was rebuilt twice in the afternoon: first with the three UI commits (`9550279`, `1acaf0a`, `9ffa431`), then with the header fixes (`753435b`). The previous image is kept as `pbs-app:prev`.
 - Most 17 Dec work is in that image but **not browser-tested** (the testing agents were stopped by Aman). The browser checks are in §5.
 - `.env` holds Aman's local secrets. Never print them, and never commit `.env`.
 
@@ -119,12 +119,19 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
   - Not checked: import tiles at desktop width, saved templates, a forced mid-create failure.
 - **`9ffa431` PBS-7.1: page and table headers take less height; one left edge** (design pass P4).
   - `--page-top` is 24px, or 16px under 768px, in every density. "N views" sits on the breadcrumb row.
-  - Add icon, Add cover, Add comment and Add description show on hover in the gap above the title.
+  - Add icon, Add cover and Add description show on hover in the gap above the title. Add comment shows there only when the page has comments switched off (unchanged condition); otherwise the top-bar Comments button is used.
   - View tabs and tools share one row when the content area is at least 1100px wide.
   - First row of a full table page: 456 to 243 at 1440x900, 507 to 318 on phone.
   - Not measured: the first row of a table embedded in a page (estimate 300 to 328, target 330), because page bodies do not load in the sandbox.
   - Not exercised: Add description.
   - Left over: on phones, "Group" is still clipped beside New in the table toolbar.
+- **`753435b` PBS-7.1: header fixes from the live check.** A browser check of the live app on 18 Dec confirmed the type sizes, the chooser and the header targets (PBS Tasks first row 243 at 1440x900 and 310 on phone; the embedded table on "Table Testing" 309 at 1440x900), and found defects that this commit fixes:
+  - An embedded table's toolbar made the whole page scroll sideways on phones. It now scrolls inside its own strip.
+  - Embedded tables and dashboard widgets put tabs and tools on one row from 480px. They now do so only when their own container is at least 1100px wide, so between 480 and 1100px they use two rows.
+  - A grid table block stuck out 2px past the page at tablet widths and 12px on phones. `--main-px` on `#main` in `globals.css` mirrors the side padding in `Shell.tsx`; keep the two in step.
+  - The view tab strip fades where it is cut (`pbs-scroll-fade`).
+  - Not changed: on phones "N views" stays under the breadcrumb row (no room at 375px; it adds no height, except 16px above a cover).
+  - These fixes were checked in a sandbox on a dashboard widget and an injected block, not on a real page body. Check "Table Testing" on phone and at 1024, and "PRD" at 1024, on the live app.
 - Also committed since the last handoff text:
   - `2b89730` @ offers people in table cells and other text inputs.
   - `be40be2` Get the app removed from the account menu.
@@ -278,7 +285,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ## 5. Plan for the next session (from 19 Dec), in this order
 
-1. Ask Aman, then rebuild the image so `9550279`, `1acaf0a` and `9ffa431` reach :3100 (steps in §8).
+1. On the live app, check the `753435b` fixes: "Table Testing" on phone and at 1024 wide (no sideways page scroll, tabs and tools on two rows), and "PRD" at 1024 (no sideways scroll).
 2. On the live app, check: a real page's body and headings, the `/new` title size on phone, the Progress bar toggle, Add description, and the first row of the embedded table on "Table Testing" (target 330px at 1440x900).
 3. Open Aman's 11:14 meeting and check transcript, speakers and notes. Run one meeting with two speakers to verify speaker separation on faster-whisper.
 4. Ask Aman: template rename/delete in the chooser; what to do with the 66 stuck meetings; the open decisions already listed in §4.
