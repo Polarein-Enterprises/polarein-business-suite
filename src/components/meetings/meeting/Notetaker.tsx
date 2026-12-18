@@ -20,6 +20,7 @@ export function Notetaker({ view, onChanged, fail }: { view: View; onChanged: ()
   const n = view.meeting.notetaker;
   const canEdit = view.level === "edit" || view.level === "full";
   const open = ["scheduled", "recording", "paused"].includes(view.meeting.status);
+  const live = view.meeting.status === "recording" || view.meeting.status === "paused" || view.meeting.status === "scheduled";
   const [busy, setBusy] = useState(false);
   const active = n.state === "requested" || n.state === "lobby" || n.state === "in_call";
   useEffect(() => {
@@ -42,16 +43,17 @@ export function Notetaker({ view, onChanged, fail }: { view: View; onChanged: ()
         {n.label ? (
           <span role="status" className="flex items-center gap-1.5 text-sm text-ink-2">
             <span aria-hidden className={cx("size-2 rounded-full", TONE[n.state!])} />
-            {n.label}
+            {n.state === "in_call" && view.meeting.status === "recording" ? "Joined, transcribing" : n.state === "left" && view.meeting.status === "processing" ? "Ended, writing notes" : n.label}
           </span>
         ) : n.reason ? (
           <span className="text-sm text-ink-3">{n.reason}</span>
         ) : view.meeting.status === "scheduled" ? (
-          <span className="text-sm text-ink-3">Joins a minute before the start</span>
+          <span className="text-sm text-ink-3">{view.meeting.options.autoTranscribe ? `Notetaker joins at ${fmtTime(view.meeting.heldAt, view.timeZone)}` : "Joins a minute before the start"}</span>
         ) : null}
         <span className="ml-auto flex items-center gap-2">
           {n.canRemove && canEdit ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => removeNotetaker(view.id))}>Remove notetaker</Button> : null}
           {n.canRetry && canEdit && n.state && n.state !== "skipped" ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => retryNotetaker(view.id))}>Retry</Button> : null}
+          {n.canRetry && canEdit && !n.state && live ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => retryNotetaker(view.id))}>Send notetaker now</Button> : null}
           {canEdit && open ? <Switch checked={n.enabled} disabled={busy} aria-label={`${n.name} joins this meeting`} onChange={(e) => void run(() => setNotetaker(view.id, e.target.checked))} /> : null}
         </span>
       </div>

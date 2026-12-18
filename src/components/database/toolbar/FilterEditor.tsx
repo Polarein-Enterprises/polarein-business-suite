@@ -177,7 +177,7 @@ function ConditionRow({ c, props, people, onChange, onRemove }: { c: Condition; 
 function ValueInput({ prop, op, value, people, onChange }: { prop: Prop; op: FilterOp; value: unknown; people: Person[]; onChange: (v: unknown) => void }) {
   const kind = kindOf(prop);
   const cls = cx(selectClass, "w-40");
-  if (kind === "status" && op === "group_is")
+  if (kind === "status" && (op === "group_is" || op === "group_is_not"))
     return (
       <select aria-label="Value" value={String(value ?? "")} onChange={(e) => onChange(e.target.value || undefined)} className={cls}>
         <option value="">Choose…</option>

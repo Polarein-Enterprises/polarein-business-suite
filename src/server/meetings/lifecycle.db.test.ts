@@ -28,6 +28,7 @@ test("every lifecycle transition", { skip, timeout: 120_000 }, async () => {
   const jobs = await import("./jobs");
   const { workspaces, users, meetings, recordings, transcripts, recordingChunks, meetingSummaries } = schema;
   const [ws] = await db.insert(workspaces).values({ name: `ZZ zz-life-${Date.now()}` }).returning();
+  process.env.MEETINGS_JOBS_WORKSPACE = ws.id;
   try {
     const [owner] = await db.insert(users).values({ workspaceId: ws.id, email: `owner-${ws.id.slice(0, 6)}@example.com`, name: "Owner", role: "member" }).returning();
     const row = async (id: string) => (await db.select().from(meetings).where(eq(meetings.id, id)))[0];
@@ -88,7 +89,7 @@ test("every lifecycle transition", { skip, timeout: 120_000 }, async () => {
     const lost = await live(owner, "ZZ life lost with audio");
     await addAudio(lost.recordingId!);
     const lostEmpty = await live(other, "ZZ life lost empty");
-    await jobs.staleMeetingCheck();
+    await jobs.staleMeetingCheck(undefined, ws.id);
     assert.equal((await row(lost.meetingId)).status, "processing");
     assert.equal((await row(lost.meetingId)).stoppedReason, "auto_stale");
     assert.equal((await row(lostEmpty.meetingId)).status, "not_recorded");

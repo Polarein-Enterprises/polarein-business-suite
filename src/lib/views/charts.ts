@@ -12,7 +12,7 @@ export type ChartConfig = NonNullable<ViewSpec["chart"]>;
 /** Picks a valid chart config for a table, filling missing axes from the table's properties. */
 export function resolveChartConfig(spec: ViewSpec, props: Pick<Prop, "id" | "name" | "type" | "config">[]): ChartConfig {
   const raw = spec.chart;
-  const defaultX = props.find((p) => p.type === "status" || p.type === "select" || p.type === "date" || p.type === "person") ?? props[0];
+  const defaultX = props.find((p) => p.type === "status") ?? props.find((p) => p.type === "select" || p.type === "date" || p.type === "person") ?? props[0];
   const xProp = raw?.x?.propId ? props.find((p) => p.id === raw.x!.propId) : defaultX;
   const bucket = raw?.x?.bucket ?? (xProp && kindOf(xProp) === "date" ? "month" : undefined);
   return {

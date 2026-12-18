@@ -79,12 +79,15 @@ export const startUpload = async (input: unknown) => run((u) => svc.startRecordi
 export const completeUpload = async (recordingId: string) => run((u) => svc.completeRecordingUpload(u, recordingId), "/meetings");
 export const uploadProgress = async (recordingId: string) => run((u) => svc.chunkProgress(u, recordingId));
 /** MT-23 Polarein Notetaker: the meeting's switch, Retry and Remove. */
+export const getNotetakerStack = async () => run(async (u) => (await import("./meetings/vexa-manager")).vexaStatus(u.workspaceId));
 export const setNotetaker = async (id: string, on: boolean) => run((u) => nt.setMeetingNotetaker(u, id, on));
 export const retryNotetaker = async (id: string) => run(async (u) => (await throttle(u, "notetaker", 10), nt.retryNotetaker(u, id)));
 export const removeNotetaker = async (id: string) => run((u) => nt.removeNotetaker(u, id));
 export const pauseMeeting = async (id: string) => run((u) => svc.pauseMeeting(u, id));
 export const resumeMeeting = async (id: string) => run((u) => svc.resumeMeeting(u, id));
 export const stopMeeting = async (id: string) => run((u) => svc.stopMeeting(u, id, "user"), "/meetings");
+/** "Recover recording": after the saved pieces were re-sent, closes the meeting the closed tab left open. */
+export const recoverInterruptedMeeting = async (id: string) => run((u) => svc.recoverInterruptedMeeting(u, id), "/meetings");
 export const reportGap = async (recordingId: string, gap: { channel: string; startMs: number; endMs: number; reason: string }) => run((u) => svc.reportCaptureGap(u, recordingId, gap));
 export const updateMeetingDetails = async (id: string, patch: unknown) => run((u) => svc.updateMeetingDetails(u, id, patch), "/meetings");
 export const setMeetingAttendees = async (id: string, list: unknown) => run((u) => svc.setMeetingAttendees(u, id, list));
@@ -162,6 +165,7 @@ export const copySummaryToPage = async (id: string, pageId?: string | null) => r
 export const listActionItems = async (id: string) => run((u) => sum.listActionItems(u, id));
 export const addActionItem = async (id: string, input: unknown) => run((u) => sum.addActionItem(u, id, input));
 export const updateActionItem = async (itemId: string, patch: unknown) => run((u) => sum.updateActionItem(u, itemId, patch));
+export const setActionDone = async (itemId: string, done: boolean) => run((u) => sum.setActionDone(u, itemId, done));
 export const sendActionItems = async (id: string, itemIds: string[], targetId: string) => run((u) => sum.sendActionItems(u, id, itemIds, targetId));
 /* Action items to each teamspace's task table (phase D) */
 export const reviewActionItems = async (id: string) => run((u) => tasks.reviewActionItems(u, id));

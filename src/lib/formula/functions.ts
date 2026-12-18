@@ -455,6 +455,19 @@ export const BASE_FUNCS: Record<string, Fn> = {
     returns: ret(S),
     impl: ([t, n, c]) => txt(t, "padEnd").padEnd(Math.min(num(n, "padEnd"), TEXT_CAP), txt(c, "padEnd")),
   },
+  left: {
+    params: [p("text", "text"), p("count", "number")],
+    help: "left(text, n): the first n characters.",
+    returns: ret(S),
+    impl: ([t, n]) => txt(t, "left").slice(0, Math.max(0, num(n, "left"))),
+  },
+  right: {
+    params: [p("text", "text"), p("count", "number")],
+    help: "right(text, n): the last n characters.",
+    returns: ret(S),
+    impl: ([t, n]) => (num(n, "right") <= 0 ? "" : txt(t, "right").slice(-num(n, "right"))),
+  },
+  toText: { params: [p("value")], help: "toText(value): a number or any value as text.", returns: ret(S), impl: ([v]) => toText(v) },
   format: { params: [p("value")], help: "format(value): any value as text.", returns: ret(S), impl: ([v]) => toText(v) },
   join: {
     params: [p("list", "list"), p("separator", "text")],
@@ -535,18 +548,20 @@ export const BASE_FUNCS: Record<string, Fn> = {
     params: [p("a", "number"), p("b", "number")],
     help: "divide(a, b): a ÷ b.",
     returns: ret(N),
-    impl: ([a, b]) => (num(b, "divide") === 0 ? fail("Can't divide by zero.") : checkNum(num(a, "divide") / num(b, "divide"))),
+    impl: ([a, b]) => (num(b, "divide") === 0 ? fail("Divided by zero") : checkNum(num(a, "divide") / num(b, "divide"))),
   },
   mod: {
     params: [p("a", "number"), p("b", "number")],
     help: "mod(a, b): the remainder of a ÷ b.",
     returns: ret(N),
-    impl: ([a, b]) => (num(b, "mod") === 0 ? fail("Can't divide by zero.") : num(a, "mod") % num(b, "mod")),
+    impl: ([a, b]) => (num(b, "mod") === 0 ? fail("Divided by zero") : num(a, "mod") % num(b, "mod")),
   },
   pow: { params: [p("base", "number"), p("exponent", "number")], help: "pow(base, exponent): base to the power of exponent.", returns: ret(N), impl: ([a, b]) => checkNum(num(a, "pow") ** num(b, "pow")) },
   min: aggregate("min(a, b, …): the smallest number. Takes numbers or lists.", (xs) => (xs.length ? Math.min(...xs) : null)),
   max: aggregate("max(a, b, …): the largest number. Takes numbers or lists.", (xs) => (xs.length ? Math.max(...xs) : null)),
   sum: aggregate("sum(a, b, …): the total. Takes numbers or lists.", (xs) => checkNum(xs.reduce((s, x) => s + x, 0))),
+  average: aggregate("average(a, b, …): the average. Takes numbers or lists.", (xs) => (xs.length ? checkNum(xs.reduce((s, x) => s + x, 0) / xs.length) : null)),
+  group: { params: [p("status", "text")], help: 'group({Status}): "To do", "In progress" or "Complete".', returns: ret(S), impl: () => null },
   mean: aggregate("mean(a, b, …): the average.", (xs) => (xs.length ? checkNum(xs.reduce((s, x) => s + x, 0) / xs.length) : null)),
   median: aggregate("median(a, b, …): the middle value.", (xs) => {
     if (!xs.length) return null;
@@ -648,8 +663,22 @@ export const BASE_FUNCS: Record<string, Fn> = {
   },
   minute: datePart("minute(date): the minute, 0–59.", (d) => d.getUTCMinutes()),
   hour: datePart("hour(date): the hour, 0–23.", (d) => d.getUTCHours()),
-  day: datePart("day(date): the day of the week, 1 (Monday) to 7 (Sunday).", (d) => d.getUTCDay() || 7),
-  date: datePart("date(date): the day of the month, 1–31.", (d) => d.getUTCDate()),
+  day: datePart("day(date): the day of the month, 1–31.", (d) => d.getUTCDate()),
+  weekday: datePart("weekday(date): the day of the week, 1 (Monday) to 7 (Sunday).", (d) => d.getUTCDay() || 7),
+  date: {
+    params: [p("date or text", "date", "text")],
+    help: 'date("2026-03-14"): a date from text; date(d) is the day of the month.',
+    returns: (a: T[]) => (a[0]?.k === "text" ? D : N),
+    impl: ([v]) => {
+      if (typeof v === "string") {
+        const s = v.trim();
+        const t = ms(s);
+        return mkDate(t, /[T ]\d/.test(s));
+      }
+      const d = date(v, "");
+      return d ? new Date(ms(d.start)).getUTCDate() : null;
+    },
+  },
   week: datePart("week(date): the ISO week of the year, 1–53.", (d) => isoWeek(d.getTime())),
   month: datePart("month(date): the month, 1–12.", (d) => d.getUTCMonth() + 1),
   year: datePart("year(date): the year.", (d) => d.getUTCFullYear()),

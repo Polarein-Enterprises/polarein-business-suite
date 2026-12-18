@@ -26,7 +26,7 @@ export function compile(text: string, props: Prop[], opts: CheckOpts = {}): Comp
     if (e instanceof FormulaError) return fail([{ start: e.start, end: e.end, message: e.message }]);
     throw e;
   }
-  const out = check(ast, props, opts);
+  const out = check(ast, props, { ...opts, src: text });
   return { text, ast: out.errors.length ? null : ast, deps: out.deps, type: toFType(out.type), volatile: out.volatile, errors: out.errors };
 }
 

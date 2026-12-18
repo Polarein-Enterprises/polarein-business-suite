@@ -28,7 +28,7 @@ import {
   useThreads,
 } from "@blocknote/react";
 import { motion } from "motion/react";
-import { useContext, useRef, useState, type ComponentProps } from "react";
+import { useContext, useEffect, useRef, useState, type ComponentProps } from "react";
 import type * as Y from "yjs";
 import { useMotionTokens } from "@/lib/motion";
 import { uploadFile } from "@/lib/upload-client";
@@ -140,7 +140,7 @@ export function AttachButton({ editor, pageId }: { editor: BlockNoteEditor<any, 
   const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
   return (
     <div className="pbs-comment-attach">
-      <button type="button" onClick={() => input.current?.click()} disabled={state.busy}>
+      <button type="button" className="max-sm:min-h-11" onClick={() => input.current?.click()} disabled={state.busy}>
         {state.busy ? "Uploading…" : "Attach image or file"}
       </button>
       {state.error ? <span role="alert">{state.error}</span> : null}
@@ -198,7 +198,7 @@ function PageComposer({ threadStore, pageId, target, onClearTarget }: { threadSt
       {target ? (
         <p className="flex items-center gap-2 text-sm text-ink-2">
           <span className="min-w-0 flex-1 truncate">On {target.label}</span>
-          <button type="button" aria-label="Comment on the page instead" className="grid size-6 shrink-0 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink" onClick={onClearTarget}>
+          <button type="button" aria-label="Comment on the page instead" className="grid size-6 shrink-0 place-items-center rounded-sm text-ink-3 max-sm:size-11 transition-colors hover:bg-hover hover:text-ink" onClick={onClearTarget}>
             ×
           </button>
         </p>
@@ -208,7 +208,7 @@ function PageComposer({ threadStore, pageId, target, onClearTarget }: { threadSt
       </BlockNoteView>
       <div className="pbs-comment-new-bar">
         <AttachButton editor={editor} pageId={pageId} />
-        <button type="button" className="pbs-comment-send" onClick={() => void editor.getExtension(CommentEditorSubmitExtension)?.submit()}>
+        <button type="button" className="pbs-comment-send max-sm:h-11! max-sm:px-4!" onClick={() => void editor.getExtension(CommentEditorSubmitExtension)?.submit()}>
           Comment
         </button>
       </div>
@@ -225,7 +225,8 @@ function PanelThread({ thread, threadStore, pageId, referenceText, selected, onS
   });
   return (
     <div
-      className="pbs-panel-thread"
+      // Phones: BlockNote's own thread buttons (react, resolve, more, save) and reaction chips get 44 px.
+      className="pbs-panel-thread max-sm:[&_.bn-comment-actions_button]:min-h-11! max-sm:[&_.bn-comment-actions_button]:min-w-11! max-sm:[&_.bn-badge_label]:min-h-11! max-sm:[&_.bn-badge_label]:min-w-11!"
       onFocus={onSelect}
       onClick={() => {
         onSelect();
@@ -238,7 +239,7 @@ function PanelThread({ thread, threadStore, pageId, referenceText, selected, onS
           <AttachButton editor={reply} pageId={pageId} />
           {/* Same look as the attach button; opens the Send dialog for this thread. */}
           <div className="pbs-comment-attach ml-auto">
-            <button type="button" onClick={(e) => (e.stopPropagation(), openSend({ threadId: thread.id }))}>
+            <button type="button" className="max-sm:min-h-11" onClick={(e) => (e.stopPropagation(), openSend({ threadId: thread.id }))}>
               Send this comment…
             </button>
           </div>
@@ -249,7 +250,7 @@ function PanelThread({ thread, threadStore, pageId, referenceText, selected, onS
 }
 
 /** Side panel: page comments plus every block thread, open or resolved. Rendered inside BlockNoteView. */
-export function CommentsPanel({ pageId, onClose, target = null, onClearTarget = () => {} }: { pageId: string; onClose: () => void; target?: BlockTarget | null; onClearTarget?: () => void }) {
+export function CommentsPanel({ pageId, onClose, onCount, target = null, onClearTarget = () => {} }: { pageId: string; onClose: () => void; onCount?: (open: number) => void; target?: BlockTarget | null; onClearTarget?: () => void }) {
   const editor = useBlockNoteEditor<any, any, any>();
   const comments = editor.getExtension(CommentsExtension)!;
   const threads = useThreads();
@@ -259,6 +260,8 @@ export function CommentsPanel({ pageId, onClose, target = null, onClearTarget = 
   const all = [...threads.values()].filter((t) => !t.deletedAt);
   const list = all.filter((t) => t.resolved === (tab === "resolved")).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const count = (resolved: boolean) => all.filter((t) => t.resolved === resolved).length;
+  const openN = count(false);
+  useEffect(() => onCount?.(openN), [onCount, openN]);
   const m = useMotionTokens();
   // Slides 24 px in from the right on the layout spring and back out in 120 ms (Editor wraps it in AnimatePresence);
   // on phones it is a bottom sheet (globals.css) and rises instead. Reduced motion: fades only. A closing panel ignores the pointer.
@@ -277,12 +280,12 @@ export function CommentsPanel({ pageId, onClose, target = null, onClearTarget = 
         <h2>Comments</h2>
         <div role="tablist" aria-label="Show">
           {(["open", "resolved"] as const).map((t) => (
-            <button key={t} role="tab" type="button" aria-selected={tab === t} onClick={() => setTab(t)}>
+            <button key={t} role="tab" type="button" className="max-sm:min-w-11" aria-selected={tab === t} onClick={() => setTab(t)}>
               {t === "open" ? "Open" : "Resolved"} <span className="num">{count(t === "resolved")}</span>
             </button>
           ))}
         </div>
-        <button type="button" aria-label="Close comments" className="pbs-comments-close" onClick={onClose}>
+        <button type="button" aria-label="Close comments" className="pbs-comments-close max-sm:size-11!" onClick={onClose}>
           ×
         </button>
       </header>

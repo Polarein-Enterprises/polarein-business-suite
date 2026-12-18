@@ -25,7 +25,9 @@ export function render(ast: unknown, props: Prop[], related?: Record<string, Pro
         return n.name;
       case "prop": {
         const name = (n.on ? related?.[n.rel ?? ""]?.find((p) => p.id === n.id)?.name : n.id && byId.get(n.id)) ?? n.name;
-        return n.on ? `${wrap(n.on, POSTFIX)}.prop(${JSON.stringify(name)})` : `prop(${JSON.stringify(name)})`;
+        const brace = !/[{}]/.test(name) && name.trim() === name && name !== "";
+        if (n.on) return n.on.k === "id" || !brace ? `${wrap(n.on, POSTFIX)}.prop(${JSON.stringify(name)})` : `${wrap(n.on, POSTFIX)}.{${name}}`;
+        return brace ? `{${name}}` : `prop(${JSON.stringify(name)})`;
       }
       case "call":
         if (n.method && n.args.length) return `${wrap(n.args[0], POSTFIX)}.${n.name}(${n.args.slice(1).map(go).join(", ")})`;
@@ -35,7 +37,7 @@ export function render(ast: unknown, props: Prop[], related?: Record<string, Pro
       case "bin": {
         const p = PREC[n.op];
         const right = n.op === "^";
-        return `${wrap(n.a, right ? p + 1 : p)} ${n.op} ${wrap(n.b, right ? p : p + 1)}`;
+        return `${wrap(n.a, right ? p + 1 : p)} ${n.amp ? "&" : n.op} ${wrap(n.b, right ? p : p + 1)}`;
       }
       case "cond":
         return `${wrap(n.c, 2)} ? ${go(n.a)} : ${wrap(n.b, 1)}`;

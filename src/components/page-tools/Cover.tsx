@@ -13,7 +13,7 @@
  * ponytail: no Unsplash tab; it needs an API key and a server proxy. Add it with those.
  */
 import { Popover as RP, Tabs } from "radix-ui";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode } from "react";
+import { isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Lines, Rect } from "@/lib/board-snap";
 import { COVER_GALLERY, COVER_GROUPS, coverTone, dropHero, galleryCover, placeHero, type HeroAlign, type HeroPos } from "@/lib/page-options";
@@ -177,6 +177,8 @@ export function PageCover({
   const gallery = galleryCover(cover.url);
   const position = draft ?? cover.position;
   const repositioning = draft !== null;
+  // Phones: the bar is one 44 px row. A title in the top third of the cover would sit under it, so the bar goes to the bottom then.
+  const heroHigh = isValidElement<{ pos?: HeroPos }>(heroControls) && (heroControls.props.pos?.y ?? 100) < 36;
   return (
     <div
       ref={box}
@@ -204,8 +206,10 @@ export function PageCover({
         <div
           className={cx(
             "absolute right-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap justify-end gap-1 rounded-md bg-overlay/95 p-1 shadow-md backdrop-blur-sm transition-opacity",
+            // Phones: 44 px buttons in one row that scrolls sideways, so the bar never grows over the title.
+            "max-sm:flex-nowrap max-sm:justify-start max-sm:overflow-x-auto max-sm:p-0 max-sm:[scrollbar-width:none] max-sm:[&_button]:h-11 max-sm:[&_button]:min-w-11",
             // With a title on the cover the bar moves to the top, out of the way of where titles usually sit.
-            heroControls ? "top-3" : "bottom-3",
+            heroControls ? cx("top-3", heroHigh && "max-sm:top-auto max-sm:bottom-3") : "bottom-3",
             repositioning ? "" : "opacity-0 group-hover/cover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100",
           )}
         >
@@ -380,7 +384,7 @@ export function CoverHero({
           title={pos ? "Drag to move; drop below the cover to put it back" : "Drag onto the cover"}
           onClick={() => (pos ? undefined : onChange({ x: 0, y: 100, align: "left" }))}
           onKeyDown={nudge}
-          className="absolute top-1 right-0 z-10 grid size-6 cursor-grab touch-none place-items-center rounded-sm text-ink-4 opacity-0 transition-[opacity,color,background-color] group-hover/hero:opacity-100 hover:bg-hover hover:text-ink-2 focus-visible:opacity-100 active:cursor-grabbing pointer-coarse:opacity-100 min-[768px]:right-auto min-[768px]:-left-7"
+          className="absolute top-1 right-0 z-10 grid size-6 max-sm:-top-1.5 max-sm:-right-4 max-sm:size-11 cursor-grab touch-none place-items-center rounded-sm text-ink-4 opacity-0 transition-[opacity,color,background-color] group-hover/hero:opacity-100 hover:bg-hover hover:text-ink-2 focus-visible:opacity-100 active:cursor-grabbing pointer-coarse:opacity-100 min-[768px]:right-auto min-[768px]:-left-7"
         >
           <IconGrip size={16} />
         </button>
@@ -410,14 +414,14 @@ export function CoverHero({
 export function HeroControls({ pos, onChange }: { pos: HeroPos; onChange: (pos: HeroPos | null) => void }) {
   const on = "bg-active text-ink";
   return (
-    <div role="group" aria-label="Title on the cover" className="flex flex-wrap items-center gap-0.5 border-l border-line pl-1.5">
-      {/* Phones keep the bar to one row: there the grip places the title, and alignment follows from where it lands. */}
+    <div role="group" aria-label="Title on the cover" className="flex flex-wrap items-center gap-0.5 border-l border-line pl-1.5 max-sm:flex-nowrap">
+      {/* Phones keep the bar to one row, which scrolls sideways (PageCover). */}
       {(["left", "center", "right"] as const).map((a) => (
-        <Button key={a} size="sm" variant="ghost" aria-pressed={pos.align === a} className={cx("max-[767px]:hidden", pos.align === a && on)} onClick={() => onChange({ ...pos, align: a, x: ALIGN_X[a] })}>
+        <Button key={a} size="sm" variant="ghost" aria-pressed={pos.align === a} className={cx("sm:max-[767px]:hidden", pos.align === a && on)} onClick={() => onChange({ ...pos, align: a, x: ALIGN_X[a] })}>
           {a === "left" ? "Left" : a === "center" ? "Centre" : "Right"}
         </Button>
       ))}
-      <Button size="sm" variant="ghost" aria-pressed={Boolean(pos.shadow)} className={cx("max-[767px]:hidden", pos.shadow && on)} onClick={() => onChange(pos.shadow ? { x: pos.x, y: pos.y, align: pos.align } : { ...pos, shadow: true })}>
+      <Button size="sm" variant="ghost" aria-pressed={Boolean(pos.shadow)} className={cx("sm:max-[767px]:hidden", pos.shadow && on)} onClick={() => onChange(pos.shadow ? { x: pos.x, y: pos.y, align: pos.align } : { ...pos, shadow: true })}>
         Shadow
       </Button>
       <Button size="sm" variant="ghost" onClick={() => onChange(null)}>

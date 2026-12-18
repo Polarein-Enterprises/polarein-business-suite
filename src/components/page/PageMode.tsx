@@ -139,7 +139,8 @@ export function PageModeToggle() {
         aria-checked={editing}
         aria-label="Edit mode"
         onClick={toggle}
-        className="flex items-center rounded-sm border border-line p-0.5 transition-colors hover:border-line-strong focus-visible:outline-1 focus-visible:outline-(--accent-mark)"
+        // Touch: the 30px switch keeps its look; the ::after stretches its hit area to 44px.
+        className="flex items-center rounded-sm border border-line p-0.5 transition-colors hover:border-line-strong focus-visible:outline-1 focus-visible:outline-(--accent-mark) pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2"
       >
         {seg(!editing, <IconEye size={15} />)}
         {seg(editing, <IconPencil size={14} />)}

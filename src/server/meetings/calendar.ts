@@ -11,6 +11,7 @@ import { MeetingError, meetingAudit, requireMeeting, workspaceMeta, type User } 
 import { attendeeEmails, pbsUrl } from "./link";
 import { PLATFORMS, type EventRef, type PlatformCtx } from "./platforms";
 import type { PlatformId } from "../../lib/integrations";
+import { autoStartDue, MIC_NOTICE_LEAD_MS } from "../../lib/meetings/notetaker";
 
 const { meetings, pages, users } = schema;
 type Fetch = typeof fetch;
@@ -52,6 +53,26 @@ export async function pushProviderChange(actor: User, meetingId: string, kind: "
     return true;
   } catch {
     await note(meetingId, "The calendar event couldn't be updated. The meeting changed here but not there.");
+    return false;
+  }
+}
+
+/** After attendees are added or removed on a planned Google Meet meeting: put the new guest list on the event (sendUpdates=none, no mail). Never throws; `platform_error` says when it failed. */
+export async function pushAttendees(actor: User, meetingId: string, f?: Fetch): Promise<boolean> {
+  const [row] = await db.select({ m: meetings }).from(meetings).where(eq(meetings.id, meetingId));
+  if (!row || row.m.status !== "scheduled" || row.m.platform !== "google_meet" || row.m.platformStatus !== "ready" || !row.m.externalEventId) return true;
+  try {
+    const ctx = await eventCtx(actor, row.m.platformCreatedBy);
+    const emails = (await attendeeEmails(meetingId)).filter((e) => e !== ctx.email && e !== actor.email);
+    const r = await PLATFORMS.google_meet.syncAttendees!(ctx, { externalEventId: row.m.externalEventId, platformMeetingId: row.m.platformMeetingId, notify: false }, emails, f);
+    if (!r.ok) {
+      await note(meetingId, r.message);
+      return false;
+    }
+    if (row.m.platformError) await note(meetingId, null);
+    return true;
+  } catch {
+    await note(meetingId, "The guest list couldn't be updated on the calendar event.");
     return false;
   }
 }
@@ -118,4 +139,23 @@ export async function dueRecordPrompts(user: User, now = new Date(), opts: { onl
     .orderBy(asc(meetings.heldAt))
     .limit(3);
   return rows.filter(() => user.role !== "guest").map((r) => ({ id: r.id, title: r.title || "Meeting", startsAt: r.heldAt.toISOString() }));
+}
+
+export type AutoItem = { id: string; title: string; startsAt: string; mode: "online" | "in_person"; /** Start the microphone now, with no click. */ start: boolean };
+
+/**
+ * "Transcribe automatically" meetings the person owns that are still planned, from 10 minutes ahead (for the microphone
+ * notice) to their planned end. The owner's open tab starts the microphone itself when `start` is true (see autoStartDue).
+ */
+export async function dueAutoStarts(user: User, now = new Date()): Promise<AutoItem[]> {
+  if (user.role === "guest") return [];
+  const rows = await db
+    .select({ m: meetings, title: pages.title })
+    .from(meetings)
+    .innerJoin(pages, eq(pages.id, meetings.id))
+    .where(and(eq(meetings.ownerUserId, user.id), isNull(pages.deletedAt), eq(meetings.status, "scheduled"), sql`${meetings.options}->>'autoTranscribe' = 'true'`, between(meetings.heldAt, new Date(now.getTime() - 3 * 3600_000), new Date(now.getTime() + MIC_NOTICE_LEAD_MS))))
+    .orderBy(asc(meetings.heldAt))
+    .limit(3);
+  const { settings } = await workspaceMeta(user.workspaceId);
+  return rows.map(({ m, title }) => ({ id: m.id, title: title || "Meeting", startsAt: m.heldAt.toISOString(), mode: m.mode === "in_person" ? "in_person" : "online", start: autoStartDue(now, m, settings) }));
 }

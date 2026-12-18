@@ -6,6 +6,7 @@ test("Vexa statuses map to ours", () => {
   const s = (x: string, data?: Record<string, unknown>) => mapVexaStatus(x, data);
   assert.deepEqual(["requested", "joining", "awaiting_admission", "active", "stopping", "completed"].map((x) => s(x).state), ["joining", "joining", "lobby", "active", "left", "left"]);
   assert.deepEqual(s("failed", { error_details: "admission rejected" }), { state: "failed", reason: "admission rejected" });
+  assert.equal(s("failed", { reason: "Error: no name input" }).reason, "Error: no name input");
   assert.equal(s("needs_help").state, "failed");
 });
 

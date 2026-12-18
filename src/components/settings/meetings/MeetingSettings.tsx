@@ -7,15 +7,16 @@
  * Server: src/server/meeting-actions.ts.
  */
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { consentFor, DEFAULT_MODEL, LANGUAGE_LABEL, RETENTION_DAYS, type MeetingSettings, type SttProviderId } from "@/lib/meetings/settings";
 import type { TaskFieldMap, TemplateSection } from "@/server/db/schema";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
-import { confirmAudioDeletion, extendAudioRetention, testSpeechEngine, updateMeetingSettings } from "@/server/meeting-actions";
+import { confirmAudioDeletion, extendAudioRetention, getNotetakerStack, testSpeechEngine, updateMeetingSettings } from "@/server/meeting-actions";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input, Textarea } from "@/components/ui/Input";
 import { Switch } from "@/components/ui/Switch";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { IconNotetaker } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { AutoField, READ_ONLY_NOTE, Section, saveOn, selectClass, useAutosave } from "../org/autosave";
@@ -33,6 +34,7 @@ export type TemplateRow = {
   defaultMode: "in_person" | "online" | null;
   defaultLanguage: keyof typeof LANGUAGE_LABEL | null;
   defaultTaskTargetId: string | null;
+  defaultAttendeeIds: string[];
   useCount: number;
 };
 export type TargetRow = { id: string; name: string; tableId: string; tableTitle: string; fieldMap: TaskFieldMap; isDefault: boolean; canAdd: boolean; problems: string[] };
@@ -77,6 +79,7 @@ export function MeetingSettingsPage({
   settings,
   server,
   templates,
+  people,
   targets,
   audio,
 }: {
@@ -84,10 +87,13 @@ export function MeetingSettingsPage({
   settings: MeetingSettings;
   server: { configured: SttProviderId[]; fake: boolean; ai: boolean; speech: { ok: boolean; hint: string | null; checks: { id: string; label: string; ok: boolean; detail: string }[] } };
   templates: TemplateRow[];
+  people: { id: string; name: string; email?: string }[];
   targets: TargetRow[];
   audio: AudioDue | null;
 }) {
   const [v, setV] = useState(settings);
+  const [stack, setStack] = useState<{ auto: boolean; state: string; next: string | null } | null>(null);
+  useEffect(() => void getNotetakerStack().then((r) => r.ok && setStack(r.data)), []);
   const { status, commit } = useAutosave(settings, (patch) => updateMeetingSettings(patch as Partial<MeetingSettings>), !canManage);
   const put = <K extends keyof MeetingSettings>(k: K, value: MeetingSettings[K], send = true) => {
     setV((s) => ({ ...s, [k]: value }));
@@ -230,6 +236,11 @@ export function MeetingSettingsPage({
             <Switch checked={v.notetakerEnabled} onChange={(e) => put("notetakerEnabled", e.target.checked)} />
             <IconNotetaker size={18} className="text-ink-3" />
             Notetaker joins scheduled meetings
+            {stack && stack.state !== "off" && (
+              <Tooltip content={stack.auto ? `Starts about 10 minutes before a meeting and stops when idle.${stack.next ? ` Next: ${new Date(stack.next).toLocaleString()}.` : ""}` : "Runs until you stop it."}>
+                <span className="text-sm text-ink-3">{{ running: "Service on", starting: "Service starting", stopped: "Service off" }[stack.state]}{stack.auto ? " · auto" : ""}</span>
+              </Tooltip>
+            )}
           </label>
           <AutoField label="Name in the call" status={status("notetakerName")} hint="2 to 60 characters. Applies to meetings the bot joins from now on." className="max-w-sm">
             {(p) => (
@@ -260,7 +271,7 @@ export function MeetingSettingsPage({
       </fieldset>
 
       {audio ? <AudioDueList audio={audio} /> : null}
-      <MeetingTemplates templates={templates} targets={targets} />
+      <MeetingTemplates templates={templates} people={people} targets={targets} />
       <TaskTargets targets={targets} />
     </div>
   );

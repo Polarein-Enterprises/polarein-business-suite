@@ -9,7 +9,8 @@
 import { and, eq, isNull, lte, sql } from "drizzle-orm";
 import { botConfigured, botConsentText, dueForDispatch, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
 import { db, schema } from "../db";
-import { MeetingError, requireMeeting, workspaceMeta } from "./core";
+import { MeetingError, notify, requireMeeting, workspaceMeta } from "./core";
+import { vexaBlocking, vexaTick } from "./vexa-manager";
 import { botAdapter, BotUnavailable, type BotLine } from "./notetaker-bot";
 import { appendTranscriptSegments, heartbeatMeeting, openRecording, providerFor, stopMeeting } from "./service";
 
@@ -40,9 +41,11 @@ const audit = (m: Pick<MeetingRow, "id" | "workspaceId">, actorId: string | null
 /* Scheduler ------------------------------------------------------------------------------------------------ */
 
 /** One pass: send bots that are due, then look after the ones in or heading for a call. Returns what it did (for tests). */
-export async function notetakerTick(now = new Date()) {
+/** workspaceId: only that workspace's meetings (tests); the real worker passes none. */
+export async function notetakerTick(now = new Date(), workspaceId?: string) {
   const out = { dispatched: 0, polled: 0 };
   if (!botConfigured()) return out; // no bot service on this server: nothing to send or follow, and nothing written
+  await vexaTick(now, {}, workspaceId).catch((e) => console.error("[vexa]", e instanceof Error ? e.message : e)); // switches the Vexa stack on or off (VEXA_AUTO=1)
   const settings = new Map<string, Awaited<ReturnType<typeof workspaceMeta>>["settings"]>();
   const settingsOf = async (ws: string) => settings.get(ws) ?? (settings.set(ws, (await workspaceMeta(ws)).settings), settings.get(ws)!);
   // Candidates: planned online meetings starting within a minute (or running) that are not over.
@@ -50,8 +53,9 @@ export async function notetakerTick(now = new Date()) {
     .select({ m: meetings })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, lte(meetings.heldAt, new Date(now.getTime() + 60_000)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt)));
+    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, lte(meetings.heldAt, new Date(now.getTime() + 60_000)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt), workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
   for (const { m } of planned) {
+    if (vexaBlocking()) break; // the stack is still starting: a join now would fail for good, so wait for the next tick
     if (!dueForDispatch(now, m, await settingsOf(m.workspaceId))) continue;
     if (await dispatch(m, (await settingsOf(m.workspaceId)).notetakerName, now)) out.dispatched++;
   }
@@ -59,7 +63,7 @@ export async function notetakerTick(now = new Date()) {
     .select({ m: meetings, gone: pages.deletedAt })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(sql`${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call')`);
+    .where(and(sql`${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call')`, workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
   for (const { m, gone } of active) {
     await follow(m, Boolean(gone), (await settingsOf(m.workspaceId)).notetakerName, now).catch((e) => console.error("[notetaker]", m.id, e instanceof Error ? e.message : e));
     out.polled++;
@@ -134,7 +138,12 @@ async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) 
   // The bot left (everyone else left, or the meeting ended) or failed.
   const captured = cur.capture;
   if (bot.state === "left") {
-    if (captured) await stopMeeting(null, m.id, "user").catch((e) => console.error("[notetaker] stop", e instanceof Error ? e.message : e));
+    // The call really ended (the bot was told so, or was left alone): stop now, whatever the planned end said. Notes are queued by stopMeeting.
+    if (captured) {
+      const r = await stopMeeting(null, m.id, "user").catch((e) => (console.error("[notetaker] stop", e instanceof Error ? e.message : e), null));
+      if (r && "already" in r && !r.already && !r.notRecorded)
+        await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-ended:${m.id}`, subject: "The meeting ended. Writing the notes now." }).catch(() => undefined);
+    }
     return void (await mutate(m.id, (_c, c) => (c ? { ...c, state: "left", since: nowIso(), error: undefined } : undefined)));
   }
   await mutate(m.id, (_c, c) => (c ? { ...c, state: "failed", error: bot.reason ?? "The notetaker couldn't join.", since: nowIso(), retryAt: c.state === "in_call" || c.capture ? undefined : c.attempts < MAX_AUTO_TRIES ? new Date(now.getTime() + RETRY_MS).toISOString() : undefined } : undefined));
@@ -249,3 +258,12 @@ export async function retryNotetaker(user: Parameters<typeof requireMeeting>[0],
   await dispatch(fresh, settings.notetakerName, new Date(), { manual: true });
 }
 
+
+/** Start now with a link: sends the bot if the meeting wants one (switch, else org default) and this server has the bot service. Never throws for "no". */
+export async function sendNow(meetingId: string, workspaceId: string) {
+  if (!botConfigured()) return false;
+  const { settings } = await workspaceMeta(workspaceId);
+  const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
+  if (!m || noBotReason(m, settings)) return false;
+  return dispatch(m, settings.notetakerName, new Date(), { manual: true });
+}

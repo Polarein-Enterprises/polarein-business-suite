@@ -14,7 +14,7 @@ import type { CurrentUser } from "./session";
 const { pages, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
 
 export class AppError extends Error {
-  constructor(public code: "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "CONFLICT", message: string) {
+  constructor(public code: "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "CONFLICT" | "LIMIT", message: string) {
     super(message);
   }
 }

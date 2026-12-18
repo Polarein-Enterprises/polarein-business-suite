@@ -406,6 +406,17 @@ export const IconTable = make(
     <path d="M3 8h14M3 12h14M8 8v8" />
   </>,
 );
+/* View kinds in the new-item chooser (src/components/workspace/NewItem.tsx). */
+export const IconBoard = make("IconBoard", <path d="M3.5 4h3.6v12H3.5zM8.2 4h3.6v7H8.2zM12.9 4h3.6v9.5h-3.6z" />);
+export const IconGallery = make(
+  "IconGallery",
+  <>
+    <rect x="3" y="4" width="14" height="12" rx="1.5" />
+    <path d="M3.4 13.6l3.8-3.8 3 3 2.2-2.2 4.2 4.2" />
+    <circle cx="13" cy="7.6" r="1" />
+  </>,
+);
+export const IconTimeline = make("IconTimeline", <path d="M3 5.5h8M7 10h10M5 14.5h7" />);
 export const IconText = make("IconText", <path d="M4 5h12M4 9h12M4 13h8" />);
 export const IconNumber = make("IconNumber", <path d="M8 3.5l-1.5 13M13.5 3.5l-1.5 13M4 7.5h12.5M3.5 12.5h12.5" />);
 export const IconSelect = make(

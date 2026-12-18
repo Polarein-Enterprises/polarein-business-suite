@@ -62,13 +62,15 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
 
   const row = await findForm(token); // null too while Settings ▸ Security "Allow public forms" is off
   if (!row) return fail(404, "This form link isn't valid.");
-  const isMembers = row.form.access === "members";
+  const isMembers = row.form.access !== "public";
   if (!formIsOpen(row.form, { now, tableDeleted: Boolean(row.table.deletedAt) })) return fail(403, FORM_CLOSED);
 
   let submitter: CurrentUser | null = null;
   if (isMembers) {
     if (!user) return fail(401, "Sign in to answer this form.");
-    if (user.workspaceId !== row.table.workspaceId || !(await pageAccess(user, row.table.id))?.level) return fail(403, "You can't open this form.");
+    // A chosen-people form answers only the people picked on it (no table access needed); members forms need access to the table.
+    const allowed = row.form.access === "chosen" ? row.form.chosenUserIds.includes(user.id) : Boolean((await pageAccess(user, row.table.id))?.level);
+    if (user.workspaceId !== row.table.workspaceId || !allowed) return fail(403, "You can't open this form.");
     submitter = user;
   } else {
     // Rows from public forms are added as the form's creator: once they can no longer edit the table, the form is closed.

@@ -7,7 +7,7 @@
  */
 import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import { movePage, trashPage } from "@/server/actions";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
 import { BASE_FONTS, MORE_FONTS, fontLabel } from "@/lib/page-fonts";
@@ -55,6 +55,11 @@ const WIDTHS: [PageWidth, string][] = [
   ["full", "Full"],
 ];
 const OVERRIDABLE = ["showBacklinks", "showComments", "showInlineComments", "showProperties"] as const;
+const PHONE = "(width < 640px)";
+// Sheet sizes, in px because rem follows the font-size setting. `!` because the phone sheet rule in globals.css sets the row min-height by density.
+const ROW = "h-[48px] min-h-[48px]!";
+const TILE =
+  "flex min-h-[64px] cursor-default flex-col items-center justify-center gap-1 rounded-sm bg-hover px-1 py-2 text-center text-xs text-ink-2 outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-active data-[highlighted]:text-ink";
 const STYLES = BASE_FONTS.map((b) => [b.id, b.label, b.stack] as [FontStyle, string, string]);
 
 /** "More fonts": a searchable list, each name drawn in its own face (which is what makes the browser fetch that font). */
@@ -69,7 +74,7 @@ function MoreFonts({ value, disabled, onPick }: { value: string; disabled: boole
       <DM.Item
         disabled={disabled}
         onSelect={(e) => (e.preventDefault(), setOpen(!open))}
-        className="flex h-8 cursor-default items-center justify-between rounded-sm px-2 text-sm text-ink-2 outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-hover"
+        className="flex h-8 cursor-default items-center justify-between rounded-sm px-2 text-sm max-sm:h-[48px] max-sm:px-1.5 max-sm:text-base text-ink-2 outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-hover"
       >
         <span>More fonts</span>
         <span className="flex items-center gap-1 text-ink-3">
@@ -86,7 +91,7 @@ function MoreFonts({ value, disabled, onPick }: { value: string; disabled: boole
             onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}
             placeholder="Search fonts"
             aria-label="Search fonts"
-            className="h-7 rounded-sm border border-line-input bg-transparent px-2 text-sm outline-none placeholder:text-ink-3 focus:border-accent"
+            className="h-7 rounded-sm border border-line-input max-sm:h-[44px] bg-transparent px-2 text-sm outline-none placeholder:text-ink-3 focus:border-accent"
           />
           <div role="radiogroup" aria-label="More fonts" className="max-h-56 overflow-y-auto">
             {groups.map(([g, l]) => (
@@ -101,7 +106,7 @@ function MoreFonts({ value, disabled, onPick }: { value: string; disabled: boole
                     disabled={disabled}
                     onClick={() => onPick(x.id)}
                     style={{ fontFamily: x.stack }}
-                    className={cx("flex h-8 w-full items-center rounded-sm px-2 text-left text-base outline-none hover:bg-hover focus-visible:bg-hover disabled:opacity-45", value === x.id ? "bg-accent-soft text-ink" : "text-ink-2")}
+                    className={cx("flex h-8 w-full items-center rounded-sm px-2 text-left text-base max-sm:h-[44px] outline-none hover:bg-hover focus-visible:bg-hover disabled:opacity-45", value === x.id ? "bg-accent-soft text-ink" : "text-ink-2")}
                   >
                     {x.label}
                   </button>
@@ -191,19 +196,132 @@ export function PageMenu({
   }, []);
   const actions = usePageActions(page.id, homeHref, notify);
   const close = (o: boolean) => !o && setDialog(null);
-  const item = (icon: ReactNode, label: ReactNode, onSelect: () => void, opts?: { disabled?: boolean; hint?: string; phoneOnly?: boolean }) => (
-    <DM.Item className={cx(itemClass, opts?.phoneOnly && "min-[640px]:hidden")} disabled={opts?.disabled} onSelect={onSelect}>
-      {icon} <span className="flex-1">{label}</span>
-      {opts?.hint ? <span className="text-xs text-ink-3">{opts.hint}</span> : null}
+  // Under 640 px the menu is a bottom sheet (globals.css "Phones"): the same entries, grouped, with 48 px rows.
+  const phone = useSyncExternalStore(
+    (cb) => {
+      const m = matchMedia(PHONE);
+      m.addEventListener("change", cb);
+      return () => m.removeEventListener("change", cb);
+    },
+    () => matchMedia(PHONE).matches,
+    () => false,
+  );
+  const row = phone ? cx(itemClass, ROW) : itemClass;
+  type Entry = { icon: ReactNode; label: string; run: () => void; disabled?: boolean; hint?: string };
+  // Hints are keyboard and pointer notes, and icons would leave the switch rows ragged: the sheet shows neither.
+  const item = (e: Entry, className?: string) => (
+    <DM.Item key={e.label} className={cx(row, className)} disabled={e.disabled} onSelect={e.run}>
+      {phone ? null : e.icon} <span className="flex-1">{e.label}</span>
+      {e.hint && !phone ? <span className="text-xs text-ink-3">{e.hint}</span> : null}
+    </DM.Item>
+  );
+  const tile = (e: Entry) => (
+    <DM.Item className={TILE} disabled={e.disabled} onSelect={e.run}>
+      {e.icon}
+      <span>{e.label}</span>
     </DM.Item>
   );
   const toggle = (label: string, key: PageOptionKey, on: boolean, disabled = false) => (
-    <DM.CheckboxItem className={itemClass} checked={on} disabled={disabled} onSelect={(e) => e.preventDefault()} onCheckedChange={(v) => setOption(key, v === true)}>
+    <DM.CheckboxItem className={row} checked={on} disabled={disabled} onSelect={(e) => e.preventDefault()} onCheckedChange={(v) => setOption(key, v === true)}>
       <span className="flex-1">{label}</span>
       <SwitchTrack on={on} />
     </DM.CheckboxItem>
   );
   const sep = <DM.Separator className="my-1 h-px bg-line" />;
+  const label = (text: string) => <DM.Label className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-ink-3 max-sm:pt-2 max-sm:font-normal">{text}</DM.Label>;
+
+  // Every entry once; the two layouts below only order them.
+  const copyLink: Entry = { icon: <IconLink size={phone ? 18 : 15} />, label: "Copy link", run: () => void actions.copyLink() };
+  const send: Entry = { icon: <IconArrowUpRight size={phone ? 18 : 15} />, label: "Send…", run: () => openSend() };
+  const present: Entry = { icon: <IconPlay size={phone ? 18 : 15} />, label: "Present", run: () => router.push(`/p/${page.id}/present`), hint: "Full screen" };
+  const favorite: Entry = { icon: <IconStar size={phone ? 18 : 15} />, label: fav ? "Remove from Favorites" : "Add to Favorites", run: toggleFav };
+  const duplicate = copyOff ? null : item({ icon: <IconCopy size={15} />, label: "Duplicate…", run: () => setDialog("copy") });
+  const moveTo = item({ icon: <IconArrowUpRight size={15} />, label: "Move to…", run: () => setDialog("move") });
+  const trash: Entry = { icon: <IconTrash size={15} />, label: "Move to Trash", run: actions.trash };
+  const fonts = (
+    <>
+      <div role="radiogroup" aria-label="Font style" className="grid grid-cols-3 gap-1 px-1 pb-1">
+        {STYLES.map(([key, label, stack]) => (
+          <DM.Item
+            key={key}
+            role="radio"
+            aria-checked={opts.font === key}
+            disabled={opts.locked}
+            onSelect={(e) => (e.preventDefault(), setOption("font", key))}
+            className={cx(
+              "flex cursor-default flex-col items-center gap-0.5 rounded-sm py-1.5 outline-none transition-colors data-[disabled]:opacity-45 data-[highlighted]:bg-hover",
+              opts.font === key ? "bg-accent-soft text-ink data-[highlighted]:bg-accent-soft" : "text-ink-3",
+            )}
+          >
+            <span style={{ fontFamily: stack }} className="text-xl">
+              Ag
+            </span>
+            <span className="text-xs">{label}</span>
+          </DM.Item>
+        ))}
+      </div>
+      <MoreFonts value={opts.font} disabled={opts.locked} onPick={(id) => setOption("font", id)} />
+    </>
+  );
+  const smallText = toggle("Small text", "smallText", opts.smallText, opts.locked);
+  const width = (
+    <div role="radiogroup" aria-label="Page width" className="grid grid-cols-3 gap-1 px-1 py-1">
+      {WIDTHS.map(([key, label]) => (
+        <DM.Item
+          key={key}
+          role="radio"
+          aria-checked={opts.width === key}
+          disabled={opts.locked}
+          onSelect={(e) => (e.preventDefault(), setOption("width", key))}
+          className={cx(
+            "flex h-7 cursor-default items-center justify-center rounded-sm text-sm font-medium outline-none transition-colors data-[disabled]:opacity-45 data-[highlighted]:bg-hover max-sm:h-[44px]",
+            opts.width === key ? "bg-accent-soft text-ink data-[highlighted]:bg-accent-soft" : "text-ink-3",
+          )}
+        >
+          {label}
+        </DM.Item>
+      ))}
+    </div>
+  );
+  const show = (
+    <>
+      {toggle("Backlinks", "showBacklinks", opts.showBacklinks)}
+      {toggle("Comments button", "showComments", opts.showComments)}
+      {toggle("Inline comments", "showInlineComments", opts.showInlineComments)}
+      {hasProperties ? toggle("Property bar", "showProperties", opts.showProperties) : null}
+      {OVERRIDABLE.some((k) => overrides[k] !== undefined) ? item({ icon: <IconUndo size={15} />, label: "Reset to defaults", run: () => OVERRIDABLE.forEach((k) => setOption(k, null)) }) : null}
+    </>
+  );
+  /* While locked the top bar shows an "Unlock" button, so the toggle waits until then. */
+  const lock = opts.locked && canEdit ? null : toggle("Lock page", "locked", opts.locked);
+  const history = (
+    <>
+      {item({ icon: <IconUndo size={15} />, label: "Undo", run: undoInEditor, disabled: opts.locked, hint: /Mac/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘Z" : "Ctrl+Z" })}
+      {item({ icon: <IconClock size={15} />, label: "Page history", run: () => setDialog("history") })}
+      {item({ icon: <IconActivity size={15} />, label: "Page analytics", run: openPageAnalytics }) /* 5B */}
+    </>
+  );
+  const imports: Entry[] = [
+    { icon: <IconDocument size={15} />, label: "Markdown", run: () => setDialog("import") },
+    { icon: <IconTable size={15} />, label: "CSV", run: () => setDialog("csv") },
+  ];
+  // Settings ▸ Security can limit export to owners and admins; the route refuses too.
+  const exports: (Entry & { note: string })[] = [
+    { icon: null, label: "Markdown", note: ".md, or .zip with subpages", run: () => (location.href = `/api/pages/${page.id}/export`) },
+    { icon: null, label: "PDF", note: "Opens a print view; choose Save as PDF", run: () => window.open(`/p/${page.id}/print`, "_blank", "noopener") },
+    { icon: null, label: "HTML", note: ".zip with subpages and images; opens offline", run: () => (location.href = `/api/pages/${page.id}/export?format=html`) /* 5B */ },
+  ];
+  const template = item({ icon: <IconPage size={15} />, label: "Save as template", run: () => setDialog("template") });
+  const footer = (
+    <div className="flex flex-col gap-0.5 px-2.5 py-1.5 text-xs text-ink-3">
+      <span className="num">Word count: {words.toLocaleString()}</span>
+      {lastEdited ? (
+        <span>
+          Last edited by {lastEdited.name ?? "someone"}, {formatWhen(lastEdited.at)}
+        </span>
+      ) : null}
+    </div>
+  );
 
   return (
     <>
@@ -213,126 +331,103 @@ export function PageMenu({
         </DM.Trigger>
         <DM.Portal>
           <DM.Content align="end" sideOffset={4} collisionPadding={12} className={`${menuClass} w-[268px] max-h-[min(720px,calc(100dvh-24px))] overflow-y-auto`}>
-            <DM.Label className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-ink-3">Style</DM.Label>
-            <div role="radiogroup" aria-label="Font style" className="grid grid-cols-3 gap-1 px-1 pb-1">
-              {STYLES.map(([key, label, stack]) => (
-                <DM.Item
-                  key={key}
-                  role="radio"
-                  aria-checked={opts.font === key}
-                  disabled={opts.locked}
-                  onSelect={(e) => (e.preventDefault(), setOption("font", key))}
-                  className={cx(
-                    "flex cursor-default flex-col items-center gap-0.5 rounded-sm py-1.5 outline-none transition-colors data-[disabled]:opacity-45 data-[highlighted]:bg-hover",
-                    opts.font === key ? "bg-accent-soft text-ink data-[highlighted]:bg-accent-soft" : "text-ink-3",
-                  )}
-                >
-                  <span style={{ fontFamily: stack }} className="text-xl">
-                    Ag
-                  </span>
-                  <span className="text-xs">{label}</span>
-                </DM.Item>
-              ))}
-            </div>
-            <MoreFonts value={opts.font} disabled={opts.locked} onPick={(id) => setOption("font", id)} />
+            {phone ? (
+              <>
+                <div className="grid grid-cols-4 gap-1 px-1 pt-1">
+                  {tile(favorite)}
+                  {tile(copyLink)}
+                  {tile(send)}
+                  {tile(present)}
+                </div>
+                {sep}
+                {label("Style")}
+                {fonts}
+                {smallText}
+                {width}
+                {sep}
+                {label("Page")}
+                {duplicate}
+                {moveTo}
+                {lock}
+                {template}
+                {sep}
+                {label("Show")}
+                {show}
+                {sep}
+                {label("History")}
+                {history}
+                {sep}
+                {/* Plain rows: a submenu inside a sheet is a second sheet. Each row names its direction. */}
+                {label("Import and export")}
+                {imports.map((e) => item({ ...e, label: `Import ${e.label}`, disabled: opts.locked }))}
+                {copyOff ? null : exports.map((e) => item({ ...e, label: `Export ${e.label}`, disabled: exportOff }))}
+                {exportOff && !copyOff ? <p className="px-2.5 pb-1 text-xs text-ink-3">Owners and admins only</p> : null}
+                {sep}
+                {item(trash, "text-danger-ink! data-[highlighted]:text-danger-ink!")}
+              </>
+            ) : (
+              <>
+                {label("Style")}
+                {fonts}
+                {sep}
+                {item(copyLink)}
+                {item(send)}
+                {item(present)}
+                {duplicate}
+                {moveTo}
+                {item(trash)}
+                {sep}
+                {smallText}
+                {width}
+                {show}
+                {sep}
+                {lock}
+                {/* The top-bar star is the canonical place; the menu entry is only for phones, where the star is hidden. */}
+                {item(favorite, "min-[640px]:hidden")}
+                {sep}
+                {history}
+                {sep}
+                <DM.Sub>
+                  <DM.SubTrigger disabled={opts.locked} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
+                    <IconUpload size={15} /> <span className="flex-1">Import</span>
+                    <IconChevronRight size={14} className="text-ink-3" />
+                  </DM.SubTrigger>
+                  <DM.Portal>
+                    <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-48`}>
+                      {imports.map((e) => (
+                        <DM.Item key={e.label} className={itemClass} onSelect={e.run}>
+                          {e.icon} {e.label}
+                        </DM.Item>
+                      ))}
+                    </DM.SubContent>
+                  </DM.Portal>
+                </DM.Sub>
+                {copyOff ? null : (
+                  <DM.Sub>
+                    <DM.SubTrigger disabled={exportOff} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
+                      <IconDocument size={15} /> <span className="flex-1">Export</span>
+                      {exportOff ? <span className="text-xs text-ink-3">Owners and admins only</span> : <IconChevronRight size={14} className="text-ink-3" />}
+                    </DM.SubTrigger>
+                    <DM.Portal>
+                      <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-64`}>
+                        {exports.map((e) => (
+                          <DM.Item key={e.label} className={itemClass} onSelect={e.run}>
+                            <span className="flex flex-col py-1">
+                              <span>{e.label}</span>
+                              <span className="text-sm text-ink-3">{e.note}</span>
+                            </span>
+                          </DM.Item>
+                        ))}
+                      </DM.SubContent>
+                    </DM.Portal>
+                  </DM.Sub>
+                )}
+                {template}
+                {/* ponytail: no page notification settings yet; they come with the Inbox and alerts (7.8). */}
+              </>
+            )}
             {sep}
-            {item(<IconLink size={15} />, "Copy link", () => void actions.copyLink())}
-            {item(<IconArrowUpRight size={15} />, "Send…", () => openSend())}
-            {item(<IconPlay size={15} />, "Present", () => router.push(`/p/${page.id}/present`), { hint: "Full screen" })}
-            {copyOff ? null : item(<IconCopy size={15} />, "Duplicate…", () => setDialog("copy"))}
-            {item(<IconArrowUpRight size={15} />, "Move to…", () => setDialog("move"))}
-            {item(<IconTrash size={15} />, "Move to Trash", actions.trash)}
-            {sep}
-            {toggle("Small text", "smallText", opts.smallText, opts.locked)}
-            <div role="radiogroup" aria-label="Page width" className="grid grid-cols-3 gap-1 px-1 py-1">
-              {WIDTHS.map(([key, label]) => (
-                <DM.Item
-                  key={key}
-                  role="radio"
-                  aria-checked={opts.width === key}
-                  disabled={opts.locked}
-                  onSelect={(e) => (e.preventDefault(), setOption("width", key))}
-                  className={cx(
-                    "flex h-7 cursor-default items-center justify-center rounded-sm text-sm font-medium outline-none transition-colors data-[disabled]:opacity-45 data-[highlighted]:bg-hover",
-                    opts.width === key ? "bg-accent-soft text-ink data-[highlighted]:bg-accent-soft" : "text-ink-3",
-                  )}
-                >
-                  {label}
-                </DM.Item>
-              ))}
-            </div>
-            {toggle("Backlinks", "showBacklinks", opts.showBacklinks)}
-            {toggle("Comments button", "showComments", opts.showComments)}
-            {toggle("Inline comments", "showInlineComments", opts.showInlineComments)}
-            {hasProperties ? toggle("Property bar", "showProperties", opts.showProperties) : null}
-            {OVERRIDABLE.some((k) => overrides[k] !== undefined) ? item(<IconUndo size={15} />, "Reset to defaults", () => OVERRIDABLE.forEach((k) => setOption(k, null))) : null}
-            {sep}
-            {/* While locked the top bar shows an "Unlock" button, so the toggle waits until then. */}
-            {opts.locked && canEdit ? null : toggle("Lock page", "locked", opts.locked)}
-            {/* The top-bar star is the canonical place; the menu entry is only for phones, where the star is hidden. */}
-            {item(<IconStar size={15} />, fav ? "Remove from Favorites" : "Add to Favorites", toggleFav, { phoneOnly: true })}
-            {sep}
-            {item(<IconUndo size={15} />, "Undo", undoInEditor, { disabled: opts.locked, hint: /Mac/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘Z" : "Ctrl+Z" })}
-            {item(<IconClock size={15} />, "Page history", () => setDialog("history"))}
-            {item(<IconActivity size={15} />, "Page analytics", openPageAnalytics) /* 5B */}
-            {sep}
-            <DM.Sub>
-              <DM.SubTrigger disabled={opts.locked} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
-                <IconUpload size={15} /> <span className="flex-1">Import</span>
-                <IconChevronRight size={14} className="text-ink-3" />
-              </DM.SubTrigger>
-              <DM.Portal>
-                <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-48`}>
-                  <DM.Item className={itemClass} onSelect={() => setDialog("import")}>
-                    <IconDocument size={15} /> Markdown
-                  </DM.Item>
-                  <DM.Item className={itemClass} onSelect={() => setDialog("csv")}>
-                    <IconTable size={15} /> CSV
-                  </DM.Item>
-                </DM.SubContent>
-              </DM.Portal>
-            </DM.Sub>
-            {copyOff ? null : <DM.Sub>
-              {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
-              <DM.SubTrigger disabled={exportOff} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
-                <IconDocument size={15} /> <span className="flex-1">Export</span>
-                {exportOff ? <span className="text-xs text-ink-3">Owners and admins only</span> : <IconChevronRight size={14} className="text-ink-3" />}
-              </DM.SubTrigger>
-              <DM.Portal>
-                <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} w-64`}>
-                  <DM.Item className={itemClass} onSelect={() => (location.href = `/api/pages/${page.id}/export`)}>
-                    <span className="flex flex-col py-1">
-                      <span>Markdown</span>
-                      <span className="text-sm text-ink-3">.md, or .zip with subpages</span>
-                    </span>
-                  </DM.Item>
-                  <DM.Item className={itemClass} onSelect={() => window.open(`/p/${page.id}/print`, "_blank", "noopener")}>
-                    <span className="flex flex-col py-1">
-                      <span>PDF</span>
-                      <span className="text-sm text-ink-3">Opens a print view; choose Save as PDF</span>
-                    </span>
-                  </DM.Item>
-                  {/* 5B */}
-                  <DM.Item className={itemClass} onSelect={() => (location.href = `/api/pages/${page.id}/export?format=html`)}>
-                    <span className="flex flex-col py-1">
-                      <span>HTML</span>
-                      <span className="text-sm text-ink-3">.zip with subpages and images; opens offline</span>
-                    </span>
-                  </DM.Item>
-                </DM.SubContent>
-              </DM.Portal>
-            </DM.Sub>}
-            {item(<IconPage size={15} />, "Save as template", () => setDialog("template"))}
-            {/* ponytail: no page notification settings yet; they come with the Inbox and alerts (7.8). */}
-            {sep}
-            <div className="flex flex-col gap-0.5 px-2.5 py-1.5 text-xs text-ink-3">
-              <span className="num">Word count: {words.toLocaleString()}</span>
-              {lastEdited ? (
-                <span>
-                  Last edited by {lastEdited.name ?? "someone"}, {formatWhen(lastEdited.at)}
-                </span>
-              ) : null}
-            </div>
+            {footer}
           </DM.Content>
         </DM.Portal>
       </DM.Root>

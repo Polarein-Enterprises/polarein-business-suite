@@ -16,3 +16,4 @@ docs/.claude-run-*.log
 
 # 7.3 meeting audio (data/meetings/ws/{workspace_id}/{recording_id}/)
 /data/
+.next-*/

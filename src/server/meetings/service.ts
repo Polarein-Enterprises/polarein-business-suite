@@ -10,6 +10,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { blocksPlainText, keepBlocks, removeBlocks, type NoteBlock } from "../../lib/meetings/enhance";
+import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
 import { consentFor, effectiveProvider, NO_PROVIDER, type SttProviderId } from "../../lib/meetings/settings";
 import { BLANK_SNAPSHOT, titleFromPattern } from "../../lib/meetings/templates";
 import { delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, splitLong, wordCount, type Seg } from "../../lib/meetings/transcript";
@@ -181,6 +182,11 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
   });
   // In person is just a recording on this device: no video link, whatever platform was sent.
   const link = input.platform && input.mode !== "in_person" && !opts.upload ? await attachLink(user, out.meetingId, input.platform, undefined, { customUrl: input.customUrl }) : null;
+  // Start now with a video link: the notetaker knocks in at once (same claim as the scheduler, so never two bots). The browser
+  // already records the mic, so the bot is presence only (enterCall sets capture=false for a meeting that is not "scheduled").
+  if (link?.ok && mode === "online" && !notesOnly) {
+    await import("./notetaker").then((n) => n.sendNow(out.meetingId, user.workspaceId)).catch((e) => console.error("[notetaker] start-now", e instanceof Error ? e.message : e));
+  }
   return { ...out, link: link && (link.ok ? { ok: true as const, joinUrl: link.joinUrl } : { ok: false as const, message: link.message }) };
 }
 
@@ -278,6 +284,7 @@ export async function setMeetingAttendees(user: User, meetingId: string, raw: un
     if (fresh.length) await tx.insert(meetingAttendees).values(fresh);
     await notify(tx, { workspaceId: user.workspaceId, userIds: added.map((m) => m.id), actorId: user.id, meetingId, sourceId: `meeting-invite:${meetingId}`, subject: `added you to the meeting ${a.title}`, invite: true });
   });
+  await (await import("./calendar")).pushAttendees(user, meetingId);
 }
 
 /** "Who is this?": the attendee now owns the speaker label (any previous owner of it lets go). attendeeId null clears it. */
@@ -577,6 +584,20 @@ export async function uploadRecordingChunk(user: User, recordingId: string, inpu
   return { ok: true, sha256: hash, duplicate: false };
 }
 
+/**
+ * "Recover recording" (MT-16): the browser has re-sent its saved pieces through the chunks route (idempotent per
+ * channel and number); this closes the meeting if the closed tab left it live, so it goes on to finalize and
+ * transcribe. Safe to repeat: a second call finds the meeting already closed and changes nothing.
+ */
+export async function recoverInterruptedMeeting(user: User, meetingId: string) {
+  await requireMeeting(user, meetingId, "full");
+  const rec = await liveRecording(uuid.parse(meetingId));
+  if (!rec) throw new MeetingError("NOT_FOUND", "This meeting has no recording to recover.");
+  const stopped = await stopMeeting(user, meetingId, "user");
+  const [{ stored }] = await db.select({ stored: sql<number>`count(*)::int` }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
+  return { stoppedNow: !stopped.already, stored };
+}
+
 /** The highest stored seq per channel, so an interrupted upload resumes from the first missing piece. */
 export async function chunkProgress(user: User, recordingId: string) {
   const [rec] = await db.select().from(recordings).where(eq(recordings.id, uuid.parse(recordingId)));
@@ -717,7 +738,9 @@ export async function getTranscript(user: User, meetingId: string, opts: { after
     .where(and(eq(transcriptSegments.transcriptId, t.id), opts.hidden ? undefined : eq(transcriptSegments.isSuppressed, false), opts.afterMs !== undefined ? sql`${transcriptSegments.startMs} > ${opts.afterMs}` : undefined))
     .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id));
   const recs = await db.select({ id: recordings.id, pauses: recordings.pauses }).from(recordings).where(eq(recordings.meetingId, meetingId));
-  const gaps = recs.length ? await db.select({ id: recordingGaps.id, channel: recordingGaps.channel, startMs: recordingGaps.startMs, endMs: recordingGaps.endMs, reason: recordingGaps.reason, status: recordingGaps.status }).from(recordingGaps).where(and(inArray(recordingGaps.recordingId, recs.map((r) => r.id)), ne(recordingGaps.status, "repaired"))) : [];
+  // Transcribing after Stop: the whole recording is one open "gap" until it is done; the page's steps say so, not a "Not recorded" bar.
+  const transcribing = t.status === "finalizing" && !liveTranscriptOn();
+  const gaps = recs.length && !transcribing ? await db.select({ id: recordingGaps.id, channel: recordingGaps.channel, startMs: recordingGaps.startMs, endMs: recordingGaps.endMs, reason: recordingGaps.reason, status: recordingGaps.status }).from(recordingGaps).where(and(inArray(recordingGaps.recordingId, recs.map((r) => r.id)), ne(recordingGaps.status, "repaired"))) : [];
   return {
     transcript: { id: t.id, status: t.status, provider: t.provider, segmentCount: t.segmentCount, wordCount: t.wordCount, metrics: { p50: t.metrics.p50, p95: t.metrics.p95 } },
     segments,
@@ -1129,6 +1152,7 @@ export async function getMeeting(user: User, meetingId: string) {
       : null;
   return {
     id: m.id,
+    liveTranscript: liveTranscriptOn(),
     stats: stats && { views: stats.views, viewers: stats.viewers, lastEdit: stats.le ? { name: stats.le_name, at: new Date(stats.le).toISOString() } : null },
     title: a.title,
     level: a.level,
@@ -1148,6 +1172,7 @@ export async function getMeeting(user: User, meetingId: string) {
       templateId: m.templateId,
       templateSnapshot: m.templateSnapshot,
       summaryStatus: m.summaryStatus,
+      summaryProgress: m.summaryProgress,
       transcriptEditedSinceSummary: m.transcriptEditedSinceSummary,
       actionItemsTotal: m.actionItemsTotal,
       actionItemsSent: m.actionItemsSent,

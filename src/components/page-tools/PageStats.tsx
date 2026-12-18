@@ -1,7 +1,7 @@
 "use client";
 
 /*
- * 7.4 The "N views" line under a page's title (editors and full access only: it renders nothing for anyone else).
+ * 7.4 The "N views" meta text on a page's breadcrumb row (editors and full access only: it renders nothing for anyone else).
  * Hover shows who edited last and when; click opens the analytics panel, which this mounts for pages that have no
  * page menu of their own (databases, dashboards). Server: getPageStats (src/server/page-tools.ts).
  */
@@ -10,6 +10,24 @@ import type { PageStats as Stats } from "@/server/analytics";
 import { getPageStats } from "@/server/page-tools";
 import { PageAnalytics, openPageAnalytics, relative } from "./Analytics";
 import { Tooltip } from "@/components/ui/Tooltip";
+
+/**
+ * The row above a page or table title (Add icon, Add cover, Add comment, Add description). It fills the gap under the
+ * breadcrumb row, so it never adds a line: shown on hover or focus of the title block, always on touch.
+ */
+const hoverReveal =
+  "pointer-events-none -ml-2.5 flex items-center gap-1 opacity-0 transition-opacity group-hover/header:pointer-events-auto group-hover/header:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 pointer-coarse:[&_button]:h-11";
+/** The gap itself: 28px, 44px on touch so its buttons are full-size targets. */
+export const headerGapRow = "-mb-3 flex min-h-7 items-center pointer-coarse:min-h-11";
+export const headerHoverRow = `${hoverReveal} -mb-3 h-7 pointer-coarse:h-11`;
+/** The hover buttons alone, for a gap row (`headerGapRow`) that also holds always-visible controls at its right end. */
+export const headerHoverGroup = hoverReveal;
+/** "N views" in the gap row on phones: a 44px-tall target flush with the right edge. */
+export const gapMeta = "num -mr-2 flex h-11 shrink-0 items-center rounded-sm px-2 text-sm text-ink-3 transition-colors active:bg-active";
+
+/** "N views" on the breadcrumb row; on phones it drops into the right end of the gap under that row (the row is `relative`). */
+export const crumbMeta =
+  "num mr-1 w-fit shrink-0 rounded-sm px-1 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink max-sm:absolute max-sm:top-full max-sm:right-0 max-sm:z-10 max-sm:mt-1 max-sm:mr-0 max-sm:pointer-coarse:mt-3";
 
 export function PageStats({ pageId, mountPanel = false, className }: { pageId: string; mountPanel?: boolean; className?: string }) {
   const [stats, setStats] = useState<Stats | null>(null);
@@ -24,8 +42,8 @@ export function PageStats({ pageId, mountPanel = false, className }: { pageId: s
   const last = stats.lastEdit ? `Last edited by ${stats.lastEdit.name ?? "someone"}, ${relative(stats.lastEdit.at)} (${new Date(stats.lastEdit.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })})` : "No edits yet";
   return (
     <>
-      <Tooltip content={last} side="bottom" align="start">
-        <button type="button" onClick={openPageAnalytics} className={className ?? "num -ml-1 w-fit rounded-sm px-1 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink"}>
+      <Tooltip content={last} side="bottom" align="end">
+        <button type="button" onClick={openPageAnalytics} className={className ?? "num mr-1 w-fit shrink-0 rounded-sm px-1 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink"}>
           {stats.views.toLocaleString()} {stats.views === 1 ? "view" : "views"}
         </button>
       </Tooltip>

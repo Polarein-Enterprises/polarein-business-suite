@@ -17,7 +17,7 @@ import { promisify } from 'node:util';
 import { SpeakerClusters, assignProfiles } from './cluster';
 import { assignSpeakers, diarizationAvailable, diarize } from './diarize';
 import { embeddingAvailable, openVad, vadAvailable, type VadSegment } from './sherpa';
-import { serverIsRemote, serverPossible, serverTranscribe } from './whisper-server';
+import { fasterWhisper, serverIsRemote, serverPossible, serverTranscribe } from './whisper-server';
 import { BYTES_PER_MS, SttError, normLang, type FileResult, type Language, type LiveSession, type SpeechProvider, type SttSegment } from './types';
 
 const exec = promisify(execFile);
@@ -26,6 +26,7 @@ const PARTIAL_EVERY_MS = () => Number(process.env.LIVE_PARTIAL_MS) || 2500;
 const FALLBACK_PIECE_MS = 6000;
 const BATCH_WINDOW_MS = 12_000;
 const MIN_PIECE_MS = 400;
+const FILE_CHUNK_MS = 10 * 60_000;
 
 export const whisperBin = (env = process.env) => env.WHISPER_BIN || 'whisper-cli';
 export const whisperModel = (env = process.env) => env.WHISPER_MODEL ?? '';
@@ -197,6 +198,30 @@ async function pieces(pcm: Buffer): Promise<Piece[]> {
   return out;
 }
 
+/**
+ * faster-whisper finds the speech itself (its own VAD) and pads every request to 30 s, so 12 s windows are 4 times
+ * slower than long audio. A recording goes to it in 10-minute chunks (19 MB a request, whatever the meeting's length),
+ * each cut at the quietest 0.1 s of its last 15 s so no word is split (pure; tested).
+ */
+export function chunkPieces(pcm: Buffer, maxMs = FILE_CHUNK_MS, searchMs = 15_000): Piece[] {
+  const totalMs = Math.floor(pcm.length / BYTES_PER_MS);
+  const out: Piece[] = [];
+  for (let s = 0; s < totalMs; ) {
+    let e = Math.min(totalMs, s + maxMs);
+    if (e < totalMs) {
+      let best = Infinity;
+      for (let t = Math.max(s, s + maxMs - searchMs); t + 100 <= s + maxMs; t += 100) {
+        let sum = 0;
+        for (let i = t * BYTES_PER_MS; i < (t + 100) * BYTES_PER_MS; i += 2) sum += Math.abs(pcm.readInt16LE(i));
+        if (sum <= best) (best = sum), (e = t + 50); // ties (a muted mic): the latest, for the longest chunk
+      }
+    }
+    out.push({ startMs: s, endMs: e });
+    s = e;
+  }
+  return out;
+}
+
 export function createWhisper(): SpeechProvider {
   const jobs = new Map<string, Promise<FileResult>>();
 
@@ -337,7 +362,7 @@ export function createWhisper(): SpeechProvider {
           const { wav, dir, pcm, durationMs } = await toWav(filePath);
           try {
             const segments: SttSegment[] = [];
-            for (const p of await pieces(pcm)) {
+            for (const p of fasterWhisper() ? chunkPieces(pcm) : await pieces(pcm)) {
               const slice = pcm.subarray(Math.round(p.startMs * 32), Math.round(p.endMs * 32));
               if (slice.length >= MIN_PIECE_MS * BYTES_PER_MS) segments.push(...(await transcribePcm(Buffer.from(slice), language, p.startMs)));
             }

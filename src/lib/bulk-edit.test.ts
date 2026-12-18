@@ -74,3 +74,14 @@ test("grid undo: snapshot, push, undo and redo", () => {
   assert.deepEqual(pushStep(m.h, "c"), { past: ["a", "c"], future: [] });
   assert.deepEqual(pushStep({ past: ["1", "2"], future: [] }, "3", 2).past, ["2", "3"]);
 });
+
+test("grid undo: a trashed-rows step undoes and redoes as one press like a cell edit", () => {
+  type S = { cells: string[]; trashed?: string[] };
+  let h: History<S> = { past: [], future: [] };
+  h = pushStep(h, { cells: ["a"] });
+  h = pushStep(h, { cells: [], trashed: ["r1", "r2"] });
+  const u = moveStep(h, "undo");
+  assert.deepEqual(u.step?.trashed, ["r1", "r2"]);
+  assert.deepEqual(moveStep(u.h, "undo").step?.cells, ["a"]);
+  assert.deepEqual(moveStep(u.h, "redo").step?.trashed, ["r1", "r2"]);
+});

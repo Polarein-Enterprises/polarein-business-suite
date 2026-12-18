@@ -2,9 +2,10 @@
 
 /* Edit property: name, description, the type's options (format, date, limits, prefix, formula) and, for select-like types, the option list with status groups. */
 import { createContext, useContext, useEffect, useState, useTransition } from "react";
-import { inspectPropImpact, loadPropTable, updateProp } from "@/server/database-actions";
-import { getTargetDatabaseProps } from "@/server/relation-actions";
+import { inspectPropImpact, loadPropTable, rollupExposure, updateProp } from "@/server/database-actions";
+import { getTargetDatabaseProps, relationShrinkImpact } from "@/server/relation-actions";
 import { renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
+import { uuid } from "@/lib/uuid";
 import type { PropConfig, PropOption } from "@/lib/props/types";
 import { groupOf, TAG_BG, TAG_INK, hasOptions, nextColor, REGISTRY, STATUS_GROUP_LABEL, STATUS_GROUPS, type AnyProp, type AnyRow } from "@/lib/props/registry";
 import { Dialog } from "@/components/ui/Dialog";
@@ -66,10 +67,25 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const [config, setConfig] = useState<PropConfig>(prop.config ?? {});
   const [error, setError] = useState<string | null>(null);
   const [saving, start] = useTransition();
+  const [shrink, setShrink] = useState<{ n: number; patch: Parameters<typeof updateProp>[1] } | null>(null);
   const [impactWarn, setImpactWarn] = useState<{ impact: PropImpact; patch: Parameters<typeof updateProp>[1] } | null>(null);
   const table = useTable(prop.id);
   const ConfigEditor = CELL_REGISTRY[prop.type].ConfigEditor;
   const formulaError = prop.type === "formula" && Boolean(config.formula?.error);
+  // TB-6 (8): a changed rollup that reads a table some of this table's viewers can't open needs an "I understand" first.
+  const relId = prop.type === "rollup" ? config.rollup?.relationPropId : undefined;
+  const rollupChanged = JSON.stringify(config.rollup) !== JSON.stringify(prop.config?.rollup);
+  const [exposed, setExposed] = useState<string | null>(null);
+  const [ack, setAck] = useState(false);
+  useEffect(() => {
+    if (!relId) return setExposed(null);
+    let live = true;
+    void rollupExposure(prop.id, relId).then((r) => live && setExposed(r.ok && r.data.narrower ? r.data.target : null));
+    return () => {
+      live = false;
+    };
+  }, [relId, prop.id]);
+  const needsAck = rollupChanged && exposed !== null && !ack;
   const related = useRelatedProps(prop.type === "formula" ? table?.props : undefined);
   const commitSave = (patch: Parameters<typeof updateProp>[1]) =>
     start(async () => {
@@ -86,6 +102,14 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       if (hasOptions(prop.type) && JSON.stringify(options) !== JSON.stringify(prop.options)) patch.options = options;
       if (JSON.stringify(config) !== JSON.stringify(prop.config ?? {})) patch.config = config;
       if (!Object.keys(patch).length) return close();
+      // TB-5 (10): "Allow several" switched off: count the rows that lose links, then ask inline.
+      if (prop.type === "relation" && patch.config && !shrink) {
+        const was = prop.config?.relation;
+        const now = patch.config.relation;
+        const here = now?.limit === 1 && was?.limit !== 1 && was?.databaseId ? await relationShrinkImpact(prop.id, "this") : 0;
+        const there = now?.pairedLimit === 1 && was?.pairedPropId ? await relationShrinkImpact(prop.id, "other") : 0;
+        if (here + there > 0) return setShrink({ n: here + there, patch });
+      }
       if (patch.name !== undefined) {
         const res = await inspectPropImpact(prop.id, "rename");
         if (res.ok && res.data.total > 0) {
@@ -110,6 +134,14 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         </Row>
       </div>
       {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} props={table?.props} people={table?.people} /></div> : null}
+      {rollupChanged && exposed !== null ? (
+        <label className="flex items-start gap-2 text-sm text-ink-2">
+          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-(--accent)" />
+          <span>
+            People who can open this table but not {exposed || "that table"} will see these values. <span className="font-medium text-ink">I understand</span>
+          </span>
+        </label>
+      ) : null}
       {prop.type === "formula" ? (
         <div className="flex flex-col gap-3 border-t border-line pt-4">
           {/* Mounted once the related tables' columns are in, so the first compile already sees them. */}
@@ -142,6 +174,21 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
           {error}
         </p>
       ) : null}
+      {shrink ? (
+        <div className="rounded-md border border-line bg-warning-soft p-3 text-sm">
+          <p className="mb-2 font-medium text-ink">
+            {shrink.n} {shrink.n === 1 ? "row has" : "rows have"} several links. Only the first stays.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setShrink(null)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="primary" disabled={saving} onClick={() => void commitSave(shrink.patch)}>
+              Keep one link
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {impactWarn ? (
         <div className="rounded-md border border-line bg-warning-soft p-3 text-sm">
           <p className="mb-1 font-medium text-ink">These show the column’s name and will show the new one:</p>
@@ -164,7 +211,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         <Button type="button" variant="ghost" onClick={close}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={saving || !name.trim() || formulaError}>
+        <Button type="submit" variant="primary" disabled={saving || !name.trim() || formulaError || needsAck}>
           {saving ? "Saving…" : "Save"}
         </Button>
       </div>
@@ -196,7 +243,7 @@ function useRelatedProps(props: AnyProp[] | undefined): Record<string, AnyProp[]
 function Options({ title, group, all, onChange, names }: { title: string; group?: PropOption["group"]; all: PropOption[]; onChange: (o: PropOption[]) => void; names: Record<string, string> }) {
   const list = all.filter((o) => !group || o.group === group);
   const put = (id: string, patch: Partial<PropOption>) => onChange(all.map((o) => (o.id === id ? { ...o, ...patch } : o)));
-  const add = () => onChange([...all, { id: crypto.randomUUID().slice(0, 8), name: `Option ${all.length + 1}`, color: nextColor(all), ...(group ? { group } : {}) }]);
+  const add = () => onChange([...all, { id: uuid().slice(0, 8), name: `Option ${all.length + 1}`, color: nextColor(all), ...(group ? { group } : {}) }]);
   return (
     <section aria-label={title} className="flex flex-col gap-1">
       <div className="flex items-center justify-between">

@@ -21,6 +21,7 @@ import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButt
 import { ComponentBody } from "@/components/editor/components/ComponentBlock";
 import { Settings } from "@/components/editor/components/Settings";
 import { Destinations } from "@/components/page-tools/Destinations";
+import { PageStats } from "@/components/page-tools/PageStats";
 import { usePageActions } from "@/components/page-tools/PageMenu";
 import { MakeCopyDialog } from "@/components/share/MakeCopy";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
@@ -157,8 +158,9 @@ function DashboardPageViewInner({
 
   return (
     <article className="flex w-full max-w-[1200px] flex-col gap-6 pb-16">
-      <div className="flex items-center gap-2">
-        <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-ink-2">
+      {/* Phones: the breadcrumb is one truncating line without the dashboard's own name (the top bar shows it); the buttons wrap under it. */}
+      <div className="flex items-center gap-2 max-sm:flex-wrap">
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm text-ink-2 max-sm:basis-full sm:flex-wrap">
           <Link href={home.href} className="inline-flex min-w-0 max-w-48 items-center gap-1 hover:text-ink">
             <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} />
             <span className="truncate">{home.name}</span>
@@ -172,12 +174,16 @@ function DashboardPageViewInner({
               </Link>
             </Fragment>
           ))}
-          {sep}
-          <span aria-current="page" className="max-w-48 truncate text-ink">
-            {title || "Untitled dashboard"}
+          <span className="contents max-sm:hidden">
+            {sep}
+            <span aria-current="page" className="max-w-48 truncate text-ink">
+              {title || "Untitled dashboard"}
+            </span>
           </span>
         </nav>
         <span className="ml-auto flex shrink-0 items-center gap-1">
+          {/* 7.4: dashboards have no page menu of their own, so their analytics open from "N views" (editors only). */}
+          {mayEdit ? <PageStats pageId={page.id} mountPanel /> : null}
           {mayEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
           <PageModeToggle />
           <ShareButton pageId={page.id} />

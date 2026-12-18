@@ -17,7 +17,7 @@ import { AppError, lastSiblingPosition, requirePage, requireTeamspace, requireTe
 import { createTeamspaceError, teamJoiners } from "./teamspace-access";
 import { canManageOrg } from "@/lib/org";
 import { parseReckonProject } from "./reckon";
-import { rowsChanged, rowWritten, tableNotify } from "./table-engine";
+import { rowsChanged, rowWritten, setRollupsPaused, tableNotify, tablesAmong } from "./table-engine";
 import { getCurrentUser } from "./session";
 import { getProps } from "./databases";
 import { isDerived, primaryOf } from "@/lib/title";
@@ -365,7 +365,8 @@ export async function trashPage(pageId: string) {
           select id from pages where id = ${page.id}
           union all select p.id from pages p join sub on p.parent_id = sub.id where p.deleted_at is null
         ) update pages set deleted_at = now(), deleted_by = ${user.id}, trash_root_id = ${page.id} where id in (select id from sub) returning id`);
-      // H3: rollups elsewhere that read a trashed row drop it now.
+      // TB-6 (9): rollups that read a trashed table pause; H3: rollups elsewhere that read a trashed row drop it now.
+      await setRollupsPaused(tx, await tablesAmong(tx, [...trashed].map((r) => r.id)), true);
       await rowsChanged(tx, [...trashed].map((r) => r.id));
     });
   });
@@ -389,6 +390,7 @@ export async function restorePage(pageId: string) {
       }
       const restoring = await tx.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(eq(pages.trashRootId, page.id));
       await tx.update(pages).set({ deletedAt: null, deletedBy: null, trashRootId: null }).where(eq(pages.trashRootId, page.id));
+      await setRollupsPaused(tx, await tablesAmong(tx, restoring.map((r) => r.id)), false);
       // H3: restored rows (and the rollups that read them) are recomputed; a detached root is no longer a row.
       await rowsChanged(tx, restoring.map((r) => r.id));
     });

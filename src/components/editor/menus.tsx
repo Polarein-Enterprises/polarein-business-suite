@@ -122,7 +122,7 @@ const rememberColor = (c: Colors) => {
 const own = <T extends Element>(root: Element, selector: string) => [...root.querySelectorAll<T>(selector)].filter((el) => el.closest(".ProseMirror") === root);
 
 /** Duplicates the selected blocks (or the cursor's) right after them: Mod-D and the block menu's "Duplicate". */
-function duplicateBlocks(editor: BlockNoteEditor<any, any, any>, blocks?: { id: string }[]) {
+export function duplicateBlocks(editor: BlockNoteEditor<any, any, any>, blocks?: { id: string }[]) {
   const sel = blocks ?? editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block];
   if (!sel.length) return false;
   editor.insertBlocks(stripBlockIds(sel as never[]) as never[], sel[sel.length - 1] as never, "after");
@@ -133,7 +133,7 @@ function duplicateBlocks(editor: BlockNoteEditor<any, any, any>, blocks?: { id: 
  * Mod-/ opens the block menu (the drag handle's menu) for the cursor's block, as if its handle were clicked: the side
  * menu is moved to the block, then its drag handle opens the menu. Nothing is typed, so no stray "/".
  */
-function openBlockMenu(editor: BlockNoteEditor<any, any, any>) {
+export function openBlockMenu(editor: BlockNoteEditor<any, any, any>) {
   const root = editor.domElement;
   if (!root) return false;
   const block = editor.getTextCursorPosition().block;

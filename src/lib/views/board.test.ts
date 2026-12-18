@@ -60,3 +60,15 @@ test("board columns follow the option order: status by group, then position; nev
   assert.deepEqual(keys("st"), ["draft", "backlog", "approved", "paid"]);
   assert.deepEqual(keys("sel"), ["z", "a"]);
 });
+
+test("a card moved to the first (New) column lands there; a row with no status stays in No Status", () => {
+  const st = prop("st", "status", { options: [{ id: "not-started", name: "New", color: "gray", group: "todo" }, ...opts] });
+  const meta = { createdAt: "", createdBy: "", editedAt: null, editedBy: null, number: null };
+  const at = (value: unknown): Row[] => [{ id: "r1", title: "", props: value === undefined ? {} : { st: value }, computed: {}, meta }];
+  const counts = (rows: Row[]) => Object.fromEntries(applyView(rows, [st], { ...defaultSpec("board"), group: { propId: "st", hideEmpty: false, order: "asc", collapsed: [] } }, ctx).groups.map((g) => [g.key || "none", g.count]));
+  assert.equal(counts(at("paid"))["not-started"], 0);
+  const move = boardMove(st, "paid", "paid", "not-started");
+  assert.deepEqual(move, { value: "not-started" });
+  assert.equal(counts(at(move!.value))["not-started"], 1);
+  assert.equal(counts(at(undefined)).none, 1);
+});

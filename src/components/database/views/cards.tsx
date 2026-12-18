@@ -67,6 +67,7 @@ export function useRowOpen(v: Pick<ViewProps, "spec" | "state" | "act" | "mapRow
         onClose={() => setOpen(null)}
         onHideProp={v.setSpec && !v.specReadOnly ? (id) => v.setSpec!({ props: hideProp(v.spec.props, id) }) : undefined}
         rows={allRows(v.state)}
+        total={v.state.data.total}
         onNav={(row) => setOpen({ row, mode: open.mode })}
         onMode={(mode) => setOpen({ row: live, mode })}
         addProp={

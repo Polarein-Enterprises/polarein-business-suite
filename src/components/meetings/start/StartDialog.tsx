@@ -13,7 +13,8 @@ import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Segmented } from "@/components/ui/Segmented";
 import { Field, Input, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconAtRisk, IconCheck, IconCopy, IconInfo } from "@/components/ui/icons";
+import { IconAtRisk, IconCheck, IconCopy, IconInfo, IconNotetaker } from "@/components/ui/icons";
+import { Switch } from "@/components/ui/Switch";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { LANGUAGE_LABEL } from "@/lib/meetings/settings";
 import { titleFromPattern } from "@/lib/meetings/templates";
@@ -92,7 +93,7 @@ export function StartDialog({ open, onOpenChange, consentText, startContext, pla
   );
 }
 
-function StartForm({ people, timeZone, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
+function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
   const router = useRouter();
   const [mode, setMode] = useState<CaptureMode>("online");
   const [attendees, setAttendees] = useState<Attendee[]>([]);
@@ -102,6 +103,7 @@ function StartForm({ people, timeZone, platforms, isAdmin, teamspaces, consentTe
   const [title, setTitle] = useState<string | null>(null); // null: follows the template's pattern
   const [customUrl, setCustomUrl] = useState("");
   const [waitingRoom, setWaitingRoom] = useState(false);
+  const [bot, setBot] = useState(notetaker.enabled);
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noMic, setNoMic] = useState(false);
@@ -112,7 +114,7 @@ function StartForm({ people, timeZone, platforms, isAdmin, teamspaces, consentTe
   useEffect(() => void hasMicrophone().then((has) => !has && setNoMic(true)), []);
 
   const shownTitle = title ?? autoTitle(undefined, page, new Date(), timeZone);
-  const input = (m: CaptureMode | "notes_only") => ({ title: shownTitle.trim(), mode: m, attendees, context: contextInput(context), platform: platform === "none" || mode === "in_person" ? null : platform, customUrl: platform === "other" ? customUrl.trim() : undefined, options: waitingRoom && mode === "online" ? { waitingRoom: true } : undefined, consent: true });
+  const input = (m: CaptureMode | "notes_only") => ({ title: shownTitle.trim(), mode: m, attendees, context: contextInput(context), platform: platform === "none" || mode === "in_person" ? null : platform, customUrl: platform === "other" ? customUrl.trim() : undefined, options: mode === "online" ? { ...(waitingRoom ? { waitingRoom: true } : {}), ...(platform !== "none" && bot !== notetaker.enabled ? { notetaker: bot } : {}) } : undefined, consent: true });
   /** Clients are added once the meeting exists (the owner may); a refusal doesn't undo the meeting. */
   const addClients = (meetingId: string) => (clients.length ? addAttendees(meetingId, { userIds: clients }).then(() => undefined) : Promise.resolve());
 
@@ -198,6 +200,12 @@ function StartForm({ people, timeZone, platforms, isAdmin, teamspaces, consentTe
         <label className="flex items-start gap-2 text-sm text-ink-2">
           <input type="checkbox" className={checkboxClass} checked={waitingRoom} onChange={(e) => setWaitingRoom(e.target.checked)} />
           Waiting room: people wait until the host lets them in
+        </label>
+      ) : null}
+      {mode === "online" && platform !== "none" ? (
+        <label title={notetaker.name} className="flex w-fit items-center gap-2 text-ink-2">
+          <IconNotetaker size={18} />
+          <Switch checked={bot} onChange={(e) => setBot(e.target.checked)} aria-label={notetaker.name} />
         </label>
       ) : null}
       <label title={consentText} className="flex cursor-pointer items-start gap-2.5 text-sm font-medium text-ink">

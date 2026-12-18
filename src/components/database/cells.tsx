@@ -2,8 +2,10 @@
 
 /* Cell editors and displays, one per property type. Shared by the table view, a row page's property list and component blocks. */
 import { Popover as RP } from "radix-ui";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { uuid } from "@/lib/uuid";
 import type { PropOption, PropType } from "@/lib/props/types";
 import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
 import katex from "katex";
@@ -39,11 +41,14 @@ import {
   type IconProps,
 } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { MentionText, useAtMention, useMentionParts } from "@/components/ui/AtMention";
+import { notifyTextMentions } from "@/server/mention-actions";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { OptionMenu } from "./OptionMenu";
 import { DateReminder } from "./DateReminder"; // 4C
 import { RelationCell, RelationDisplay, useGridReturn } from "./RelationCell"; // 3C
 import type { LinkItem } from "@/server/relations";
+import { rollupRows } from "@/server/database-actions";
 import { RunActionButton } from "./ButtonConfig"; // 4B
 import { buttonActionsListSchema } from "@/lib/buttons";
 import { SubtableCell, useSlash } from "./SubtableCell";
@@ -106,10 +111,15 @@ function DraftInput({
   onDone,
   slashRow,
   slashProp,
+  mention,
+  className,
   ...rest
-}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; onDone?: () => void; /** The row and column of a Title or Text cell: "/" opens the row's command menu (SubtableCell.tsx). */ slashRow?: string; slashProp?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; onDone?: () => void; /** The row and column of a Title or Text cell: "/" opens the row's command menu (SubtableCell.tsx). */ slashRow?: string; slashProp?: string; /** Title and Text cells: "@" offers people. With the row's page and the field, a picked person is notified once the text is saved. */ mention?: { pageId?: string; field: string } } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
   const ref = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(value);
+  const [focused, setFocused] = useState(false);
+  const at = useAtMention({ ref, set: setDraft, off: !mention || rest.readOnly });
+  const chips = useMentionParts(mention ? value : "");
   useEffect(() => {
     if (document.activeElement !== ref.current) setDraft(value);
   }, [value]);
@@ -118,32 +128,50 @@ function DraftInput({
     if (draft === value) return;
     if (parse && !parse(draft)) return setDraft(value);
     onCommit(draft);
+    const userIds = at.taken(draft);
+    if (mention?.pageId && userIds.length) void notifyTextMentions({ pageId: mention.pageId, field: mention.field, userIds, text: draft }).catch(() => {});
   };
-  return (
+  const input = (
     <>
       <input
         ref={ref}
         value={draft}
-        onChange={(e) => (slash.change(e.target.value, draft), setDraft(e.target.value))}
-        onBlur={() => (commit(), onDone?.())}
+        onChange={(e) => (slash.change(e.target.value, draft), at.change(e.target.value), setDraft(e.target.value))}
+        onFocus={() => setFocused(true)}
+        onBlur={() => (setFocused(false), at.close(), commit(), onDone?.())}
         onKeyDown={(e) => {
-          if (slash.key(e)) return e.preventDefault();
+          if (slash.key(e) || at.key(e)) return e.preventDefault();
           if (e.key === "Enter") ref.current?.blur();
           if (e.key === "Escape") {
             setDraft(value);
             requestAnimationFrame(() => ref.current?.blur());
           }
         }}
-        className={inputClass}
+        className={className ?? inputClass}
         {...rest}
+        {...at.aria}
+        style={chips && !focused ? { ...rest.style, color: "transparent" } : rest.style}
       />
       {slash.menu}
+      {at.menu}
     </>
+  );
+  if (!mention) return input;
+  // Not focused, the saved text shows over the input with its "@Name" runs as chips; focused, it is plain text to edit.
+  return (
+    <span className="relative block min-w-0 flex-1">
+      {input}
+      {chips && !focused ? (
+        <span aria-hidden className={cx(className ?? inputClass, "pointer-events-none absolute inset-0 flex items-center overflow-hidden")}>
+          <MentionText parts={chips} />
+        </span>
+      ) : null}
+    </span>
   );
 }
 
-export function TitleInput({ value, onCommit, ...rest }: { value: string; onCommit: (v: string) => void; slashRow?: string; slashProp?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
-  return <DraftInput value={value} onCommit={onCommit} placeholder="Untitled" maxLength={500} {...rest} />;
+export function TitleInput({ value, onCommit, mentionRow, ...rest }: { value: string; onCommit: (v: string) => void; slashRow?: string; slashProp?: string; /** The row, where there is no "/" menu (the row peek): who to tell about an "@". */ mentionRow?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+  return <DraftInput value={value} onCommit={onCommit} placeholder="Untitled" maxLength={500} mention={{ pageId: rest.slashRow ?? mentionRow, field: "title" }} {...rest} />;
 }
 
 /** A link-like text cell (URL, email, phone): the input, plus a button that opens the link. */
@@ -241,7 +269,7 @@ export const Cell = memo(function Cell({
     case "title":
       return null;
     case "text":
-      return <DraftInput aria-label={label} value={(value as string) ?? ""} onCommit={(v) => onChange(v || null)} slashRow={row?.id} slashProp={prop.id} />;
+      return <DraftInput aria-label={label} value={(value as string) ?? ""} onCommit={(v) => onChange(v || null)} slashRow={row?.id} slashProp={prop.id} mention={{ pageId: row?.id, field: prop.id }} />;
     case "url":
       return <LinkCell value={value} label={label} onChange={onChange} open="Open" href={(v) => (/^[a-z]+:/i.test(v) ? v : v.includes("@") ? `mailto:${v}` : `https://${v}`)} />;
     case "email":
@@ -271,6 +299,8 @@ export const Cell = memo(function Cell({
       return <RelationCell prop={prop} value={value} rowId={row?.id} label={label} onLinks={onLinks} />;
     case "subtable":
       return <SubtableCell prop={prop} row={row} label={label} />;
+    case "rollup":
+      return <RollupCell prop={prop} value={value} row={row} people={people} label={label} />;
     case "button": {
       const cfg = prop.config?.button;
       const parsed = buttonActionsListSchema.safeParse(cfg?.actions ?? []);
@@ -284,6 +314,53 @@ export const Cell = memo(function Cell({
       return <CellDisplay prop={prop} value={row ? valueOf(row, prop) : value} people={people} />;
   }
 });
+
+type Counted = { items: { id: string; title: string; value: string; error: boolean }[]; total?: number; hidden: number; skipped: number; target: string | null };
+
+/** A rollup's value. Click it to see the linked rows it counted (TB-6); a paused rollup says its source table is in Trash. */
+function RollupCell({ prop, value, row, people, label }: { prop: Prop; value: unknown; row?: AnyRow; people: Person[]; label: string }) {
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState<Counted | null>(null);
+  const v = row ? valueOf(row, prop) : value;
+  const paused = Boolean(prop.config?.rollup?.paused);
+  const skipped = Number(row?.computed?.[`${prop.id}:skipped`] ?? 0);
+  const tip = [paused ? "Source table is in Trash" : "", skipped ? `${skipped} error${skipped === 1 ? "" : "s"} skipped` : ""].filter(Boolean).join(" · ");
+  useEffect(() => {
+    if (!open || !row) return;
+    let live = true;
+    setList(null);
+    void rollupRows(row.id, prop.id).then((r) => live && setList(r.ok ? (r.data as Counted) : { items: [], hidden: 0, skipped: 0, target: null }));
+    return () => {
+      live = false;
+    };
+  }, [open, row?.id, prop.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = (
+    <span className={cx("-mx-2 flex min-w-0 flex-1 items-center", paused && "opacity-60")} title={tip || undefined}>
+      <span className="min-w-0 flex-1">
+        <CellDisplay prop={prop} value={v} people={people} />
+      </span>
+      {paused ? <span className="truncate pr-2 text-xs text-ink-3">Source table is in Trash</span> : null}
+    </span>
+  );
+  if (!row) return shown;
+  return (
+    <Picker label={label} display={shown} open={open} setOpen={setOpen}>
+      <div className="flex max-h-72 flex-col overflow-y-auto">
+        {list === null ? <span className="px-2 py-1.5 text-sm text-ink-3">Loading…</span> : null}
+        {list?.items.map((i) => (
+          <Link key={i.id} href={`/p/${i.id}`} className="flex items-center justify-between gap-3 rounded-sm px-2 py-1.5 text-sm hover:bg-hover">
+            <span className="truncate">{i.title || "Untitled"}</span>
+            <span className={cx("num shrink-0", i.error ? "text-danger-ink" : "text-ink-3")}>{i.value}</span>
+          </Link>
+        ))}
+        {list && !list.items.length && !list.hidden ? <span className="px-2 py-1.5 text-sm text-ink-3">No rows counted</span> : null}
+        {list?.hidden ? <span className="px-2 py-1.5 text-sm text-ink-3">{list.hidden} restricted row{list.hidden === 1 ? "" : "s"}</span> : null}
+        {list?.skipped ? <span className="px-2 py-1.5 text-xs text-ink-3">{list.skipped} error{list.skipped === 1 ? "" : "s"} skipped</span> : null}
+        {list?.total && list.total > list.items.length ? <span className="px-2 py-1.5 text-xs text-ink-3">Showing {list.items.length} of {list.total}</span> : null}
+      </div>
+    </Picker>
+  );
+}
 
 /** Display-only: the formula set as an equation, then its result. */
 function FormulaEquation({ ast, result }: { ast: FormulaAst; result: string }) {
@@ -302,11 +379,40 @@ function FormulaEquation({ ast, result }: { ast: FormulaAst; result: string }) {
   );
 }
 
+/** TB-7 (10): a formula cell showing "Error"; a click says why and links to the formula editor. */
+function FormulaErrorCell({ propId, message }: { propId: string; message: string }) {
+  return (
+    <RP.Root>
+      <RP.Trigger className="flex h-9 w-full items-center px-2 text-left text-sm text-danger-ink outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">Error</RP.Trigger>
+      <RP.Portal>
+        <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 flex w-64 flex-col gap-2 rounded-md bg-overlay p-3 text-sm text-ink">
+          <span>{message}</span>
+          <RP.Close asChild>
+            <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action: "edit" } }))} className="self-start text-accent hover:underline">
+              Edit formula
+            </button>
+          </RP.Close>
+        </RP.Content>
+      </RP.Portal>
+    </RP.Root>
+  );
+}
+
 /** A value shown read-only: computed and automatic types, and any type where editing isn't allowed. */
 export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
-  if (err) return <span className="flex h-9 items-center px-2 text-sm text-danger-ink" title={err}>Error</span>;
+  if (err) return prop.type === "formula" ? <FormulaErrorCell propId={prop.id} message={err} /> : <span className="flex h-9 items-center px-2 text-sm text-danger-ink" title={err}>Error</span>;
+  if (prop.type === "formula" && Array.isArray(value) && value.length)
+    return ( // TB-7 (12): a list result shows as chips
+      <span className="flex h-9 min-w-0 items-center gap-1 overflow-hidden px-2">
+        {value.map((x, i) => (
+          <span key={i} className="max-w-40 shrink-0 truncate rounded-xs bg-hover px-1.5 text-sm text-ink-2">
+            {x && typeof x === "object" ? String((x as { name?: string; title?: string; start?: string }).name ?? (x as { title?: string }).title ?? (x as { start?: string }).start ?? "") : String(x)}
+          </span>
+        ))}
+      </span>
+    );
   if (prop.type === "relation") return <span className="flex h-9 min-w-0 items-center px-2"><RelationDisplay value={value} /></span>;
   const f = prop.type === "formula" ? prop.config?.formula : undefined;
   if (f?.latex && f.ast) return <FormulaEquation ast={f.ast as FormulaAst} result={typeof value === "number" ? formatNumber(value, f.format) : textOf(prop, value, { people: map })} />;
@@ -477,12 +583,12 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
     }
   };
   // A workspace option is added to this column under a new id with its name, colour, group and creator.
-  const fromLibrary = (l: LibraryOption) => add({ id: crypto.randomUUID().slice(0, 8), name: l.name, color: l.color, ...(l.group ? { group: l.group } : {}), createdBy: l.createdBy, createdAt: l.createdAt });
+  const fromLibrary = (l: LibraryOption) => add({ id: uuid().slice(0, 8), name: l.name, color: l.color, ...(l.group ? { group: l.group } : {}), createdBy: l.createdBy, createdAt: l.createdAt });
   const create = async () => {
     const name = q.trim();
     if (!name) return;
     if (known) return fromLibrary(known);
-    await add({ id: crypto.randomUUID().slice(0, 8), name, color: nextColor(prop.options), ...(prop.type === "status" ? { group: "todo" as const } : {}) });
+    await add({ id: uuid().slice(0, 8), name, color: nextColor(prop.options), ...(prop.type === "status" ? { group: "todo" as const } : {}) });
   };
   return (
     <Picker

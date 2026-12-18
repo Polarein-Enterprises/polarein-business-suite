@@ -141,10 +141,17 @@ export function evaluate(ast: unknown, ctx: EvalCtx): FResult {
         if (n.on) {
           const page = run(n.on, scope);
           if (page === null) return null;
-          const r = typeof page === "object" ? pageRows.get(page as object) : undefined;
           const p = n.rel ? ctx.relatedProps?.(n.rel).find((x) => x.id === n.id) : undefined;
-          if (!r || !p) return fail(`Can't read ${n.name} of this page.`);
-          return propValue(p, r, ctx);
+          const read = (pg: FValue): FValue => {
+            const r = typeof pg === "object" && pg !== null ? pageRows.get(pg as object) : undefined;
+            if (!r || !p) return fail(`Can't read ${n.name} of this page.`);
+            return propValue(p, r, ctx);
+          };
+          if (!Array.isArray(page)) return read(page);
+          return page.flatMap((pg) => {
+            const v = read(pg);
+            return Array.isArray(v) ? v : [v];
+          }); // {Rel}.{Col}: one value per linked row
         }
         const p = n.id ? props.get(n.id) : undefined;
         return p ? propValue(p, ctx.row, ctx) : fail(`The property ${n.name} no longer exists.`);
@@ -158,6 +165,13 @@ export function evaluate(ast: unknown, ctx: EvalCtx): FResult {
           const inner: Scope = Object.create(scope);
           for (let i = 0; i + 1 < n.args.length; i += 2) inner[(n.args[i] as { name: string }).name] = run(n.args[i + 1], inner);
           return run(n.args[n.args.length - 1], inner);
+        }
+        if (n.name === "group") {
+          const a = n.args[0];
+          const p = a?.k === "prop" && a.id ? props.get(a.id) : undefined;
+          const raw = p ? ctx.row.props?.[p.id] : undefined;
+          const g = p?.options?.find((o) => o.id === raw)?.group;
+          return g === "complete" ? "Complete" : g === "in_progress" ? "In progress" : raw ? "To do" : null;
         }
         const fn = FUNCS[n.name] ?? fail(`There is no function called ${n.name}.`);
         const args = n.args.map((a, i) => {
@@ -192,11 +206,11 @@ export function evaluate(ast: unknown, ctx: EvalCtx): FResult {
           case "*": return num(a, "*") * num(b, "*");
           case "/": {
             const d = num(b, "/");
-            return d === 0 ? fail("Can't divide by zero.") : num(a, "/") / d;
+            return d === 0 ? fail("Divided by zero") : num(a, "/") / d;
           }
           case "%": {
             const d = num(b, "%");
-            return d === 0 ? fail("Can't divide by zero.") : num(a, "%") % d;
+            return d === 0 ? fail("Divided by zero") : num(a, "%") % d;
           }
           case "^": return num(a, "^") ** num(b, "^");
         }

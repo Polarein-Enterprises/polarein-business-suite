@@ -70,9 +70,12 @@ export function ImportSpreadsheetDialog({
   existingProps,
   teamspaceId = null,
   parentId = null,
+  onCreated,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
+  /** Called just before a new table from the file is opened. */
+  onCreated?: () => void;
   /** Set when opened from a table: "Into this table", or new tables next to it. */
   databaseId?: string;
   existingProps?: Prop[];
@@ -93,7 +96,6 @@ export function ImportSpreadsheetDialog({
   const [checkErrors, setCheckErrors] = useState<{ errors: CellError[]; total: number }>({ errors: [], total: 0 });
   const [defaultRes, setDefaultRes] = useState<DuplicateResolution>("skip");
   const [mergeMode, setMergeMode] = useState<MergeMode>("fill");
-  const [decisions, setDecisions] = useState<Record<string, DuplicateResolution>>({});
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -110,7 +112,6 @@ export function ImportSpreadsheetDialog({
     setMappings({});
     setMatches([]);
     setCheckErrors({ errors: [], total: 0 });
-    setDecisions({});
     setResult(null);
     setError(null);
   };
@@ -171,7 +172,7 @@ export function ImportSpreadsheetDialog({
     }
     onOpenChange(false);
     reset();
-    if (mode === "new") router.push(`/p/${r.databaseId}`);
+    if (mode === "new") (onCreated?.(), router.push(`/p/${r.databaseId}`));
     else router.refresh();
   };
 
@@ -185,7 +186,6 @@ export function ImportSpreadsheetDialog({
         mappings: mappingList(),
         matchPropId,
         defaultResolution: defaultRes,
-        decisions,
         mergeMode,
       });
       if (!r.ok) return setError(r.error);
@@ -346,7 +346,7 @@ export function ImportSpreadsheetDialog({
                 {activeSheet.columns.map((c) => {
                   const m = mappings[c.header] ?? { targetPropId: "new", newType: c.type };
                   // A field with this name exists: the import fills it, so no second column of that name is offered.
-                  const sameName = defaultTarget(c.header, targets);
+                  const sameName = targets.some((p) => p.name.trim().toLowerCase() === c.header.trim().toLowerCase());
                   return (
                     <div key={c.header} className="grid grid-cols-2 items-center gap-2 rounded-sm bg-surface px-2 py-1.5 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:py-1">
                       <span className="col-span-2 truncate text-ink sm:col-span-1">{c.header}</span>
@@ -422,62 +422,45 @@ export function ImportSpreadsheetDialog({
         ) : null}
 
         {step === "duplicates" ? (
-          <div className="flex flex-col gap-3 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-ink">{matches.length} potential duplicate(s) found</span>
-              <div className="flex flex-wrap gap-2">
-                <select value={defaultRes} aria-label="What to do with duplicates" onChange={(e) => setDefaultRes(e.target.value as DuplicateResolution)} className={selectClass}>
-                  <option value="skip">Default: Skip duplicates</option>
-                  <option value="merge">Default: Merge into the existing row</option>
-                  <option value="keep">Default: Keep both</option>
-                </select>
-                <select value={mergeMode} aria-label="How a merge treats existing values" onChange={(e) => setMergeMode(e.target.value as MergeMode)} className={selectClass}>
-                  <option value="fill">Merge fills empty fields only</option>
-                  <option value="overwrite">Merge overwrites existing values</option>
-                </select>
-              </div>
+          <div className="flex flex-col gap-3 text-sm">
+            <p className="font-medium text-ink">
+              {matches.length} {matches.length === 1 ? "row already exists" : "rows already exist"}
+            </p>
+            <div role="radiogroup" aria-label="What to do with duplicates" className="inline-flex w-fit gap-0.5 rounded-sm bg-hover p-0.5">
+              {(
+                [
+                  ["merge", "Merge", "Update the existing rows with the file’s values"],
+                  ["skip", "Skip", "Leave the existing rows alone and don’t add these"],
+                  ["keep", "Keep both", "Add them as new rows next to the existing ones"],
+                ] as const
+              ).map(([v, label, tip]) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={defaultRes === v}
+                  title={tip}
+                  onClick={() => setDefaultRes(v)}
+                  className={cx("h-7 rounded-xs px-2.5 font-medium transition-colors", defaultRes === v ? "bg-surface-raised text-ink shadow-xs" : "text-ink-3 hover:text-ink")}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            <div className="flex flex-col gap-1 sm:max-h-64 sm:overflow-y-auto">
-              {matches.map((m) => {
-                const decision = decisions[String(m.incomingIndex)] ?? defaultRes;
-                const changes = (m.changes ?? []).filter((c) => mergeMode === "overwrite" || c.existingEmpty);
-                return (
-                  <div key={m.incomingIndex} className="flex flex-col gap-1 rounded-sm bg-surface px-2 py-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-ink">
-                          Row #{m.incomingIndex + 1} matches “{m.existingTitle}”
-                        </p>
-                        <p className="truncate text-ink-3">{m.matchedValue}</p>
-                      </div>
-                      <select
-                        value={decision}
-                        aria-label={`Row ${m.incomingIndex + 1}`}
-                        onChange={(e) => setDecisions((prev) => ({ ...prev, [String(m.incomingIndex)]: e.target.value as DuplicateResolution }))}
-                        className={selectClass}
-                      >
-                        <option value="skip">Skip</option>
-                        <option value="merge">Merge</option>
-                        <option value="keep">Keep both</option>
-                      </select>
-                    </div>
-                    {decision === "merge" ? (
-                      changes.length ? (
-                        <ul className="text-ink-2">
-                          {changes.map((c) => (
-                            <li key={c.name} className="truncate">
-                              {c.name}: <span className="text-ink-3">{c.before || "empty"}</span> → {c.after}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="text-ink-3">Merging changes nothing on this row.</p>
-                      )
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
+            {defaultRes === "merge" ? (
+              <select value={mergeMode} aria-label="How a merge treats existing values" onChange={(e) => setMergeMode(e.target.value as MergeMode)} className={cx(selectClass, "w-fit text-xs")}>
+                <option value="fill">Fill empty fields only</option>
+                <option value="overwrite">Overwrite existing values</option>
+              </select>
+            ) : null}
+            <ul className="max-h-40 overflow-y-auto text-xs text-ink-3">
+              {matches.slice(0, 50).map((m) => (
+                <li key={m.incomingIndex} className="truncate">
+                  Row {m.incomingIndex + 1}: “{m.existingTitle}”
+                </li>
+              ))}
+              {matches.length > 50 ? <li>and {matches.length - 50} more</li> : null}
+            </ul>
             <CellErrorList errors={checkErrors.errors} total={checkErrors.total} />
             <div className={actionsClass}>
               <Button variant="ghost" onClick={() => setStep("configure")}>
@@ -514,7 +497,7 @@ export function ImportSpreadsheetDialog({
                   const id = result.databaseId;
                   onOpenChange(false);
                   reset();
-                  if (mode === "new") router.push(`/p/${id}`);
+                  if (mode === "new") (onCreated?.(), router.push(`/p/${id}`));
                 }}
               >
                 {mode === "new" ? "Open table" : "Done"}

@@ -11,6 +11,7 @@ import {
   formUpdateSchema,
   isAllowedFormUpload,
   isFormEligibleProp,
+  nextOpening,
   isHoneypotTripped,
   TooLargeError,
 } from "./forms";
@@ -203,4 +204,14 @@ test("PBS-7.2 TB-11 spam: honeypot, or an answer under 3 seconds after the page 
   assert.equal(isSpamAnswer("bot", now - 60_000, now), true);
   assert.equal(isSpamAnswer("", now - 2000, now), true);
   assert.equal(isSpamAnswer("", Number.NaN, now), true);
+});
+
+test("nextOpening: same India wall time on the next day, week or month; none without a repeat", () => {
+  const at = new Date("2026-01-31T10:00:00+05:30");
+  const after = new Date("2026-01-31T10:00:01+05:30");
+  assert.equal(nextOpening(at, null, after), null);
+  assert.equal(nextOpening(at, "daily", after)?.toISOString(), new Date("2026-02-01T10:00:00+05:30").toISOString());
+  assert.equal(nextOpening(at, "weekly", after)?.toISOString(), new Date("2026-02-07T10:00:00+05:30").toISOString());
+  assert.equal(nextOpening(at, "monthly", after)?.toISOString(), new Date("2026-02-28T10:00:00+05:30").toISOString());
+  assert.equal(nextOpening(at, "daily", new Date("2026-02-10T00:00:00+05:30"))?.toISOString(), new Date("2026-02-10T10:00:00+05:30").toISOString(), "skips past times after downtime");
 });

@@ -67,9 +67,12 @@ const TYPE_LABEL: Record<ViewType, string> = {
   workload: "Workload",
 };
 
-/** The block's own width, not the window's: below FOLD the rarer tools go into a ⋯ menu; below STACK the tabs get their own line. */
+/**
+ * The block's own width, not the window's: below FOLD the rarer tools go into a ⋯ menu. Tabs and tools share one row
+ * only when the block is 1100px or wider, as on the full page; that is a container query on the block (below), so the
+ * layout never waits for the measured width.
+ */
 const FOLD = 900;
-const STACK = 480;
 
 export function EmbeddedDatabaseView({
   viewId: shownId,
@@ -88,6 +91,9 @@ export function EmbeddedDatabaseView({
   claim?: { hostPageId: string; blockId: string; onClaimed: (viewId: string) => void };
 }) {
   const [viewId, setViewId] = useState(shownId);
+  /** The tab on screen now: a load that answers after a tab switch must not overwrite the new tab's spec or rows. */
+  const viewIdNow = useRef(viewId);
+  viewIdNow.current = viewId;
   const { editing } = usePageMode();
   useEffect(() => setViewId(shownId), [shownId]);
   const box = useRef<HTMLDivElement>(null);
@@ -131,6 +137,7 @@ export function EmbeddedDatabaseView({
           specOverride,
           opts: { shown: nextShown, search: q, window: win.current },
         });
+        if (viewIdNow.current !== viewId) return;
         if (!res.ok) {
           setStatus("error");
           setError(res.error);
@@ -200,6 +207,7 @@ export function EmbeddedDatabaseView({
   refresh.current = () => void reload(specReadOnly ? spec : undefined, shown, search);
 
   const applySpecPatch = (patch: Partial<ViewSpec>) => {
+    if (payload.viewId !== viewId) return; // the tab just changed and `spec` is still the old tab's: never save it into the new one
     const next = { ...spec, ...patch };
     setSpecState(next);
     if (!specReadOnly) {
@@ -353,12 +361,11 @@ export function EmbeddedDatabaseView({
       )
     ) : null;
   const narrow = width < FOLD;
-  const stacked = width < STACK;
   const tabs = payload.tabs;
   const activeTab = tabs.find((t) => t.id === viewId) ?? tabs[0];
 
   return (
-    <div ref={box} className={cx("flex min-w-0 flex-col gap-1", compact ? "" : "py-1")}>
+    <div ref={box} className={cx("@container flex min-w-0 flex-col gap-1", compact ? "" : "py-1")}>
       <UndoStatus status={toast.status} toast />
       <div className="flex min-w-0 items-center gap-2">
         <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-md font-semibold text-ink">
@@ -381,9 +388,9 @@ export function EmbeddedDatabaseView({
       </div>
       {descriptionLine}
 
-      {/* One header row, like the full page: view tabs left, tools right. Narrow: tabs on top, the rarer tools in ⋯. */}
-      <div className={cx("flex min-w-0 border-b border-line", stacked ? "flex-col" : "items-center gap-x-2")}>
-        <div className={cx("min-w-0 [&>div]:flex-nowrap [&>div]:overflow-x-auto", stacked ? "" : "flex-1")}>
+      {/* 1100px or wider: one header row, like the full page (view tabs left, tools right). Narrower: tabs on top, tools in their own strip that scrolls sideways if it must, the rarer tools in ⋯. */}
+      <div className="flex min-w-0 flex-col border-b border-line @min-[1100px]:flex-row @min-[1100px]:items-center @min-[1100px]:gap-x-2">
+        <div className="min-w-0 @min-[1100px]:flex-1 [&>div]:flex-nowrap [&>div]:overflow-x-auto">
           <ViewTabs
             views={tabs}
             active={activeTab}
@@ -399,7 +406,7 @@ export function EmbeddedDatabaseView({
             onDelete={(id) => viewCall(deleteBlockView(id), (next) => (id === viewId ? switchTo(next) : void reload(undefined, shown, search)))}
           />
         </div>
-        <div className={cx("flex shrink-0 items-center gap-0.5 py-1", stacked ? "justify-end" : "")}>
+        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto overflow-y-hidden overscroll-x-contain py-1 @min-[1100px]:shrink-0 @min-[1100px]:overflow-visible [&>*]:shrink-0 [&>:first-child]:ml-auto">
           {tools}
           {narrow ? (
             <RP.Root>

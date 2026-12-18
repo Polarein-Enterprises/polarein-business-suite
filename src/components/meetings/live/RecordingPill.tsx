@@ -15,7 +15,9 @@ export function Level({ value, label }: { value: number; label: string }) {
   );
 }
 
-export function RecordingPill({ paused, ms, levels, canControl, canPause, onPause, onStop }: { paused: boolean; ms: number | null; levels: { label: string; value: number }[]; canControl: boolean; canPause: boolean; onPause: () => void; onStop: () => void }) {
+export type Mics = { devices: { id: string; label: string }[]; current: string; onPick: (id: string) => void };
+
+export function RecordingPill({ paused, ms, levels, canControl, canPause, mics, onPause, onStop }: { paused: boolean; ms: number | null; levels: { label: string; value: number }[]; canControl: boolean; canPause: boolean; mics?: Mics; onPause: () => void; onStop: () => void }) {
   return (
     <div role="region" aria-label="Recording" className="fixed bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-line-faint bg-overlay py-1.5 pr-1.5 pl-4 shadow-lg max-[767px]:bottom-20">
       <span className={cx("size-2 rounded-full", paused ? "bg-ink-4" : "animate-pulse bg-danger")} aria-hidden />
@@ -23,6 +25,11 @@ export function RecordingPill({ paused, ms, levels, canControl, canPause, onPaus
         {ms === null ? "–:––" : clock(ms)}
       </span>
       {paused ? <span className="text-xs text-ink-3">Paused</span> : levels.map((l) => <Level key={l.label} label={l.label} value={l.value} />)}
+      {mics && mics.devices.length > 1 ? (
+        <select aria-label="Microphone" title="Switch microphone" value={mics.current} onChange={(e) => mics.onPick(e.target.value)} className="h-8 max-w-36 truncate rounded-full bg-transparent px-2 text-xs text-ink-3 hover:bg-hover hover:text-ink">
+          {mics.devices.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+        </select>
+      ) : null}
       {canControl ? (
         <span className="flex items-center gap-1">
           {canPause ? <button type="button" onClick={onPause} aria-label={paused ? "Resume" : "Pause"} title={paused ? "Resume (Ctrl+Shift+P)" : "Pause (Ctrl+Shift+P)"} className="grid size-8 place-items-center rounded-full text-ink-2 transition-colors hover:bg-hover hover:text-ink">

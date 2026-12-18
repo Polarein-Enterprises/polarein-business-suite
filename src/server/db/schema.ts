@@ -314,6 +314,21 @@ export const dbTemplates = pgTable("db_templates", {
   createdAt: createdAt(),
 });
 
+/** 7.2 table history (docs/migrations/7.2-table-versions.sql): a table's columns, views, rows and links at a moment (src/server/table-versions.ts). */
+export const tableVersions = pgTable(
+  "table_versions",
+  {
+    id: id(),
+    databasePageId: uuid("database_page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    snapshot: jsonb("snapshot").$type<Record<string, unknown>>().notNull(),
+    label: text("label"),
+    auto: boolean("auto").notNull().default(true),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("table_versions_db").on(t.databasePageId, t.createdAt)],
+);
+
 /* 7.1 page history and templates --------------------------------------- */
 
 /**
@@ -700,6 +715,26 @@ export const rowLinks = pgTable(
 );
 /* end 3C */
 
+/* 7.2.5: a relation field can also link teamspaces and people (docs/migrations/7.2.5-object-links.sql); pages of every kind use row_links. */
+export const objectLinks = pgTable(
+  "object_links",
+  {
+    id: id(),
+    propId: uuid("prop_id").notNull().references(() => databaseProps.id, { onDelete: "cascade" }),
+    fromRowId: uuid("from_row_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    teamspaceId: uuid("teamspace_id").references(() => teamspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    position: sortKey("position"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("object_links_teamspace").on(t.propId, t.fromRowId, t.teamspaceId).where(sql`${t.teamspaceId} is not null`),
+    uniqueIndex("object_links_user").on(t.propId, t.fromRowId, t.userId).where(sql`${t.userId} is not null`),
+    index("object_links_from").on(t.propId, t.fromRowId),
+  ],
+);
+
 /* 7.2.11: forms (TB-11) */
 export const databaseForms = pgTable(
   "database_forms",
@@ -716,7 +751,7 @@ export const databaseForms = pgTable(
     notifyOwners: boolean("notify_owners").notNull().default(true),
     /** PRD forms: name in the list, who may open it, draft/open/closed, button text, redirect (https), limits, row template, people told. */
     name: text("name").notNull(),
-    access: text("access").notNull().default("public").$type<"members" | "public">(),
+    access: text("access").notNull().default("public").$type<"members" | "public" | "chosen">(),
     status: text("status").notNull().default("open").$type<"draft" | "open" | "closed">(),
     submitLabel: text("submit_label").notNull().default("Submit"),
     redirectUrl: text("redirect_url"),
@@ -726,6 +761,10 @@ export const databaseForms = pgTable(
     rowTemplateId: uuid("row_template_id").references(() => rowTemplates.id, { onDelete: "set null" }),
     notifyUserIds: uuid("notify_user_ids").array().notNull().default(sql`'{}'::uuid[]`),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    /** Scheduled opening (migration 7.2-forms-schedule): next time it opens by itself, how it repeats, and the chosen people. */
+    opensAt: timestamp("opens_at", { withTimezone: true }),
+    opensRepeat: text("opens_repeat").$type<"daily" | "weekly" | "monthly">(),
+    chosenUserIds: uuid("chosen_user_ids").array().notNull().default(sql`'{}'::uuid[]`),
     createdBy: uuid("created_by").notNull().references(() => users.id),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -957,6 +996,7 @@ export const meetings = pgTable(
     consentVersion: integer("consent_version"),
     consentText: text("consent_text"),
     summaryStatus: text("summary_status").notNull().default("none").$type<JobStatus>(),
+    summaryProgress: text("summary_progress"),
     transcriptEditedSinceSummary: boolean("transcript_edited_since_summary").notNull().default(false),
     actionItemsTotal: smallint("action_items_total").notNull().default(0),
     actionItemsSent: smallint("action_items_sent").notNull().default(0),
@@ -1251,6 +1291,9 @@ export const meetingActionItems = pgTable(
     sentBy: uuid("sent_by").references(() => users.id),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     sendError: text("send_error"),
+    /** Ticked on the notes page or in the Action items tab (one list); not the same as sent to tasks. */
+    doneAt: timestamp("done_at", { withTimezone: true }),
+    doneBy: uuid("done_by").references(() => users.id),
     position: sortKey("position"),
     createdBy: uuid("created_by").references(() => users.id),
     createdAt: createdAt(),

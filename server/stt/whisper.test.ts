@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assignSpeakers } from './diarize';
-import { buildWhisperArgs, createWhisper, parseWhisperJson, whisperAvailable } from './whisper';
+import { buildWhisperArgs, chunkPieces, createWhisper, parseWhisperJson, whisperAvailable } from './whisper';
 
 test('whisper command: private, 4 threads, language per meeting, JSON out', () => {
   const a = buildWhisperArgs({ model: '/m.bin', wav: '/a.wav', outBase: '/o', language: 'hinglish' });
@@ -31,4 +31,11 @@ test('whisper real run (needs WHISPER_MODEL and whisper-cli)', { skip: !whisperA
   const { jobId } = await p.transcribeFile({ filePath: '/dev/null', language: 'en', diarize: false });
   const r = await p.getFileResult(jobId);
   assert.ok(r.state === 'pending' || r.state === 'failed'); // not audio: must not crash the process
+});
+
+test('faster-whisper chunks: whole recording covered, cut at the quiet spot', () => {
+  const pcm = Buffer.alloc(2500 * 32, 0x40); // 2.5 s of sound
+  pcm.fill(0, 800 * 32, 900 * 32); // quiet from 0.8 s to 0.9 s
+  assert.deepEqual(chunkPieces(pcm, 1000, 500), [{ startMs: 0, endMs: 850 }, { startMs: 850, endMs: 1800 }, { startMs: 1800, endMs: 2500 }]);
+  assert.deepEqual(chunkPieces(pcm.subarray(0, 600 * 32), 1000, 500), [{ startMs: 0, endMs: 600 }]);
 });

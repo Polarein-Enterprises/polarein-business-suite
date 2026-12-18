@@ -19,7 +19,7 @@ export type Node = Span &
     | { k: "id"; name: string }
     | { k: "call"; name: string; args: Node[]; method?: boolean }
     /** t: "text" when + joins text (set by check()). */
-    | { k: "bin"; op: BinOp; a: Node; b: Node; t?: "text" }
+    | { k: "bin"; op: BinOp; a: Node; b: Node; t?: "text"; amp?: true }
     | { k: "un"; op: "-" | "not"; a: Node }
     | { k: "cond"; c: Node; a: Node; b: Node }
   );
@@ -53,7 +53,7 @@ export function parse(src: string): Node {
   };
   const binOf = (t: Tok) => (t.t === "op" || (t.t === "id" && (t.v === "and" || t.v === "or")) ? BIN[t.v] : undefined);
 
-  const args = (open: Tok): Node[] => {
+  const args = (open: Tok, fname?: string): Node[] => {
     const out: Node[] = [];
     if (isOp(peek(), ")")) {
       next();
@@ -63,7 +63,7 @@ export function parse(src: string): Node {
       out.push(expr(0));
       const t = next();
       if (isOp(t, ")")) return out;
-      if (!isOp(t, ",")) throw new FormulaError(open.s, t.e, t.t === "eof" ? "Missing ) to close this call." : "Expected , or ) here.");
+      if (!isOp(t, ",")) throw new FormulaError(open.s, t.e, t.t === "eof" ? `A closing bracket is missing after ${fname ? fname + "(" : "("} near character ${t.s}.` : "Expected , or ) here.");
     }
   };
 
@@ -75,7 +75,7 @@ export function parse(src: string): Node {
       case "str":
         return { k: "str", v: t.v, s: t.s, e: t.e };
       case "brace":
-        if (!t.v) throw new FormulaError(t.s, t.e, "Put a property name inside { }.");
+        if (!t.v) throw new FormulaError(t.s, t.e, "Put a field name inside { }.");
         return { k: "prop", name: t.v, s: t.s, e: t.e };
       case "eof":
         throw new FormulaError(t.s, t.e, "The formula ends early.");
@@ -87,7 +87,7 @@ export function parse(src: string): Node {
         }
         if (isOp(peek(), "(")) {
           const open = next();
-          const a = args(open);
+          const a = args(open, t.v);
           const e = toks[i - 1].e;
           if (t.v === "prop") return propNode(a, t.s, e);
           return { k: "call", name: t.v, args: a, s: t.s, e };
@@ -135,6 +135,11 @@ export function parse(src: string): Node {
       if (isOp(t, ".")) {
         next();
         const name = next();
+        if (name.t === "brace") {
+          if (!name.v) throw new FormulaError(name.s, name.e, "Put a field name inside { }.");
+          left = { k: "prop", name: name.v, on: left, s: left.s, e: name.e };
+          continue;
+        }
         if (name.t !== "id") throw new FormulaError(name.s, name.e, "Expected a function name after the dot.");
         let a: Node[] = [];
         if (isOp(peek(), "(")) a = args(next());
@@ -157,7 +162,7 @@ export function parse(src: string): Node {
       if (bp <= minBp) break;
       next();
       const b = expr(op === "^" ? bp - 0.5 : bp); // ^ is right-associative
-      left = { k: "bin", op, a: left, b, s: left.s, e: b.e };
+      left = t.v === "&" ? { k: "bin", op, a: left, b, amp: true, s: left.s, e: b.e } : { k: "bin", op, a: left, b, s: left.s, e: b.e };
     }
     depth--;
     return left;

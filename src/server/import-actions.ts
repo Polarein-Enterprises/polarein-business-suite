@@ -203,6 +203,8 @@ async function planExisting(user: CurrentUser, table: Table, sheets: ParsedSheet
   return { sheet, props, titleProp, created, grown, incoming, errors, textColumns, unmatched: unmatchedReport(unmatched) };
 }
 
+const mergeKey = (props: Prop[], id: string | null) => ({ title: props.find((p) => p.id === id)?.type === "title", propId: id });
+
 /** Duplicate check for the wizard: matches with the fields a merge would change, and the cells it can't read. */
 export async function checkImportDuplicates(user: CurrentUser, table: Table, sheets: ParsedSheet[], config: unknown) {
   const v = existingConfigSchema.parse(config);
@@ -212,7 +214,7 @@ export async function checkImportDuplicates(user: CurrentUser, table: Table, she
   const byId = new Map(existing.map((r) => [r.id, r]));
   const matches: DuplicateMatch[] = res.matches.map((m) => {
     const cur = byId.get(m.existingRowId);
-    return { ...m, changes: cur ? mergePreview(cur, incoming[m.incomingIndex], props) : [] };
+    return { ...m, changes: cur ? mergePreview(cur, incoming[m.incomingIndex], props, mergeKey(props, res.matchedPropId)) : [] };
   });
   return { matchedPropId: res.matchedPropId, matches, unmatched, ...errorReport(errors) };
 }
@@ -222,7 +224,7 @@ export async function importIntoTable(user: CurrentUser, table: Table, sheets: P
   const v = existingConfigSchema.parse(config);
   const plan = await planExisting(user, table, sheets, v);
   const existing = await loadRows(table.id, { covers: false });
-  const { matches } = detectImportDuplicates({ incoming: plan.incoming, existing, props: plan.props, matchPropId: v.matchPropId });
+  const { matches, matchedPropId } = detectImportDuplicates({ incoming: plan.incoming, existing, props: plan.props, matchPropId: v.matchPropId });
   const matchByIdx = new Map(matches.map((m) => [m.incomingIndex, m]));
 
   return db.transaction(async (tx) => {
@@ -281,7 +283,7 @@ export async function importIntoTable(user: CurrentUser, table: Table, sheets: P
           linkWrites.push([hit.existingRowId, propId, ids]);
           mergedRows.add(hit.existingRowId);
         }
-        const m = planMerge(cur, inc, v.mergeMode);
+        const m = planMerge(cur, inc, v.mergeMode, mergeKey(plan.props, matchedPropId));
         if (!m.changed) continue;
         const prev = before.get(hit.existingRowId) ?? { props: {} };
         if (m.title !== undefined && prev.title === undefined) prev.title = cur.title;

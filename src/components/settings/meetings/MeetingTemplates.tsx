@@ -2,8 +2,7 @@
 
 /*
  * Settings ▸ Meetings ▸ Meeting templates (docs/spec/7.3.md MT-5): any member creates, edits, duplicates, deletes and
- * reorders them (the order of the Start dialog). Sections reorder in the editor the same way. Default attendees
- * are not edited here yet.
+ * reorders them (the order of the Start dialog). Sections reorder in the editor the same way. Default attendees are picked in the editor.
  */
 import { DropdownMenu as DM } from "radix-ui";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -15,6 +14,8 @@ import { createMeetingTemplate, deleteMeetingTemplate, duplicateMeetingTemplate,
 import { itemClass, menuClass } from "@/components/database/AddMenu";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { Popover } from "@/components/ui/Popover";
+import { PeopleSelect, type PickPerson } from "@/components/meetings/start/PeopleSelect";
 import { IconPicker } from "@/components/ui/IconPicker";
 import { Field, Input, Textarea } from "@/components/ui/Input";
 import { IconClose, IconMore, IconPlus } from "@/components/ui/icons";
@@ -41,9 +42,10 @@ const blank: Draft = {
   defaultMode: null,
   defaultLanguage: null,
   defaultTaskTargetId: null,
+  defaultAttendeeIds: [],
 };
 
-export function MeetingTemplates({ templates, targets }: { templates: TemplateRow[]; targets: TargetRow[] }) {
+export function MeetingTemplates({ templates, targets, people }: { templates: TemplateRow[]; targets: TargetRow[]; people: PickPerson[] }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [list, setList] = useState(templates);
@@ -101,7 +103,7 @@ export function MeetingTemplates({ templates, targets }: { templates: TemplateRo
         </Button>
       </div>
 
-      {editing ? <TemplateDialog draft={editing} targets={targets} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
+      {editing ? <TemplateDialog draft={editing} targets={targets} people={people} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
       {deleting ? (
         <Dialog
           open
@@ -162,7 +164,7 @@ function TemplateItem({ t, onEdit, onDuplicate, onDelete }: { t: TemplateRow; on
   );
 }
 
-function TemplateDialog({ draft, targets, onClose, onSaved }: { draft: Draft; targets: TargetRow[]; onClose: () => void; onSaved: () => void }) {
+function TemplateDialog({ draft, targets, people, onClose, onSaved }: { draft: Draft; targets: TargetRow[]; people: PickPerson[]; onClose: () => void; onSaved: () => void }) {
   const [d, setD] = useState(draft);
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
@@ -272,6 +274,21 @@ function TemplateDialog({ draft, targets, onClose, onSaved }: { draft: Draft; ta
             )}
           </Field>
         </div>
+        <Field label="Default attendees">
+          {() => (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {d.defaultAttendeeIds.map((id) => (
+                <span key={id} className="inline-flex h-7 items-center gap-1 rounded-full bg-hover pl-2.5 pr-1 text-sm text-ink">
+                  {people.find((p) => p.id === id)?.name ?? "Someone"}
+                  <IconButton label={`Remove ${people.find((p) => p.id === id)?.name ?? "person"}`} size="sm" icon={<IconClose size={12} />} onClick={() => set({ defaultAttendeeIds: d.defaultAttendeeIds.filter((x) => x !== id) })} />
+                </span>
+              ))}
+              <Popover className="flex w-80 flex-col gap-2 p-2" trigger={<Button size="sm" variant="ghost" icon={<IconPlus size={14} />}>Add people</Button>}>
+                <PeopleSelect people={people} exclude={new Set(d.defaultAttendeeIds)} confirmLabel={(n) => (n ? `Add ${n} ${n === 1 ? "person" : "people"}` : "Add")} onConfirm={(ids) => set({ defaultAttendeeIds: [...d.defaultAttendeeIds, ...ids].slice(0, 50) })} />
+              </Popover>
+            </div>
+          )}
+        </Field>
         <Field label="Send action items to" hint={targets.length ? undefined : "Add a destination under Action-item destinations first."}>
           {(f) => (
             <select {...f} className={selectClass} value={d.defaultTaskTargetId ?? ""} onChange={(e) => set({ defaultTaskTargetId: e.target.value || null })}>

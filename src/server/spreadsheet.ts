@@ -354,7 +354,7 @@ export function normalizeMatchKey(type: PropType | undefined, raw: unknown): str
     if (s.startsWith("+")) return `+${digits}`;
     return digits.length >= 10 ? digits.slice(-10) : digits;
   }
-  return s.toLowerCase();
+  return s.toLowerCase().replace(/\s+/g, " "); // "Acme  Ltd" and "acme ltd" are one name
 }
 
 /** Detects duplicates between incoming rows and existing database rows on `matchPropId` (or auto-picked email/phone). */
@@ -367,7 +367,8 @@ export function detectImportDuplicates(input: {
   const { incoming, existing, props, matchPropId } = input;
   const targetProp =
     matchPropId === "auto"
-      ? props.find((p) => p.type === "email") ?? props.find((p) => p.type === "phone") ?? props.find((p) => p.type === "title")
+      ? // Email or phone only when the file fills it; otherwise the title.
+        (["email", "phone"] as const).map((t) => props.find((p) => p.type === t)).find((p) => p && incoming.some((r) => r.cells[p.id])) ?? props.find((p) => p.type === "title")
       : props.find((p) => p.id === matchPropId);
   if (!targetProp) return { matchedPropId: null, matches: [] };
 
@@ -407,12 +408,14 @@ export function planMerge(
   cur: { title: string; props: Record<string, unknown> },
   inc: { title: string; cells: Record<string, unknown> },
   mode: MergeMode,
+  /** The column the rows were matched on: its existing value stays (casing and spacing of the file never rewrite it). */
+  key?: { title?: boolean; propId?: string | null },
 ): { title: string | undefined; props: Record<string, unknown>; before: Record<string, unknown>; changed: boolean } {
   const props = { ...cur.props };
   const before: Record<string, unknown> = {};
-  const title = inc.title && inc.title !== cur.title && (mode === "overwrite" || !cur.title) ? inc.title : undefined;
+  const title = !key?.title && inc.title && inc.title !== cur.title && (mode === "overwrite" || !cur.title) ? inc.title : undefined;
   for (const [id, v] of Object.entries(inc.cells)) {
-    if (isEmptyValue(v)) continue;
+    if (isEmptyValue(v) || id === key?.propId) continue;
     const old = cur.props[id];
     if (JSON.stringify(old) === JSON.stringify(v)) continue;
     if (mode === "fill" && !isEmptyValue(old)) continue;
@@ -427,8 +430,9 @@ export function mergePreview(
   cur: { title: string; props: Record<string, unknown> },
   inc: { title: string; cells: Record<string, unknown> },
   props: Prop[],
+  key?: { title?: boolean; propId?: string | null },
 ): FieldChange[] {
-  const plan = planMerge(cur, inc, "overwrite");
+  const plan = planMerge(cur, inc, "overwrite", key);
   const out: FieldChange[] = [];
   const titleProp = props.find((p) => p.type === "title");
   if (plan.title !== undefined) out.push({ name: titleProp?.name ?? "Name", before: cur.title, after: plan.title, existingEmpty: !cur.title });

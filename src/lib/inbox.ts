@@ -3,11 +3,11 @@
  * opens, what it says, which filter tab it belongs to and which day group it sits in.
  */
 
-export type InboxDetail = { subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string; requestId?: string } | null;
+export type InboxDetail = { subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string; requestId?: string; href?: string } | null;
 export type InboxNote = { kind: string; pageId: string; pageTitle: string; actorName: string | null; detail?: InboxDetail };
 
 /** The page at the mentioned or sent block (/p/<id>#<block>), or the meeting. */
-export const inboxHref = (n: InboxNote) => (n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}${n.detail?.blockId ? `#${n.detail.blockId}` : ""}`);
+export const inboxHref = (n: InboxNote) => (n.detail?.href?.startsWith("/f/") ? n.detail.href : n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}${n.detail?.blockId ? `#${n.detail.blockId}` : ""}`);
 
 const VERB: Record<string, string> = { mention: "mentioned you in", comment_mention: "commented and mentioned you in", sent_to_you: "sent you", show: "wants to show you", reminder: "Reminder on", access_request: "is asking for access to", access_granted: "gave you access to" };
 

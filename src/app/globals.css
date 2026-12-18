@@ -423,27 +423,27 @@ html[data-accent="mono"] { --accent-text: var(--ink); --accent: var(--ink); --ac
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 
   /*
-   * Type scale (DESIGN.md "Type"). One scale, each size paired with a line height on the 4 px grid and tracking
-   * tuned for Inter (tighter as the size grows). Values are px at the default 14 px font size, written as
-   * multiples of the Settings font variables (src/lib/appearance.ts): UI sizes scale with --fs-r, the base size of
-   * the region the text sits in (sidebar, tables, menus and dialogs set their own; everywhere else --fs-global);
-   * view and page titles scale with --fs-headings.
+   * Type scale (DESIGN.md "Type"). One scale, each size paired with a line height on the 4 px grid. The steps are
+   * the unitless --ts-* numbers in the "Type steps" block below this theme (px at the default 14 px font size; phones
+   * get their own steps there). Each size is a step times a Settings font variable (src/lib/appearance.ts): UI sizes
+   * scale with --fs-r, the base size of the region the text sits in (sidebar, tables, menus and dialogs set their
+   * own; everywhere else --fs-global); view and page titles scale with --fs-h, the Headings size, never under 14 px.
    */
   --text-*: initial;
-  --text-xs: calc(var(--fs-r, var(--fs-global, 14px)) * 12 / 14);
-  --text-xs--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 17 / 14);
+  --text-xs: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-xs) / 14);
+  --text-xs--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-xs-lh) / 14);
   --text-xs--letter-spacing: 0em;
-  --text-sm: calc(var(--fs-r, var(--fs-global, 14px)) * 13 / 14);
-  --text-sm--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 19 / 14);
+  --text-sm: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-sm) / 14);
+  --text-sm--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-sm-lh) / 14);
   --text-sm--letter-spacing: -0.004em;
-  --text-base: var(--fs-r, var(--fs-global, 14px));
-  --text-base--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 21 / 14);
+  --text-base: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-base) / 14);
+  --text-base--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-base-lh) / 14);
   --text-base--letter-spacing: -0.008em;
-  --text-md: calc(var(--fs-r, var(--fs-global, 14px)) * 15 / 14);
-  --text-md--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 22 / 14);
+  --text-md: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-md) / 14);
+  --text-md--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-md-lh) / 14);
   --text-md--letter-spacing: -0.011em;
-  --text-lg: calc(var(--fs-r, var(--fs-global, 14px)) * 17 / 14);
-  --text-lg--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
+  --text-lg: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-lg) / 14);
+  --text-lg--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-lg-lh) / 14);
   --text-lg--letter-spacing: -0.016em;
   --text-xl: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
   --text-xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 26 / 14);
@@ -454,17 +454,19 @@ html[data-accent="mono"] { --accent-text: var(--ink); --accent: var(--ink); --ac
   --text-3xl: calc(var(--fs-r, var(--fs-global, 14px)) * 34 / 14);
   --text-3xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 40 / 14);
   --text-3xl--letter-spacing: -0.026em;
-  /* View titles (h1 of Workspace, Inbox, People, Settings, a teamspace): 24/32, weight 600, the headings family's size. */
-  --text-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 28 / 14);
-  --text-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 34 / 14);
-  --text-title--letter-spacing: -0.024em;
-  /* Page titles above the editor and on a table page: 40/48, weight 700. */
-  --text-page-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 34 / 14);
-  --text-page-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 41 / 14);
-  --text-page-title--letter-spacing: -0.026em;
+  /* View titles (h1 of Home, Meetings, Inbox, People, Settings, a teamspace): 26/32 (phones 22/28), weight 600. */
+  --text-title: calc(var(--fs-h) * var(--ts-title) / 14);
+  --text-title--line-height: calc(var(--fs-h) * var(--ts-title-lh) / 14);
+  --text-title--letter-spacing: -0.022em;
+  /* Page titles above the editor and on a table page: 32/38 (phones 26/32), weight 600. */
+  --text-page-title: calc(var(--fs-h) * var(--ts-page-title) / 14);
+  --text-page-title--line-height: calc(var(--fs-h) * var(--ts-page-title-lh) / 14);
+  --text-page-title--letter-spacing: -0.024em;
   /* A page's emoji icon over its title: 48 px, set solid. */
-  --text-page-icon: calc(var(--fs-headings, var(--fs-global, 14px)) * 48 / 14);
+  --text-page-icon: calc(var(--fs-h) * 48 / 14);
   --text-page-icon--line-height: 1;
+  /* Weights are 400, 500 and 600 only: font-bold is 600. */
+  --font-weight-bold: 600;
   /* The sign-in statement only. */
   --text-hero: 3.5rem;
   --text-hero--line-height: 3.75rem;
@@ -533,33 +535,63 @@ html[data-accent="mono"] { --accent-text: var(--ink); --accent: var(--ink); --ac
 }
 
 /*
- * Form controls: the app font, size and colour (the browser's own defaults differ), and one native select look, an
- * unlayered rule so no utility's padding can put the text under the arrow: appearance none, a chevron 12 px from the
- * right edge, centred, with room for it on the right; long labels end in an ellipsis.
+ * Type steps (DESIGN.md "Type"): size / line height in px at the default 14 px font size. Phones read one step up
+ * for body and meta text and one step down for titles. --fs-h is the Headings size from Settings, never under 14 px,
+ * so a small Headings setting cannot shrink titles below this scale (a larger one still grows them).
  */
-button,
-input,
-select,
-textarea,
-optgroup {
-  font: inherit;
-  letter-spacing: inherit;
+:root {
+  --fs-h: max(var(--fs-headings, var(--fs-global, 14px)), 14px);
+  --ts-xs: 12; --ts-xs-lh: 16;
+  --ts-sm: 13; --ts-sm-lh: 18;
+  --ts-base: 14; --ts-base-lh: 20;
+  --ts-md: 15; --ts-md-lh: 22;
+  --ts-lg: 17; --ts-lg-lh: 24;
+  --ts-title: 26; --ts-title-lh: 32;
+  --ts-page-title: 32; --ts-page-title-lh: 38;
+  --ts-editor: 16; --ts-editor-lh: 26;
+  --ts-h1: 28; --ts-h1-lh: 34;
+  --ts-h2: 22; --ts-h2-lh: 28;
+  --ts-h3: 18; --ts-h3-lh: 24;
 }
-/* Colour lives in @layer base: an unlayered `color: inherit` beats every Tailwind utility (text-accent-ink, text-white) on a button. */
+@media (max-width: 639px) {
+  :root {
+    --ts-sm: 14; --ts-sm-lh: 20;
+    --ts-base: 15; --ts-base-lh: 22;
+    --ts-md: 16;
+    --ts-title: 22; --ts-title-lh: 28;
+    --ts-page-title: 26; --ts-page-title-lh: 32;
+    --ts-editor: 17; --ts-editor-lh: 27;
+    --ts-h1: 24; --ts-h1-lh: 30;
+    --ts-h2: 20; --ts-h2-lh: 26;
+    --ts-h3: 17;
+  }
+}
+
+/*
+ * Form controls: the app font, size and colour (the browser's own defaults differ). These live in @layer base: an
+ * unlayered `font: inherit` or `color: inherit` beats every Tailwind utility (text-sm, font-medium, text-accent-ink)
+ * on a button, input, select or textarea. Controls are weight 400 unless a utility says otherwise.
+ */
 @layer base {
   button,
   input,
   select,
   textarea,
   optgroup {
+    font: inherit;
+    letter-spacing: inherit;
     color: inherit;
   }
+  input,
+  select,
+  textarea {
+    font-weight: 400;
+  }
 }
-input,
-select,
-textarea {
-  font-weight: 400;
-}
+/*
+ * One native select look, an unlayered rule so no utility's padding can put the text under the arrow: appearance
+ * none, a chevron 12 px from the right edge, centred, with room for it on the right; long labels end in an ellipsis.
+ */
 select option {
   font: inherit;
   color: var(--ink);
@@ -603,14 +635,6 @@ select:not([multiple], [size]) {
     font-size: var(--text-base);
     line-height: var(--text-base--line-height);
     font-synthesis-weight: none;
-  }
-
-  /* Phones read at 15/22 (text-md). */
-  @media (max-width: 639px) {
-    body {
-      font-size: calc(var(--fs-global, 14px) * 15 / 14);
-      line-height: calc(var(--fs-global, 14px) * 22 / 14);
-    }
   }
 
   h1,
@@ -987,7 +1011,8 @@ select:not([multiple], [size]) {
  * PBS: the block editor (BlockNote) on the PBS tokens. The page canvas, Inter, overlay menus with the md shadow,
  * hover and selection as the theme's state fills.
  */
-.pbs-editor .bn-container[data-color-scheme] {
+.pbs-editor .bn-container[data-color-scheme],
+body > .bn-root[data-color-scheme] {
   --bn-font-family: var(--font-editor, var(--font-global, var(--font-sans)));
   --bn-border-radius: var(--radius-md);
   --bn-shadow-medium: var(--shadow-md);
@@ -1028,18 +1053,19 @@ select:not([multiple], [size]) {
   --bn-colors-highlights-pink-background: var(--tag-pink-bg);
 }
 /*
- * Body text: 16/26 at the 14 px default (--fs-editor and --lh-editor from Settings override it). --editor-fs is
+ * Body text: 16/26 at the 14 px default (17/27 on phones) (--fs-editor and --lh-editor from Settings override it). --editor-fs is
  * the body size, so block spacing below follows it.
  */
 .pbs-editor {
-  --editor-fs: var(--fs-editor, calc(var(--fs-global, 14px) * 16 / 14));
+  --editor-fs: var(--fs-editor, calc(var(--fs-global, 14px) * var(--ts-editor) / 14));
+  --editor-lh: var(--lh-editor, calc(var(--ts-editor-lh) / var(--ts-editor)));
 }
 .pbs-editor .bn-editor {
   padding-inline: 0;
   /* The family beats BlockNote's own Inter. */
   font-family: var(--bn-font-family);
   font-size: var(--editor-fs);
-  line-height: var(--lh-editor, 1.625);
+  line-height: var(--editor-lh);
 }
 /* BlockNote sets line-height 1.5 on every block, which would ignore the Settings line height. */
 .pbs-editor .bn-block-outer {
@@ -1063,14 +1089,15 @@ select:not([multiple], [size]) {
 .pbs-editor .mantine-Menu-dropdown,
 .pbs-editor .bn-suggestion-menu,
 .pbs-editor .bn-toolbar,
-.pbs-editor .mantine-Popover-dropdown {
+.pbs-editor .mantine-Popover-dropdown,
+body > .bn-root :is(.mantine-Menu-dropdown, .mantine-Popover-dropdown) {
   background: var(--surface-overlay) !important;
   border: 0 !important;
   border-radius: var(--radius-md) !important;
   box-shadow: var(--shadow-md) !important;
 }
 .pbs-editor .bn-suggestion-menu-item[aria-selected="true"],
-.pbs-editor .mantine-Menu-item[data-hovered] {
+:is(.pbs-editor, body > .bn-root) .mantine-Menu-item[data-hovered] {
   background: var(--hover) !important;
   border-radius: var(--radius-sm);
 }
@@ -1108,13 +1135,16 @@ select:not([multiple], [size]) {
   padding-bottom: calc(var(--editor-fs) * 0.25);
   line-height: 1.4;
 }
-/* H1 30/38, H2 24/32, H3 20/28 at the 16 px body (Settings ▸ Headings sets their base size). */
-.pbs-editor [data-content-type="heading"]:is([data-level="1"], :not([data-level])) { --level: calc(var(--fs-headings, 1em) * 1.875); padding-top: calc(var(--editor-fs) * 2); line-height: 1.2667; }
-.pbs-editor [data-content-type="heading"][data-level="2"] { --level: calc(var(--fs-headings, 1em) * 1.5); padding-top: calc(var(--editor-fs) * 1.5); line-height: 1.3333; }
-.pbs-editor [data-content-type="heading"][data-level="3"] { --level: calc(var(--fs-headings, 1em) * 1.25); padding-top: calc(var(--editor-fs) * 1); line-height: 1.4; }
-.pbs-editor [data-prev-level="1"] { --prev-level: calc(var(--fs-headings, 1em) * 1.875); }
-.pbs-editor [data-prev-level="2"] { --prev-level: calc(var(--fs-headings, 1em) * 1.5); }
-.pbs-editor [data-prev-level="3"] { --prev-level: calc(var(--fs-headings, 1em) * 1.25); }
+/*
+ * H1 28/34, H2 22/28, H3 18/24 at the 16 px body (phones 24/30, 20/26, 17/24). They keep that ratio to the body size
+ * and grow with Settings ▸ Headings when it is above 14 px.
+ */
+.pbs-editor [data-content-type="heading"]:is([data-level="1"], :not([data-level])) { --level: max(calc(var(--fs-h) * var(--ts-h1) / 14), calc(var(--editor-fs) * var(--ts-h1) / var(--ts-editor))); padding-top: calc(var(--editor-fs) * 2); line-height: calc(var(--ts-h1-lh) / var(--ts-h1)); }
+.pbs-editor [data-content-type="heading"][data-level="2"] { --level: max(calc(var(--fs-h) * var(--ts-h2) / 14), calc(var(--editor-fs) * var(--ts-h2) / var(--ts-editor))); padding-top: calc(var(--editor-fs) * 1.5); line-height: calc(var(--ts-h2-lh) / var(--ts-h2)); }
+.pbs-editor [data-content-type="heading"][data-level="3"] { --level: max(calc(var(--fs-h) * var(--ts-h3) / 14), calc(var(--editor-fs) * var(--ts-h3) / var(--ts-editor))); padding-top: calc(var(--editor-fs) * 1); line-height: calc(var(--ts-h3-lh) / var(--ts-h3)); }
+.pbs-editor [data-prev-level="1"] { --prev-level: max(calc(var(--fs-h) * var(--ts-h1) / 14), calc(var(--editor-fs) * var(--ts-h1) / var(--ts-editor))); }
+.pbs-editor [data-prev-level="2"] { --prev-level: max(calc(var(--fs-h) * var(--ts-h2) / 14), calc(var(--editor-fs) * var(--ts-h2) / var(--ts-editor))); }
+.pbs-editor [data-prev-level="3"] { --prev-level: max(calc(var(--fs-h) * var(--ts-h3) / 14), calc(var(--editor-fs) * var(--ts-h3) / var(--ts-editor))); }
 /* A heading that opens the page sits right under the title. */
 .pbs-editor .bn-editor > .bn-block-group > .bn-block-outer:first-child > .bn-block > .bn-block-content[data-content-type="heading"] {
   padding-top: calc(var(--editor-fs) * 0.25);
@@ -1207,10 +1237,29 @@ select:not([multiple], [size]) {
  * wrap as usual). Hover brightens the row's text; nothing is filled.
  */
 .pbs-editor .bn-editor [data-content-type="table"] .tableWrapper {
-  /* The wrapper pads round the table for BlockNote's handles; pull it out so the table lines up with the text. */
-  width: calc(100% + var(--bn-table-handle-size) + var(--bn-table-widget-size));
+  /*
+   * The wrapper pads round the table for BlockNote's handles; pull it out so the table lines up with the text.
+   * On the right it reaches out by the widget gutter, but never past #main's side padding (22 px against 20 px
+   * on tablets and 16 px on phones made the whole page scroll sideways).
+   */
+  --out-r: min(var(--bn-table-widget-size), var(--main-px, 100vw));
+  width: calc(100% + var(--bn-table-handle-size) + var(--out-r));
   margin-left: calc(-1 * var(--bn-table-handle-size));
-  margin-right: calc(-1 * var(--bn-table-widget-size));
+  margin-right: calc(-1 * var(--out-r));
+  /* Phones: the right padding is that same reach, not the 22 px widget gutter, so a table that fits ends on the text column's edge. */
+  @media (max-width: 767px) {
+    padding-right: var(--out-r);
+  }
+}
+/* #main's side padding, as set in Shell.tsx (px-4, 768: px-5, 1180: px-8). Keep the two in step. */
+#main {
+  --main-px: 16px;
+  @media (min-width: 768px) {
+    --main-px: 20px;
+  }
+  @media (min-width: 1180px) {
+    --main-px: 32px;
+  }
 }
 /*
  * A wide top-level table breaks out of the text column up to the page's content width (#main is the size
@@ -1220,11 +1269,18 @@ select:not([multiple], [size]) {
  */
 #main .pbs-editor .bn-editor > .bn-block-group > .bn-block-outer > .bn-block > [data-content-type="table"] > .tableWrapper {
   --bleed: max(0px, (100cqw - 100%) / 2);
-  width: calc(100% + 2 * var(--bleed) + var(--bn-table-handle-size) + var(--bn-table-widget-size));
+  /* Phones: the column is the page, and the touch gutter on its left is not a margin to bleed into. */
+  @media (max-width: 767px) {
+    --bleed: 0px;
+  }
+  width: calc(100% + 2 * var(--bleed) + var(--bn-table-handle-size) + var(--out-r));
   margin-left: calc(-1 * (var(--bleed) + var(--bn-table-handle-size)));
-  margin-right: calc(-1 * (var(--bleed) + var(--bn-table-widget-size)));
+  margin-right: calc(-1 * (var(--bleed) + var(--out-r)));
   padding-left: calc(var(--bleed) + var(--bn-table-handle-size));
   padding-right: calc(var(--bleed) + var(--bn-table-widget-size));
+  @media (max-width: 767px) {
+    padding-right: var(--out-r);
+  }
 }
 
 /*
@@ -1552,7 +1608,7 @@ select:not([multiple], [size]) {
   place-items: center;
   flex-shrink: 0;
   width: 24px;
-  height: calc(1em * var(--lh-editor, 1.625));
+  height: calc(1em * var(--editor-lh));
   color: var(--ink-2);
   font-size: 18px;
   border-radius: var(--radius-sm);
@@ -1804,6 +1860,7 @@ select:not([multiple], [size]) {
   background: var(--surface-overlay);
   box-shadow: var(--shadow-lg);
 }
+.pbs-editor.pbs-comments-inline .pbs-comments { position: static; width: 100%; max-height: min(520px, calc(var(--radix-popover-content-available-height, 80vh) - 24px)); height: auto; border: 0; border-radius: 0; padding: 0; box-shadow: none; background: transparent; }
 .pbs-comments > header { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); }
 .pbs-comments > header h2 { font-size: var(--text-md); font-weight: 600; }
 .pbs-comments > header [role="tablist"] { display: flex; align-self: stretch; gap: 12px; }
@@ -2200,20 +2257,12 @@ main table {
   font-family: var(--font-ui, var(--font-global));
 }
 :where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]) {
-  font-size: var(--fs-r);
+  font-size: calc(var(--fs-r) * var(--ts-base) / 14);
 }
 /* Headings outside the editor: page titles follow the headings family and size. */
 main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Table title"]) {
   font-family: var(--font-headings, var(--font-global));
 }
-/* Phones: page titles step down to 28/34 so a long title doesn't fill the screen. */
-@media (max-width: 639px) {
-  main :is(textarea[aria-label="Page title"], input[aria-label="Table title"]) {
-    font-size: calc(var(--fs-headings, var(--fs-global, 14px)) * 28 / 14);
-    line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 34 / 14);
-  }
-}
-
 /* ================================================================== */
 /* Motion (from Reckon)                                                 */
 /* ================================================================== */
@@ -2571,7 +2620,7 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
   --cell-x: 12px;
   --cell-y: 8px;
   --block-rhythm: 1;
-  --page-top: 40px;
+  --page-top: 24px;
   /* Underline of links in content. */
   --link-line: color-mix(in oklch, var(--accent) 45%, transparent);
   /* Icons (src/components/ui/icons.tsx). */
@@ -2627,7 +2676,6 @@ html[data-density="compact"] {
   --cell-x: 8px;
   --cell-y: 4px;
   --block-rhythm: 0.75;
-  --page-top: 24px;
 }
 html[data-density="comfortable"] {
   --row-sidebar: 32px;
@@ -2637,10 +2685,9 @@ html[data-density="comfortable"] {
   --cell-x: 14px;
   --cell-y: 10px;
   --block-rhythm: 1.25;
-  --page-top: 56px;
 }
 /*
- * Components that still hard-code today's sizes (h-7 sidebar rows, h-8 menu items, h-9 table rows, pt-10) follow the
+ * Components that still hard-code today's sizes (h-7 sidebar rows, h-8 menu items, h-9 table rows) follow the
  * tokens. --row-table is the row's pitch, its hairline included (an h-9 row with its border measures 37 today). Only
  * h-9 rows: a table view with its own rowHeight (h-8, h-12) keeps it, as §4.4 says a view's row height wins.
  */
@@ -2654,10 +2701,14 @@ html:is([data-density="compact"], [data-density="comfortable"]) {
   & :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]).h-8 {
     height: var(--row-menu);
   }
-  @media (min-width: 768px) {
-    & #main {
-      padding-top: var(--page-top);
-    }
+}
+/* The gap above every screen's content: the same in every density (density scales rows, not this gap). */
+#main {
+  padding-top: var(--page-top);
+}
+@media (max-width: 767px) {
+  :root {
+    --page-top: 16px;
   }
 }
 
@@ -2871,6 +2922,10 @@ body {
   textarea {
     font-size: max(16px, 1em);
   }
+  /* Title fields are already over 16 px; the rule above would shrink them to it. */
+  :is(input, textarea).text-page-title {
+    font-size: var(--text-page-title);
+  }
   /* A tooltip on a touch screen only opens on focus, after the tap, and then lingers: the label is the control's name. */
   .pbs-tooltip {
     display: none;
@@ -2961,6 +3016,112 @@ body {
   }
 }
 
+/*
+ * The phone editing toolbar (src/components/editor/MobileToolbar.tsx): one 48 px bar where the bottom bar was, shown
+ * while the editor has focus on a touch screen. BlockNote's `.bn-mobile-formatting-toolbar` places it on the bottom
+ * edge of the visual viewport (above the keyboard when there is one) and pads the bottom safe area. "+" and
+ * "hide keyboard" stay put; the buttons between them scroll sideways under the shared edge fades.
+ */
+.pbs-mobile-toolbar {
+  box-sizing: border-box;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 4px;
+  width: var(--bn-vv-width, 100vw);
+  padding-inline: max(2px, env(safe-area-inset-left)) max(2px, env(safe-area-inset-right));
+  border-top: var(--hairline, 1px) solid var(--line);
+  background: var(--canvas);
+  color: var(--ink-2);
+  font-family: var(--font-ui, var(--font-global));
+  @supports (backdrop-filter: blur(1px)) {
+    background: var(--frost-bar);
+    backdrop-filter: saturate(1.6) blur(20px);
+  }
+}
+.pbs-mobile-toolbar-scroll {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.pbs-mobile-toolbar button {
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: 17px;
+}
+.pbs-mobile-toolbar .bn-button {
+  width: 44px;
+}
+.pbs-mobile-toolbar .bn-button[data-selected] {
+  background: var(--active);
+  color: var(--ink);
+}
+.pbs-mobile-toolbar .bn-button:disabled {
+  opacity: 0.35;
+}
+.pbs-mobile-toolbar .bn-button:active:not(:disabled) {
+  background: var(--hover);
+}
+.pbs-mobile-toolbar .pbs-mt-slot > .mantine-Button-root {
+  --button-padding-x: 8px;
+  font-size: 15px;
+}
+/* Lists the bar opens (Turn into, Colors, Link): rows at 44 px, scrolling inside the space above the bar. */
+body > .bn-root .mantine-Menu-dropdown {
+  max-height: min(60dvh, calc(var(--bn-vv-height, 100dvh) - 72px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+body > .bn-root .mantine-Menu-item {
+  min-height: 44px;
+  font-size: 16px;
+}
+/* A BlockNote control that renders nothing for this block leaves its slot empty: its disabled twin stands in. */
+.pbs-mt-slot {
+  display: contents;
+}
+.pbs-mt-slot:not(:empty) + .bn-button {
+  display: none;
+}
+/*
+ * Phones: the "/" and "@" lists are a sheet resting on the bar, within reach of the thumb, instead of floating at
+ * the caret (which the keyboard and the bar would cover). Same placement as the bar, 48 px higher.
+ */
+@media (pointer: coarse) and (width < 768px) {
+  .pbs-editor .bn-container div:has(> .bn-suggestion-menu) {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: var(--bn-vv-width, 100vw);
+    transform: translate(var(--bn-vv-left, 0px), calc(var(--bn-vv-top, 0px) + var(--bn-vv-height, 100dvh) - 49px - env(safe-area-inset-bottom))) translateY(-100%) !important;
+  }
+  .pbs-editor .bn-suggestion-menu {
+    width: 100% !important;
+    max-width: none !important;
+    max-height: min(46dvh, calc(var(--bn-vv-height, 100dvh) - 120px)) !important;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0 !important;
+    overscroll-behavior: contain;
+  }
+}
+/* The body ends above the bar, and the caret is scrolled clear of it. */
+html:has(.pbs-mobile-toolbar) {
+  scroll-padding-bottom: calc(64px + env(safe-area-inset-bottom));
+}
+body:has(.pbs-mobile-toolbar) .pbs-editor .bn-editor {
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
+}
+
 /* Tables on phones (TableView `.pbs-table`): the table scrolls sideways in its own box, the first column stays put. */
 @media (width < 640px) {
   .pbs-table > :is(thead, tbody, tfoot) > tr > :first-child:not([colspan]) {
@@ -2977,7 +3138,7 @@ body {
    Section label < page row < teamspace row, separated by size, weight and colour, Notion-style. */
 @layer components {
   #app-sidebar .sb-section {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 16px;
     font-weight: 500;
     letter-spacing: 0.06em;

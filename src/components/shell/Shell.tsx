@@ -461,7 +461,7 @@ function SidebarPanel({
         <SidebarLink item={MY_DAY} />
       </nav>
       {/* layoutScroll: the gliding current-page fill measures rows correctly while the tree is scrolled. */}
-      <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-y-auto px-(--sb-x) sb-full:block">
+      <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-(--sb-x) sb-full:block">
         <WorkspaceTree sidebar={sidebar} workspaceId={account.currentId} inSidebar />
       </motion.div>
       <div className="mt-auto flex flex-col gap-px sb-full:mt-0">
@@ -480,7 +480,7 @@ function SidebarPanel({
  * The current view's name from <title> ("Inbox · PBS" → "Inbox"; Next swaps the title on every navigation), once the
  * view's own heading has scrolled away; until then the bar shows the logo, so the name isn't on screen twice.
  */
-function useViewTitle() {
+function useViewTitle(always: boolean) {
   const [title, setTitle] = useState("");
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
@@ -496,12 +496,15 @@ function useViewTitle() {
       window.removeEventListener("scroll", onScroll);
     };
   }, []);
-  return scrolled ? title : "";
+  return scrolled || always ? title : "";
 }
 
-/** Phones (< 768 px): menu (the sidebar as a drawer), the view's name, and search (the command palette). */
+/** Phones: a page (PageView) portals its Comments, Share and ••• buttons into this slot of the top bar, so they stay on screen. */
+export const PAGE_BAR_ID = "pbs-page-bar";
+
+/** Phones (< 768 px): menu (the sidebar as a drawer), the view's name (always on a page), search (the command palette), then the page's own buttons. */
 function TopBar() {
-  const title = useViewTitle();
+  const title = useViewTitle(usePathname().startsWith("/p/"));
   const { drawer } = useSidebarState();
   return (
     <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-1 border-b border-line-faint bg-canvas pt-[env(safe-area-inset-top)] pr-[max(8px,env(safe-area-inset-right))] pl-[max(8px,env(safe-area-inset-left))] box-content min-[768px]:hidden">
@@ -514,6 +517,8 @@ function TopBar() {
         )}
       </p>
       <IconButton label="Search" noTooltip icon={<IconSearch size={20} />} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="size-11" />
+      {/* The ••• trigger belongs to PageMenu; the slot sizes it to the bar's 44px. */}
+      <div id={PAGE_BAR_ID} className="flex shrink-0 items-center empty:hidden [&>button]:size-11" />
     </header>
   );
 }

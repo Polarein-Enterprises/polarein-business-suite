@@ -294,6 +294,27 @@ Claude chose each default below without asking. Aman should confirm or change ea
 12. **Push the unpushed commits?** The repo is 9 commits ahead of `origin/main`. Push them?
 13. **Rename PRD headings to show both numbers?** Should the PRD headings show both the TB-n and 7.2.n numbers (see 10.5)?
 
+## 15. Decisions on 18 Dec 2026
+
+- **Keep as is** ("keep them all"): the 7.1 shortcut changes (block menu ⌥⌘/, shortcuts window ⌘/ with ? still working, slash menu sorted by group); the 16 Dec removals not named in the notes stay removed (Switch organisation, Invite teammates, Log out, desktop Add to Favorites); the attendee picker keeps both "Add everyone" and "Select all".
+
+- **18 Dec 2026, in chat:** "implement every logic of notes as the claudes note taker does". This overrides the earlier "not in the PRD" holds: ticking a checkbox on the notes page updates the Action items tab (and the reverse), and @names in the notes are real mention chips (only for attendees and workspace members; chips written by the notes generator never notify anyone). Regenerate keeps ticked items.
+
+- **18 Dec 2026, in chat:** "all the options and buttons those appears at the notions page in mobile view, must be here and better ui than that of notion" and "our app opens as a doc reader". A phone page must offer every option a Notion page offers on a phone, where PBS has the feature, with nothing existing removed. Build state is in `docs/HANDOFF.md` §4 ("Phone page build (paused 18 Dec)").
+
+- **18 Dec 2026, in chat:** "make sure all models are at low efforts". Every agent runs at low effort, Haiku documentation agents included.
+
+- **17 Dec 2026, in chat:** "clicking on + in any teamspace opens a interface on the bigger screen just like notion and then over thre i can select what to build". Built as the `/new` chooser, commit `1acaf0a`.
+
+- **18 Dec 2026, in chat (relations, extends the PRD):** "in relation we must be able link a page, a table, a teamspace and all other variables that we are using, there must be an option to search". A relation field can link any linkable PBS object, not only rows of one table, and its picker has a search box. Built as phase 2 of PBS-7.2.5, after the TB-5 conformance work.
+
+- **17 Dec 2026, review decisions (Aman):**
+  - Forms open on a schedule for chosen users (Chosen people access, Opens date-time with Repeat, Inbox notification). Built in `0f63706`.
+  - Rollup earliest/latest become Min/Max for dates (`d9bb59f`).
+  - Tables get version history with restore (`3825e2f`).
+  - One Ctrl+Z per change, including Move to Trash (`09678b4`).
+  - Import auto-maps columns and asks once how to handle duplicates: Merge, Skip or Keep both (`427b13f`).
+
 ## 14. What was not captured
 
 - **Source.** 333 user messages were extracted from the PBS session transcripts, 14 and 15 Dec 2026, with `jq`. The output is `/private/tmp/claude-501/s/212776632223/scratchpad/user-messages.tsv`.

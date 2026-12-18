@@ -22,6 +22,8 @@ export type CheckOpts = {
   bareNames?: boolean;
   /** Page calculations: lets column() and rowCount() through. */
   page?: boolean;
+  /** The formula text, so messages can quote the part that is wrong. */
+  src?: string;
 };
 export type CheckOut = { deps: string[]; type: T; volatile: boolean; errors: FormulaIssue[] };
 
@@ -86,7 +88,7 @@ export function closest(name: string, candidates: string[]): string | null {
 
 const KIND_NAME: Record<ParamKind, string> = { number: "a number", text: "text", boolean: "true/false", date: "a date", person: "a person", page: "a page", list: "a list", any: "a value" };
 const fits = (t: T, kinds: ParamKind[]) => t.k === "any" || t.k === "empty" || kinds.includes("any") || kinds.includes(t.k as ParamKind);
-const hint = (t: T, want: string) => (t.k === "text" && want.includes("number") ? " Use toNumber() to turn text into a number." : t.k !== "text" && want === "text" ? " Use format() to turn it into text." : "");
+const hint = (t: T, want: string) => (t.k === "text" && want.includes("number") ? " Use toNumber() to turn text into a number." : t.k !== "text" && want === "text" ? " Use format() to turn it into text." : t.k === "date" && want.includes("number") ? " To move a date, use dateAdd(date, amount, unit); to compare dates, dateBetween()." : "");
 
 /** Path of property ids from selfId back to itself through formula deps, or null. */
 export function findCycle(props: Prop[], selfId: string, deps: string[]): string[] | null {
@@ -111,8 +113,8 @@ export function findCycle(props: Prop[], selfId: string, deps: string[]): string
 }
 export function cycleMessage(props: Prop[], path: string[]): string {
   const name = (id: string) => props.find((p) => p.id === id)?.name ?? id;
-  if (path.length <= 2) return `${name(path[0])} can't read itself.`;
-  return `${name(path[0])} reads itself through ${path.slice(1, -1).map(name).join(", ")}: ${path.map(name).join(" › ")}.`;
+  if (path.length <= 2) return `{${name(path[0])}} can't read itself.`;
+  return `{${name(path[0])}} reads itself through ${path.slice(1, -1).map((i) => `{${name(i)}}`).join(", ")}: ${path.map(name).join(" > ")}.`;
 }
 
 export function check(ast: Node, props: Prop[], opts: CheckOpts = {}): CheckOut {
@@ -120,6 +122,7 @@ export function check(ast: Node, props: Prop[], opts: CheckOpts = {}): CheckOut 
   const deps = new Set<string>();
   const depSpan = new Map<string, Node>();
   let volatile = false;
+  const show = (n: Node) => (opts.src ? opts.src.slice(n.s, n.e) : "this");
   const err = (n: Node, message: string): T => {
     errors.push({ start: n.s, end: n.e, message });
     return ANY;
@@ -129,7 +132,7 @@ export function check(ast: Node, props: Prop[], opts: CheckOpts = {}): CheckOut 
     const hit = among.find((p) => p.name === n.name) ?? among.find((p) => p.name.toLowerCase() === n.name.toLowerCase());
     if (hit) return hit;
     const near = closest(n.name, among.map((p) => p.name));
-    err(n, `There is no property called "${n.name}".${near ? ` Did you mean ${near}?` : ""}`);
+    err(n, `There is no field called {${n.name}}.${near ? ` Did you mean {${near}}?` : ""}`);
     return null;
   };
 
@@ -147,14 +150,17 @@ export function check(ast: Node, props: Prop[], opts: CheckOpts = {}): CheckOut 
         if (n.on) {
           const on = walk(n.on, scope);
           if (on.k === "any") return ANY;
-          if (on.k !== "page") return err(n, `Only pages have properties, but this is ${typeName(on)}.`);
-          const among = (on as { rel?: string }).rel ? opts.related?.[(on as { rel: string }).rel] : undefined;
-          if (!among) return err(n, "The related table's properties aren't available here.");
+          const pageT = on.k === "list" && on.of.k === "page" ? on.of : on; // {Rel}.{Col}: one value per linked row
+          if (pageT.k !== "page") return err(n, `Only a relation has fields to pull, but this is ${typeName(on)}.`);
+          const rel = (pageT as { rel?: string }).rel;
+          const among = rel ? opts.related?.[rel] : undefined;
+          if (!among) return err(n, "The related table's fields aren't available here.");
           const p = resolve(n, among);
           if (!p) return ANY;
           n.id = p.id;
-          n.rel = (on as { rel: string }).rel;
-          return propType(p);
+          n.rel = rel;
+          const pt = propType(p);
+          return on.k === "list" ? (pt.k === "list" ? pt : list(pt)) : pt;
         }
         const p = resolve(n, props);
         if (!p) return ANY;
@@ -196,6 +202,9 @@ export function check(ast: Node, props: Prop[], opts: CheckOpts = {}): CheckOut 
         }
         if (op === "+" && (a.k === "text" || b.k === "text")) {
           n.t = "text";
+          if (!n.amp) // no silent conversion: + adds numbers, & joins text
+            for (const [t, o, x] of [[a, b, n.a], [b, a, n.b]] as const)
+              if (t.k !== "text" && t.k !== "any" && t.k !== "empty" && o.k === "text") err(x, `You can't add ${typeName(t) === "number" ? "a number" : typeName(t)} to text with +: ${show(x)} is ${typeName(t)}. Use & to join text, with toText(${show(x)}) for a ${typeName(t)}.`);
           return S;
         }
         if (op === "<" || op === "<=" || op === ">" || op === ">=") {
@@ -205,7 +214,10 @@ export function check(ast: Node, props: Prop[], opts: CheckOpts = {}): CheckOut 
           return B;
         }
         for (const [t, x] of [[a, n.a], [b, n.b]] as const)
-          if (!fits(t, ["number"])) err(x, `${op} works on numbers${op === "+" ? " or text" : ""}, but this is ${typeName(t)}.${t.k === "text" ? " Use toNumber() to turn text into a number." : ""}`);
+          if (!fits(t, ["number"])) {
+            const fix = t.k === "text" ? ` If it holds a number, use toNumber(${show(x)}).` : "";
+            err(x, op === "-" && x === n.b && t.k === "text" ? `You can't subtract text from a number: ${show(x)} is text.${fix}` : `You can't use ${op} on ${typeName(t)}: ${show(x)} is ${typeName(t)}.${fix}`);
+          }
         return N;
       }
       case "un": {
@@ -249,12 +261,10 @@ export function check(ast: Node, props: Prop[], opts: CheckOpts = {}): CheckOut 
     if (fn.volatile) volatile = true;
     const usage = `${n.name}(${fn.params.map((p) => p.name + (fn.variadic && p === fn.params.at(-1) ? ", …" : "")).join(", ")})`;
     const required = fn.params.filter((p) => !p.optional).length;
-    if (n.args.length < required) {
-      const missing = fn.params.slice(n.args.length).filter((p) => !p.optional).map((p) => p.name);
-      return err(n, `${label} is missing its ${missing.join(" and ")}. Use ${usage}.`);
-    }
-    if (!fn.variadic && n.args.length > fn.params.length)
-      return err(n, `${label} takes at most ${fn.params.length} ${fn.params.length === 1 ? "argument" : "arguments"}, but got ${n.args.length}. Use ${usage}.`);
+    const gave = n.args.length - (n.method ? 1 : 0);
+    const want = (k: number) => `${n.name} needs ${k} ${k === 1 ? "value" : "values"}: ${fn.params.slice(0, k).map((q) => `${/^([aeio]|u(?!ni))/i.test(q.name) ? "an" : "a"} ${q.name}${q.name === "unit" ? ' such as "days"' : ""}`).join(", ").replace(/, ([^,]*)$/, " and $1")}. You gave ${gave}.`;
+    if (n.args.length < required) return err(n, want(required));
+    if (!fn.variadic && n.args.length > fn.params.length) return err(n, want(fn.params.length));
     const types: T[] = [];
     n.args.forEach((a, i) => {
       const p = fn.params[Math.min(i, fn.params.length - 1)];
@@ -271,6 +281,11 @@ export function check(ast: Node, props: Prop[], opts: CheckOpts = {}): CheckOut 
       const want = p.t.map((k) => KIND_NAME[k]).join(" or ");
       if (!fits(t, p.t)) err(a, `${label} needs ${want} for its ${p.name}, but this is ${typeName(t)}.${hint(t, want)}`);
     });
+    if (n.name === "group") {
+      const a = n.args[0];
+      const pr = a.k === "prop" && !a.on ? props.find((x) => x.id === a.id) : undefined;
+      if (!pr || pr.type !== "status") return err(a, `group() needs a status field, as in group({Status}).`);
+    }
     if (n.name === "ifs")
       n.args.forEach((a, i) => {
         if (i % 2 === 0 && i < n.args.length - 1 && !fits(types[i], ["boolean"])) err(a, `ifs() needs a true/false condition here, but this is ${typeName(types[i])}.`);

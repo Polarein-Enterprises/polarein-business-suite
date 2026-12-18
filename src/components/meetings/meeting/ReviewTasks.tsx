@@ -73,8 +73,7 @@ export function ReviewTasks({ view, onClose, onDone, fail }: { view: View; onClo
     <Dialog
       open
       onOpenChange={(o) => !o && !busy && onClose()}
-      title="Create tasks from this meeting"
-      description="Check who does what and where it goes."
+      title={<span title="Check who does what and where it goes.">Create tasks from this meeting</span>}
       className="sm:max-w-3xl"
       footer={
         <>

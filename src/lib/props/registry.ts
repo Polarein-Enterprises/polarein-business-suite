@@ -118,6 +118,7 @@ const formulaSchema = z.object({
   volatile: z.boolean(),
   error: z.string().max(500).nullable(),
   format: numberFormatSchema.optional(),
+  latex: z.boolean().optional(),
 });
 
 /* ---------- dates ---------- */
@@ -198,7 +199,7 @@ const SELECT_OPS = ["is", "is_not", "empty", "not_empty"] as const;
 const LIST_OPS = ["contains", "not_contains", "empty", "not_empty"] as const;
 const DATE_OPS = ["is", "before", "after", "on_or_before", "on_or_after", "between", "relative", "empty", "not_empty"] as const;
 const CHECK_OPS = ["checked", "unchecked"] as const;
-export type PropOp = (typeof TEXT_OPS | typeof NUMBER_OPS | typeof LIST_OPS | typeof DATE_OPS | typeof CHECK_OPS)[number] | "group_is";
+export type PropOp = (typeof TEXT_OPS | typeof NUMBER_OPS | typeof LIST_OPS | typeof DATE_OPS | typeof CHECK_OPS)[number] | "group_is" | "group_is_not";
 
 const COUNTS: CalcFn[] = ["count_all", "count_values", "count_unique", "count_empty", "count_not_empty", "percent_empty", "percent_not_empty"];
 const NUM_CALCS: CalcFn[] = [...COUNTS, "sum", "average", "median", "min", "max", "range"];
@@ -338,7 +339,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     clean: (p, v) => cleanOption(p, v),
     text: (p, v) => optName(p, v),
     compare: (p, a, b) => optIdx(p, a) - optIdx(p, b),
-    ops: [...SELECT_OPS, "group_is"],
+    ops: [...SELECT_OPS, "group_is", "group_is_not"],
     calcs: [...COUNTS, "percent_checked"],
     csvIn: (p, s) => p.options.find((o) => o.name.toLowerCase() === s.trim().toLowerCase())?.id ?? null,
     defaultWidth: 160,
@@ -449,7 +450,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     label: "Relation",
     group: "advanced",
     editable: false,
-    configSchema: z.object({ relation: z.object({ databaseId: z.uuid(), pairedPropId: z.string().max(64).nullable(), limit: z.literal(1).nullable(), parentItem: z.boolean().optional(), blockedBy: z.boolean().optional(), pairedName: z.string().trim().max(100).optional() }).optional() }) as z.ZodType<PropConfig>,
+    configSchema: z.object({ relation: z.object({ databaseId: z.uuid(), pairedPropId: z.string().max(64).nullable(), limit: z.literal(1).nullable(), parentItem: z.boolean().optional(), blockedBy: z.boolean().optional(), pairedName: z.string().trim().max(60).optional(), pairedLimit: z.literal(1).nullable().optional() }).optional(), links: z.object({ kinds: z.array(z.enum(["page", "table", "row", "dashboard", "meeting", "teamspace", "person"])).min(1).max(7) }).optional() }) as z.ZodType<PropConfig>,
     valueSchema: z.unknown(),
     read: (row, prop) => (Array.isArray(row.props?.[prop.id]) ? row.props[prop.id] : []),
     text: (_, v) =>
@@ -472,7 +473,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     group: "advanced",
     editable: false,
     configSchema: z.object({
-      rollup: z.object({ relationPropId: z.string().max(64), targetPropId: z.string().max(64), fn: z.enum(CALC_FNS), filter: z.unknown().optional(), format: numberFormatSchema.optional(), targetType: z.enum(ALL_TYPES).optional() }).optional(),
+      rollup: z.object({ relationPropId: z.string().max(64), targetPropId: z.string().max(64), fn: z.enum(CALC_FNS), filter: z.unknown().optional(), format: numberFormatSchema.optional(), targetType: z.enum(ALL_TYPES).optional(), paused: z.boolean().optional(), gone: z.record(z.string(), z.string()).optional() }).optional(),
     }) as z.ZodType<PropConfig>,
     valueSchema: z.unknown(),
     read: (row, prop) => row.computed?.[prop.id] ?? null,
@@ -771,10 +772,10 @@ export const REGISTRY: Record<PropType, PropDef> = {
     group: "auto",
     editable: false,
     valueSchema: z.string(),
-    read: meta("createdBy"),
-    text: (_, v, ctx) => (typeof v === "string" ? names([v], ctx) : ""),
+    read: (row) => row.meta?.createdVia ?? row.meta?.createdBy ?? null,
+    text: (_, v, ctx) => (typeof v === "string" ? (v.startsWith("Form: ") ? v : names([v], ctx)) : ""),
     ops: LIST_OPS,
-    toFormula: (_, v, ctx) => (typeof v === "string" ? { id: v, name: ctx?.people?.get(v)?.name ?? "" } : null),
+    toFormula: (_, v, ctx) => (typeof v === "string" ? { id: v, name: v.startsWith("Form: ") ? v : (ctx?.people?.get(v)?.name ?? "") } : null),
     defaultWidth: 160,
   }),
   edited_by: def({
@@ -846,11 +847,19 @@ export const parseConfig = (type: PropType, raw: unknown): PropConfig => {
   const icon = (raw as { icon?: unknown } | null)?.icon; // every type can carry a label icon
   return typeof icon === "string" && isIconEmojiValue(icon) ? { ...c, icon } : c;
 };
+const DATE_TYPES = new Set<string>(["date", "created_time", "edited_time"]);
+/** Rollups say Min/Max for dates too; rollups saved as earliest/latest read as min/max. */
+export const rollupFn = (fn: CalcFn): CalcFn => (fn === "earliest" ? "min" : fn === "latest" ? "max" : fn);
+/** The calculation to run on a date column for a rollup's min/max (earliest/latest underneath). */
+export function rollupCalcFn(fn: CalcFn, target: AnyProp): CalcFn {
+  const f = rollupFn(fn);
+  return (f === "min" || f === "max") && DATE_TYPES.has(asTypeOf(target)) ? (f === "min" ? "earliest" : "latest") : f;
+}
 /** The result type a formula or rollup's values are filtered and totalled as. */
 function asType(p: AnyProp): PropType {
   if (p.type === "rollup") {
     const fn = p.config?.rollup?.fn;
-    if (fn === "earliest" || fn === "latest") return "date";
+    if (fn === "earliest" || fn === "latest" || ((fn === "min" || fn === "max") && DATE_TYPES.has(p.config?.rollup?.targetType ?? ""))) return "date";
     if (fn === "show_original" || fn === "show_unique") return "multi_select";
     return "number";
   }
@@ -859,6 +868,16 @@ function asType(p: AnyProp): PropType {
 }
 export const opsOf = (p: AnyProp) => REGISTRY[p.type === "formula" || p.type === "rollup" ? asType(p) : p.type].ops;
 export const calcsOf = (p: AnyProp) => REGISTRY[p.type === "formula" || p.type === "rollup" ? asType(p) : p.type].calcs;
+/**
+ * TB-6 (2): what a rollup may calculate on a property. Every type can count (all rows, or filled cells); a number
+ * (or a formula or rollup giving one) adds sum, average, min, max; a date adds min and max (earliest and latest dates); a checkbox its
+ * checked counts. Text and status can only count (a status rollup narrows with its filter). Lists of values are always allowed.
+ */
+export function rollupFnsFor(target: AnyProp): CalcFn[] {
+  const own = calcsOf(target).filter((f) => !(f === "percent_checked" && asTypeOf(target) !== "checkbox")).map(rollupFn);
+  return [...new Set<CalcFn>(["count_all", "count_values", ...own, "show_original", "show_unique"])];
+}
+const asTypeOf = (p: AnyProp) => (p.type === "formula" || p.type === "rollup" ? asType(p) : p.type);
 
 /**
  * Gives a config's property ids their new values (duplicate, templates). Formula ASTs, rollups, relations and

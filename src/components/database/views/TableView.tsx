@@ -10,6 +10,7 @@
  */
 import { usePageMode } from "@/components/page/PageMode";
 import { Popover as RP } from "radix-ui";
+import { RowCommentsButton } from "../RowCommentsButton";
 import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -17,7 +18,7 @@ import { useDndMonitor } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvider";
-import { updatePageMeta } from "@/server/actions";
+import { restorePage, trashPage, updatePageMeta } from "@/server/actions";
 import { addProp, changePropType, deleteProp, duplicateProp, inspectPropImpact, restoreTitleColumn, setCell, setTitleColumn, updateProp } from "@/server/database-actions";
 import { Dialog } from "@/components/ui/Dialog";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
@@ -31,7 +32,7 @@ import { normalizeLinks } from "../RelationCell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconComments, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
 import { formatDay } from "@/lib/recurrence";
 import { convertColumn, TYPE_LABEL } from "@/lib/db-props";
 import { explainError, parseTSV, planPaste, toTSV, type LinkWrite } from "@/lib/grid-clipboard";
@@ -40,7 +41,7 @@ import { COLOR_VAR, REGISTRY, textOf, valueOf } from "@/lib/props/registry";
 import type { Prop, PropOption, PropType } from "@/lib/props/types";
 import { ALL, collapsedGroupSet, compileFilter, groupPath, parentItemProp, type ViewCtx, type ViewGroup } from "@/lib/views/apply";
 import { visibleProps, type GroupBy, type ViewSpec } from "@/lib/views/spec";
-import { canBeTitle, convertPreview, isDerived, primaryOf } from "@/lib/title";
+import { canBeTitle, isDerived, primaryOf } from "@/lib/title";
 import { openSend } from "@/components/share/SendDialog";
 import type { TableRow } from "@/server/views";
 import { Cell, OptionChip, TitleInput, TYPE_ICON } from "../cells";
@@ -370,7 +371,7 @@ export function TableView(view: ViewProps) {
    * it wrote). Cmd/Ctrl+Z on the grid undoes, Shift+Cmd/Ctrl+Z (or Ctrl+Y) redoes; a focused text input keeps its
    * own undo. Steps rewrite cells through the same server actions, so locks and access apply as for any edit.
    */
-  type Step = { before: CellSnap; after: CellSnap; links?: LinkWrite[] };
+  type Step = { before: CellSnap; after: CellSnap; links?: LinkWrite[]; trashed?: string[] }; // trashed: rows moved to Trash by the bulk bar (undo restores them)
   const history = useRef<History<Step>>({ past: [], future: [] });
   const rowById = useMemo(() => new Map(flatRows.map((r) => [r.id, r])), [flatRows]);
   const record = (before: CellSnap, after: CellSnap, links?: LinkWrite[]) => {
@@ -392,11 +393,25 @@ export function TableView(view: ViewProps) {
       });
     }
   };
+  /** Undo of "Move to trash" brings the rows back from Trash; redo trashes them again. */
+  const rowsTrash = async (ids: string[], restore: boolean) => {
+    for (const id of ids) {
+      const r = await (restore ? restorePage(id) : trashPage(id));
+      if (!r.ok) return say(r.error);
+    }
+    tableChanged(databaseId);
+    router.refresh(); // restored/trashed rows come back from the server with their full data
+  };
+  const onTrashed = (ids: string[]) => {
+    history.current = pushStep(history.current, { before: { cells: [], titles: [] }, after: { cells: [], titles: [] }, trashed: ids });
+    say(`Moved ${ids.length} ${ids.length === 1 ? "row" : "rows"} to Trash`, () => undoRedo("undo"));
+  };
   const undoRedo = (dir: "undo" | "redo") => {
     if (ro) return;
     const { h, step } = moveStep(history.current, dir);
     if (!step) return;
     history.current = h;
+    if (step.trashed) return void rowsTrash(step.trashed, dir === "undo");
     if (dir === "undo") return writeSnap(step.before);
     writeSnap(step.after);
     if (step.links) pasteLinks(step.links);
@@ -442,14 +457,16 @@ export function TableView(view: ViewProps) {
 
   const fillDownSelection = () => {
     if (ro || !sel) return;
-    const srcR = sel.r1 > sel.r0 ? sel.r0 : sel.r0 > 0 ? sel.r0 - 1 : -1;
-    if (srcR < 0) return;
+    // A range copies its top row down it. One cell copies the cell above (PRD); on the first row nothing is above, so it copies itself down the rest.
+    const single = sel.r1 === sel.r0;
+    const srcR = !single || sel.r0 === 0 ? sel.r0 : sel.r0 - 1;
+    const endR = single && sel.r0 === 0 ? flatRows.length - 1 : sel.r1;
     const src = flatRows[srcR];
     if (!src) return;
     const cells: { rowId: string; propId: string; value: unknown }[] = [];
     const titles: { rowId: string; title: string }[] = [];
-    const startR = sel.r1 > sel.r0 ? sel.r0 + 1 : sel.r0;
-    for (let r = startR; r <= sel.r1; r++) {
+    const startR = single && sel.r0 > 0 ? sel.r0 : sel.r0 + 1;
+    for (let r = startR; r <= endR; r++) {
       const dst = flatRows[r];
       if (!dst) continue;
       for (let c = sel.c0; c <= sel.c1; c++) {
@@ -485,7 +502,13 @@ export function TableView(view: ViewProps) {
     if (!wrapRef.current?.contains(target)) return;
     const editing = isTypingTarget(target);
     if (editing) {
-      if (e.key === "Escape") {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "d") {
+        // Clicking a text, number or title cell focuses its input; fill down still works there (Cmd+D has no native use in an input).
+        e.preventDefault();
+        target.blur();
+        wrapRef.current?.focus();
+        fillDownSelection();
+      } else if (e.key === "Escape") {
         e.preventDefault();
         target.blur();
         wrapRef.current?.focus();
@@ -660,17 +683,7 @@ export function TableView(view: ViewProps) {
                     />
             );
             const isOpenCol = p.id === openColId;
-            const COMMENT = isOpenCol || p.type === "title" ? (
-              <a
-                href={`/p/${r.id}?comments=1`}
-                onClick={(e) => L.current.nav(e, `/p/${r.id}?comments=1`)}
-                aria-label={commentCounts[r.id] ? `${commentCounts[r.id]} comment${commentCounts[r.id] === 1 ? "" : "s"} on ${r.title || "Untitled"}` : `Comment on ${r.title || "Untitled"}`}
-                className={"num mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink"}
-              >
-                <IconComments size={13} />
-                {commentCounts[r.id] || null}
-              </a>
-            ) : null;
+            const COMMENT = isOpenCol || p.type === "title" ? <RowCommentsButton rowId={r.id} title={r.title} count={commentCounts[r.id] ?? 0} level={view.level ?? (ro ? "view" : "edit")} userName={view.userName ?? ""} /> : null;
             return (
               <td
                 key={p.id}
@@ -939,17 +952,16 @@ export function TableView(view: ViewProps) {
     const undo = (r.data as { undo?: Parameters<typeof restoreTitleColumn>[1] } | undefined)?.undo;
     say(`The title column is now ${t === "text" ? "Text" : TYPE_LABEL[t]}`, undo ? () => void restoreTitleColumn(p.id, undo).then((x) => !x.ok && say(x.error)) : undefined);
   };
-  const titleRows = () => allRowsOf(state).map((r) => ({ title: r.title, value: primary ? (r.props[primary.id] ?? null) : null }));
   // The gear's "Title settings" asks the table to open its dialog.
   useEffect(() => {
     const h = () => setTitleDialog(true);
     window.addEventListener("pbs:title-settings", h);
     return () => window.removeEventListener("pbs:title-settings", h);
   }, []);
-  const colAction = (propId: string, action: "type" | "delete") => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action } }));
+  const colAction = (propId: string, action: "type" | "delete" | "edit") => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action } }));
 
   /* The action bar: what the selection (rows, else a column, else a cell, else nothing) can do. Handlers are the menus' own. */
-  const bulk = useBulkRows(view, rowSel);
+  const bulk = useBulkRows(view, rowSel, onTrashed);
   const selProp = colSel ? cols.find((p) => p.id === colSel) : undefined;
   const selIdx = selProp ? cols.indexOf(selProp) : -1;
   const A = (id: string, label: string, icon: ReactNode, onClick: () => void, extra?: Partial<BarAction>): BarAction => ({ id, label, icon, onClick, ...extra });
@@ -976,6 +988,7 @@ export function TableView(view: ViewProps) {
           A("asc", "Sort ascending", <IconSort size={14} />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "asc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "asc" }),
           A("desc", "Sort descending", <IconSort size={14} className="rotate-180" />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "desc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "desc" }),
           ...(specReadOnly ? [] : [A("filter", "Filter by this column", <IconFilter size={14} />, () => (setSpec({ filter: spec.filter.op === "and" ? { ...spec.filter, children: [...spec.filter.children, { propId: selProp.id, op: "not_empty" }] } : { op: "and", children: [spec.filter, { propId: selProp.id, op: "not_empty" }] } }), say(`Filtering: ${selProp.name} is not empty. Edit it in Filter.`)))]),
+          ...(schemaLocked || selProp.type !== "relation" ? [] : [A("editrel", "Edit relation", <IconPencil size={14} />, () => colAction(selProp.id, "edit"))]),
           ...(schemaLocked ? [] : [A("type", "Change type", <IconText size={14} />, () => colAction(selProp.id, "type"))]),
           ...(schemaLocked || title || !canBeTitle(selProp.type) ? [] : [A("settitle", "Set as title", <IconPencil size={14} />, () => setTitleCol(selProp))]),
           ...(schemaLocked || !title ? [] : [A("titlesettings", "Title settings", <IconPencil size={14} />, () => setTitleDialog(true))]),
@@ -1151,7 +1164,6 @@ export function TableView(view: ViewProps) {
                         onDelete={(confirmed) => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id, confirmed === true))}
                         primary={p.id === primary?.id}
                         titleCandidates={state.props.filter((x) => x.id !== primary?.id && canBeTitle(x.type))}
-                        rowsFor={titleRows}
                         onSetTitle={setTitleCol}
                         onRetypeTitle={(t, confirmed) => void retypeTitle(p, t, confirmed)}
                         onTitleSettings={() => setTitleDialog(true)}
@@ -1218,7 +1230,7 @@ export function TableView(view: ViewProps) {
       </div>
       {peek}
       {titleDialog && primary ? <TitleSettings databaseId={databaseId} props={state.props} rows={allRowsOf(state)} people={people} spec={spec} setSpec={setSpec} specReadOnly={specReadOnly} onSetTitle={setTitleCol} onClose={() => setTitleDialog(false)} say={(t) => say(t)} /> : null}
-      <BulkBar v={view} sel={rowSel} onStep={record} />
+      <BulkBar v={view} sel={rowSel} onStep={record} onTrashed={onTrashed} />
       {view.toast ? null : <UndoStatus status={localToast.status} toast />}
     </div>
     </CellCommandsContext.Provider>
@@ -1341,7 +1353,6 @@ function ColumnMenu({
   say,
   primary,
   titleCandidates,
-  rowsFor,
   onSetTitle,
   onRetypeTitle,
   onTitleSettings,
@@ -1350,7 +1361,6 @@ function ColumnMenu({
   /** This is the table's title column (src/lib/title.ts): its type converts in place, it can't be deleted, another column can replace it. */
   primary: boolean;
   titleCandidates: Prop[];
-  rowsFor: () => { title: string; value: unknown }[];
   onSetTitle: (p: Prop) => void;
   onRetypeTitle: (t: PropType, confirmed?: boolean) => void;
   onTitleSettings: () => void;
@@ -1374,7 +1384,6 @@ function ColumnMenu({
   const [confirm, setConfirm] = useState(false);
   const [editing, setEditing] = useState(false);
   const [pickTitle, setPickTitle] = useState(false);
-  const [retype, setRetype] = useState<PropType | null>(null);
   const [impactPrompt, setImpactPrompt] = useState<{ actionLabel: string; description: string; impact: PropImpact; run: () => void } | null>(null);
   const withImpactCheck = (actionLabel: string, description: string, fn: (confirmed?: boolean) => void, action?: "rename") => {
     void inspectPropImpact(prop.id, action)
@@ -1400,8 +1409,9 @@ function ColumnMenu({
   // The table action bar asks this column's menu to open its type list or start a delete.
   useEffect(() => {
     const h = (e: Event) => {
-      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" | "rename"; kind?: string }>).detail;
+      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" | "rename" | "edit"; kind?: string }>).detail;
       if (d.propId !== prop.id || (d.action === "rename" && d.kind !== "column")) return;
+      if (d.action === "edit") return setEditing(true);
       setOpen(true);
       if (d.action === "delete") askDelete();
     };
@@ -1437,7 +1447,7 @@ function ColumnMenu({
         else if (!schemaLocked && !cancelled.current) commit();
       }}
     >
-      <RP.Trigger data-col-menu={prop.id} title={prop.description ?? undefined} onContextMenu={(e) => (e.preventDefault(), setName(prop.name), (cancelled.current = false), setConfirm(false), setOpen(true))} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+      <RP.Trigger data-col-menu={prop.id} title={prop.description ?? undefined} onContextMenu={(e) => (e.preventDefault(), setName(prop.name), (cancelled.current = false), setConfirm(false), setOpen(true))} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-xs font-medium text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
         <PropGlyph prop={prop} />
         <span className="truncate">{prop.name}</span>
         {sort ? <span className="text-accent-text" aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
@@ -1453,7 +1463,22 @@ function ColumnMenu({
                 onEnter={() => (commit(), setOpen(false))}
                 onEscape={() => ((cancelled.current = true), setName(prop.name), setOpen(false))}
                 onIcon={onIcon}
+                trailing={
+                  !primary ? (
+                    <button type="button" aria-label="Delete column" title="Delete column" className="grid size-9 shrink-0 place-items-center rounded-sm border border-line-input text-danger transition-colors hover:bg-danger-soft" onClick={askDelete}>
+                      <IconTrash size={16} />
+                    </button>
+                  ) : undefined
+                }
               />
+              {confirm && !primary ? (
+                <span className="flex items-center gap-2 px-2">
+                  <span className="flex-1 text-sm text-ink-2">Delete it and its values?</span>
+                  <Button size="sm" variant="danger" onClick={() => (onDelete(), setOpen(false))}>
+                    Delete
+                  </Button>
+                </span>
+              ) : null}
               <div className="flex flex-col">
                 <p className="px-2 pb-1 text-xs font-medium text-ink-3">Type</p>
                 {primary ? (
@@ -1461,7 +1486,7 @@ function ColumnMenu({
                     list={TYPE_LIST.filter((t) => canBeTitle(t))}
                     current={prop.type === "title" ? "text" : prop.type}
                     onPick={(t) => {
-                      if (t !== (prop.type === "title" ? "text" : prop.type)) setRetype(t);
+                      if (t !== (prop.type === "title" ? "text" : prop.type)) onRetypeTitle(t);
                       setOpen(false);
                     }}
                   />
@@ -1483,7 +1508,7 @@ function ColumnMenu({
           <div className={cx("flex flex-col", !schemaLocked && "border-t border-line pt-2")}>
             {!schemaLocked && prop.type !== "title" ? (
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
-                <IconPencil size={14} /> Edit property
+                <IconPencil size={14} /> {prop.type === "relation" ? "Edit relation" : "Edit property"}
               </button>
             ) : null}
             {!schemaLocked && !primary && prop.type !== "title" && !isOptimisticId(prop.id) ? (
@@ -1552,29 +1577,10 @@ function ColumnMenu({
                 ) : null}
               </>
             ) : null}
-            {!schemaLocked && !primary ? (
-              confirm ? (
-                <span className="flex items-center gap-2 px-2 pt-1">
-                  <span className="flex-1 text-sm text-ink-2">Delete it and its values?</span>
-                  <Button size="sm" variant="danger" onClick={() => (onDelete(), setOpen(false))}>
-                    Delete
-                  </Button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className={dangerItem}
-                  onClick={askDelete}
-                >
-                  <IconTrash size={14} /> Delete column
-                </button>
-              )
-            ) : null}
           </div>
         </RP.Content>
       </RP.Portal>
       {editing ? <PropEditor prop={prop} open onOpenChange={setEditing} /> : null}
-      {retype ? <RetypeTitleDialog prop={prop} to={retype} rows={rowsFor()} onClose={() => setRetype(null)} onConfirm={() => (onRetypeTitle(retype), setRetype(null))} /> : null}
       <Dialog
         open={Boolean(impactPrompt)}
         onOpenChange={(o) => !o && setImpactPrompt(null)}
@@ -1609,38 +1615,3 @@ function ColumnMenu({
   );
 }
 
-/** Preview before the title column converts: a few names before and after, and how many would be lost. */
-function RetypeTitleDialog({ prop, to, rows, onClose, onConfirm }: { prop: Prop; to: PropType; rows: { title: string; value: unknown }[]; onClose: () => void; onConfirm: () => void }) {
-  const pv = convertPreview(prop, to, rows);
-  const label = to === "text" ? "Text" : TYPE_LABEL[to];
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Change the title column to ${label}`} description="Every row keeps a title: it is built from this column's values.">
-      <div className="flex flex-col gap-3">
-        {pv.auto ? (
-          <p className="text-sm text-ink-2">{label} fills itself in, so the current values are replaced.</p>
-        ) : pv.samples.length ? (
-          <ul className="flex flex-col gap-1 text-sm">
-            {pv.samples.map((x, i) => (
-              <li key={i} className="flex items-center gap-2">
-                <span className="max-w-[45%] truncate text-ink-2">{x.before}</span>
-                <span className="text-ink-4">→</span>
-                <span className={cx("max-w-[45%] truncate", x.after ? "text-ink" : "text-ink-3")}>{x.after || "empty"}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-ink-3">No values yet.</p>
-        )}
-        {pv.lost ? <p className="text-sm text-danger">{pv.lost} of {pv.total} value{pv.total === 1 ? "" : "s"} can&apos;t convert and will be empty (shown as the fallback title). You can undo right after.</p> : null}
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" onClick={onConfirm}>
-            Change to {label}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
-  );
-}

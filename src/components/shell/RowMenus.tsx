@@ -9,11 +9,11 @@
 import type { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
-import { setFavorite, trashPage } from "@/server/actions";
+import { setFavorite, setTeamspaceShowProgress, trashPage } from "@/server/actions";
 import { pageLastEdited } from "@/server/sidebar-actions";
 import { formatWhen } from "@/components/page-tools/HistoryPanel";
 import { itemClass } from "@/components/database/AddMenu";
-import { IconArchive, IconArrowUpRight, IconCopy, IconLink, IconLogOut, IconPage, IconPencil, IconSliders, IconStar, IconTrash, IconUserPlus } from "@/components/ui/icons";
+import { IconArchive, IconArrowUpRight, IconCheck, IconCopy, IconLink, IconLogOut, IconPage, IconPencil, IconSliders, IconStar, IconTrash, IconUserPlus } from "@/components/ui/icons";
 
 /** Either menu's primitives. */
 export type Prim = typeof DM;
@@ -88,7 +88,8 @@ export function PageMenuItems({ P, node, fav, onRename, onIcon, onMove }: { P: P
 
 export type TeamspaceMenuInfo = { id: string; name: string; canManage: boolean };
 
-export function TeamspaceMenuItems({ P, ts, isAdmin, href, onRename, onIcon, onLeave, onArchive }: { P: Prim; ts: TeamspaceMenuInfo; isAdmin: boolean; href?: string; onRename: () => void; onIcon: () => void; onLeave: () => void; onArchive: () => void }) {
+/** `showProgress` adds the "Progress bar" toggle (it lived in the "+" menu until "+" became the new-item chooser). */
+export function TeamspaceMenuItems({ P, ts, isAdmin, href, showProgress, onRename, onIcon, onLeave, onArchive }: { P: Prim; ts: TeamspaceMenuInfo; isAdmin: boolean; href?: string; showProgress?: boolean; onRename: () => void; onIcon: () => void; onLeave: () => void; onArchive: () => void }) {
   const router = useRouter();
   return (
     <>
@@ -117,6 +118,16 @@ export function TeamspaceMenuItems({ P, ts, isAdmin, href, onRename, onIcon, onL
         <P.Item className={itemClass} onSelect={() => router.push(`/t/${ts.id}`)}>
           <IconUserPlus size={15} /> Add members
         </P.Item>
+      ) : null}
+      {showProgress !== undefined ? (
+        <P.CheckboxItem className={itemClass} checked={showProgress} onCheckedChange={(on) => void setTeamspaceShowProgress(ts.id, on === true)}>
+          <span className="grid w-[15px] place-items-center">
+            <P.ItemIndicator>
+              <IconCheck size={14} />
+            </P.ItemIndicator>
+          </span>
+          Progress bar
+        </P.CheckboxItem>
       ) : null}
       <P.Separator className="my-1 h-px bg-line" />
       <P.Item className={itemClass} onSelect={onLeave}>

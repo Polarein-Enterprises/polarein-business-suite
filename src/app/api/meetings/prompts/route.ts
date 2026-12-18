@@ -5,7 +5,7 @@
  * Nothing here starts a recording: the pop-up links to the meeting page, where Begin recording asks for consent.
  */
 import { readSettings } from "@/lib/appearance";
-import { dueRecordPrompts, pullEventStates } from "@/server/meetings/calendar";
+import { dueAutoStarts, dueRecordPrompts, pullEventStates } from "@/server/meetings/calendar";
 import { getCurrentUser } from "@/server/session";
 
 const lastPull = new Map<string, number>();
@@ -20,5 +20,9 @@ export async function GET() {
     lastPull.set(user.id, Date.now());
     await pullEventStates(user).catch(() => undefined);
   }
-  return Response.json({ items: await dueRecordPrompts(user, new Date(), { onlyAuto: !all }) }, { headers: hdr });
+  const now = new Date();
+  const auto = await dueAutoStarts(user, now);
+  // Meetings that start by themselves do not also ask "Record this?"
+  const items = (await dueRecordPrompts(user, now, { onlyAuto: !all })).filter((i) => !auto.some((a) => a.id === i.id));
+  return Response.json({ items, auto }, { headers: hdr });
 }

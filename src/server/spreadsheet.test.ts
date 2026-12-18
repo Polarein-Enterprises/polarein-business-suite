@@ -140,6 +140,7 @@ test("M5 merge fills only empty fields by default, overwrites when asked, keeps 
   assert.deepEqual(over.props, { city: "Mumbai", ph: "98450 12345" });
   assert.equal(over.title, "Alice K");
   assert.deepEqual(over.before, { city: "Pune", ph: null });
+  assert.equal(planMerge(cur, { title: " alice ", cells: {} }, "overwrite", { title: true }).title, undefined); // the match key keeps its value
 
   // Two imported rows matching one existing row: the second sees the first's result.
   const second = planMerge({ title: "Alice", props: fill.props }, { title: "", cells: { ph: "99999 00000", city: "" } }, "fill");
@@ -147,4 +148,13 @@ test("M5 merge fills only empty fields by default, overwrites when asked, keeps 
 
   const preview = mergePreview(cur, inc, props);
   assert.deepEqual(preview.map((c) => [c.name, c.existingEmpty]), [["Name", false], ["City", false], ["Phone", true]]);
+});
+
+test("PBS-7.2.20 titles match ignoring case and extra whitespace; auto uses email only when the file fills it", () => {
+  assert.equal(normalizeMatchKey("title", "  Acme   Ltd "), normalizeMatchKey("title", "acme ltd"));
+  const props = [mk({ id: "t", name: "Name", type: "title" }), mk({ id: "e", name: "Email", type: "email" })];
+  const existing: Row[] = [{ id: "r1", title: "Acme Ltd", props: {}, computed: {}, meta: { createdAt: "2026-12-01T00:00:00Z", createdBy: "u1", editedAt: null, editedBy: null, number: 1 } }];
+  const res = detectImportDuplicates({ incoming: [{ rowIndex: 0, title: "ACME  ltd", cells: {} }], existing, props, matchPropId: "auto" });
+  assert.equal(res.matchedPropId, "t");
+  assert.equal(res.matches.length, 1);
 });

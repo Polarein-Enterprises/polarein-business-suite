@@ -187,9 +187,9 @@ function compileCondition(c: Condition, byId: Map<string, P>, ctx: ViewCtx): Com
   if (kind === "select" || kind === "status") {
     if (c.op === "is") return (r) => get(r) === val;
     if (c.op === "is_not") return (r) => get(r) !== val;
-    if (c.op === "group_is") {
+    if (c.op === "group_is" || c.op === "group_is_not") {
       const ids = new Set(p.options.filter((o) => o.group === val).map((o) => o.id));
-      return (r) => ids.has(get(r) as string);
+      return c.op === "group_is" ? (r) => ids.has(get(r) as string) : (r) => !ids.has(get(r) as string);
     }
   }
   if (kind === "list") {

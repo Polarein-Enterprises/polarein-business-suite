@@ -6,7 +6,7 @@
  * that opens the property menu: rename (Enter saves, Esc cancels), icon, type, Edit property, Hide, Duplicate, Delete.
  * Everyone else gets plain text. The server enforces the same rule (src/server/prop-access.ts).
  */
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Popover as RP } from "radix-ui";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -58,7 +58,7 @@ export function takeCarry(kind: RenameKind) {
 }
 
 /** Name field, icon button and name chips: the top of every property menu. */
-export function PropNameField({ prop, name, onName, onEnter, onEscape, onIcon }: { prop: AnyProp; name: string; onName: (s: string) => void; onEnter: () => void; onEscape: () => void; onIcon: (icon: string | null) => void }) {
+export function PropNameField({ prop, name, onName, onEnter, onEscape, onIcon, trailing }: { prop: AnyProp; name: string; onName: (s: string) => void; onEnter: () => void; onEscape: () => void; onIcon: (icon: string | null) => void; trailing?: ReactNode }) {
   const ref = useRef<HTMLInputElement>(null);
   // Untouched name: select it so typing replaces it. A carried, half-typed name: caret at the end.
   useEffect(() => {
@@ -88,6 +88,7 @@ export function PropNameField({ prop, name, onName, onEnter, onEscape, onIcon }:
           }
         />
         <Input ref={ref} value={name} onChange={(e) => onName(e.target.value)} onKeyDown={onKeyDown} maxLength={100} aria-label="Property name" autoFocus />
+        {trailing}
       </div>
       {chips.length ? (
         <div className="flex flex-wrap gap-1" aria-label="Name suggestions">
@@ -213,7 +214,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
               {types ? (
                 <div className="max-h-64 overflow-y-auto py-1">
                   <TypeGrid
-                    list={TYPE_LIST}
+                    list={TYPE_LIST.filter((t) => t !== "relation")} /* TB-13: no conversion to or from a relation; add one with Add column */
                     current={prop.type}
                     onPick={(t: PropType) => {
                       setOpen(false);
@@ -224,7 +225,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
                 </div>
               ) : null}
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
-                <IconPencil size={14} /> Edit property
+                <IconPencil size={14} /> {prop.type === "relation" ? "Edit relation" : "Edit property"}
               </button>
               {onHide ? (
                 <button type="button" className={typeItem} onClick={() => (onHide(), setOpen(false))}>

@@ -11,8 +11,8 @@ import { Popover as RP } from "radix-ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { pick, step, type Selection } from "@/components/meetings/start/select";
-import { Button } from "@/components/ui/Button";
-import { IconSliders } from "@/components/ui/icons";
+import { Button, IconButton } from "@/components/ui/Button";
+import { IconShare, IconSliders } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { fieldClass, selectAutoClass } from "@/components/ui/Input";
 import { canExpire, LEVELS, LINK_LEVELS, ROLE_LABEL, type Level, type LinkLevel } from "@/lib/access";
@@ -522,7 +522,8 @@ function SharePanel({ pageId }: { pageId: string }) {
 
 type Summary = { people: number; general: "restricted" | "workspace" | "link"; link: LinkLevel | null };
 
-export function ShareButton({ pageId }: { pageId: string }) {
+/** `compact`: icon only at 44px, for the phone top bar; the summary stays in the accessible name. */
+export function ShareButton({ pageId, compact }: { pageId: string; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [sum, setSum] = useState<Summary | null>(null);
   const load = useCallback(() => void getShareSummary(pageId).then((r) => r.ok && r.data && setSum(r.data)), [pageId]);
@@ -538,11 +539,15 @@ export function ShareButton({ pageId }: { pageId: string }) {
   return (
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), o || load())}>
       <RP.Trigger asChild>
-        <Button variant="ghost" size="sm" title={sum ? `${where} · ${who}` : undefined} aria-label={sum ? `Share. ${where}. ${who}.` : "Share"}>
-          {sum ? <span aria-hidden>{sum.general === "link" ? "🌐" : sum.general === "workspace" ? "🏢" : "🔒"}</span> : null}
-          Share
-          {sum && sum.people > 1 ? <span className="num rounded-full bg-surface-sunken px-1.5 text-xs text-ink-2">{sum.people}</span> : null}
-        </Button>
+        {compact ? (
+          <IconButton noTooltip label={sum ? `Share. ${where}. ${who}.` : "Share"} icon={<IconShare size={20} />} className="size-11" />
+        ) : (
+          <Button variant="ghost" size="sm" title={sum ? `${where} · ${who}` : undefined} aria-label={sum ? `Share. ${where}. ${who}.` : "Share"}>
+            {sum ? <span aria-hidden>{sum.general === "link" ? "🌐" : sum.general === "workspace" ? "🏢" : "🔒"}</span> : null}
+            Share
+            {sum && sum.people > 1 ? <span className="num rounded-full bg-surface-sunken px-1.5 text-xs text-ink-2">{sum.people}</span> : null}
+          </Button>
+        )}
       </RP.Trigger>
       <RP.Portal>
         <RP.Content onEscapeKeyDown={(e) => document.querySelector("[role=combobox][aria-expanded=true]") && e.preventDefault()} align="end" sideOffset={6} collisionPadding={12} className="pop-in z-50 w-[440px] max-w-[calc(100vw-24px)] rounded-md bg-overlay p-4">

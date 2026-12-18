@@ -14,24 +14,28 @@ This **replaces** the 14 Dec rule that PBS looks like Reckon (one black theme, m
 
 - **System font stack** (free, no licence, native on Apple): `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif`; mono `ui-monospace, "SF Mono", Menlo, monospace`. It is `--font-sans` in `@theme`, so the app ships no UI font file. Settings ▸ Appearance ▸ Font family defaults to "System (San Francisco)" and still offers Inter, Switzer, serif and mono; page fonts (`src/lib/page-fonts.ts`) stay a per-page option for the page body. Inter and Switzer stay bundled in `src/app/fonts.ts` only for those choices (Switzer's licence keeps this repo private).
 - Numbers: `num` (tabular, lining) on every column of figures, totals, dates, counts and kbd.
-- Weights: 400 body, 500 labels and buttons, 600 headings and titles. No 700.
+- Weights: 400 body, 500 labels and buttons, 600 headings and titles. No 700 (`font-bold` is 600).
 - Headings get slightly negative tracking (more as they grow); body copy about −0.008em; line heights are generous (about 1.5 for body).
 
-One scale, defined once in `@theme` (`--text-*`). Values are px at the default 14 px font size; every size is a multiple of a Settings variable (`--fs-r` for the region, `--fs-headings` for titles), so Settings ▸ Font size scales everything. UI body stays 14 px because it is the user's size setting and the table density tokens are built on it; the steps above it are Apple's.
+One scale, defined once in `src/app/globals.css`: the steps are the `--ts-*` numbers in the "Type steps" block (phones under 640 px get their own), and `@theme` turns them into the `--text-*` tokens. Values are px at the default 14 px font size; every size is a step times a Settings variable (`--fs-r` for the region, `--fs-h` for titles), so Settings ▸ Font size scales everything. `--fs-h` is the Headings size from Settings, never under 14 px: a small Headings setting cannot shrink titles below this table, a larger one still grows them. Line heights sit on the 4 px grid.
 
-| Token | Size / line height | Tracking | Use |
-|---|---|---|---|
-| `text-xs` | 12 / 17 | 0 | Column headers, badges, captions, tooltips, section labels (the minimum) |
-| `text-sm` | 13 / 19 | −0.004em | Secondary text, meta, breadcrumbs, buttons, menu items |
-| `text-base` | 14 / 21 | −0.008em | UI body: sidebar rows, table cells, inputs |
-| `text-md` | 15 / 22 | −0.011em | Row titles, section headings (600), phone body |
-| `text-lg` | 17 / 24 | −0.016em | Dialog titles, emphasis |
-| `text-xl` | 20 / 26 | −0.02em | |
-| `text-2xl` | 28 / 34 | −0.024em | |
-| `text-3xl` | 34 / 40 | −0.026em | |
-| `text-title` | 28 / 34 | −0.024em | View titles (Workspace, Inbox, People, Settings, a teamspace), weight 600 |
-| `text-page-title` | 34 / 41 (28 / 34 under 640 px) | −0.026em | Page and table titles, weight 600 |
-| `text-stat` | 34 / 40 | −0.026em | The one headline number of a view (number view, dashboard KPI) |
+| Role | Token | Desktop | Phone (<640) | Weight |
+|---|---|---|---|---|
+| Page and table titles | `text-page-title` | 32 / 38 | 26 / 32 | 600 |
+| View titles (Home, Meetings, Inbox, People, Settings, a teamspace) | `text-title` | 26 / 32 | 22 / 28 | 600 |
+| Section heads, dialog titles | `text-lg` | 17 / 24 | 17 / 24 | 600 |
+| Row titles, emphasis | `text-md` | 15 / 22 | 16 / 22 | 500 |
+| UI body: sidebar rows, table cells, inputs | `text-base` | 14 / 20 | 15 / 22 | 400 |
+| Meta, breadcrumbs, buttons, menus | `text-sm` | 13 / 18 | 14 / 20 | 400 / 500 |
+| Captions, column heads, badges, section labels (the minimum) | `text-xs` | 12 / 16 | 12 / 16 | 500 |
+| Editor body | `--fs-editor` | 16 / 26 | 17 / 27 | 400 |
+| Editor H1 / H2 / H3 | | 28 / 34, 22 / 28, 18 / 24 | 24 / 30, 20 / 26, 17 / 24 | 600 |
+
+- `text-xl` (20 / 26), `text-2xl` (28 / 34), `text-3xl` and `text-stat` (34 / 40, the one headline number of a view) exist for content exceptions only.
+- Weights are 400, 500 and 600 only; `font-bold` is 600.
+- Size and weight utilities work on `button`, `input`, `select` and `textarea`: the control reset (`font: inherit`, weight 400) lives in `@layer base`. Never add an unlayered font rule for controls; it would beat every utility.
+- Table column heads are `text-xs font-medium text-ink-3`.
+- Touch screens raise fields to 16 px so iOS does not zoom on focus; title fields keep `text-page-title`.
 
 Headings are type only: no dots, icons, emoji or accent bars in front of them, no eyebrow labels above them, no explainer subtitle under every heading. A view has one `text-title` h1; sections use `text-md font-semibold`; labels inside a section `text-xs font-medium text-ink-3`.
 
@@ -88,7 +92,7 @@ Radius scale (`--radius-*`): `xs` 5 (chips, kbd), `sm` 8 (buttons, inputs, rows,
 ## Editor
 
 - Body 16 / 26 (`--fs-editor`, `--lh-editor`), the system font (or the page font). Column 720 px unless the page is wide (960) or full width.
-- Headings H1 30 / 38, H2 24 / 32, H3 20 / 28, weight 600, 32 / 24 / 16 px above and 4 px below. A heading that opens the page sits under the title.
+- Headings H1 28 / 34, H2 22 / 28, H3 18 / 24 (phones 24 / 30, 20 / 26, 17 / 24), weight 600, 32 / 24 / 16 px above and 4 px below. A heading that opens the page sits under the title.
 - Menus (slash, formatting toolbar, block menu) are overlay level. Text and background colours use the tag palette. Block selection is `accent-soft`.
 - Quotes: a 3 px ink rule. Callouts and code blocks: `surface` with a `line` border, radius 8. Inline code: hover fill, red tag ink.
 - Tables 14 / 20 with `--cell-y` × `--cell-x` cells, header 13 / 20 in `ink-3`, hairline rows.
@@ -97,7 +101,7 @@ Radius scale (`--radius-*`): `xs` 5 (chips, kbd), `sm` 8 (buttons, inputs, rows,
 
 - 4 px grid (Tailwind's unit stays 4 px when the font size changes). Gaps and paddings come from 4, 8, 12, 16, 24, 32, 48.
 - Row heights from density tokens (below): sidebar 28, menu 32, table 36, list 44.
-- Page padding: 16 px phones, 20 px tablets, 32 px desktop; `--page-top` above the content from 768 px.
+- Page padding: 16 px phones, 20 px tablets, 32 px desktop; `--page-top` above the content: 24 px, 16 px on phones, the same in every density.
 - Pages (the editor) centre at 720 px; every other view is left-aligned with its own max width.
 - Text columns `min-w-0` and truncate; media and action columns fixed. No horizontal page scroll at any width.
 
@@ -139,7 +143,6 @@ Density tokens (px):
 | `--row-list` | 36 | 44 | 52 |
 | `--cell-x` / `--cell-y` | 8 / 4 | 12 / 8 | 14 / 10 |
 | `--block-rhythm` | 0.75 | 1 | 1.25 |
-| `--page-top` | 24 | 40 | 56 |
 
 A table view's own `rowHeight` and `lines` override density and dividers for that view.
 

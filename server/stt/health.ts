@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { cliFound, wavBytes, whisperBin, whisperAvailable, transcribePcm } from './whisper';
 import { embeddingAvailable, sherpaHealth, vadAvailable } from './sherpa';
 import { diarizationAvailable } from './diarize';
-import { ensureServer, serverBin, serverIsRemote, serverPid, serverStats, serverUrl } from './whisper-server';
+import { ensureServer, fasterWhisper, serverBin, serverIsRemote, serverPid, serverStats, serverUrl } from './whisper-server';
 
 const exec = promisify(execFile);
 export const SETUP_HINT = 'Run scripts/setup-transcription.sh on the server, put the lines it prints in .env, and restart.';
@@ -44,7 +44,12 @@ export async function speechHealth(env = process.env): Promise<SpeechHealth> {
   const checks: Check[] = [];
   const add = (id: string, label: string, ok: boolean, detail: string) => checks.push({ id, label, ok, detail });
   const remote = serverIsRemote(env);
-  if (!remote) {
+  const fw = fasterWhisper(env);
+  if (fw && !remote) {
+    const m = size(`${env.WHISPER_MODEL}/model.bin`);
+    add('model', 'Speech model', Boolean(m), m ? `${env.WHISPER_MODEL!.split('/').pop()}, ${m}` : 'not found (WHISPER_MODEL)');
+    add('server_bin', 'Speech engine (faster-whisper)', Boolean(serverBin(env)), serverBin(env) ?? 'not found (WHISPER_SERVER_BIN)');
+  } else if (!remote) {
     const v = cliFound(env) ? await cliVersion() : '';
     add('cli', 'Whisper program (whisper-cli)', cliFound(env), cliFound(env) ? `${whisperBin(env)}${v ? `, whisper.cpp ${v}` : ''}` : 'not found (WHISPER_BIN)');
     const m = size(env.WHISPER_MODEL);
@@ -53,7 +58,8 @@ export async function speechHealth(env = process.env): Promise<SpeechHealth> {
     add('server_bin', 'Whisper server program', Boolean(sb), sb ?? 'whisper-server not found (WHISPER_SERVER_BIN); transcription falls back to whisper-cli, which is slow');
   }
   const up = await serverUp();
-  add('server', 'Whisper server (model kept loaded)', up, up ? `running at ${serverUrl(env)}${remote ? ' (remote)' : serverPid() ? `, pid ${serverPid()}` : ''}` : remote ? `${serverUrl(env)} does not answer` : 'not running yet; it starts with the first recording or test');
+  if (fw && !remote) add('server', 'Speech engine', true, up ? `running at ${serverUrl(env)}` : 'starts when a meeting is transcribed and stops 2 minutes after');
+  else add('server', 'Whisper server (model kept loaded)', up, up ? `running at ${serverUrl(env)}${remote ? ' (remote)' : serverPid() ? `, pid ${serverPid()}` : ''}` : remote ? `${serverUrl(env)} does not answer` : 'not running yet; it starts with the first recording or test');
   const v = size(env.SHERPA_VAD_MODEL);
   add('vad', 'Voice-activity model (Silero)', vadAvailable(env), v ? `${v}` : 'not found (SHERPA_VAD_MODEL); live text is cut every 6 s instead of at pauses');
   const e = size(env.SHERPA_EMBEDDING_MODEL);

@@ -9,13 +9,18 @@ import { HocuspocusProvider } from "@hocuspocus/provider";
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { serviceToken } from "../lib/collab-token";
+import { SILENT_MENTION } from "../lib/mentions";
+
+/** Inline content: plain text, or a person chip (`by` is the notes marker, so nobody is notified; see lib/mentions.ts). */
+export type Inline = string | { mention: { id: string; label: string } };
 
 export type AppendBlock =
   | { type: "paragraph"; text: string; href?: string; children?: AppendBlock[] }
   | { type: "heading"; text: string; level?: 1 | 2 | 3; children?: AppendBlock[] }
   /** `suffix`: a linked clock time after the text (the notes link each point to the transcript). */
-  | { type: "bulletListItem" | "quote" | "toggleListItem"; text: string; suffix?: { text: string; href: string }; children?: AppendBlock[] }
-  | { type: "checkListItem"; text: string; checked?: boolean; children?: AppendBlock[] }
+  | { type: "bulletListItem" | "quote" | "toggleListItem"; text: string; inline?: Inline[]; suffix?: { text: string; href: string }; children?: AppendBlock[] }
+  /** `id`: the block id (the notes use the action item's id, so the checkbox and the item stay linked). */
+  | { type: "checkListItem"; text: string; id?: string; inline?: Inline[]; suffix?: { text: string; href: string }; checked?: boolean; children?: AppendBlock[] }
   | { type: "divider" }
   | { type: "image" | "audio" | "video" | "file"; url: string; name: string }
   /** An inline database block (components/editor/blocks/tableBlock.tsx); `id` is the block id the database remembers as its `block`. */
@@ -24,17 +29,29 @@ export type AppendBlock =
 /** One block as y-prosemirror writes it: blockContainer > content node (> blockGroup of children). */
 function containerOf(b: AppendBlock): Y.XmlElement {
   const container = new Y.XmlElement("blockContainer");
-  container.setAttribute("id", b.type === "inlineTable" ? b.id : randomUUID());
+  container.setAttribute("id", b.type === "inlineTable" || (b.type === "checkListItem" && b.id) ? b.id! : randomUUID());
   const node = new Y.XmlElement(b.type);
   if (b.type === "inlineTable") {
     node.setAttribute("databaseId", b.databaseId);
     node.setAttribute("viewId", b.viewId);
     node.setAttribute("hostBlock", b.id);
   } else if ("text" in b) {
-    const text = new Y.XmlText();
-    text.insert(0, b.text, b.type === "paragraph" && b.href ? { link: { href: b.href } } : undefined);
-    if ("suffix" in b && b.suffix) text.insert(b.text.length, ` ${b.suffix.text}`, { link: { href: b.suffix.href } });
-    node.insert(0, [text]);
+    const parts: (Y.XmlText | Y.XmlElement)[] = [];
+    const run = (t: string, link?: string) => {
+      const x = new Y.XmlText();
+      x.insert(0, t, link ? { link: { href: link } } : undefined);
+      parts.push(x);
+    };
+    for (const i of "inline" in b && b.inline ? b.inline : [b.text]) {
+      if (typeof i === "string") run(i, b.type === "paragraph" ? b.href : undefined);
+      else {
+        const m = new Y.XmlElement("mention");
+        for (const [k, v] of Object.entries({ kind: "user", id: i.mention.id, label: i.mention.label, mid: randomUUID(), by: SILENT_MENTION })) m.setAttribute(k, v);
+        parts.push(m);
+      }
+    }
+    if ("suffix" in b && b.suffix) run(` ${b.suffix.text}`, b.suffix.href);
+    node.insert(0, parts);
     // ProseMirror attrs keep their JS types (level is a number, checked a boolean).
     if (b.type === "heading") node.setAttribute("level", (b.level ?? 2) as never);
     if (b.type === "checkListItem") node.setAttribute("checked", Boolean(b.checked) as never);
@@ -70,12 +87,12 @@ export function appendToDoc(doc: Y.Doc, blocks: AppendBlock[], replace = false) 
 }
 
 /**
- * Connects to the collab server, waits for the page's doc, appends, and waits until the server has the
+ * Connects to the collab server, waits for the page's doc, runs `edit` on it once, and waits until the server has the
  * change. Throws if collab isn't reachable within 10 s (nothing is written then).
  */
-export async function appendBlocks(pageId: string, blocks: AppendBlock[], replace = false) {
+export async function withDoc(pageId: string, edit: (doc: Y.Doc) => void) {
   const doc = new Y.Doc();
-  const provider = new HocuspocusProvider({ url: process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234", name: pageId, document: doc, token: serviceToken(pageId, "capture") });
+  const provider = new HocuspocusProvider({ url: process.env.COLLAB_INTERNAL_URL ?? process.env.NEXT_PUBLIC_COLLAB_URL ?? "ws://127.0.0.1:1234", name: pageId, document: doc, token: serviceToken(pageId, "capture") });
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("The page couldn't be reached for saving. Try again.")), Number(process.env.COLLAB_APPEND_TIMEOUT_MS ?? 10_000));
@@ -84,11 +101,11 @@ export async function appendBlocks(pageId: string, blocks: AppendBlock[], replac
         clearTimeout(timer);
         resolve();
       };
-      let appended = false; // "synced" fires again after a reconnect: append once
+      let edited = false; // "synced" fires again after a reconnect: edit once
       provider.on("synced", () => {
-        if (appended) return;
-        appended = true;
-        appendToDoc(doc, blocks, replace);
+        if (edited) return;
+        edited = true;
+        edit(doc);
         provider.on("unsyncedChanges", done);
         done();
       });
@@ -98,3 +115,5 @@ export async function appendBlocks(pageId: string, blocks: AppendBlock[], replac
     doc.destroy();
   }
 }
+
+export const appendBlocks = (pageId: string, blocks: AppendBlock[], replace = false) => withDoc(pageId, (doc) => appendToDoc(doc, blocks, replace));

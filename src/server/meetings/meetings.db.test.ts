@@ -20,6 +20,7 @@ process.env.MEETINGS_DATA_DIR = tmp;
 // Speech models installed on a dev machine must not change this test's fake transcript (the speaker clean-up would relabel it).
 for (const k of ["SHERPA_SEGMENTATION_MODEL", "SHERPA_EMBEDDING_MODEL", "SHERPA_VAD_MODEL"]) delete process.env[k];
 process.env.PBS_STT_FAKE = "1";
+process.env.MEETINGS_LIVE_TRANSCRIPT = "1"; // these checks are about the live transcript path
 process.env.PBS_STT_POLL_MS = "200";
 process.env.ANTHROPIC_API_KEY = "test-key";
 process.env.COLLAB_SECRET ??= "y".repeat(40);
@@ -160,7 +161,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     await assert.rejects(svc.startMeeting(owner, { mode: "in_person", language: "en", attendees: [], consent: true }), (e: Error) => /already recording/.test(e.message));
     const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
     assert.equal(m.consentVersion, 1);
-    assert.match(m.consentText!, /kept for 30 days/);
+    assert.match(m.consentText!, /audio is deleted as soon as the transcript is ready/);
     assert.equal(m.templateSnapshot.name, "Morning scrum");
     assert.ok((await db.select().from(notifications).where(and(eq(notifications.userId, member.id), eq(notifications.pageId, meetingId)))).length);
 
@@ -249,6 +250,10 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     Object.assign(globalThis, { window: win, document: win.document });
     for (const k of ["Node", "HTMLElement", "Element", "DOMParser", "MutationObserver", "getComputedStyle", "Text"] as const) (globalThis as any)[k] ??= (win as any)[k];
     const { ServerBlockNoteEditor } = await import("@blocknote/server-util");
+    const { BlockNoteSchema, createInlineContentSpec, defaultInlineContentSpecs } = await import("@blocknote/core");
+    // The page editor's person chip (components/editor/blocks.tsx), as far as reading the doc needs it.
+    const mention = createInlineContentSpec({ type: "mention", propSchema: { kind: { default: "user" }, id: { default: "" }, label: { default: "" }, mid: { default: "" }, by: { default: "" } }, content: "none" }, { render: () => ({ dom: document.createElement("span") }) } as never);
+    const noteSchema = BlockNoteSchema.create({ inlineContentSpecs: { ...defaultInlineContentSpecs, mention } });
     const Y = await import("yjs");
     const pageBlocks = async (wantIn?: (b: any[]) => boolean) => {
       for (let i = 0; i < 40; i++) {
@@ -256,14 +261,14 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
         if (r[0]) {
           const doc = new Y.Doc();
           Y.applyUpdate(doc, new Uint8Array(r[0].state));
-          const blocks = ServerBlockNoteEditor.create().yDocToBlocks(doc, "document-store") as any[];
+          const blocks = ServerBlockNoteEditor.create({ schema: noteSchema }).yDocToBlocks(doc, "document-store") as any[];
           if (!wantIn || wantIn(blocks)) return blocks;
         }
         await new Promise((r) => setTimeout(r, 100));
       }
       throw new Error("the notes page was not written");
     };
-    const text = (b: any) => (Array.isArray(b.content) ? b.content.map((c: any) => c.text ?? "").join("") : "");
+    const text = (b: any) => (Array.isArray(b.content) ? b.content.map((c: any) => c.text ?? (c.type === "mention" ? `@${c.props.label}` : "")).join("") : "");
     const blocks1 = await pageBlocks((b) => b.some((x) => x.type === "toggleListItem"));
     assert.match(text(blocks1[0]), /Meeting Notes - [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
     assert.equal(blocks1[0].type, "heading");

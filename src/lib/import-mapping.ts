@@ -10,9 +10,37 @@ export const MAPPABLE_TYPES: PropType[] = ["title", "text", "number", "duration"
 
 const key = (s: string) => s.trim().toLowerCase();
 
-/** The existing field a source column fills by default: same name, any case. */
+/** Case, spaces, punctuation and a plural "s" ignored: "Client Name", "client_names" and "ClientName" read alike. */
+export const normName = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").replace(/s$/, "");
+
+function distance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/** The existing field a source column fills by default: the same name, else the nearest (up to 2 edits for names of 5+ letters). */
 export function defaultTarget(header: string, props: Pick<Prop, "id" | "name" | "type">[]): string | null {
-  return props.find((p) => MAPPABLE_TYPES.includes(p.type) && key(p.name) === key(header))?.id ?? null;
+  const fields = props.filter((p) => MAPPABLE_TYPES.includes(p.type));
+  const exact = fields.find((p) => key(p.name) === key(header));
+  if (exact) return exact.id;
+  const h = normName(header);
+  if (!h) return null;
+  const same = fields.find((p) => normName(p.name) === h);
+  if (same) return same.id;
+  if (h.length < 5) return null;
+  let best: { id: string; d: number } | null = null;
+  for (const p of fields) {
+    const n = normName(p.name);
+    if (n.length < 5) continue;
+    const d = distance(h, n);
+    if (d <= 2 && (!best || d < best.d)) best = { id: p.id, d };
+  }
+  return best?.id ?? null;
 }
 
 /**
@@ -20,7 +48,7 @@ export function defaultTarget(header: string, props: Pick<Prop, "id" | "name" | 
  * when that field can't be filled (a formula, say) the new column gets a free name ("Total 2").
  */
 export function resolveNewColumn(header: string, props: Pick<Prop, "id" | "name" | "type">[]): { existingId: string } | { name: string } {
-  const hit = defaultTarget(header, props);
+  const hit = props.find((p) => MAPPABLE_TYPES.includes(p.type) && key(p.name) === key(header))?.id; // exact only: "+ New" was chosen on purpose
   if (hit) return { existingId: hit };
   const taken = new Set(props.map((p) => key(p.name)));
   const base = header.trim() || "Column";

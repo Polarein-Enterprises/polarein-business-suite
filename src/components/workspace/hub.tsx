@@ -34,7 +34,8 @@ export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & 
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
   const now = new Date();
-  const hello = !mounted ? "Hello" : now.getHours() < 12 ? "Good morning" : now.getHours() < 18 ? "Good afternoon" : "Good evening";
+  const h = now.getHours();
+  const hello = !mounted ? "Hello" : h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 17 ? "Good afternoon" : "Good evening"; // 17:00 to 04:59 is evening, so a late night is never "morning"
   const first = data.meName.split(/\s+/)[0];
   const { counts } = data;
   const make = (fn: () => ReturnType<typeof createPage>) =>

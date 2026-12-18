@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { FormulaProp } from "./index";
 import type { Prop, Row } from "../props/types";
 import { buildMath, buildPage } from "./math";
 import { compile, evaluate, findCycle, formulaConfig, FUNCS, render, type FValue } from "./index";
@@ -72,7 +73,9 @@ test("operators and precedence", () => {
   assert.equal(run("1 != 2 and 2 >= 2 and 3 <= 3 and 4 > 3"), true);
   assert.equal(run("1 = 1"), true); // = compares like ==
   assert.equal(run('"a" & "b" + "c"'), "abc");
-  assert.equal(run('"Total: " + 5'), "Total: 5");
+  assert.equal(run('"Total: " & toText(5)'), "Total: 5");
+  assert.equal(run('"Total: " & 5'), "Total: 5"); // & joins
+  assert.match(errs('"Total: " + 5')[0].message, /You can't add a number to text with \+/); // no silent conversion
   assert.equal(run("1 && 1 == 1 || false".replace("1 && ", "true && ")), true);
 });
 
@@ -173,8 +176,8 @@ test("math functions", () => {
   assert.equal(run('formatNumber(1234567.5, "INR", 0)'), "₹12,34,568");
   assert.equal(run('formatNumber(1234567, "commas")'), "1,234,567");
   assert.equal(run('formatNumber(0.256, "percent", 1)'), "25.6%");
-  assert.match(runErr("1 / 0"), /divide by zero/);
-  assert.match(runErr("divide(1, 0)"), /divide by zero/);
+  assert.match(runErr("1 / 0"), /ivided by zero/);
+  assert.match(runErr("divide(1, 0)"), /ivided by zero/);
 });
 
 test("date functions", () => {
@@ -195,8 +198,10 @@ test("date functions", () => {
   const t = 'parseDate("2026-12-01T15:05")';
   assert.equal(run(`minute(${t})`), 5);
   assert.equal(run(`hour(${t})`), 15);
-  assert.equal(run(`day(${t})`), 2); // Tuesday
-  assert.equal(run('day(parseDate("2026-12-06"))'), 7); // Sunday
+  assert.equal(run(`weekday(${t})`), 2); // Tuesday, 1 is Monday
+  assert.equal(run('weekday(parseDate("2026-12-06"))'), 7); // Sunday
+  assert.equal(run('day(date("2026-03-14"))'), 14);
+  assert.equal(run('formatDate(date("2026-03-14"), "DD MMM YYYY")'), "14 Mar 2026");
   assert.equal(run(`date(${t})`), 1);
   assert.equal(run(`week(${t})`), 49);
   assert.equal(run('week(parseDate("2027-01-01"))'), 53);
@@ -269,21 +274,21 @@ test("people and pages: name, email, id", () => {
   assert.equal(evaluate(c.ast, ctx), 42);
   assert.equal(evaluate(compile('prop("Lines").map(current.name()).join(",")', ps, { related: { rel: other } }).ast, ctx), "Fix login,B");
   other[1].name = "Total";
-  assert.equal(render(c.ast, ps, { rel: other }), 'prop("Lines").map(current.prop("Total")).sum()');
+  assert.equal(render(c.ast, ps, { rel: other }), '{Lines}.map(current.prop("Total")).sum()');
 });
 
 test("error messages: unknown names, argument counts, type mismatches", () => {
-  assert.equal(errs('prop("Basik") * 2')[0].message, 'There is no property called "Basik". Did you mean Basic?');
+  assert.equal(errs('prop("Basik") * 2')[0].message, "There is no field called {Basik}. Did you mean {Basic}?");
   assert.equal(errs("{basic}").length, 0); // case-insensitive match
   const e = errs('prop("Basik") * 2')[0];
   assert.deepEqual([e.start, e.end], [0, 13]);
   assert.match(errs("rond(2.5)")[0].message, /no function called "rond". Did you mean round\?/);
   assert.equal(
     errs('dateBetween(prop("Due"), prop("Due"))')[0].message,
-    "dateBetween() is missing its unit. Use dateBetween(date, date, unit).",
+    'dateBetween needs 3 values: a date, a date and a unit such as "days". You gave 2.',
   );
-  assert.match(errs("abs(1, 2)")[0].message, /takes at most 1 argument, but got 2/);
-  assert.match(errs('prop("Notes") * 2')[0].message, /\* works on numbers, but this is text\. Use toNumber\(\)/);
+  assert.match(errs("abs(1, 2)")[0].message, /abs needs 1 value: a number\. You gave 2/);
+  assert.match(errs('prop("Notes") * 2')[0].message, /You can.t use \* on text.*use toNumber/);
   assert.match(errs('round(prop("Notes"))')[0].message, /round\(\) needs a number .* but this is text\. Use toNumber\(\)/);
   assert.match(errs('if(prop("Hours"), 1, 2)')[0].message, /needs true\/false/);
   assert.match(errs('if(true, 1, "a")')[0].message, /same type/);
@@ -300,7 +305,7 @@ test("error messages: unknown names, argument counts, type mismatches", () => {
 test("cycles are reported with their path", () => {
   const f = (id: string, name: string, deps: string[]) => mk(id, name, "formula", { config: { formula: { text: "", ast: null, deps, type: "number", volatile: false, error: null } } });
   const ps = [mk("t", "Name", "title"), f("left", "Hours left", []), f("total", "Total hours", ["left"])];
-  assert.equal(errs('prop("Total hours") - 1', ps, "left")[0].message, "Hours left reads itself through Total hours: Hours left › Total hours › Hours left.");
+  assert.equal(errs('prop("Total hours") - 1', ps, "left")[0].message, "{Hours left} reads itself through {Total hours}: Hours left > Total hours > Hours left.");
   assert.equal(errs('prop("Hours left") + 1', ps, "left")[0].message, "Hours left can't read itself.");
   assert.deepEqual(findCycle(ps, "left", ["total"]), ["left", "total", "left"]);
   assert.equal(findCycle(ps, "total", ["left"]), null);
@@ -310,7 +315,7 @@ test("render is rename-safe and round-trips", () => {
   const ps = PROPS.map((p) => ({ ...p }));
   const c = compile('{Basic} * 2 + prop("Hours")', ps);
   ps.find((p) => p.id === "basic")!.name = "Base pay";
-  assert.equal(render(c.ast, ps), 'prop("Base pay") * 2 + prop("Hours")');
+  assert.equal(render(c.ast, ps), '{Base pay} * 2 + {Hours}');
   assert.equal(evaluate(compile(render(c.ast, ps), ps).ast, { row: mkRow({ basic: 10, hours: 1 }), props: ps }), 21);
   for (const text of ["(1 + 2) * 3", "1 - (2 - 3)", "-(2 ^ 2)", "(2 ^ 3) ^ 2", "(1 < 2 ? 3 : 4) + 1", "not (true and false)", "(1 + 2).abs()", 'lets(a, 1, b, 2, [a, b].map(current * 2).join(", "))']) {
     const r = render(compile(text, PROPS).ast, PROPS);
@@ -387,6 +392,33 @@ test("one formula over 10,000 rows takes 200 ms or less", () => {
   assert.ok(took <= 200, `took ${took.toFixed(1)} ms`);
 });
 
+test("TB-7: {Rel}.{Col} pulls one value per linked row; the six spec errors; left/right/toText/average/group", () => {
+  const other: FormulaProp[] = [{ id: "bud", name: "Budget", type: "number", options: [] }, { id: "hrs", name: "Hours", type: "number", options: [] }];
+  const ps: FormulaProp[] = [
+    { id: "rel", name: "Project", type: "relation", options: [] },
+    { id: "st", name: "Status", type: "status", options: [{ id: "a", name: "Backlog", color: "gray", group: "todo" }, { id: "b", name: "Doing", color: "blue", group: "in_progress" }, { id: "c", name: "Shipped", color: "green", group: "complete" }] },
+    { id: "n", name: "Notes", type: "text", options: [] },
+    { id: "bd", name: "Budget", type: "number", options: [] },
+  ];
+  const c = compile("sum({Project}.{Hours}) + max({Project}.{Budget})", ps, { related: { rel: other } });
+  assert.deepEqual(c.errors, []);
+  assert.equal(c.type, "number");
+  assert.equal(render(c.ast, ps, { rel: other }), "sum({Project}.{Hours}) + max({Project}.{Budget})");
+  const rows = [{ id: "r1", title: "A", props: { hrs: 2, bud: 10 } }, { id: "r2", title: "B", props: { hrs: 3, bud: 50 } }];
+  const v = evaluate(c.ast, { row: { id: "x", title: "T", props: {} }, props: ps, related: () => rows, relatedProps: () => other });
+  assert.equal(v, 55);
+  const e = (t: string) => compile(t, ps, { selfId: "zz", related: { rel: other } }).errors;
+  assert.equal(e("{Budjet} * 2")[0].message, "There is no field called {Budjet}. Did you mean {Budget}?");
+  assert.equal(e("100 - {Notes}")[0].message, "You can't subtract text from a number: {Notes} is text. If it holds a number, use toNumber({Notes}).");
+  assert.equal(e('dateAdd(date("2026-01-01"), 1)')[0].message, 'dateAdd needs 3 values: a date, an amount and a unit such as "days". You gave 2.');
+  assert.equal(e("if({Budget} > 1, 2")[0].message, "A closing bracket is missing after if( near character 18.");
+  assert.equal(run('left("Polarein", 3) & right("Polarein", 2) & toText(1)'), "Polin1");
+  assert.equal(run("average(1, 2, 6)"), 3);
+  assert.equal(evaluate(compile("group({Status})", ps).ast, { row: { id: "x", title: "", props: { st: "b" } }, props: ps }), "In progress");
+  assert.match(e("group({Notes})")[0].message, /status field/);
+  tested.push("group({Status})");
+});
+
 test("every function in the table has at least one test", () => {
   const covered = new Set([...Object.keys(buildMath()), ...Object.keys(buildPage())]); // tested in math.test.ts
   const missing = Object.keys(FUNCS).filter((n) => !covered.has(n)).filter((name) => !tested.some((t) => new RegExp(`\\b${name}\\(`).test(t)));
@@ -400,4 +432,19 @@ test("formulaToLatex: display-only equation from the AST", async () => {
   assert.equal(tex("(1 + 2) * 3"), "\\left(1 + 2\\right) \\cdot 3");
   assert.equal(tex("sqrt(2) / 4"), "\\frac{\\sqrt{2}}{4}");
   assert.equal(tex("2 ^ 3"), "2^{3}");
+});
+
+test("17 Dec review: column references, date arithmetic and nested calls", () => {
+  const D0 = { due: D("2026-12-20") };
+  assert.equal(run("{Basic} * 2", { basic: 21 }), 42);
+  assert.equal(run('prop("Basic") * 2', { basic: 21 }), 42);
+  assert.deepEqual(run('dateAdd({Due}, 3, "days")', D0), D("2026-12-23"));
+  assert.deepEqual(run('dateSubtract({Due}, 1, "weeks")', D0), D("2026-12-13"));
+  // add() takes numbers and text, not dates: the error says what to use instead
+  assert.match(errs("add({Due}, 3)")[0]?.message ?? "", /dateAdd/);
+  // nested calls
+  assert.equal(run('if(dateBetween(now(), {Due}, "days") > 3, "late", "ok")', D0), "ok");
+  assert.equal(run('if(dateBetween(now(), {Due}, "days") > 3, "late", "ok")', { due: D("2026-12-01") }), "late");
+  assert.equal(run('if(not empty({Due}), if(dateBetween({Due}, now(), "days") > 3, "far", "soon"), "none")', D0), "far");
+  assert.equal(run('round(max({Basic}, abs(-3)) * 1.5)', { basic: 2 }), 5);
 });

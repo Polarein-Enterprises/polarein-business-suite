@@ -22,6 +22,7 @@ import * as Y from "yjs";
 import { readWorkspaceSettings } from "../src/lib/appearance";
 import { verifyCollabToken } from "../src/lib/collab-token";
 import { STAT_SQL, statParams } from "../src/lib/page-events";
+import { syncActionDone } from "./meeting-actions-sync";
 import { notifyMentions } from "./notify-mentions";
 
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 5 });
@@ -118,6 +119,8 @@ const server = new Server({
     for (const u of uids) await sql.unsafe(STAT_SQL.edit, statParams(documentName, u, "edit")).catch((e) => console.error("[analytics]", e));
     // WS-7 mention notifications (server/notify-mentions.ts). A failed notice must never fail the save.
     await notifyMentions(sql, documentName, document).catch((e) => console.error("[mentions]", e));
+    // 7.3 a ticked action item on a meeting's notes page is done in its Action items tab (server/meeting-actions-sync.ts).
+    await syncActionDone(sql, documentName, document).catch((e) => console.error("[actions]", e));
     // Everyone has left: the session is idle, keep what they did. Otherwise throttle.
     if (document.getConnectionsCount() === 0) await snapshot(documentName);
     else await scheduleSnapshot(documentName);
@@ -137,8 +140,9 @@ await server.listen();
 console.log(`collab listening on ws://${process.env.COLLAB_HOST ?? "127.0.0.1"}:${server.address.port}`);
 (await import("./reminders")).startReminders(sql); // 4C: @remind and date reminders, every 60 s (server/reminders.ts)
 (await import("./recurrence")).startRecurrence(); // 7.2.18: recurring rows, every 60 s (server/recurrence.ts)
+(await import("./forms-opening")).startFormOpening(sql); // PRD forms: scheduled opening + notification, every 60 s (server/forms-opening.ts)
 (await import("./meetings-worker")).startMeetingsWorker(); // 7.3: meeting jobs (summaries, audio, uploads), server/meetings-worker.ts
 (await import("./stt/bot-stt")).startBotStt(); // 7.3 MT-23: speech door for the Polarein Notetaker bot service (off without NOTETAKER_STT_TOKEN)
 (await import("./realtime")).startRealtime(); // 7.3: live meeting audio gateway on REALTIME_PORT (server/realtime.ts)
-// Keep the Whisper model loaded from the start, so the first live words are not delayed by loading it (restarted on its next use if it dies).
-void import("./stt/whisper-server").then(async (w) => (await import("./stt/whisper")).whisperAvailable() && w.serverPossible() && w.ensureServer().then(() => console.log("whisper-server ready"), (e) => console.warn("[whisper] not started:", String(e.message).slice(0, 160))));
+// Live transcript only: keep the Whisper model loaded from the start, so the first live words are not delayed by loading it. Otherwise it starts when a meeting is transcribed.
+if (process.env.MEETINGS_LIVE_TRANSCRIPT === "1") void import("./stt/whisper-server").then(async (w) => (await import("./stt/whisper")).whisperAvailable() && w.serverPossible() && w.ensureServer().then(() => console.log("whisper-server ready"), (e) => console.warn("[whisper] not started:", String(e.message).slice(0, 160))));

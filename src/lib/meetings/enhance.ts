@@ -107,3 +107,11 @@ export const keepBlocks = (content: NoteBlock[], ids: string[] | "all") =>
   content.map((b): NoteBlock => (b.ai && (ids === "all" || ids.includes(b.id)) ? (({ ai: _a, ...rest }) => rest)(b) : b));
 /** "Remove": AI blocks with these ids go (only AI blocks can be removed this way). */
 export const removeBlocks = (content: NoteBlock[], ids: string[] | "all") => content.filter((b) => !(b.ai && (ids === "all" || ids.includes(b.id))));
+
+/** Claude unreachable: the PRD keeps trying for 30 minutes (1 minute apart for the first 5, then every 5). null = give up. */
+export const ENHANCE_RETRY_MS = 30 * 60_000;
+export function enhanceRetryDelay(requestedAt: number, now: number): number | null {
+  const left = requestedAt + ENHANCE_RETRY_MS - now;
+  if (left <= 0) return null;
+  return Math.min(left, now - requestedAt < 5 * 60_000 ? 60_000 : 300_000);
+}

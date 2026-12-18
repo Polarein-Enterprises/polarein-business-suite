@@ -9,18 +9,22 @@ import "server-only";
 import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { atLeast } from "@/lib/access";
-import type { Prop, Row } from "@/lib/props/types";
+import { pageObjectKind, type ObjectKind } from "@/lib/object-links";
+import type { Prop, PropConfig, Row } from "@/lib/props/types";
 import { db, schema } from "./db";
-import { AppError, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels, requirePage } from "./pages";
+import { AppError, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels } from "./pages";
 import type { CurrentUser } from "./session";
 import { attachSubtables } from "./subtable";
 import { attachStatusHistory } from "./more-types";
 import { nextRowNumbers, recompute, withOnRead, type EngineCtx } from "./table-engine";
 
-const { pages, databaseProps, rowLinks, pageShares } = schema;
+const { pages, databaseProps, rowLinks, objectLinks, teamspaces, users, pageShares, pageOrigins, databaseForms } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
 
-export type LinkItem = { id: string; title: string; restricted?: boolean };
+/** TB-5: most links one relation cell holds (either side of a two-way relation). */
+export const LINK_CAP = 500;
+
+export type LinkItem = { id: string; title: string; restricted?: boolean; /** Set for relations that link any object (7.2.5). */ kind?: ObjectKind; icon?: string | null; /** A teamspace's uploaded icon (/api/files/...). */ iconUrl?: string | null };
 
 /**
  * Which of `targetRows` `user` can open (at least `view`): loads the rows and their ancestors in one query and
@@ -79,7 +83,20 @@ export async function onlyViewable<T extends { id: string }>(user: CurrentUser, 
 export async function withReadValues<R extends Row>(user: CurrentUser, databaseId: string, rows: R[], props: Prop[], people: { id: string; name: string }[], now = new Date()): Promise<R[]> {
   const ctx: EngineCtx = { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now };
   // Sub-table counts go in before the on-read pass, so formulas over them see them.
-  return withOnRead(db, databaseId, await attachStatusHistory(await attachSubtables(rows, props), props), props, ctx, (targets) => viewableRowIds(user, targets));
+  return withOnRead(db, databaseId, await attachFormOrigins(await attachStatusHistory(await attachSubtables(rows, props), props), props), props, ctx, (targets) => viewableRowIds(user, targets));
+}
+
+/** Rows made by a form show "Form: <name>" in their Created by column (the origin is in page_origins). Skipped when the table has no such column. */
+async function attachFormOrigins<R extends Row>(rows: R[], props: Prop[]): Promise<R[]> {
+  if (!rows.length || !props.some((p) => p.type === "created_by")) return rows;
+  const found = await db
+    .select({ id: pageOrigins.pageId, name: databaseForms.name })
+    .from(pageOrigins)
+    .innerJoin(databaseForms, eq(databaseForms.id, pageOrigins.sourceId))
+    .where(and(eq(pageOrigins.source, "form"), inArray(pageOrigins.pageId, rows.map((r) => r.id))));
+  if (!found.length) return rows;
+  const via = new Map(found.map((f) => [f.id, `Form: ${f.name}`]));
+  return rows.map((r) => (via.has(r.id) ? { ...r, meta: { ...r.meta, createdVia: via.get(r.id)! } } : r));
 }
 
 /**
@@ -88,47 +105,74 @@ export async function withReadValues<R extends Row>(user: CurrentUser, databaseI
  */
 export async function attachLinks<R extends Pick<Row, "id" | "props">>(
   user: CurrentUser,
-  props: Pick<Prop, "id" | "type">[],
+  props: (Pick<Prop, "id" | "type"> & { config?: PropConfig })[],
   rows: R[],
 ): Promise<Map<string, string>> {
   const rowTitles = new Map<string, string>();
   const relIds = props.filter((p) => p.type === "relation").map((p) => p.id);
   if (!relIds.length || !rows.length) return rowTitles;
+  const anyIds = new Set(props.filter((p) => p.type === "relation" && p.config?.links).map((p) => p.id)); // 7.2.5: link any object
 
   const rowIds = rows.map((r) => r.id);
   const links = await db
-    .select({ propId: rowLinks.propId, fromRowId: rowLinks.fromRowId, toRowId: rowLinks.toRowId })
+    .select({ propId: rowLinks.propId, fromRowId: rowLinks.fromRowId, toRowId: rowLinks.toRowId, position: rowLinks.position })
     .from(rowLinks)
     .where(and(inArray(rowLinks.propId, relIds), inArray(rowLinks.fromRowId, rowIds)))
     .orderBy(sql`${rowLinks.position} collate "C"`);
-  if (!links.length) return rowTitles;
+  const objs = anyIds.size
+    ? await db
+        .select({ propId: objectLinks.propId, fromRowId: objectLinks.fromRowId, teamspaceId: objectLinks.teamspaceId, userId: objectLinks.userId, position: objectLinks.position })
+        .from(objectLinks)
+        .where(and(inArray(objectLinks.propId, [...anyIds]), inArray(objectLinks.fromRowId, rowIds)))
+    : [];
+  if (!links.length && !objs.length) return rowTitles;
 
   const toIds = [...new Set(links.map((l) => l.toRowId))];
-  const targetRows = await db
-    .select({ id: pages.id, title: pages.title, parentId: pages.parentId, accessRestricted: pages.accessRestricted })
-    .from(pages)
-    .where(and(inArray(pages.id, toIds), isNull(pages.deletedAt)));
+  const targetRows = toIds.length
+    ? await db
+        .select({ id: pages.id, title: pages.title, parentId: pages.parentId, accessRestricted: pages.accessRestricted, kind: pages.kind, iconEmoji: pages.iconEmoji, parentKind: sql<string | null>`(select d.kind from pages d where d.id = pages.parent_id)` })
+        .from(pages)
+        .where(and(inArray(pages.id, toIds), isNull(pages.deletedAt)))
+    : [];
 
   const allowed = await viewableRowIds(user, targetRows);
   const targetMap = new Map(targetRows.map((r) => [r.id, r]));
 
-  const byCell = new Map<string, LinkItem[]>();
+  const byCell = new Map<string, { pos: string; item: LinkItem }[]>();
+  const put = (k: string, pos: string, item: LinkItem) => byCell.set(k, [...(byCell.get(k) ?? []), { pos, item }]);
   for (const l of links) {
     const t = targetMap.get(l.toRowId);
     if (!t) continue;
     const restricted = !allowed.has(t.id);
     const title = restricted ? "Restricted row" : t.title || "Untitled";
     rowTitles.set(t.id, title);
-    const k = `${l.propId}:${l.fromRowId}`;
-    const list = byCell.get(k) ?? [];
-    list.push({ id: t.id, title, ...(restricted ? { restricted: true } : {}) });
-    byCell.set(k, list);
+    const kind = anyIds.has(l.propId) ? (pageObjectKind(t.kind, t.parentKind === "database") ?? "page") : undefined;
+    put(`${l.propId}:${l.fromRowId}`, l.position, { id: t.id, title, ...(restricted ? { restricted: true } : {}), ...(kind ? { kind, ...(restricted ? {} : { icon: t.iconEmoji }) } : {}) });
+  }
+  if (objs.length) {
+    const tsIds = [...new Set(objs.flatMap((o) => (o.teamspaceId ? [o.teamspaceId] : [])))];
+    const userIds = [...new Set(objs.flatMap((o) => (o.userId ? [o.userId] : [])))];
+    const mine = new Set(await myTeamspaceIds(user));
+    const tsMap = new Map((tsIds.length ? await db.select({ id: teamspaces.id, name: teamspaces.name, icon: teamspaces.iconEmoji, iconUrl: teamspaces.iconUrl }).from(teamspaces).where(inArray(teamspaces.id, tsIds)) : []).map((t) => [t.id, t])); // name, icon_emoji, icon_url
+    const userMap = new Map((userIds.length ? await db.select({ id: users.id, name: users.name }).from(users).where(and(inArray(users.id, userIds), eq(users.active, true))) : []).map((u) => [u.id, u.name]));
+    for (const o of objs) {
+      const id = (o.teamspaceId ?? o.userId)!;
+      const kind: ObjectKind = o.teamspaceId ? "teamspace" : "person";
+      const ts = o.teamspaceId ? tsMap.get(id) : undefined;
+      const name = o.teamspaceId ? ts?.name : userMap.get(id);
+      if (name === undefined) continue; // an inactive person is hidden, like a trashed page
+      const restricted = kind === "teamspace" && !mine.has(id);
+      rowTitles.set(id, restricted ? "Restricted row" : name);
+      put(`${o.propId}:${o.fromRowId}`, o.position, { id, title: restricted ? "Restricted row" : name, kind, ...(restricted ? { restricted: true } : ts ? { icon: ts.icon, iconUrl: ts.iconUrl } : {}) });
+    }
   }
 
   for (const r of rows) {
     for (const relId of relIds) {
       const items = byCell.get(`${relId}:${r.id}`);
-      if (items?.length) r.props[relId] = items;
+      if (!items?.length) continue;
+      if (anyIds.has(relId)) items.sort((a, b) => (a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : 0));
+      r.props[relId] = items.map((i) => i.item);
     }
   }
   return rowTitles;
@@ -144,6 +188,8 @@ export async function setRowLinks(
   row: { id: string; parentId: string },
   prop: Prop,
   targetRowIds: string[],
+  /** Rows made a moment ago in this same transaction by the person (not yet visible to the access check). */
+  justMade: string[] = [],
 ) {
   const rel = prop.config?.relation;
   if (!rel?.databaseId) throw new AppError("VALIDATION", "Configure this relation's target table first.");
@@ -158,8 +204,8 @@ export async function setRowLinks(
     const [p] = await tx.select().from(databaseProps).where(eq(databaseProps.id, rel.pairedPropId));
     if (p && p.type === "relation") paired = p as unknown as Prop;
   }
-  // M1: a two-way link writes the other table's column too.
-  if (paired && !self) await requirePage(user, rel.databaseId, "edit");
+  // TB-5: the link counts as an edit of the source row only; the other table's side is written by the engine (view on the target is enough).
+  if (nextIds.length > LINK_CAP) throw new AppError("LIMIT", `A cell can link at most ${LINK_CAP} rows.`);
 
   const existing = await tx
     .select({ id: rowLinks.id, toRowId: rowLinks.toRowId, position: rowLinks.position })
@@ -169,7 +215,12 @@ export async function setRowLinks(
 
   const existingSet = new Set(existing.map((e) => e.toRowId));
   const nextSet = new Set(nextIds);
-  const toRemove = existing.filter((e) => !nextSet.has(e.toRowId)).map((e) => e.toRowId);
+  // TB-5 (8): links to rows in Trash aren't shown, so a client never sends them back; they stay and return with the row (unless a new pick replaces them).
+  const trashed = existing.length
+    ? new Set((await tx.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, existing.map((e) => e.toRowId)), sql`${pages.deletedAt} is not null`))).map((r) => r.id))
+    : new Set<string>();
+  const replacing = rel.limit === 1 && nextIds.length > 0;
+  const toRemove = existing.filter((e) => !nextSet.has(e.toRowId) && (replacing || !trashed.has(e.toRowId))).map((e) => e.toRowId);
   const toAdd = nextIds.filter((id) => !existingSet.has(id));
 
   if (toAdd.length) {
@@ -178,8 +229,8 @@ export async function setRowLinks(
       .from(pages)
       .where(and(inArray(pages.id, toAdd), eq(pages.parentId, rel.databaseId), isNull(pages.deletedAt)));
     if (valid.length !== toAdd.length) throw new AppError("VALIDATION", "One or more selected rows aren't in the target table.");
-    const allowed = await viewableRowIds(user, valid);
-    if (allowed.size !== valid.length) throw new AppError("FORBIDDEN", "You don't have access to link one of those rows.");
+    const allowed = await viewableRowIds(user, valid.filter((v) => !justMade.includes(v.id)));
+    if (allowed.size !== valid.filter((v) => !justMade.includes(v.id)).length) throw new AppError("FORBIDDEN", "You don't have access to link one of those rows.");
     // H4: in a self-relation with a parent side (limit 1), a row can't end up under itself.
     const parentProp = self && rel.limit === 1 ? prop : self && paired?.config?.relation?.limit === 1 ? paired : null;
     if (parentProp) {
@@ -194,6 +245,16 @@ export async function setRowLinks(
         if ([...up].some((r) => r.id === child)) throw new AppError("VALIDATION", "That would put a row inside its own sub-items.");
       }
     }
+  }
+
+  if (paired && toAdd.length) {
+    const full = await tx
+      .select({ id: rowLinks.fromRowId })
+      .from(rowLinks)
+      .where(and(eq(rowLinks.propId, paired.id), inArray(rowLinks.fromRowId, toAdd)))
+      .groupBy(rowLinks.fromRowId)
+      .having(sql`count(*) >= ${LINK_CAP}`);
+    if (full.length && paired.config?.relation?.limit !== 1) throw new AppError("LIMIT", `A cell can link at most ${LINK_CAP} rows, and one of those rows is already at that on its side.`);
   }
 
   const displacedFrom = new Set<string>();
@@ -249,6 +310,7 @@ export async function setRowLinks(
     }
   }
 
+  if (toAdd.length || toRemove.length) await tx.update(pages).set({ lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, row.id));
   const touchedHere = await recompute(tx, { id: row.parentId, workspaceId: user.workspaceId }, [...new Set([row.id, ...displacedFrom])], [prop.id]);
   const touchedTargets = [...new Set([...toRemove, ...toAdd])];
   const touchedThere =
@@ -258,21 +320,50 @@ export async function setRowLinks(
   return [...touchedHere, ...touchedThere];
 }
 
-/** Searches rows in `targetDatabaseId` that `user` is allowed to see (for the relation picker). */
-export async function searchLinkableRows(user: CurrentUser, targetDatabaseId: string, query: string): Promise<{ id: string; title: string; iconEmoji: string | null }[]> {
+export const LINK_PAGE = 30;
+export type LinkTarget = { id: string; title: string; iconEmoji: string | null };
+
+/**
+ * Searches rows in `targetDatabaseId` that `user` is allowed to see (for the relation picker): title or row ID
+ * (a number, `#12`, `TASK-12`, or the row's page id), most recently edited first, 30 at a time (`cursor` is the offset
+ * `next` returned), leaving out rows already linked from `exclude` (the cell being edited).
+ */
+export async function searchLinkableRows(
+  user: CurrentUser,
+  targetDatabaseId: string,
+  query: string,
+  cursor = 0,
+  exclude?: { rowId: string; propId: string },
+): Promise<{ rows: LinkTarget[]; next: number | null }> {
   const q = query.trim();
-  const candidates = await db
+  const num = /^(?:[a-z][a-z0-9_]*[-_ ]?)?#?(\d{1,9})$/i.exec(q)?.[1];
+  const like = q.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const match = q
+    ? or(
+        ilike(pages.title, `%${like}%`),
+        num ? eq(pages.rowNumber, Number(num)) : undefined,
+        /^[0-9a-f]{8}(-[0-9a-f]{4}){0,3}(-[0-9a-f]{12})?$/i.test(q) ? sql`${pages.id}::text like ${q.toLowerCase() + "%"}` : undefined,
+      )
+    : undefined;
+  const linked = exclude
+    ? sql`not exists (select 1 from ${rowLinks} l where l.prop_id = ${exclude.propId} and l.from_row_id = ${exclude.rowId} and l.to_row_id = ${pages.id})`
+    : undefined;
+  const raw = await db
     .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, parentId: pages.parentId, accessRestricted: pages.accessRestricted })
     .from(pages)
-    .where(and(eq(pages.parentId, targetDatabaseId), isNull(pages.deletedAt), q ? ilike(pages.title, `%${q}%`) : undefined))
-    .orderBy(sql`${pages.position} collate "C"`)
-    .limit(80);
-  const allowed = await viewableRowIds(user, candidates);
-  return candidates.filter((c) => allowed.has(c.id)).slice(0, 40).map(({ id, title, iconEmoji }) => ({ id, title, iconEmoji }));
+    .where(and(eq(pages.parentId, targetDatabaseId), isNull(pages.deletedAt), match, linked))
+    .orderBy(sql`${pages.lastEditedAt} desc nulls last`, sql`${pages.createdAt} desc`, pages.id)
+    .limit(LINK_PAGE)
+    .offset(Math.max(0, Math.floor(cursor)));
+  const allowed = await viewableRowIds(user, raw);
+  return {
+    rows: raw.filter((c) => allowed.has(c.id)).map(({ id, title, iconEmoji }) => ({ id, title, iconEmoji })),
+    next: raw.length === LINK_PAGE ? cursor + LINK_PAGE : null,
+  };
 }
 
 /** Databases in the workspace that `user` can view, for picking a relation target. */
-export async function listViewableDatabases(user: CurrentUser): Promise<{ id: string; title: string; iconEmoji: string | null }[]> {
+export async function listViewableDatabases(user: CurrentUser): Promise<{ id: string; title: string; iconEmoji: string | null; teamspace: string | null; privateTeamspace: boolean }[]> {
   const tsIds = await myTeamspaceIds(user);
   const mine = and(isNull(pages.teamspaceId), eq(pages.ownerId, user.id));
   const homeFilter = tsIds.length ? or(inArray(pages.teamspaceId, tsIds), mine)! : mine!;
@@ -281,10 +372,14 @@ export async function listViewableDatabases(user: CurrentUser): Promise<{ id: st
     .from(pages)
     .where(and(eq(pages.workspaceId, user.workspaceId), isNull(pages.deletedAt), or(homeFilter, sql`exists (select 1 from ${pageShares} s where s.page_id = ${pages.id})`)));
   const levels = await pageLevels(user, all);
+  const spaces = new Map((await db.select({ id: schema.teamspaces.id, name: schema.teamspaces.name, visibility: schema.teamspaces.visibility }).from(schema.teamspaces).where(eq(schema.teamspaces.workspaceId, user.workspaceId))).map((t) => [t.id, t]));
   return all
     .filter((p) => p.kind === "database" && levels.get(p.id))
     .sort((a, b) => a.title.localeCompare(b.title))
-    .map(({ id, title, iconEmoji }) => ({ id, title, iconEmoji }));
+    .map(({ id, title, iconEmoji, teamspaceId }) => {
+      const t = teamspaceId ? spaces.get(teamspaceId) : undefined;
+      return { id, title, iconEmoji, teamspace: t?.name ?? null, privateTeamspace: t?.visibility === "private" };
+    });
 }
 
 const MONTH_LABEL = new Intl.DateTimeFormat("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
@@ -377,4 +472,24 @@ export async function linkPayrollMonthRows(
     await tx.insert(rowLinks).values(values).onConflictDoNothing();
   }
   await recompute(tx, { id: targetDb.id, workspaceId: user.workspaceId }, [...new Set(monthRowId.values())]);
+}
+
+/**
+ * TB-5 (10): "Allow several" switched off on `propId`: the first link by position stays for each row, the rest go
+ * (with their mirror on the paired column), and both tables recompute. `pairedId`/`pairedDb` are the other side, if any.
+ */
+export async function shrinkToOneLink(tx: Tx, user: CurrentUser, prop: { id: string; databasePageId: string }, paired: { id: string; databasePageId: string } | null) {
+  const gone = await tx.execute<{ from_row_id: string; to_row_id: string }>(sql`
+    delete from row_links where id in (
+      select id from (select l.id, row_number() over (partition by l.from_row_id order by l.position collate "C", l.created_at, l.id) rn from row_links l where l.prop_id = ${prop.id}) x where rn > 1
+    ) returning from_row_id, to_row_id`);
+  const pairs = [...gone];
+  if (!pairs.length) return;
+  const froms = [...new Set(pairs.map((g) => g.from_row_id))];
+  const tos = [...new Set(pairs.map((g) => g.to_row_id))];
+  if (paired) {
+    await tx.execute(sql`delete from row_links l using (select * from unnest(${sql.raw(`array[${pairs.map((g) => `'${g.from_row_id}'`).join(",")}]::uuid[]`)}, ${sql.raw(`array[${pairs.map((g) => `'${g.to_row_id}'`).join(",")}]::uuid[]`)})) as d(f, t) where l.prop_id = ${paired.id} and l.from_row_id = d.t and l.to_row_id = d.f`);
+    await recompute(tx, { id: paired.databasePageId, workspaceId: user.workspaceId }, tos, [paired.id]);
+  }
+  await recompute(tx, { id: prop.databasePageId, workspaceId: user.workspaceId }, froms, [prop.id]);
 }

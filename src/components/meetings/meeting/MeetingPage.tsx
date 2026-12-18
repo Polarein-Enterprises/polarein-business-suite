@@ -12,7 +12,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type RefAttributes } from "react";
-import { cancelMeeting, deleteMeeting, enhanceNotes, getTranscript, requestSummary, sendInvitation, setNotesView, takeOverMeeting, updateMeetingDetails } from "@/server/meeting-actions";
+import { cancelMeeting, completeUpload, copySummaryToPage, deleteMeeting, enhanceNotes, getTranscript, requestSummary, sendInvitation, setNotesView, takeOverMeeting, updateMeetingDetails } from "@/server/meeting-actions";
 import type { NoteBlock } from "@/lib/meetings/enhance";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Segmented } from "@/components/ui/Segmented";
@@ -33,6 +33,7 @@ import { MoveDialog } from "./MoveDialog";
 import { HistoryPanel } from "@/components/page-tools/HistoryPanel";
 import { AskBox } from "@/components/meetings/list/AskBox";
 import { LiveMeeting } from "../live/LiveMeeting";
+import { RecoverRecording } from "../live/RecoverRecording";
 import { ActionItems } from "./ActionItems";
 import { AudioPlayer, Retention, type AudioHandle } from "./Audio";
 import { RsvpBar, TransferOwner } from "./Attendees";
@@ -62,7 +63,7 @@ export function MeetingPage({ view, people, me, initial, teamspaces, consentText
   const header = <Header view={view} me={me} teamspaces={teamspaces} consentText={consentText} notify={show} fail={fail} onChanged={() => router.refresh()} />;
   return (
     <div className="mx-auto w-full max-w-[1200px]">
-      {live ? <LiveMeeting view={view} header={header} fail={fail} /> : <Finished view={view} header={header} people={people} me={me} initial={initial} notify={show} fail={fail} />}
+      {live ? <LiveMeeting view={view} header={header} fail={fail} /> : (<>{view.isOwner ? <RecoverRecording meetingId={view.id} recordingIds={view.recordings.filter((r) => r.kind !== "upload").map((r) => r.id)} /> : null}<Finished view={view} header={header} people={people} me={me} initial={initial} notify={show} fail={fail} /></>)}
       <UndoStatus status={toast} toast />
     </div>
   );
@@ -110,7 +111,8 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged }: 
                 </>
               ) : null}
               <a href={`/meetings/${view.id}/export`} target="_blank" rel="noopener" className={menuItem}>Export PDF…</a>
-              {view.summary && view.scope.summary && view.level === "full" ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>Version history</button> : null}
+              {view.summary && view.scope.summary && (view.level === "full" || view.level === "edit") ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>Version history</button> : null}
+              {view.summary && view.scope.summary && canEdit && view.linkedPage?.id ? <button type="button" onClick={() => void act(copySummaryToPage(view.id), fail).then((r) => r !== undefined && notify(`Added to ${view.linkedPage?.title || "the project page"}`))} className={menuItem}>Add to project page</button> : null}
               {view.summary && view.scope.summary ? <button type="button" onClick={() => setDialog("ask")} className={menuItem}>Ask about this meeting…</button> : null}
               {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void navigator.clipboard.writeText("This meeting is being recorded")} className={menuItem}>Copy recording notice for the call chat</button> : null}
               {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>Add to calendar (.ics)</a> : null}
@@ -245,7 +247,7 @@ function Steps({ view, fail, onChanged }: { view: View; fail: (m: string) => voi
     ...(rec ? [{ label: "Finishing audio", state: (rec.status === "ready" ? "ready" : rec.status === "failed" ? "failed" : "running") as StepState }] : []),
     ...(t ? [{ label: "Finishing transcript", state: (t === "ready" ? "ready" : t === "failed" ? "failed" : "running") as StepState }] : []),
     ...(view.notepad && view.aiConfigured ? [{ label: "Writing your notes", state: view.notepad.enhanceStatus as StepState, retry: () => void act(enhanceNotes(view.id), fail).then(onChanged) }] : []),
-    ...(view.scope.summary && view.aiConfigured ? [{ label: "Writing the summary", state: view.meeting.summaryStatus as StepState, retry: () => void act(requestSummary(view.id, "retry"), fail).then(onChanged) }] : []),
+    ...(view.scope.summary && view.aiConfigured ? [{ label: `Writing the summary${view.meeting.summaryProgress ? ` (${view.meeting.summaryProgress})` : ""}`, state: view.meeting.summaryStatus as StepState, retry: () => void act(requestSummary(view.id, "retry"), fail).then(onChanged) }] : []),
   ].filter((s) => s.state !== "none");
   return (
     <ol className="flex flex-wrap gap-x-6 gap-y-2 text-ink-2" aria-label="Processing">
@@ -362,6 +364,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
       {view.recordings.map((r) => <Retention key={r.id} view={view} rec={r} canManage={view.isOwner || me.isAdmin} onChanged={refresh} fail={fail} />)}
     </div>
   );
+  const failedUpload = view.recordings.find((r) => r.kind === "upload" && r.status === "failed");
   const due = view.recordings.find((r) => r.deleteStatus === "due" && r.audio.length && (view.isOwner || me.isAdmin));
 
   return (
@@ -371,6 +374,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
         {m.status === "failed" ? (
           <p role="alert" className="flex items-center gap-2 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger-ink">
             <IconWarning size={16} /> {m.failureReason ?? "This meeting couldn't be processed."}
+            {failedUpload && view.level === "full" ? <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void act(completeUpload(failedUpload.id), fail).then((r) => r !== undefined && refresh())}>Try again</Button> : null}
           </p>
         ) : null}
         {showSteps ? <Steps view={view} fail={fail} onChanged={refresh} /> : null}
@@ -387,7 +391,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
         {tab === "actions" ? <ActionItems view={view} people={people} startOf={startOf} onJump={jumpTo} notify={notify} fail={fail} /> : null}
         {tab === "transcript" ? <div className="flex h-[70dvh] min-h-[420px] flex-col">{transcriptPanel}</div> : null}
         {tab === "details" ? (
-          <div className="flex max-w-xl flex-col gap-6">
+          <div className="flex flex-col gap-6">
             {m.agenda || m.location || (canEdit && planned) ? <Agenda view={view} canEdit={canEdit} onChanged={refresh} fail={fail} /> : null}
             {m.status !== "cancelled" ? <JoinLink view={view} isAdmin={me.isAdmin} onChanged={refresh} fail={fail} /> : null}
             {m.status !== "cancelled" ? <Notetaker view={view} onChanged={refresh} fail={fail} /> : null}
@@ -433,7 +437,7 @@ function TabBar({ tabs, value, onChange }: { tabs: { id: Tab; label: string }[];
 /** Dial-in number and the schedule options set when the meeting was planned. */
 function Extras({ m }: { m: View["meeting"] }) {
   const o = m.options;
-  const bits = [o.waitingRoom ? "Waiting room on" : null, o.autoTranscribe ? "Asks to start transcribing" : null, o.reminderMinutes ? `Reminder ${o.reminderMinutes >= 1440 ? "1 day" : `${o.reminderMinutes} min`} before` : null, o.seriesId ? "Part of a repeating series" : null].filter(Boolean);
+  const bits = [o.waitingRoom ? "Waiting room on" : null, o.autoTranscribe ? "Transcribes automatically" : null, o.reminderMinutes ? `Reminder ${o.reminderMinutes >= 1440 ? "1 day" : `${o.reminderMinutes} min`} before` : null, o.seriesId ? "Part of a repeating series" : null].filter(Boolean);
   return (
     <>
       {m.dialIn ? <p className="text-base text-ink">Dial-in: {m.dialIn}</p> : null}
@@ -457,7 +461,7 @@ function Agenda({ view, canEdit, onChanged, fail }: { view: View; canEdit: boole
       </div>
     );
   return (
-    <div className="flex max-w-2xl flex-col gap-4">
+    <div className="flex flex-col gap-4">
       <Extras m={m} />
       <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-2">
         Agenda
@@ -486,6 +490,8 @@ function NotesTab({ view, onJump, onChanged, fail }: { view: View; onJump: (segI
     if ((await act(enhanceNotes(view.id), fail)) !== undefined) onChanged();
   };
   const busy = n.enhanceStatus === "queued" || n.enhanceStatus === "running";
+  const notesOnly = view.meeting.status === "not_recorded";
+  const hasText = JSON.stringify(n.content ?? []).includes('"text":"');
   const stale = Boolean(n.enhancedContent) && n.enhancedFromVersion !== null && version > n.enhancedFromVersion;
   return (
     <section aria-label="Notes" className="flex flex-col gap-3">
@@ -497,7 +503,8 @@ function NotesTab({ view, onJump, onChanged, fail }: { view: View; onJump: (segI
         )}
         <span className="ml-auto flex items-center gap-2 text-sm text-ink-3">
           {busy ? <><span className="size-2 animate-pulse rounded-full bg-accent" />Writing your enhanced notes…</> : null}
-          {!busy && view.aiConfigured && view.meeting.status !== "processing" && view.meeting.status !== "not_recorded" && (n.enhanceStatus === "failed" || n.enhanceStatus === "none") ? <Button size="sm" variant="secondary" onClick={() => void enhance()}>Enhance my notes</Button> : null}
+          {!busy && view.aiConfigured && view.meeting.status !== "processing" && (n.enhanceStatus === "failed" || n.enhanceStatus === "none") ? <Button size="sm" variant="secondary" onClick={() => void enhance()}>Enhance my notes</Button> : null}
+          {!busy && notesOnly && view.aiConfigured && view.scope.summary && hasText && view.meeting.summaryStatus !== "queued" && view.meeting.summaryStatus !== "running" ? <Button size="sm" variant="secondary" onClick={() => void act(requestSummary(view.id, "regenerate"), fail).then((r) => r !== undefined && onChanged())}>Summarize my notes</Button> : null}
           {!busy && stale && view.aiConfigured ? <Button size="sm" variant="ghost" onClick={() => setConfirmAgain(true)}>Enhance again</Button> : null}
         </span>
       </div>

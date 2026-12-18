@@ -29,6 +29,7 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
   const { workspaces, users, meetings, meetingAttendees, transcriptSegments, transcripts, pages } = schema;
   const tag = `zz-nt-${Date.now()}`;
   const [ws] = await db.insert(workspaces).values({ name: `ZZ ${tag}`, settings: { meetings: { notetakerEnabled: true } } }).returning(); // off by default: these tests switch it on
+  process.env.MEETINGS_JOBS_WORKSPACE = ws.id; // every tick below is scoped to ws.id too: a real workspace's meeting is never touched
 
   // The fake bot service: what it was asked, and what it answers.
   const fake = {
@@ -55,9 +56,9 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
 
   try {
     delete process.env.VEXA_API_URL;
-    assert.deepEqual(await nt.notetakerTick(new Date()), { dispatched: 0, polled: 0 }, "no bot service on this server: the tick does nothing");
+    assert.deepEqual(await nt.notetakerTick(new Date(), ws.id), { dispatched: 0, polled: 0 }, "no bot service on this server: the tick does nothing");
     process.env.VEXA_API_URL = "http://127.0.0.1:1"; // the fake adapter below never calls it
-    await nt.notetakerTick(new Date()); // bots left over from an earlier run are sent away first
+    await nt.notetakerTick(new Date(), ws.id); // bots left over from an earlier run are sent away first
     const [owner] = await db.insert(users).values({ workspaceId: ws.id, email: `owner-${tag}@example.com`, name: "Owner Person", role: "admin" }).returning();
     const [ana] = await db.insert(users).values({ workspaceId: ws.id, email: `ana-${tag}@example.com`, name: "Ana Rao", role: "member" }).returning();
     const base = Date.now() + 3600_000; // an hour from now: every tick below passes its own "now"
@@ -84,9 +85,9 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     const far = await plan({ title: "tomorrow", startsInMs: 24 * 3600_000 });
 
     // Timing and exclusions
-    assert.deepEqual(await nt.notetakerTick(at(-5 * 60_000)), { dispatched: 0, polled: 0 }, "five minutes early: nothing");
+    assert.deepEqual(await nt.notetakerTick(at(-5 * 60_000), ws.id), { dispatched: 0, polled: 0 }, "five minutes early: nothing");
     assert.equal(fake.joins.length, 0);
-    const first = await nt.notetakerTick(closeTo(0));
+    const first = await nt.notetakerTick(closeTo(0), ws.id);
     assert.equal(first.dispatched, 1, "only the due, online, switched-on meeting");
     assert.equal(fake.joins.length, 1);
     assert.equal(fake.joins[0].name, "Polarein Notetaker");
@@ -96,12 +97,12 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     assert.equal(s1?.state, "requested");
     assert.ok(s1?.announcedAt, "the PBS meeting records that the notetaker was announced");
     assert.deepEqual(s1?.ref, { platform: "jitsi", nativeId: "zz-1" });
-    await nt.notetakerTick(closeTo(1000));
+    await nt.notetakerTick(closeTo(1000), ws.id);
     assert.equal(fake.joins.length, 1, "never sent twice");
 
     // States: lobby -> in call, the meeting becomes the bot's recording, lines are saved
     fake.status = { state: "lobby" };
-    await nt.notetakerTick(closeTo(2000));
+    await nt.notetakerTick(closeTo(2000), ws.id);
     assert.equal((await state(a))?.state, "lobby");
     assert.equal((await row(a)).status, "scheduled");
     const [anaA] = await db.insert(meetingAttendees).values({ meetingId: a, userId: ana.id, displayName: "Ana Rao", addedBy: owner.id }).returning();
@@ -111,8 +112,8 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
       { speaker: "Visitor Vik", text: "Hello all.", startMs: 4000, endMs: 5000 },
       { speaker: "", text: "Unattributed line.", startMs: 6000, endMs: 7000 },
     ];
-    await nt.notetakerTick(closeTo(3000));
-    await nt.notetakerTick(closeTo(4000)); // the same lines again: saved once
+    await nt.notetakerTick(closeTo(3000), ws.id);
+    await nt.notetakerTick(closeTo(4000), ws.id); // the same lines again: saved once
     const m = await row(a);
     assert.equal(m.status, "recording");
     assert.match(m.consentText ?? "", /Polarein Notetaker joined the call as a visible participant/);
@@ -132,28 +133,55 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     // The meeting ends: the bot left on its own
     fake.lines.push({ speaker: "Ana Rao", text: "Bye.", startMs: 9000, endMs: 9500 });
     fake.status = { state: "left" };
-    await nt.notetakerTick(closeTo(5000));
+    await nt.notetakerTick(closeTo(5000), ws.id);
     assert.equal((await state(a))?.state, "left");
     assert.equal((await row(a)).status, "processing", "the meeting is stopped and goes on to its summary");
     assert.equal((await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, t.id))).length, 4);
+
+    // Real end: a call that runs past its planned end is not cut, and one that ends early stops at once
+    reset();
+    const long = await plan({ title: "runs long", options: { autoTranscribe: true } }); // autoTranscribe alone asks for the bot (the organisation default is also on here)
+    await nt.notetakerTick(closeTo(0), ws.id);
+    fake.status = { state: "active" };
+    fake.lines = [{ speaker: "Ana Rao", text: "Still talking.", startMs: 1000, endMs: 2000 }];
+    await nt.notetakerTick(closeTo(1000), ws.id);
+    await nt.notetakerTick(at(45 * 60_000), ws.id); // 15 minutes after the planned end, bot still in the call
+    assert.equal((await row(long)).status, "recording", "not stopped at the planned end");
+    fake.status = { state: "left" };
+    await nt.notetakerTick(at(46 * 60_000), ws.id);
+    assert.equal((await row(long)).status, "processing", "stopped when the call really ended");
+    assert.ok((await row(long)).endedAt, "ended time is recorded");
+    const [note] = await db.select().from(schema.notifications).where(eq(schema.notifications.pageId, long));
+    assert.ok(note, "the owner is told in the app");
+    await nt.notetakerTick(at(47 * 60_000), ws.id);
+    assert.equal(fake.joins.length, 1, "never a second bot after the end " + JSON.stringify(fake.joins));
+    const early = await plan({ title: "ends early" });
+    reset();
+    await nt.notetakerTick(closeTo(0), ws.id);
+    fake.status = { state: "active" };
+    fake.lines = [{ speaker: "Ana Rao", text: "Quick one.", startMs: 1000, endMs: 2000 }];
+    await nt.notetakerTick(closeTo(1000), ws.id);
+    fake.status = { state: "left" };
+    await nt.notetakerTick(at(5 * 60_000), ws.id); // planned end is 30 minutes in
+    assert.equal((await row(early)).status, "processing", "stopped long before the planned end");
 
     // Retries
     reset();
     const r = await plan({ title: "retry" });
     fake.joinError = new Error("The notetaker service refused the join (500).");
-    await nt.notetakerTick(closeTo(0));
+    await nt.notetakerTick(closeTo(0), ws.id);
     let s = await state(r);
     assert.equal(s?.state, "failed");
     assert.equal(s?.attempts, 1);
     assert.match(s?.error ?? "", /refused/);
-    await nt.notetakerTick(closeTo(10_000));
+    await nt.notetakerTick(closeTo(10_000), ws.id);
     assert.equal(fake.joins.length, 1, "waits before trying again");
-    await nt.notetakerTick(closeTo(70_000));
+    await nt.notetakerTick(closeTo(70_000), ws.id);
     assert.equal(fake.joins.length, 2);
-    await nt.notetakerTick(closeTo(140_000));
+    await nt.notetakerTick(closeTo(140_000), ws.id);
     assert.equal(fake.joins.length, 3);
     assert.equal((await state(r))?.attempts, MAX_AUTO_TRIES);
-    await nt.notetakerTick(closeTo(300_000));
+    await nt.notetakerTick(closeTo(300_000), ws.id);
     assert.equal(fake.joins.length, 3, "gives up after three tries");
     fake.joinError = null;
     await nt.retryNotetaker(owner, r); // the person's Retry works at once
@@ -166,70 +194,93 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     await nt.removeNotetaker(owner, r);
     assert.equal(fake.leaves, 1);
     assert.equal((await state(r))?.state, "removed");
-    await nt.notetakerTick(closeTo(400_000));
+    await nt.notetakerTick(closeTo(400_000), ws.id);
     assert.equal(fake.joins.length, 4);
 
     // A service that isn't set up is not retried by itself; Retry says why when it is still not
     reset();
     const u = await plan({ title: "unavailable" });
     fake.joinError = new bot.BotUnavailable("The notetaker service isn't set up on this server.");
-    await nt.notetakerTick(closeTo(0));
+    await nt.notetakerTick(closeTo(0), ws.id);
     assert.equal((await state(u))?.attempts, MAX_AUTO_TRIES);
-    await nt.notetakerTick(closeTo(200_000));
+    await nt.notetakerTick(closeTo(200_000), ws.id);
     assert.equal(fake.joins.length, 1);
 
     // The switch: off removes a waiting bot, on lets the scheduler send one
     reset();
     const sw = await plan({ title: "switch" });
-    await nt.notetakerTick(closeTo(0));
+    await nt.notetakerTick(closeTo(0), ws.id);
     fake.status = { state: "lobby" };
-    await nt.notetakerTick(closeTo(1000));
+    await nt.notetakerTick(closeTo(1000), ws.id);
     await nt.setMeetingNotetaker(owner, sw, false);
     assert.equal(fake.leaves, 1);
     assert.equal((await state(sw))?.state, "removed");
     assert.equal((await row(sw)).options.notetaker, false);
     await nt.setMeetingNotetaker(owner, sw, true);
     assert.equal(await state(sw), null, "switching on again clears a removed bot");
-    await nt.notetakerTick(closeTo(2000));
+    await nt.notetakerTick(closeTo(2000), ws.id);
     assert.equal(fake.joins.length, 2);
 
     // Cancelled or trashed meetings send the bot away; one that never gets in gives up after the end
     reset();
     const c = await plan({ title: "cancel" });
-    await nt.notetakerTick(closeTo(0));
+    await nt.notetakerTick(closeTo(0), ws.id);
     fake.status = { state: "lobby" };
     await svc.cancelMeeting(owner, c);
-    await nt.notetakerTick(closeTo(1000));
+    await nt.notetakerTick(closeTo(1000), ws.id);
     assert.equal(fake.leaves, 1);
     assert.equal((await state(c))?.state, "left");
     reset();
     const late = await plan({ title: "never admitted" });
-    await nt.notetakerTick(closeTo(0));
+    await nt.notetakerTick(closeTo(0), ws.id);
     fake.status = { state: "lobby" };
-    await nt.notetakerTick(at(30 * 60_000 + 16 * 60_000));
+    await nt.notetakerTick(at(30 * 60_000 + 16 * 60_000), ws.id);
     assert.equal((await state(late))?.state, "failed");
     assert.match((await state(late))?.error ?? "", /ended before/);
 
     // Someone already records in the browser: the bot joins as a presence only and saves no second transcript
     reset();
     const human = await plan({ title: "human records" });
-    await nt.notetakerTick(closeTo(0));
+    await nt.notetakerTick(closeTo(0), ws.id);
     await svc.beginScheduledMeeting(owner, human, { mode: "online", consent: true });
     fake.status = { state: "active" };
     fake.lines = [{ speaker: "Ana Rao", text: "From the bot.", startMs: 1000, endMs: 2000 }];
-    await nt.notetakerTick(closeTo(1000));
+    await nt.notetakerTick(closeTo(1000), ws.id);
     const hs = await state(human);
     assert.equal(hs?.state, "in_call");
     assert.equal(hs?.capture, false);
     const [ht] = await db.select().from(transcripts).where(eq(transcripts.meetingId, human));
     assert.equal((await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, ht.id))).length, 0);
+
+    // Start now with a link: one bot at once when wanted, none when the switch is off; "Send notetaker now" is idempotent.
+    await svc.stopMeeting(owner, human, "user"); // one live recording per person
+    reset();
+    const live = await svc.startMeeting(owner, { title: "ZZ start now", mode: "online", platform: "jitsi", attendees: [], consent: true });
+    assert.equal(fake.joins.length, 1, "Start now with a link and the notetaker wanted sends one bot");
+    assert.equal((await state(live.meetingId))?.state, "requested");
+    await svc.stopMeeting(owner, live.meetingId, "user");
+    reset();
+    const quiet = await svc.startMeeting(owner, { title: "ZZ start now off", mode: "online", platform: "jitsi", attendees: [], consent: true, options: { notetaker: false } });
+    assert.equal(fake.joins.length, 0, "switch off: no bot");
+    await nt.retryNotetaker(owner, quiet.meetingId); // "Send notetaker now"
+    await nt.retryNotetaker(owner, quiet.meetingId).catch(() => undefined);
+    assert.equal(fake.joins.length, 1, "sent once, a second press sends nothing");
+    await svc.stopMeeting(owner, quiet.meetingId, "user");
+
+    // Guard: a tick scoped to another workspace never touches this workspace's due meeting.
+    reset();
+    const guarded = await plan({ title: "other workspace tick" });
+    const [other] = await db.insert(workspaces).values({ name: `ZZ ${tag}-other` }).returning();
+    assert.deepEqual(await nt.notetakerTick(closeTo(0), other.id), { dispatched: 0, polled: 0 });
+    assert.equal(fake.joins.length, 0);
+    assert.equal(await state(guarded), null);
   } finally {
     // Scratch data: the meetings' pages go to the Trash, the scratch workspace stays marked "ZZ".
     const ids = (await db.select({ id: meetings.id }).from(meetings).where(eq(meetings.workspaceId, ws.id))).map((x) => x.id);
     for (const id of ids) await db.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, id));
     const trashed = await db.select({ d: pages.deletedAt }).from(pages).where(eq(pages.workspaceId, ws.id));
     assert.ok(trashed.every((p) => p.d), "every scratch page is trashed");
-    await nt.notetakerTick(new Date()); // a trashed meeting sends its bot away
+    await nt.notetakerTick(new Date(), ws.id); // a trashed meeting sends its bot away
     bot.setBotAdapter(null);
   }
 });

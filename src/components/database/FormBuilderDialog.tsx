@@ -29,6 +29,31 @@ function Field({ id, label, children }: { id: string; label: string; children: R
   );
 }
 
+function PeoplePick({ label, people, value, onChange, disabled, max }: { label: string; people: { id: string; name: string }[]; value: string[]; onChange: (v: string[]) => void; disabled: boolean; max: number }) {
+  return (
+    <div className="grid gap-1.5">
+      <span className="text-xs font-medium text-ink-3">{label} ({value.length}/{max})</span>
+      <div role="group" aria-label={label} className="flex flex-wrap gap-1">
+        {people.map((u) => {
+          const on = value.includes(u.id);
+          return (
+            <button
+              key={u.id}
+              type="button"
+              disabled={disabled || (!on && value.length >= max)}
+              aria-pressed={on}
+              onClick={() => onChange(on ? value.filter((x) => x !== u.id) : [...value, u.id])}
+              className={cx("h-7 rounded-sm border px-2 text-sm font-medium transition-colors disabled:opacity-45", on ? "border-accent bg-accent-soft text-ink" : "border-line-strong bg-surface-raised text-ink-2 shadow-xs hover:bg-hover hover:text-ink")}
+            >
+              {u.name}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function FormsDialog({
   databaseId,
   props,
@@ -49,6 +74,7 @@ export function FormsDialog({
   const readOnly = notEditor || !canManage;
   const [choices, setChoices] = useState<{ people: { id: string; name: string }[]; templates: { id: string; name: string }[] }>({ people: [], templates: [] });
   const [dragId, setDragId] = useState<string | null>(null);
+  const [note, setNote] = useState("");
 
   const load = () => {
     void listDatabaseForms(databaseId).then((r) => {
@@ -62,6 +88,10 @@ export function FormsDialog({
     });
   };
 
+  // The new-item chooser's "Form" lands on /p/<id>?forms: open straight into the builder.
+  useEffect(() => {
+    if (new URLSearchParams(location.search).has("forms")) setOpen(true);
+  }, []);
   useEffect(() => {
     if (open) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -76,6 +106,7 @@ export function FormsDialog({
     : [];
 
   const patchLocal = (id: string, patch: Partial<DatabaseForm>) => {
+    setNote("");
     setForms((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
   };
 
@@ -96,8 +127,12 @@ export function FormsDialog({
         maxSubmissions: f.maxSubmissions,
         rowTemplateId: f.rowTemplateId,
         notifyUserIds: f.notifyUserIds,
-      });
-      if (!r.ok) alert(r.error);
+        chosenUserIds: f.chosenUserIds,
+        opensAt: f.opensAt,
+        opensRepeat: f.opensAt ? f.opensRepeat : null,
+      }).catch(() => ({ ok: false as const, error: "Couldn't save. Check your connection and try again." }));
+      setNote(r.ok ? "Saved" : r.error);
+      if (r.ok) setTimeout(() => setNote(""), 2500);
     });
   };
 
@@ -222,12 +257,31 @@ export function FormsDialog({
             <div className="grid gap-3 border-t border-line pt-3">
               <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-ink-2">
                 <Segmented label="Status" value={active.status} onChange={(status) => patchLocal(active.id, { status })} options={[{ value: "draft", label: "Draft", disabled: readOnly }, { value: "open", label: "Open", disabled: readOnly }, { value: "closed", label: "Closed", disabled: readOnly }]} />
+                {active.status === "open" && active.maxSubmissions !== null && active.submissionsCount >= active.maxSubmissions ? (
+                  <span className="text-sm text-warning-ink">Closed (answer limit reached)</span>
+                ) : active.status === "open" && active.acceptUntil && new Date(active.acceptUntil) <= new Date() ? (
+                  <span className="text-sm text-warning-ink">Closed (date passed)</span>
+                ) : null}
                 <Segmented
                   label="Who can open it"
                   value={active.access}
                   onChange={(a) => patchLocal(active.id, { access: a })}
-                  options={[{ value: "members", label: "Signed-in people", disabled: readOnly }, { value: "public", label: "Anyone with the link", disabled: readOnly }]}
+                  options={[{ value: "members", label: "Signed-in people", disabled: readOnly }, { value: "chosen", label: "Chosen people", disabled: readOnly }, { value: "public", label: "Anyone with the link", disabled: readOnly }]}
                 />
+              </div>
+              {active.access === "chosen" ? <PeoplePick label="Chosen people" people={choices.people} value={active.chosenUserIds} onChange={(v) => patchLocal(active.id, { chosenUserIds: v })} disabled={readOnly} max={100} /> : null}
+              <div className="grid grid-cols-2 gap-3">
+                <Field id="fb-opens" label="Opens">
+                  <input id="fb-opens" type="datetime-local" disabled={readOnly} value={active.opensAt ? toLocalInput(active.opensAt) : ""} onChange={(e) => patchLocal(active.id, e.target.value ? { opensAt: new Date(e.target.value).toISOString() } : { opensAt: null, opensRepeat: null })} className={inputClass} />
+                </Field>
+                <Field id="fb-repeat" label="Repeat">
+                  <select id="fb-repeat" disabled={readOnly || !active.opensAt} value={active.opensRepeat ?? ""} onChange={(e) => patchLocal(active.id, { opensRepeat: (e.target.value || null) as DatabaseForm["opensRepeat"] })} className={selectClass}>
+                    <option value="">Never</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                  </select>
+                </Field>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <Field id="fb-until" label="Close on">
@@ -245,26 +299,7 @@ export function FormsDialog({
                   ))}
                 </select>
               </Field>
-              <div className="grid gap-1.5">
-                <span className="text-xs font-medium text-ink-3">Tell these people ({active.notifyUserIds.length}/20)</span>
-                <div role="group" aria-label="Tell these people" className="flex flex-wrap gap-1">
-                  {choices.people.map((u) => {
-                    const on = active.notifyUserIds.includes(u.id);
-                    return (
-                      <button
-                        key={u.id}
-                        type="button"
-                        disabled={readOnly || (!on && active.notifyUserIds.length >= 20)}
-                        aria-pressed={on}
-                        onClick={() => patchLocal(active.id, { notifyUserIds: on ? active.notifyUserIds.filter((x) => x !== u.id) : [...active.notifyUserIds, u.id] })}
-                        className={cx("h-7 rounded-sm border px-2 text-sm font-medium transition-colors disabled:opacity-45", on ? "border-accent bg-accent-soft text-ink" : "border-line-strong bg-surface-raised text-ink-2 shadow-xs hover:bg-hover hover:text-ink")}
-                      >
-                        {u.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <PeoplePick label="Tell these people" people={choices.people} value={active.notifyUserIds} onChange={(v) => patchLocal(active.id, { notifyUserIds: v })} disabled={readOnly} max={20} />
               <label className="flex items-center gap-2 text-sm text-ink-2">
                 <input type="checkbox" disabled={readOnly} checked={active.notifyOwners} onChange={(e) => patchLocal(active.id, { notifyOwners: e.target.checked })} className={checkClass} />
                 Notify table owners on submit
@@ -380,7 +415,8 @@ export function FormsDialog({
             </div>
 
             {!readOnly ? (
-              <div className="flex justify-end pt-1">
+              <div className="flex items-center justify-end gap-3 pt-1">
+                {note ? <span role="status" className={cx("text-sm", note === "Saved" ? "text-success-ink" : "text-danger-ink")}>{note}</span> : null}
                 <Button variant="primary" disabled={pending} onClick={() => saveForm(active)}>
                   {pending ? "Saving…" : "Save form"}
                 </Button>

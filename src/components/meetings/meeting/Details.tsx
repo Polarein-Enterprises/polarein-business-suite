@@ -93,8 +93,7 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
       <Dialog
         open={pendingType !== null}
         onOpenChange={(o) => !o && setPendingType(null)}
-        title="Also change the note sections?"
-        description="Switching replaces the sections the AI notes are written in. Your own notes are never changed."
+        title={<span title="Switching replaces the sections the AI notes are written in. Your own notes are never changed.">Also change the note sections?</span>}
         footer={
           <>
             <Button variant="ghost" onClick={() => setPendingType(null)}>Cancel</Button>

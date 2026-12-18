@@ -10,7 +10,7 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast } from "@/lib/access";
-import { FORM_CLOSED, formIsOpen, formUpdateSchema, isFormEligibleProp, type FormFieldConfig } from "@/lib/forms";
+import { FORM_CLOSED, formIsOpen, formUpdateSchema, isFormEligibleProp, type FormAccess, type FormFieldConfig } from "@/lib/forms";
 import type { Prop } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
@@ -56,7 +56,10 @@ export type DatabaseForm = {
   enabled: boolean;
   notifyOwners: boolean;
   name: string;
-  access: "members" | "public";
+  access: FormAccess;
+  chosenUserIds: string[];
+  opensAt: string | null;
+  opensRepeat: "daily" | "weekly" | "monthly" | null;
   status: "draft" | "open" | "closed";
   submitLabel: string;
   redirectUrl: string | null;
@@ -79,6 +82,9 @@ const toForm = (r: typeof databaseForms.$inferSelect, showToken: boolean): Datab
   notifyOwners: r.notifyOwners,
   name: r.name,
   access: r.access,
+  chosenUserIds: r.chosenUserIds,
+  opensAt: r.opensAt?.toISOString() ?? null,
+  opensRepeat: r.opensRepeat,
   status: r.status,
   submitLabel: r.submitLabel,
   redirectUrl: r.redirectUrl,
@@ -145,11 +151,14 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
       const [t] = await db.select({ id: rowTemplates.id }).from(rowTemplates).where(and(eq(rowTemplates.id, parsed.rowTemplateId), eq(rowTemplates.databasePageId, form.databasePageId)));
       if (!t) throw new AppError("VALIDATION", "That template isn't on this table.");
     }
-    if (parsed.notifyUserIds?.length) {
+    const picked = [...(parsed.notifyUserIds ?? []), ...(parsed.chosenUserIds ?? [])];
+    if (picked.length) {
       const found = await db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true)));
       const ok = new Set(found.map((u) => u.id));
-      if (parsed.notifyUserIds.some((id) => !ok.has(id))) throw new AppError("VALIDATION", "Pick people from this workspace.");
+      if (picked.some((id) => !ok.has(id))) throw new AppError("VALIDATION", "Pick people from this workspace.");
     }
+    if (parsed.opensAt && parsed.opensAt !== form.opensAt?.toISOString() && new Date(parsed.opensAt) <= new Date()) throw new AppError("VALIDATION", "Pick an opening time in the future.");
+    if (parsed.opensRepeat && !(parsed.opensAt ?? form.opensAt)) throw new AppError("VALIDATION", "Set an opening time to repeat.");
     await db
       .update(databaseForms)
       .set({
@@ -168,6 +177,9 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
         ...(parsed.maxSubmissions !== undefined ? { maxSubmissions: parsed.maxSubmissions } : {}),
         ...(parsed.rowTemplateId !== undefined ? { rowTemplateId: parsed.rowTemplateId } : {}),
         ...(parsed.notifyUserIds !== undefined ? { notifyUserIds: parsed.notifyUserIds } : {}),
+        ...(parsed.chosenUserIds !== undefined ? { chosenUserIds: parsed.chosenUserIds } : {}),
+        ...(parsed.opensAt !== undefined ? { opensAt: parsed.opensAt ? new Date(parsed.opensAt) : null, ...(parsed.opensAt ? {} : { opensRepeat: null }) } : {}),
+        ...(parsed.opensRepeat !== undefined && parsed.opensAt !== null ? { opensRepeat: parsed.opensRepeat } : {}),
         updatedAt: new Date(),
       })
       .where(eq(databaseForms.id, form.id));
@@ -227,7 +239,7 @@ export type PublicFormResult =
       submitLabel: string;
       redirectUrl: string | null;
       tableTitle: string;
-      access: "members" | "public";
+      access: FormAccess;
       people: { id: string; name: string }[];
       fields: { config: FormFieldConfig; prop: Prop }[];
     };
@@ -244,10 +256,12 @@ export async function loadPublicForm(token: string): Promise<PublicFormResult> {
   const closed: PublicFormResult = { state: "closed", message: FORM_CLOSED };
   if (!formIsOpen(row.form, { tableDeleted: Boolean(row.table.deletedAt) })) return closed;
   let viewer: CurrentUser | null = null;
-  if (row.form.access === "members") {
+  if (row.form.access !== "public") {
     viewer = await getSignedInUser();
     if (!viewer) return { state: "signin" };
-    if (viewer.workspaceId !== row.table.workspaceId || !(await pageAccess(viewer, row.table.id))?.level) return { state: "missing" };
+    if (viewer.workspaceId !== row.table.workspaceId) return { state: "missing" };
+    // Chosen people were picked by someone with Full access, so they need no access to the table itself.
+    if (row.form.access === "chosen" ? !row.form.chosenUserIds.includes(viewer.id) : !(await pageAccess(viewer, row.table.id))?.level) return { state: "missing" };
   } else {
     // Same rule as the submit route: rows go in as the form's creator, so the form closes when they can't edit.
     const [creator] = await db.select().from(users).where(eq(users.id, row.form.createdBy));

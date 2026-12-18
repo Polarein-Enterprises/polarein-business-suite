@@ -18,7 +18,6 @@ import { menuClass } from "@/components/database/AddMenu";
 import { PageMenuItems, TeamspaceMenuItems, type Prim } from "./RowMenus";
 import { IconButton } from "@/components/ui/Button";
 import { IconArrowUpRight, IconChevronRight, IconDashboard, IconMore, IconPage, IconPlus, IconTable } from "@/components/ui/icons";
-import { AddMenu } from "@/components/database/AddMenu";
 import { cx } from "@/components/ui/cx";
 import { TeamspaceDropTarget } from "@/components/people/TeamspaceDropTarget";
 import { DragCard, handles, isDragging, noNativeDrag, useDnd, type DragData } from "@/components/dnd/DndProvider";
@@ -562,6 +561,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
         ts={{ id: info.id, name, canManage: info.canManage }}
         isAdmin={isAdmin}
         href={href}
+        showProgress={showProgress}
         onRename={() => (handoff(), setRenaming(true))}
         onIcon={() => (handoff(), setIconOpen(true))}
         onLeave={() => {
@@ -658,11 +658,9 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
                 <IconArrowUpRight size={14} />
               </Link>
             ) : null}
-            <AddMenu
-              teamspaceId={teamspaceId}
-              showProgress={showProgress}
-              trigger={<IconButton label={`Add to ${label}`} noTooltip icon={<IconPlus size={14} />} size="sm" className={ACTION_BTN} />}
-            />
+            <Link href={teamspaceId ? `/new?teamspace=${teamspaceId}` : "/new"} aria-label={`Add to ${label}`} className={cx(ACTION_BTN, "grid place-items-center")}>
+              <IconPlus size={14} />
+            </Link>
           </span>
         </div>
   );
@@ -909,7 +907,9 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
           </DM.Root>
           {/* A dashboard shows widgets, not subpages, so it gets no "+". */}
           {node.kind === "dashboard" ? null : node.kind !== "database" ? (
-            <AddMenu parentId={node.id} onCreated={() => toggle(node.id, true)} trigger={<IconButton label="Add inside" noTooltip icon={<IconPlus size={14} />} size="sm" className={ACTION_BTN} />} />
+            <Link href={`/new?parent=${node.id}`} aria-label="Add inside" onClick={() => toggle(node.id, true)} className={cx(ACTION_BTN, "grid place-items-center")}>
+              <IconPlus size={14} />
+            </Link>
           ) : (
           <IconButton
             label="Add a row"
