@@ -22,7 +22,7 @@ import { CoverHero, HeroControls, PageCover, randomGalleryCover, type CoverValue
 import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButton";
 import { PageMenu, type SetOption } from "@/components/page-tools/PageMenu";
 import { PagePresence } from "@/components/page-tools/PagePresence";
-import { PageStats } from "@/components/page-tools/PageStats";
+import { PageStats, crumbMeta, headerHoverRow } from "@/components/page-tools/PageStats";
 import { SELECT_ALL_BLOCKS_EVENT, titleStep } from "@/lib/select-all";
 import { shareTitle, useLiveTitle } from "@/lib/live-page";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
@@ -42,7 +42,7 @@ function Crumbs({ home, crumbs, title }: { home: { name: string; iconEmoji: stri
   const sep = <span className="shrink-0 text-ink-4">/</span>;
   // Phones: one line that truncates, without the page's own title (the top bar shows it).
   return (
-    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-0.5 text-sm text-ink-3 min-[768px]:flex-wrap">
+    <nav aria-label="Breadcrumb" className="-ml-1 flex min-w-0 items-center gap-0.5 text-sm text-ink-3 min-[768px]:flex-wrap">
       <Link href={home.href} className="inline-flex min-w-0 max-w-48 items-center gap-1 rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
         <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} />
         <span className="truncate">{home.name}</span>
@@ -297,7 +297,7 @@ function PageViewInner({
       onCut={copyOff ? (e) => e.preventDefault() : undefined}
       onDragStart={copyOff ? (e) => e.preventDefault() : undefined}
     >
-      <div className={cx("mx-auto flex w-full items-center gap-2", width)}>
+      <div className={cx("relative mx-auto flex w-full items-center gap-2 max-sm:-my-1", width)}>
         <Crumbs home={home} crumbs={crumbs} title={title} />
         <span className="ml-auto flex items-center gap-1">
           {opts.locked && canEdit ? (
@@ -306,6 +306,7 @@ function PageViewInner({
             </Button>
           ) : null}
           {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
+          {canEdit ? <PageStats pageId={page.id} className={crumbMeta} /> : null}
           <PageModeToggle />
           <ShareButton pageId={page.id} />
           {/* Phones: Favorites live in the ⋯ menu, so the row keeps to one line. Send is only in the ⋯ menu. */}
@@ -325,7 +326,7 @@ function PageViewInner({
         </div>
       ) : null}
       {cover.url ? (
-        <div className="mt-4">
+        <div className={cx("mt-4", canEdit && "max-sm:mt-8")}>
           <PageCover
             pageId={page.id}
             cover={cover}
@@ -336,18 +337,18 @@ function PageViewInner({
           />
         </div>
       ) : null}
-      <article className={cx("mx-auto flex w-full flex-col gap-6", width)}>
-        <header className={cx("group/header relative flex flex-col gap-3 max-[767px]:pointer-coarse:pl-3", cover.url ? "pt-6" : "pt-10")}>
+      <article className={cx("mx-auto flex w-full flex-col gap-4 max-sm:gap-3", width)}>
+        <header className={cx("group/header relative flex flex-col gap-3 max-[767px]:pointer-coarse:pl-3", cover.url && "pt-2")}>
+          {/* These sit in the gap between the breadcrumb row and the title (always 28px), so they never add a line. */}
+          <div className={headerHoverRow}>
           {locked ? (
             atLeast(level, "comment") && !opts.locked && !opts.showComments ? (
-              <div className="pointer-events-none -ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:pointer-events-auto group-hover/header:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:order-last pointer-coarse:opacity-100">
                 <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
                   Add comment
                 </Button>
-              </div>
             ) : null
           ) : (
-            <div className="-ml-2.5 flex h-7 items-center gap-1 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:order-last pointer-coarse:opacity-100">
+            <>
               {icon ? null : (
                 <span className="ml-2.5">
                   <IconPicker value={null} onChange={(v) => (setIcon(v), start(async () => void (await updatePageMeta(page.id, { iconEmoji: v }))))} />
@@ -364,8 +365,9 @@ function PageViewInner({
                   Add comment
                 </Button>
               )}
-            </div>
+            </>
           )}
+          </div>
           {/* Icon and title: below the cover, or dragged onto it (by the grip or the icon) like a hero banner. */}
           <CoverHero slot={coverSlot} cover={cover.url} pos={opts.heroPos} editable={!locked} onChange={(p) => setOption("heroPos", p)} onCoverClassName="w-[min(720px,calc(100%-32px))]">
             <div className="flex w-full items-start gap-3">
@@ -410,7 +412,6 @@ function PageViewInner({
             </div>
           </CoverHero>
           {titleLock ? <p className="text-sm text-ink-3">This title comes from {titleLock.from}. {titleLock.raw ? "Showing the unformatted values. " : ""}Edit it there.</p> : null}
-          {canEdit ? <PageStats pageId={page.id} /> : null}
           {opts.showBacklinks ? <Backlinks links={backlinks} /> : null}
         </header>
         {properties && opts.showProperties ? <div inert={!editing || undefined}>{properties}</div> : null}

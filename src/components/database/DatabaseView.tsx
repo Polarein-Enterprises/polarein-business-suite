@@ -43,6 +43,7 @@ import { CommentsButton } from "@/components/editor/CommentsButton";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendHost } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
+import { PageStats, crumbMeta, headerHoverRow } from "@/components/page-tools/PageStats";
 import { PageModeProvider, PageModeToggle, usePageMode } from "@/components/page/PageMode";
 import { itemClass, menuClass } from "./AddMenu";
 import { NewRowButton } from "./BulkAddDialog";
@@ -321,7 +322,7 @@ function DatabaseViewInner({
   const View = VIEW_COMPONENTS[spec.type] ?? TableView;
 
   return (
-    <article data-page-width={wide ? "full" : undefined} className="flex flex-col gap-6">
+    <article data-page-width={wide ? "full" : undefined} className="flex flex-col gap-4 max-sm:gap-3">
       <Header
         page={page}
         home={home}
@@ -346,10 +347,18 @@ function DatabaseViewInner({
         }}
         onEnableSubItems={() => start(async () => void (await enableSubItems(page.id).then((r) => !r.ok && toast.show(r.error))))}
         onEnableDeps={() => start(async () => void (await enableDependencies(page.id).then((r) => !r.ok && toast.show(r.error))))}
+        hoverActions={
+          descVisible && descEmpty ? (
+            <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={() => document.querySelector<HTMLElement>(".pbs-desc .bn-editor")?.focus()}>
+              Add description
+            </Button>
+          ) : null
+        }
         actions={
           <>
             {locked ? <span className="mr-1 flex items-center gap-1 text-sm text-ink-3"><IconLock size={13} /> Locked</span> : null}
             {lvlRo ? <span className="mr-1 text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span> : null}
+            {lvlRo ? null : <PageStats pageId={page.id} mountPanel className={crumbMeta} />}
             <PageModeToggle />
             <ShareButton pageId={page.id} />
             <SendHost pageId={page.id} />
@@ -359,7 +368,14 @@ function DatabaseViewInner({
       />
       <PublicBanner level={publicLink} />
       {/* BlockNote's own empty-line hint is hidden while the description is empty: the placeholder below replaces it. */}
-      <div data-empty={descEmpty || undefined} className={cx("pbs-desc relative [&[data-empty]_.bn-block-content::after]:![content:none]", descVisible && "-mt-3")}>
+      <div data-empty={descEmpty || undefined} className={cx(
+          "pbs-desc relative [&[data-empty]_.bn-block-content::after]:![content:none]",
+          descVisible && descEmpty === false && "-mt-2",
+          !descVisible && "-mt-4 max-sm:-mt-3",
+          // Loading or empty: no height (no skeleton, no empty line) until it has the caret. Add description, in the hover
+          // row above the title, puts the caret there.
+          descEmpty === null ? "h-0 overflow-hidden" : descVisible && descEmpty && "[&:not(:focus-within)]:-mt-4 max-sm:[&:not(:focus-within)]:-mt-3 [&:not(:focus-within)]:h-0 [&:not(:focus-within)]:overflow-hidden",
+        )}>
         <Editor pageId={page.id} userName={userName} level={level} readOnly={ro} commentsOnly={!descVisible} description onEditor={setDescEditor} />
         {!ro && descEmpty ? <span aria-hidden className="pointer-events-none absolute top-[3px] left-0 text-ink-4" style={{ fontSize: "var(--editor-fs)", lineHeight: "var(--lh-editor, 1.625)" }}>Add a description…</span> : null}
       </div>
@@ -367,7 +383,9 @@ function DatabaseViewInner({
 
       <MeetingStrip rows={meetingStrip} />
       <div className="flex flex-col">
-        <div className="flex min-h-10 flex-wrap items-center gap-x-2 border-b border-line">
+        {/* When the content area is 1100px or wider (a 1440px window with the sidebar open) the tabs and the tools share one row; the tabs scroll sideways when there are many. */}
+        <div className="flex min-h-10 flex-wrap items-center gap-x-2 border-b border-line @min-[1100px]:flex-nowrap">
+          <div className="contents @min-[1100px]:block @min-[1100px]:min-w-0 @min-[1100px]:flex-1 @min-[1100px]:[&>div]:flex-nowrap @min-[1100px]:[&>div]:overflow-x-auto">
           <ViewTabs
             views={views}
             active={active}
@@ -408,9 +426,10 @@ function DatabaseViewInner({
               })
             }
           />
+          </div>
           {/* Phones: the tools scroll sideways in their own strip; New stays pinned at the end. */}
-          <span className="ml-auto flex flex-wrap items-center gap-0.5 py-1 max-sm:ml-0 max-sm:w-full max-sm:flex-nowrap">
-          <span className="flex flex-wrap items-center gap-0.5 max-sm:min-w-0 max-sm:flex-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
+          <span className="ml-auto flex flex-wrap items-center gap-0.5 py-1 max-sm:ml-0 max-sm:w-full max-sm:flex-nowrap max-sm:pt-0 @min-[1100px]:shrink-0 @min-[1100px]:flex-nowrap">
+          <span className="flex flex-wrap items-center gap-0.5 max-sm:min-w-0 max-sm:flex-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain @min-[1100px]:flex-nowrap">
             {temp?.tabKey === tabKey ? (
               <button
                 type="button"
@@ -724,6 +743,7 @@ function Header({
   onEnableSubItems,
   onEnableDeps,
   actions,
+  hoverActions,
 }: {
   page: { id: string; title: string; iconEmoji: string | null };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -739,6 +759,8 @@ function Header({
   onEnableSubItems?: () => void;
   onEnableDeps?: () => void;
   actions?: ReactNode;
+  /** More buttons for the hover row above the title (Add description). */
+  hoverActions?: ReactNode;
 }) {
   const router = useRouter();
   const [title, setTitle] = useState(page.title);
@@ -759,8 +781,9 @@ function Header({
   };
   return (
     <>
-      <div className="flex items-center gap-2">
-        <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-ink-2">
+      <div className="relative flex items-center gap-2 max-sm:-my-1">
+        {/* Phones: one line that truncates, without the table's own title (it is right below), as on pages. */}
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm text-ink-2 min-[768px]:flex-wrap">
           <Link href={home.href} className="inline-flex min-w-0 max-w-48 items-center gap-1 hover:text-ink">
             <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} />
             <span className="truncate">{home.name}</span>
@@ -774,12 +797,14 @@ function Header({
               </Link>
             </Fragment>
           ))}
-          {sep}
-          <span aria-current="page" className="max-w-48 truncate text-ink">
-            {title || "Untitled"}
+          <span className="contents max-[767px]:hidden">
+            {sep}
+            <span aria-current="page" className="max-w-48 truncate text-ink">
+              {title || "Untitled"}
+            </span>
           </span>
         </nav>
-        <span className="ml-auto flex items-center">
+        <span className="ml-auto flex shrink-0 items-center">
           {actions}
           <IconButton
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
@@ -873,19 +898,43 @@ function Header({
         </span>
       </div>
       {readOnly ? null : <TableHistoryPanel tableId={page.id} open={history} onOpenChange={setHistory} locked={locked} onRestored={() => (tableChanged(page.id), router.refresh())} />}
-      <header className="flex flex-col gap-3 pt-4">
+      {/* The icon sits on the title's line; with no icon, "Add icon" is in the hover row that fills the gap above the title. */}
+      <header className="group/header -mt-4 flex flex-col gap-3 max-sm:-mt-3">
         <RP.Root open={iconOpen} onOpenChange={(o) => setIconOpen(o && !readOnly)}>
-          <RP.Trigger asChild>
-            {icon ? (
-              <button type="button" aria-label="Change icon" className="w-fit text-page-icon">
+          <div className={headerHoverRow}>
+            {icon || readOnly ? null : (
+              <RP.Trigger asChild>
+                <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!">
+                  Add icon
+                </Button>
+              </RP.Trigger>
+            )}
+            {readOnly ? null : hoverActions}
+          </div>
+          <div className="flex items-center gap-3">
+          {icon ? (
+            <RP.Trigger asChild>
+              <button type="button" aria-label="Change icon" className="flex h-[1lh] shrink-0 items-center text-page-title">
                 {icon}
               </button>
-            ) : (
-              <Button variant="ghost" size="sm" className="-ml-2.5 w-fit">
-                Add icon
-              </Button>
-            )}
-          </RP.Trigger>
+            </RP.Trigger>
+          ) : null}
+        <input
+          value={title}
+          maxLength={500}
+          onChange={(e) => {
+            const v = e.target.value;
+            setTitle(v);
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => start(async () => void (await updatePageMeta(page.id, { title: v }))), 500);
+          }}
+          placeholder="Untitled"
+          autoFocus={!page.title}
+          aria-label="Table title"
+          readOnly={readOnly}
+          className="min-w-0 flex-1 bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
+        />
+          </div>
           <RP.Portal>
             <RP.Content align="start" sideOffset={6} className="pop-in z-50 w-72 rounded-md bg-overlay p-2">
               <div className="grid grid-cols-8 gap-1">
@@ -903,21 +952,6 @@ function Header({
             </RP.Content>
           </RP.Portal>
         </RP.Root>
-        <input
-          value={title}
-          maxLength={500}
-          onChange={(e) => {
-            const v = e.target.value;
-            setTitle(v);
-            clearTimeout(timer.current);
-            timer.current = setTimeout(() => start(async () => void (await updatePageMeta(page.id, { title: v }))), 500);
-          }}
-          placeholder="Untitled"
-          autoFocus={!page.title}
-          aria-label="Table title"
-          readOnly={readOnly}
-          className="w-full bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
-        />
       </header>
       {saving ? <SaveTemplate databaseId={page.id} defaultName={title} onClose={() => setSaving(false)} /> : null}
       <ImportSpreadsheetDialog open={importing} onOpenChange={setImporting} databaseId={page.id} existingProps={props} />

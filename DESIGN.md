@@ -101,7 +101,7 @@ Radius scale (`--radius-*`): `xs` 5 (chips, kbd), `sm` 8 (buttons, inputs, rows,
 
 - 4 px grid (Tailwind's unit stays 4 px when the font size changes). Gaps and paddings come from 4, 8, 12, 16, 24, 32, 48.
 - Row heights from density tokens (below): sidebar 28, menu 32, table 36, list 44.
-- Page padding: 16 px phones, 20 px tablets, 32 px desktop; `--page-top` above the content from 768 px.
+- Page padding: 16 px phones, 20 px tablets, 32 px desktop; `--page-top` above the content: 24 px, 16 px on phones, the same in every density.
 - Pages (the editor) centre at 720 px; every other view is left-aligned with its own max width.
 - Text columns `min-w-0` and truncate; media and action columns fixed. No horizontal page scroll at any width.
 
@@ -143,7 +143,6 @@ Density tokens (px):
 | `--row-list` | 36 | 44 | 52 |
 | `--cell-x` / `--cell-y` | 8 / 4 | 12 / 8 | 14 / 10 |
 | `--block-rhythm` | 0.75 | 1 | 1.25 |
-| `--page-top` | 24 | 40 | 56 |
 
 A table view's own `rowHeight` and `lines` override density and dividers for that view.
 

@@ -36,7 +36,7 @@ async function dashboardWidgetsFor(user: CurrentUser, props: Record<string, unkn
   return maskDeniedWidgets(widgets, (id) => open.get(id) === true);
 }
 
-/** 7.4: databases and dashboards have no page menu of their own, so their analytics open from this line (editors only). */
+/** 7.4: dashboards have no page menu of their own, so their analytics open from this line (editors only). Tables show it on their breadcrumb row. */
 const AnalyticsLine = ({ pageId, level }: { pageId: string; level: Level }) =>
   atLeast(level, "edit") ? (
     <div className="mx-auto flex w-full max-w-[960px] px-1 pb-1">
@@ -104,8 +104,6 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     const data = await runView(user, page.id, active.spec, { search, shown, window: dateWindow }, { props, people });
     const rowIds = data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((s) => s.rows)]).map((r) => r.id);
     return (
-      <>
-      <AnalyticsLine pageId={page.id} level={level} />
       <DatabaseView
         key={page.id}
         page={{ id: page.id, title: page.title, iconEmoji: page.iconEmoji }}
@@ -130,7 +128,6 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         meetingOrigins={await rowOrigins(rowIds)}
         meetingStrip={await newFromMeetingsToday(user.workspaceId, page.id)}
       />
-      </>
     );
   }
   const [row, extras] = page.deletedAt ? [null, null] : await Promise.all([getRowContext(user, page), getPageExtras(user, page)]);

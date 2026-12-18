@@ -2592,7 +2592,7 @@ main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Tab
   --cell-x: 12px;
   --cell-y: 8px;
   --block-rhythm: 1;
-  --page-top: 40px;
+  --page-top: 24px;
   /* Underline of links in content. */
   --link-line: color-mix(in oklch, var(--accent) 45%, transparent);
   /* Icons (src/components/ui/icons.tsx). */
@@ -2648,7 +2648,6 @@ html[data-density="compact"] {
   --cell-x: 8px;
   --cell-y: 4px;
   --block-rhythm: 0.75;
-  --page-top: 24px;
 }
 html[data-density="comfortable"] {
   --row-sidebar: 32px;
@@ -2658,10 +2657,9 @@ html[data-density="comfortable"] {
   --cell-x: 14px;
   --cell-y: 10px;
   --block-rhythm: 1.25;
-  --page-top: 56px;
 }
 /*
- * Components that still hard-code today's sizes (h-7 sidebar rows, h-8 menu items, h-9 table rows, pt-10) follow the
+ * Components that still hard-code today's sizes (h-7 sidebar rows, h-8 menu items, h-9 table rows) follow the
  * tokens. --row-table is the row's pitch, its hairline included (an h-9 row with its border measures 37 today). Only
  * h-9 rows: a table view with its own rowHeight (h-8, h-12) keeps it, as §4.4 says a view's row height wins.
  */
@@ -2675,10 +2673,14 @@ html:is([data-density="compact"], [data-density="comfortable"]) {
   & :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]).h-8 {
     height: var(--row-menu);
   }
-  @media (min-width: 768px) {
-    & #main {
-      padding-top: var(--page-top);
-    }
+}
+/* The gap above every screen's content: the same in every density (density scales rows, not this gap). */
+#main {
+  padding-top: var(--page-top);
+}
+@media (max-width: 767px) {
+  :root {
+    --page-top: 16px;
   }
 }
 
