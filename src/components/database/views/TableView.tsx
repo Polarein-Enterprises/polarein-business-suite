@@ -1447,7 +1447,7 @@ function ColumnMenu({
         else if (!schemaLocked && !cancelled.current) commit();
       }}
     >
-      <RP.Trigger data-col-menu={prop.id} title={prop.description ?? undefined} onContextMenu={(e) => (e.preventDefault(), setName(prop.name), (cancelled.current = false), setConfirm(false), setOpen(true))} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-sm text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+      <RP.Trigger data-col-menu={prop.id} title={prop.description ?? undefined} onContextMenu={(e) => (e.preventDefault(), setName(prop.name), (cancelled.current = false), setConfirm(false), setOpen(true))} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-xs font-medium text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
         <PropGlyph prop={prop} />
         <span className="truncate">{prop.name}</span>
         {sort ? <span className="text-accent-text" aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}

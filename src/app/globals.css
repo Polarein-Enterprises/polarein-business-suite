@@ -423,27 +423,27 @@ html[data-accent="mono"] { --accent-text: var(--ink); --accent: var(--ink); --ac
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 
   /*
-   * Type scale (DESIGN.md "Type"). One scale, each size paired with a line height on the 4 px grid and tracking
-   * tuned for Inter (tighter as the size grows). Values are px at the default 14 px font size, written as
-   * multiples of the Settings font variables (src/lib/appearance.ts): UI sizes scale with --fs-r, the base size of
-   * the region the text sits in (sidebar, tables, menus and dialogs set their own; everywhere else --fs-global);
-   * view and page titles scale with --fs-headings.
+   * Type scale (DESIGN.md "Type"). One scale, each size paired with a line height on the 4 px grid. The steps are
+   * the unitless --ts-* numbers in the "Type steps" block below this theme (px at the default 14 px font size; phones
+   * get their own steps there). Each size is a step times a Settings font variable (src/lib/appearance.ts): UI sizes
+   * scale with --fs-r, the base size of the region the text sits in (sidebar, tables, menus and dialogs set their
+   * own; everywhere else --fs-global); view and page titles scale with --fs-h, the Headings size, never under 14 px.
    */
   --text-*: initial;
-  --text-xs: calc(var(--fs-r, var(--fs-global, 14px)) * 12 / 14);
-  --text-xs--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 17 / 14);
+  --text-xs: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-xs) / 14);
+  --text-xs--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-xs-lh) / 14);
   --text-xs--letter-spacing: 0em;
-  --text-sm: calc(var(--fs-r, var(--fs-global, 14px)) * 13 / 14);
-  --text-sm--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 19 / 14);
+  --text-sm: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-sm) / 14);
+  --text-sm--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-sm-lh) / 14);
   --text-sm--letter-spacing: -0.004em;
-  --text-base: var(--fs-r, var(--fs-global, 14px));
-  --text-base--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 21 / 14);
+  --text-base: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-base) / 14);
+  --text-base--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-base-lh) / 14);
   --text-base--letter-spacing: -0.008em;
-  --text-md: calc(var(--fs-r, var(--fs-global, 14px)) * 15 / 14);
-  --text-md--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 22 / 14);
+  --text-md: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-md) / 14);
+  --text-md--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-md-lh) / 14);
   --text-md--letter-spacing: -0.011em;
-  --text-lg: calc(var(--fs-r, var(--fs-global, 14px)) * 17 / 14);
-  --text-lg--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 24 / 14);
+  --text-lg: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-lg) / 14);
+  --text-lg--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * var(--ts-lg-lh) / 14);
   --text-lg--letter-spacing: -0.016em;
   --text-xl: calc(var(--fs-r, var(--fs-global, 14px)) * 20 / 14);
   --text-xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 26 / 14);
@@ -454,17 +454,19 @@ html[data-accent="mono"] { --accent-text: var(--ink); --accent: var(--ink); --ac
   --text-3xl: calc(var(--fs-r, var(--fs-global, 14px)) * 34 / 14);
   --text-3xl--line-height: calc(var(--fs-r, var(--fs-global, 14px)) * 40 / 14);
   --text-3xl--letter-spacing: -0.026em;
-  /* View titles (h1 of Workspace, Inbox, People, Settings, a teamspace): 24/32, weight 600, the headings family's size. */
-  --text-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 28 / 14);
-  --text-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 34 / 14);
-  --text-title--letter-spacing: -0.024em;
-  /* Page titles above the editor and on a table page: 40/48, weight 700. */
-  --text-page-title: calc(var(--fs-headings, var(--fs-global, 14px)) * 34 / 14);
-  --text-page-title--line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 41 / 14);
-  --text-page-title--letter-spacing: -0.026em;
+  /* View titles (h1 of Home, Meetings, Inbox, People, Settings, a teamspace): 26/32 (phones 22/28), weight 600. */
+  --text-title: calc(var(--fs-h) * var(--ts-title) / 14);
+  --text-title--line-height: calc(var(--fs-h) * var(--ts-title-lh) / 14);
+  --text-title--letter-spacing: -0.022em;
+  /* Page titles above the editor and on a table page: 32/38 (phones 26/32), weight 600. */
+  --text-page-title: calc(var(--fs-h) * var(--ts-page-title) / 14);
+  --text-page-title--line-height: calc(var(--fs-h) * var(--ts-page-title-lh) / 14);
+  --text-page-title--letter-spacing: -0.024em;
   /* A page's emoji icon over its title: 48 px, set solid. */
-  --text-page-icon: calc(var(--fs-headings, var(--fs-global, 14px)) * 48 / 14);
+  --text-page-icon: calc(var(--fs-h) * 48 / 14);
   --text-page-icon--line-height: 1;
+  /* Weights are 400, 500 and 600 only: font-bold is 600. */
+  --font-weight-bold: 600;
   /* The sign-in statement only. */
   --text-hero: 3.5rem;
   --text-hero--line-height: 3.75rem;
@@ -533,33 +535,63 @@ html[data-accent="mono"] { --accent-text: var(--ink); --accent: var(--ink); --ac
 }
 
 /*
- * Form controls: the app font, size and colour (the browser's own defaults differ), and one native select look, an
- * unlayered rule so no utility's padding can put the text under the arrow: appearance none, a chevron 12 px from the
- * right edge, centred, with room for it on the right; long labels end in an ellipsis.
+ * Type steps (DESIGN.md "Type"): size / line height in px at the default 14 px font size. Phones read one step up
+ * for body and meta text and one step down for titles. --fs-h is the Headings size from Settings, never under 14 px,
+ * so a small Headings setting cannot shrink titles below this scale (a larger one still grows them).
  */
-button,
-input,
-select,
-textarea,
-optgroup {
-  font: inherit;
-  letter-spacing: inherit;
+:root {
+  --fs-h: max(var(--fs-headings, var(--fs-global, 14px)), 14px);
+  --ts-xs: 12; --ts-xs-lh: 16;
+  --ts-sm: 13; --ts-sm-lh: 18;
+  --ts-base: 14; --ts-base-lh: 20;
+  --ts-md: 15; --ts-md-lh: 22;
+  --ts-lg: 17; --ts-lg-lh: 24;
+  --ts-title: 26; --ts-title-lh: 32;
+  --ts-page-title: 32; --ts-page-title-lh: 38;
+  --ts-editor: 16; --ts-editor-lh: 26;
+  --ts-h1: 28; --ts-h1-lh: 34;
+  --ts-h2: 22; --ts-h2-lh: 28;
+  --ts-h3: 18; --ts-h3-lh: 24;
 }
-/* Colour lives in @layer base: an unlayered `color: inherit` beats every Tailwind utility (text-accent-ink, text-white) on a button. */
+@media (max-width: 639px) {
+  :root {
+    --ts-sm: 14; --ts-sm-lh: 20;
+    --ts-base: 15; --ts-base-lh: 22;
+    --ts-md: 16;
+    --ts-title: 22; --ts-title-lh: 28;
+    --ts-page-title: 26; --ts-page-title-lh: 32;
+    --ts-editor: 17; --ts-editor-lh: 27;
+    --ts-h1: 24; --ts-h1-lh: 30;
+    --ts-h2: 20; --ts-h2-lh: 26;
+    --ts-h3: 17;
+  }
+}
+
+/*
+ * Form controls: the app font, size and colour (the browser's own defaults differ). These live in @layer base: an
+ * unlayered `font: inherit` or `color: inherit` beats every Tailwind utility (text-sm, font-medium, text-accent-ink)
+ * on a button, input, select or textarea. Controls are weight 400 unless a utility says otherwise.
+ */
 @layer base {
   button,
   input,
   select,
   textarea,
   optgroup {
+    font: inherit;
+    letter-spacing: inherit;
     color: inherit;
   }
+  input,
+  select,
+  textarea {
+    font-weight: 400;
+  }
 }
-input,
-select,
-textarea {
-  font-weight: 400;
-}
+/*
+ * One native select look, an unlayered rule so no utility's padding can put the text under the arrow: appearance
+ * none, a chevron 12 px from the right edge, centred, with room for it on the right; long labels end in an ellipsis.
+ */
 select option {
   font: inherit;
   color: var(--ink);
@@ -603,14 +635,6 @@ select:not([multiple], [size]) {
     font-size: var(--text-base);
     line-height: var(--text-base--line-height);
     font-synthesis-weight: none;
-  }
-
-  /* Phones read at 15/22 (text-md). */
-  @media (max-width: 639px) {
-    body {
-      font-size: calc(var(--fs-global, 14px) * 15 / 14);
-      line-height: calc(var(--fs-global, 14px) * 22 / 14);
-    }
   }
 
   h1,
@@ -1028,18 +1052,19 @@ select:not([multiple], [size]) {
   --bn-colors-highlights-pink-background: var(--tag-pink-bg);
 }
 /*
- * Body text: 16/26 at the 14 px default (--fs-editor and --lh-editor from Settings override it). --editor-fs is
+ * Body text: 16/26 at the 14 px default (17/27 on phones) (--fs-editor and --lh-editor from Settings override it). --editor-fs is
  * the body size, so block spacing below follows it.
  */
 .pbs-editor {
-  --editor-fs: var(--fs-editor, calc(var(--fs-global, 14px) * 16 / 14));
+  --editor-fs: var(--fs-editor, calc(var(--fs-global, 14px) * var(--ts-editor) / 14));
+  --editor-lh: var(--lh-editor, calc(var(--ts-editor-lh) / var(--ts-editor)));
 }
 .pbs-editor .bn-editor {
   padding-inline: 0;
   /* The family beats BlockNote's own Inter. */
   font-family: var(--bn-font-family);
   font-size: var(--editor-fs);
-  line-height: var(--lh-editor, 1.625);
+  line-height: var(--editor-lh);
 }
 /* BlockNote sets line-height 1.5 on every block, which would ignore the Settings line height. */
 .pbs-editor .bn-block-outer {
@@ -1108,13 +1133,16 @@ select:not([multiple], [size]) {
   padding-bottom: calc(var(--editor-fs) * 0.25);
   line-height: 1.4;
 }
-/* H1 30/38, H2 24/32, H3 20/28 at the 16 px body (Settings ▸ Headings sets their base size). */
-.pbs-editor [data-content-type="heading"]:is([data-level="1"], :not([data-level])) { --level: calc(var(--fs-headings, 1em) * 1.875); padding-top: calc(var(--editor-fs) * 2); line-height: 1.2667; }
-.pbs-editor [data-content-type="heading"][data-level="2"] { --level: calc(var(--fs-headings, 1em) * 1.5); padding-top: calc(var(--editor-fs) * 1.5); line-height: 1.3333; }
-.pbs-editor [data-content-type="heading"][data-level="3"] { --level: calc(var(--fs-headings, 1em) * 1.25); padding-top: calc(var(--editor-fs) * 1); line-height: 1.4; }
-.pbs-editor [data-prev-level="1"] { --prev-level: calc(var(--fs-headings, 1em) * 1.875); }
-.pbs-editor [data-prev-level="2"] { --prev-level: calc(var(--fs-headings, 1em) * 1.5); }
-.pbs-editor [data-prev-level="3"] { --prev-level: calc(var(--fs-headings, 1em) * 1.25); }
+/*
+ * H1 28/34, H2 22/28, H3 18/24 at the 16 px body (phones 24/30, 20/26, 17/24). They keep that ratio to the body size
+ * and grow with Settings ▸ Headings when it is above 14 px.
+ */
+.pbs-editor [data-content-type="heading"]:is([data-level="1"], :not([data-level])) { --level: max(calc(var(--fs-h) * var(--ts-h1) / 14), calc(var(--editor-fs) * var(--ts-h1) / var(--ts-editor))); padding-top: calc(var(--editor-fs) * 2); line-height: calc(var(--ts-h1-lh) / var(--ts-h1)); }
+.pbs-editor [data-content-type="heading"][data-level="2"] { --level: max(calc(var(--fs-h) * var(--ts-h2) / 14), calc(var(--editor-fs) * var(--ts-h2) / var(--ts-editor))); padding-top: calc(var(--editor-fs) * 1.5); line-height: calc(var(--ts-h2-lh) / var(--ts-h2)); }
+.pbs-editor [data-content-type="heading"][data-level="3"] { --level: max(calc(var(--fs-h) * var(--ts-h3) / 14), calc(var(--editor-fs) * var(--ts-h3) / var(--ts-editor))); padding-top: calc(var(--editor-fs) * 1); line-height: calc(var(--ts-h3-lh) / var(--ts-h3)); }
+.pbs-editor [data-prev-level="1"] { --prev-level: max(calc(var(--fs-h) * var(--ts-h1) / 14), calc(var(--editor-fs) * var(--ts-h1) / var(--ts-editor))); }
+.pbs-editor [data-prev-level="2"] { --prev-level: max(calc(var(--fs-h) * var(--ts-h2) / 14), calc(var(--editor-fs) * var(--ts-h2) / var(--ts-editor))); }
+.pbs-editor [data-prev-level="3"] { --prev-level: max(calc(var(--fs-h) * var(--ts-h3) / 14), calc(var(--editor-fs) * var(--ts-h3) / var(--ts-editor))); }
 /* A heading that opens the page sits right under the title. */
 .pbs-editor .bn-editor > .bn-block-group > .bn-block-outer:first-child > .bn-block > .bn-block-content[data-content-type="heading"] {
   padding-top: calc(var(--editor-fs) * 0.25);
@@ -1552,7 +1580,7 @@ select:not([multiple], [size]) {
   place-items: center;
   flex-shrink: 0;
   width: 24px;
-  height: calc(1em * var(--lh-editor, 1.625));
+  height: calc(1em * var(--editor-lh));
   color: var(--ink-2);
   font-size: 18px;
   border-radius: var(--radius-sm);
@@ -2201,20 +2229,12 @@ main table {
   font-family: var(--font-ui, var(--font-global));
 }
 :where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]) {
-  font-size: var(--fs-r);
+  font-size: calc(var(--fs-r) * var(--ts-base) / 14);
 }
 /* Headings outside the editor: page titles follow the headings family and size. */
 main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Table title"]) {
   font-family: var(--font-headings, var(--font-global));
 }
-/* Phones: page titles step down to 28/34 so a long title doesn't fill the screen. */
-@media (max-width: 639px) {
-  main :is(textarea[aria-label="Page title"], input[aria-label="Table title"]) {
-    font-size: calc(var(--fs-headings, var(--fs-global, 14px)) * 28 / 14);
-    line-height: calc(var(--fs-headings, var(--fs-global, 14px)) * 34 / 14);
-  }
-}
-
 /* ================================================================== */
 /* Motion (from Reckon)                                                 */
 /* ================================================================== */
@@ -2872,6 +2892,10 @@ body {
   textarea {
     font-size: max(16px, 1em);
   }
+  /* Title fields are already over 16 px; the rule above would shrink them to it. */
+  :is(input, textarea).text-page-title {
+    font-size: var(--text-page-title);
+  }
   /* A tooltip on a touch screen only opens on focus, after the tap, and then lingers: the label is the control's name. */
   .pbs-tooltip {
     display: none;
@@ -2978,7 +3002,7 @@ body {
    Section label < page row < teamspace row, separated by size, weight and colour, Notion-style. */
 @layer components {
   #app-sidebar .sb-section {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 16px;
     font-weight: 500;
     letter-spacing: 0.06em;
