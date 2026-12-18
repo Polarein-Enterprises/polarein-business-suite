@@ -1235,10 +1235,25 @@ select:not([multiple], [size]) {
  * wrap as usual). Hover brightens the row's text; nothing is filled.
  */
 .pbs-editor .bn-editor [data-content-type="table"] .tableWrapper {
-  /* The wrapper pads round the table for BlockNote's handles; pull it out so the table lines up with the text. */
-  width: calc(100% + var(--bn-table-handle-size) + var(--bn-table-widget-size));
+  /*
+   * The wrapper pads round the table for BlockNote's handles; pull it out so the table lines up with the text.
+   * On the right it reaches out by the widget gutter, but never past #main's side padding (22 px against 20 px
+   * on tablets and 16 px on phones made the whole page scroll sideways).
+   */
+  --out-r: min(var(--bn-table-widget-size), var(--main-px, 100vw));
+  width: calc(100% + var(--bn-table-handle-size) + var(--out-r));
   margin-left: calc(-1 * var(--bn-table-handle-size));
-  margin-right: calc(-1 * var(--bn-table-widget-size));
+  margin-right: calc(-1 * var(--out-r));
+}
+/* #main's side padding, as set in Shell.tsx (px-4, 768: px-5, 1180: px-8). Keep the two in step. */
+#main {
+  --main-px: 16px;
+  @media (min-width: 768px) {
+    --main-px: 20px;
+  }
+  @media (min-width: 1180px) {
+    --main-px: 32px;
+  }
 }
 /*
  * A wide top-level table breaks out of the text column up to the page's content width (#main is the size
@@ -1248,9 +1263,13 @@ select:not([multiple], [size]) {
  */
 #main .pbs-editor .bn-editor > .bn-block-group > .bn-block-outer > .bn-block > [data-content-type="table"] > .tableWrapper {
   --bleed: max(0px, (100cqw - 100%) / 2);
-  width: calc(100% + 2 * var(--bleed) + var(--bn-table-handle-size) + var(--bn-table-widget-size));
+  /* Phones: the column is the page, and the touch gutter on its left is not a margin to bleed into. */
+  @media (max-width: 767px) {
+    --bleed: 0px;
+  }
+  width: calc(100% + 2 * var(--bleed) + var(--bn-table-handle-size) + var(--out-r));
   margin-left: calc(-1 * (var(--bleed) + var(--bn-table-handle-size)));
-  margin-right: calc(-1 * (var(--bleed) + var(--bn-table-widget-size)));
+  margin-right: calc(-1 * (var(--bleed) + var(--out-r)));
   padding-left: calc(var(--bleed) + var(--bn-table-handle-size));
   padding-right: calc(var(--bleed) + var(--bn-table-widget-size));
 }

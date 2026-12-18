@@ -573,7 +573,8 @@ export function ViewTabs({
   const group = useId();
   const { move } = useMotionTokens();
   return (
-    <div role="tablist" aria-label="Views" className="flex min-w-0 flex-wrap items-center gap-1 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
+    // Where the strip scrolls sideways (phones, and beside the tools on one row) its cut end fades; no scrollbar under the tabs, and the mask leaves the picked tab's underline whole.
+    <div role="tablist" aria-label="Views" className="pbs-scroll-fade [mask-clip:no-clip] [scrollbar-width:none] flex min-w-0 flex-wrap items-center gap-1 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
       {list.map((v, i) => {
         const d = dragList(i, list.length, (from, to) => {
           const next = moveItem(list, from, to);
