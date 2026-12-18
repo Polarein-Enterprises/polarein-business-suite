@@ -37,7 +37,7 @@ export class RetryLater extends Error {
   }
 }
 const SUMMARY_DELAYS = [30_000, 120_000, 600_000];
-const WAIT_FOR_REPAIRS_MS = 14 * 3600_000; // notes wait for the transcript: after Stop both channels of a 2-hour meeting are transcribed (up to 6 h each) and separated
+const WAIT_FOR_REPAIRS_MS = 5 * 3600_000; // notes wait for the transcript: after Stop both channels of a 2-hour meeting are transcribed (up to 2 h each, REPAIR_MAX_MS) and separated (1 h allowed) = 5 h; the usual case is about 1.5 h
 
 /* Context ---------------------------------------------------------------------------------------------- */
 

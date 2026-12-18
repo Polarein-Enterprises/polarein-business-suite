@@ -16,6 +16,11 @@ RUN pnpm build && rm -rf .next/cache
 
 FROM base
 ENV NEXT_TELEMETRY_DISABLED=1
+# Speech engine: faster-whisper in its own venv; the collab process starts it per meeting (server/stt/whisper-server.ts) through this launcher.
+COPY docker/stt-faster-whisper/requirements.txt /tmp/fw.txt
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/fw && /opt/fw/bin/pip install --no-cache-dir -r /tmp/fw.txt && rm /tmp/fw.txt \
+    && printf '#!/bin/sh\nexec /opt/fw/bin/python -u /app/docker/stt-faster-whisper/server.py "$@"\n' > /usr/local/bin/faster-whisper-server && chmod +x /usr/local/bin/faster-whisper-server
 COPY --from=build /app /app
 EXPOSE 3100 1234 1235 8179
 CMD ["pnpm", "exec", "next", "start", "-p", "3100"]

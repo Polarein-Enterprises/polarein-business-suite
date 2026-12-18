@@ -13,6 +13,16 @@ x-app: &app
     - /Users/aman/.local/share/pbs:/Users/aman/.local/share/pbs:ro
   extra_hosts: ["host.docker.internal:host-gateway"]
 
+# Speech: faster-whisper inside the collab container, started when a meeting is transcribed and stopped 2 minutes after.
+# These win over .env (the Mac's whisper.cpp paths and the test-only fake). The model folder is in the bind mount above.
+x-stt: &stt
+  WHISPER_ENGINE: faster-whisper
+  WHISPER_SERVER_BIN: /usr/local/bin/faster-whisper-server
+  WHISPER_MODEL: /Users/aman/.local/share/pbs/faster-whisper/large-v3-turbo
+  WHISPER_BIN: ""
+  WHISPER_SERVER_URL: ""
+  PBS_STT_FAKE: "0"
+
 services:
   db:
     image: postgres:14
@@ -40,6 +50,7 @@ services:
     command: ["pnpm", "exec", "next", "start", "-p", "3100"]
     ports: ["${PBS_WEB_PORT:-3100}:3100"]
     environment:
+      <<: *stt
       NODE_ENV: production
       TZ: ${PBS_TZ:-Asia/Kolkata} # same clock as the Mac it replaced
       PBS_PLAIN_HTTP: "1"
@@ -58,10 +69,10 @@ services:
       - "${PBS_REALTIME_PORT:-1235}:1235"
       - "${PBS_STT_PORT:-8179}:8179"
     environment:
+      <<: *stt
       DATABASE_URL: postgres://pbs:${PBS_DB_PASSWORD:-pbs}@db:5432/pbs
       COLLAB_HOST: 0.0.0.0
       TZ: ${PBS_TZ:-Asia/Kolkata}
-      WHISPER_SERVER_URL: ${WHISPER_SERVER_URL:-http://host.docker.internal:8178}
       RECKON_DATABASE_URL: postgres://host.docker.internal:5433/reckon
       RECKON_URL: http://host.docker.internal:3000
       VEXA_API_URL: http://host.docker.internal:18056

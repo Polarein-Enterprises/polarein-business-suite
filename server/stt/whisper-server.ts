@@ -2,6 +2,9 @@
 // Whoever needs it first starts it (the collab/worker process in production); anyone else on the machine finds it on
 // the same port, so there is one instance per machine. If it dies the next call starts it again. WHISPER_SERVER_URL
 // points at a server on another machine instead (then nothing is started here).
+// WHISPER_ENGINE=faster-whisper: the program is docker/stt-faster-whisper/server.py (same HTTP API, same arguments) and
+// WHISPER_MODEL is its model folder. A server started here stops WHISPER_IDLE_MS (2 min) after its last request, so
+// nothing speech-related runs between meetings.
 // Env: WHISPER_SERVER_BIN (default: whisper-server next to WHISPER_BIN / on PATH), WHISPER_SERVER_PORT (8178),
 // WHISPER_SERVER_URL, WHISPER_THREADS (4), WHISPER_AUDIO_CTX (640 = windows up to ~12 s; 1500 = full 30 s, slower).
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -20,6 +23,7 @@ const canRun = (p: string) => {
 const onPath = (bin: string, env = process.env) => (env.PATH ?? '').split(path.delimiter).some((d) => d && canRun(path.join(d, bin)));
 
 export const serverUrl = (env = process.env) => env.WHISPER_SERVER_URL?.replace(/\/+$/, '') || `http://127.0.0.1:${env.WHISPER_SERVER_PORT || 8178}`;
+export const fasterWhisper = (env = process.env) => env.WHISPER_ENGINE === 'faster-whisper';
 export const serverIsRemote = (env = process.env) => Boolean(env.WHISPER_SERVER_URL);
 export function serverBin(env = process.env): string | null {
   if (env.WHISPER_SERVER_BIN) return canRun(env.WHISPER_SERVER_BIN) ? env.WHISPER_SERVER_BIN : null;
@@ -88,6 +92,16 @@ export function stopServer() {
   proc?.kill();
   proc = null;
 }
+let active = 0;
+let idle: NodeJS.Timeout | null = null;
+/** Called around every request: the last one out starts the idle clock (WHISPER_IDLE_MS, 0 = keep running). */
+function used(delta: 1 | -1, env = process.env) {
+  active += delta;
+  if (idle) clearTimeout(idle);
+  idle = null;
+  const ms = Number(env.WHISPER_IDLE_MS ?? 120_000);
+  if (active === 0 && ms > 0) idle = setTimeout(stopServer, ms).unref();
+}
 export const serverPid = () => proc?.pid ?? null;
 
 const LANG_CODE: Record<string, string> = { english: 'en', hindi: 'hi' };
@@ -117,6 +131,15 @@ export function parseServerJson(json: any, offsetMs = 0): SttSegment[] {
 
 /** One 16 kHz mono WAV through the loaded model. Retries once if the server went away. */
 export async function serverTranscribe(wav: Buffer, language: Language, offsetMs = 0): Promise<SttSegment[]> {
+  used(1);
+  try {
+    return await send(wav, language, offsetMs);
+  } finally {
+    used(-1);
+  }
+}
+
+async function send(wav: Buffer, language: Language, offsetMs: number): Promise<SttSegment[]> {
   for (let attempt = 0; ; attempt++) {
     await ensureServer();
     try {
@@ -125,7 +148,7 @@ export async function serverTranscribe(wav: Buffer, language: Language, offsetMs
       form.set('response_format', 'verbose_json');
       form.set('temperature', '0.0');
       form.set('language', LANG_ARG[language]);
-      const res = await fetch(`${serverUrl()}/inference`, { method: 'POST', body: form, signal: AbortSignal.timeout(180_000) });
+      const res = await fetch(`${serverUrl()}/inference`, { method: 'POST', body: form, signal: AbortSignal.timeout(180_000 + Math.round(wav.length / 16)) }); // 3 min + twice the audio's length
       if (!res.ok) throw new SttError('whisper_failed', `whisper-server answered ${res.status}`, res.status >= 500);
       return parseServerJson(await res.json(), offsetMs);
     } catch (e) {

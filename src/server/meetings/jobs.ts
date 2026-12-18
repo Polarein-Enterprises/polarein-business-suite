@@ -109,8 +109,8 @@ async function dropAudio(recordingId: string) {
 
 /* meetings.repair_gaps ---------------------------------------------------------------------------------------- */
 
-/** Longest one gap's transcription may take: a 2-hour channel on a slow CPU-only engine (about real time) with room to spare. */
-const REPAIR_MAX_MS = 6 * 3600_000;
+/** Longest one gap's transcription may take: one channel of a 2-hour meeting at the measured 0.3 x real time is 36 min; 3 times that, rounded up = 2 h. */
+const REPAIR_MAX_MS = 2 * 3600_000;
 
 /** Transcribes each open gap from the safety copy (source repair); a gap with no audio becomes unrecoverable. */
 export async function repairGaps(recordingId: string, attempt: number) {

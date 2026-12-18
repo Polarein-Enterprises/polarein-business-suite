@@ -4,9 +4,9 @@
   stt-bench.py win URL DIR OUT.json [lang]  -> total seconds over DIR/*.wav (12 s windows)
   stt-bench.py wer REF.txt OUT.json                                 -> word error rate
   stt-bench.py agree A.json B.json                                  -> word-level agreement % + word counts"""
-import json, re, sys, time, uuid, urllib.request, difflib
+import json, re, sys, time, unicodedata, uuid, urllib.request, difflib
 
-def words(s): return re.sub(r"[^\w\s]", " ", s.lower()).split()
+def words(s): return "".join(c if unicodedata.category(c)[0] in "LMN" else " " for c in unicodedata.normalize("NFC", s.lower())).split()  # M: Devanagari vowel signs are marks, not \w
 def text(p): return "".join(s["text"] for s in json.load(open(p))["segments"])
 
 def run(url, wav, out, lang="auto", **extra):

@@ -4,7 +4,7 @@
  * and schedules the periodic ones: the stale check every minute, audio reminders hourly (they only act on dates
  * that are due and repeat per the reminder interval), the Trash purge daily, the Polarein Notetaker scheduler every 15 s (MT-23).
  * A handler throws RetryLater to run again later; any other error counts a try (1, 5, 15 minutes; failed after 3).
- * A job left "running" for 30 minutes (14 hours for the two that transcribe a whole recording) is queued again; so is every
+ * A job left "running" for 30 minutes (5 hours for the two that transcribe a whole recording) is queued again; so is every
  * job still "running" when this process starts, because the process that ran it is gone.
  */
 import { sql } from "drizzle-orm";
@@ -15,8 +15,8 @@ import { RetryLater } from "../src/server/meetings/summary";
 type Job = { id: string; kind: string; payload: Record<string, unknown>; attempts: number };
 const CONCURRENCY = 4;
 const BACKOFF = [60_000, 300_000, 900_000];
-/** A job "running" this long is taken as dead and queued again. Transcribing a whole meeting after Stop takes hours, the rest minutes. */
-const STUCK_MINUTES = { long: 14 * 60, other: 30 };
+/** A job "running" this long is taken as dead and queued again. Long: two channels at up to 2 h each (REPAIR_MAX_MS) + 1 h for speaker separation = 5 h (a 2-hour meeting usually takes 2 x 36 min + separation). The rest take minutes. */
+const STUCK_MINUTES = { long: 5 * 60, other: 30 };
 
 async function handle(job: Job) {
   const p = job.payload as Record<string, string & number>;
