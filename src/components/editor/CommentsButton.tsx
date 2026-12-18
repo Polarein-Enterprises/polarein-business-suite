@@ -13,16 +13,17 @@ export const COMMENT_BLOCK_EVENT = "pbs:comment-block";
 /** Undo in the page editor, e.g. from the page "⋯" menu; the editor runs its own (Yjs) undo. */
 export const UNDO_EVENT = "pbs:undo";
 
-export function CommentsButton({ className }: { className?: string }) {
+/** `bar`: the 44px size of the phone top bar. */
+export function CommentsButton({ className, bar }: { className?: string; bar?: boolean }) {
   return (
     <button
       type="button"
       aria-label="Comments"
       title="Comments"
-      className={className ?? "inline-grid size-8 place-items-center rounded-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink"}
+      className={className ?? (bar ? "inline-grid size-11 shrink-0 place-items-center rounded-sm text-ink-2 transition-colors active:bg-active" : "inline-grid size-8 place-items-center rounded-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink")}
       onClick={() => window.dispatchEvent(new Event(COMMENTS_EVENT))}
     >
-      <IconComments size={16} />
+      <IconComments size={bar ? 20 : 16} />
     </button>
   );
 }

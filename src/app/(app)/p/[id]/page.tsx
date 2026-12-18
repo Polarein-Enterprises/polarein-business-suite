@@ -15,8 +15,7 @@ import { listViews, runView } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import { AppError, getPage, pageAccess } from "@/server/pages";
 import { recordViewFor } from "@/server/analytics";
-import { PageStats } from "@/components/page-tools/PageStats";
-import { atLeast, type Level } from "@/lib/access";
+import { atLeast } from "@/lib/access";
 import { getPageExtras } from "@/server/page-data";
 import { MeetingList } from "@/components/meetings/list/MeetingList";
 import { listPageMeetings } from "@/server/meeting-actions";
@@ -35,14 +34,6 @@ async function dashboardWidgetsFor(user: CurrentUser, props: Record<string, unkn
   const open = new Map(await Promise.all(ids.map(async (id) => [id, Boolean((await pageAccess(user, id))?.level)] as const)));
   return maskDeniedWidgets(widgets, (id) => open.get(id) === true);
 }
-
-/** 7.4: dashboards have no page menu of their own, so their analytics open from this line (editors only). Tables show it on their breadcrumb row. */
-const AnalyticsLine = ({ pageId, level }: { pageId: string; level: Level }) =>
-  atLeast(level, "edit") ? (
-    <div className="mx-auto flex w-full max-w-[960px] px-1 pb-1">
-      <PageStats pageId={pageId} mountPanel />
-    </div>
-  ) : null;
 
 export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
@@ -68,8 +59,6 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   if ((page.kind === "dashboard" || page.kind === "database") && !page.deletedAt) recordViewFor(user, page.id); // 7.4 (pages record theirs in getPageExtras)
   if (page.kind === "dashboard" && !page.deletedAt) {
     return (
-      <>
-      <AnalyticsLine pageId={page.id} level={level} />
       <DashboardPageView
         key={page.id}
         page={{ id: page.id, title: page.title, iconEmoji: page.iconEmoji }}
@@ -81,7 +70,6 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         level={level}
         publicLink={publicLink}
       />
-      </>
     );
   }
   if (page.kind === "database" && !page.deletedAt) {
