@@ -1011,7 +1011,8 @@ select:not([multiple], [size]) {
  * PBS: the block editor (BlockNote) on the PBS tokens. The page canvas, Inter, overlay menus with the md shadow,
  * hover and selection as the theme's state fills.
  */
-.pbs-editor .bn-container[data-color-scheme] {
+.pbs-editor .bn-container[data-color-scheme],
+body > .bn-root[data-color-scheme] {
   --bn-font-family: var(--font-editor, var(--font-global, var(--font-sans)));
   --bn-border-radius: var(--radius-md);
   --bn-shadow-medium: var(--shadow-md);
@@ -1088,14 +1089,15 @@ select:not([multiple], [size]) {
 .pbs-editor .mantine-Menu-dropdown,
 .pbs-editor .bn-suggestion-menu,
 .pbs-editor .bn-toolbar,
-.pbs-editor .mantine-Popover-dropdown {
+.pbs-editor .mantine-Popover-dropdown,
+body > .bn-root :is(.mantine-Menu-dropdown, .mantine-Popover-dropdown) {
   background: var(--surface-overlay) !important;
   border: 0 !important;
   border-radius: var(--radius-md) !important;
   box-shadow: var(--shadow-md) !important;
 }
 .pbs-editor .bn-suggestion-menu-item[aria-selected="true"],
-.pbs-editor .mantine-Menu-item[data-hovered] {
+:is(.pbs-editor, body > .bn-root) .mantine-Menu-item[data-hovered] {
   background: var(--hover) !important;
   border-radius: var(--radius-sm);
 }
@@ -1244,6 +1246,10 @@ select:not([multiple], [size]) {
   width: calc(100% + var(--bn-table-handle-size) + var(--out-r));
   margin-left: calc(-1 * var(--bn-table-handle-size));
   margin-right: calc(-1 * var(--out-r));
+  /* Phones: the right padding is that same reach, not the 22 px widget gutter, so a table that fits ends on the text column's edge. */
+  @media (max-width: 767px) {
+    padding-right: var(--out-r);
+  }
 }
 /* #main's side padding, as set in Shell.tsx (px-4, 768: px-5, 1180: px-8). Keep the two in step. */
 #main {
@@ -1272,6 +1278,9 @@ select:not([multiple], [size]) {
   margin-right: calc(-1 * (var(--bleed) + var(--out-r)));
   padding-left: calc(var(--bleed) + var(--bn-table-handle-size));
   padding-right: calc(var(--bleed) + var(--bn-table-widget-size));
+  @media (max-width: 767px) {
+    padding-right: var(--out-r);
+  }
 }
 
 /*
@@ -3005,6 +3014,112 @@ body {
   body:has(:is(input, textarea, select, [contenteditable="true"]):focus) [data-bottom-bar] {
     display: none;
   }
+}
+
+/*
+ * The phone editing toolbar (src/components/editor/MobileToolbar.tsx): one 48 px bar where the bottom bar was, shown
+ * while the editor has focus on a touch screen. BlockNote's `.bn-mobile-formatting-toolbar` places it on the bottom
+ * edge of the visual viewport (above the keyboard when there is one) and pads the bottom safe area. "+" and
+ * "hide keyboard" stay put; the buttons between them scroll sideways under the shared edge fades.
+ */
+.pbs-mobile-toolbar {
+  box-sizing: border-box;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 4px;
+  width: var(--bn-vv-width, 100vw);
+  padding-inline: max(2px, env(safe-area-inset-left)) max(2px, env(safe-area-inset-right));
+  border-top: var(--hairline, 1px) solid var(--line);
+  background: var(--canvas);
+  color: var(--ink-2);
+  font-family: var(--font-ui, var(--font-global));
+  @supports (backdrop-filter: blur(1px)) {
+    background: var(--frost-bar);
+    backdrop-filter: saturate(1.6) blur(20px);
+  }
+}
+.pbs-mobile-toolbar-scroll {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.pbs-mobile-toolbar button {
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: 17px;
+}
+.pbs-mobile-toolbar .bn-button {
+  width: 44px;
+}
+.pbs-mobile-toolbar .bn-button[data-selected] {
+  background: var(--active);
+  color: var(--ink);
+}
+.pbs-mobile-toolbar .bn-button:disabled {
+  opacity: 0.35;
+}
+.pbs-mobile-toolbar .bn-button:active:not(:disabled) {
+  background: var(--hover);
+}
+.pbs-mobile-toolbar .pbs-mt-slot > .mantine-Button-root {
+  --button-padding-x: 8px;
+  font-size: 15px;
+}
+/* Lists the bar opens (Turn into, Colors, Link): rows at 44 px, scrolling inside the space above the bar. */
+body > .bn-root .mantine-Menu-dropdown {
+  max-height: min(60dvh, calc(var(--bn-vv-height, 100dvh) - 72px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+body > .bn-root .mantine-Menu-item {
+  min-height: 44px;
+  font-size: 16px;
+}
+/* A BlockNote control that renders nothing for this block leaves its slot empty: its disabled twin stands in. */
+.pbs-mt-slot {
+  display: contents;
+}
+.pbs-mt-slot:not(:empty) + .bn-button {
+  display: none;
+}
+/*
+ * Phones: the "/" and "@" lists are a sheet resting on the bar, within reach of the thumb, instead of floating at
+ * the caret (which the keyboard and the bar would cover). Same placement as the bar, 48 px higher.
+ */
+@media (pointer: coarse) and (width < 768px) {
+  .pbs-editor .bn-container div:has(> .bn-suggestion-menu) {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: var(--bn-vv-width, 100vw);
+    transform: translate(var(--bn-vv-left, 0px), calc(var(--bn-vv-top, 0px) + var(--bn-vv-height, 100dvh) - 49px - env(safe-area-inset-bottom))) translateY(-100%) !important;
+  }
+  .pbs-editor .bn-suggestion-menu {
+    width: 100% !important;
+    max-width: none !important;
+    max-height: min(46dvh, calc(var(--bn-vv-height, 100dvh) - 120px)) !important;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0 !important;
+    overscroll-behavior: contain;
+  }
+}
+/* The body ends above the bar, and the caret is scrolled clear of it. */
+html:has(.pbs-mobile-toolbar) {
+  scroll-padding-bottom: calc(64px + env(safe-area-inset-bottom));
+}
+body:has(.pbs-mobile-toolbar) .pbs-editor .bn-editor {
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
 }
 
 /* Tables on phones (TableView `.pbs-table`): the table scrolls sideways in its own box, the first column stays put. */

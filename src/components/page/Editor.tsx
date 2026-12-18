@@ -36,6 +36,7 @@ import { PlainGridBars } from "@/components/editor/PlainGridBars";
 import { isTypingTarget } from "@/lib/typing-target";
 import { SELECT_ALL_BLOCKS_EVENT } from "@/lib/select-all";
 import { mentionItems, PbsDragHandleMenu, ProofButton, pbsShortcuts, selectAllBlocks, slashItems, turnIntoDatabase, turnIntoItems } from "@/components/editor/menus";
+import { MobileToolbar, useCoarsePointer } from "@/components/editor/MobileToolbar";
 import { PastePrompt, type Pasted } from "@/components/editor/PastePrompt";
 import { HostPageContext } from "@/components/editor/components/ComponentBlock";
 import { ComponentGallery, type GalleryEditor } from "@/components/editor/components/Gallery";
@@ -272,7 +273,7 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
   );
 }
 
-function CollabEditor({
+export function CollabEditor({
   doc,
   provider,
   dir,
@@ -404,6 +405,8 @@ function CollabEditor({
       </FormattingToolbar>
     );
   }, [editor]);
+  // Touch screens: the bottom editing toolbar carries the selection toolbar's actions, so the floating one (wider than a phone) stays off there.
+  const coarse = useCoarsePointer();
   const Composer = useMemo(() => composerWithAttach(pageId), [pageId]);
   const FloatingThread = useMemo(() => threadWithAttach(pageId), [pageId]);
 
@@ -433,7 +436,7 @@ function CollabEditor({
         }} />
       <SuggestionMenuController triggerCharacter="@" getItems={async (query) => mentionItems(editor, dirRef.current, query)} />
       <SideMenuController sideMenu={PbsSideMenu} />
-      <FormattingToolbarController formattingToolbar={Toolbar} />
+      {coarse ? (readOnly ? null : <MobileToolbar panel={!embedded} />) : <FormattingToolbarController formattingToolbar={Toolbar} />}
       <FloatingComposerController floatingComposer={Composer} />
       <FloatingThreadController floatingThread={FloatingThread} />
       {pasted ? <PastePrompt editor={editor} pasted={pasted} onDone={() => setPasted(null)} /> : null}
