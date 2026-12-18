@@ -88,6 +88,10 @@ export function FormsDialog({
     });
   };
 
+  // The new-item chooser's "Form" lands on /p/<id>?forms: open straight into the builder.
+  useEffect(() => {
+    if (new URLSearchParams(location.search).has("forms")) setOpen(true);
+  }, []);
   useEffect(() => {
     if (open) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps

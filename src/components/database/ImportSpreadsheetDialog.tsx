@@ -70,9 +70,12 @@ export function ImportSpreadsheetDialog({
   existingProps,
   teamspaceId = null,
   parentId = null,
+  onCreated,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
+  /** Called just before a new table from the file is opened. */
+  onCreated?: () => void;
   /** Set when opened from a table: "Into this table", or new tables next to it. */
   databaseId?: string;
   existingProps?: Prop[];
@@ -169,7 +172,7 @@ export function ImportSpreadsheetDialog({
     }
     onOpenChange(false);
     reset();
-    if (mode === "new") router.push(`/p/${r.databaseId}`);
+    if (mode === "new") (onCreated?.(), router.push(`/p/${r.databaseId}`));
     else router.refresh();
   };
 
@@ -494,7 +497,7 @@ export function ImportSpreadsheetDialog({
                   const id = result.databaseId;
                   onOpenChange(false);
                   reset();
-                  if (mode === "new") router.push(`/p/${id}`);
+                  if (mode === "new") (onCreated?.(), router.push(`/p/${id}`));
                 }}
               >
                 {mode === "new" ? "Open table" : "Done"}
