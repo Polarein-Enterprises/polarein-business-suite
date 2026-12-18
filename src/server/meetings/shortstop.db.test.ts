@@ -14,6 +14,7 @@ const skip = !process.env.DATABASE_URL;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
 process.env.MEETINGS_DATA_DIR = tmp;
 process.env.COLLAB_SECRET ??= "y".repeat(40);
+process.env.PBS_STT_FAKE = "1";
 let calls = 0;
 const fake = createServer((req, res) => {
   calls += 1;
