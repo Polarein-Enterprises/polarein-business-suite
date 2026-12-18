@@ -1,6 +1,6 @@
 # PBS handoff: read this first
 
-Written 17 Dec 2026 (IST) and updated 18 Dec 2026 (afternoon) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
+Written 17 Dec 2026 (IST) and last updated 18 Dec 2026, late afternoon, when work was paused at the owner's request. Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
 
 If anything here disagrees with `git log`, the code or the database, trust those and fix this file.
 
@@ -43,7 +43,7 @@ Aman set these rules himself. They are not optional.
 1. **Never go off the PRD.** Build only what the PRD (`docs/spec/*.md`) or the review meeting notes ask for. If you think something extra is needed, propose it in chat and don't build it. (17 Dec)
 2. **Never remove anything the meeting notes don't name.** In the 16 Dec review, only three removals were approved: the teamspace option in Share, "Verify page" in the page menu, and "New meeting" in the page menu. The "one entry point per screen" rule (rule 9) no longer justifies a removal on its own. (17 Dec)
 3. **Never use an Anthropic API key for development.** That means no `claude -p` on a key, no `apiKeyHelper`, no key in env or settings, and no test keys in PBS. Tests use fakes. Real Claude calls happen only for Aman's real meetings, which use his key saved in PBS, or when he explicitly asks. Never read or print his saved Anthropic or Google secrets.
-4. **Agents do the hands-on work.** Coding, browser checks, tests, migrations and commits go to subagents: **Fable at low effort** for code and PBS page writing (Aman, 17 Dec), **Haiku at medium effort** for documentation only. The main thread briefs, reviews each agent's report and diff, and orchestrates. Small urgent fixes, such as a crash the user is looking at, may be done directly.
+4. **Agents do the hands-on work.** Coding, browser checks, tests, migrations and commits go to subagents: **Fable at low effort** for code and PBS page writing (Aman, 17 Dec), **Haiku at low effort** for documentation only (Aman, 18 Dec: "make sure all models are at low efforts"; every agent runs at low effort, Haiku included). The main thread briefs, reviews each agent's report and diff, and orchestrates. Small urgent fixes, such as a crash the user is looking at, may be done directly.
 5. **Build plans without waiting for approval**, but always ask before you **push**, before anything **destructive**, and before emailing or notifying real people.
 6. **Push only when Aman says so.** Never force-push. Stage only your own paths and never run `git add -A`. Commit messages carry the PRD id, for example `PBS-7.3: …`, `PBS-7.2: …` or `PBS-7.1: …`, and end with the Co-Authored-By line for the current model.
 7. **One working branch.** All work goes in `/Users/aman/Desktop/PBS` on `7.3`. Once 7.4 starts, nothing goes to older branches.
@@ -86,9 +86,9 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (18 Dec 2026, afternoon)
 
-- Branch `7.3`. Unpushed commits: run `git log --oneline origin/7.3-Meetings..7.3`. There were 13 before this docs commit. Aman has not asked for a push.
+- Branch `7.3`. `7.3` was pushed to `origin/7.3-Meetings` at `a7f3bf3` on 18 Dec. Commits after that are not pushed: `7287639`, `95e9638` and the 18 Dec handoff docs commit. Check with `git log --oneline origin/7.3-Meetings..7.3`. Aman has not asked for a push since.
 - Checks on the combined tree, 18 Dec: `pnpm typecheck` clean. `pnpm test` 670 tests, 610 passed, 0 failed, 60 skipped (DB tests skip unless run alone). Run both again before the next push.
-- **The running image is built from the commit named by the `pbs-app:<hash>` tag that `pbs-app:latest` points to** (check with `docker images pbs-app`). On 18 Dec it was rebuilt twice in the afternoon: first with the three UI commits (`9550279`, `1acaf0a`, `9ffa431`), then with the header fixes (`753435b`). The previous image is kept as `pbs-app:prev`.
+- **The running image is built from the commit named by the `pbs-app:<hash>` tag that `pbs-app:latest` points to** (check with `docker images pbs-app`). On 18 Dec it was rebuilt twice in the afternoon: first with the three UI commits (`9550279`, `1acaf0a`, `9ffa431`), then with the header fixes (`753435b`). The previous image is kept as `pbs-app:prev`. A rebuild from `95e9638` was started at pause. If `docker images pbs-app` shows no `pbs-app:95e9638` tag in use, the rebuild did not finish and the image is still `a7f3bf3`.
 - Most 17 Dec work is in that image but **not browser-tested** (the testing agents were stopped by Aman). The browser checks are in §5.
 - `.env` holds Aman's local secrets. Never print them, and never commit `.env`.
 
@@ -152,6 +152,51 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
   - delete the 17 Dec recordings in Vexa's storage;
   - check that the PBS containers can reach Vexa's gateway (it listens on the Mac's loopback only).
 - **Database oddity, found and left alone.** 46 meetings are in `processing` and 20 in `recording`, all from 17 Dec or earlier. The 66 stuck meetings need Aman's decision (§5).
+
+### Phone page build (paused 18 Dec)
+
+- Aman's words: "all the options and buttons those appears at the notions page in mobile view, must be here and better ui than that of notion" and "our app opens as a doc reader".
+- An audit compared Notion's phone page with PBS at 375px. Finding: PBS has almost every option, but on a phone they are buried, under 44px or desktop-only. Tapping the body gives a caret with no toolbar and no way to add a block except typing "/".
+- The plan has six passes, split by file ownership:
+  - **A, page bar: done, `95e9638`.** Under 640px the sticky top bar on `/p/` routes holds Menu, title, Search, Comments, Share and •••, each 44x44. It is portalled from `PageView` into a slot in `Shell.tsx` (`PAGE_BAR_ID`).
+    - The gap row holds Add icon / Add cover / Add comment (44px on touch), Locked, the View/Edit switch and "N views".
+    - Dashboards have "N views" on the breadcrumb row.
+    - Measured in a sandbox at 375: plain page body top 177 (target 180); PBS Tasks first row 326 (target 330). Desktop unchanged.
+    - Missing: the Comments button has no open-thread count, because the count lives in the Yjs doc inside `Editor.tsx`.
+    - Table pages keep Share / Comments / ••• in the scrolling row and their "N views" chip (needs `DatabaseView.tsx`, pass F).
+    - Not checked: Locked and presence on phone, view-only pages, real page bodies, 640 to 767px, a real phone.
+  - **B, page ••• menu: done, `7287639`.** Under 640px it is a grouped sheet:
+    - quick tiles: Add to Favorites, Copy link, Send, Present;
+    - Style, Page, Show, History, Import and export as five plain rows;
+    - Move to Trash last.
+    - Rows are 48px, with no submenu. All items are kept. Desktop unchanged.
+    - Shortfalls: sheet content is 1333px (was 1230), and it still opens at 85dvh. Opening at about 60dvh needs the global sheet rule in `globals.css` (around line 2949).
+    - On phone the export descriptions and keyboard hints are not shown.
+    - No item was activated in the check.
+  - **C, editing toolbar: paused half done, uncommitted.** Files in the working tree:
+    - `src/components/page/Editor.tsx`
+    - new `src/components/editor/MobileToolbar.tsx` (174 lines)
+    - `src/app/globals.css` (about 120 added lines)
+    - `src/components/editor/menus.tsx` (4 lines, exports only)
+    - An untracked dev-only test route `src/app/(app)/zz-editor/` mounts the editor without collab. **Never commit it. Delete it when pass C is finished.**
+    - The agent was stopped mid-work and gave no report. Treat all of it as unverified: read the diff before continuing.
+  - **E, cover and comments sheet targets: paused half done, uncommitted.** Files in the working tree: `src/components/page-tools/Cover.tsx` and `src/components/editor/comments.tsx`. Stopped mid-work, no report, unverified.
+  - **D, block menu as a bottom sheet: not started.** It follows C, because both edit `globals.css` and the editor menus. It should also take the 60dvh sheet opening that pass B could not do.
+  - **F, table defects: not started.** Owns `DatabaseView.tsx`, `EmbeddedDatabaseView.tsx` and `views/TableView.tsx`.
+- The uncommitted C and E work is not in the running image. The image is built from committed code only (§8).
+- Defects from the live check on 18 Dec that are still open, with their pass:
+  - on phone, a grid table block is 11px wider than the text column on "PRD" (C);
+  - PBS Tasks at 1440: the "Add a view" + is scrolled out of sight at the end of the tab strip (F);
+  - PBS Tasks on phone: "Group" is clipped beside New, and the "Open" pills are cut at the first column's edge (F);
+  - embedded-table checkboxes render as dark filled squares, because the editor container forces `data-color-scheme="dark"` (F);
+  - on phone, the embedded table's row checkbox sits at the top of its row (F).
+- Whether the editing toolbar sits correctly above the on-screen keyboard can only be confirmed on a real iPhone and a real Android phone. The built-in browser has no on-screen keyboard.
+- Notion controls whose feature PBS does not have. Not built, waiting for Aman's decision: Redo button, find in page, AI in the toolbar, translate, suggest edits, offline toggle, the phone's native share sheet, multi-select blocks by touch, Inbox or a new-page button on the bottom bar.
+- The full plan with measurements was in a scratch file that may be gone. The bullets above are the durable copy.
+- Also on 18 Dec:
+  - Homebrew's Node was upgraded from 26.3.0 to 26.15.1. This fixes CVE-2026-143945, a critical `JSON.parse` flaw in Node 26 only.
+  - nvm's default Node is now 22.24.0 (22.23.2 is still installed).
+  - PBS runs on Node 22 everywhere and was never exposed.
 
 ### 4.1 Module 7.3 Meetings (current)
 **Done:**
@@ -285,14 +330,15 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ## 5. Plan for the next session (from 19 Dec), in this order
 
-1. On the live app, check the `753435b` fixes: "Table Testing" on phone and at 1024 wide (no sideways page scroll, tabs and tools on two rows), and "PRD" at 1024 (no sideways scroll).
-2. On the live app, check: a real page's body and headings, the `/new` title size on phone, the Progress bar toggle, Add description, and the first row of the embedded table on "Table Testing" (target 330px at 1440x900).
-3. Open Aman's 11:14 meeting and check transcript, speakers and notes. Run one meeting with two speakers to verify speaker separation on faster-whisper.
-4. Ask Aman: template rename/delete in the chooser; what to do with the 66 stuck meetings; the open decisions already listed in §4.
-5. Next design passes (motion, shell, tables, phone tables as lists), one agent per pass, each in its own sandbox.
-6. Notetaker after-call transcription (the planned items in §4).
-7. Push to `origin 7.3:7.3-Meetings` only when Aman says. 7.4 Calendar starts after that push (his words, 17 Dec): spec is `docs/spec/7.4.md`, plan `docs/spec/7.4-build-plan.md`.
-8. Update §4 and §5 of this file before the end of the day.
+1. Read `git status` and `git diff`. The paused pass C and E work is uncommitted in the working tree.
+2. Finish pass C (editing toolbar). Review the diff, finish it, verify with the `zz-editor` test route in a sandbox, delete that route, then commit.
+3. Finish pass E, then run D and F.
+4. Rebuild the live image (§8), then check the live app at 375px. Ask Aman to try the editing toolbar on his phone.
+5. Ask Aman about: the Notion controls PBS has no feature for; template rename/delete in the `+` chooser; the 66 stuck meetings; the older open decisions in §4.
+6. Check Aman's 18 Dec 11:14 meeting (transcript, speakers, notes). Run one two-speaker meeting to verify speaker separation on faster-whisper.
+7. Notetaker after-call transcription (the planned items in §4).
+8. Push only when Aman says so. 7.4 Calendar starts after 7.3 is finished and pushed: spec is `docs/spec/7.4.md`, plan `docs/spec/7.4-build-plan.md`.
+9. Update §4 and §5 of this file before the end of the day.
 
 ---
 

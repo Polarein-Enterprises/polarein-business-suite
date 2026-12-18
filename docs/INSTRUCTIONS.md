@@ -300,6 +300,12 @@ Claude chose each default below without asking. Aman should confirm or change ea
 
 - **18 Dec 2026, in chat:** "implement every logic of notes as the claudes note taker does". This overrides the earlier "not in the PRD" holds: ticking a checkbox on the notes page updates the Action items tab (and the reverse), and @names in the notes are real mention chips (only for attendees and workspace members; chips written by the notes generator never notify anyone). Regenerate keeps ticked items.
 
+- **18 Dec 2026, in chat:** "all the options and buttons those appears at the notions page in mobile view, must be here and better ui than that of notion" and "our app opens as a doc reader". A phone page must offer every option a Notion page offers on a phone, where PBS has the feature, with nothing existing removed. Build state is in `docs/HANDOFF.md` §4 ("Phone page build (paused 18 Dec)").
+
+- **18 Dec 2026, in chat:** "make sure all models are at low efforts". Every agent runs at low effort, Haiku documentation agents included.
+
+- **17 Dec 2026, in chat:** "clicking on + in any teamspace opens a interface on the bigger screen just like notion and then over thre i can select what to build". Built as the `/new` chooser, commit `1acaf0a`.
+
 - **18 Dec 2026, in chat (relations, extends the PRD):** "in relation we must be able link a page, a table, a teamspace and all other variables that we are using, there must be an option to search". A relation field can link any linkable PBS object, not only rows of one table, and its picker has a search box. Built as phase 2 of PBS-7.2.5, after the TB-5 conformance work.
 
 - **17 Dec 2026, review decisions (Aman):**
