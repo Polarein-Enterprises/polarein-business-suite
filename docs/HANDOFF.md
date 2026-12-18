@@ -1,6 +1,6 @@
 # PBS handoff: read this first
 
-Written 17 Dec 2026 (IST) and updated 18 Dec 2026 for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for tomorrow. `CLAUDE.md` at the repo root loads this file automatically.
+Written 17 Dec 2026 (IST) and updated 18 Dec 2026 (afternoon) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
 
 If anything here disagrees with `git log`, the code or the database, trust those and fix this file.
 
@@ -17,19 +17,21 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
 | Current branch | Local `7.3` (module 7.3 Meetings). It is pushed as `origin/7.3-Meetings`. All work goes here, including fixes to 7.1 and 7.2 features. |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
-| App URL | http://localhost:3100 (Next.js) |
-| Collab (Yjs/Hocuspocus) | ws://localhost:1234. The realtime gateway is on :1235. |
-| Transcription | `whisper-server` on 127.0.0.1:8178, started by the collab process |
-| Database | Postgres 14 (Homebrew service), `postgres://localhost:5432/pbs` |
+| App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
+| Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
+| Transcription | faster-whisper, started on demand inside the `collab` container and stopped when idle (see §8 and §4) |
+| Database (live) | Postgres 14 in the `db` container, `pbs-db-1`, host port 5434, volume `pbs_pbs-db`. **This holds the live data.** Open it with `docker exec -it pbs-db-1 psql -U pbs -d pbs`. |
+| Database (stale) | Homebrew Postgres 14 at `postgres://localhost:5432/pbs` (what `.env` `DATABASE_URL` points to). It is an old copy, used only by dev sandboxes and DB tests. Never treat it as live. |
 | Workspace "Polarein Enterprises" | id `028862af-2e4f-4794-9d59-7a6602acb308` |
 | Stack | Next.js 16.5 (Turbopack, **a newer version than your training data**: read `node_modules/next/dist/docs/` before writing Next code), React 19, Drizzle ORM, BlockNote editor, Yjs and Hocuspocus, Radix, Tailwind, `@sentry/nextjs` |
 | Node, pnpm | Node 22 or newer, pnpm 9.12.0 |
+| Containers | Docker through colima (no Docker Desktop). Compose project `pbs` from `compose.yaml`. One image `pbs-app`, built from the root `Dockerfile`. |
 
 ### PRD modules (built in this order)
-- **7.1** Pages, blocks and workspace: done, now being reviewed.
+- **7.1** Pages, blocks and workspace: done, now being reviewed. Design passes P1 and P4 are done (see §4).
 - **7.2** Tables and databases: done, now being reviewed. The spec is `docs/spec/7.2.md`.
 - **7.3** Meetings: **in progress, the current module.** The spec is `docs/spec/7.3.md` and the build plan is `docs/spec/7.3-build-plan.md`.
-- **7.4** Calendar: **do not start it until 7.3 is finished.** Aman's wishes for 7.4 are a plan only: Google Calendar parity, with views, click or hover to add events, meetings and tasks, drag to edit, recurrence and guests.
+- **7.4** Calendar: starts after 7.3 is finished and pushed (Aman's words, 17 Dec). Do not build it before then. The PRD export is `docs/spec/7.4.md` and the plan is `docs/spec/7.4-build-plan.md` (commit `e050a77`). Aman's wishes for 7.4 are Google Calendar parity, with views, click or hover to add events, meetings and tasks, drag to edit, recurrence and guests.
 - 7.5 and later: rollups and other modules. Some rollup work already exists.
 
 ---
@@ -41,7 +43,7 @@ Aman set these rules himself. They are not optional.
 1. **Never go off the PRD.** Build only what the PRD (`docs/spec/*.md`) or the review meeting notes ask for. If you think something extra is needed, propose it in chat and don't build it. (17 Dec)
 2. **Never remove anything the meeting notes don't name.** In the 16 Dec review, only three removals were approved: the teamspace option in Share, "Verify page" in the page menu, and "New meeting" in the page menu. The "one entry point per screen" rule (rule 9) no longer justifies a removal on its own. (17 Dec)
 3. **Never use an Anthropic API key for development.** That means no `claude -p` on a key, no `apiKeyHelper`, no key in env or settings, and no test keys in PBS. Tests use fakes. Real Claude calls happen only for Aman's real meetings, which use his key saved in PBS, or when he explicitly asks. Never read or print his saved Anthropic or Google secrets.
-4. **Agents do the hands-on work.** Coding, browser checks, tests, migrations and commits go to subagents: **Sonnet at medium effort** for code and PBS page writing, **Haiku at medium effort** for documentation only. The main thread briefs, reviews each agent's report and diff, and orchestrates. Small urgent fixes, such as a crash the user is looking at, may be done directly.
+4. **Agents do the hands-on work.** Coding, browser checks, tests, migrations and commits go to subagents: **Fable at low effort** for code and PBS page writing (Aman, 17 Dec), **Haiku at medium effort** for documentation only. The main thread briefs, reviews each agent's report and diff, and orchestrates. Small urgent fixes, such as a crash the user is looking at, may be done directly.
 5. **Build plans without waiting for approval**, but always ask before you **push**, before anything **destructive**, and before emailing or notifying real people.
 6. **Push only when Aman says so.** Never force-push. Stage only your own paths and never run `git add -A`. Commit messages carry the PRD id, for example `PBS-7.3: …`, `PBS-7.2: …` or `PBS-7.1: …`, and end with the Co-Authored-By line for the current model.
 7. **One working branch.** All work goes in `/Users/aman/Desktop/PBS` on `7.3`. Once 7.4 starts, nothing goes to older branches.
@@ -82,17 +84,72 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ---
 
-## 4. State at handoff (18 Dec 2026)
+## 4. State at handoff (18 Dec 2026, afternoon)
 
-- Branch `7.3`, latest commit before this docs commit `09678b4`. `origin/7.3-Meetings` is at `448434b`. 31 commits are **committed but not pushed**. Aman has not asked for a push. Check with `git log --oneline origin/7.3-Meetings..7.3`.
-- Last recorded checks (17 Dec, end of day): typecheck clean, and `pnpm test` 644 tests, 587 passed, 0 failed, 57 skipped (DB tests skip unless run alone). Run both again before the next push.
-- **None of the 17 Dec work below has been browser-tested** (the testing agents were stopped by Aman). Restart the stack (§8) first, so the collab-process changes load.
+- Branch `7.3`. Unpushed commits: run `git log --oneline origin/7.3-Meetings..7.3`. There were 13 before this docs commit. Aman has not asked for a push.
+- Checks on the combined tree, 18 Dec: `pnpm typecheck` clean. `pnpm test` 670 tests, 610 passed, 0 failed, 60 skipped (DB tests skip unless run alone). Run both again before the next push.
+- **The running image was built from commit `fe53076`.** It has every commit up to and including that one. The three UI commits after it (`9550279`, `1acaf0a`, `9ffa431`) are committed but **not in the running image yet**. Aman has not approved that rebuild. Steps are in §8.
+- Most 17 Dec work is in that image but **not browser-tested** (the testing agents were stopped by Aman). The browser checks are in §5.
 - `.env` holds Aman's local secrets. Never print them, and never commit `.env`.
+
+### Work done on 18 Dec
+
+- **`fe53076` PBS-7.3: faster-whisper is the speech engine.**
+  - Model large-v3-turbo, int8, at `/Users/aman/.local/share/pbs/faster-whisper/large-v3-turbo` (bind-mounted read-only). Settings are the `x-stt` block in `compose.yaml`, which wins over `.env`.
+  - The collab process starts the engine when a meeting is transcribed and stops it 2 minutes after the last request (`WHISPER_IDLE_MS`). A recording is sent in 10-minute chunks, beam 5 with VAD.
+  - There is no live transcript. The meeting is recorded and transcribed after Stop (`MEETINGS_LIVE_TRANSCRIPT` unset, commit `8536b6f`).
+  - Caps: one channel's transcription 2 h (`REPAIR_MAX_MS`), stuck-job timer 5 h (`STUCK_MINUTES.long`), notes wait 5 h (`WAIT_FOR_REPAIRS_MS`).
+  - Accuracy on 21 short public clips (word error rate, faster-whisper vs whisper.cpp):
+    - JFK 0.0% vs 0.0%
+    - English 10.2% vs 8.5%
+    - Hindi with language Hindi 30.7% vs 28.8%
+    - Hindi audio with language Hinglish (auto-detect) 45.5%, because 2 of 10 clips were detected as Urdu. No Hinglish reference set exists.
+  - Verified: the engine starts on demand, a clip transcribes through PBS's own client in the live collab container, and the process is gone after the idle time.
+  - Aman's 11:14 meeting on 18 Dec (`38b3f8ff-add1-4521-af34-22327f182e68`) reached `ready` and its audio was removed. Nobody has inspected its transcript or notes.
+  - Not verified: speaker separation after a faster-whisper transcript, end to end. Timing on 3-minute and 30-minute files after the final code (the 0.3 real-time factor is from 17 Dec).
+- **`9550279` PBS-7.1: font utilities work on controls again; one type scale** (design pass P1).
+  - Titles 32/38 on desktop and 26/32 on phone, weight 600. Buttons 13 medium. Column headers 12 medium. Body 14 (15 on phones). `DESIGN.md` "Type" is updated.
+  - Not checked: real editor bodies, light theme, compact and default density, dialogs with forms, table dropdowns.
+  - Left over: menu items are 14 where the scale says 13.
+- **`1acaf0a` PBS-7.1: `+` opens a new-item chooser at `/new`** (Aman's request, 17 Dec). `+` on a teamspace or a page row opens it.
+  - Tiles: Empty page, Table, Board, List, Gallery, Calendar, Timeline, Workload, Form, Dashboard, Import CSV or Excel, Import Markdown, page templates, table templates.
+  - Checked in a sandbox at desktop and phone width.
+  - The "Progress bar" toggle moved from the old `+` menu to the teamspace menu (not clicked in the browser).
+  - Rename and delete of saved templates are not in the chooser. They remain on the home "New" button and in the Templates view (question for Aman).
+  - Not checked: import tiles at desktop width, saved templates, a forced mid-create failure.
+- **`9ffa431` PBS-7.1: page and table headers take less height; one left edge** (design pass P4).
+  - `--page-top` is 24px, or 16px under 768px, in every density. "N views" sits on the breadcrumb row.
+  - Add icon, Add cover, Add comment and Add description show on hover in the gap above the title.
+  - View tabs and tools share one row when the content area is at least 1100px wide.
+  - First row of a full table page: 456 to 243 at 1440x900, 507 to 318 on phone.
+  - Not measured: the first row of a table embedded in a page (estimate 300 to 328, target 330), because page bodies do not load in the sandbox.
+  - Not exercised: Add description.
+  - Left over: on phones, "Group" is still clipped beside New in the table toolbar.
+- Also committed since the last handoff text:
+  - `2b89730` @ offers people in table cells and other text inputs.
+  - `be40be2` Get the app removed from the account menu.
+  - `d3cd805` home greeting follows the time of day.
+  - `0befb1c` PBS in Docker.
+  - `e050a77` 7.4 PRD export: `docs/spec/7.4.md` and `docs/spec/7.4-build-plan.md`.
+- **Design overhaul.** Aman said on 17 Dec that the whole UI is worse than Notion on big and small screens. A 12-pass plan exists. P1 and P4 are done.
+  - Aman approved six decisions on 18 Dec:
+    1. In-app navigation may reuse a page for 30 s.
+    2. His heading-size setting was reset to default.
+    3. Tables, boards and dashboards use the full window width on large screens.
+    4. On phones, tables open as a list of rows, with the grid as an option.
+    5. `@tanstack/react-virtual` (MIT) may be added.
+    6. Home and teamspace use plain sections without bordered panels.
+- **Notetaker (Vexa).** Nothing changed on 18 Dec. Planned and not started:
+  - transcribe the bot's recording after the call with faster-whisper;
+  - switch off Vexa's stored audio "tape";
+  - delete the 17 Dec recordings in Vexa's storage;
+  - check that the PBS containers can reach Vexa's gateway (it listens on the Mac's loopback only).
+- **Database oddity, found and left alone.** 46 meetings are in `processing` and 20 in `recording`, all from 17 Dec or earlier. The 66 stuck meetings need Aman's decision (§5).
 
 ### 4.1 Module 7.3 Meetings (current)
 **Done:**
-- Starting notes uses the mic first; **Add call audio** (share a tab with audio) is optional. Sharing without sound gives a small notice and the meeting continues.
-- Live transcript through whisper.cpp. At Stop, sherpa-onnx separates the voices on the mic: the owner's voice-profile match becomes their name, and other voices become Speaker 1, 2 and so on, which can be renamed.
+- Starting notes uses the mic first. **Add call audio** (share a tab with audio) is optional. Sharing without sound gives a small notice and the meeting continues.
+- The transcript is made after Stop, not live (`8536b6f`), by faster-whisper (`fe53076`). At Stop, sherpa-onnx separates the voices on the mic: the owner's voice-profile match becomes their name, and other voices become Speaker 1, 2 and so on, which can be renamed. Speaker separation on the faster-whisper transcript is not yet verified end to end.
 - Notes are written by Claude in the same style as Claude's own meeting notes (`PROMPT_VERSION meeting-notes-4`, streamed, 32,000 tokens, 10-minute timeout). The notes are the **meeting's own PBS page** and show in the Notes tab editor:
   - takeaway headings
   - 5 next steps
@@ -100,9 +157,9 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 - Notes version history is offered to everyone who can edit the meeting, not only the owner (`4dbca2b`).
 - No audio is kept after the transcript is final (rule 15).
 - Schedule dialog:
-  - Google Meet, Zoom and Teams
+  - Google Meet, Zoom and Teams.
   - **Email invitations**: Calendar events are always sent with `sendUpdates=none`. PBS sends the invitation itself **from the organiser's Gmail** (REQUEST/CANCEL .ics with the event's iCalUID, so it shows in their Sent folder).
-  - Adding or removing an attendee on a planned Google Meet meeting updates the calendar event, still with no mail from Google (`0abd8ae`). **The collab/worker process must be restarted for this to take effect** (restart commands in §8).
+  - Adding or removing an attendee on a planned Google Meet meeting updates the calendar event, still with no mail from Google (`0abd8ae`). The collab container must be rebuilt and restarted for this to take effect (§8).
   - The ••• menu has **Send invitation** (commit `b6c97fa`).
 - Meeting Details tab spans the full width of the tab bar (`f9bb705`).
 - `docs/meetings/PRD-CHECK.md` is brought to the true state (`bef52a4`, `3c133cc`): 18 items done, 1 implemented differently (MT-14), 4 excluded.
@@ -115,7 +172,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
   - **enable the Gmail API**;
   - add the scope `https://www.googleapis.com/auth/gmail.send` to the OAuth consent screen.
 - Then **Reconnect Google** in PBS (Settings ▸ Keys & connections).
-- Set `APP_URL=http://localhost:3100` in `.env` so the invitation emails include the PBS link, then restart the stack.
+- Set `APP_URL=http://localhost:3100` in `.env` so the invitation emails include the PBS link, then rebuild and restart (§8).
 - After that, ••• ▸ Send invitation works on any meeting.
 - Speaker names for meeting `343b84c3`: `mic_1`, `mic_2` and `mic_3` are probably Aman, Kasif and a split of one of them.
 - Delete the audio of `343b84c3` only when he asks.
@@ -189,13 +246,13 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 - The DB test `src/server/workspace-options.db.test.ts` passes.
 - **Browser check passed on 18 Dec.** No code change was needed after `5af3ff9`. Feature is complete for this handoff; not pushed.
 
-### 4.4 Work done on 17 Dec (all committed on `7.3`, not pushed, not browser-tested)
-- **Forms** (`0f63706`): the save bug had no server cause; the builder now shows Saved or the real error inline. New "Chosen people" access, an "Opens" date-time with Repeat, and the scheduler `server/forms-opening.ts` (started from `server/collab.ts`, **needs a stack restart**) that notifies the chosen people in the Inbox. Migration `docs/migrations/7.2-forms-schedule.sql` is applied. Condition and workflow triggers are **not built**.
+### 4.4 Work done on 17 Dec (committed on `7.3`, not pushed, not browser-tested)
+- **Forms** (`0f63706`): the save bug had no server cause; the builder now shows Saved or the real error inline. New "Chosen people" access, an "Opens" date-time with Repeat, and the scheduler `server/forms-opening.ts` (started from `server/collab.ts`) that notifies the chosen people in the Inbox. Migration `docs/migrations/7.2-forms-schedule.sql` is applied. Condition and workflow triggers are **not built**.
 - **Formulas and rollups** (`d9bb59f`): the formula complaints were already fixed; `add()` has a date hint; date rollups show Min/Max (the old earliest/latest are mapped on read); a same-table relation by ID already worked.
 - **Import** (`427b13f`): one Merge / Skip / Keep both choice with fill or overwrite, titles matched ignoring whitespace, fuzzy column auto-mapping, and the Auto key column only when the file has values.
 - **Workload view** already existed (`1538b12`), no change. **Board "New" status bug not reproduced**: an empty status shows under "No Status" (question for Aman below). BoardView is memoised for speed (`889073e`); client timing is unmeasured.
 - **Table version history and restore** (`3825e2f`, migration `7.2-table-versions.sql` applied, table ••• menu Page history). **One Ctrl+Z undoes Move to Trash** (`09678b4`). **Repeat chip after New row** (`cd06756`). Limits: row page bodies are not in snapshots; two-way relation partners are not re-synced on restore.
-- **7.3 gaps** (`8e7ae66`, `91e7438`): notes-only Summarize and Enhance, Try again on a failed upload, Enhance retries for 30 minutes, Add destination inside Send to tasks, Add to project page, default attendees in the template editor, warning before the max recording length (**needs restart**), transcript toggles (Show edits, Jump to latest), Stop confirm only under 30 s, Switch microphone, 5 s no-frames gap in `server/realtime.ts` (**needs restart**), keep-screen-on note.
+- **7.3 gaps** (`8e7ae66`, `91e7438`): notes-only Summarize and Enhance, Try again on a failed upload, Enhance retries for 30 minutes, Add destination inside Send to tasks, Add to project page, default attendees in the template editor, warning before the max recording length, transcript toggles (Show edits, Jump to latest), Stop confirm only under 30 s, Switch microphone, 5 s no-frames gap in `server/realtime.ts`, keep-screen-on note.
 
 **Aman's open decisions (ask in one message):**
 1. Consent default wording still says audio is kept N days; that is now false.
@@ -214,21 +271,21 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 - Meet also refuses guest knocks at random with HTTP 403. The bot knocks up to 10 times. A test join into an empty room (`vmu-peko-ddb`) was refused 10 of 10, so the host should be in the call before the bot knocks.
 - This Mac has no Docker Desktop. Docker runs through colima. `~/.docker/config.json` still pointed at Docker Desktop, which broke `docker compose` and `docker pull`. Fixed: credsStore removed, and the Homebrew plugin folder added to `cliPluginsExtraDirs`. Backup: `config.json.bak-2026-12-17`.
 - Commit `f8db4f8` (not pushed): Vexa auto-start runs `colima start` first, else `open -a Docker`. A failed bot shows Vexa's own reason. Typecheck clean. 11 of 11 tests pass in `vexa-stack.test.ts` and `notetaker-bot.test.ts`.
-- `VEXA_AUTO=1` was added to `.env` with Aman's OK. It and `f8db4f8` load only after a stack restart (§8). That restart has not been done, because Aman was in a meeting. Auto start and stop is not yet tested live.
+- `VEXA_AUTO=1` was added to `.env` with Aman's OK. It and `f8db4f8` load only after the stack is rebuilt and restarted (§8). Auto start and stop is not yet tested live.
 - Not yet checked: that the bot's lines reach the PBS transcript, and that notes are written when this meeting ends.
 
 ---
 
-## 5. Plan for 19 Dec, in this order
+## 5. Plan for the next session (from 19 Dec), in this order
 
-1. Restart the whole stack (§8) when Aman is not in a meeting, so `VEXA_AUTO=1` and `f8db4f8` load. Then check one scheduled Meet end to end: Vexa starts by itself, the bot joins, lines reach the transcript, notes are written, Vexa stops when idle.
-2. Run `git fetch origin` and check `git status -sb`. **Restart the whole stack** (§8) so the collab-process changes load (forms-opening, realtime, meetings summary and jobs, max-length warning). Confirm http://localhost:3100 loads and a table opens.
-3. Browser-test everything in §4.4 in the built-in browser (rule 13): Forms builder, scheduled opening and the public form page; import Merge/Skip/Keep both; table Page history and restore; Ctrl+Z after Move to Trash; Repeat after New row; the 7.3 gap fixes. Fix what breaks through Sonnet agents (rule 4).
-4. Ask Aman, in one message, the open decisions in §4.4, plus the older ones still open: workspace template scope (§4.2) and time with dates in view mode (§4.2). Build only what he approves (rule 1).
-5. Final PRD pass for 7.3: `docs/spec/7.3.md` against `docs/meetings/PRD-CHECK.md`. When that is complete, 7.3 is finished. Only then may 7.4 be planned. Do not start 7.4 build work.
-6. Daily Morning Scrum: wait for Aman to enable the Gmail API, add the `gmail.send` scope, reconnect Google and set `APP_URL` (§4.1). Send the invitation with ••• ▸ Send invitation only when Aman asks, because it emails real people (rule 5).
-7. Update the **PBS Tasks** table in PBS only with Aman's OK (rule 11). Push to `origin 7.3:7.3-Meetings` only when he says.
-8. Before the end of each working day, update §4 and §5 of this file.
+1. Ask Aman, then rebuild the image so `9550279`, `1acaf0a` and `9ffa431` reach :3100 (steps in §8).
+2. On the live app, check: a real page's body and headings, the `/new` title size on phone, the Progress bar toggle, Add description, and the first row of the embedded table on "Table Testing" (target 330px at 1440x900).
+3. Open Aman's 11:14 meeting and check transcript, speakers and notes. Run one meeting with two speakers to verify speaker separation on faster-whisper.
+4. Ask Aman: template rename/delete in the chooser; what to do with the 66 stuck meetings; the open decisions already listed in §4.
+5. Next design passes (motion, shell, tables, phone tables as lists), one agent per pass, each in its own sandbox.
+6. Notetaker after-call transcription (the planned items in §4).
+7. Push to `origin 7.3:7.3-Meetings` only when Aman says. 7.4 Calendar starts after that push (his words, 17 Dec): spec is `docs/spec/7.4.md`, plan `docs/spec/7.4-build-plan.md`.
+8. Update §4 and §5 of this file before the end of the day.
 
 ---
 
@@ -237,7 +294,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 - Local branch `7.3`. Origin branch `7.3-Meetings`. Push with `git push origin 7.3:7.3-Meetings`. Do this only when Aman asks. Never force-push.
 - Other origin branches: `7.1-Teamspaces-and-Pages`, `7.2-Tables` (finished, no more commits).
 - PR to `main` happens only when Aman asks.
-- Migrations are not run automatically. When you add one, apply it with `psql postgres://localhost:5432/pbs -f docs/migrations/<file>.sql` and mirror it in `src/server/db/schema.ts`.
+- Migrations are not run automatically. When you add one, apply it with `psql postgres://localhost:5432/pbs -f docs/migrations/<file>.sql` and mirror it in `src/server/db/schema.ts`. For the live data, use the `pbs-db-1` container (see §8).
 
 ---
 
@@ -246,43 +303,82 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 - `ANTHROPIC_BASE_URL` in the shell is a bare base URL. The full endpoint is built by `messagesUrl()` in `src/server/integrations.ts`.
 - Claude calls for meetings are in `src/server/meetings/ai.ts` (`callTool`). The notes prompt is in `src/lib/meetings/prompt.ts`. Bump `PROMPT_VERSION` when the prompt changes, or Regenerate does nothing.
 - Meeting jobs: the `meeting_jobs` table, drained by `drain()` in `server/meetings-worker.ts` inside the collab process.
+- Speech engine: `server/stt/whisper-server.ts` (spawn, idle stop), `server/stt/whisper.ts` (`chunkPieces`), `docker/stt-faster-whisper/server.py`. whisper.cpp code still exists but is not used in the container.
 - Google meeting invitations: `src/server/meetings/invite.ts`, `platforms.ts`, `link.ts`.
 - Cell UI: `src/components/database/cells.tsx` and `cell-registry.tsx`. Table view: `src/components/database/views/TableView.tsx`.
 - Forms: `src/server/form-submit.ts`, `form-actions.ts`, `src/lib/forms.ts`, `src/components/database/FormBuilderDialog.tsx`, `PublicFormClient.tsx`, `src/app/f/[token]`.
-- Transcription settings: `.env` keys `WHISPER_*` and `SHERPA_*`, and `docs/meetings/ADMIN.md`. Use `scripts/setup-transcription.sh` to install.
+- Transcription settings: the `x-stt` block in `compose.yaml` (wins over `.env`), `.env` keys `WHISPER_*` and `SHERPA_*`, and `docs/meetings/ADMIN.md`. Use `scripts/setup-transcription.sh` to install.
 
 ---
 
-## 8. Run it locally
+## 8. Run it locally (Docker)
 
-Prerequisites (all already installed on Aman's Mac):
-- Node 22 or newer, and pnpm 9.12 (`corepack enable`)
-- Postgres 14 via Homebrew
-- whisper.cpp and ffmpeg via `scripts/setup-transcription.sh`
+PBS runs in Docker through colima. There is no Docker Desktop on this Mac.
+
+Containers, compose project `pbs`:
+- `db`: Postgres 14, container `pbs-db-1`, host port 5434, volume `pbs_pbs-db`. **Holds the live data.**
+- `web`: `next start` on http://localhost:3100. Production build, no hot reload.
+- `collab`: `tsx server/collab.ts`. Yjs on :1234, realtime on :1235, notetaker speech door on :8179. The meetings worker runs here.
+
+Prerequisites (already installed on Aman's Mac):
+- colima, Docker CLI and the compose plugin (Homebrew)
+- Node 22 or newer, and pnpm 9.12 (`corepack enable`), for checks and sandboxes
+- The faster-whisper model at `/Users/aman/.local/share/pbs/faster-whisper/large-v3-turbo`
+
+Docker commands need:
 
 ```bash
-cd /Users/aman/Desktop/PBS
-brew services start postgresql@14        # database (already set to start at login)
-pnpm install                             # dependencies
-pnpm dev                                 # web on :3100 + collab/worker on :1234 (starts whisper-server on :8178)
+export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
+```
+
+Start:
+
+```bash
+colima start                  # the pbs-* containers restart by themselves
+# or, in the repo:
+docker compose up -d
 ```
 
 Open http://localhost:3100.
 
-To restart the whole stack, for example after `server/*.ts` changes:
+### Rebuild and restart the live app
+
+A code change reaches :3100 only after an image rebuild. Build from committed code only, so half-done working-tree edits never go live.
+
+1. Check nothing is running, and Aman is not in a meeting:
+   ```bash
+   docker exec pbs-db-1 psql -U pbs -d pbs -Atc "select count(*) from meeting_jobs where status in ('queued','running')"
+   ```
+   It must print 0.
+2. Export the committed tree:
+   ```bash
+   rm -rf /tmp/pbs-ctx && mkdir /tmp/pbs-ctx && git archive HEAD | tar -x -C /tmp/pbs-ctx
+   ```
+3. Build the image. Take `NEXT_PUBLIC_SENTRY_DSN` from `.env`, and never print it:
+   ```bash
+   docker build -t pbs-app:$(git rev-parse --short HEAD) --build-arg NEXT_PUBLIC_COLLAB_URL=ws://127.0.0.1:1234 --build-arg NEXT_PUBLIC_SENTRY_DSN="<value from .env, never print it>" /tmp/pbs-ctx
+   ```
+4. Keep the old image as the fallback, then tag the new one as latest:
+   ```bash
+   docker tag pbs-app:latest pbs-app:prev
+   docker tag pbs-app:<hash> pbs-app:latest
+   ```
+5. Restart `web` and `collab` from the new image:
+   ```bash
+   docker compose up -d --no-build web collab
+   ```
+
+### Sandboxes for UI checks of uncommitted work
+
+Never use the live stack for this. One sandbox per agent, on ports 3102 to 3104:
 
 ```bash
-pkill -f "concurrently -k -n web,collab"; for p in 3100 1234 1235; do lsof -ti :$p | xargs kill 2>/dev/null; done
-pnpm dev
+NEXT_DIST_DIR=.next-3102 NEXT_PUBLIC_COLLAB_URL=ws://127.0.0.1:9 pnpm exec next dev -p 3102
 ```
 
-To run in the background with a log:
+The sandbox uses the stale host database, and page body editors do not connect there. Afterwards, stop it, delete the `.next-310x` folder, and never stage the `tsconfig.json` entries that `next dev` adds.
 
-```bash
-nohup pnpm dev > /tmp/pbs-dev.log 2>&1 &
-```
-
-Checks:
+### Checks
 
 ```bash
 pnpm typecheck                                              # TypeScript
@@ -290,14 +386,15 @@ pnpm test                                                   # unit tests (DB tes
 pnpm exec tsx --env-file=.env --test src/server/<name>.db.test.ts   # one DB test file at a time
 ```
 
-Database:
+### Database
 
 ```bash
-psql postgres://localhost:5432/pbs                          # open the DB
-psql postgres://localhost:5432/pbs -f docs/migrations/<file>.sql   # apply a migration
+docker exec -it pbs-db-1 psql -U pbs -d pbs                 # the live database
+psql postgres://localhost:5432/pbs                          # the stale copy (sandboxes and DB tests only)
+docker exec -i pbs-db-1 psql -U pbs -d pbs < docs/migrations/<file>.sql   # apply a migration to the live database
 ```
 
-On a fresh machine, the database also needs:
+On a fresh machine, the stale copy also needs:
 
 ```bash
 createdb pbs && pnpm db:push && pnpm db:seed
@@ -305,7 +402,7 @@ createdb pbs && pnpm db:push && pnpm db:seed
 
 Then apply the `docs/migrations/*.sql` files that `db:push` doesn't cover (triggers, backfills).
 
-Transcription setup, once per machine:
+Transcription setup, once per machine (installs whisper.cpp, which the container does not use):
 
 ```bash
 bash scripts/setup-transcription.sh
