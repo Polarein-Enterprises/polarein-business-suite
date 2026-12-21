@@ -84,3 +84,31 @@ export function openInGoogle(webViewLink: string | null | undefined, email: stri
     return null;
   }
 }
+
+/*
+ * What a viewer is shown for one linked Drive file (GW-7). The rule of the whole module: ONLY `open` carries details. Every
+ * other state has the name and nothing else (no type, size, date, owner or thumbnail), so a network trace of a card the viewer
+ * can't open shows nothing Google hasn't allowed. `driveCard` is the only function that builds one; src/server/google/drive-links.test.ts
+ * asserts the exact keys of every state.
+ */
+export type DriveCardState = "open" | "no_access" | "trashed" | "not_connected" | "needs_reconnect" | "scope_missing" | "unavailable" | "external";
+export type DriveCard = {
+  linkId: string;
+  name: string;
+  state: DriveCardState;
+  /** open only */
+  open?: { kind: "file" | "folder"; previewKind: DrivePreview; sizeBytes: number | null; modifiedAt: string | null; canEdit: boolean; canComment: boolean; openUrl: string | null; driveFileId: string };
+  /** external only (a client): Google decides whether they can open it */
+  openUrl?: string | null;
+  /** no_access only: this person already asked, and who was told */
+  request?: { to: string | null } | null;
+};
+export type DriveLinkFacts = { id: string; name: string; kind: "file" | "folder"; previewKind: DrivePreview; sizeBytes: number | null; driveModifiedAt: Date | string | null; webViewLink: string; driveFileId: string };
+
+export function driveCard(link: DriveLinkFacts, state: DriveCardState, extra: { canEdit?: boolean; canComment?: boolean; email?: string | null; requestTo?: string | null | undefined } = {}): DriveCard {
+  const base = { linkId: link.id, name: link.name, state };
+  if (state === "open") return { ...base, open: { kind: link.kind, previewKind: link.previewKind, sizeBytes: link.sizeBytes, modifiedAt: link.driveModifiedAt ? new Date(link.driveModifiedAt).toISOString() : null, canEdit: !!extra.canEdit, canComment: !!extra.canComment, openUrl: openInGoogle(link.webViewLink, extra.email), driveFileId: link.driveFileId } };
+  if (state === "external") return { ...base, openUrl: openInGoogle(link.webViewLink, null) };
+  if (state === "no_access") return { ...base, request: extra.requestTo === undefined ? null : { to: extra.requestTo } };
+  return base;
+}

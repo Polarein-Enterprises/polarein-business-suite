@@ -1728,6 +1728,8 @@ export const driveAccessRequests = pgTable(
     linkId: uuid("link_id").notNull().references(() => driveFileLinks.id, { onDelete: "cascade" }),
     requesterUserId: uuid("requester_user_id").notNull().references(() => users.id),
     notifiedUserId: uuid("notified_user_id").references(() => users.id),
+    /** The page the card was on: where the Inbox notices hang. */
+    pageId: uuid("page_id").references(() => pages.id, { onDelete: "set null" }),
     message: text("message"),
     status: text("status").notNull().default("sent").$type<"sent" | "no_recipient" | "resolved">(),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),

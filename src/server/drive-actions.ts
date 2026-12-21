@@ -4,8 +4,10 @@
  * with the person's own token only (src/server/google/drive-client.ts). Results hold names and ids, never a token.
  */
 import { z } from "zod";
-import type { DriveItem, DriveListing, DriveRoots } from "@/lib/drive";
+import type { DriveCard, DriveItem, DriveListing, DriveRoots } from "@/lib/drive";
 import { driveAction, ctxOf, type DriveResult } from "./google/drive-action";
+import { requirePage } from "./pages";
+import { linkDriveItem, requestDriveAccess, resolveDriveLinks, type AccessRequestResult } from "./google/drive-links";
 import { createDriveFolder, getDriveAncestors, listDriveFolder, listDriveRoots, rememberRecentFolder, searchDrive } from "./google/drive-list";
 
 const id = z.string().regex(/^(?:[A-Za-z0-9_-]{1,100}|shared)$/, "That folder isn't valid.");
@@ -38,5 +40,32 @@ export async function pickerChose(input: { id: string; driveId: string | null; n
     const i = z.object({ id, driveId: z.string().max(100).nullable(), name: z.string().max(255), path: z.string().max(500) }).parse(input);
     await rememberRecentFolder(ctxOf(u), i);
     return null;
+  });
+}
+
+/* Links (GW-6, GW-7) ---------------------------------------------------------------------------------------- */
+
+const uuid = z.string().uuid();
+/** Links a Drive file the person can open onto a page (or a table row's page). Needs Edit on that page. */
+export async function linkDriveFile(input: { pageId: string; driveFileId: string }): Promise<DriveResult<{ linkId: string; card: DriveCard }>> {
+  return driveAction(async (u) => {
+    const i = z.object({ pageId: uuid, driveFileId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, "That file isn't valid.") }).parse(input);
+    await requirePage(u, i.pageId, "edit");
+    return linkDriveItem(u, i.driveFileId);
+  });
+}
+/** What this viewer is shown for each link id (names only unless Google lets them open it). `fresh` is "Check again". */
+export async function resolveLinks(input: { linkIds: string[]; fresh?: boolean }): Promise<DriveResult<DriveCard[]>> {
+  const i = z.object({ linkIds: z.array(uuid).max(200), fresh: z.boolean().optional() }).safeParse(input);
+  if (!i.success) return { ok: false, error: "Those links aren't valid.", code: "VALIDATION" };
+  const ids = i.data.linkIds;
+  return driveAction(async (u) => {
+    return resolveDriveLinks(u, ids, { fresh: i.data.fresh });
+  }, { guests: true }); // a client gets the name and "Open in Google", never a Google call
+}
+export async function requestAccess(input: { pageId: string; linkId: string; message?: string | null }): Promise<DriveResult<AccessRequestResult>> {
+  return driveAction(async (u) => {
+    const i = z.object({ pageId: uuid, linkId: uuid, message: z.string().max(300).nullish() }).parse(input);
+    return requestDriveAccess(u, i.pageId, i.linkId, i.message ?? null);
   });
 }

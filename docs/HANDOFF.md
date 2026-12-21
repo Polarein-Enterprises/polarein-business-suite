@@ -87,6 +87,17 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
+### 4.00 7.5 Google Workspace: paused 22 Dec (read first)
+
+- **Branch `7.5`** (cut from the finished 7.4 head `822d81b`), pushed as `origin/7.5-Google-Workspace`. PR #39 (`claude/hardening-7.3-7.4`) stays 7.3 and 7.4 only.
+- **Docs:** PRD `docs/spec/7.5.md`, decisions copy `docs/spec/7.5-with-decisions.md`, plan `docs/spec/7.5-build-plan.md` (11 phases, §9 questions), status `docs/google/PRD-CHECK.md`.
+- **Done and reviewed:** phase 0 plan (`1aa769d`), phase 1 connection layer (`889f8da`), phase 2 Connected apps page (`57ea194`), phase 3 Drive client and picker (`e3862d5`; not yet reviewed line by line).
+- **Phase 4 (links and access states) half done.** Committed as WIP: `drive-links.ts` and its DB test (7/7 pass alone), `DriveCards.tsx`, `drive-actions.ts`. The card's blocked/busy states and phone layout are not finished, there is no `drive_file` block yet, and the server-worker registration and export test are not done. **The Drive entry in the table Files cell is in `git stash` ("7.5 phase 4 WIP …")**: `registry.ts` is changed, but `cells.tsx:537` still reads `f.url`. Pop it and finish `cells.tsx` before committing.
+- **Never commit** `src/app/(app)/zz-drive/` or `zz-editor/` (dev-only routes). Delete `zz-drive` when the picker work is done.
+- **Migrations** `7.5-google-connection.sql` and `7.5-drive.sql` are on the dev DB only. They are not on the live DB and not in the running image.
+- **Owner answers:** Q1 consent screen is **Internal** (Aman, 22 Dec). Q2 to Q10 are open, with defaults in plan §9.
+- **Agents:** Aman asked for one Sonnet agent at medium effort for 7.5, briefed and reviewed by the main thread. Next: finish phase 4, then phases 5 to 11.
+
 ### 4.0 Where things stand on 21 Dec
 
 - **Branch and PR.** Work is on `claude/hardening-7.3-7.4`. Draft PR #39: https://github.com/Polarein-Enterprises/polarein-business-suite/pull/39. Nothing is merged. Push only when Aman says so, per branch (rule 6).

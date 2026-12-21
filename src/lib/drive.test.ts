@@ -32,3 +32,19 @@ test("open in Google only produces Google https addresses and adds the account",
   assert.equal(openInGoogle("javascript:alert(1)", null), null);
   assert.equal(openInGoogle("https://evil.example/x", null), null);
 });
+
+import { driveCard, type DriveCardState, type DriveLinkFacts } from "./drive";
+const LINK: DriveLinkFacts = { id: "l1", name: "Festive launch", kind: "file", previewKind: "doc", sizeBytes: 123, driveModifiedAt: "2026-12-01T10:00:00Z", webViewLink: "https://docs.google.com/document/d/ABCDEFGHIJ1/edit", driveFileId: "ABCDEFGHIJ1" };
+test("only an open card carries details: every other state is the name and nothing else", () => {
+  const keys = (s: DriveCardState, x = {}) => Object.keys(driveCard(LINK, s, x)).sort().join(",");
+  assert.equal(keys("open", { email: "a@example.com" }), "linkId,name,open,state");
+  assert.equal(keys("external"), "linkId,name,openUrl,state");
+  assert.equal(keys("no_access"), "linkId,name,request,state");
+  for (const s of ["trashed", "not_connected", "needs_reconnect", "scope_missing", "unavailable"] as const) assert.equal(keys(s), "linkId,name,state", s);
+  // and nothing about the file leaks into the serialised form of a closed card
+  for (const s of ["no_access", "trashed", "not_connected", "needs_reconnect", "scope_missing", "unavailable"] as const) {
+    const j = JSON.stringify(driveCard(LINK, s));
+    for (const secret of ["doc", "123", "2026-12-01", "docs.google.com", "ABCDEFGHIJ1", "Doc"]) assert.ok(!j.includes(secret), `${s} leaks ${secret}`);
+  }
+  assert.match(JSON.stringify(driveCard(LINK, "open", { email: "a@example.com" })), /authuser=a%40example\.com/);
+});

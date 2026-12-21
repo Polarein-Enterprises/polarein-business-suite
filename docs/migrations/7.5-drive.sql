@@ -41,6 +41,7 @@ create table if not exists drive_access_requests (
   link_id uuid not null references drive_file_links(id) on delete cascade,
   requester_user_id uuid not null references users(id),
   notified_user_id uuid references users(id),
+  page_id uuid references pages(id) on delete set null,
   message text check (message is null or char_length(message) <= 300),
   status text not null default 'sent' check (status in ('sent','no_recipient','resolved')),
   resolved_at timestamptz,
@@ -48,3 +49,4 @@ create table if not exists drive_access_requests (
   updated_at timestamptz not null default now()
 );
 create index if not exists drive_access_requests_link on drive_access_requests (link_id, requester_user_id, created_at desc);
+alter table drive_access_requests add column if not exists page_id uuid references pages(id) on delete set null;
