@@ -8,6 +8,8 @@ import type { OptionColor } from "@/lib/props/types";
  * so colour is never the only signal. Every grid view draws its events through this one component; the box itself
  * (fill, bar, dashed or struck) comes from calendar.css via the classes `itemClass` returns.
  */
+import type { ItemRef } from "@/lib/calendar/contracts";
+
 export type CalendarItemKind = "event" | "table" | "meeting" | "busy";
 export type CalendarItemData = {
   id: string;
@@ -24,6 +26,8 @@ export type CalendarItemData = {
   declined?: boolean;
   /** Dragging and resizing: Google events with can_edit, table rows with Edit access. */
   editable?: boolean;
+  /** Where the item comes from, so the page knows which drawer opens and which action a drag calls (src/lib/calendar/contracts.ts). */
+  ref?: ItemRef;
 };
 
 /** Classes for the event box; plain names, styled in calendar.css. */

@@ -1,4 +1,6 @@
-/** Side panel list of the person's Google calendars (PBS-7.4.9, task T3). Stub: draws nothing yet. */
-export function GoogleCalendarList() {
+"use client";
+
+/** Side panel list of the person's Google calendars: show, colour, default (PBS-7.4.9, task T3). Stub until T3. */
+export function GoogleCalendarList(_: { onChanged: () => void }) {
   return null;
 }

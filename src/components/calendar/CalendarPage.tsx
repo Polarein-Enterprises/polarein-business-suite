@@ -71,8 +71,8 @@ export function CalendarPage({ timeZone }: { timeZone: string }) {
       </header>
       <div className="flex min-h-0 flex-1 gap-4">
         <aside className="hidden w-[248px] shrink-0 flex-col gap-4 empty:hidden min-[1100px]:flex">
-          <SourceList />
-          <GoogleCalendarList />
+          <SourceList statuses={[]} onChanged={() => {}} />
+          <GoogleCalendarList onChanged={() => {}} />
         </aside>
         <div className="min-h-0 min-w-0 flex-1">
           <CalendarGrid
@@ -88,10 +88,10 @@ export function CalendarPage({ timeZone }: { timeZone: string }) {
           />
         </div>
       </div>
-      <EventDrawer />
-      <RowDrawer />
-      <EventDialog />
-      <PhoneAgenda />
+      <EventDrawer item={null} timeZone={timeZone} onClose={() => {}} onChanged={() => {}} />
+      <RowDrawer item={null} timeZone={timeZone} onClose={() => {}} onChanged={() => {}} />
+      <EventDialog draft={null} timeZone={timeZone} onClose={() => {}} onSaved={() => {}} />
+      <PhoneAgenda items={items} timeZone={timeZone} onOpen={() => {}} onCreate={() => {}} onRange={() => {}} />
     </div>
   );
 }
