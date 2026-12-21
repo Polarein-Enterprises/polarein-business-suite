@@ -35,6 +35,8 @@ This file lists every instruction Aman has given for PBS development beyond the 
 12. [Decisions made by Claude on Aman's behalf](#12-decisions-made-by-claude-on-amans-behalf)
 13. [Open questions for Aman](#13-open-questions-for-aman)
 14. [What was not captured](#14-what-was-not-captured)
+15. [Decisions on 18 Dec 2026](#15-decisions-on-18-dec-2026)
+16. [Decisions on 21 Dec 2026](#16-decisions-on-21-dec-2026)
 
 ---
 
@@ -314,6 +316,16 @@ Claude chose each default below without asking. Aman should confirm or change ea
   - Tables get version history with restore (`3825e2f`).
   - One Ctrl+Z per change, including Move to Trash (`09678b4`).
   - Import auto-maps columns and asks once how to handle duplicates: Merge, Skip or Keep both (`427b13f`).
+
+## 16. Decisions on 21 Dec 2026
+
+- **21 Dec 2026, in chat (agents):** every agent runs on Sonnet at medium effort. This replaces the 18 Dec "low efforts" rule.
+- **21 Dec 2026, in chat (7.4):** the answers to the build plan's questions and the design questions are in `docs/spec/7.4-decisions.md`. Where that file and the plan differ, the file wins.
+- **21 Dec 2026, in chat (organisations):** creating an organisation defaults to owners and admins. Settings ▸ Security can change it; guests never create one.
+- **21 Dec 2026, in chat (meetings):** the audio retention controls are removed from the UI. Audio is deleted after transcription.
+- **21 Dec 2026, in chat (git):** a push needs Aman's approval for each branch.
+
+---
 
 ## 14. What was not captured
 

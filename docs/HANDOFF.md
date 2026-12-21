@@ -84,7 +84,31 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ---
 
-## 4. State at handoff (18 Dec 2026, afternoon)
+## 4. State at handoff (21 Dec 2026)
+
+### 4.0 Where things stand on 21 Dec
+
+- **Branch and PR.** Work is on `claude/hardening-7.3-7.4`. Draft PR #39: https://github.com/Polarein-Enterprises/polarein-business-suite/pull/39. Nothing is merged. Push only when Aman says so, per branch (rule 6).
+- **7.3 Meetings: done.** Includes sharing meetings with groups and teamspaces, the agenda-style list, the meeting page redesign, and removal of the audio retention controls (audio is deleted after transcription). Status per item: `docs/meetings/PRD-CHECK.md`.
+- **7.4 Calendar: built, not checked against real Google.** CA-12 is not built and the in-table calendar view is not yet on the shared grid (T14). What exists, files, setup and the open questions: `docs/calendar/README.md`, `ADMIN.md`, `PRD-CHECK.md`. The owner's answers are in `docs/spec/7.4-decisions.md` and win over the plan.
+- **Security hardening.** One pass over the whole app, commits prefixed `PBS-SEC:`. Summary: access control (guests in teamspaces, removed people, files, send, links, templates); one URL-safety helper against stored XSS; formula regex guard; public forms capped per form per day; sign-in links only through the platform mailer, with the `APP_URL` origin; OAuth connection state bound to the signed-in user; weak secrets rejected at start, dev autologin only outside production; request bodies capped while streaming; security headers and compose and Dockerfile hardening; who can create organisations (default owners and admins). Operator notes and accepted risks: `docs/SECURITY.md`.
+- **Checks.** Run `pnpm typecheck` and `pnpm test` before the next push. I did not re-run them for this handoff.
+- **The running image** is still whatever `docker images pbs-app` shows for `pbs-app:latest`. Code on this branch reaches the live app only after the stack is rebuilt (§8); I did not check which commit the live image holds.
+
+### 4.0.1 Owner actions (Aman)
+
+1. Make the GitHub repository private (the Switzer font licence needs it).
+2. Add `PBS_DB_PASSWORD` and `PBS_MODELS_DIR` to the Mac's `.env`. `compose.yaml` now refuses to start without them. `PBS_MODELS_DIR` is the folder that holds `faster-whisper/`.
+3. Google Cloud: add the scope `https://www.googleapis.com/auth/calendar` (and `gmail.send` if not done) to the consent screen. Steps: `docs/calendar/ADMIN.md`.
+4. Everyone reconnects Google once (Settings ▸ Keys & connections).
+5. Apply two migrations to the live database (command style in §8):
+   `docs/migrations/7.3-share-groups.sql` and `docs/migrations/7.4-calendar.sql`.
+6. Rebuild and restart the stack (§8). Collab must restart: the calendar workers run inside it.
+7. Answer the open questions in `docs/calendar/PRD-CHECK.md` and say whether live Google checks may start.
+
+### 4.0.2 Earlier state (18 Dec 2026, afternoon)
+
+The notes below are from 18 Dec. Facts that changed since: the branch, the audio retention controls (removed), and 7.3 (now done).
 
 - Branch `7.3`. `7.3` was pushed to `origin/7.3-Meetings` at `a7f3bf3` on 18 Dec. Commits after that are not pushed: `7287639`, `95e9638` and the 18 Dec handoff docs commit. Check with `git log --oneline origin/7.3-Meetings..7.3`. Aman has not asked for a push since.
 - Checks on the combined tree, 18 Dec: `pnpm typecheck` clean. `pnpm test` 670 tests, 610 passed, 0 failed, 60 skipped (DB tests skip unless run alone). Run both again before the next push.
@@ -328,17 +352,17 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ---
 
-## 5. Plan for the next session (from 19 Dec), in this order
+## 5. Plan for the next session (from 22 Dec), in this order
 
-1. Read `git status` and `git diff`. The paused pass C and E work is uncommitted in the working tree.
-2. Finish pass C (editing toolbar). Review the diff, finish it, verify with the `zz-editor` test route in a sandbox, delete that route, then commit.
-3. Finish pass E, then run D and F.
-4. Rebuild the live image (§8), then check the live app at 375px. Ask Aman to try the editing toolbar on his phone.
-5. Ask Aman about: the Notion controls PBS has no feature for; template rename/delete in the `+` chooser; the 66 stuck meetings; the older open decisions in §4.
-6. Check Aman's 18 Dec 11:14 meeting (transcript, speakers, notes). Run one two-speaker meeting to verify speaker separation on faster-whisper.
-7. Notetaker after-call transcription (the planned items in §4).
-8. Push only when Aman says so. 7.4 Calendar starts after 7.3 is finished and pushed: spec is `docs/spec/7.4.md`, plan `docs/spec/7.4-build-plan.md`.
-9. Update §4 and §5 of this file before the end of the day.
+1. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.
+2. Get Aman's answers to the owner actions in §4.0.1, and to the open questions in `docs/calendar/PRD-CHECK.md`.
+3. Once the Google scope is added and people have reconnected, and Aman says yes: run the live Calendar checks with "ZZ" data only, no guests, and clean up (build plan §6, risk 10). Record the results in `docs/calendar/PRD-CHECK.md`.
+4. 7.4 leftovers, if Aman agrees: T14 (move the in-table calendar view onto the shared grid), `scripts/perf-calendar.ts` and a 20,000-row table check, an inbox notification kind for calendar alerts. CA-12 stays "Later".
+5. Apply the two migrations, rebuild and restart the live app (§8), then check the live app at 375 px and 1440 px.
+6. Ask Aman about: the Notion controls PBS has no feature for; template rename and delete in the `+` chooser; the 66 stuck meetings; the older open decisions in §4.0.2.
+7. Check Aman's 18 Dec 11:14 meeting, and run one two-speaker meeting to verify speaker separation on faster-whisper. Then the Notetaker after-call transcription.
+8. Next module after 7.4: the order is in §1 (PRD modules).
+9. Push only when Aman says so, per branch. Update §4 and §5 of this file before the end of the day.
 
 ---
 
