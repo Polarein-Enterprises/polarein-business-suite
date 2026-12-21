@@ -1,8 +1,6 @@
 /* GET /api/connections/webex/callback: swaps the code (with the PKCE verifier) for tokens and stores them sealed for this person. */
-import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { safeEqual } from "@/lib/auth";
-import { safeReturn, webexRedirectUri } from "@/server/connections";
+import { finishOAuth, webexRedirectUri } from "@/server/connections";
 import { db, schema } from "@/server/db";
 import { ENDPOINTS, getCredential } from "@/server/integrations";
 import { WEBEX_SCOPES } from "@/server/meetings/platforms";
@@ -11,16 +9,12 @@ import { getCurrentUser } from "@/server/session";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const jar = await cookies();
-  const [state, verifier, ...rest] = (jar.get("pbs_conn_webex")?.value ?? "").split(".");
-  const rawBack = rest.join(".");
-  jar.delete({ name: "pbs_conn_webex", path: "/api/connections/webex/callback" });
-  const back = safeReturn(rawBack ? decodeURIComponent(rawBack) : null);
-  const to = (r: string) => NextResponse.redirect(new URL(`${back}${back.includes("?") ? "&" : "?"}connect=${r}`, url.origin));
   const user = await getCurrentUser();
+  const { back, verifier } = await finishOAuth("pbs_conn_webex", "/api/connections/webex/callback", user.id, url.searchParams.get("state"));
+  const to = (r: string) => NextResponse.redirect(new URL(`${back}${back.includes("?") ? "&" : "?"}connect=${r}`, url.origin));
   const cred = await getCredential(user.workspaceId, "webex");
   const code = url.searchParams.get("code");
-  if (url.searchParams.has("error") || !cred || !code || !state || !verifier || !safeEqual(state, url.searchParams.get("state") ?? "")) return to("failed-webex");
+  if (url.searchParams.has("error") || !cred || !code || !verifier) return to("failed-webex");
   try {
     const res = await fetch(ENDPOINTS.webexToken, {
       method: "POST",
