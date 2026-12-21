@@ -324,6 +324,11 @@ Claude chose each default below without asking. Aman should confirm or change ea
 - **21 Dec 2026, in chat (organisations):** creating an organisation defaults to owners and admins. Settings ▸ Security can change it; guests never create one.
 - **21 Dec 2026, in chat (meetings):** the audio retention controls are removed from the UI. Audio is deleted after transcription.
 - **21 Dec 2026, in chat (git):** a push needs Aman's approval for each branch.
+- **21 Dec 2026, in chat (agents, correction):** coding agents run on Sonnet at medium effort, and documentation agents run on Haiku at medium effort. This corrects the first agents line above, which names Sonnet for every agent.
+- **21 Dec 2026, in chat (sign-in):** sign-in emails are sent only through the platform mailer.
+- **21 Dec 2026, in chat (keys):** Google and AI environment keys are shared by all organisations.
+- **21 Dec 2026, in chat (formulas):** formula regex patterns are capped at 200 characters.
+- **21 Dec 2026, in chat (decision log):** every owner decision is logged in yellow in the PRD copy, `docs/spec/<module>-with-decisions.md` (7.2, 7.3 and 7.4 so far). Decisions that belong to no module PRD are logged here.
 
 ---
 

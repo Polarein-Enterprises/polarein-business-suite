@@ -73,6 +73,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 | `AGENTS.md` | The Next.js version warning, written by `next dev` |
 | `docs/spec/7.2.md` | **PRD for tables** (fields, options, rows, links, views, formulas, rollups, forms TB-11, CSV TB-12) |
 | `docs/spec/7.3.md`, `docs/spec/7.3-build-plan.md` | **PRD and build plan for Meetings** |
+| `docs/spec/7.x-with-decisions.md` | PRD copies with Aman's decisions in yellow; add every new decision there |
 | `docs/INSTRUCTIONS.md` | Every instruction Aman has given beyond the PRD, with status |
 | `docs/meetings/README.md`, `LIFECYCLE.md`, `DECISIONS.md`, `ADMIN.md`, `PROVIDERS.md`, `PRD-CHECK.md` | How meetings work: recording lifecycle, transcription setup, Google/Zoom/Teams adapters, and progress against the PRD |
 | `docs/workspace-plan.md`, `docs/7.1-feasibility-review.md`, `docs/7.1-nesting-rules.md` | Plan and rules for 7.1 and the workspace |
