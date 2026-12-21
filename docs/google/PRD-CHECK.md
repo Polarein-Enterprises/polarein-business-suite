@@ -2,7 +2,7 @@
 
 Source: `docs/spec/7.5.md` (PRD), `docs/spec/7.5-build-plan.md` (plan), `docs/spec/7.5-with-decisions.md`. Marks: **Done**, **Partly**, **Not built**, **Excluded**. Nothing is checked against real Google; tests and sandboxes use fakes.
 
-Status at plan time (21 Dec 2026): no code written.
+Status 22 Dec 2026: phases 1 and 2 built (connection layer, Connected apps page).
 
 | ID | PRD item | Mark | Commit / evidence |
 |---|---|---|---|

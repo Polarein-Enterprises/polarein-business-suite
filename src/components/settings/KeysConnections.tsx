@@ -17,6 +17,7 @@ import { maskedHint, PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib
 import { disconnectGoogle, disconnectMicrosoft, disconnectWebex, removeKeys, saveKeys, setProviderEnabled, testKeys } from "@/server/integration-actions";
 import type { IntegrationView } from "@/server/integrations";
 import { updateMeetingSettings } from "@/server/meeting-actions";
+import type { GoogleHealth } from "@/server/google/connection";
 
 export type KeysProps = {
   initial: IntegrationView[];
@@ -30,6 +31,7 @@ export type KeysProps = {
   webexRedirectUri: string;
   defaultPlatform: PlatformId;
   connect: string | null;
+  health: GoogleHealth;
 };
 
 const GROUPS: [IntegrationView["group"], string][] = [
@@ -39,7 +41,7 @@ const GROUPS: [IntegrationView["group"], string][] = [
 ];
 const STATE: Record<IntegrationView["state"], string> = { empty: "Not set up", saved: "Saved", env: "Environment variable", unreadable: "Enter again" };
 
-export function KeysConnections({ initial, email, storageDir, redirectUri, google, microsoft, microsoftRedirectUri, webex, webexRedirectUri, defaultPlatform, connect }: KeysProps) {
+export function KeysConnections({ initial, email, storageDir, redirectUri, google, microsoft, microsoftRedirectUri, webex, webexRedirectUri, defaultPlatform, connect, health }: KeysProps) {
   const router = useRouter();
   const [views, setViews] = useState(initial);
   const [platform, setPlatform] = useState(defaultPlatform);
@@ -73,7 +75,7 @@ export function KeysConnections({ initial, email, storageDir, redirectUri, googl
             {views
               .filter((v) => v.group === g)
               .map((v) => (
-                <Provider key={v.id} v={v} onViews={setViews} redirectUri={redirectUri} google={google} microsoft={microsoft} microsoftRedirectUri={microsoftRedirectUri} webex={webex} webexRedirectUri={webexRedirectUri} onDone={() => router.refresh()} />
+                <Provider key={v.id} health={health} v={v} onViews={setViews} redirectUri={redirectUri} google={google} microsoft={microsoft} microsoftRedirectUri={microsoftRedirectUri} webex={webex} webexRedirectUri={webexRedirectUri} onDone={() => router.refresh()} />
               ))}
             {g === "video" ? (
               <div className="flex flex-col gap-2 py-4">
@@ -118,7 +120,7 @@ export function KeysConnections({ initial, email, storageDir, redirectUri, googl
   );
 }
 
-function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirectUri, webex, webexRedirectUri, onDone }: { v: IntegrationView; onViews: (v: IntegrationView[]) => void; redirectUri: string; google: KeysProps["google"]; microsoft: KeysProps["microsoft"]; microsoftRedirectUri: string; webex: KeysProps["webex"]; webexRedirectUri: string; onDone: () => void }) {
+function Provider({ health, v, onViews, redirectUri, google, microsoft, microsoftRedirectUri, webex, webexRedirectUri, onDone }: { health: GoogleHealth; v: IntegrationView; onViews: (v: IntegrationView[]) => void; redirectUri: string; google: KeysProps["google"]; microsoft: KeysProps["microsoft"]; microsoftRedirectUri: string; webex: KeysProps["webex"]; webexRedirectUri: string; onDone: () => void }) {
   const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(v.fields.filter((f) => !f.secret).map((f) => [f.key, f.value])));
   const [replacing, setReplacing] = useState<Record<string, boolean>>({});
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
@@ -226,6 +228,14 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
               <span>Not set up on the server yet.</span>
             )}
           </div>
+          {health.connected + health.needsReconnect > 0 ? (
+            <p role="status" className="text-sm text-ink-3">
+              {health.connected} connected
+              {health.driveViewOnly ? ` · ${health.driveViewOnly} view-only Drive` : ""}
+              {health.needsReconnect ? ` · ${health.needsReconnect} need${health.needsReconnect === 1 ? "s" : ""} to reconnect: ${health.needReconnectNames.join(", ")}` : ""}
+              {health.clientIdTail ? ` · client …${health.clientIdTail}` : ""}
+            </p>
+          ) : null}
         </div>
       ) : null}
       {v.id === "microsoft" ? (

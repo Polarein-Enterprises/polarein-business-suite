@@ -19,11 +19,14 @@ import { memberships } from "@/server/auth";
 import { OrgDangerZone } from "@/components/settings/org/OrgDangerZone";
 import { VoiceProfile } from "@/components/settings/meetings/VoiceProfile";
 import { getVoiceProfile } from "@/server/meetings/admin";
+import { ConnectedApps } from "@/components/settings/ConnectedApps";
+import { getMyGoogleStatus } from "@/server/google/connection";
+import { getCredential } from "@/server/integrations";
 
 export const metadata = { title: "Settings" };
 
 /** Settings ▸ Account pages (and Developer ▸ View as). /settings itself is My account; on phones it shows the nav. */
-export default async function AccountSettingsPage({ params }: { params: Promise<{ section?: string[] }> }) {
+export default async function AccountSettingsPage({ params, searchParams }: { params: Promise<{ section?: string[] }>; searchParams: Promise<{ connect?: string }> }) {
   const { section = [] } = await params;
   if (section.length > 1) notFound();
   const page = section[0] ?? "account";
@@ -104,6 +107,28 @@ export default async function AccountSettingsPage({ params }: { params: Promise<
         </dl>
       </section>
     );
+  }
+  if (page === "connected-apps") {
+    // The signed-in person's own connections, never the "View as" person's. Guests (clients) have none.
+    if (me.role === "guest") notFound();
+    const uc = schema.userConnections;
+    const [google, googleKey, msKey, webexKey, mine, sp] = await Promise.all([
+      getMyGoogleStatus(me.workspaceId, me.id),
+      getCredential(me.workspaceId, "google"),
+      getCredential(me.workspaceId, "microsoft"),
+      getCredential(me.workspaceId, "webex"),
+      db.select({ provider: uc.provider, email: uc.accountEmail, status: uc.status }).from(uc).where(and(eq(uc.workspaceId, me.workspaceId), eq(uc.userId, me.id))),
+      searchParams,
+    ]);
+    const state = (p: string) => {
+      const c = mine.find((x) => x.provider === p);
+      return { email: c?.email ?? null, state: (!c || c.status === "revoked" ? "disconnected" : c.status === "connected" ? "connected" : "needs_reconnect") as "connected" | "needs_reconnect" | "disconnected" };
+    };
+    const others = [
+      { id: "microsoft" as const, label: "Microsoft", ready: !!msKey, ...state("microsoft") },
+      { id: "webex" as const, label: "Webex", ready: !!webexKey, ...state("webex") },
+    ].filter((o) => o.ready || o.state !== "disconnected"); // only apps this organisation has set up, or the person already connected
+    return <ConnectedApps google={google} googleReady={!!googleKey} others={others} connect={sp.connect ?? null} />;
   }
   if (page === "voice") {
     // The signed-in person's own profile (MT-21), never the "View as" one.
