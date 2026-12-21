@@ -22,7 +22,7 @@ type Target = Extract<Awaited<ReturnType<typeof listTaskTargets>>, { ok: true }>
 
 const cell = "h-8 rounded-sm border border-transparent bg-transparent px-1.5 text-sm text-ink hover:border-line-input focus:border-accent focus:bg-field focus:outline-none disabled:hover:border-transparent";
 
-export function ActionItems({ view, people, startOf, onJump, notify, fail }: { view: View; people: Person[]; startOf: (id: string) => number | undefined; onJump: (id: string) => void; notify: (m: string) => void; fail: (m: string) => void }) {
+export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fail }: { view: View; isAdmin: boolean; people: Person[]; startOf: (id: string) => number | undefined; onJump: (id: string) => void; notify: (m: string) => void; fail: (m: string) => void }) {
   const canEdit = view.level === "edit" || view.level === "full";
   const [rows, setRows] = useState<Row[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -173,6 +173,7 @@ export function ActionItems({ view, people, startOf, onJump, notify, fail }: { v
       {reviewOpen ? <ReviewTasks view={view} onClose={() => setReviewOpen(false)} onDone={(m) => (notify(m), void load())} fail={fail} /> : null}
       {sendOpen ? (
         <SendDialog
+          isAdmin={isAdmin}
           view={view}
           rows={sendable}
           picked={picked}
@@ -188,7 +189,7 @@ export function ActionItems({ view, people, startOf, onJump, notify, fail }: { v
 
 const FIELD_LABEL: Record<string, string> = { title: "Title", owner: "Owner", due: "Due date", detail: "Details", meeting_link: "Meeting link" };
 
-function SendDialog({ view, rows, picked, setPicked, onClose, onSent, fail }: { view: View; rows: Row[]; picked: Set<string>; setPicked: (s: Set<string>) => void; onClose: () => void; onSent: (n: number, name: string) => void; fail: (m: string) => void }) {
+function SendDialog({ view, isAdmin, rows, picked, setPicked, onClose, onSent, fail }: { view: View; isAdmin: boolean; rows: Row[]; picked: Set<string>; setPicked: (s: Set<string>) => void; onClose: () => void; onSent: (n: number, name: string) => void; fail: (m: string) => void }) {
   const [targets, setTargets] = useState<Target[] | null>(null);
   const [targetId, setTargetId] = useState("");
   const [sending, setSending] = useState(false);
@@ -273,7 +274,7 @@ function SendDialog({ view, rows, picked, setPicked, onClose, onSent, fail }: { 
           ))}
         </ul>
       </div>
-      {adding ? <TargetDialog draft={{ name: "", tableId: "", fieldMap: { title: "" }, isDefault: !targets?.length }} onClose={() => setAdding(false)} onSaved={(id) => (setAdding(false), loadTargets(id))} /> : null}
+      {adding ? <TargetDialog draft={{ name: "", tableId: "", fieldMap: { title: "" }, isDefault: isAdmin && !targets?.length }} canSetDefault={isAdmin} onClose={() => setAdding(false)} onSaved={(id) => (setAdding(false), loadTargets(id))} /> : null}
     </Dialog>
   );
 }

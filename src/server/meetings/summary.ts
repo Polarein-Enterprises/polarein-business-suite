@@ -312,26 +312,6 @@ async function recount(q: Parameters<Parameters<typeof db.transaction>[0]>[0] | 
     .where(eq(meetings.id, meetingId));
 }
 
-export async function updateSummary(user: User, summaryId: string, raw: unknown) {
-  const [s] = await db.select().from(meetingSummaries).where(eq(meetingSummaries.id, uuid.parse(summaryId)));
-  if (!s) throw new MeetingError("NOT_FOUND", "This summary is gone.");
-  await requireMeeting(user, s.meetingId, "edit");
-  const point = z.object({ id: z.string().max(20), text: z.string().trim().min(1).max(500), segment_ids: z.array(z.string()).max(50), manual: z.boolean().optional() });
-  const item = point.extend({ by: z.string().max(80).nullish(), when: z.string().max(80).nullish() });
-  const p = z
-    .object({
-      overview: z.string().trim().max(1200).optional(),
-      tldr: z.string().trim().max(280).nullable().optional(),
-      keyPoints: z.array(point).max(15).optional(),
-      decisions: z.array(point).max(15).optional(),
-      topics: z.array(z.object({ id: z.string().max(20), title: z.string().trim().min(1).max(120), points: z.array(point).max(6) })).max(8).optional(),
-      openQuestions: z.array(item).max(15).optional(),
-      followUps: z.array(item).max(15).optional(),
-    })
-    .parse(raw);
-  await db.update(meetingSummaries).set({ ...p, edited: true, editedBy: user.id, editedAt: new Date(), updatedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
-}
-
 /**
  * Notes by hand, no AI key needed: adds a decision, key point or open question to the current notes, making a plain
  * (non-AI) note set if there is none yet. Added items are marked manual and survive a regenerate.
@@ -362,16 +342,6 @@ export async function listSummaryVersions(user: User, meetingId: string) {
     .from(meetingSummaries)
     .where(eq(meetingSummaries.meetingId, meetingId))
     .orderBy(desc(meetingSummaries.versionNo));
-}
-
-export async function setCurrentSummary(user: User, summaryId: string) {
-  const [s] = await db.select().from(meetingSummaries).where(eq(meetingSummaries.id, uuid.parse(summaryId)));
-  if (!s || s.status !== "ready") throw new MeetingError("NOT_FOUND", "Only a finished summary can be used.");
-  await requireMeeting(user, s.meetingId, "edit");
-  await db.transaction(async (tx) => {
-    await tx.update(meetingSummaries).set({ isCurrent: false }).where(and(eq(meetingSummaries.meetingId, s.meetingId), eq(meetingSummaries.isCurrent, true)));
-    await tx.update(meetingSummaries).set({ isCurrent: true }).where(eq(meetingSummaries.id, s.id));
-  });
 }
 
 /** "Add to project page" (logic 13): heading, overview, key points, decisions, action items as to-dos, link back. */

@@ -158,25 +158,6 @@ export async function purgeMeetings(retentionDays = Number(process.env.PBS_TRASH
 
 const scopeInput = z.object({ action_items: z.boolean(), notes: z.boolean(), transcript: z.boolean(), audio: z.boolean() });
 
-/** The meeting's page shares with what each may see (no scope row: the defaults for a member or a guest). */
-export async function listShareScopes(user: User, meetingId: string) {
-  await requireMeeting(user, meetingId, "full");
-  const rows = await db
-    .select({ shareId: pageShares.id, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level, name: sql<string>`coalesce(${users.name}, (select t.name from teamspaces t where t.id = ${pageShares.teamspaceId}))`, role: users.role, scope: meetingShareScopes })
-    .from(pageShares)
-    .leftJoin(users, eq(users.id, pageShares.userId))
-    .leftJoin(meetingShareScopes, eq(meetingShareScopes.shareId, pageShares.id))
-    .where(eq(pageShares.pageId, meetingId));
-  return rows.map((r) => {
-    const guest = r.role === "guest";
-    const s = r.scope;
-    const scope: Omit<Scope, "summary"> = s
-      ? { action_items: s.includeActionItems, notes: s.includeNotes, transcript: s.includeTranscript, audio: s.includeAudio }
-      : { action_items: true, notes: false, transcript: !guest, audio: false };
-    return { shareId: r.shareId, userId: r.userId, teamspaceId: r.teamspaceId, name: r.name, level: r.level, guest, scope };
-  });
-}
-
 export async function setShareScope(user: User, meetingId: string, shareId: string, raw: unknown) {
   await requireMeeting(user, meetingId, "full");
   const s = scopeInput.parse(raw);

@@ -137,7 +137,7 @@ export function TaskTargets({ targets, canSetDefault }: { targets: Row[]; canSet
   );
 }
 
-export function TargetDialog({ draft, canSetDefault = true, onClose, onSaved }: { draft: Draft; canSetDefault?: boolean; onClose: () => void; onSaved: (id?: string) => void }) {
+export function TargetDialog({ draft, canSetDefault, onClose, onSaved }: { draft: Draft; canSetDefault: boolean; onClose: () => void; onSaved: (id?: string) => void }) {
   const [d, setD] = useState(draft);
   const [tables, setTables] = useState<{ id: string; title: string; iconEmoji: string | null }[] | null>(null);
   const [cols, setCols] = useState<Col[] | null>(null);

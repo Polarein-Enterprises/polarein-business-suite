@@ -422,7 +422,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
               {view.notepad || view.ownerNotes ? <NotesTab view={view} onJump={jumpTo} onChanged={refresh} fail={fail} /> : null}
             </div>
           ) : null}
-          {tab === "actions" ? <ActionItems view={view} people={people} startOf={startOf} onJump={jumpTo} notify={notify} fail={fail} /> : null}
+          {tab === "actions" ? <ActionItems view={view} isAdmin={me.isAdmin} people={people} startOf={startOf} onJump={jumpTo} notify={notify} fail={fail} /> : null}
           {tab === "transcript" ? <div className="flex h-[70dvh] min-h-[420px] flex-col">{transcriptPanel}</div> : null}
           {tab === "details" ? (
             <div className="flex flex-col gap-6">
