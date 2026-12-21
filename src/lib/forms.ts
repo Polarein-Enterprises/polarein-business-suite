@@ -106,6 +106,28 @@ export async function checkFormRateLimit(
   return (await hit(`form:${keys.formId}`, windowStart)) <= FORM_RATE.perForm;
 }
 
+/** Public forms, whatever the client address (which is unknown without TRUST_PROXY): answers and stored upload bytes per form per UTC day. */
+export const FORM_DAILY = { perForm: 500, uploadMiB: 500 };
+const MIB = 1024 * 1024;
+/**
+ * Counts one answer, or `uploadBytes` of uploads, against the form's daily cap; false once it is over.
+ * The bucket's window starts at the *next* midnight UTC, so the 5-minute sweeps of old windows (rate-limit.ts,
+ * form-submit.ts) leave it alone until the day is over. Uploads are counted in whole MiB (hit adds one per call).
+ */
+export async function checkFormDaily(
+  kind: "rows" | "bytes",
+  formId: string,
+  uploadBytes: number,
+  hit: (bucket: string, windowStart: Date) => Promise<number>,
+  now = Date.now(),
+): Promise<boolean> {
+  const windowStart = new Date((Math.floor(now / 86_400_000) + 1) * 86_400_000);
+  if (kind === "rows") return (await hit(`day:${formId}`, windowStart)) <= FORM_DAILY.perForm;
+  let count = 0;
+  for (let i = 0; i < Math.ceil(uploadBytes / MIB); i++) count = await hit(`dayMiB:${formId}`, windowStart);
+  return count <= FORM_DAILY.uploadMiB;
+}
+
 /** The body, erroring with TooLargeError once more than `max` bytes have streamed (Content-Length isn't trusted). */
 export class TooLargeError extends Error {}
 export function capStream(body: ReadableStream<Uint8Array>, max: number): ReadableStream<Uint8Array> {
