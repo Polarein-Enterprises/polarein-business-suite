@@ -227,7 +227,56 @@ export function cmp(a: FValue, b: FValue): number {
   return fail(`Can't compare ${kindOf(a)} with ${kindOf(b)}.`);
 }
 
-/* regex: user patterns run on the server, so refuse the shapes that backtrack forever */
+/*
+ * regex: user patterns run on the server, so refuse the shapes that backtrack badly and cap the sizes.
+ * Checked (no regex engine change, no native dependency): length, backreferences, lookbehind, a quantified group
+ * that holds a quantifier, an alternation or an optional (`(a|a)+`, `(a+)+`, `(a?)*`), stacked quantifiers (`a**`),
+ * and more than 2 unbounded repeats in total (keeps overlapping repeats like `\d+\d+\d+x` polynomial and small).
+ * ponytail: heuristic. Swap for re2 if users hit the limits.
+ */
+const RE_MAX_PATTERN = 200;
+const RE_MAX_TEXT = 200;
+const RE_MAX_UNBOUNDED = 2;
+/** The reason a pattern is refused, or null if it is allowed. Linear in the pattern's length. */
+export function badPattern(p: string): string | null {
+  if (p.length > RE_MAX_PATTERN) return `that pattern is too long (limit ${RE_MAX_PATTERN} characters).`;
+  if (/\\[1-9]|\\k</.test(p.replace(/\\\\/g, ""))) return "that pattern refers back to an earlier part (like \\1), which can run forever. Simplify it.";
+  if (/\(\?<[=!]/.test(p)) return "that pattern looks behind (like (?<=a)), which isn't supported. Simplify it.";
+  const stack: { rep: boolean; alt: boolean }[] = [];
+  let unbounded = 0;
+  let afterQuant = false;
+  for (let i = 0; i < p.length; i++) {
+    const c = p[i];
+    let quant = false;
+    if (c === "\\") i++;
+    else if (c === "[") {
+      for (i++; i < p.length && p[i] !== "]"; i++) if (p[i] === "\\") i++;
+    } else if (c === "(") {
+      stack.push({ rep: false, alt: false });
+      if (p[i + 1] === "?") i += p[i + 2] === "<" && p[i + 3] !== "=" && p[i + 3] !== "!" ? p.indexOf(">", i) - i : 2; // (?: (?= (?! (?<name>
+    }
+    else if (c === "|") {
+      if (stack.length) stack[stack.length - 1].alt = true;
+    } else if (c === ")") {
+      const g = stack.pop();
+      const q = /^(?:[*+?]|\{\d+(?:,\d*)?\})/.exec(p.slice(i + 1))?.[0];
+      if (g && q && (g.rep || g.alt)) return "that pattern repeats a repeat, a choice or an option, like (a+)+ or (a|b)*, which can run forever. Simplify it.";
+      if (g && stack.length && (g.rep || g.alt)) stack[stack.length - 1].rep = true; // an inner repeat still counts for the groups around it
+    } else if (c === "*" || c === "+" || c === "?" || (c === "{" && /^\{\d+(?:,\d*)?\}/.test(p.slice(i)))) {
+      const lazy = c === "?" && afterQuant; // a+? is a lazy repeat, not a second one
+      if (!lazy) {
+        if (afterQuant) return "that pattern stacks repeats, like a**. Simplify it.";
+        quant = true;
+        if (stack.length) stack[stack.length - 1].rep = true;
+        const m = c === "{" ? /^\{\d+(,\d*)?\}/.exec(p.slice(i))! : null;
+        if (c === "*" || c === "+" || (m && m[1] !== undefined && m[1].length === 1)) unbounded++;
+        if (m) i += m[0].length - 1;
+      }
+    }
+    afterQuant = quant;
+  }
+  return unbounded > RE_MAX_UNBOUNDED ? `that pattern has too many open-ended repeats (limit ${RE_MAX_UNBOUNDED}).` : null;
+}
 const reCache = new Map<string, RegExp>();
 function re(pattern: FValue, flags: string, fn: string): RegExp {
   const p = txt(pattern, fn);
@@ -237,9 +286,8 @@ function re(pattern: FValue, flags: string, fn: string): RegExp {
     r.lastIndex = 0;
     return r;
   }
-  if (p.length > 200) fail(`${fn}: that pattern is too long (limit 200 characters).`);
-  // ponytail: heuristic ReDoS guard (a quantified group that contains a quantifier). Swap for re2 if users hit it.
-  if (/\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)\s*[+*{?]/.test(p)) fail(`${fn}: that pattern repeats a repeat, like (a+)+, which can run forever. Simplify it.`);
+  const bad = badPattern(p);
+  if (bad) fail(`${fn}: ${bad}`);
   try {
     r = new RegExp(p, flags);
   } catch {
@@ -249,6 +297,11 @@ function re(pattern: FValue, flags: string, fn: string): RegExp {
   reCache.set(key, r);
   return r;
 }
+/** The text a pattern runs on: long text is refused, because a pattern's worst case grows with it. */
+const reText = (t: FValue, fn: string) => {
+  const s = txt(t, fn);
+  return s.length > RE_MAX_TEXT ? fail(`${fn}: Text too long for a pattern (limit ${RE_MAX_TEXT} characters).`) : s;
+};
 
 /* styles */
 export const COLORS = ["default", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
@@ -411,25 +464,25 @@ export const BASE_FUNCS: Record<string, Fn> = {
     params: [p("text", "text"), p("pattern", "text")],
     help: "test(text, pattern): true when the text matches the pattern (a regular expression).",
     returns: ret(B),
-    impl: ([t, r]) => re(r, "", "test").test(txt(t, "test")),
+    impl: ([t, r]) => re(r, "", "test").test(reText(t, "test")),
   },
   match: {
     params: [p("text", "text"), p("pattern", "text")],
     help: "match(text, pattern): a list of every match of the pattern.",
     returns: ret(list(S)),
-    impl: ([t, r]) => cap(txt(t, "match").match(re(r, "g", "match")) ?? []),
+    impl: ([t, r]) => cap(reText(t, "match").match(re(r, "g", "match")) ?? []),
   },
   replace: {
     params: [p("text", "text"), p("pattern", "text"), p("replacement", "text")],
     help: "replace(text, pattern, replacement): replaces the first match.",
     returns: ret(S),
-    impl: ([t, r, w]) => txt(t, "replace").replace(re(r, "", "replace"), txt(w, "replace")),
+    impl: ([t, r, w]) => reText(t, "replace").replace(re(r, "", "replace"), txt(w, "replace")),
   },
   replaceAll: {
     params: [p("text", "text"), p("pattern", "text"), p("replacement", "text")],
     help: "replaceAll(text, pattern, replacement): replaces every match.",
     returns: ret(S),
-    impl: ([t, r, w]) => txt(t, "replaceAll").replace(re(r, "g", "replaceAll"), txt(w, "replaceAll")),
+    impl: ([t, r, w]) => reText(t, "replaceAll").replace(re(r, "g", "replaceAll"), txt(w, "replaceAll")),
   },
   lower: { params: [p("text", "text")], help: "lower(text): the text in lowercase.", returns: ret(S), impl: ([t]) => txt(t, "lower").toLowerCase() },
   upper: { params: [p("text", "text")], help: "upper(text): the text in uppercase.", returns: ret(S), impl: ([t]) => txt(t, "upper").toUpperCase() },
