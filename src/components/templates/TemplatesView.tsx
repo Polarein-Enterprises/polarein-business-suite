@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/Input";
 import { IconMore, IconPage, IconSearch, IconTable, IconTemplate } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { SkeletonGroup, SkeletonText } from "@/components/ui/Skeleton";
+import { ItemMenu } from "@/components/ui/MenuAt";
 
 type Kind = TemplateRow["kind"];
 type Open = { what: "use" | "rename" | "describe" | "delete" | "preview"; row: TemplateRow } | null;
@@ -141,12 +142,7 @@ function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpe
           </Button>
         )}
         {r.mine ? (
-          <DM.Root modal={false}>
-            <DM.Trigger asChild>
-              <IconButton size="sm" label={`More for ${r.name}`} icon={<IconMore size={16} />} />
-            </DM.Trigger>
-            <DM.Portal>
-              <DM.Content align="end" sideOffset={4} collisionPadding={12} className={menuClass}>
+          <ItemMenu item="li" modal={false} trigger={<IconButton size="sm" label={`More for ${r.name}`} icon={<IconMore size={16} />} />} className={menuClass}>
                 <DM.Item className={itemClass} onSelect={() => onOpen("rename")}>
                   Rename
                 </DM.Item>
@@ -156,9 +152,7 @@ function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpe
                 <DM.Item className={itemClass} onSelect={() => onOpen("delete")}>
                   Delete
                 </DM.Item>
-              </DM.Content>
-            </DM.Portal>
-          </DM.Root>
+              </ItemMenu>
         ) : null}
       </div>
     </li>

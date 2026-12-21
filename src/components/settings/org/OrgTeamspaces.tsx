@@ -21,6 +21,7 @@ import { IconChevronRight, IconMore, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { itemClass, menuClass } from "@/components/database/AddMenu";
 import { Switch } from "@/components/ui/Switch";
+import { ItemMenu } from "@/components/ui/MenuAt";
 
 type Visibility = "open" | "closed" | "private";
 const VISIBILITY: Record<Visibility, string> = { open: "Open", closed: "Closed", private: "Private" };
@@ -107,12 +108,7 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
                 <td className="num px-2 whitespace-nowrap text-ink-2">{created.format(new Date(t.createdAt))}</td>
                 <td className="px-1 text-right">
                   {canManage || canOpen ? (
-                    <DM.Root>
-                      <DM.Trigger asChild>
-                        <IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />
-                      </DM.Trigger>
-                      <DM.Portal>
-                        <DM.Content align="end" sideOffset={4} collisionPadding={12} className={`${menuClass} shadow-md`}>
+                    <ItemMenu item="tr" trigger={<IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />} className={`${menuClass} shadow-md`}>
                           {canOpen ? (
                             <DM.Item className={itemClass} onSelect={() => router.push(`/t/${t.id}`)}>
                               Open
@@ -149,9 +145,7 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
                               </DM.Item>
                             </>
                           ) : null}
-                        </DM.Content>
-                      </DM.Portal>
-                    </DM.Root>
+                        </ItemMenu>
                   ) : null}
                 </td>
               </tr>

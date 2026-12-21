@@ -25,7 +25,8 @@ import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/pr
 import { pasteRelationLinks, setRelationLinks } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
 import { applyToRows, BulkBar, useBulkRows, useRowSelection, writeCells } from "./BulkBar";
-import { TableActionBar, type BarAction } from "./TableActionBar";
+import { BarItems, TableActionBar, type BarAction } from "./TableActionBar";
+import { MenuAt, nativeMenuWanted, useMenuAt } from "@/components/ui/MenuAt";
 import { gridStep } from "@/lib/select-all";
 import { moveStep, pushStep, snapshot, type CellSnap, type History } from "@/lib/bulk-edit";
 import { normalizeLinks } from "../RelationCell";
@@ -983,6 +984,19 @@ export function TableView(view: ViewProps) {
   const selProp = colSel ? cols.find((p) => p.id === colSel) : undefined;
   const selIdx = selProp ? cols.indexOf(selProp) : -1;
   const A = (id: string, label: string, icon: ReactNode, onClick: () => void, extra?: Partial<BarAction>): BarAction => ({ id, label, icon, onClick, ...extra });
+  /* Right-click on a row (as Notion): a picked row keeps the picks and a cell inside a range keeps the range; else the row
+     becomes the only pick (view-only: the cell). Then the bar's own actions for that selection open at the pointer. */
+  const rowMenu = useMenuAt();
+  const onGridMenu = (e: React.MouseEvent<HTMLElement>) => {
+    const t = e.target as HTMLElement;
+    const row = flatRows[Number(t.closest<HTMLElement>("tr[data-row]")?.dataset.row ?? NaN)];
+    if (!row || nativeMenuWanted(e)) return;
+    const [r, c] = (t.closest<HTMLElement>("td[data-grid-cell]")?.dataset.gridCell ?? "").split(":").map(Number);
+    const range = sel && (sel.r1 > sel.r0 || sel.c1 > sel.c0) && inSel(r, c);
+    if (!ro && !rowSel.has(row.id) && !range) rowSel.pick(row.id, "only");
+    else if (ro && !inSel(r, c)) return;
+    rowMenu.open(e, undefined);
+  };
   const bar: { scope: string; actions: BarAction[] } = (() => {
     if (bulk.rows.length && !ro) {
       const one = bulk.rows[0];
@@ -1086,6 +1100,7 @@ export function TableView(view: ViewProps) {
     options: (p, o) => setOptions(p.id)(o),
     // A click inside a one-column range keeps it, so the editor that opens sets every cell in it.
     cellDown: (e, rIdx, cIdx) => {
+      if (e.button === 2 && inSel(rIdx, cIdx)) return; // a right-click keeps the range its menu acts on
       if (!e.shiftKey && sel && sel.r1 > sel.r0 && sel.c0 === cIdx && sel.c1 === cIdx && inSel(rIdx, cIdx)) return;
       selectAt(rIdx, cIdx, e.shiftKey);
     },
@@ -1106,6 +1121,9 @@ export function TableView(view: ViewProps) {
       <div className="pbs-collapse" inert={present || undefined}>
         <div className="min-h-0 overflow-hidden">
           <TableActionBar scope={bar.scope} actions={bar.actions} />
+          <MenuAt at={rowMenu.at} close={rowMenu.close}>
+            <BarItems actions={bar.actions} />
+          </MenuAt>
         </div>
       </div>
       <div
@@ -1204,7 +1222,7 @@ export function TableView(view: ViewProps) {
               )}
             </tr>
           </thead>
-          <tbody>
+          <tbody onContextMenu={onGridMenu}>
             {grouped
               ? data.groups.map((g) => (
                   <Fragment key={g.key}>

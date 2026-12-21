@@ -20,6 +20,7 @@ import type { OrgPerson } from "@/server/org";
 import { TeamChip } from "./TeamChip";
 import { Switch } from "@/components/ui/Switch";
 import { Avatar } from "@/components/ui/Avatar";
+import { ItemMenu } from "@/components/ui/MenuAt";
 
 type Result = { ok: true; message?: string } | { ok: false; error: string };
 const RANK: Record<OrgRole, number> = { owner: 3, admin: 2, member: 1, guest: 0 };
@@ -184,16 +185,11 @@ export function OrgMembers({
                     )}
                     <td className="text-right">
                       {editable && !me ? (
-                        <DM.Root>
-                          <DM.Trigger
+                        <ItemMenu item="tr" trigger={<button type="button"
                             aria-label={`Actions for ${p.name}`}
                             disabled={pending}
                             className="inline-flex size-7 items-center justify-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) aria-expanded:bg-hover disabled:opacity-45"
-                          >
-                            <IconMore size={16} />
-                          </DM.Trigger>
-                          <DM.Portal>
-                            <DM.Content align="end" sideOffset={4} collisionPadding={12} className={menuClass}>
+                          ><IconMore size={16} /></button>} className={menuClass}>
                               {guests ? (
                                 <DM.Item className={itemClass} onSelect={() => act(() => setMemberRole(p.id, "member"))}>
                                   Make member
@@ -214,9 +210,7 @@ export function OrgMembers({
                               <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setRemoving(p)}>
                                 Remove from organisation…
                               </DM.Item>
-                            </DM.Content>
-                          </DM.Portal>
-                        </DM.Root>
+                            </ItemMenu>
                       ) : null}
                     </td>
                   </tr>

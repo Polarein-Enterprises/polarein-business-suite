@@ -8,7 +8,10 @@
  */
 import { isTypingTarget } from "@/lib/typing-target";
 import { Popover as RP } from "radix-ui";
+import { DropdownMenu as DM } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MenuAt, nativeMenuWanted, useMenuAt } from "@/components/ui/MenuAt";
+import { itemClass } from "../AddMenu";
 import { duplicatePage, trashPage } from "@/server/actions";
 import { updateProp } from "@/server/database-actions";
 import { setRelationLinks } from "@/server/relation-actions";
@@ -132,6 +135,17 @@ export const selectOnClick = (sel: RowSelection, id: string, enabled: boolean) =
       }
     : {};
 
+/** Right-click on a card (board, list; as Notion): a picked card keeps the picks, else it becomes the only pick; the bar's own actions then open at the pointer (BulkBar renders them). */
+export function useCardMenu(sel: RowSelection, enabled: boolean) {
+  const m = useMenuAt();
+  const onMenu = (e: React.MouseEvent<HTMLElement>, id: string) => {
+    if (!enabled || nativeMenuWanted(e)) return;
+    if (!sel.has(id)) sel.pick(id, "only");
+    m.open(e, undefined);
+  };
+  return { ...m, onMenu };
+}
+
 const plural = (n: number) => `${n} row${n === 1 ? "" : "s"}`;
 const bulkEditable = (p: Prop) => p.type !== "title" && (REGISTRY[p.type]?.editable || (p.type === "relation" && Boolean(p.config?.relation?.databaseId)));
 
@@ -180,10 +194,24 @@ export function useBulkRows(v: ViewProps, sel: RowSelection, onTrashed?: (ids: s
 }
 
 /** The floating bar for 1+ selected rows (as Notion). Hidden for read-only viewers. */
-export function BulkBar({ v, sel, onStep, onTrashed }: { v: ViewProps; sel: RowSelection; onStep?: OnStep; onTrashed?: (ids: string[]) => void }) {
+export function BulkBar({ v, sel, onStep, onTrashed, menu }: { v: ViewProps; sel: RowSelection; onStep?: OnStep; onTrashed?: (ids: string[]) => void; menu?: ReturnType<typeof useCardMenu> }) {
   const { rows, duplicate, trash } = useBulkRows(v, sel, onTrashed);
   if (v.readOnly || !rows.length) return null;
   return (
+    <>
+    {menu ? (
+      <MenuAt at={menu.at} close={menu.close}>
+        <DM.Item className={itemClass} onSelect={() => void duplicate()}>
+          <IconCopy size={14} /> Duplicate
+        </DM.Item>
+        <DM.Item className={cx(itemClass, "text-danger-ink")} onSelect={trash}>
+          <IconTrash size={14} /> Move to trash
+        </DM.Item>
+        <DM.Item className={itemClass} onSelect={sel.clear}>
+          <IconClose size={14} /> Clear selection
+        </DM.Item>
+      </MenuAt>
+    ) : null}
     <div className="pointer-events-none fixed inset-x-0 bottom-20 z-40 flex justify-center px-3 md:bottom-6">
       <div role="toolbar" aria-label={`${plural(rows.length)} selected`} className="pop-in pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-overlay p-1 shadow-lg">
         <span className="num px-2 text-sm font-medium whitespace-nowrap text-ink">{rows.length} selected</span>
@@ -201,6 +229,7 @@ export function BulkBar({ v, sel, onStep, onTrashed }: { v: ViewProps; sel: RowS
         </Button>
       </div>
     </div>
+    </>
   );
 }
 

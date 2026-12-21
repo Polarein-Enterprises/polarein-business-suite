@@ -51,11 +51,16 @@ import {
 } from "@/components/ui/icons";
 import { byPosition } from "@/lib/tree";
 import { startScrollFadeFallback } from "@/lib/scroll-fade";
-import { ExpansionProvider, HomeSection, SectionLabel, SidebarPill, TreeProvider } from "./PageTree";
+import { ExpansionProvider, HomeSection, SectionLabel, SidebarPill, TreeProvider, useTree } from "./PageTree";
+import { PageMenuItems, type Prim } from "./RowMenus";
+import { ContextMenu as CM } from "radix-ui";
+import { menuClass } from "@/components/database/AddMenu";
 import { TrashDrop } from "./TrashDrop";
 import { AccountMenu } from "./AccountMenu";
 import { InboxButton, MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
 import { PALETTE_EVENT } from "@/lib/shortcuts";
+
+const noop = () => {};
 // Loaded right after hydration instead of in the first-load JS: nothing of it shows until Cmd+K, and it pulled in
 // the settings schema (zod), Send and Share. Shortcuts start working a moment after the page does.
 const CommandPalette = dynamic(() => import("./CommandPalette").then((m) => m.CommandPalette), { ssr: false });
@@ -335,7 +340,8 @@ function PageLinkRow({ page }: { page: { id: string; title: string; iconEmoji?: 
   const href = page.kind === "meeting" ? `/meetings/${page.id}` : `/p/${page.id}`;
   const active = usePathname() === href;
   const title = page.title || "Untitled";
-  return (
+  const { favIds } = useTree();
+  const row = (
     <Link href={href} title={title} aria-current={active ? "page" : undefined} className="sb-row">
       {active ? <span aria-hidden className="sb-pill" /> : null}
       <span className="sb-ico">
@@ -343,6 +349,18 @@ function PageLinkRow({ page }: { page: { id: string; title: string; iconEmoji?: 
       </span>
       <span className="sb-label">{title}</span>
     </Link>
+  );
+  if (page.kind === "meeting") return row;
+  // Right-click (Notion): the tree row's own page menu. Rename, Change icon, Move to and Trash stay on the tree row, where they edit in place.
+  return (
+    <CM.Root>
+      <CM.Trigger asChild>{row}</CM.Trigger>
+      <CM.Portal>
+        <CM.Content className={menuClass}>
+          <PageMenuItems P={CM as unknown as Prim} node={{ id: page.id, title, canEdit: false }} fav={favIds.has(page.id)} onRename={noop} onIcon={noop} onMove={noop} />
+        </CM.Content>
+      </CM.Portal>
+    </CM.Root>
   );
 }
 

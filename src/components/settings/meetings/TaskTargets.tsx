@@ -19,6 +19,7 @@ import { IconAtRisk, IconMore, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { Section, selectClass } from "../org/autosave";
 import type { TargetRow } from "./MeetingSettings";
+import { ItemMenu } from "@/components/ui/MenuAt";
 
 type Col = { id: string; name: string; type: string; options: { id: string; name: string }[] };
 type Key = "title" | "owner" | "due" | "detail" | "meeting_link";
@@ -80,12 +81,7 @@ export function TaskTargets({ targets, canSetDefault }: { targets: Row[]; canSet
                 {t.canAdd ? null : <span className="text-ink-3">You can’t add rows to this table.</span>}
               </div>
               {!t.canManage ? null : (
-                <DM.Root>
-                  <DM.Trigger asChild>
-                    <IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />
-                  </DM.Trigger>
-                  <DM.Portal>
-                    <DM.Content align="end" sideOffset={4} collisionPadding={12} className={`${menuClass} shadow-md`}>
+                <ItemMenu item="li" trigger={<IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />} className={`${menuClass} shadow-md`}>
                       <DM.Item className={itemClass} disabled={!t.canAdd} onSelect={() => setEditing(draftOf(t))}>
                         Edit…
                       </DM.Item>
@@ -98,9 +94,7 @@ export function TaskTargets({ targets, canSetDefault }: { targets: Row[]; canSet
                       <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setDeleting(t)}>
                         Remove…
                       </DM.Item>
-                    </DM.Content>
-                  </DM.Portal>
-                </DM.Root>
+                    </ItemMenu>
               )}
             </li>
           ))}

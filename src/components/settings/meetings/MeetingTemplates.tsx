@@ -24,6 +24,7 @@ import { Section, selectClass } from "../org/autosave";
 import type { TargetRow, TemplateRow } from "./MeetingSettings";
 import { sortIds, useSortEnd, useSortRow } from "./sortable";
 import { uuid } from "@/lib/uuid";
+import { ItemMenu } from "@/components/ui/MenuAt";
 
 const KINDS: Record<TemplateSection["kind"], string> = { text: "Paragraph", list: "Bullets", decisions: "Decisions", action_items: "Action items" };
 const TOKENS = ["{template}", "{date}", "{time}", "{project}"];
@@ -141,12 +142,7 @@ function TemplateItem({ t, onEdit, onDuplicate, onDelete }: { t: TemplateRow; on
       <span className="num shrink-0 text-ink-3 max-[639px]:hidden">
         {t.sections.length} sections · used {t.useCount}×
       </span>
-      <DM.Root>
-        <DM.Trigger asChild>
-          <IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />
-        </DM.Trigger>
-        <DM.Portal>
-          <DM.Content align="end" sideOffset={4} collisionPadding={12} className={`${menuClass} shadow-md`}>
+      <ItemMenu item="li" trigger={<IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />} className={`${menuClass} shadow-md`}>
             <DM.Item className={itemClass} onSelect={onEdit}>
               Edit…
             </DM.Item>
@@ -157,9 +153,7 @@ function TemplateItem({ t, onEdit, onDuplicate, onDelete }: { t: TemplateRow; on
             <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={onDelete}>
               Delete…
             </DM.Item>
-          </DM.Content>
-        </DM.Portal>
-      </DM.Root>
+          </ItemMenu>
     </li>
   );
 }

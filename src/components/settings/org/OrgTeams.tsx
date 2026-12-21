@@ -21,6 +21,7 @@ import { deleteTeam, saveTeam } from "@/server/org-actions";
 import type { OrgPerson, OrgTeam } from "@/server/org";
 import { TeamChip } from "./TeamChip";
 import { Avatar } from "@/components/ui/Avatar";
+import { ItemMenu } from "@/components/ui/MenuAt";
 
 type Draft = { id?: string; name: string; description: string; leadUserId: string; color: TeamColor; emoji: string | null; memberIds: string[] };
 const blank: Draft = { name: "", description: "", leadUserId: "", color: "gray", emoji: null, memberIds: [] };
@@ -87,12 +88,7 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
                   </span>
                 </div>
                 {canManage ? (
-                  <DM.Root>
-                    <DM.Trigger asChild>
-                      <IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />
-                    </DM.Trigger>
-                    <DM.Portal>
-                      <DM.Content align="end" sideOffset={4} collisionPadding={12} className={menuClass}>
+                  <ItemMenu item="li" trigger={<IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />} className={menuClass}>
                         <DM.Item
                           className={itemClass}
                           onSelect={() =>
@@ -104,9 +100,7 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
                         <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setDeleting(t)}>
                           Delete…
                         </DM.Item>
-                      </DM.Content>
-                    </DM.Portal>
-                  </DM.Root>
+                      </ItemMenu>
                 ) : null}
               </li>
             );

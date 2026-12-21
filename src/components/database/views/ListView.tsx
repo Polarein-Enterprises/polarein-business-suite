@@ -14,7 +14,7 @@ import { cx } from "@/components/ui/cx";
 import { OptionChip } from "../cells";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { CardFields, LayoutMenu, RowLink, useRowOpen, ViewBar } from "./cards";
-import { BulkBar, selectOnClick, useRowSelection } from "./BulkBar";
+import { BulkBar, selectOnClick, useCardMenu, useRowSelection } from "./BulkBar";
 
 type Group = ViewState["data"]["groups"][number];
 
@@ -26,12 +26,14 @@ export function ListView(v: ViewProps) {
   const grouped = !(groups.length === 1 && groups[0].key === ALL);
   const rowOrder = useMemo(() => groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]).map((r) => r.id), [groups]);
   const rowSel = useRowSelection(rowOrder);
+  const cardMenu = useCardMenu(rowSel, !ro);
 
   const rowEl = (r: TableRow, i: number) => (
     <li
       key={r.id}
       style={{ "--i": i } as React.CSSProperties}
       {...selectOnClick(rowSel, r.id, !ro)}
+      onContextMenu={(e) => cardMenu.onMenu(e, r.id)}
       className={cx("enter relative flex min-h-(--row-list) items-center gap-4 border-b border-(--row-line) px-2 transition-colors hover:bg-hover", rowSel.has(r.id) && "bg-accent-soft")}
     >
       <RowLink row={r} link={link(r)} className="shrink-0 truncate text-base font-medium sm:max-w-[50%]" />
@@ -114,7 +116,7 @@ export function ListView(v: ViewProps) {
         )}
       </ul>
       {peek}
-      <BulkBar v={v} sel={rowSel} />
+      <BulkBar v={v} sel={rowSel} menu={cardMenu} />
     </div>
   );
 }

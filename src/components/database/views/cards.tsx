@@ -86,6 +86,7 @@ export function RowLink({ row, link, className, children }: { row: TableRow; lin
   return (
     <Link
       {...link}
+      data-item-link=""
       draggable={false}
       className={cx(
         "min-w-0 outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-(--accent-mark)",
