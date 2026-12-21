@@ -111,3 +111,10 @@
 .pbs-cal-add:hover { background: var(--hover); color: var(--ink); }
 .pbs-cal-cell:hover .pbs-cal-add, .pbs-cal-add:focus-visible { opacity: 1; }
 @media (pointer: coarse) { .pbs-cal-add { opacity: 1; width: 44px; height: 44px; } }
+
+/* Motion (Aman, 21 Dec). First load: items fade in under the skeleton. Drag: the mirror leans with the pointer's speed (--cal-tilt, set in CalendarGrid). */
+@keyframes pbs-cal-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .pbs-cal-first .pbs-cal-item { animation: pbs-cal-in 240ms ease-out both; }
+  .pbs-cal-dragging { rotate: var(--cal-tilt, 0deg); transition: rotate 140ms ease-out; box-shadow: var(--shadow-md); }
+}

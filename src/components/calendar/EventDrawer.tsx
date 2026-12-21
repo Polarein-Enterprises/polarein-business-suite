@@ -6,6 +6,7 @@
  * links go through safeHref. Delete asks "Send cancellation to guests / Don't send" (decision 15) and, for a repeating event, This or All.
  */
 import { useEffect, useState } from "react";
+import { HoldButton } from "@/components/ui/HoldButton";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { DisabledReason } from "@/components/ui/Tooltip";
@@ -150,7 +151,7 @@ function DeleteForm({ ev, onCancel, onDone }: { ev: EventView; onCancel: () => v
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
       <div className="flex justify-end gap-2">
         <Button onClick={onCancel}>Cancel</Button>
-        <Button variant="danger" onClick={go} disabled={busy}>{busy ? "Deleting…" : "Delete"}</Button>
+        <HoldButton onConfirm={go} disabled={busy} title="Press and hold to delete">{busy ? "Deleting…" : "Hold to delete"}</HoldButton>
       </div>
     </div>
   );

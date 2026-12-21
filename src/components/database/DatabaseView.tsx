@@ -36,7 +36,8 @@ import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { RepeatMenu } from "./RepeatMenu";
 import { AddSourceDialog } from "@/components/calendar/AddSourceDialog";
 import { TableHistoryPanel } from "@/components/page-tools/TableHistoryPanel";
-import { IconCalendar, IconClock, IconClose, IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import { IconCalendar, IconClock, IconClose, IconLock, IconMore, IconPlus, IconSearch, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import { FavStar } from "@/components/page/FavStar";
 import { useMotionTokens } from "@/lib/motion";
 import type { Prop } from "@/lib/props/types";
 import { parentItemProp } from "@/lib/views/apply";
@@ -831,7 +832,7 @@ function Header({
           {actions}
           <IconButton
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
-            icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />}
+            icon={<FavStar on={fav} />}
             onClick={() => {
               setFav(!fav);
               start(async () => void (await setFavorite(page.id, !fav)));

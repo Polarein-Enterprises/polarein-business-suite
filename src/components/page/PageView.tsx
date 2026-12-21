@@ -13,7 +13,8 @@ import { setPageCover, updatePageOptions } from "@/server/page-tools";
 import { fontStack } from "@/lib/page-fonts";
 import { patchPageOptions, resolvePageOptions, type PageOptions } from "@/lib/page-options";
 import { Button, IconButton } from "@/components/ui/Button";
-import { IconCommand, IconLock, IconStar, IconStarFilled } from "@/components/ui/icons";
+import { IconCommand, IconLock } from "@/components/ui/icons";
+import { FavStar } from "@/components/page/FavStar";
 import { SHORTCUTS_EVENT } from "@/lib/shortcuts";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
@@ -340,7 +341,7 @@ function PageViewInner({
           {/* Phones: Favorites and Send live in the ⋯ menu. */}
           <span className="contents max-sm:hidden">
             <SendHost pageId={page.id} notify={show} />
-            <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />} onClick={toggleFav} />
+            <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={<FavStar on={fav} />} onClick={toggleFav} />
             {bar ? null : (
               <>
                 {opts.showComments ? <CommentsButton /> : null}

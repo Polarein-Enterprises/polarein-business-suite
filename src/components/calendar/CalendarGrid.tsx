@@ -6,7 +6,7 @@ import interactionPlugin from "@fullcalendar/react/interaction";
 import listPlugin from "@fullcalendar/react/list";
 import timeGridPlugin from "@fullcalendar/react/timegrid";
 import "@fullcalendar/react/skeleton.css";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { zonedToUtc } from "@/lib/reminders";
 import { wallIn } from "@/lib/calendar/zones";
 import { CalendarItem, itemClass, type CalendarItemData } from "./CalendarItem";
@@ -124,6 +124,28 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
     setPlus({ x: r.left - w.left + 6, y: r.top - w.top + (min / 1440) * r.height + 3 });
   };
   const events = useMemo(() => items.map(toInput), [items]);
+  // Velocity tilt: while an item is dragged its mirror leans (at most 4°) the way the pointer moves, and settles when it stops.
+  const tilt = useRef<(() => void) | null>(null);
+  const tiltStart = () => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const root = document.documentElement;
+    let last: { x: number; t: number } | null = null;
+    let rest: ReturnType<typeof setTimeout> | undefined;
+    const move = (e: PointerEvent | MouseEvent) => {
+      const now = performance.now();
+      if (last && now > last.t) root.style.setProperty("--cal-tilt", `${Math.max(-4, Math.min(4, ((e.clientX - last.x) / (now - last.t)) * 4)).toFixed(2)}deg`); // 1 px/ms is the full 4°
+      last = { x: e.clientX, t: now };
+      clearTimeout(rest);
+      rest = setTimeout(() => root.style.setProperty("--cal-tilt", "0deg"), 80);
+    };
+    window.addEventListener("pointermove", move);
+    tilt.current = () => (window.removeEventListener("pointermove", move), clearTimeout(rest), root.style.removeProperty("--cal-tilt"));
+  };
+  const tiltStop = () => {
+    tilt.current?.();
+    tilt.current = null;
+  };
+  useEffect(() => tiltStop, []);
   const moved = (i: EventDropInfo): MovedItem => ({ id: i.event.id, start: i.event.startStr, end: i.event.endStr || null, allDay: i.event.allDay, revert: i.revert });
   return (
     <div ref={wrap} className={height === "auto" ? "relative" : "relative h-full"} onMouseMove={hover} onMouseLeave={() => setPlus(null)} onScrollCapture={() => setPlus(null)}>
@@ -179,7 +201,7 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       highlightClass="pbs-cal-highlight"
       moreLinkClass="pbs-cal-more"
       popoverClass="pbs-cal-popover"
-      eventClass={({ event }) => (itemOf(event) === DRAFT ? `${itemClass(DRAFT)} pbs-cal-draft` : itemClass(itemOf(event)) + (nextId && event.id === nextId ? " pbs-cal-next" : ""))}
+      eventClass={({ event, isMirror, isDragging }) => (itemOf(event) === DRAFT ? `${itemClass(DRAFT)} pbs-cal-draft` : itemClass(itemOf(event)) + (nextId && event.id === nextId ? " pbs-cal-next" : "") + (isMirror && isDragging ? " pbs-cal-dragging" : ""))}
       blockEventClass="pbs-cal-block"
       rowEventClass="pbs-cal-row"
       columnEventClass="pbs-cal-col"
@@ -228,6 +250,8 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       )}
       select={(i: DateSelectInfo) => onSelect?.({ start: i.startStr, end: i.endStr, allDay: i.allDay, x: i.jsEvent?.clientX, y: i.jsEvent?.clientY })}
       eventClick={(i: EventClickInfo) => onItemClick?.(i.event.id)}
+      eventDragStart={tiltStart}
+      eventDragStop={tiltStop}
       eventDrop={(i) => onItemMove?.(moved(i))}
       eventResize={(i) => onItemResize?.(moved(i as unknown as EventDropInfo))}
       datesSet={(i: DatesSetInfo) => onRange?.({ start: i.startStr, end: i.endStr, title: i.view.title, view: viewOf(i.view.type) })}

@@ -7,6 +7,7 @@
  * past 30 at a time) beside a rail with the person's action items and what waits for them.
  * Keys: / search, N new meeting, S schedule, U upload, arrows or J and K move between rows.
  */
+import "./search-expand.css";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
@@ -222,9 +223,9 @@ export function MeetingsHome({
 
       <div className={cx("grid grid-cols-[minmax(0,1fr)] items-start gap-x-12 gap-y-6", showMain && (hasRail || ask) && "min-[1024px]:grid-cols-[minmax(0,1fr)_300px] min-[1024px]:grid-rows-[auto_auto_auto_1fr]")}>
         {filter.trash ? null : (
-          <label className="relative block min-[1024px]:col-span-full">
+          <label className="mtg-search relative block min-[1024px]:col-span-full">
             <span className="sr-only">Search meetings</span>
-            <IconSearch size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
+            <IconSearch size={14} className="mtg-search-icon pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
             <input
               ref={searchRef}
               type="search"

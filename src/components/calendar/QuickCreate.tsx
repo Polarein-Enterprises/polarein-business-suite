@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Popover } from "@/components/ui/Popover";
 import { Segmented } from "@/components/ui/Segmented";
+import { kindDot } from "@/lib/calendar/colour";
 import { wallTime } from "@/lib/calendar/event-body";
 import type { ItemRef, NewItemDraft } from "@/lib/calendar/contracts";
 import { TaskTableSelect } from "./TaskTableSelect";
@@ -37,7 +38,7 @@ export function QuickCreate({ draft, anchor, timeZone, onClose, onSaved, onMore 
       onOpenChange={(o) => !o && onClose()}
       anchorOnly
       align="start"
-      className="w-80 p-3"
+      className="w-80 p-4"
       trigger={<span aria-hidden className="pointer-events-none fixed size-px" style={{ left: anchor?.x ?? 0, top: anchor?.y ?? 0 }} />}
     >
       {draft ? <Body key={`${draft.start}|${draft.end}`} draft={draft} tz={timeZone} onSaved={onSaved} onMore={onMore} /> : null}
@@ -77,25 +78,29 @@ function Body({ draft, tz, onSaved, onMore }: { draft: NewItemDraft; tz: string;
   };
 
   return (
-    <form onSubmit={save} className="flex flex-col gap-3">
+    <form onSubmit={save} className="flex flex-col gap-4">
       <Segmented
         label="Create"
-        size="sm"
+        fill
+        className="w-full"
         value={kind}
         onChange={setKind}
         options={[
-          { value: "event", label: "Event" },
-          { value: "meeting", label: "Meeting" },
-          { value: "task", label: "Task", disabled: !taskReady, title: taskReady ? undefined : "Tasks aren't available yet" },
+          { value: "event", label: "Event", dot: kindDot("event") },
+          { value: "meeting", label: "Meeting", dot: kindDot("meeting") },
+          { value: "task", label: "Task", dot: kindDot("task"), disabled: !taskReady, title: taskReady ? undefined : "Tasks aren't available yet" },
         ]}
       />
       <Input aria-label="Title" autoFocus value={title} maxLength={kind === "task" ? 200 : 1024} placeholder={kind === "meeting" ? "Meeting title" : kind === "task" ? "Task title" : "Add title"} onChange={(e) => setTitle(e.target.value)} />
-      <p className="num text-sm text-ink-2">{when(draft, tz)}</p>
+      <p className="num flex items-center gap-2 px-1 text-sm text-ink-2">
+        <span aria-hidden className="size-2 shrink-0 rounded-full transition-colors duration-200 motion-reduce:transition-none" style={{ background: kindDot(kind) }} />
+        {when(draft, tz)}
+      </p>
       {kind === "task" && hasTable === false ? <TaskTableSelect onSaved={(id) => setHasTable(Boolean(id))} /> : null}
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
-      <div className="flex items-center justify-between gap-2">
-        {kind === "event" ? <Button size="sm" variant="ghost" onClick={() => onMore({ ...next, kind: "event" })}>More options</Button> : <span />}
-        <Button type="submit" size="sm" variant="primary" disabled={busy || (kind === "task" && (!hasTable || !title.trim()))}>
+      <div className="-mx-4 -mb-4 flex items-center justify-between gap-2 border-t border-line px-4 py-3">
+        {kind === "event" ? <Button size="sm" variant="ghost" className="-ml-2" onClick={() => onMore({ ...next, kind: "event" })}>More options</Button> : <span />}
+        <Button type="submit" size="sm" variant="primary" loading={busy} disabled={busy || (kind === "task" && (!hasTable || !title.trim()))}>
           {kind === "meeting" ? "Schedule…" : kind === "task" ? "Add task" : "Save"}
         </Button>
       </div>

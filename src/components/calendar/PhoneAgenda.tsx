@@ -1,9 +1,8 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Button, IconButton } from "@/components/ui/Button";
-import { IconPlus, IconRefresh } from "@/components/ui/icons";
-import { cx } from "@/components/ui/cx";
+import { Button } from "@/components/ui/Button";
+import { IconPlus } from "@/components/ui/icons";
 import { Segmented } from "@/components/ui/Segmented";
 import { addDays, busyDays, dayStart, groupByDay, weekStart, ymdIn, type AgendaItem } from "@/lib/calendar/agenda";
 import { AgendaList, dayLabel, type AgendaGroup } from "./AgendaList";
@@ -19,7 +18,7 @@ import { WeekStrip } from "./WeekStrip";
 type Mode = "today" | "week";
 const PULL_PX = 72;
 
-export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange, onRefresh, refreshing, settings }: { onRefresh: () => void; refreshing: boolean; settings: ReactNode; items: CalendarItemData[]; timeZone: string; onOpen: (item: CalendarItemData) => void; onCreate: () => void; onRange: (from: string, to: string) => void }) {
+export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange, settings }: { settings: ReactNode; items: CalendarItemData[]; timeZone: string; onOpen: (item: CalendarItemData) => void; onCreate: () => void; onRange: (from: string, to: string) => void }) {
   const online = useOnline();
   const today = useMemo(() => ymdIn(Date.now(), timeZone), [timeZone]);
   const [mode, setMode] = useState<Mode>("today");
@@ -69,7 +68,6 @@ export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange, onRefr
         <h1 className="min-w-0 truncate text-title font-semibold">{month}</h1>
         <span className="flex items-center gap-1">
           <Segmented label="Agenda range" value={mode} onChange={setMode} options={[{ value: "today", label: "Today" }, { value: "week", label: "Week" }]} />
-          <IconButton label="Refresh" aria-busy={refreshing} icon={<IconRefresh size={16} className={cx(refreshing && "animate-spin")} />} onClick={() => (refresh(), onRefresh())} disabled={refreshing} className="size-11" />
           {settings}
         </span>
       </header>

@@ -31,7 +31,8 @@ import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconClose, IconCopy, IconEye, IconLink, IconMore, IconPlus, IconStar, IconStarFilled, IconTable, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconClose, IconCopy, IconEye, IconLink, IconMore, IconPlus, IconTable, IconTrash } from "@/components/ui/icons";
+import { FavStar } from "@/components/page/FavStar";
 import { atLeast, type Level } from "@/lib/access";
 import { useLiveTitle } from "@/lib/live-page";
 import { DEFAULTS } from "@/lib/components";
@@ -190,7 +191,7 @@ function DashboardPageViewInner({
           <SendHost pageId={page.id} notify={show} />
           <IconButton
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
-            icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />}
+            icon={<FavStar on={fav} />}
             onClick={() => {
               setFav(!fav);
               start(async () => void (await setFavorite(page.id, !fav)));

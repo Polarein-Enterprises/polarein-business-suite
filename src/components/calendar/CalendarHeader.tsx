@@ -1,8 +1,7 @@
 "use client";
 import { Button, IconButton } from "@/components/ui/Button";
-import { IconChevronLeft, IconChevronRight, IconMenu, IconPlus, IconRefresh } from "@/components/ui/icons";
+import { IconChevronLeft, IconChevronRight, IconMenu, IconPlus } from "@/components/ui/icons";
 import { Segmented } from "@/components/ui/Segmented";
-import { cx } from "@/components/ui/cx";
 import type { ReactNode, Ref } from "react";
 import type { CalendarView } from "./CalendarGrid";
 import { ZoneLabel } from "./ZoneLabel";
@@ -18,11 +17,7 @@ export function CalendarHeader(p: {
   title: string;
   view: CalendarView;
   timeZone: string;
-  refreshing: boolean;
   panelOpen: boolean;
-  undatedOpen: boolean;
-  undatedRef: Ref<HTMLButtonElement>;
-  onUndated: () => void;
   newRef: Ref<HTMLButtonElement>;
   settings: ReactNode;
   onToday: () => void;
@@ -30,7 +25,6 @@ export function CalendarHeader(p: {
   onNext: () => void;
   onView: (v: CalendarView) => void;
   onScope: (s: "mine" | "team") => void;
-  onRefresh: () => void;
   onPanel: () => void;
   onNew: () => void;
 }) {
@@ -45,10 +39,8 @@ export function CalendarHeader(p: {
       <Segmented label="Calendar" value="mine" onChange={(v) => p.onScope(v)} options={[{ value: "mine", label: "My calendar" }, { value: "team", label: "Team" }]} />
       <Segmented label="View" value={p.view} onChange={p.onView} options={VIEWS} />
       <ZoneLabel timeZone={p.timeZone} />
-      <IconButton label="Refresh" aria-busy={p.refreshing} icon={<IconRefresh size={16} className={cx(p.refreshing && "animate-spin")} />} onClick={p.onRefresh} disabled={p.refreshing} />
       {p.settings}
-      <Button ref={p.undatedRef} size="sm" aria-pressed={p.undatedOpen} onClick={p.onUndated}>Undated</Button>
-      <Button ref={p.newRef} size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={p.onNew} shortcut="N" className="max-[767px]:hidden">New</Button>
+      <Button ref={p.newRef} magnetic size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={p.onNew} shortcut="N" className="max-[767px]:hidden">New</Button>
     </header>
   );
 }

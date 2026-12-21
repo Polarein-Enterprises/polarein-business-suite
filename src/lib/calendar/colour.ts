@@ -4,6 +4,9 @@ import type { OptionColor } from "../props/types";
 /** One fixed colour per kind (Rohit's review, 21 Dec): a Google event with no colour picked in PBS, a PBS meeting, a row of the person's task table. */
 export const KIND_COLOUR = { event: "blue", meeting: "purple", task: "green" } as const satisfies Record<string, OptionColor>;
 
+/** A kind's colour as CSS, the same variable the grid's items draw with (calendar.css, pbs-cal-c-*). */
+export const kindDot = (kind: keyof typeof KIND_COLOUR) => `var(--tag-${KIND_COLOUR[kind]})`;
+
 /** The first line of a meeting's notes, for the calendar item; markdown marks dropped. */
 export const firstLine = (text: string | null | undefined): string | undefined =>
   (text ?? "").split("\n").map((l) => l.replace(/^[\s#>*\-•]+/, "").trim()).find(Boolean)?.slice(0, 160);
