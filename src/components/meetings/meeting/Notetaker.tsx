@@ -36,7 +36,7 @@ export function Notetaker({ view, onChanged, fail }: { view: View; onChanged: ()
     if (r !== undefined) onChanged();
   };
   return (
-    <section aria-label={n.name} className="flex flex-col gap-2 rounded-md border border-line p-3">
+    <section aria-label={n.name} className="flex flex-col gap-2 rounded-md border border-line bg-surface-raised p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <IconNotetaker size={18} className="shrink-0 text-ink-3" />
         <span className="text-sm font-medium text-ink">{n.name}</span>

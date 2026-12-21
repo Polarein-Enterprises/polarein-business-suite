@@ -7,12 +7,12 @@
  */
 import { useEffect, useState } from "react";
 import { Avatar } from "@/components/settings/org/TeamChip";
-import { Button } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Popover } from "@/components/ui/Popover";
 import { cx } from "@/components/ui/cx";
-import { IconClose, IconUserPlus } from "@/components/ui/icons";
+import { IconCalendar, IconCheck, IconClock, IconClose, IconMail, IconSend, IconUserPlus } from "@/components/ui/icons";
 import { addAttendees, emailJoinLink, emailReadyState, getPickerData, inviteClient, removeAttendee, respondRsvp, setAttendeeRole, setMeetingAttendees, shareLinkTo, transferOwnership } from "@/server/meeting-actions";
 import { LINK_DRAG, PeopleSelect } from "../start/PeopleSelect";
 import { act, type Me, type View } from "./shared";
@@ -67,7 +67,7 @@ function useLinkDrop(view: View, fail: (m: string) => void, say: (m: string) => 
   };
 }
 
-/** "Are you coming?" for someone on the attendee list. */
+/** "Going?" for someone on the attendee list: Yes / Maybe / No as one radio group. */
 export function RsvpBar({ view, me, fail, onChanged }: { view: View; me: Me; fail: (m: string) => void; onChanged: () => void }) {
   const mine = view.attendees.find((a) => a.userId === me.id);
   const [pending, setPending] = useState(false);
@@ -78,26 +78,46 @@ export function RsvpBar({ view, me, fail, onChanged }: { view: View; me: Me; fai
     setPending(false);
   };
   return (
-    <div role="group" aria-label="Are you coming?" className="mt-1 flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-ink-3">Are you coming?</span>
-      {(["accepted", "tentative", "declined"] as const).map((v) => (
-        <Button key={v} size="sm" variant={mine.rsvp === v ? "primary" : "secondary"} aria-pressed={mine.rsvp === v} disabled={pending} onClick={() => void reply(v)}>
-          {RSVP_TEXT[v]}
-        </Button>
-      ))}
+    <div className="flex items-center gap-2 text-sm">
+      <span id="rsvp-label" className="font-medium text-ink-2">Going?</span>
+      <span role="radiogroup" aria-labelledby="rsvp-label" className="inline-flex rounded-full bg-active p-0.5">
+        {(["accepted", "tentative", "declined"] as const).map((v) => (
+          <button key={v} type="button" role="radio" aria-checked={mine.rsvp === v} disabled={pending} onClick={() => void reply(v)} className={cx("h-8 rounded-full px-3 font-medium focus-visible:outline-2 focus-visible:outline-(--accent-mark) disabled:opacity-60 pointer-coarse:h-10", mine.rsvp === v ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>
+            {RSVP_TEXT[v]}
+          </button>
+        ))}
+      </span>
     </div>
   );
 }
 
-/** Details panel: the attendee list with roles, replies and the controls that fit the person's level. */
-export function AttendeeSection({ view, onChanged, fail }: { view: View; onChanged: () => void; fail: (m: string) => void }) {
+const BADGE = {
+  accepted: { icon: <IconCheck size={10} strokeWidth={2.4} />, cls: "text-success-ink" },
+  tentative: { icon: <span aria-hidden className="text-[10px] leading-none font-semibold">?</span>, cls: "text-warning-ink" },
+  declined: { icon: <IconClose size={10} strokeWidth={2.4} />, cls: "text-danger-ink" },
+  pending: { icon: <IconClock size={10} strokeWidth={2.2} />, cls: "text-ink-3" },
+} as const;
+const REPLY_WORD = { pending: "no reply yet", accepted: "yes", tentative: "maybe", declined: "no" } as const;
+
+/** "4 · 2 yes · 1 maybe · 1 awaiting" */
+function tally(view: View) {
+  const n = (r: string) => view.attendees.filter((a) => a.rsvp === r).length;
+  const bits = [[n("accepted"), "yes"], [n("tentative"), "maybe"], [n("declined"), "no"], [n("pending"), "awaiting"]].filter(([c]) => c).map(([c, w]) => `${c} ${w}`);
+  return [view.attendees.length, ...bits].join(" · ");
+}
+
+/** The Guests card: count and reply tally, each person with a reply badge, role and remove, and the three ways to add. */
+export function AttendeeSection({ view, meId, onChanged, fail }: { view: View; meId?: string; onChanged: () => void; fail: (m: string) => void }) {
   const canEdit = view.level === "edit" || view.level === "full";
   const owner = view.level === "full";
   const [msg, setMsg] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [adding, setAdding] = useState<"people" | "outside" | "client" | null>(null);
   const [busy, setBusy] = useState(false);
   const picker = usePicker(fail);
   const drop = useLinkDrop(view, fail, setMsg);
+  useEffect(() => {
+    if (owner) picker.load(); // whether clients can be added decides if "Add client" shows
+  }, [owner]); // eslint-disable-line react-hooks/exhaustive-deps
   const here = new Set(view.attendees.flatMap((a) => (a.userId ? [a.userId] : [])).concat(view.owner ? [view.owner.id] : []));
   const run = async <T,>(p: Promise<{ ok: true; data: T } | { ok: false; error: string }>) => {
     setBusy(true);
@@ -106,30 +126,53 @@ export function AttendeeSection({ view, onChanged, fail }: { view: View; onChang
     if (r !== undefined) onChanged();
     return r;
   };
+  const addTrigger = (kind: "people" | "outside" | "client", label: string, icon?: React.ReactNode) => (
+    <Button size="sm" variant="ghost" icon={icon} className="-ml-1 w-fit">{label}</Button>
+  );
+  const pop = (kind: "people" | "outside" | "client", label: string, icon: React.ReactNode, body: React.ReactNode) => (
+    <Popover key={kind} open={adding === kind} onOpenChange={(o) => (setAdding(o ? kind : null), o && picker.load())} className="flex w-80 flex-col gap-2 p-2" trigger={addTrigger(kind, label, icon)}>
+      {body}
+    </Popover>
+  );
+  const loading = <p className="p-2 text-sm text-ink-3">Loading people…</p>;
   return (
-    <div className="flex flex-col gap-1.5">
-      <h3 className="text-sm font-medium text-ink-3">Attendees</h3>
-      <ul className="flex flex-col gap-0.5">
+    <section aria-label="Guests" className="flex flex-col gap-3 rounded-md border border-line bg-surface-raised p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className="text-md font-semibold text-ink">Guests</h3>
+        <span className="num text-sm text-ink-3">{tally(view)}</span>
+      </div>
+      <ul className="flex flex-col">
         {view.attendees.map((a) => {
           const isOwner = a.userId === view.owner?.id;
+          const b = BADGE[a.rsvp];
           return (
-            <li key={a.id} {...drop.props(a.id, a.userId)} className={cx("flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-sm px-1 py-0.5 text-sm", drop.over === a.id && "bg-active")}>
-              <Avatar name={a.name} />
-              <span className="min-w-0 flex-1 truncate">{a.name}</span>
-              {a.isExternal ? <span className="text-xs text-ink-3">Outside</span> : a.guestUserId ? <span className="rounded-full bg-surface-sunken px-1.5 text-xs text-ink-2">Client</span> : null}
-              <span className="num text-xs text-ink-3">{RSVP_TEXT[a.rsvp]}</span>
-              {isOwner ? (
-                <span className="text-xs text-ink-3">Owner</span>
-              ) : owner && a.userId && !a.guestUserId ? (
-                <select aria-label={`Role of ${a.name}`} title={ROLE_HINT[a.role]} value={a.role} disabled={busy} onChange={(e) => void run(setAttendeeRole(view.id, a.id, e.target.value))} className="h-6 rounded-sm border border-transparent bg-transparent px-0.5 text-xs text-ink-2 hover:border-line-input focus:border-accent">
-                  {(Object.keys(ROLE_TEXT) as (keyof typeof ROLE_TEXT)[]).map((r) => <option key={r} value={r}>{ROLE_TEXT[r]}</option>)}
-                </select>
-              ) : a.userId && !a.guestUserId ? (
-                <span className="text-xs text-ink-3">{ROLE_TEXT[a.role]}</span>
-              ) : null}
+            <li key={a.id} {...drop.props(a.id, a.userId)} className={cx("flex items-center gap-3 rounded-sm py-1.5", drop.over === a.id && "bg-active")}>
+              <span className="relative shrink-0">
+                <Avatar name={a.name} seed={a.name} size="lg" />
+                <span aria-hidden title={RSVP_TEXT[a.rsvp]} className={cx("absolute -right-0.5 -bottom-0.5 grid size-4 place-items-center rounded-full bg-canvas ring-2 ring-surface-raised", b.cls)}>{b.icon}</span>
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-base font-medium text-ink">
+                  {a.name}
+                  {meId && a.userId === meId ? " (you)" : ""}
+                  <span className="sr-only">, replied {REPLY_WORD[a.rsvp]}</span>
+                </span>
+                <span className="flex flex-wrap items-center gap-x-2 text-sm text-ink-3">
+                  {isOwner ? (
+                    "Host"
+                  ) : owner && a.userId && !a.guestUserId ? (
+                    <select aria-label={`Role of ${a.name}`} title={ROLE_HINT[a.role]} value={a.role} disabled={busy} onChange={(e) => void run(setAttendeeRole(view.id, a.id, e.target.value))} className="-ml-1 h-6 rounded-xs border border-transparent bg-transparent px-0.5 text-sm text-ink-3 hover:border-line-input focus:border-accent">
+                      {(Object.keys(ROLE_TEXT) as (keyof typeof ROLE_TEXT)[]).map((r) => <option key={r} value={r}>{ROLE_TEXT[r]}</option>)}
+                    </select>
+                  ) : a.userId && !a.guestUserId ? (
+                    ROLE_TEXT[a.role]
+                  ) : null}
+                  {a.isExternal ? "Outside" : a.guestUserId ? "Client" : null}
+                </span>
+              </span>
               {canEdit && !isOwner && (!a.guestUserId || owner) ? (
-                <button type="button" aria-label={`Remove ${a.name}`} disabled={busy} onClick={() => void run(removeAttendee(view.id, a.id))} className="grid size-6 shrink-0 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink pointer-coarse:size-9">
-                  <IconClose size={12} />
+                <button type="button" aria-label={`Remove ${a.name}`} disabled={busy} onClick={() => void run(removeAttendee(view.id, a.id))} className="grid size-7 shrink-0 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) pointer-coarse:size-10">
+                  <IconClose size={14} />
                 </button>
               ) : null}
             </li>
@@ -138,14 +181,12 @@ export function AttendeeSection({ view, onChanged, fail }: { view: View; onChang
       </ul>
       {msg ? <span role="status" className="text-sm text-ink-3">{msg}</span> : null}
       {canEdit ? (
-        <Popover
-          open={open}
-          onOpenChange={(o) => (setOpen(o), o && picker.load())}
-          className="flex w-80 flex-col gap-2 p-2"
-          trigger={<Button size="sm" variant="ghost" icon={<IconUserPlus size={14} />} className="-ml-2.5 w-fit">Add people</Button>}
-        >
-          {picker.data ? (
-            <>
+        <div className="flex flex-wrap items-center gap-x-1">
+          {pop(
+            "people",
+            "Add people",
+            <IconUserPlus size={14} />,
+            picker.data ? (
               <PeopleSelect
                 people={picker.data.people.filter((p) => owner || !p.guest)}
                 teamspaces={picker.data.teamspaces}
@@ -153,18 +194,18 @@ export function AttendeeSection({ view, onChanged, fail }: { view: View; onChang
                 busy={busy}
                 confirmLabel={(n) => (n ? `Add ${n} ${n === 1 ? "person" : "people"}` : "Add")}
                 hint={picker.data.canShareWithClients ? "Clients can be added only by the owner. They see only what Share allows." : undefined}
-                onConfirm={(ids) => void run(addAttendees(view.id, { userIds: ids })).then((r) => r && (setOpen(false), setMsg(`Added ${r.added} ${r.added === 1 ? "person" : "people"}; they have an invitation in their Inbox.`)))}
+                onConfirm={(ids) => void run(addAttendees(view.id, { userIds: ids })).then((r) => r && (setAdding(null), setMsg(`Added ${r.added} ${r.added === 1 ? "person" : "people"}; they have an invitation in their Inbox.`)))}
                 onLinkDrop={view.meeting.joinUrl ? (id, from) => from === view.id && void sendLink(view.id, [id], fail).then((m) => m && (setMsg(m), onChanged())) : undefined}
               />
-              <Outside view={view} busy={busy} onSave={(list) => run(setMeetingAttendees(view.id, list)).then(() => setOpen(false))} />
-              {owner && picker.data.canShareWithClients ? <ClientByEmail view={view} busy={busy} onSave={(e, n) => run(inviteClient(view.id, { email: e, name: n })).then((r) => r && setOpen(false))} /> : null}
-            </>
-          ) : (
-            <p className="p-2 text-sm text-ink-3">Loading people…</p>
+            ) : (
+              loading
+            ),
           )}
-        </Popover>
+          {pop("outside", "Add outside", null, <Outside view={view} busy={busy} onSave={(list) => run(setMeetingAttendees(view.id, list)).then(() => setAdding(null))} />)}
+          {owner && picker.data?.canShareWithClients ? pop("client", "Add client", null, <ClientByEmail view={view} busy={busy} onSave={(e, n) => run(inviteClient(view.id, { email: e, name: n })).then((r) => r && setAdding(null))} />) : null}
+        </div>
       ) : null}
-    </div>
+    </section>
   );
 }
 
@@ -243,8 +284,9 @@ export function TransferOwner({ view, open, onOpenChange, fail, onDone }: { view
  * path for dragging the link chip onto a person. With `email`, the opt-in "Email the link…" for people who already have
  * access; it appears only when the organisation has email set up.
  */
-export function ShareLinkTo({ view, fail, email: emailProp, invite, onSaid }: { view: View; fail: (m: string) => void; email?: boolean; invite?: boolean; onSaid: (m: string) => void }) {
+export function ShareLinkTo({ view, fail, email: emailProp, invite, onSaid, iconOnly }: { view: View; fail: (m: string) => void; email?: boolean; invite?: boolean; onSaid: (m: string) => void; iconOnly?: boolean }) {
   const email = emailProp || invite;
+  const name = invite ? "Email invitation…" : email ? "Email the link…" : "Share link to…";
   const picker = usePicker(fail);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -272,7 +314,7 @@ export function ShareLinkTo({ view, fail, email: emailProp, invite, onSaid }: { 
       open={open}
       onOpenChange={(o) => (setOpen(o), o && !email && picker.load())}
       className="w-80 p-2"
-      trigger={<Button size="sm" variant="ghost">{invite ? "Email invitation…" : email ? "Email the link…" : "Share link to…"}</Button>}
+      trigger={iconOnly ? <IconButton label={name} icon={invite ? <IconCalendar size={16} /> : email ? <IconMail size={16} /> : <IconSend size={16} />} /> : <Button size="sm" variant="ghost">{name}</Button>}
     >
       {people.length || email ? (
         <PeopleSelect

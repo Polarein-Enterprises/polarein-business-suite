@@ -1,7 +1,7 @@
 "use client";
 /*
- * 7.3 details panel (MT-1, MT-5, MT-13): date, length, type (template), language, linked project or client page
- * (editable), owner, and the attendee list (Attendees.tsx). What each share can see is in the Share dialog.
+ * 7.3 details panel (MT-1, MT-5, MT-13): length, type (template), language, linked project or client page (editable), owner.
+ * The date is in the page header and the guests in the Guests card. What each share can see is in the Share dialog.
  */
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
@@ -11,10 +11,9 @@ import { dayKey } from "../list/group";
 import { zonedToUtc } from "../list/sections";
 import { listMeetingTemplates, updateMeetingDetails } from "@/server/meeting-actions";
 import { clock } from "@/lib/meetings/transcript";
-import { AttendeeSection } from "./Attendees";
 import { PagePicker } from "../start/PagePicker";
 import Link from "next/link";
-import { act, fmtDate, fmtTime, LANGUAGES, type View } from "./shared";
+import { act, fmtDate, LANGUAGES, type View } from "./shared";
 
 const MODE: Record<string, string> = { in_person: "In person", online: "Online call", upload: "Uploaded recording", phone_call: "Phone call", notes_only: "Notes only" };
 
@@ -36,15 +35,6 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
   return (
     <aside aria-label="Meeting details" className="flex flex-col gap-4">
       <dl className="flex flex-col gap-1">
-        <Row label="Date">
-          {canEdit && m.status === "ready" ? (
-            <HeldAt iso={m.heldAt} timeZone={view.timeZone} onSave={(iso) => void save({ heldAt: iso })} />
-          ) : (
-            <>
-              {fmtDate(m.heldAt, view.timeZone, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}, {fmtTime(m.heldAt, view.timeZone)}
-            </>
-          )}
-        </Row>
         {m.recordedMs ? <Row label="Length"><span className="num">{clock(m.recordedMs)}</span></Row> : null}
         <Row label="Type">
           {canEdit ? (
@@ -53,7 +43,7 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
               value={m.templateId ?? ""}
               onFocus={() => templates || void act(listMeetingTemplates(), fail).then((t) => t && setTemplates(t.map((x) => ({ id: x.id, name: x.name }))))}
               onChange={(e) => e.target.value !== (m.templateId ?? "") && setPendingType(e.target.value)}
-              className="-ml-1.5 h-7 w-full rounded-sm border border-transparent bg-transparent px-1 text-sm hover:border-line-input focus:border-accent"
+              className="-ml-1.5 h-7 w-fit max-w-full rounded-sm border border-transparent bg-transparent px-1 text-sm hover:border-line-input focus:border-accent"
             >
               <option value="">{m.templateSnapshot.name && !m.templateId ? m.templateSnapshot.name : "Blank"}</option>
               {(templates ?? (m.templateId ? [{ id: m.templateId, name: m.templateSnapshot.name ?? "Template" }] : [])).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
@@ -65,7 +55,7 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
         <Row label="Mode">{MODE[m.mode] ?? m.mode}</Row>
         <Row label="Language">
           {view.isOwner ? (
-            <select aria-label="Language" value={m.language} onChange={(e) => void save({ language: e.target.value })} className="-ml-1.5 h-7 w-full rounded-sm border border-transparent bg-transparent px-1 text-sm hover:border-line-input focus:border-accent">
+            <select aria-label="Language" value={m.language} onChange={(e) => void save({ language: e.target.value })} className="-ml-1.5 h-7 w-fit max-w-full rounded-sm border border-transparent bg-transparent px-1 text-sm hover:border-line-input focus:border-accent">
               {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
             </select>
           ) : (
@@ -89,7 +79,6 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
           )}
         </Row>
       </dl>
-      <AttendeeSection view={view} onChanged={onChanged} fail={fail} />
       <Dialog
         open={pendingType !== null}
         onOpenChange={(o) => !o && setPendingType(null)}
@@ -107,7 +96,7 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
 }
 
 /** The date a held meeting took place, in the workspace time zone; saved with a button so half-typed values never go out. */
-function HeldAt({ iso, timeZone, onSave }: { iso: string; timeZone: string; onSave: (iso: string) => void }) {
+export function HeldAt({ iso, timeZone, onSave }: { iso: string; timeZone: string; onSave: (iso: string) => void }) {
   const at = new Date(iso);
   const was = { date: dayKey(at, timeZone), time: new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(at) };
   const [date, setDate] = useState(was.date);

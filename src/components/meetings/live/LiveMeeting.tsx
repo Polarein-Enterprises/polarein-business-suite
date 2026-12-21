@@ -21,21 +21,20 @@ import { Notetaker } from "../meeting/Notetaker";
 import { useWide } from "../meeting/Panel";
 import { RecoverRecording } from "./RecoverRecording";
 import { OUT_OF_SPACE } from "@/lib/meetings/capture-rules";
-import { RecordingPill, type Mics } from "./RecordingPill";
+import { ControlBar, RecordingBadge, type Mics } from "./RecordingPill";
+import type { HeaderRender } from "../meeting/MeetingPage";
 import { needsStopConfirm } from "@/lib/meetings/capture-rules";
 import type { NotesHandle } from "../meeting/Notes";
 import { act, LANGUAGES, speakerNamer, type Gap, type Pause, type Segment, type View } from "../meeting/shared";
 import { acquireCallAudio, acquireCapture, takePendingCapture, type CaptureMode } from "./capture";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
-import { Tooltip } from "@/components/ui/Tooltip";
-import { IconSpeaker } from "@/components/ui/icons";
 import type { PlatformId } from "@/lib/integrations";
 import { connectGateway, LiveRecorder, type Channel, type GatewayMessage, type SocketState } from "./recorder";
 
 type MyNotesProps = { meetingId: string; version: number; content: Record<string, unknown>[]; sections: string[]; live?: boolean; fail: (m: string) => void };
 const MyNotes = dynamic(() => import("../meeting/Notes").then((m) => m.MyNotes), { ssr: false, loading: () => <SkeletonGroup><EditorSkeleton /></SkeletonGroup> }) as ComponentType<MyNotesProps & RefAttributes<NotesHandle>>;
 
-export function LiveMeeting({ view, header, fail }: { view: View; header?: React.ReactNode; fail: (m: string) => void }) {
+export function LiveMeeting({ view, header, fail }: { view: View; header: HeaderRender; fail: (m: string) => void }) {
   const router = useRouter();
   const rec = view.recordings.find((r) => r.kind !== "upload") ?? null;
   const owner = view.isOwner;
@@ -313,6 +312,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
       ) : null}
       {noSpace ? <Notice tone="warn">{OUT_OF_SPACE}</Notice> : null}
       {owner && !capturing && !bot ? <RecoverRecording meetingId={view.id} recordingIds={view.recordings.filter((r) => r.kind !== "upload").map((r) => r.id)} /> : null}
+      {callMsg ? <Notice tone="warn">{callMsg}</Notice> : null}
       {conn ? <Notice tone="quiet">{conn.text}</Notice> : null}
       {capturing && (!wakeHeld || (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches)) ? <Notice tone="quiet">Keep this screen on while recording.</Notice> : null}
     </div>
@@ -322,34 +322,15 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
     <>
       <div className="min-w-0 pb-28">
         <div className="flex flex-col gap-4">
-          {header}
-          <div className="flex flex-wrap items-center gap-2 text-sm text-ink-3">
-            {owner && view.level === "full" ? (
-              <select
-                aria-label="Language"
-                defaultValue={view.meeting.language}
-                onChange={(e) => void act(updateMeetingDetails(view.id, { language: e.target.value }), fail)}
-                className="-ml-1.5 h-7 rounded-sm bg-transparent px-1 text-sm text-ink-3 hover:bg-hover"
-              >
-                {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-              </select>
-            ) : null}
-            {capturing && owner && view.meeting.mode === "online" && !callOn ? (
-              <span className="flex items-center gap-2">
-                <Tooltip content="Also records the others in the call (pick the call's Chrome tab, tick Also share tab audio). Without it only your microphone is transcribed; on headphones the others won't be heard.">
-                  <Button size="sm" variant="secondary" onClick={() => void addCallAudio()}>
-                    {view.meeting.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[view.meeting.platform as PlatformId]} size={16} decorative /> : null}
-                    <IconSpeaker size={14} />
-                    Add call audio
-                  </Button>
-                </Tooltip>
-                {callMsg ? <span role="status" className="text-warning-ink">{callMsg}</span> : null}
-              </span>
-            ) : null}
-            <span className="ml-auto flex items-center gap-1">
-              {view.notepad ? <Button size="sm" variant="ghost" shortcut="⌃⇧T" onClick={() => notes.current?.insertTime(elapsed)}>Timestamp</Button> : null}
-            </span>
-          </div>
+          {header({
+            badge: <RecordingBadge paused={paused} ms={now ? elapsed : null} />,
+            extra:
+              owner && view.level === "full" ? (
+                <select aria-label="Language" defaultValue={view.meeting.language} onChange={(e) => void act(updateMeetingDetails(view.id, { language: e.target.value }), fail)} className="h-8 w-40 rounded-sm border border-line-input bg-transparent px-2 text-sm text-ink-2 hover:bg-hover pointer-coarse:h-11">
+                  {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+                </select>
+              ) : null,
+          })}
           {notices}
           {transcriptMain ? (
             <div className="flex h-[calc(100dvh-16rem)] flex-col">{transcript}</div>
@@ -382,7 +363,18 @@ export function LiveMeeting({ view, header, fail }: { view: View; header?: React
         </div>
       </div>
 
-      <RecordingPill paused={paused} ms={now ? elapsed : null} levels={capturing ? levelList : []} canControl={capturing || owner} canPause={capturing} onPause={() => void togglePause()} mics={capturing && micList.length > 1 ? { devices: micList, current: micId, onPick: (id) => void switchMic(id) } : undefined} onStop={() => (needsStopConfirm(elapsed) ? setConfirmStop(true) : void stop())} />
+      {capturing || owner ? (
+        <ControlBar
+          paused={paused}
+          levels={capturing ? levelList : []}
+          canPause={capturing}
+          onPause={() => void togglePause()}
+          mics={capturing && micList.length > 1 ? { devices: micList, current: micId, onPick: (id) => void switchMic(id) } : undefined}
+          callAudio={capturing && owner && view.meeting.mode === "online" && !callOn ? { logo: view.meeting.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[view.meeting.platform as PlatformId]} size={20} decorative /> : null, help: "Also records the others in the call (pick the call's Chrome tab, tick Also share tab audio). Without it only your microphone is transcribed; on headphones the others won't be heard.", onClick: () => void addCallAudio() } : undefined}
+          onTimestamp={view.notepad ? () => notes.current?.insertTime(elapsed) : undefined}
+          onStop={() => (needsStopConfirm(elapsed) ? setConfirmStop(true) : void stop())}
+        />
+      ) : null}
 
       <Dialog
         open={confirmStop}

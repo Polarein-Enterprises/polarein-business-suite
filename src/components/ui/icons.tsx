@@ -550,3 +550,8 @@ export const IconNotetaker = make(
 );
 
 export const IconSpeaker = make("IconSpeaker", <path d="M3.5 8v4h3l4 3.5v-11L6.5 8h-3zM13.5 7.5a3.6 3.6 0 010 5M15.6 5.6a6.5 6.5 0 010 8.8" />);
+export const IconPin = make("IconPin", <><path d="M10 17.5s5.5-4.9 5.5-9a5.5 5.5 0 1 0-11 0c0 4.1 5.5 9 5.5 9z" /><circle cx="10" cy="8.4" r="1.9" /></>);
+export const IconMail = make("IconMail", <><rect x="2.75" y="4.5" width="14.5" height="11" rx="2" /><path d="M3.5 6.2 10 11l6.5-4.8" /></>);
+export const IconSend = make("IconSend", <path d="M17 3 3 8.3l5.5 3.2L11.8 17 17 3zM8.5 11.5 17 3" />);
+export const IconStop = make("IconStop", <rect x="5.5" y="5.5" width="9" height="9" rx="2" fill="currentColor" />);
+export const IconMic = make("IconMic", <><rect x="7.5" y="2.75" width="5" height="9" rx="2.5" /><path d="M4.75 9.5a5.25 5.25 0 0 0 10.5 0M10 14.75v2.5" /></>);

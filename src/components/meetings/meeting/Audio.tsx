@@ -88,7 +88,8 @@ export function Retention({ view, rec, canManage, onChanged, fail }: { view: Vie
     </Popover>
   );
   return (
-    <>
+    <section aria-label="Audio" className="flex flex-col gap-2">
+      {due ? null : <h3 className="text-md font-semibold text-ink">Audio</h3>}
       <div role={due ? "alert" : undefined} className={cx("flex flex-wrap items-center gap-2 text-sm", due ? "rounded-sm bg-warning-soft px-3 py-2 text-warning-ink" : "text-ink-3")}>
         <span className="mr-auto min-w-0">{due ? "Audio is due for deletion. Nothing is deleted until you confirm." : `Audio kept until ${fmtDate(rec.deleteAfter, "UTC")}.`}</span>
         {keep}
@@ -106,6 +107,6 @@ export function Retention({ view, rec, canManage, onChanged, fail }: { view: Vie
           </>
         }
       />
-    </>
+    </section>
   );
 }
