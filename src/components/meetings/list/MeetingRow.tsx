@@ -200,7 +200,7 @@ export function MeetingRow({
           </span>
         </Link>
         <span className="flex shrink-0 flex-col items-end gap-0.5 max-md:hidden">
-          <AvatarStack people={m.attendees} total={m.attendeeCount} />
+          <AvatarStack people={m.attendees} total={m.attendeeCount} ring="ring-surface" />
           {replies ? <span className="num text-sm text-ink-3">{replies}</span> : null}
         </span>
         {joinButton}

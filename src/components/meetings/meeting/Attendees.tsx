@@ -127,7 +127,7 @@ export function AttendeeSection({ view, meId, onChanged, fail }: { view: View; m
     return r;
   };
   const addTrigger = (kind: "people" | "outside" | "client", label: string, icon?: React.ReactNode) => (
-    <Button size="sm" variant="ghost" icon={icon} className="-ml-1 w-fit">{label}</Button>
+    <Button size="sm" variant="ghost" icon={icon} className="w-fit px-2">{label}</Button>
   );
   const pop = (kind: "people" | "outside" | "client", label: string, icon: React.ReactNode, body: React.ReactNode) => (
     <Popover key={kind} open={adding === kind} onOpenChange={(o) => (setAdding(o ? kind : null), o && picker.load())} className="flex w-80 flex-col gap-2 p-2" trigger={addTrigger(kind, label, icon)}>
@@ -148,8 +148,8 @@ export function AttendeeSection({ view, meId, onChanged, fail }: { view: View; m
           return (
             <li key={a.id} {...drop.props(a.id, a.userId)} className={cx("flex items-center gap-3 rounded-sm py-1.5", drop.over === a.id && "bg-active")}>
               <span className="relative shrink-0">
-                <Avatar name={a.name} seed={a.name} size="lg" />
-                <span aria-hidden title={RSVP_TEXT[a.rsvp]} className={cx("absolute -right-0.5 -bottom-0.5 grid size-4 place-items-center rounded-full bg-canvas ring-2 ring-surface-raised", b.cls)}>{b.icon}</span>
+                <Avatar name={a.name} seed={a.name} size="guest" />
+                <span aria-hidden title={RSVP_TEXT[a.rsvp]} className={cx("absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-canvas ring-2 ring-surface-raised", b.cls)}>{b.icon}</span>
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-base font-medium text-ink">
@@ -181,7 +181,7 @@ export function AttendeeSection({ view, meId, onChanged, fail }: { view: View; m
       </ul>
       {msg ? <span role="status" className="text-sm text-ink-3">{msg}</span> : null}
       {canEdit ? (
-        <div className="flex flex-wrap items-center gap-x-1">
+        <div className="-ml-2 flex flex-nowrap items-center">
           {pop(
             "people",
             "Add people",

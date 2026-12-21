@@ -7,7 +7,8 @@
 import { Segmented } from "@/components/ui/Segmented";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
-import { IconChevronDown, IconClose } from "@/components/ui/icons";
+import { DateField } from "@/components/ui/DatePicker";
+import { IconCalendar, IconChevronDown, IconClose } from "@/components/ui/icons";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { PLATFORM_IDS, PLATFORM_LABEL } from "@/lib/integrations";
@@ -37,12 +38,15 @@ function SelectChip({ label, value, onChange, options, any }: { label: string; v
   );
 }
 
-function DateChip({ label, value, onChange, min, max }: { label: string; value?: string; onChange: (v: string) => void; min?: string; max?: string }) {
+/* PBS's own date picker in a chip: "From 📅" when empty, "From 21 Dec 2026" when set (the URL param stays YYYY-MM-DD). */
+const SHORT = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+function DateChip({ label, value, onChange }: { label: string; value?: string; onChange: (v: string) => void }) {
   return (
-    <label className={cx(chip, value ? on : idle)}>
+    <DateField label={label} value={value ?? null} onChange={(v) => onChange(v?.slice(0, 10) ?? "")} className={cx(chip, value ? on : idle)}>
       <span className="font-medium">{label}</span>
-      <input type="date" aria-label={label} value={value ?? ""} min={min} max={max} onChange={(e) => onChange(e.target.value)} className="num w-[8.5rem] bg-transparent text-sm outline-none" />
-    </label>
+      {value ? <span className="num">{SHORT.format(new Date(`${value}T00:00:00Z`))}</span> : null}
+      <IconCalendar size={14} aria-hidden className="shrink-0" />
+    </DateField>
   );
 }
 
@@ -69,8 +73,8 @@ export function FilterBar({ filter, setFilter, clear, filtered, ctx, meId, pageT
         <span className="pl-2.5 font-medium">Project</span>
         <PagePicker value={filter.linkedPageId ? { id: filter.linkedPageId, title: pageTitle ?? "Linked page" } : null} onChange={(p) => setFilter({ linkedPageId: p?.id, pageTitle: p?.title ?? null })} placeholder="Any" className="h-7 bg-transparent! px-1.5 hover:bg-transparent" />
       </span>
-      <DateChip label="From" value={filter.from} max={filter.to} onChange={(v) => setFilter({ from: v || undefined })} />
-      <DateChip label="To" value={filter.to} min={filter.from} onChange={(v) => setFilter({ to: v || undefined })} />
+      <DateChip label="From" value={filter.from} onChange={(v) => setFilter({ from: v || undefined, ...(v && filter.to && v > filter.to ? { to: undefined } : {}) })} />
+      <DateChip label="To" value={filter.to} onChange={(v) => setFilter({ to: v || undefined, ...(v && filter.from && v < filter.from ? { from: undefined } : {}) })} />
       {filtered ? <Button size="md" variant="ghost" icon={<IconClose size={12} />} onClick={clear} className="shrink-0 pointer-coarse:h-11">Clear</Button> : null}
     </div>
   );

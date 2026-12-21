@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { IconChevronDown } from "@/components/ui/icons";
 import { Input } from "@/components/ui/Input";
 import { dayKey } from "../list/group";
 import { zonedToUtc } from "../list/sections";
@@ -19,10 +20,23 @@ const MODE: Record<string, string> = { in_person: "In person", online: "Online c
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[88px_1fr] items-start gap-2 text-sm">
-      <dt className="pt-1 text-ink-3">{label}</dt>
-      <dd className="min-w-0 pt-1 text-ink">{children}</dd>
+    <div className="grid min-h-8 grid-cols-[88px_1fr] items-center gap-2 text-sm">
+      <dt className="text-ink-3">{label}</dt>
+      <dd className="min-w-0 text-ink">{children}</dd>
     </div>
+  );
+}
+
+/* A compact select: a bordered chip as wide as its text, the native select laid invisibly over it (same pattern as the list's filter chips). */
+function PropSelect({ label, value, shown, onChange, onFocus, children }: { label: string; value: string; shown: string; onChange: (v: string) => void; onFocus?: () => void; children: React.ReactNode }) {
+  return (
+    <label className="relative inline-flex h-7 max-w-full items-center gap-1.5 rounded-sm border border-line-input px-2 text-sm text-ink hover:bg-hover focus-within:outline-2 focus-within:outline-(--accent-mark)">
+      <span className="truncate">{shown}</span>
+      <IconChevronDown size={14} aria-hidden className="shrink-0 text-ink-3" />
+      <select aria-label={label} value={value} onFocus={onFocus} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 size-full cursor-pointer opacity-0">
+        {children}
+      </select>
+    </label>
   );
 }
 
@@ -31,6 +45,7 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
   const m = view.meeting;
   const [templates, setTemplates] = useState<{ id: string; name: string }[] | null>(null);
   const [pendingType, setPendingType] = useState<string | null>(null); // a template id ("" = none) waiting for "Also change the note sections?"
+  const typeName = m.templateId ? (templates?.find((t) => t.id === m.templateId)?.name ?? m.templateSnapshot.name ?? "Template") : (m.templateSnapshot.name ?? "Blank");
   const save = async (patch: Record<string, unknown>) => ((await act(updateMeetingDetails(view.id, patch), fail)) !== undefined ? onChanged() : undefined);
   return (
     <aside aria-label="Meeting details" className="flex flex-col gap-4">
@@ -38,16 +53,16 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
         {m.recordedMs ? <Row label="Length"><span className="num">{clock(m.recordedMs)}</span></Row> : null}
         <Row label="Type">
           {canEdit ? (
-            <select
-              aria-label="Meeting type"
+            <PropSelect
+              label="Meeting type"
               value={m.templateId ?? ""}
+              shown={typeName}
               onFocus={() => templates || void act(listMeetingTemplates(), fail).then((t) => t && setTemplates(t.map((x) => ({ id: x.id, name: x.name }))))}
-              onChange={(e) => e.target.value !== (m.templateId ?? "") && setPendingType(e.target.value)}
-              className="-ml-1.5 h-7 w-fit max-w-full rounded-sm border border-transparent bg-transparent px-1 text-sm hover:border-line-input focus:border-accent"
+              onChange={(v) => v !== (m.templateId ?? "") && setPendingType(v)}
             >
               <option value="">{m.templateSnapshot.name && !m.templateId ? m.templateSnapshot.name : "Blank"}</option>
               {(templates ?? (m.templateId ? [{ id: m.templateId, name: m.templateSnapshot.name ?? "Template" }] : [])).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
+            </PropSelect>
           ) : (
             (m.templateSnapshot.name ?? "Blank")
           )}
@@ -55,9 +70,9 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
         <Row label="Mode">{MODE[m.mode] ?? m.mode}</Row>
         <Row label="Language">
           {view.isOwner ? (
-            <select aria-label="Language" value={m.language} onChange={(e) => void save({ language: e.target.value })} className="-ml-1.5 h-7 w-fit max-w-full rounded-sm border border-transparent bg-transparent px-1 text-sm hover:border-line-input focus:border-accent">
+            <PropSelect label="Language" value={m.language} shown={LANGUAGES.find((l) => l.id === m.language)?.label ?? m.language} onChange={(v) => void save({ language: v })}>
               {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-            </select>
+            </PropSelect>
           ) : (
             LANGUAGES.find((l) => l.id === m.language)?.label
           )}
@@ -71,7 +86,7 @@ export function Details({ view, onChanged, fail }: { view: View; onChanged: () =
         ) : null}
         <Row label="Project">
           {canEdit ? (
-            <PagePicker value={view.linkedPage?.id ? { id: view.linkedPage.id, title: view.linkedPage.title } : null} onChange={(p) => void save({ linkedPageId: p?.id ?? null })} className="-ml-1.5" />
+            <PagePicker value={view.linkedPage?.id ? { id: view.linkedPage.id, title: view.linkedPage.title } : null} onChange={(p) => void save({ linkedPageId: p?.id ?? null })} className="-ml-2" />
           ) : view.linkedPage?.id ? (
             <Link href={`/p/${view.linkedPage.id}`} className="text-accent-text hover:underline">{view.linkedPage.title || "Untitled"}</Link>
           ) : (
