@@ -1,15 +1,15 @@
 "use client";
 /*
  * 7.3 audio (MT-14): the player for a recording's channels (Us / Them on calls), playback speed, seek from transcript
- * times and summary chips; and the retention line for the owner or an Admin: kept until a date, Keep longer
- * (30, 90 or 180 days), Delete audio (confirm, can't be undone). A due recording shows the banner instead.
+ * times and summary chips; and, for the owner or an Admin, "Delete audio now" while audio still exists (confirm, can't
+ * be undone). Audio is normally deleted as soon as the transcript is ready, so this shows only for a kept recording.
+ * A recording past its old due date shows the banner instead. There is no "keep longer" (HANDOFF rule 15).
  */
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
-import { deleteAudioNow, extendAudioRetention } from "@/server/meeting-actions";
+import { deleteAudioNow } from "@/server/meeting-actions";
 import { Segmented } from "@/components/ui/Segmented";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Popover } from "@/components/ui/Popover";
 import { cx } from "@/components/ui/cx";
 import { act, fmtDate, type View } from "./shared";
 
@@ -66,11 +66,8 @@ export function Retention({ view, rec, canManage, onChanged, fail }: { view: Vie
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   if (rec.audioDeletedAt) return <p className="text-xs text-ink-3">Audio deleted on {fmtDate(rec.audioDeletedAt, view.timeZone)}. The transcript, notes and summary are kept.</p>;
-  if (!canManage || !rec.deleteAfter || !rec.audio.length) return null; // nothing on disk to keep or delete
+  if (!canManage || !rec.audio.length) return null; // nothing on disk to delete
   const due = rec.deleteStatus === "due";
-  const extend = async (days: number) => {
-    if ((await act(extendAudioRetention(rec.id, days), fail)) !== undefined) onChanged();
-  };
   const remove = async () => {
     setBusy(true);
     const ok = await act(deleteAudioNow(rec.id), fail);
@@ -78,21 +75,11 @@ export function Retention({ view, rec, canManage, onChanged, fail }: { view: Vie
     setConfirm(false);
     if (ok !== undefined) onChanged();
   };
-  const keep = (
-    <Popover align="end" className="w-44 p-1" trigger={<Button size="sm" variant={due ? "secondary" : "ghost"}>Keep longer</Button>}>
-      {[30, 90, 180].map((d) => (
-        <button key={d} type="button" onClick={() => void extend(d)} className="flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11">
-          Keep {d} more days
-        </button>
-      ))}
-    </Popover>
-  );
   return (
     <section aria-label="Audio" className="flex flex-col gap-2">
       {due ? null : <h3 className="text-md font-semibold text-ink">Audio</h3>}
       <div role={due ? "alert" : undefined} className={cx("flex flex-wrap items-center gap-2 text-sm", due ? "rounded-sm bg-warning-soft px-3 py-2 text-warning-ink" : "text-ink-3")}>
-        <span className="mr-auto min-w-0">{due ? "Audio is due for deletion. Nothing is deleted until you confirm." : `Audio kept until ${fmtDate(rec.deleteAfter, "UTC")}.`}</span>
-        {keep}
+        <span className="mr-auto min-w-0">{due ? "Audio is due for deletion. Nothing is deleted until you confirm." : "This recording is still stored."}</span>
         <Button size="sm" variant={due ? "danger" : "ghost"} onClick={() => setConfirm(true)}>{due ? "Delete audio" : "Delete audio now"}</Button>
       </div>
       <Dialog
