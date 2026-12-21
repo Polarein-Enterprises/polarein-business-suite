@@ -7,13 +7,13 @@ Marks: **Done** (built, with tests against fakes), **Partly** (built with a name
 **Read this first.**
 - **Nothing was checked against real Google.** Every Google call ran against a fake. The owner has not yet added the scope or reconnected, and live checks need Aman's OK.
 - The browser checks in the plan (1440 px and 375 px) are not recorded in this file. Evidence below is files and tests.
-- No performance figure is measured. `scripts/perf-calendar.ts` (plan D13, T10) does not exist.
+- Performance (plan D13, CA-1): measured with `scripts/perf-calendar.ts` (800 events on 3 shown calendars, 3 table sources of 20,000 + 60 + 40 rows, local Postgres, best-of-5 after a warm-up). Target is 800 events + 3 sources under 500 ms. One week (407 items): best 152 ms, median 159 ms. 31 days (1,664 items): best 233 ms, median 243 ms. The 3 sources alone over 31 days: median 225 ms. Worst case, all 800 events in one week (990 items): best 163 ms, median 207 ms. Target met, so the SQL date filter in `rows.ts` that D13 allows was not added.
 
 ## Items CA-1 to CA-14
 
 | ID | PRD item | Mark | Evidence |
 |---|---|---|---|
-| CA-1 | Google Calendar page: Day, Week, Month, Agenda, side panel, mini month, status line, Refresh, Settings menu, drawer, Reconnect banner | Partly | Built: `CalendarPage.tsx`, `CalendarGrid.tsx`, `range.ts`; tests `range.db.test.ts`, `sync.db.test.ts`, `map-event.test.ts`. Gap: the in-table calendar view is not on the shared grid (T14, below). Not seen live. |
+| CA-1 | Google Calendar page: Day, Week, Month, Agenda, side panel, mini month, status line, Refresh, Settings menu, drawer, Reconnect banner | Partly | Built: `CalendarPage.tsx`, `CalendarGrid.tsx`, `range.ts`; tests `range.db.test.ts`, `sync.db.test.ts`, `map-event.test.ts`. Gap: the in-table calendar view is not on the shared grid (T14, below). Not seen live. Performance proven, see the note above (D13). |
 | CA-2 | Table dates on the calendar: Add table, source list, colour, hide for me, Stop showing, Remove, broken-source detection | Done | `sources.ts`, `rows.ts`, `SourceList.tsx`, `AddSourceDialog.tsx`; test `sources.db.test.ts`. "Show on calendar" in the table menu. The alert for a broken source goes to its creator through the inbox (see open questions). |
 | CA-3 | Open a row, drag or resize it, Undo, CONFLICT, Change date | Done | `move-row.ts`, `RowDrawer.tsx`, `useRowDrag.ts`, `move.ts`; tests `move.test.ts`, `move-row.db.test.ts`. Table items on the in-table view drag through the same hook (`05c0f01`). |
 | CA-4 | Edit Google events: create, change, delete, guests, Meet, Find a time, repeat, working hours | Done | `events.ts`, `freebusy.ts`, `EventDialog.tsx`, `GuestsBox.tsx`, `WorkingHours.tsx`; tests `events.db.test.ts`, `slots.test.ts`, `repeat.test.ts`, `event-body.test.ts`. Always `sendUpdates=none`. Mail from the organiser's Gmail needs `gmail.send`, still open. "This and following" is not offered (PRD). |
