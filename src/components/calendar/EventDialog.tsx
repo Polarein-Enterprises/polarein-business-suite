@@ -114,6 +114,8 @@ export function EventForm({ mode, timeZone, onSaved }: { mode: FormMode; timeZon
     const e = wallTime(new Date(na.getTime() + (b.getTime() - a.getTime())), tz);
     setF((p) => ({ ...p, sDate: date, sTime: time, eDate: e.slice(0, 10), eTime: e.slice(11, 16) }));
   };
+  /** An end time at or before the start means the next day (an overnight event). */
+  const setEnd = (time: string) => setF((p) => ({ ...p, eTime: time, eDate: time <= p.sTime && p.eDate === p.sDate ? addDays(p.sDate, 1) : time > p.sTime && p.eDate === addDays(p.sDate, 1) ? p.sDate : p.eDate }));
   const moveStartDay = (date: string) => {
     if (!f.allDay) return moveStart(date, f.sTime);
     const gap = Date.parse(f.eDate) - Date.parse(f.sDate);
@@ -188,11 +190,11 @@ export function EventForm({ mode, timeZone, onSaved }: { mode: FormMode; timeZon
       <Field label="Title">{(p) => <Input {...p} value={f.title} maxLength={1024} autoFocus placeholder="Add title" onChange={(e) => set("title", e.target.value)} />}</Field>
 
       <div className="flex flex-col gap-2">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_7rem_7rem_1fr]">
-          <Field label="Date" className="col-span-2 sm:col-span-1">{(p) => <Input {...p} type="date" value={f.sDate} className="num" onChange={(e) => e.target.value && moveStartDay(e.target.value)} />}</Field>
+        <div className={f.allDay ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_8rem_8rem]"}>
+          <Field label="Date" className={f.allDay ? "" : "col-span-2 sm:col-span-1"}>{(p) => <Input {...p} type="date" value={f.sDate} className="num" onChange={(e) => e.target.value && moveStartDay(e.target.value)} />}</Field>
           {f.allDay ? null : <Field label="Starts">{(p) => <Input {...p} type="time" step={900} value={f.sTime} className="num" onChange={(e) => e.target.value && moveStart(f.sDate, e.target.value)} />}</Field>}
-          {f.allDay ? null : <Field label="Ends">{(p) => <Input {...p} type="time" step={900} value={f.eTime} className="num" onChange={(e) => e.target.value && set("eTime", e.target.value)} />}</Field>}
-          <Field label="Until" className={f.allDay ? "" : "col-span-2 sm:col-span-1"}>{(p) => <Input {...p} type="date" value={f.eDate} min={f.sDate} className="num" onChange={(e) => e.target.value && set("eDate", e.target.value)} />}</Field>
+          {f.allDay ? null : <Field label="Ends">{(p) => <Input {...p} type="time" step={900} value={f.eTime} className="num" onChange={(e) => e.target.value && setEnd(e.target.value)} />}</Field>}
+          {f.allDay || f.eDate !== f.sDate ? <Field label="Until" className={f.allDay ? "" : "col-span-2 sm:col-span-1"}>{(p) => <Input {...p} type="date" value={f.eDate} min={f.sDate} className="num" onChange={(e) => e.target.value && set("eDate", e.target.value)} />}</Field> : null}
         </div>
         <label className="flex w-fit items-center gap-2 text-sm text-ink-2">
           <Switch checked={f.allDay} onChange={(e) => set("allDay", e.target.checked)} />
