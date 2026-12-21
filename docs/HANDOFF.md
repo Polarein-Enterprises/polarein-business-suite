@@ -95,7 +95,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 - **Browser QA on 21 Dec** (fake Google, nothing real called). Most desktop and guest checks passed; phone and admin checks are still open. Details and the list of gaps: `docs/calendar/PRD-CHECK.md`, "Browser checks".
 - **Security hardening.** One pass over the whole app, commits prefixed `PBS-SEC:`. Summary: access control (guests in teamspaces, removed people, files, send, links, templates); one URL-safety helper against stored XSS; formula regex guard; public forms capped per form per day; sign-in links only through the platform mailer, with the `APP_URL` origin; OAuth connection state bound to the signed-in user; weak secrets rejected at start, dev autologin only outside production; request bodies capped while streaming; security headers and compose and Dockerfile hardening; who can create organisations (default owners and admins). Operator notes and accepted risks: `docs/SECURITY.md`.
 - **Checks.** Run `pnpm typecheck` and `pnpm test` before the next push. I did not re-run them for this handoff.
-- **The running image** is `pbs-app:a7c3b89` (tagged `latest`, built 21 Dec), which includes CA-12. `pbs-app:prev` is `de50f79`. Containers `pbs-web-1` and `pbs-collab-1` run it, and `pbs-db-1` is healthy.
+- **The running image** is `pbs-app:7f92454` (tagged `latest`, built 21 Dec), which includes CA-12. `pbs-app:prev` is `a7c3b89`. Old 7.3 images were removed to free colima disk (only `ba920ca` kept). Containers `pbs-web-1` and `pbs-collab-1` run it, and `pbs-db-1` is healthy.
 - **Live database.** Migrations `7.3-share-groups`, `7.4-calendar` and `7.4-calendar-task-table` are applied to the live DB and the dev DB. `calendar_prefs` has `task_source_id` and `hidden_source_ids`.
 - **`.env`.** `PBS_DB_PASSWORD` and `PBS_MODELS_DIR` are set (they match the existing volume). The local Docker sign-in reads `PBS_DEV_AUTOLOGIN` from `.env` (default 0). `compose.yaml` sets `PBS_PLAIN_HTTP=1` for the web container, and `6e42951` lets autologin work only when that is set. Ports stay on 127.0.0.1.
 
@@ -106,7 +106,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 3. **Open.** Google Cloud: add the scope `https://www.googleapis.com/auth/calendar` and `gmail.send` to the consent screen. Steps: `docs/calendar/ADMIN.md`.
 4. **Open.** Everyone reconnects Google once (Settings ▸ Keys & connections). Needs step 3 first.
 5. **Done.** Migrations `7.3-share-groups`, `7.4-calendar` and `7.4-calendar-task-table` are applied to the live DB.
-6. **Done (21 Dec).** The stack runs `a7c3b89`, CA-12 included.
+6. **Done (21 Dec).** The stack runs `7f92454`, CA-12 included.
 7. **Open.** Answer the open questions in `docs/calendar/PRD-CHECK.md` and say whether live Google checks may start.
 
 ### 4.0.2 Earlier state (18 Dec 2026, afternoon)
