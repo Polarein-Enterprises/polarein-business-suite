@@ -49,7 +49,7 @@ export function CalendarItem({ item, timeText, timeClass, titleClass }: { item: 
     <>
       <div className="pbs-cal-head">
         <Glyph d={item} />
-        <div className={titleClass}>{item.title || "(No title)"}</div>
+        <div className={titleClass}>{item.title || (item.id ? "(No title)" : "New event")}</div>
       </div>
       {timeText ? <div className={timeClass}>{timeText}</div> : null}
     </>

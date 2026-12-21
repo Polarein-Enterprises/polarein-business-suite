@@ -36,13 +36,13 @@ export function WorkingHours() {
         {ORDER.map((d) => {
           const h = week[d];
           return (
-            <li key={d} className="flex min-h-9 items-center gap-3">
+            <li key={d} className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1">
               <label className="flex w-36 items-center gap-2.5 text-sm text-ink">
                 <Switch checked={h.isWorking} aria-label={`${NAMES[d]} is a working day`} onChange={(e) => save(d, { ...h, isWorking: e.target.checked })} />
                 {NAMES[d]}
               </label>
               {h.isWorking ? (
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-2 max-sm:pl-12">
                   <Input aria-label={`${NAMES[d]} starts`} type="time" step={900} value={h.start} className="num w-28" onChange={(e) => e.target.value && save(d, { ...h, start: e.target.value })} />
                   <span className="text-ink-3">to</span>
                   <Input aria-label={`${NAMES[d]} ends`} type="time" step={900} value={h.end} className="num w-28" onChange={(e) => e.target.value && save(d, { ...h, end: e.target.value })} />

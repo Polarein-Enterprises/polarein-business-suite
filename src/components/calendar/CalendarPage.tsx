@@ -236,13 +236,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
 
   return (
     <div data-page-width="full" className="flex h-[calc(100dvh-7.5rem)] min-h-[520px] flex-col gap-3">
-      {phone ? (
-        <header className="flex items-center gap-2">
-          <h1 className="flex-1 text-lg font-semibold">Calendar</h1>
-          <IconButton label="Refresh" aria-busy={refreshing} icon={<IconRefresh size={16} className={cx(refreshing && "animate-spin")} />} onClick={refresh} disabled={refreshing} className="size-11" />
-          <SettingsMenu prefs={prefs} onChange={savePrefs} />
-        </header>
-      ) : <CalendarHeader
+      {phone ? null : <CalendarHeader
         title={title}
         view={view}
         timeZone={timeZone}
@@ -286,7 +280,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
         </aside>
         <div className={cx("relative min-h-0 min-w-0 flex-1", connection === "reconnect" && "pbs-cal-stale")}>
           {phone ? (
-            <PhoneAgenda items={items} timeZone={timeZone} onOpen={open} onCreate={() => openNew()} onRange={(from, to) => setRange({ from, to })} />
+            <PhoneAgenda items={items} timeZone={timeZone} onOpen={open} onCreate={() => openNew()} onRefresh={refresh} refreshing={refreshing} settings={<SettingsMenu prefs={prefs} onChange={savePrefs} />} onRange={(from, to) => setRange({ from, to })} />
           ) : (
             <>
               <CalendarGrid

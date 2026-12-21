@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "@/components/ui/Button";
-import { IconPlus } from "@/components/ui/icons";
+import type { ReactNode } from "react";
+import { Button, IconButton } from "@/components/ui/Button";
+import { IconPlus, IconRefresh } from "@/components/ui/icons";
+import { cx } from "@/components/ui/cx";
 import { Segmented } from "@/components/ui/Segmented";
 import { addDays, busyDays, dayStart, groupByDay, weekStart, ymdIn, type AgendaItem } from "@/lib/calendar/agenda";
 import { AgendaList, dayLabel, type AgendaGroup } from "./AgendaList";
@@ -17,7 +19,7 @@ import { WeekStrip } from "./WeekStrip";
 type Mode = "today" | "week";
 const PULL_PX = 72;
 
-export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange }: { items: CalendarItemData[]; timeZone: string; onOpen: (item: CalendarItemData) => void; onCreate: () => void; onRange: (from: string, to: string) => void }) {
+export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange, onRefresh, refreshing, settings }: { onRefresh: () => void; refreshing: boolean; settings: ReactNode; items: CalendarItemData[]; timeZone: string; onOpen: (item: CalendarItemData) => void; onCreate: () => void; onRange: (from: string, to: string) => void }) {
   const online = useOnline();
   const today = useMemo(() => ymdIn(Date.now(), timeZone), [timeZone]);
   const [mode, setMode] = useState<Mode>("today");
@@ -64,8 +66,12 @@ export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange }: { it
   return (
     <div className="fixed inset-x-0 top-14 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-10 flex flex-col bg-canvas md:hidden" data-testid="phone-agenda">
       <header className="flex items-center justify-between gap-2 px-4 py-2">
-        <h1 className="text-title font-semibold">{month}</h1>
-        <Segmented label="Agenda range" value={mode} onChange={setMode} options={[{ value: "today", label: "Today" }, { value: "week", label: "Week" }]} />
+        <h1 className="min-w-0 truncate text-title font-semibold">{month}</h1>
+        <span className="flex items-center gap-1">
+          <Segmented label="Agenda range" value={mode} onChange={setMode} options={[{ value: "today", label: "Today" }, { value: "week", label: "Week" }]} />
+          <IconButton label="Refresh" aria-busy={refreshing} icon={<IconRefresh size={16} className={cx(refreshing && "animate-spin")} />} onClick={() => (refresh(), onRefresh())} disabled={refreshing} className="size-11" />
+          {settings}
+        </span>
       </header>
       <WeekStrip monday={weekStart(mode === "today" ? selected : today)} selected={selected} today={today} busy={busy} onPick={pick} />
       {!online ? <p role="status" className="bg-surface-sunken px-4 py-2 text-sm text-ink-2">Offline. Showing what was saved</p> : null}

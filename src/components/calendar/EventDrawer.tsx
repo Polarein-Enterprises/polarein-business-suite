@@ -6,12 +6,12 @@
  * links go through safeHref. Delete asks "Send cancellation to guests / Don't send" (decision 15) and, for a repeating event, This or All.
  */
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { DisabledReason } from "@/components/ui/Tooltip";
 import { Segmented } from "@/components/ui/Segmented";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
-import { IconAtRisk, IconCalendar, IconClock, IconUsers } from "@/components/ui/icons";
+import { IconAtRisk, IconCalendar, IconClock, IconPencil, IconTrash, IconUsers } from "@/components/ui/icons";
 import { checkClass } from "@/components/ui/Input";
 import type { ItemRef } from "@/lib/calendar/contracts";
 import { safeHref } from "@/lib/safe-url";
@@ -61,6 +61,11 @@ export function EventDrawer({ item, timeZone, onClose, onChanged }: { item: Extr
         {!ev && !error ? <div className="h-24 animate-pulse rounded-md bg-surface" aria-hidden /> : null}
         {ev ? (
           <div className="flex flex-col gap-4 text-sm">
+            <div className="flex items-center gap-1">
+              {ev.canEdit ? <IconButton label="Edit" icon={<IconPencil size={16} />} onClick={() => setMode("edit")} /> : null}
+              {ev.canDelete ? <IconButton label="Delete" icon={<IconTrash size={16} />} onClick={() => setMode("delete")} className="text-danger-ink hover:bg-danger-soft" /> : null}
+              {google ? <IconButton label="Open in Google Calendar" icon={<ServiceLogo id="google_calendar" size={16} decorative />} onClick={() => window.open(google, "_blank", "noopener,noreferrer")} /> : null}
+            </div>
             <p className="flex items-start gap-2.5 text-ink"><IconClock size={16} className="mt-0.5 shrink-0 text-ink-3" />{whenText(ev, timeZone)}</p>
             <p className="flex items-start gap-2.5 text-ink-2"><IconCalendar size={16} className="mt-0.5 shrink-0 text-ink-3" />{ev.calendarName}</p>
             {ev.location ? <p className="whitespace-pre-wrap break-words text-ink">{ev.location}</p> : null}
@@ -90,15 +95,6 @@ export function EventDrawer({ item, timeZone, onClose, onChanged }: { item: Extr
             ) : null}
             {ev.description ? <p className="whitespace-pre-wrap break-words text-ink-2">{ev.description}</p> : null}
             {!ev.canEdit && ev.readOnlyReason ? <p className="text-ink-3">{ev.readOnlyReason}</p> : null}
-            <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
-              {ev.canEdit ? <Button size="sm" onClick={() => setMode("edit")}>Edit</Button> : null}
-              {ev.canDelete ? <Button size="sm" variant="danger" onClick={() => setMode("delete")}>Delete</Button> : null}
-              {google ? (
-                <Button asChild size="sm" variant="ghost">
-                  <a href={google} target="_blank" rel="noopener noreferrer">Open in Google</a>
-                </Button>
-              ) : null}
-            </div>
           </div>
         ) : null}
       </Sheet>
@@ -126,8 +122,10 @@ function DeleteForm({ ev, onCancel, onDone }: { ev: EventView; onCancel: () => v
 
   const go = async () => {
     setBusy(true);
-    const r = await deleteCalendarEvent({ calendarId: ev.calendarId, eventId: ev.id }, scope, asks && send);
+    // A thrown action (network, server error) must not leave the button stuck on "Deleting…".
+    const r = await deleteCalendarEvent({ calendarId: ev.calendarId, eventId: ev.id }, scope, asks && send).catch(() => null);
     setBusy(false);
+    if (!r) return setError("Couldn't delete the event. Try again.");
     if (!r.ok) return setError(r.error);
     onDone();
   };
