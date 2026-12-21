@@ -75,6 +75,14 @@ test("meeting shared with a team and a teamspace", { skip, timeout: 90_000 }, as
     assert.deepEqual(targets.groups.map((g) => [g.id, g.members]), [[team.id, 1]]);
     assert.equal(targets.teamspaces.some((s) => s.id === space.id), true);
 
+    // The list's show_attendees follows the team share's scope, same as a share made to a person.
+    const attendeeCount = async (u: typeof owner) => (await svc.listMeetings(u, {})).items.find((x) => x.id === id)?.attendeeCount ?? -1;
+    await sharing.updateShare(owner, id, t.shareId, { scope: { attendees: true } });
+    assert.ok((await attendeeCount(inTeam)) >= 1, "a team member sees the attendees the share allows");
+    await sharing.updateShare(owner, id, t.shareId, { scope: { attendees: false } });
+    assert.equal(await attendeeCount(inTeam), 0);
+    await sharing.updateShare(owner, id, t.shareId, { scope: { attendees: true } });
+
     // Changing the share's level or scope reaches members; an end date in the past stops it.
     const teamShare = t.shareId;
     await sharing.updateShare(owner, id, teamShare, { level: "edit", scope: { notes: true } });

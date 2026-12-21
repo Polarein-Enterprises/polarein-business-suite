@@ -11,7 +11,7 @@ import { db, schema } from "../db";
 import type { ContextAccess, MeetingContextType } from "../db/schema";
 import { MeetingError, meetingAudit, pageLevel, requireMeeting, type User } from "./core";
 
-const { meetings, meetingAttendees, pages, pageShares, teamspaceMembers, teamspaces, users } = schema;
+const { meetings, meetingAttendees, pages, pageShares, teamMembers, teamspaceMembers, teamspaces, users } = schema;
 
 export const contextSchema = z.union([
   z.object({ type: z.literal("personal") }),
@@ -95,11 +95,13 @@ async function audience(workspaceId: string, c: Where): Promise<Set<string>> {
 async function alwaysHave(meetingId: string, ownerId: string): Promise<Set<string>> {
   const [att, shares] = await Promise.all([
     db.select({ id: meetingAttendees.userId }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId)),
-    db.select({ userId: pageShares.userId, teamspaceId: pageShares.teamspaceId }).from(pageShares).where(eq(pageShares.pageId, meetingId)),
+    db.select({ userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, teamId: pageShares.teamId }).from(pageShares).where(eq(pageShares.pageId, meetingId)),
   ]);
   const set = new Set<string>([ownerId, ...att.flatMap((a) => (a.id ? [a.id] : [])), ...shares.flatMap((s) => (s.userId ? [s.userId] : []))]);
   const tsIds = shares.flatMap((s) => (s.teamspaceId ? [s.teamspaceId] : []));
   if (tsIds.length) for (const r of await db.select({ id: teamspaceMembers.userId }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds))) set.add(r.id);
+  const teamIds = shares.flatMap((s) => (s.teamId ? [s.teamId] : [])); // a share to a team (group) reaches its members too
+  if (teamIds.length) for (const r of await db.select({ id: teamMembers.userId }).from(teamMembers).where(inArray(teamMembers.teamId, teamIds))) set.add(r.id);
   return set;
 }
 
