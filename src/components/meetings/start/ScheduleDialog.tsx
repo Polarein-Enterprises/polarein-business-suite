@@ -35,7 +35,7 @@ function nextSlot(now: Date, timeZone: string) {
 }
 
 /** `prefill`: a start and end (instants) the dialog opens with, e.g. from an empty slot on the Calendar (7.4); the length is the nearest choice below. */
-export type SchedulePrefill = { start: string; end: string };
+export type SchedulePrefill = { start: string; end: string; title?: string };
 
 /** The prefilled start as day and time in the zone. */
 function prefillSlot(p: SchedulePrefill, timeZone: string) {
@@ -61,7 +61,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const now = useMemo(() => new Date(), []);
   const today = dayKey(now, timeZone);
   const ids = useId();
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(() => prefill?.title ?? "");
   const [context, setContext] = useState<ContextValue>(startContext?.type === "teamspace" ? { type: "teamspace", id: startContext.id, name: startContext.name } : startContext?.type === "page" ? { type: "page", id: startContext.id, title: startContext.name } : { type: "personal" });
   const slot = useMemo(() => (prefill && !Number.isNaN(Date.parse(prefill.start)) ? prefillSlot(prefill, timeZone) : nextSlot(now, timeZone)), [now, timeZone, prefill]);
   const [date, setDate] = useState(slot.day);

@@ -344,7 +344,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
         onOpenChange={(o) => !o && setMeeting(null)}
         platform={platform}
         onPlatform={setPlatform}
-        prefill={meeting ? { start: meeting.start, end: meeting.end } : null}
+        prefill={meeting ? { start: meeting.start, end: meeting.end, title: meeting.title } : null}
         onScheduled={(m) => { toast.show(m); void refetch(); }}
       />
     </div>
