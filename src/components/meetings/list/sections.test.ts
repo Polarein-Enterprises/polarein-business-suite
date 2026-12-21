@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canJoin, dayLabel, groupByDay, rowChip, splitSections, startsIn, statusChip, timeText, zonedToUtc, type Row } from "./sections";
+import { canJoin, dayLabel, groupByDay, splitSections, startsIn, statusChip, timeText, zonedToUtc, type Row } from "./sections";
 
 const tz = "Asia/Kolkata";
 const now = new Date("2026-12-16T06:30:00Z"); // Wednesday 12:00 IST
@@ -66,11 +66,11 @@ test("a meeting that ended with nothing recorded says Not recorded and never Sum
   assert.deepEqual(statusChip(row("n", "not_recorded", "2026-12-16T05:00:00Z", { summaryStatus: "failed" }), now), { label: "Not recorded", tone: "neutral" });
 });
 
-test("rowChip hides the states a tab already says; startsIn only within the hour", () => {
-  assert.equal(rowChip(row("a", "scheduled", "2026-12-16T09:00:00Z"), now), null);
-  assert.equal(rowChip(row("b", "ready", "2026-12-15T05:00:00Z"), now), null);
-  assert.equal(rowChip(row("c", "failed", "2026-12-15T05:00:00Z"), now)?.label, "Failed");
-  assert.equal(rowChip(row("d", "recording", "2026-12-16T05:00:00Z"), now)?.label, "Live");
+test("the single list shows Scheduled and Ended chips; startsIn only within the hour", () => {
+  assert.equal(statusChip(row("a", "scheduled", "2026-12-16T09:00:00Z"), now).label, "Scheduled");
+  assert.equal(statusChip(row("b", "ready", "2026-12-15T05:00:00Z"), now).label, "Ended");
+  assert.equal(statusChip(row("c", "failed", "2026-12-15T05:00:00Z"), now).label, "Failed");
+  assert.equal(statusChip(row("d", "recording", "2026-12-16T05:00:00Z"), now).label, "Live");
   assert.equal(startsIn(row("e", "scheduled", "2026-12-16T06:36:00Z"), now), "Starts in 6 min");
   assert.equal(startsIn(row("f", "scheduled", "2026-12-16T09:00:00Z"), now), null);
   assert.equal(startsIn(row("g", "ready", "2026-12-16T06:36:00Z"), now), null);
