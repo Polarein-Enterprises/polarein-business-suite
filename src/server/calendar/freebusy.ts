@@ -24,7 +24,7 @@ export type AttendeeHit = { email: string; name: string; outside: boolean };
 export async function searchAttendees(u: CalendarUser, query: string): Promise<AttendeeHit[]> {
   const q = query.trim().slice(0, 100);
   const rows = await db.select({ name: users.name, email: users.email }).from(users).where(and(eq(users.workspaceId, u.workspaceId), eq(users.active, true), isNull(users.removedAt), inArray(users.role, ["owner", "admin", "member"]))).orderBy(asc(users.name));
-  const hits: AttendeeHit[] = rankPeople(rows, q, (r) => [r.name, r.email]).slice(0, 8).map((r) => ({ email: r.email.toLowerCase(), name: r.name, outside: false }));
+  const hits: AttendeeHit[] = rankPeople(rows, q, (r) => [r.name, r.email]).slice(0, q ? 8 : 200).map((r) => ({ email: r.email.toLowerCase(), name: r.name, outside: false }));
   if (z.string().email().safeParse(q).success && !hits.some((h) => h.email === q.toLowerCase())) hits.push({ email: q.toLowerCase(), name: q, outside: true });
   return hits;
 }

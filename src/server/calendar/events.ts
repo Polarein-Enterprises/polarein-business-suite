@@ -54,6 +54,8 @@ export type EventView = {
   conferenceUrl: string | null;
   htmlLink: string;
   canEdit: boolean;
+  /** The calendar is writable, so Delete works (on someone else's event it removes only the person's own copy). */
+  canDelete: boolean;
   readOnlyReason: string | null;
   etag: string;
   myResponse: EvRow["myResponse"];
@@ -167,6 +169,7 @@ export function viewOf(cal: Pick<CalRow, "id" | "name" | "googleId" | "accessRol
     conferenceUrl: r.conferenceUrl,
     htmlLink: r.htmlLink,
     canEdit: r.canEdit,
+    canDelete: (cal.accessRole === "owner" || cal.accessRole === "writer") && !cal.isPushCalendar,
     readOnlyReason: r.canEdit ? null : cal.accessRole === "reader" || cal.accessRole === "free_busy_reader" || cal.isPushCalendar ? "This calendar is read-only." : who ? `Only ${who}, who organised this, can change it.` : "Only the organiser can change this event.",
     etag: r.etag,
     myResponse: r.myResponse,
@@ -341,7 +344,7 @@ export async function moveEvent(u: CalendarUser, ref: { calendarId: string; even
   const { ev } = await ownEvent(u, ref, true);
   if (!ev.canEdit) throw new MeetingError("FORBIDDEN", "You can't change this event.");
   const cur = curOf(ev);
-  const same = (a: { start: string; end: string | null; allDay: boolean }) => a.allDay === cur.allDay && (a.allDay ? a.start === cur.start && (a.end ?? "") === cur.end : Date.parse(a.start) === Date.parse(cur.start) && Date.parse(a.end ?? a.start) === Date.parse(cur.end));
+  const same = (a: { start: string; end: string | null; allDay: boolean }) => a.allDay === cur.allDay && (a.allDay ? a.start === cur.start && (a.end ?? nextDay(a.start)) === cur.end : Date.parse(a.start) === Date.parse(cur.start) && Date.parse(a.end ?? a.start) === Date.parse(cur.end));
   if (!same(move.previous)) throw new MeetingError("CONFLICT", "This event changed while you were moving it. Nothing was moved.");
   const end = move.end ?? (move.allDay ? nextDay(move.start) : new Date(Date.parse(move.start) + (ev.endsAt.getTime() - ev.startsAt.getTime())).toISOString());
   return updateEvent(u, ref, { when: { allDay: move.allDay, start: move.start, end } }, scope, undefined, deps);
