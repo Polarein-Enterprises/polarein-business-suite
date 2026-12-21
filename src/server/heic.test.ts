@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { jpegName, resolveMime } from "@/lib/files";
-import { normalizeImage } from "./heic";
+import { declaredPixels, normalizeImage } from "./heic";
 
 // 16 x 16 gradient, made with macOS `sips -s format heic tiny.png --out tiny.heic`.
 const HEIC = Uint8Array.from(Buffer.from("AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAEAAAABAAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAkwziHuRZVNwICBgCogABAAlEAcBhcshAUyQAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAABcAAAAAW1kYXQAAAAAAAAAbAAAAFgoAa+jfyqT7vYnhMEkW9BnA8EZkHDpOjTNCpzuV4WC+ZHVtuviMLT67bCVp+eu05au8nhRl++P/+B6Glgn/8SkXmYEf0A2GzQv/6zGIdhjbO/dZITXpVw/", "base64"));
@@ -20,4 +20,14 @@ test("other files pass through, and a broken HEIC throws", async () => {
   await assert.rejects(normalizeImage({ bytes: HEIC.subarray(0, 100), name: "x.heic", mime: "image/heic" }));
   assert.equal(jpegName("photo.heif"), "photo.jpg");
   assert.equal(jpegName("scan"), "scan.jpg");
+});
+
+test("a HEIC that declares a huge picture is refused before decoding", async () => {
+  assert.equal(declaredPixels(HEIC), 16 * 16);
+  const bomb = Uint8Array.from(HEIC);
+  const at = Buffer.from(bomb).indexOf("ispe");
+  new DataView(bomb.buffer).setUint32(at + 8, 20_000);
+  new DataView(bomb.buffer).setUint32(at + 12, 20_000);
+  assert.equal(declaredPixels(bomb), 400_000_000);
+  await assert.rejects(normalizeImage({ bytes: bomb, name: "bomb.heic", mime: "image/heic" }), /too large/);
 });

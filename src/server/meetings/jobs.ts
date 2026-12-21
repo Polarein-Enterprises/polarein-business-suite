@@ -23,10 +23,13 @@ import { wavPcm } from "../../../server/stt/whisper";
 
 const { meetings, recordings, recordingChunks, recordingGaps, transcripts, pages, voiceProfiles, meetingAttendees } = schema;
 const run = promisify(execFile);
-const ffmpeg = (args: string[]) => run(process.env.FFMPEG_PATH ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { maxBuffer: 16 * 1024 * 1024 });
+// Uploaded audio is untrusted: -protocol_whitelist (an input option, so it comes before every -i) stops a crafted
+// file's playlist/concat entries from making ffmpeg read other URLs or local protocols.
+const SAFE_INPUT = ["-protocol_whitelist", "file,pipe"];
+const ffmpeg = (args: string[]) => run(process.env.FFMPEG_PATH ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...SAFE_INPUT, ...args], { maxBuffer: 16 * 1024 * 1024 });
 
 export async function probe(file: string): Promise<{ durationMs: number; hasVideo: boolean }> {
-  const { stdout } = await run(process.env.FFPROBE_PATH ?? "ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", file]);
+  const { stdout } = await run(process.env.FFPROBE_PATH ?? "ffprobe", ["-v", "error", ...SAFE_INPUT, "-show_entries", "format=duration:stream=codec_type", "-of", "json", file]);
   const j = JSON.parse(stdout) as { format?: { duration?: string }; streams?: { codec_type?: string }[] };
   return { durationMs: Math.round(Number(j.format?.duration ?? 0) * 1000), hasVideo: Boolean(j.streams?.some((s) => s.codec_type === "video")) };
 }
