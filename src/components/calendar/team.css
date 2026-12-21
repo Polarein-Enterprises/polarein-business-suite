@@ -30,5 +30,6 @@
 @media (max-width: 767px) {
   .team-switch { display: flex; gap: 6px; overflow-x: auto; padding-block: 2px; }
   .team-inner { grid-template-columns: 48px minmax(0, 1fr); min-width: 0; }
-  .team-col:not(.is-active), .team-person:not(.is-active), .team-allday:not(.is-active), .team-note:not(.is-active) { display: none; }
+  .team-person { display: none; } /* the switch above names the person */
+  .team-col:not(.is-active), .team-allday:not(.is-active), .team-note:not(.is-active) { display: none; }
 }

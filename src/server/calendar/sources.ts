@@ -285,15 +285,26 @@ export async function listCalendarSyncsForField(fieldId: string): Promise<string
   return rows.map((r) => r.name);
 }
 
-export type TaskSource = { sourceId: string; name: string; colour: string; tableName: string; last: boolean };
+export type TaskSource = { sourceId: string; name: string; colour: string; tableName: string };
 
-/** Switched-on sources the person can add rows to (Edit on the table), last used first (quick-create Task tab, decision 4). */
+/** Switched-on sources the person can add rows to (Edit on the table): the choices for their Task table. */
 export async function listTaskSources(user: CalendarUser): Promise<TaskSource[]> {
   const all = (await listCalendarSources(user)).filter((s) => s.state === "ok" && !s.hidden);
   if (!all.length) return [];
   const levels = await levelsOf(user, [...new Set(all.map((s) => s.tableId))]);
-  const [prefs] = await db.select({ settings: schema.users.settings }).from(schema.users).where(eq(schema.users.id, user.id));
-  const last = (prefs?.settings as Record<string, unknown> | undefined)?.["calendar.lastTaskSource"];
-  const out = all.filter((s) => atLeast(levels.get(s.tableId), "edit")).map((s) => ({ sourceId: s.id, name: s.name, colour: s.colour, tableName: s.tableName, last: s.id === last }));
-  return out.sort((a, b) => Number(b.last) - Number(a.last));
+  return all.filter((s) => atLeast(levels.get(s.tableId), "edit")).map((s) => ({ sourceId: s.id, name: s.name, colour: s.colour, tableName: s.tableName }));
+}
+
+/** The person's Task table (decision 21) and what they can pick from. `sourceId` is null when none is set or it is no longer allowed. */
+export async function getTaskTable(user: CalendarUser): Promise<{ sourceId: string | null; choices: TaskSource[] }> {
+  const [choices, [p]] = await Promise.all([listTaskSources(user), db.select({ id: calendarPrefs.taskSourceId }).from(calendarPrefs).where(eq(calendarPrefs.userId, user.id))]);
+  return { sourceId: choices.some((c) => c.sourceId === p?.id) ? p!.id : null, choices };
+}
+
+/** Saves the person's Task table. Re-checks it is still a source they can add rows to. */
+export async function setTaskTable(user: CalendarUser, input: unknown) {
+  const sourceId = z.uuid().nullable().parse(input);
+  if (sourceId && !(await listTaskSources(user)).some((c) => c.sourceId === sourceId)) throw new MeetingError("FORBIDDEN", "Pick a table you can add rows to.");
+  await db.insert(calendarPrefs).values({ workspaceId: user.workspaceId, userId: user.id, taskSourceId: sourceId }).onConflictDoUpdate({ target: calendarPrefs.userId, set: { taskSourceId: sourceId, updatedAt: new Date() } });
+  return getTaskTable(user);
 }

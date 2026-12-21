@@ -76,20 +76,22 @@ test("moveRowDate: access, shapes, length, conflicts, atomic two-field writes, h
     await mv.moveRowDate(f.editor, { sourceId: dueSrc, rowId: blank.id }, { start: "2026-12-20", end: null, allDay: true, previous: prev("", null, true) });
     assert.equal(((await read(blank.id)).props as Record<string, unknown>)[f.due.id], "2026-12-20");
 
-    // Task tab: Edit needed, title and date only, the row lands in the table, last used comes first.
-    await assert.rejects(mv.addTaskRow(f.viewer, dueSrc, "Nope", "2026-12-24"), (e) => code(e) === "FORBIDDEN");
-    await assert.rejects(mv.addTaskRow(f.editor, dueSrc, "   ", "2026-12-24"));
-    const made = await mv.addTaskRow(f.editor, dueSrc, "Call Rhea", "2026-12-24");
+    // Task tab (decision 21): the person's own Task table. Not set -> clear error; a table they can't add rows to is refused; Edit needed; title and date only.
+    await assert.rejects(mv.addTaskRow(f.editor, "Call Rhea", "2026-12-24"), (e) => code(e) === "VALIDATION" && /Task table/.test((e as Error).message));
+    await assert.rejects(src.setTaskTable(f.viewer, dueSrc), (e) => code(e) === "FORBIDDEN");
+    assert.deepEqual((await src.getTaskTable(f.viewer)).choices, []);
+    assert.equal((await src.setTaskTable(f.editor, dueSrc)).sourceId, dueSrc);
+    assert.equal((await src.getTaskTable(f.editor)).choices.length, 2);
+    await assert.rejects(mv.addTaskRow(f.editor, "   ", "2026-12-24"));
+    const made = await mv.addTaskRow(f.editor, "Call Rhea", "2026-12-24");
     const row = await read(made.rowId);
     assert.equal(row.title, "Call Rhea");
     assert.equal(row.parentId, f.table.id);
     assert.equal((row.props as Record<string, unknown>)[f.due.id], "2026-12-24");
     assert.equal(made.ref.sourceId, dueSrc);
-    assert.deepEqual((await src.listTaskSources(f.viewer)), []);
-    const choices = await src.listTaskSources(f.editor);
-    assert.equal(choices[0].sourceId, dueSrc);
-    assert.equal(choices[0].last, true);
-    assert.equal(choices.length, 2);
+    // A saved table the person can no longer add rows to counts as not set.
+    await f.db.insert(f.schema.calendarPrefs).values({ workspaceId: f.viewer.workspaceId, userId: f.viewer.id, taskSourceId: dueSrc });
+    await assert.rejects(mv.addTaskRow(f.viewer, "Nope", "2026-12-24"), (e) => code(e) === "VALIDATION");
   } finally {
     await f.cleanup();
   }
