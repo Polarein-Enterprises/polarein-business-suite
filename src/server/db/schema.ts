@@ -1431,8 +1431,17 @@ export const userConnections = pgTable(
     lastError: text("last_error"),
     connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: updatedAt(),
+    /* 7.5 (docs/migrations/7.5-google-connection.sql) */
+    googleSub: text("google_sub"),
+    /** Last 8 Drive folders this person chose, newest first. */
+    recentFolders: jsonb("recent_folders").$type<{ id: string; driveId: string | null; name: string; path: string }[]>().notNull().default([]),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    lastErrorCode: text("last_error_code"),
+    lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+    reconnectNotifiedAt: timestamp("reconnect_notified_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
-  (t) => [uniqueIndex("user_connections_user_provider").on(t.userId, t.provider), index("user_connections_ws").on(t.workspaceId, t.provider), check("user_connections_provider", inList(t.provider, ["google", "zoom", "microsoft", "webex"])), check("user_connections_status", inList(t.status, ["connected", "expired", "revoked", "error"]))],
+  (t) => [uniqueIndex("user_connections_user_provider").on(t.userId, t.provider), uniqueIndex("user_connections_google_sub").on(t.workspaceId, t.googleSub).where(sql`google_sub is not null`), index("user_connections_ws").on(t.workspaceId, t.provider), check("user_connections_provider", inList(t.provider, ["google", "zoom", "microsoft", "webex"])), check("user_connections_status", inList(t.status, ["connected", "expired", "revoked", "error"]))],
 );
 
 /* 7.4 Calendar (docs/migrations/7.4-calendar.sql). Text + CHECK like 7.3; the migration holds every constraint, the ones below are the ones worth reading next to the columns. */

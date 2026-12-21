@@ -6,8 +6,7 @@
  * Every other status (404, 409, 410, 412 ...) comes back as a Response for the caller to read. `fetch`, `sleep` and the two
  * connection helpers are injectable so tests never touch the network or the clock. No "server-only": the collab process loads this too.
  */
-import { and, eq } from "drizzle-orm";
-import { db, schema } from "../db";
+import { markConnectionBroken } from "../google/connection";
 import { googleAccessToken, type PlatformCtx } from "../meetings/platforms";
 
 export const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
@@ -38,8 +37,7 @@ export type CalendarFetchDeps = {
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 async function markExpired(ctx: PlatformCtx) {
-  const { userConnections: uc } = schema;
-  await db.update(uc).set({ status: "expired", lastError: "Google no longer accepts this connection.", updatedAt: new Date() }).where(and(eq(uc.userId, ctx.userId), eq(uc.provider, "google")));
+  await markConnectionBroken({ userId: ctx.userId }, "unauthorized");
 }
 
 /** `path` is relative to the Calendar API ("/calendars/primary/events") or a full https://www.googleapis.com/ URL. JSON bodies: pass `json`. */

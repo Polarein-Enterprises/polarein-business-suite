@@ -5,10 +5,12 @@
  * organisation's server-to-server app. `f` is injectable so tests run against a stub, never a real provider.
  */
 import { createHmac } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { jitsiUrl, PLATFORM_LABEL, type PlatformId } from "../../lib/integrations";
 import { db, schema } from "../db";
 import { ENDPOINTS, getCredential, isEnabled, msToken, zoomToken } from "../integrations";
+import { CONNECT_SCOPES, GMAIL_SEND_SCOPE, MEET_SPACE_SCOPE } from "../../lib/google-scopes";
+import { markConnectionBroken } from "../google/connection";
 import { open, seal } from "../secret-box";
 import { buildInviteRaw, type Invite } from "./invite";
 
@@ -27,11 +29,8 @@ const { userConnections: uc } = schema;
 
 /* Google: the person's connection ------------------------------------------------------------------------------ */
 
-export const MEET_SPACE_SCOPE = "https://www.googleapis.com/auth/meetings.space.created";
-/** Full Calendar scope (7.4 decision Q1): lists calendars, reads free and busy, creates and shares a calendar. Replaces calendar.events; everyone reconnects Google once. */
-export const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
-export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
-export const GOOGLE_SCOPES = ["openid", "email", CALENDAR_SCOPE, MEET_SPACE_SCOPE, GMAIL_SEND_SCOPE];
+export { MEET_SPACE_SCOPE, CALENDAR_SCOPE, GMAIL_SEND_SCOPE } from "../../lib/google-scopes";
+export const GOOGLE_SCOPES = CONNECT_SCOPES;
 export const RECONNECT_GOOGLE = "Reconnect Google to send invitations from your email";
 const connection = async (ctx: PlatformCtx) => (await db.select().from(uc).where(and(eq(uc.userId, ctx.userId), eq(uc.provider, "google"))))[0] ?? null;
 
@@ -43,17 +42,26 @@ export async function googleAccessToken(ctx: PlatformCtx, f: Fetch = fetch): Pro
   if (!c || c.status !== "connected" || !c.refreshSealed) return { ok: false, reason: "needs_connection", message: c ? "Your Google connection expired. Connect Google again." : "Connect your Google account to create Meet links." };
   try {
     if (c.accessSealed && c.expiresAt && c.expiresAt.getTime() - Date.now() > 60_000) return { ok: true, token: open(c.accessSealed) };
-    const r = await f(ENDPOINTS.googleToken, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: open(c.refreshSealed), client_id: cred.values.clientId, client_secret: cred.values.clientSecret }).toString(), signal: AbortSignal.timeout(15_000) });
-    const j = (await r.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string };
-    if (!r.ok || !j.access_token) {
-      if (j.error === "invalid_grant") {
-        await db.update(uc).set({ status: "expired", lastError: "Google no longer accepts this connection.", updatedAt: new Date() }).where(eq(uc.id, c.id));
-        return { ok: false, reason: "needs_connection", message: "Your Google connection expired. Connect Google again." };
-      }
-      return { ok: false, reason: "failed", message: "Google didn't accept the request to refresh your connection. Try again, or connect Google again." };
+    // One refresh at a time per connection: the lock is held only across the reload, the one refresh call (15 s cap) and the save,
+    // so two requests with an expired token cause one call to Google. Other people's refreshes are not blocked.
+    const out = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`google-refresh:${c.id}`}))`);
+      const [cur] = await tx.select().from(uc).where(eq(uc.id, c.id));
+      if (!cur || cur.status !== "connected" || !cur.refreshSealed) return { kind: "gone" as const };
+      if (cur.accessSealed && cur.expiresAt && cur.expiresAt.getTime() - Date.now() > 60_000) return { kind: "token" as const, token: open(cur.accessSealed) }; // someone refreshed while we waited
+      const r = await f(ENDPOINTS.googleToken, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: open(cur.refreshSealed), client_id: cred.values.clientId, client_secret: cred.values.clientSecret }).toString(), signal: AbortSignal.timeout(15_000) });
+      const j = (await r.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string };
+      if (!r.ok || !j.access_token) return { kind: j.error === "invalid_grant" ? ("invalid" as const) : ("failed" as const) };
+      await tx.update(uc).set({ accessSealed: seal(j.access_token), expiresAt: new Date(Date.now() + (j.expires_in ?? 3600) * 1000), lastUsedAt: new Date(), updatedAt: new Date() }).where(eq(uc.id, c.id));
+      return { kind: "token" as const, token: j.access_token };
+    });
+    if (out.kind === "token") return { ok: true, token: out.token };
+    if (out.kind === "invalid") {
+      await markConnectionBroken({ connectionId: c.id }, "invalid_grant");
+      return { ok: false, reason: "needs_connection", message: "Your Google connection expired. Connect Google again." };
     }
-    await db.update(uc).set({ accessSealed: seal(j.access_token), expiresAt: new Date(Date.now() + (j.expires_in ?? 3600) * 1000), updatedAt: new Date() }).where(eq(uc.id, c.id));
-    return { ok: true, token: j.access_token };
+    if (out.kind === "gone") return { ok: false, reason: "needs_connection", message: "Your Google connection expired. Connect Google again." };
+    return { ok: false, reason: "failed", message: "Google didn't accept the request to refresh your connection. Try again, or connect Google again." };
   } catch {
     return { ok: false, reason: "failed", message: "Your Google connection can't be read. Connect Google again." };
   }

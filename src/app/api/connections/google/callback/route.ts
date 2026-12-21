@@ -25,12 +25,14 @@ export async function GET(request: Request) {
     const t = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; id_token?: string };
     if (!res.ok || !t.access_token || !t.refresh_token) return to("failed");
     let email: string | null = null;
+    let sub: string | null = null;
     if (t.id_token) {
       const info = await fetch(`https://oauth2.googleapis.com/tokeninfo?${new URLSearchParams({ id_token: t.id_token })}`, { signal: AbortSignal.timeout(10_000) });
-      const c = info.ok ? ((await info.json()) as { email?: string; aud?: string }) : null;
+      const c = info.ok ? ((await info.json()) as { email?: string; aud?: string; sub?: string }) : null;
       if (c?.aud === cred.values.clientId && c.email) email = c.email.toLowerCase();
+      if (c?.aud === cred.values.clientId && c.sub) sub = c.sub;
     }
-    const v = { workspaceId: user.workspaceId, userId: user.id, provider: "google" as const, accountEmail: email, scopes: (t.scope ?? "").split(" ").filter(Boolean), accessSealed: seal(t.access_token), refreshSealed: seal(t.refresh_token), expiresAt: new Date(Date.now() + (t.expires_in ?? 3600) * 1000), status: "connected" as const, lastError: null, connectedAt: new Date(), updatedAt: new Date() };
+    const v = { workspaceId: user.workspaceId, userId: user.id, provider: "google" as const, accountEmail: email, scopes: (t.scope ?? "").split(" ").filter(Boolean), accessSealed: seal(t.access_token), refreshSealed: seal(t.refresh_token), expiresAt: new Date(Date.now() + (t.expires_in ?? 3600) * 1000), status: "connected" as const, lastError: null, lastErrorCode: null, lastErrorAt: null, reconnectNotifiedAt: null, revokedAt: null, lastUsedAt: new Date(), ...(sub ? { googleSub: sub } : {}), connectedAt: new Date(), updatedAt: new Date() };
     await db.insert(schema.userConnections).values(v).onConflictDoUpdate({ target: [schema.userConnections.userId, schema.userConnections.provider], set: v });
     return to("google");
   } catch {
