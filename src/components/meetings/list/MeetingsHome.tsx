@@ -196,6 +196,26 @@ export function MeetingsHome({
     </AgendaDay>
   );
   const showMain = hits === null && !filter.trash;
+  const dayFmt = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: ctx.timeZone });
+  let n = 0;
+  const strip = (title: string, items: MeetingListItem[], dated: boolean, tail?: React.ReactNode) =>
+    items.length || tail || title === "Today" ? (
+      <section key={title} aria-label={title} className="flex min-w-0 flex-col gap-2">
+        <h2 className="text-sm font-medium text-ink-3">{title}</h2>
+        <div className="pbs-scroll-fade -mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-2">
+          {items.map((m) => (
+            <div key={m.id} className="flex w-[360px] max-w-[85vw] shrink-0 snap-start flex-col gap-1">
+              {dated ? <p className="num px-1 text-xs font-medium text-ink-3">{dayFmt.format(tzAt(m))}</p> : null}
+              <ul className="flex flex-col">
+                <MeetingRow m={m} i={n++} timeZone={ctx.timeZone} now={now} showContext />
+              </ul>
+            </div>
+          ))}
+          {!items.length && !tail ? <p className="px-1 py-3 text-sm text-ink-3">Nothing today.</p> : null}
+          {tail}
+        </div>
+      </section>
+    ) : null;
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-6">
@@ -277,24 +297,22 @@ export function MeetingsHome({
                 )
               ) : (
                 <>
-                  {sections.live.length ? (
-                    <section aria-label="Live now">
-                      <h2 className="sr-only">Live now</h2>
-                      <ul className="flex flex-col gap-2">{sections.live.map((m, i) => <MeetingRow key={m.id} m={m} i={i} timeZone={ctx.timeZone} now={now} showContext />)}</ul>
-                    </section>
-                  ) : null}
-                  {plannedDays.map((g, i) => day(g, i * 3))}
-                  {/* One list (Rohit's review, 21 Dec): planned days soonest first, then held ones newest first under "Past". */}
-                  {sections.past.length && (sections.live.length || plannedDays.length) ? <h2 className="border-b border-line pb-2 text-sm font-medium text-ink-3">Past</h2> : null}
-                  {sections.past.map((g, i) => day(g, i * 3))}
-                  {page.nextCursor ? (
-                    <div className="flex flex-col items-center gap-2">
-                      <Button onClick={() => void loadMore()} disabled={more.busy}>
-                        {more.busy ? "Loading…" : "Load more"}
-                      </Button>
-                      {more.error ? <p className="text-sm text-danger-ink">{more.error}</p> : null}
-                    </div>
-                  ) : null}
+                  {/* Rohit's review (21 Dec): Today on top, then Upcoming, then Past, each a row that scrolls sideways. */}
+                  {strip("Today", [...sections.live, ...sections.today], false)}
+                  {strip("Upcoming", sections.upcoming, true)}
+                  {strip(
+                    "Past",
+                    sections.past.flatMap((g) => g.items),
+                    true,
+                    page.nextCursor ? (
+                      <div className="flex w-40 shrink-0 snap-start flex-col items-center justify-center gap-2">
+                        <Button onClick={() => void loadMore()} disabled={more.busy}>
+                          {more.busy ? "Loading…" : "Load more"}
+                        </Button>
+                        {more.error ? <p className="text-sm text-danger-ink">{more.error}</p> : null}
+                      </div>
+                    ) : null,
+                  )}
                 </>
               )}
               <Link href="/meetings?trash=1" className="w-fit rounded-xs px-1 text-sm text-ink-3 underline-offset-4 hover:text-ink hover:underline">
