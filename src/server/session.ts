@@ -12,8 +12,11 @@ export type CurrentUser = typeof schema.users.$inferSelect;
 /** Dev-only "View as" (src/server/dev-actions.ts): a person id in my workspace that stands in for me. */
 export const VIEW_AS_COOKIE = "pbs_view_as";
 export const viewAsAllowed = () => process.env.NODE_ENV !== "production";
-/** PBS_DEV_AUTOLOGIN=1: no session means PBS_DEV_USER_EMAIL is signed in. Development only: never when NODE_ENV=production, whatever else is set. */
-export const devAutologin = () => process.env.NODE_ENV !== "production" && process.env.PBS_DEV_AUTOLOGIN === "1";
+/**
+ * PBS_DEV_AUTOLOGIN=1: no session means PBS_DEV_USER_EMAIL is signed in. Development, or the local Docker run on this Mac
+ * (PBS_PLAIN_HTTP=1, ports bound to 127.0.0.1): Aman, 21 Dec 2026, "keep it as it was earlier". Never on a hosted server.
+ */
+export const devAutologin = () => (process.env.NODE_ENV !== "production" || process.env.PBS_PLAIN_HTTP === "1") && process.env.PBS_DEV_AUTOLOGIN === "1";
 function devEmail() {
   const email = process.env.PBS_DEV_USER_EMAIL?.trim();
   if (!email) throw new Error("PBS_DEV_AUTOLOGIN=1 needs PBS_DEV_USER_EMAIL (a seeded person's email) in .env.");

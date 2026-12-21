@@ -8,7 +8,8 @@ import { weakSecretReason } from "./secret-check";
 export function productionConfigProblems(env: Record<string, string | undefined> = process.env): string[] {
   if (env.NODE_ENV !== "production") return [];
   const problems: string[] = [];
-  if (env.PBS_DEV_AUTOLOGIN === "1") problems.push("PBS_DEV_AUTOLOGIN=1 signs everyone in as one person and is for development only. Remove it.");
+  // The local Docker run (PBS_PLAIN_HTTP=1, see session.ts devAutologin) may keep the autologin; any other production server may not.
+  if (env.PBS_DEV_AUTOLOGIN === "1" && env.PBS_PLAIN_HTTP !== "1") problems.push("PBS_DEV_AUTOLOGIN=1 signs everyone in as one person and is for development only. Remove it.");
   for (const name of ["APP_SECRET", "COLLAB_SECRET"]) {
     const why = weakSecretReason(env[name]);
     if (why) problems.push(`${name} ${why}. Generate one with: openssl rand -hex 32`);

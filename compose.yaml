@@ -56,7 +56,7 @@ services:
       NODE_ENV: production
       TZ: ${PBS_TZ:-Asia/Kolkata} # same clock as the Mac it replaced
       PBS_PLAIN_HTTP: "1"
-      PBS_DEV_AUTOLOGIN: "0" # explicit: the .env copy is for development
+      PBS_DEV_AUTOLOGIN: ${PBS_DEV_AUTOLOGIN:-0} # from .env: 1 signs in PBS_DEV_USER_EMAIL on this Mac (ports stay on 127.0.0.1)
       DATABASE_URL: postgres://pbs:${PBS_DB_PASSWORD:?set PBS_DB_PASSWORD in .env}@db:5432/pbs
       COLLAB_INTERNAL_URL: ws://collab:1234
       RECKON_DATABASE_URL: postgres://host.docker.internal:5433/reckon
