@@ -21,6 +21,9 @@ export function CalendarHeader(p: {
   timeZone: string;
   refreshing: boolean;
   panelOpen: boolean;
+  undatedOpen: boolean;
+  undatedRef: Ref<HTMLButtonElement>;
+  onUndated: () => void;
   newRef: Ref<HTMLButtonElement>;
   settings: ReactNode;
   onToday: () => void;
@@ -45,6 +48,7 @@ export function CalendarHeader(p: {
       <ZoneLabel timeZone={p.timeZone} />
       <IconButton label="Refresh" aria-busy={p.refreshing} icon={<IconRefresh size={16} className={cx(p.refreshing && "animate-spin")} />} onClick={p.onRefresh} disabled={p.refreshing} />
       {p.settings}
+      <Button ref={p.undatedRef} size="sm" aria-pressed={p.undatedOpen} onClick={p.onUndated}>Undated</Button>
       <Button ref={p.newRef} size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={p.onNew} shortcut="N" className="max-[767px]:hidden">New</Button>
     </header>
   );

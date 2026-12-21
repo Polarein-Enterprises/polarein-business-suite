@@ -66,6 +66,8 @@ export type CalendarGridProps = {
   shadeWeekends?: boolean;
   /** Text for an empty list view. */
   noItemsText?: string;
+  /** Something dragged in from outside (the Undated panel) was dropped on a day or slot. `el` is the dragged element. */
+  onExternalDrop?: (d: { el: HTMLElement; dateStr: string; allDay: boolean }) => void;
 };
 
 /** "10 AM" from the grid's slot label as minutes since midnight, or null. */
@@ -91,7 +93,7 @@ const toInput = (d: CalendarItemData): EventInput => ({
 const DRAFT: CalendarItemData = { id: "", kind: "event", title: "", start: "", allDay: false, colour: "blue" };
 const itemOf = (e: { extendedProps: Record<string, unknown> }) => (e.extendedProps.item as CalendarItemData | undefined) ?? DRAFT;
 
-export function CalendarGrid({ controller, items, view, timeZone, initialDate, firstDay = 1, weekends = true, businessHours, dayMaxEvents = 4, selectable = true, editable = true, nowIndicator = true, onSelect, onItemClick, onItemMove, onItemResize, onRange, secondZone, refDate, viewType, height = "100%", navLinks = true, renderItem, dayAdd, noItemsText, shadeWeekends }: CalendarGridProps) {
+export function CalendarGrid({ controller, items, view, timeZone, initialDate, firstDay = 1, weekends = true, businessHours, dayMaxEvents = 4, selectable = true, editable = true, nowIndicator = true, onSelect, onItemClick, onItemMove, onItemResize, onRange, secondZone, refDate, viewType, height = "100%", navLinks = true, renderItem, dayAdd, noItemsText, shadeWeekends, onExternalDrop }: CalendarGridProps) {
   const wrap = useRef<HTMLDivElement>(null);
   // Faint "+" at the half hour under the pointer on an empty stretch of a day column. It only shows; the click is the grid's own select.
   const [plus, setPlus] = useState<{ x: number; y: number } | null>(null);
@@ -126,6 +128,8 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       selectable={selectable}
       selectMirror
       editable={editable}
+      droppable={Boolean(onExternalDrop)}
+      drop={onExternalDrop ? (i) => onExternalDrop({ el: i.draggedEl, dateStr: i.dateStr, allDay: i.allDay }) : undefined}
       eventResizableFromStart={false}
       dayMaxEvents={dayMaxEvents}
       navLinks={navLinks}

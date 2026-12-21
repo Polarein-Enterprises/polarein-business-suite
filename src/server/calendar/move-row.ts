@@ -29,7 +29,7 @@ const uuid = z.uuid();
 
 const iso = z.string().min(10).max(40);
 const point = z.object({ start: iso.or(z.literal("")), end: iso.nullable(), allDay: z.boolean() });
-const moveSchema = z.object({ start: iso, end: iso.nullable(), allDay: z.boolean(), previous: point });
+const moveSchema = z.object({ start: iso.or(z.literal("")), end: iso.nullable(), allDay: z.boolean(), previous: point });
 
 const touch = (user: CalendarUser) => ({ lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() });
 const fail = (code: MeetingError["code"], message: string): never => {
@@ -76,6 +76,20 @@ export async function moveRowDate(user: CalendarUser, ref: { sourceId: string; r
       return fail("CONFLICT", `${who?.name ?? "Someone"} moved this to ${dayLabel(t.start)} just now.`);
     }
     if (!current && !noPrevious) return fail("CONFLICT", "Someone cleared this date just now.");
+    if (current && noPrevious) {
+      const [who] = row.editedBy ? await tx.select({ name: users.name }).from(users).where(eq(users.id, row.editedBy)) : [];
+      return fail("CONFLICT", `${who?.name ?? "Someone"} dated this to ${dayLabel(spanToItem(current, wsTz, viewTz).start)} just now.`);
+    }
+    // CA-12 Undo of a drop from the Undated panel: an empty start clears the date again (previous must still match).
+    if (move.start === "") {
+      if (!current) return fail("CONFLICT", "Someone cleared this date just now.");
+      const wipe: [Prop, unknown][] = endField ? [[date, null], [endField, null]] : [[date, null]];
+      let expr = sql`coalesce(${pages.props}, '{}'::jsonb)`;
+      for (const [p] of wipe) expr = sql`(${expr}) - ${p.id}::text`;
+      await tx.update(pages).set({ props: expr, ...touch(user) }).where(eq(pages.id, rowId));
+      await recompute(tx, table, [rowId], wipe.map(([p]) => p.id));
+      return { start: "", end: undefined, allDay: true };
+    }
     let next;
     try {
       next = current ? planMove(current, move, { wsTz, canTime: shape.canTime, hasEnd }) : firstDate(move, wsTz, shape.canTime);

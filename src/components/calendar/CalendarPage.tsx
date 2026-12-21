@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCalendarController } from "@fullcalendar/react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Button, IconButton } from "@/components/ui/Button";
-import { IconRefresh } from "@/components/ui/icons";
+import { IconInbox, IconRefresh } from "@/components/ui/icons";
 import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
@@ -32,6 +32,7 @@ import { RowDrawer } from "./RowDrawer";
 import { SettingsMenu } from "./SettingsMenu";
 import { SourceList } from "./SourceList";
 import { StatusLine } from "./StatusLine";
+import { UndatedPanel } from "./UndatedPanel";
 import { useEventDrag } from "./useEventDrag";
 import { useRowDrag } from "./useRowDrag";
 import { useCalendarRange } from "./useCalendarRange";
@@ -96,6 +97,9 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
   const [anchorDate, setAnchorDate] = useState(() => wallIn(new Date(), timeZone).date);
   const [panelOpen, setPanelOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [undatedOpen, setUndatedOpen] = useState(false);
+  const [undatedTick, setUndatedTick] = useState(0);
+  const undatedRef = useRef<HTMLButtonElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const { data, loading, error, refetch } = useCalendarRange(range);
   const newRef = useRef<HTMLButtonElement>(null);
@@ -216,7 +220,18 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
   const drag = useEventDrag({ say: toast.show, onChanged: () => void refetch() });
 
   // Table rows: useRowDrag saves, springs back on failure and offers Undo through the same toast.
-  const rows = useRowDrag({ items, timeZone, onChanged: () => void refetch(), say: toast.show });
+  const rows = useRowDrag({ items, timeZone, onChanged: () => void refetch(), say: toast.show, onUndatedChanged: () => setUndatedTick((n) => n + 1) });
+  const closeUndated = () => {
+    setUndatedOpen(false);
+    requestAnimationFrame(() => undatedRef.current?.focus());
+  };
+  // A row dragged in from the Undated panel: the day it landed on (and the time, only where the field holds one).
+  const onExternalDrop = ({ el, dateStr, allDay }: { el: HTMLElement; dateStr: string; allDay: boolean }) => {
+    const { source, row, time } = el.dataset;
+    if (!source || !row) return;
+    const timed = !allDay && time === "1";
+    void rows.dropUndated({ sourceId: source, rowId: row }, { start: timed ? new Date(dateStr).toISOString() : dateStr.slice(0, 10), allDay: !timed });
+  };
 
   const onMove = (m: MovedItem) => {
     const item = byId.get(m.id);
@@ -252,6 +267,9 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
         timeZone={timeZone}
         refreshing={refreshing}
         panelOpen={panelOpen}
+        undatedOpen={undatedOpen}
+        undatedRef={undatedRef}
+        onUndated={() => (undatedOpen ? closeUndated() : setUndatedOpen(true))}
         newRef={newRef}
         settings={<SettingsMenu prefs={prefs} onChange={savePrefs} />}
         onToday={() => controller.today()}
@@ -290,7 +308,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
         </aside>
         <div className={cx("relative min-h-0 min-w-0 flex-1", connection === "reconnect" && "pbs-cal-stale")}>
           {phone ? (
-            <PhoneAgenda items={items} timeZone={timeZone} onOpen={open} onCreate={() => openNew()} onRefresh={refresh} refreshing={refreshing} settings={<SettingsMenu prefs={prefs} onChange={savePrefs} />} onRange={(from, to) => setRange({ from, to })} />
+            <PhoneAgenda items={items} timeZone={timeZone} onOpen={open} onCreate={() => openNew()} onRefresh={refresh} refreshing={refreshing} settings={<><IconButton ref={undatedRef} label="Undated" icon={<IconInbox size={16} />} onClick={() => setUndatedOpen(true)} className="size-11" /><SettingsMenu prefs={prefs} onChange={savePrefs} /></>} onRange={(from, to) => setRange({ from, to })} />
           ) : (
             <>
               <CalendarGrid
@@ -319,6 +337,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
                 onItemClick={(id) => { const i = byId.get(id); if (i) open(i); }}
                 onItemMove={onMove}
                 onItemResize={onMove}
+                onExternalDrop={onExternalDrop}
               />
               {showGridSkeleton ? <div className="absolute inset-0 bg-canvas"><GridSkeleton /></div> : null}
               {firstSync ? <p className="absolute inset-x-0 top-24 text-center text-sm text-ink-3">Connecting to Google Calendar…</p> : null}
@@ -331,6 +350,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
             </>
           )}
         </div>
+        {undatedOpen ? <UndatedPanel version={undatedTick} phone={phone} onClose={closeUndated} onOpen={(r) => setOpenRow({ type: "row", ...r, hasEnd: false })} onVisibility={() => void refetch()} /> : null}
       </div>
       <UndoStatus status={toast.status} toast />
       <QuickCreate draft={quick?.draft ?? null} anchor={quick?.anchor ?? null} timeZone={timeZone} onClose={() => setQuick(null)} onSaved={(row) => { setQuick(null); void refetch(); if (row) setOpenRow(row); }} onMore={(d) => { setQuick(null); if (d.kind === "meeting") setMeeting(d); else setDialog(d); }} />
