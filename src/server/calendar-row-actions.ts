@@ -10,9 +10,11 @@ export async function moveRowDate(ref: { sourceId: string; rowId: string }, move
   return calendarAction((user) => mapApp(() => move(user, z.object({ sourceId: z.uuid(), rowId: z.uuid() }).parse(ref), moveInput)));
 }
 
-/** Quick-create Task tab: a row with a title and a date in a switched-on table the person can add rows to (T8's QuickCreate calls this). */
-export async function addTaskRow(sourceId: string, title: string, date: string) {
-  return calendarAction((user) => mapApp(() => addTask(user, sourceId, title, date)));
+const addTaskNow = (v: { sourceId: string; title: string; date: string }) => calendarAction((user) => mapApp(() => addTask(user, v.sourceId, v.title, v.date)));
+
+/** Quick-create Task tab: a row with a title and a date in a switched-on table the person can add rows to. Takes one object (T8's QuickCreate) or the three values. */
+export async function addTaskRow(a: string | { sourceId: string; title: string; date: string }, title?: string, date?: string) {
+  return addTaskNow(typeof a === "string" ? { sourceId: a, title: title ?? "", date: date ?? "" } : a);
 }
 
 /** The tables the Task tab offers, last used first. */

@@ -113,7 +113,7 @@ export function AddSourceDialog({ open, onOpenChange, tableId, source, onSaved }
           <div className="flex min-w-0 flex-col gap-2">
             <div className="relative">
               <IconSearch size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tables" aria-label="Search tables" className="pl-8" />
+              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tables" aria-label="Search tables" style={{ paddingLeft: 32 }} />
             </div>
             <div role="radiogroup" aria-label="Tables" className="flex max-h-72 flex-col gap-0.5 overflow-auto">
               {tables === null ? <div className="h-12 animate-pulse rounded-sm bg-surface-sunken" aria-hidden /> : null}

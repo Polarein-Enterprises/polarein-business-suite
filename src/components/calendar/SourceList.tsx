@@ -5,13 +5,15 @@ import { itemClass, menuClass } from "@/components/database/AddMenu";
 import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { Dialog } from "@/components/ui/Dialog";
-import { IconAtRisk, IconMore, IconPencil, IconPlus, IconTable, IconTrash } from "@/components/ui/icons";
+import { IconAtRisk, IconCalendar, IconClose, IconMore, IconPencil, IconPlus, IconTable, IconTrash } from "@/components/ui/icons";
 import { Tooltip } from "@/components/ui/Tooltip";
 import type { SourceStatus } from "@/lib/calendar/contracts";
 import { COLOR_VAR } from "@/lib/props/registry";
 import { deleteCalendarSource, listCalendarSources, setSourceHidden, updateCalendarSource } from "@/server/calendar-source-actions";
 import type { SourceListItem } from "@/server/calendar/sources";
 import { AddSourceDialog } from "./AddSourceDialog";
+import { PushDialog } from "./PushDialog";
+import { PushStatus } from "./PushStatus";
 
 type Colour = keyof typeof COLOR_VAR;
 
@@ -24,6 +26,8 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<SourceListItem | null>(null);
   const [confirm, setConfirm] = useState<{ source: SourceListItem; kind: "stop" | "remove" } | null>(null);
+  const [pushing, setPushing] = useState<SourceListItem | null>(null);
+  const [pushInfo, setPushInfo] = useState<SourceListItem | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -84,6 +88,7 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
                 {s.name}
                 {slow.has(s.id) ? <span className="sr-only"> (could not load)</span> : null}
               </span>
+              {s.pushStatus !== "off" ? <span className="shrink-0 rounded-xs bg-surface-sunken px-1.5 text-[11px] font-medium text-ink-3">Pushing</span> : null}
               {broken && s.canManage ? (
                 <button type="button" className="shrink-0 rounded-sm px-1.5 text-xs font-medium text-danger-ink hover:underline" onClick={() => setEditing(s)}>
                   Fix
@@ -101,6 +106,20 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
                       <DM.Item className={itemClass} onSelect={() => setEditing(s)}>
                         <IconPencil size={15} /> Edit
                       </DM.Item>
+                      {s.pushStatus === "off" ? (
+                        <DM.Item className={itemClass} onSelect={() => setPushing(s)}>
+                          <IconCalendar size={15} /> Push to Google calendar…
+                        </DM.Item>
+                      ) : (
+                        <>
+                          <DM.Item className={itemClass} onSelect={() => setPushInfo(s)}>
+                            <IconCalendar size={15} /> Push status
+                          </DM.Item>
+                          <DM.Item className={itemClass} onSelect={() => setPushing(s)}>
+                            <IconClose size={15} /> Stop pushing
+                          </DM.Item>
+                        </>
+                      )}
                       <DM.Item className={itemClass} onSelect={() => setConfirm({ source: s, kind: "stop" })}>
                         <IconTable size={15} /> Stop showing on calendar
                       </DM.Item>
@@ -119,6 +138,8 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
       {error ? <p role="alert" className="px-1 text-xs text-danger">{error}</p> : null}
       {adding ? <AddSourceDialog open onOpenChange={setAdding} onSaved={changed} /> : null}
       {editing ? <AddSourceDialog open onOpenChange={(o) => !o && setEditing(null)} source={editing} onSaved={changed} /> : null}
+      {pushing ? <PushDialog open onOpenChange={(o) => !o && setPushing(null)} source={{ id: pushing.id, name: pushing.name, colour: pushing.colour, pushEnabled: pushing.pushing, pushCalendarId: pushing.pushCalendarId, pushTitleMode: pushing.pushTitleMode }} isAdmin={pushing.isAdmin} onChanged={changed} /> : null}
+      {pushInfo ? <PushStatus open onOpenChange={(o) => !o && setPushInfo(null)} source={{ id: pushInfo.id, name: pushInfo.name }} /> : null}
       <Dialog
         open={Boolean(confirm)}
         onOpenChange={(o) => !o && setConfirm(null)}

@@ -11,6 +11,7 @@ import { MeetingError } from "../meetings/core";
 import { db, schema } from "../db";
 import { AppError, pageAccess } from "../pages";
 import type { CalendarUser } from "./action";
+import { queueSourceRemoval } from "./push";
 import { diagnose, fieldShape, isDateField, levelsOf, readSourceRows, syncStatus, type SourceRow } from "./rows";
 
 const { pages, calendarSources, calendarPrefs, databaseProps, databaseViews, teamspaces, notifications } = schema;
@@ -147,6 +148,7 @@ export async function updateCalendarSource(user: CalendarUser, id: string, raw: 
 export async function deleteCalendarSource(user: CalendarUser, id: string) {
   const s = await loadSource(user, id);
   await requireTableFull(user, s.tableId);
+  await queueSourceRemoval(s.id); // T9: pushed events are deleted from Google
   await db.update(calendarSources).set({ deletedAt: new Date(), showOnCalendar: false, updatedBy: user.id, updatedAt: new Date() }).where(eq(calendarSources.id, s.id));
   await db.delete(notifications).where(eq(notifications.sourceId, `calendar-source:${s.id}`));
   return { id: s.id };
@@ -167,6 +169,11 @@ export type SourceListItem = {
   hidden: boolean;
   canManage: boolean;
   pushing: boolean;
+  pushStatus: "off" | "backfilling" | "active" | "paused" | "error";
+  pushCalendarId: string | null;
+  pushTitleMode: "row_title" | "table_and_row" | "busy_only";
+  /** The viewer is an Admin (push calendars are Admin-only). */
+  isAdmin: boolean;
 };
 
 /** The side panel list: sources whose table the viewer can open (the name of any other is never sent). */
@@ -198,6 +205,10 @@ export async function listCalendarSources(user: CalendarUser): Promise<SourceLis
       hidden: hidden.has(r.id),
       canManage: atLeast(levels.get(r.tableId), "full"),
       pushing: r.pushEnabled,
+      pushStatus: r.pushStatus,
+      pushCalendarId: r.pushCalendarId,
+      pushTitleMode: r.pushTitleMode,
+      isAdmin: user.role === "admin" || user.role === "owner",
     }));
 }
 
