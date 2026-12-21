@@ -9,7 +9,6 @@
  * - "Show to…" is an Inbox notification of kind "show", which pops up live in their app (src/components/shell/LiveToasts.tsx).
  */
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { headers } from "next/headers";
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { z } from "zod";
@@ -43,6 +42,7 @@ import { AppError, emailFor, NOT_ALLOWED_DOWNLOAD, pageAccess } from "./pages";
 import { liveLink } from "./public-share";
 import { seal } from "./secret-box";
 import { smtpTargetError } from "./smtp-host";
+import { appOrigin } from "./app-url";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { invite, setGeneralAccess } from "./share-actions";
 
@@ -138,15 +138,6 @@ function defaultSubject(sender: string, i: Item) {
   return oneLine(`${sender} shared ‘${i.title}’`);
 }
 
-/** The app's address for links in emails: APP_URL, else this request's own host. */
-async function appOrigin() {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, "");
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3100";
-  const proto = h.get("x-forwarded-proto") ?? (/^(localhost|127\.|\[::1\])/.test(host) ? "http" : "https");
-  return `${proto}://${host}`;
-}
-
 /** Everyone active here. `masked`: what the person may see (a guest gets no one else's email); sending itself uses the real addresses. */
 const people = (user: CurrentUser, masked = false) =>
   db.select({ id: users.id, name: users.name, email: masked ? emailFor(user) : users.email, settings: users.settings }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true))).orderBy(asc(users.name));
@@ -192,6 +183,9 @@ const sendInput = z.object({
 });
 export type SendInput = z.input<typeof sendInput>;
 
+/** Links in emails need a trusted address; this is shown when APP_URL is unset (see src/server/app-url.ts). */
+const APP_URL_MISSING = "PBS doesn't know its own web address yet, so it can't put links in emails. Ask your administrator to set APP_URL.";
+
 export async function sendItem(input: SendInput) {
   return run(async () => {
     const user = await getCurrentUser();
@@ -207,6 +201,8 @@ export async function sendItem(input: SendInput) {
     if (user.role === "guest" && outsiders.length) throw new AppError("FORBIDDEN", "Guests can send only to people in this organisation.");
 
     // Everything that can refuse comes before anything is granted or sent.
+    const origin = await appOrigin();
+    if (!origin) throw new AppError("VALIDATION", APP_URL_MISSING);
     const cfg = await emailConfig(user.workspaceId);
     const settingsOf = new Map(list.map((p) => [p.id, readSettings(p.settings)]));
     const emailMembers = v.via === "app" && emailReady(cfg) ? members.filter((m) => m.id !== user.id && settingsOf.get(m.id)?.["notifications.emailSentToYou"] !== false) : [];
@@ -242,7 +238,6 @@ export async function sendItem(input: SendInput) {
       link = await liveLink(page.id);
     }
 
-    const origin = await appOrigin();
     const memberUrl = `${origin}${item.path}`;
     const publicUrl = link ? `${origin}/s/${link.token}${item.hash}` : null;
     const subject = oneLine(v.subject) || defaultSubject(user.name, item);
@@ -370,6 +365,7 @@ export async function sendTestEmail() {
     if (!emailReady(cfg)) throw new AppError("VALIDATION", "Save a delivery setup first.");
     if (!rateLimit(await sentLastHour(user.id), 1).ok) throw new AppError("CONFLICT", "You've sent 30 emails this hour. Try again later.");
     const origin = await appOrigin();
+    if (!origin) throw new AppError("VALIDATION", APP_URL_MISSING);
     const subject = "PBS test email";
     const body = renderEmail({ senderName: user.name, workspaceName: "", subject, message: "If you can read this, PBS can send email.", itemLabel: "a test email", url: `${origin}/settings/organisation/email`, accessLine: "Settings ▸ Organisation ▸ Email.", snapshot: null });
     const [r] = await deliver(cfg, [{ to: user.email, subject, ...body }], { workspaceId: user.workspaceId, senderId: user.id, itemRef: "test" });

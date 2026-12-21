@@ -21,6 +21,7 @@ import { canShareWithClients } from "@/lib/org-security";
 import { LINKS_OFF, orgSecurity } from "./org-security";
 import { liveLink } from "./public-share";
 import { grantableUsers } from "./share-policy";
+import { appOrigin } from "./app-url";
 import { readSettings } from "@/lib/appearance";
 import { canManageOrg } from "@/lib/org";
 import { oneLine, rateLimit, renderEmail } from "@/lib/send";
@@ -253,9 +254,8 @@ async function notifyShared(user: CurrentUser, page: typeof pages.$inferSelect, 
   if (!emailReady(cfg)) return;
   const wanting = people.filter((p) => readSettings(p.settings)["notifications.emailSentToYou"] !== false);
   if (!wanting.length || !rateLimit(await sentLastHour(user.id), wanting.length).ok) return;
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3100";
-  const origin = (process.env.APP_URL ?? `${/^(localhost|127\.|\[::1\])/.test(host) ? "http" : "https"}://${host}`).replace(/\/+$/, "");
+  const origin = await appOrigin();
+  if (!origin) return; // no trusted address for the link (APP_URL unset): the inbox notice above still went out
   const url = `${origin}/p/${page.id}`;
   const subject = oneLine(detail.subject);
   await deliver(
