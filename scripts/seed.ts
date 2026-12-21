@@ -6,8 +6,9 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { db, schema } from "../src/server/db";
+import { devUserEmail } from "./dev-user";
 
-const email = process.env.PBS_DEV_USER_EMAIL ?? "aman.raj@polarein.com";
+const email = devUserEmail();
 
 const ORG: { name: string; email: string; jobTitle: string; employeeId?: string }[] = [
   { name: "Rohit Kansal", email: "rohit@polarein.com", jobTitle: "CEO", employeeId: "EMP-10" },

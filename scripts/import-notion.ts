@@ -16,6 +16,7 @@ import { join } from "node:path";
 import postgres from "postgres";
 import * as Y from "yjs";
 import { notionToMarkdown, parseExportFile, type ExportPage } from "../src/lib/notion-import";
+import { devUserEmail } from "./dev-user";
 
 const TEAMSPACES: Record<string, { name: string; icon: string; visibility: "open" | "closed" | "private" }> = {
   hq: { name: "Polarein's Workspace HQ", icon: "🧭", visibility: "open" },
@@ -35,7 +36,7 @@ if (!dir) throw new Error("Usage: pnpm import:notion <export dir> [--reset]");
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 1 });
 const editor = ServerBlockNoteEditor.create(undefined, getDocument());
 
-const [user] = await sql`select id, workspace_id from users where email = ${process.env.PBS_DEV_USER_EMAIL ?? "aman.raj@polarein.com"}`;
+const [user] = await sql`select id, workspace_id from users where email = ${devUserEmail()}`;
 if (!user) throw new Error("Run pnpm db:seed first.");
 
 // Read every teamspace folder first, so links between teamspaces resolve too.

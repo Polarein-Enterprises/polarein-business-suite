@@ -26,6 +26,7 @@ import { madeThrough, resumeFrom, todayIn } from "../src/lib/recurrence";
 import { defaultSpec, validateViewSpec, type Condition, type ViewSpec } from "../src/lib/views/spec";
 import { db, schema } from "../src/server/db";
 import { compileFormula, nextRowNumbers, recompute } from "../src/server/table-engine";
+import { devUserEmail } from "./dev-user";
 
 const NAME = "Polarein Internal";
 const OLD_NAME = "Polarein Internal (old import)";
@@ -38,7 +39,7 @@ type Block = Record<string, unknown>;
 
 /* ---------- people ---------- */
 
-const [me] = await db.select().from(users).where(eq(users.email, process.env.PBS_DEV_USER_EMAIL ?? "aman.raj@polarein.com"));
+const [me] = await db.select().from(users).where(eq(users.email, devUserEmail()));
 if (!me) throw new Error("No PBS_DEV_USER_EMAIL user; run pnpm db:seed first.");
 const WS = me.workspaceId;
 const people = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(and(eq(users.workspaceId, WS), eq(users.active, true)));

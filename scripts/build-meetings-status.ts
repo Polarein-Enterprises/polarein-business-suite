@@ -7,6 +7,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { appendBlocks, type AppendBlock } from "../src/server/collab-append";
 import { db, schema } from "../src/server/db";
+import { devUserEmail } from "./dev-user";
 
 const TEAMSPACE_ID = "ec2d4be5-75ea-4732-af3b-380cf612af28"; // PBS
 const TITLE = "7.3 Meetings — build status";
@@ -70,7 +71,7 @@ if (existing) {
 } else if (!apply) {
   console.log(`would create: ${TITLE} under 7.3 — Meetings (${blocks.length} blocks). Add --apply.`);
 } else {
-  const [me] = await db.select().from(users).where(eq(users.email, process.env.PBS_DEV_USER_EMAIL ?? "aman.raj@polarein.com"));
+  const [me] = await db.select().from(users).where(eq(users.email, devUserEmail()));
   if (!me) throw new Error("Run pnpm db:seed first.");
   const [last] = await db.select({ p: pages.position }).from(pages).where(and(eq(pages.teamspaceId, TEAMSPACE_ID), eq(pages.parentId, parent.id), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C" desc`).limit(1);
   const [row] = await db

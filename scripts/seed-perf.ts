@@ -7,10 +7,11 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { db, schema } from "../src/server/db";
+import { devUserEmail } from "./dev-user";
 
 const TITLE = "ZZ Perf 10k";
 const ROWS = Number(process.env.ROWS ?? 10_000);
-const email = process.env.PBS_DEV_USER_EMAIL ?? "aman.raj@polarein.com";
+const email = devUserEmail();
 const { pages, databaseProps, users } = schema;
 
 const [user] = await db.select().from(users).where(eq(users.email, email));
