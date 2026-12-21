@@ -332,6 +332,7 @@ Claude chose each default below without asking. Aman should confirm or change ea
 - **21 Dec 2026, in chat (Notion):** Aman creates a "PBS" teamspace in Notion. Claude then logs everything about PBS there, like any other teamspace, except the PRDs.
 - **21 Dec 2026, in chat (7.4):** CA-12 is built in 7.4; a Task from a calendar slot goes to one table each person picks in the calendar settings (decisions 20 and 21 in `docs/spec/7.4-decisions.md`).
 - **21 Dec 2026, in chat (Google, follows the PRD):** sign-in with Google stays a separate app that asks only for identity. Meet, Calendar and Gmail access come from Connect Google, which must be one click for people: one Google consent screen covers all three, and people never create a Google Cloud project or OAuth client. The organisation's OAuth client is set once (Keys & connections, or the shared server keys).
+- **21 Dec 2026, in chat (7.5 plan, not built now):** module 7.5 (Google Workspace) adds a "Connected apps" page in each person's Settings, like Notion's "Connect apps": one place where a person connects, sees and disconnects Google (Gmail, Calendar, Meet, Workspace), GitHub and other apps. Build it in 7.5, not before.
 
 ---
 
