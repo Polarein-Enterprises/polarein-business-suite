@@ -1,8 +1,26 @@
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs/config";
 
+/*
+ * Security headers on every route. headers() is read when the app is built (routes-manifest), so PBS_PLAIN_HTTP is the
+ * build-time value: browsers ignore Strict-Transport-Security sent over plain http, so an http-only office install is
+ * unaffected, and an https deployment gets HSTS without any setting. No script-src policy: Next, BlockNote and Sentry
+ * need inline scripts, and a broken app is worse than a missing directive.
+ */
+const baseHeaders = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  // Meetings record the microphone and share a tab (getDisplayMedia); nothing else needs a device.
+  { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=(self), display-capture=(self)" },
+  ...(process.env.NODE_ENV === "production" && process.env.PBS_PLAIN_HTTP !== "1" ? [{ key: "Strict-Transport-Security", value: "max-age=15552000" }] : []),
+];
+const csp = (frameAncestors: string) => ({ key: "Content-Security-Policy", value: `frame-ancestors ${frameAncestors}; object-src 'none'; base-uri 'self'` });
+// Files are shown in PBS's own <iframe> (the PDF preview in the file block, on pages and on public links), so only they may be framed, and only by PBS itself.
+const FRAMED_BY_PBS = ["/api/files/:id", "/s/:token/f/:id"];
+
 const nextConfig: NextConfig = {
   devIndicators: false,
+  poweredByHeader: false,
   // The dev log would print Server Function arguments (saved keys and secrets): off (docs: logging.serverFunctions).
   logging: { serverFunctions: false },
   // `NEXT_DIST_DIR=.next-build pnpm build` checks a production build without touching the running dev server's .next.
@@ -13,7 +31,11 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["exceljs"],
   // 7.6.8: public link pages stay out of search engines (the page also sets robots metadata).
   async headers() {
-    return [{ source: "/s/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] }];
+    return [
+      { source: "/:path*", headers: [...baseHeaders, { key: "X-Frame-Options", value: "DENY" }, csp("'none'")] },
+      ...FRAMED_BY_PBS.map((source) => ({ source, headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }, csp("'self'")] })),
+      { source: "/s/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] },
+    ];
   },
   // Fresh by default: every page is rendered per request, and the browser Router Cache keeps nothing for them (static 30 s is Next's minimum: loading shells only) (docs/CACHING.md).
   experimental: { staleTimes: { dynamic: 0, static: 30 } },
