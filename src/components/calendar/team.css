@@ -1,0 +1,34 @@
+/*
+ * Team calendar grid (PBS-7.4.14). The item look (fill, bar, hatching, glyph) comes from calendar.css through .pbs-cal and
+ * CalendarItem; this file only lays out the day: hour gutter, one column per person, the all-day band. Tokens only.
+ */
+.team-grid { --hour: 64px; --head: 64px; display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: auto; border-block-start: 1px solid var(--line); }
+.team-inner { display: grid; grid-template-columns: 56px repeat(var(--cols), minmax(176px, 1fr)); min-width: max-content; width: 100%; }
+.team-head { position: sticky; top: 0; z-index: 4; height: var(--head); background: var(--canvas); border-block-end: 1px solid var(--line); }
+.team-person { display: flex; align-items: center; justify-content: center; gap: 8px; height: 50px; padding: 0 8px; min-width: 0; border-inline-start: 1px solid var(--line); font-weight: 500; }
+.team-person > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-note { font-size: 11px; color: var(--ink-3); text-align: center; padding: 0 8px; line-height: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-inline-start: 1px solid var(--line); }
+.team-gutter { position: sticky; left: 0; z-index: 1; background: var(--canvas); }
+.team-head.team-gutter { z-index: 5; }
+.team-allday { position: sticky; top: var(--head); z-index: 2; background: var(--canvas); display: flex; flex-direction: column; gap: 2px; padding: 4px 2px; border-inline-start: 1px solid var(--line); border-block-end: 1px solid var(--line); min-height: 32px; min-width: 0; }
+.team-allday-label { position: sticky; left: 0; top: var(--head); z-index: 3; background: var(--canvas); display: flex; align-items: flex-end; justify-content: flex-end; padding: 4px 8px; font-size: 11px; color: var(--ink-3); border-block-end: 1px solid var(--line); }
+.team-hour { height: var(--hour); position: relative; font-size: 11px; color: var(--ink-3); text-align: end; padding-inline-end: 8px; }
+.team-hour > span { position: relative; top: -7px; }
+.team-col { position: relative; height: calc(var(--hour) * 24); border-inline-start: 1px solid var(--line); background-image: linear-gradient(to bottom, var(--line-faint) 1px, transparent 1px); background-size: 100% var(--hour); }
+.team-col.is-off { background-color: var(--surface); }
+.team-ev { position: absolute; overflow: hidden; margin: 0; cursor: default; }
+.team-ev.pbs-cal-k-busy { cursor: default; }
+.team-ev .pbs-cal-inner { padding-block: 3px; }
+.team-ev.is-short .pbs-cal-inner { flex-direction: row; align-items: center; gap: 6px; padding-block: 0; }
+.team-lock { flex: none; color: var(--ink-3); }
+.team-now { position: absolute; inset-inline: 0; border-top: 2px solid var(--danger); z-index: 1; pointer-events: none; }
+.team-now::before { content: ""; position: absolute; inset-inline-start: -5px; top: -6px; width: 10px; height: 10px; border-radius: 999px; background: var(--danger); }
+.team-empty { color: var(--ink-3); padding: 24px; text-align: center; }
+
+/* Phone: one person at a time; the switcher picks who. */
+.team-switch { display: none; }
+@media (max-width: 767px) {
+  .team-switch { display: flex; gap: 6px; overflow-x: auto; padding-block: 2px; }
+  .team-inner { grid-template-columns: 48px minmax(0, 1fr); min-width: 0; }
+  .team-col:not(.is-active), .team-person:not(.is-active), .team-allday:not(.is-active), .team-note:not(.is-active) { display: none; }
+}
