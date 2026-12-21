@@ -9,6 +9,7 @@ import type { PartialBlock } from "@blocknote/core";
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { Worker } from "node:worker_threads";
+import { cleanHtml } from "@/lib/html-export";
 
 type Pending = Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>;
 const g = globalThis as unknown as { pbsBlocknote?: { worker: Worker; pending: Pending; next: number; mtime: number } };
@@ -51,7 +52,11 @@ function call<T>(op: string, arg: unknown): Promise<T> {
 
 const bytes = (v: Uint8Array | null) => (v ? new Uint8Array(v) : null);
 export const stateToMarkdown = (state: Uint8Array | null | undefined) => call<string>("stateToMarkdown", state ?? null);
-export const stateToHTML = (state: Uint8Array | null | undefined) => call<string>("stateToHTML", state ?? null);
-export const stateToBlocksHTML = (state: Uint8Array | null | undefined) => call<{ id: string; type: string; html: string }[]>("stateToBlocksHTML", state ?? null);
+// Page content is co-editor controlled and BlockNote's exporters copy file/image/link URLs as they are, so every
+// HTML that leaves here (public page, present, print, exports, templates) is cleaned once: no scripts, no on*
+// handlers, no javascript:/data: URLs (see cleanHtml in src/lib/html-export.ts).
+export const stateToHTML = async (state: Uint8Array | null | undefined) => cleanHtml(await call<string>("stateToHTML", state ?? null));
+export const stateToBlocksHTML = async (state: Uint8Array | null | undefined) =>
+  (await call<{ id: string; type: string; html: string }[]>("stateToBlocksHTML", state ?? null)).map((b) => ({ ...b, html: cleanHtml(b.html) }));
 export const markdownToState = async (md: string) => bytes(await call<Uint8Array | null>("markdownToState", md));
 export const blocksToState = async (blocks: PartialBlock[]) => bytes(await call<Uint8Array | null>("blocksToState", blocks));

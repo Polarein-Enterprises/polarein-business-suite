@@ -57,6 +57,7 @@ import { MoreCell } from "./more/MoreCells";
 import { MORE_ICON } from "./more/icons";
 import { Avatar } from "@/components/ui/Avatar";
 import type { LibraryOption } from "@/server/workspace-options";
+import { safeHref } from "@/lib/safe-url";
 import { createdText, useLibrary } from "./option-library";
 
 export type Person = { id: string; name: string };
@@ -175,12 +176,12 @@ export function TitleInput({ value, onCommit, mentionRow, ...rest }: { value: st
 }
 
 /** A link-like text cell (URL, email, phone): the input, plus a button that opens the link. */
-function LinkCell({ value, href, label, onChange, open, ...rest }: { value: unknown; href: (v: string) => string; label: string; onChange: (v: unknown) => void; open: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+function LinkCell({ value, href, label, onChange, open, ...rest }: { value: unknown; href: (v: string) => string | undefined; label: string; onChange: (v: unknown) => void; open: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
   const v = typeof value === "string" ? value : "";
   return (
     <span className="flex items-center">
       <DraftInput aria-label={label} value={v} onCommit={(x) => onChange(x.trim() || null)} className={cx(inputClass, "text-ink underline-offset-2 hover:underline focus:no-underline")} {...rest} />
-      {v ? (
+      {v && href(v) ? (
         <a href={href(v)} target="_blank" rel="noreferrer" aria-label={`${open} ${v}`} className="mr-1 grid size-6 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
           <IconLink size={14} />
         </a>
@@ -271,7 +272,7 @@ export const Cell = memo(function Cell({
     case "text":
       return <DraftInput aria-label={label} value={(value as string) ?? ""} onCommit={(v) => onChange(v || null)} slashRow={row?.id} slashProp={prop.id} mention={{ pageId: row?.id, field: prop.id }} />;
     case "url":
-      return <LinkCell value={value} label={label} onChange={onChange} open="Open" href={(v) => (/^[a-z]+:/i.test(v) ? v : v.includes("@") ? `mailto:${v}` : `https://${v}`)} />;
+      return <LinkCell value={value} label={label} onChange={onChange} open="Open" href={(v) => safeHref(/^[a-z]+:/i.test(v) ? v : v.includes("@") ? `mailto:${v}` : `https://${v}`)} />;
     case "email":
       return <LinkCell value={value} label={label} onChange={onChange} open="Email" type="email" href={(v) => `mailto:${v}`} />;
     case "phone":
