@@ -36,7 +36,7 @@ Marks: **Done** (built, with tests against fakes or a browser check), **Partly**
 - The rest of the view's code is in `CalendarViewImpl.tsx`.
 - **Kept:** all features of the old view. Drag and resize use the shared hook and one Undo toast.
 - **Changed:** a new "New row today" button on phones (when the table is writable).
-- **Lost:** on the phone agenda, today no longer shows when today has no rows. Open question 3.
+- **Kept (owner, 21 Dec: "keep today"):** the phone agenda always shows today; with no rows it reads "No rows today".
 - **Not verified:** the view embedded in a page, and clicking Undo.
 - `src/lib/views/calendar.test.ts` has never existed. The view has no unit test of its own.
 
@@ -98,6 +98,5 @@ Run on 21 Dec 2026 in a sandbox with a fake Google. Nothing called real Google, 
 
 1. **Inbox has no calendar notification kind.** Alerts (Google connection lost, broken source, push errors) use the existing kind `sent_to_you` and hang on a page the person owns or the table page. They show in the Inbox but with generic wording and no calendar filter. Add a calendar kind?
 2. **The reconnect alert needs a page.** The Inbox lists alerts by page, so the "reconnect Google" alert (`alertReconnect` in `sync.ts`) is attached to a page the person owns. Is that fine, or should the Inbox accept alerts with no page?
-3. **Phone agenda, today with no rows.** The in-table view's phone agenda no longer shows today when today has no rows. Keep that, or show today again?
-4. **Live checks need Aman's OK.** One "ZZ event" with no guests, one "ZZ deadlines" shared calendar, and timing both directions. Nothing runs until he says so, and all of it is cleaned up after.
-5. **Gmail sending.** `gmail.send` is still not on the consent screen. Until it is, events with guests save but no mail goes out.
+3. **Live checks need Aman's OK.** One "ZZ event" with no guests, one "ZZ deadlines" shared calendar, and timing both directions. Nothing runs until he says so, and all of it is cleaned up after.
+4. **Gmail sending.** `gmail.send` is still not on the consent screen. Until it is, events with guests save but no mail goes out.

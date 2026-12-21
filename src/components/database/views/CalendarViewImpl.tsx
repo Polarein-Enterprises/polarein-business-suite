@@ -77,6 +77,12 @@ export default function CalendarViewImpl(v: ViewProps) {
       return [{ id: r.id, kind: "table" as const, title: r.title || "Untitled", start: span.start, end: span.end > span.start ? addDays(span.end, 1) : undefined, allDay: true, colour: "blue" as const, editable: writable }];
     });
   }, [rows, dateProp, writable]);
+  // Phones: the agenda always shows today, even with no rows (the list view only lists days that have items).
+  const TODAY_EMPTY = "today-empty";
+  const shown = useMemo<CalendarItemData[]>(() => {
+    if (!phone || items.some((i) => i.start <= today && (i.end ? today < i.end : i.start === today))) return items;
+    return [...items, { id: TODAY_EMPTY, kind: "event", title: "No rows today", start: today, allDay: true, colour: "gray", editable: false }];
+  }, [phone, items, today]);
   const unscheduled = dateProp ? rows.filter((r) => !rowDateSpan(r, dateProp)) : rows;
 
   // M4: the server sends the rows of the range on screen; ask for another when it moves.
@@ -158,7 +164,7 @@ export default function CalendarViewImpl(v: ViewProps) {
             <div className="mt-1">
               <CalendarGrid
                 controller={controller}
-                items={items}
+                items={shown}
                 view="month"
                 viewType={viewType}
                 timeZone="UTC"
@@ -177,6 +183,7 @@ export default function CalendarViewImpl(v: ViewProps) {
                 onItemMove={onMove}
                 onRange={onRange}
                 renderItem={(item) => {
+                  if (item.id === TODAY_EMPTY) return <span className="px-1.5 py-0.5 text-sm text-ink-3">No rows today</span>;
                   const row = rowById.get(item.id);
                   if (!row) return null;
                   return (
