@@ -322,8 +322,10 @@ function DatabaseViewInner({
 
   const View = VIEW_COMPONENTS[spec.type] ?? TableView;
 
+  // data-db-page: the table grid runs to the window's bottom (TableView). For tables the negative margin takes back main's bottom padding
+  // (Shell.tsx: 48px; phones 96px less the 57px bottom bar), so the page doesn't scroll past the grid.
   return (
-    <article data-page-width={wide ? "full" : undefined} className="flex flex-col gap-4 max-sm:gap-3">
+    <article data-db-page data-page-width={wide ? "full" : undefined} className={cx("flex flex-col gap-4 max-sm:gap-3", View === TableView && "min-[768px]:-mb-12 max-[767px]:-mb-[39px]")}>
       <Header
         page={page}
         home={home}

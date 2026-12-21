@@ -323,6 +323,24 @@ export function TableView(view: ViewProps) {
     return () => (w.removeEventListener("scroll", queue), window.removeEventListener("resize", queue), cancelAnimationFrame(raf));
   }, [virt, rh, spec.rowHeight, flatRows.length]);
 
+  // A full-page table (DatabaseView's [data-db-page]) runs down to the window's bottom edge, as in Notion; embedded tables keep the class cap.
+  const [fillH, setFillH] = useState<number>();
+  useLayoutEffect(() => {
+    const w = wrapRef.current;
+    const main = w?.closest("[data-db-page]") ? w.closest("main") : null;
+    if (!w || !main) return;
+    const fit = () => {
+      const top = w.getBoundingClientRect().top + window.scrollY;
+      const below = main.getBoundingClientRect().bottom - w.getBoundingClientRect().bottom; // what sits under the grid, main's padding included
+      setFillH(Math.max(192, Math.floor(window.innerHeight - top - below)));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(main);
+    window.addEventListener("resize", fit);
+    return () => (ro.disconnect(), window.removeEventListener("resize", fit));
+  }, []);
+
   /* Grid selection & keyboard (§4.7) */
   const [anchor, setAnchor] = useState<Coord | null>(null);
   const [focus, setFocus] = useState<Coord | null>(null);
@@ -1097,6 +1115,7 @@ export function TableView(view: ViewProps) {
         onKeyDown={onGridKeyDown}
         onPaste={onGridPaste}
         className="pbs-scroll-fade max-h-[calc(100dvh-320px)] min-h-48 overflow-auto outline-none"
+        style={fillH ? { maxHeight: fillH } : undefined}
       >
         <table ref={table} className="pbs-table num table-fixed border-collapse text-base" style={{ width: tableWidth }}>
           <colgroup>
