@@ -77,7 +77,6 @@ export const sendInvitation = async (id: string) => run(async (u) => (await thro
 export const shareJoinLink = async (id: string) => run((u) => link.shareJoinLink(u, id));
 export const startUpload = async (input: unknown) => run((u) => svc.startRecordingUpload(u, input), "/meetings");
 export const completeUpload = async (recordingId: string) => run((u) => svc.completeRecordingUpload(u, recordingId), "/meetings");
-export const uploadProgress = async (recordingId: string) => run((u) => svc.chunkProgress(u, recordingId));
 /** MT-23 Polarein Notetaker: the meeting's switch, Retry and Remove. */
 export const getNotetakerStack = async () => run(async (u) => (await import("./meetings/vexa-manager")).vexaStatus(u.workspaceId));
 export const setNotetaker = async (id: string, on: boolean) => run((u) => nt.setMeetingNotetaker(u, id, on));
@@ -114,6 +113,7 @@ export const respondRsvp = async (id: string, rsvp: string) => run((u) => people
 export const transferOwnership = async (id: string, toUserId: string) => run(async (u) => (await people.transferOwnership(u, id, toUserId), true), "/meetings");
 export const inviteClient = async (id: string, input: unknown) => run(async (u) => (await throttle(u, "invite", 10), people.inviteClient(u, id, input)));
 export const getSharing = async (id: string) => run((u) => sharing.getSharing(u, id));
+export const getShareTargets = async () => run((u) => sharing.shareTargets(u));
 export const shareMeeting = async (id: string, input: unknown) => run((u) => sharing.shareMeeting(u, id, input));
 export const updateShare = async (id: string, shareId: string, patch: unknown) => run(async (u) => (await sharing.updateShare(u, id, shareId, patch), true));
 export const removeShare = async (id: string, shareId: string) => run(async (u) => (await sharing.removeShare(u, id, shareId), true));
@@ -143,7 +143,6 @@ export const emailReadyState = async () =>
 export const getTranscript = async (id: string, opts: { afterMs?: number; hidden?: boolean } = {}) => run((u) => svc.getTranscript(u, id, opts));
 export const editSegment = async (segmentId: string, text: string) => run((u) => svc.editTranscriptSegment(u, segmentId, text));
 export const revertSegment = async (segmentId: string) => run((u) => svc.revertTranscriptSegment(u, segmentId));
-export const findTranscriptHit = async (id: string, q: string) => run((u) => svc.findTranscriptHit(u, id, q));
 
 /* Notes ---------------------------------------------------------------------------------------------------- */
 
@@ -157,10 +156,6 @@ export const enhanceNotes = async (id: string) => run(async (u) => (await thrott
 /* Summary and action items ----------------------------------------------------------------------------------- */
 
 export const requestSummary = async (id: string, trigger: "regenerate" | "retry", noteKind?: string | null) => run(async (u) => (await throttle(u, "ai", 10), sum.requestSummary(u, id, trigger === "retry" ? "retry" : "regenerate", u.id, noteKind)));
-export const addManualPoint = async (id: string, input: unknown) => run((u) => sum.addManualPoint(u, id, input));
-export const updateSummary = async (summaryId: string, patch: unknown) => run((u) => sum.updateSummary(u, summaryId, patch));
-export const listSummaryVersions = async (id: string) => run((u) => sum.listSummaryVersions(u, id));
-export const setCurrentSummary = async (summaryId: string) => run((u) => sum.setCurrentSummary(u, summaryId));
 export const copySummaryToPage = async (id: string, pageId?: string | null) => run((u) => sum.copySummaryToPage(u, id, pageId));
 export const listActionItems = async (id: string) => run((u) => sum.listActionItems(u, id));
 export const addActionItem = async (id: string, input: unknown) => run((u) => sum.addActionItem(u, id, input));
@@ -170,7 +165,6 @@ export const sendActionItems = async (id: string, itemIds: string[], targetId: s
 /* Action items to each teamspace's task table (phase D) */
 export const reviewActionItems = async (id: string) => run((u) => tasks.reviewActionItems(u, id));
 export const confirmActionItems = async (id: string, input: unknown) => run((u) => tasks.confirmActionItems(u, id, input), "/meetings");
-export const createTasksTable = async (teamspaceId: string) => run(async (u) => { const t = await tasks.createTasksTable(u, teamspaceId); return { id: t.tableId, title: t.title }; });
 export const setTaskTable = async (teamspaceId: string, tableId: string | null) => run(async (u) => (await tasks.setTaskTable(u, teamspaceId, tableId), true));
 export const teamspaceTables = async (teamspaceId: string) => run((u) => tasks.listTeamspaceTables(u, teamspaceId));
 export const acceptSuggestion = async (itemId: string) => run((u) => tasks.acceptSuggestion(u, itemId), "/inbox");
@@ -204,7 +198,5 @@ export const listAudioDue = async () => run((u) => admin.listAudioDue(u));
 export const confirmAudioDeletion = async (recordingIds: string[]) => run((u) => admin.confirmAudioDeletion(u, recordingIds));
 export const extendAudioRetention = async (recordingId: string, days: number) => run((u) => admin.extendAudioRetention(u, recordingId, days));
 export const deleteAudioNow = async (recordingId: string) => run((u) => admin.deleteAudioNow(u, recordingId));
-export const listShareScopes = async (id: string) => run((u) => admin.listShareScopes(u, id));
-export const setShareScope = async (id: string, shareId: string, scope: unknown) => run((u) => admin.setShareScope(u, id, shareId, scope));
 export const getVoiceProfile = async () => run((u) => admin.getVoiceProfile(u));
 export const deleteVoiceProfile = async () => run((u) => admin.deleteVoiceProfile(u));

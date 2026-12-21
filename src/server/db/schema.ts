@@ -463,6 +463,8 @@ export const pageShares = pgTable(
     pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     teamspaceId: uuid("teamspace_id").references(() => teamspaces.id, { onDelete: "cascade" }),
+    /** 7.3: a meeting shared with an organisation team (group); its members get the share while they are in it. */
+    teamId: uuid("team_id").references(() => teams.id, { onDelete: "cascade" }),
     level: pageLevel("level").notNull(),
     createdBy: uuid("created_by").notNull().references(() => users.id),
     createdAt: createdAt(),
@@ -472,10 +474,12 @@ export const pageShares = pgTable(
     workspaceWide: boolean("workspace_wide").notNull().default(false),
   },
   (t) => [
-    check("page_shares_one_principal", sql`(${t.userId} is not null)::int + (${t.teamspaceId} is not null)::int + ${t.workspaceWide}::int = 1`),
+    check("page_shares_one_principal", sql`(${t.userId} is not null)::int + (${t.teamspaceId} is not null)::int + (${t.teamId} is not null)::int + ${t.workspaceWide}::int = 1`),
     uniqueIndex("page_shares_workspace").on(t.pageId).where(sql`${t.workspaceWide}`),
     uniqueIndex("page_shares_user").on(t.pageId, t.userId),
     uniqueIndex("page_shares_teamspace").on(t.pageId, t.teamspaceId),
+    uniqueIndex("page_shares_team").on(t.pageId, t.teamId),
+    index("page_shares_team_id").on(t.teamId),
     index("page_shares_user_id").on(t.userId),
   ],
 );

@@ -3,7 +3,7 @@
  * process (server/meetings-worker.ts, server/realtime.ts) and the db tests. No "server-only": tsx loads it too.
  *
  * Access (docs/meetings.md): a meeting is a page of kind "meeting" in its owner's My pages. The owner has full,
- * an attendee with an account edit, a page share (to the person or a teamspace they're in) up to edit, with
+ * an attendee with an account edit, a page share (to the person, a teamspace or a team they're in) up to edit, with
  * meeting_share_scopes limiting what the share shows. Org admins get nothing automatically (they can take over).
  */
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -15,7 +15,7 @@ import { readSecurity } from "../../lib/org-security";
 import { readMeetingSettings } from "../../lib/meetings/settings";
 import { db, schema } from "../db";
 
-const { meetings, meetingAttendees, meetingShareScopes, pages, pageShares, teamspaceMembers, teamspaces, users, workspaces, meetingJobs, notifications } = schema;
+const { meetings, meetingAttendees, meetingShareScopes, pages, pageShares, teamMembers, teamspaceMembers, teamspaces, users, workspaces, meetingJobs, notifications } = schema;
 export type User = typeof users.$inferSelect;
 export type Meeting = typeof meetings.$inferSelect;
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -44,6 +44,18 @@ export async function teamspaceIdsOf(userId: string): Promise<string[]> {
     .innerJoin(teamspaces, eq(teamspaces.id, teamspaceMembers.teamspaceId))
     .where(and(eq(teamspaceMembers.userId, userId), isNull(teamspaces.archivedAt)));
   return rows.map((r) => r.id);
+}
+
+/** The organisation teams (groups) the person is in: a share to a team reaches them while they are listed. */
+export async function teamIdsOf(userId: string): Promise<string[]> {
+  const rows = await db.select({ id: teamMembers.teamId }).from(teamMembers).where(eq(teamMembers.userId, userId));
+  return rows.map((r) => r.id);
+}
+
+/** Which page_shares rows are the person's: their own, their teamspaces' and their teams' (guests only get shares made to them). */
+function holdsShare(userId: string, guest: boolean, tsIds: string[], teamIds: string[]) {
+  const via = guest ? [] : [tsIds.length ? inArray(pageShares.teamspaceId, tsIds) : undefined, teamIds.length ? inArray(pageShares.teamId, teamIds) : undefined];
+  return or(eq(pageShares.userId, userId), ...via);
 }
 
 /**
@@ -83,12 +95,12 @@ export async function meetingAccess(user: User, meetingId: string, opts: { trash
   // A "viewer" attendee reads like a share at view with the member defaults; any other attendee edits.
   const viewerOnly = Boolean(att) && !guest && att.role === "viewer";
   const isAttendee = Boolean(att) && !guest && !viewerOnly;
-  const tsIds = await teamspaceIdsOf(user.id);
+  const [tsIds, teamIds] = await Promise.all([teamspaceIdsOf(user.id), teamIdsOf(user.id)]);
   const shares = await db
     .select({ level: pageShares.level, scope: meetingShareScopes })
     .from(pageShares)
     .leftJoin(meetingShareScopes, eq(meetingShareScopes.shareId, pageShares.id))
-    .where(and(eq(pageShares.pageId, meetingId), or(isNull(pageShares.expiresAt), sql`${pageShares.expiresAt} > now()`), tsIds.length && !guest ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds)) : eq(pageShares.userId, user.id)));
+    .where(and(eq(pageShares.pageId, meetingId), or(isNull(pageShares.expiresAt), sql`${pageShares.expiresAt} > now()`), holdsShare(user.id, guest, tsIds, teamIds)));
   // A share with an end date stops at once when it passes.
   const live = shares.filter((s) => !s.scope?.expiresAt || s.scope.expiresAt.getTime() > Date.now());
   if (viewerOnly) live.push({ level: "view", scope: null });
@@ -115,15 +127,15 @@ export async function requireMeeting(user: User, meetingId: string, need: Level 
 }
 
 /** What the SQL visibility rule needs: the person's teamspaces, those where a context grant applies, and the pages whose meetings they may follow. */
-export type Visibility = { tsIds: string[]; ctxTsIds: string[]; pageIds: string[] };
+export type Visibility = { tsIds: string[]; teamIds: string[]; ctxTsIds: string[]; pageIds: string[] };
 
 /**
  * Resolves the person's context grants once per request. Page contexts are checked with pageLevel for each distinct
  * page that has a "follow" meeting (ponytail: one lookup per such page; cache or batch if a firm has thousands).
  */
 export async function visibilityOf(user: User): Promise<Visibility> {
-  const tsIds = await teamspaceIdsOf(user.id);
-  if (user.role === "guest") return { tsIds, ctxTsIds: [], pageIds: [] };
+  const [tsIds, teamIds] = await Promise.all([teamspaceIdsOf(user.id), teamIdsOf(user.id)]);
+  if (user.role === "guest") return { tsIds, teamIds, ctxTsIds: [], pageIds: [] };
   const roles = await db
     .select({ id: teamspaceMembers.teamspaceId })
     .from(teamspaceMembers)
@@ -134,17 +146,23 @@ export async function visibilityOf(user: User): Promise<Visibility> {
     const p = await pageLevel(user, r.id);
     return p?.level && !p.deleted ? r.id : null;
   }));
-  return { tsIds, ctxTsIds: roles.map((r) => r.id), pageIds: checked.filter((x): x is string => Boolean(x)) };
+  return { tsIds, teamIds, ctxTsIds: roles.map((r) => r.id), pageIds: checked.filter((x): x is string => Boolean(x)) };
 }
 
 const uuidList = (ids: string[]) => sql.join(ids.map((t) => sql`${t}::uuid`), sql`, `);
+
+/** SQL tail for a page_shares row aliased s: " or s.teamspace_id in (...) or s.team_id in (...)" for the person's teamspaces and teams (never for guests). */
+export function shareHolderSql(user: User, v: Visibility) {
+  if (user.role === "guest") return sql``;
+  return sql`${v.tsIds.length ? sql`or s.teamspace_id in (${uuidList(v.tsIds)})` : sql``} ${v.teamIds.length ? sql`or s.team_id in (${uuidList(v.teamIds)})` : sql``}`;
+}
 
 /**
  * SQL condition on `meetings` (aliased m, joined to its page p): meetings the person can open. Same rule as
  * meetingAccess, so the list, search, counts and the project block never disagree (filterVisibleMeetings).
  */
 export function visibleSql(user: User, v: Visibility) {
-  const ts = v.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${uuidList(v.tsIds)})` : sql``;
+  const ts = shareHolderSql(user, v);
   const follow = [
     v.ctxTsIds.length ? sql`(m.context_type = 'teamspace' and m.teamspace_id in (${uuidList(v.ctxTsIds)}))` : null,
     v.pageIds.length ? sql`(m.context_type in ('page', 'client') and m.context_id in (${uuidList(v.pageIds)}))` : null,
