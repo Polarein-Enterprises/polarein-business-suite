@@ -245,7 +245,6 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
 
   const connection = data?.connection ?? setup.connection;
   const firstSync = connection === "ok" && !setup.hasCalendars && !data?.syncedAt && (data?.calendars.length ?? 0) === 0;
-  const empty = !!data && !loading && data.items.length === 0;
   const showGridSkeleton = !data && !error;
 
   const panel = (
@@ -338,15 +337,9 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
                 onItemMove={onMove}
                 onItemResize={onMove}
                 onExternalDrop={onExternalDrop}
+                noItemsText={firstSync ? "Connecting to Google Calendar…" : "Nothing scheduled"}
               />
               {showGridSkeleton ? <div className="absolute inset-0 bg-canvas"><GridSkeleton /></div> : null}
-              {firstSync ? <p className="absolute inset-x-0 top-24 text-center text-sm text-ink-3">Connecting to Google Calendar…</p> : null}
-              {empty && !firstSync ? (
-                <div className="pointer-events-none absolute inset-x-0 top-1/3 flex flex-col items-center gap-2 text-center">
-                  <p className="text-md font-medium text-ink">Nothing scheduled</p>
-                  {connection === "none" ? <a href={CONNECT} className="pointer-events-auto text-sm font-medium text-accent-text hover:underline">Connect a Google calendar</a> : null}
-                </div>
-              ) : null}
             </>
           )}
         </div>
