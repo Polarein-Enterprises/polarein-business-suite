@@ -60,8 +60,8 @@ export type CalendarGridProps = {
   navLinks?: boolean;
   /** Draws an item's content instead of CalendarItem (the table view's cards). */
   renderItem?: (item: CalendarItemData, ctx: { timeText: string; timeClass: string; titleClass: string }) => React.ReactNode;
-  /** A "+" on each day of a month or week grid; hover or touch. */
-  dayAdd?: (date: string) => void;
+  /** A "+" on each day of a month or week grid; hover or touch. `at` is the click's screen position. */
+  dayAdd?: (date: string, at: { x: number; y: number }) => void;
   /** Tint Saturday and Sunday cells (the table view). */
   shadeWeekends?: boolean;
   /** Text for an empty list view. */
@@ -78,6 +78,23 @@ const slotMinutes = (text: string) => {
 const hm12 = (time: string) => {
   const h = +time.slice(0, 2);
   return `${h % 12 || 12}${time.slice(2) === ":00" ? "" : time.slice(2)} ${h < 12 ? "AM" : "PM"}`;
+};
+
+/** A day cell's date as "2026-12-21". The grid hands it over as local midnight, so toISOString() would give the day before east of UTC. */
+const dayOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/**
+ * The day's "+" sits inside the day number's link (navLinks) and on the cell the grid selects from. Both listen natively, so a
+ * React stopPropagation (and React's onClick) comes too late: native listeners keep its presses to itself and run `onClick`.
+ */
+const ownClicks = (onClick: (e: MouseEvent) => void) => (el: HTMLElement | null) => {
+  if (!el) return;
+  const stop = (e: Event) => e.stopPropagation();
+  const click = (e: MouseEvent) => (e.stopPropagation(), onClick(e));
+  const types = ["pointerdown", "mousedown", "touchstart"];
+  for (const t of types) el.addEventListener(t, stop);
+  el.addEventListener("click", click);
+  return () => (types.forEach((t) => el.removeEventListener(t, stop)), el.removeEventListener("click", click));
 };
 
 const toInput = (d: CalendarItemData): EventInput => ({
@@ -196,11 +213,9 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
         <>
           <button
             type="button"
-            aria-label={`New row on ${date.toISOString().slice(0, 10)}`}
+            aria-label={`Add on ${dayOf(date)}`}
             className="pbs-cal-add"
-            onMouseDown={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => dayAdd(date.toISOString().slice(0, 10))}
+            ref={ownClicks((e) => dayAdd((e.currentTarget as Element).closest("[data-date]")?.getAttribute("data-date")?.slice(0, 10) ?? dayOf(date), { x: e.clientX, y: e.clientY }))}
           >
             +
           </button>

@@ -100,7 +100,7 @@
 .pbs-cal-2zone-b { color: var(--ink-4); }
 .pbs-cal-stale .pbs-cal-k-event { opacity: 0.55; filter: grayscale(0.6); }
 
-/* Table calendar view: the "+" on a day, on hover, focus or touch (PBS-7.4 T14). */
+/* The "+" on a day (Calendar page month view and the table calendar view), on hover, focus or touch (PBS-7.4 T14). */
 .pbs-cal-cell { position: relative; }
 .pbs-cal-add { position: absolute; inset-inline-end: 4px; top: 4px; z-index: 2; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; font-size: 16px; line-height: 1; color: var(--ink-3); opacity: 0; }
 .pbs-cal-add:hover { background: var(--hover); color: var(--ink); }

@@ -200,11 +200,20 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
     window.history.replaceState(null, "", window.location.pathname);
   }, [range, changeView, gotoDate, openNew]);
 
+  /** Quick create anchored beside the pointer, kept on screen. */
+  const near = (x: number, y: number) => ({ x: Math.min(x + 12, window.innerWidth - 390), y: Math.min(y, window.innerHeight - 320) });
+  const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
   const onSelect = (r: SelectedRange) => {
     const allDay = r.allDay;
+    // Month view: a click on a day opens that day with everything on it (Aman, 21 Dec); the day's "+" adds. Dragging across days still adds.
+    if (view === "month" && allDay && nextDay(r.start.slice(0, 10)) === r.end.slice(0, 10)) {
+      gotoDate(r.start.slice(0, 10));
+      controller.changeView(VIEW_TYPE.day);
+      return;
+    }
     const start = allDay ? r.start.slice(0, 10) : new Date(r.start).toISOString();
     const end = allDay ? r.end.slice(0, 10) : new Date(r.end).toISOString();
-    openNew({ kind: "event", title: "", start, end, allDay }, r.x !== undefined && r.y !== undefined ? { x: Math.min(r.x + 12, window.innerWidth - 390), y: Math.min(r.y, window.innerHeight - 320) } : undefined);
+    openNew({ kind: "event", title: "", start, end, allDay }, r.x !== undefined && r.y !== undefined ? near(r.x, r.y) : undefined);
   };
 
   const open = (item: CalendarItemData) => {
@@ -333,6 +342,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
                   setAnchorDate(r.view === "month" ? new Date(Date.parse(`${first}T00:00:00Z`) + 14 * DAY).toISOString().slice(0, 10) : first);
                 }}
                 onSelect={onSelect}
+                dayAdd={(d, at) => openNew({ kind: "event", title: "", start: d, end: nextDay(d), allDay: true }, near(at.x, at.y))}
                 onItemClick={(id) => { const i = byId.get(id); if (i) open(i); }}
                 onItemMove={onMove}
                 onItemResize={onMove}
