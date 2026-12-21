@@ -244,14 +244,15 @@ export async function updateCalendarPrefs(user: User, raw: unknown): Promise<Cal
 
 /* Refresh ------------------------------------------------------------------------------------------------- */
 
-/**
- * The one Refresh (decision 12): re-reads the calendar list, then the events. The sync functions belong to T1
- * (src/server/calendar/sync.ts: syncCalendarList(user), syncCalendarEvents(user)).
- * TODO(T1 merge): replace this body with `await syncCalendarList(user.id)` then, for each shown calendar of the caller
- * (googleCalendars where userId = user.id, isShown, deletedAt null), `await syncCalendarEvents(calendar.id, { full: false })`.
- */
+/** The one Refresh (decision 12): re-reads the calendar list, then each shown calendar's events (incremental). */
 export async function syncNow(user: User): Promise<void> {
-  void user;
+  const sync = await import("./sync"); // loaded lazily: it pulls in the Google client, which unit tests never need
+  await sync.syncCalendarList(user.id);
+  const shown = await db
+    .select({ id: schema.googleCalendars.id })
+    .from(schema.googleCalendars)
+    .where(and(eq(schema.googleCalendars.userId, user.id), eq(schema.googleCalendars.isShown, true), isNull(schema.googleCalendars.deletedAt)));
+  for (const c of shown) await sync.syncCalendarEvents(c.id, { full: false });
 }
 
 export async function refreshCalendarNow(user: User): Promise<{ refreshedAt: string }> {
