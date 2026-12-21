@@ -1,0 +1,95 @@
+/*
+ * Calendar look (docs/calendar/DESIGN-7.4.md §2, mockups in docs/calendar/mock). FullCalendar v7 supplies structure from
+ * skeleton.css; every colour, size and line below comes from the tokens in src/app/globals.css, so the dark theme
+ * follows without a second set. No !important: the skeleton's own !important rules are structural and left alone.
+ */
+.pbs-cal {
+  --cal-line: var(--line);
+  --cal-radius: 8px;
+  --item: var(--tag-blue);
+  --item-bg: var(--tag-blue-bg);
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+/* Item colours: the ten tag colours. --item is the bar and dot, --item-bg the tint. */
+.pbs-cal-c-gray { --item: var(--tag-gray); --item-bg: var(--tag-gray-bg); }
+.pbs-cal-c-blue { --item: var(--tag-blue); --item-bg: var(--tag-blue-bg); }
+.pbs-cal-c-pink { --item: var(--tag-pink); --item-bg: var(--tag-pink-bg); }
+.pbs-cal-c-olive { --item: var(--tag-olive); --item-bg: var(--tag-olive-bg); }
+.pbs-cal-c-teal { --item: var(--tag-teal); --item-bg: var(--tag-teal-bg); }
+.pbs-cal-c-green { --item: var(--tag-green); --item-bg: var(--tag-green-bg); }
+.pbs-cal-c-amber { --item: var(--tag-amber); --item-bg: var(--tag-amber-bg); }
+.pbs-cal-c-red { --item: var(--tag-red); --item-bg: var(--tag-red-bg); }
+.pbs-cal-c-purple { --item: var(--tag-purple); --item-bg: var(--tag-purple-bg); }
+.pbs-cal-c-orange { --item: var(--tag-orange); --item-bg: var(--tag-orange-bg); }
+
+/* The grid: hairlines, no outer frame. */
+.pbs-cal-dayhead { border-inline-start: 1px solid var(--cal-line); padding-block: 8px 6px; color: var(--ink-3); }
+.pbs-cal-dayhead-in { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.pbs-cal-wd { font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.pbs-cal-wd.is-plain { font-size: 13px; letter-spacing: 0; text-transform: none; font-weight: 400; }
+.pbs-cal-num { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 40px; border-radius: 999px; font-size: 24px; font-weight: 500; color: var(--ink); }
+.pbs-cal-num.is-today { background: var(--accent); color: var(--accent-ink); }
+.pbs-cal-dayhead:has(.is-today) .pbs-cal-wd { color: var(--accent-text, var(--accent)); }
+.pbs-cal-divider { border-bottom: 1px solid var(--cal-line); }
+.pbs-cal-slotdiv { border-inline-end: 1px solid var(--cal-line); }
+.pbs-cal-cell, .pbs-cal-lane { border-inline-start: 1px solid var(--cal-line); }
+.pbs-cal-cell { border-bottom: 1px solid var(--cal-line); }
+.pbs-cal-cell.is-other { background: var(--surface); color: var(--ink-4); }
+.pbs-cal-slot { border-top: 1px solid var(--line-faint); }
+.pbs-cal-slothead { color: var(--ink-3); font-size: 11px; justify-content: flex-end; padding-inline-end: 8px; }
+.pbs-cal-allday-head { color: var(--ink-3); font-size: 11px; justify-content: flex-end; padding-inline-end: 8px; }
+.pbs-cal-nonbiz { background: var(--surface); }
+.pbs-cal-highlight { background: color-mix(in oklch, var(--accent) 10%, transparent); }
+
+/* Month: day numbers in the cell, today as the accent circle. */
+.pbs-cal-daynum { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; margin: 4px; padding-inline: 4px; border-radius: 999px; font-size: 13px; color: var(--ink); }
+.pbs-cal-daynum.is-today { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.pbs-cal-cell.is-other .pbs-cal-daynum { color: var(--ink-4); }
+.pbs-cal-more { color: var(--ink-3); font-size: 12px; padding-inline: 8px; }
+.pbs-cal-more:hover { color: var(--ink); }
+.pbs-cal-popover { background: var(--surface-overlay); border-radius: 12px; box-shadow: var(--shadow-md); padding: 6px; }
+
+/* Now line. */
+.pbs-cal-now { border-top: 2px solid var(--danger); }
+.pbs-cal-now-dot { width: 10px; height: 10px; border-radius: 999px; background: var(--danger); }
+
+/* One item: tinted fill, 3px bar, title and time. */
+.pbs-cal-item { color: var(--ink); cursor: pointer; }
+.pbs-cal-block { background: var(--item-bg); border-inline-start: 3px solid var(--item); border-radius: var(--cal-radius); margin: 1px 2px; }
+.pbs-cal-row { margin-block-end: 2px; }
+.pbs-cal-inner { display: flex; min-width: 0; padding: 3px 8px; line-height: 1.25; }
+.pbs-cal-col .pbs-cal-inner { flex-direction: column; padding-block: 5px; gap: 1px; }
+.pbs-cal-row .pbs-cal-inner { flex-direction: row; align-items: center; gap: 6px; }
+.pbs-cal-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.pbs-cal-glyph { flex: none; color: var(--ink-3); }
+.pbs-cal-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pbs-cal-time { color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.pbs-cal-col .pbs-cal-time { font-weight: 400; }
+.pbs-cal-tentative { border-style: dashed; border-width: 1px; border-inline-start-style: solid; border-inline-start-width: 3px; border-color: var(--item); }
+.pbs-cal-declined .pbs-cal-title { text-decoration: line-through; color: var(--ink-3); }
+.pbs-cal-k-busy { background: repeating-linear-gradient(135deg, var(--surface) 0 6px, var(--line-faint) 6px 12px); }
+
+/* Month and popover list items: dot, title, time at the end. */
+.pbs-cal-li { display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; }
+.pbs-cal-li:hover { background: var(--hover); }
+.pbs-cal-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--item); }
+.pbs-cal-li .pbs-cal-inner { flex: 1; padding: 0; gap: 6px; }
+.pbs-cal-li .pbs-cal-head { flex: 1; }
+.pbs-cal-li .pbs-cal-glyph { display: none; }
+.pbs-cal-li .pbs-cal-title { font-weight: 500; }
+.pbs-cal-li .pbs-cal-time { color: var(--ink-3); }
+
+/* Agenda (list) view. */
+.pbs-cal-listhead { padding: 10px 12px 6px; font-weight: 600; color: var(--ink); background: var(--canvas); }
+.pbs-cal-listday { border-bottom: 1px solid var(--cal-line); }
+
+/* Resize handles: an invisible strip on the end edge, drawn on hover; FullCalendar supplies the cursor. */
+.pbs-cal-block { position: relative; }
+.pbs-cal-resize-y { position: absolute; inset-inline: 0; bottom: -2px; height: 8px; }
+.pbs-cal-resize-x { position: absolute; inset-block: 0; inset-inline-end: -2px; width: 8px; }
+.pbs-cal-resize-y::after { content: ""; position: absolute; inset-inline: 30%; bottom: 3px; height: 3px; border-radius: 2px; background: var(--item); opacity: 0; }
+.pbs-cal-item:hover .pbs-cal-resize-y::after { opacity: 0.6; }
+.pbs-cal-draft { outline: 2px solid var(--accent); outline-offset: -2px; }
