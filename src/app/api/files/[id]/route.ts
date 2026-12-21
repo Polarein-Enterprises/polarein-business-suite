@@ -1,6 +1,7 @@
 /*
- * GET /api/files/[id]: the file's bytes, if the person can see its page (or its workspace, for files
- * with no page). Only content-checked images, video, audio and PDF are inline; the rest download, so an
+ * GET /api/files/[id]: the file's bytes, if the person can see its page. A file with no page is the uploader's,
+ * or visible to others only where something shows it: the organisation logo, a person's avatar, a teamspace icon or
+ * cover they can see, or the cover of a page they can open (src/server/files.ts requireFile). Only content-checked images, video, audio and PDF are inline; the rest download, so an
  * uploaded SVG or HTML file can't run script on the app's origin. Supports a single byte Range.
  */
 import { z } from "zod";

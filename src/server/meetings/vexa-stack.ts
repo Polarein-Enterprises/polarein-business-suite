@@ -2,7 +2,7 @@
  * 7.3 MT-23: switches the self-hosted Vexa Docker stack on before a bot is needed and off when it is idle (about 2 GB
  * of RAM). This file has no database: the pure decision (decideVexa), the health probe and the docker commands, all
  * injectable for tests. The tick that feeds it is vexa-manager.ts. Env (all optional, docs/meetings/ADMIN.md):
- * VEXA_AUTO=1 turns it on, VEXA_DIR (checkout, default /Users/aman/vexa), VEXA_PROJECT (compose project, default
+ * VEXA_AUTO=1 turns it on, VEXA_DIR (the Vexa checkout; required: without it auto-start stays off), VEXA_PROJECT (compose project, default
  * vexa-v012, as in Vexa's Makefile), VEXA_START_BEFORE_MIN (10), VEXA_STOP_IDLE_MIN (15).
  * Only Vexa's own compose project is touched: `up -d --no-build` and `stop` (containers and data stay, nothing is pulled
  * or rebuilt). Never prunes, never quits Docker.
@@ -11,13 +11,21 @@ import { execFile } from "node:child_process";
 
 export type VexaCfg = { auto: boolean; dir: string; project: string; startBeforeMs: number; stopIdleMs: number };
 const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
-export const vexaCfg = (env: Record<string, string | undefined> = process.env): VexaCfg => ({
-  auto: env.VEXA_AUTO === "1" && Boolean(env.VEXA_API_URL?.trim()),
-  dir: env.VEXA_DIR?.trim() || "/Users/aman/vexa",
-  project: env.VEXA_PROJECT?.trim() || "vexa-v012",
-  startBeforeMs: num(env.VEXA_START_BEFORE_MIN, 10) * 60_000,
-  stopIdleMs: num(env.VEXA_STOP_IDLE_MIN, 15) * 60_000,
-});
+let warnedNoDir = false;
+export const vexaCfg = (env: Record<string, string | undefined> = process.env): VexaCfg => {
+  const dir = env.VEXA_DIR?.trim() ?? "";
+  if (env.VEXA_AUTO === "1" && !dir && !warnedNoDir) {
+    warnedNoDir = true;
+    console.error("[vexa] VEXA_AUTO=1 needs VEXA_DIR (the path of your Vexa checkout); auto start/stop stays off.");
+  }
+  return {
+    auto: env.VEXA_AUTO === "1" && Boolean(env.VEXA_API_URL?.trim()) && Boolean(dir),
+    dir,
+    project: env.VEXA_PROJECT?.trim() || "vexa-v012",
+    startBeforeMs: num(env.VEXA_START_BEFORE_MIN, 10) * 60_000,
+    stopIdleMs: num(env.VEXA_STOP_IDLE_MIN, 15) * 60_000,
+  };
+};
 
 /* Decision ----------------------------------------------------------------------------------------------------- */
 
