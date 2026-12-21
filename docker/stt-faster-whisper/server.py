@@ -10,9 +10,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from faster_whisper import WhisperModel
 
+MAX_BODY = 200 * 1024 * 1024
 ap = argparse.ArgumentParser()
 ap.add_argument("-m", default=os.environ.get("FW_MODEL", "large-v3-turbo"))
-ap.add_argument("--host", default="0.0.0.0")
+ap.add_argument("--host", default="127.0.0.1")  # PBS passes --host itself; never open the speech engine to the network by default
 ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8178")))
 ap.add_argument("-t", type=int, default=int(os.environ.get("FW_THREADS", "4")))
 ARGS = ap.parse_known_args()[0]
@@ -40,7 +41,10 @@ class H(BaseHTTPRequestHandler):
         if self.path.split("?")[0] != "/inference":
             return self.reply(404, {"error": "not found"})
         try:
-            f = fields(self.headers, self.rfile.read(int(self.headers["Content-Length"])))
+            n = int(self.headers.get("Content-Length") or -1)
+            if n < 0 or n > MAX_BODY:  # refuse before reading: a 10-minute 16 kHz WAV is ~20 MB
+                return self.reply(413, {"error": "body too large or length missing"})
+            f = fields(self.headers, self.rfile.read(n))
             lang = (f.get("language") or b"auto").decode()
             temp = float((f.get("temperature") or b"0").decode())
             with LOCK:

@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
+import { cappedForm, isTooLarge } from '../../src/lib/capped-body';
 import type { Language } from './types';
 import { serverTranscribe } from './whisper-server';
 
@@ -44,7 +45,8 @@ export async function handle(req: IncomingMessage, token: string): Promise<{ sta
   if (req.method !== 'POST' || url.pathname !== '/v1/audio/transcriptions') return { status: 404, body: { error: 'not found' } };
   if (Number(req.headers['content-length'] ?? 0) > MAX_BYTES) return { status: 413, body: { error: 'too large' } };
   try {
-    const form = await new Request('http://x/', { method: 'POST', headers: { 'content-type': String(req.headers['content-type'] ?? '') }, body: Readable.toWeb(req) as ReadableStream, duplex: 'half' } as RequestInit).formData();
+    // Capped while it streams: Content-Length above is only a courtesy check, a chunked request has none.
+    const form = await cappedForm(new Request('http://x/', { method: 'POST', headers: { 'content-type': String(req.headers['content-type'] ?? '') }, body: Readable.toWeb(req) as ReadableStream, duplex: 'half' } as RequestInit), MAX_BYTES + 1024 * 1024);
     const file = form.get('file');
     if (!(file instanceof Blob)) return { status: 400, body: { error: 'file is required' } };
     const wav = await toWav(Buffer.from(await file.arrayBuffer()));
@@ -59,6 +61,7 @@ export async function handle(req: IncomingMessage, token: string): Promise<{ sta
       },
     };
   } catch (e) {
+    if (isTooLarge(e)) return { status: 413, body: { error: 'too large' } };
     return { status: 500, body: { error: `speech failed: ${(e as Error).message.slice(0, 120)}` } };
   }
 }

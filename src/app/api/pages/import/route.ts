@@ -7,6 +7,7 @@
  * "Name_all.csv" twin of "Name.csv" is skipped.
  */
 import { z } from "zod";
+import { cappedForm, isTooLarge } from "@/lib/capped-body";
 import { MAX_UPLOAD_BYTES } from "@/lib/files";
 import { filesToTree } from "@/lib/md-tree";
 import { instantiatePages } from "@/lib/page-templates";
@@ -22,25 +23,33 @@ import { MAX_IMPORT_SHEETS } from "@/lib/import-types";
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 const MAX_PAGES = 500;
+const MAX_BODY = MAX_UPLOAD_BYTES + 64 * 1024; // the file plus the form fields
+const TOO_BIG = `Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`;
+const MAX_ZIP_RATIO = 100; // unpacked size over zip size: text compresses well, a zip bomb far more
 const text = (d: Uint8Array) => new TextDecoder().decode(d);
 
 export async function POST(request: Request) {
-  if (Number(request.headers.get("content-length")) > MAX_UPLOAD_BYTES + 64 * 1024) return fail(413, `Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
-  const form = await request.formData().catch(() => null);
+  const user = await getCurrentUser(); // signed in before any body is read
+  if (Number(request.headers.get("content-length")) > MAX_BODY) return fail(413, TOO_BIG);
+  let form: FormData | null = null;
+  try {
+    form = await cappedForm(request, MAX_BODY);
+  } catch (e) {
+    if (isTooLarge(e)) return fail(413, TOO_BIG);
+  }
   const file = form?.get("file");
   if (!(file instanceof File) || !file.size) return fail(400, "Choose a .md or .zip file to import.");
-  if (file.size > MAX_UPLOAD_BYTES) return fail(413, `Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
+  if (file.size > MAX_UPLOAD_BYTES) return fail(413, TOO_BIG);
   const target = z.object({ parentId: z.uuid().nullable(), teamspaceId: z.uuid().nullable() }).safeParse({ parentId: form!.get("parentId") || null, teamspaceId: form!.get("teamspaceId") || null });
   if (!target.success) return fail(400, "That destination isn't valid.");
   try {
-    const user = await getCurrentUser();
     const home = await resolveHome(user, target.data);
     const bytes = new Uint8Array(await file.arrayBuffer());
     const isZip = /\.zip$/i.test(file.name) || (bytes[0] === 0x50 && bytes[1] === 0x4b);
     let entries: { name: string; data: Uint8Array }[];
     if (isZip) {
       try {
-        entries = readZip(bytes);
+        entries = readZip(bytes, { maxRatio: MAX_ZIP_RATIO });
       } catch (e) {
         return fail(400, (e as Error).message);
       }

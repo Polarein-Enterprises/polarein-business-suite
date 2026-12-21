@@ -4,6 +4,7 @@
  * iPhone HEIC/HEIF photos are stored as JPEG named <name>.jpg (src/server/heic.ts).
  */
 import { z } from "zod";
+import { cappedForm, isTooLarge } from "@/lib/capped-body";
 import { cleanName, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
 import { saveFile } from "@/server/files";
 import { normalizeImage } from "@/server/heic";
@@ -12,13 +13,20 @@ import { getCurrentUser } from "@/server/session";
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 const TOO_BIG = `Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`;
+const MAX_BODY = MAX_UPLOAD_BYTES + 64 * 1024; // the file plus the form fields
 const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION: 400, CONFLICT: 409, LIMIT: 413 } as const;
 
 export async function POST(request: Request) {
-  // ponytail: formData() buffers the whole body in memory; the Content-Length check stops honest oversize
-  // uploads first. Stream to disk (busboy) if the limit grows well past 25 MB.
-  if (Number(request.headers.get("content-length")) > MAX_UPLOAD_BYTES + 64 * 1024) return fail(413, TOO_BIG);
-  const form = await request.formData().catch(() => null);
+  // ponytail: the body is buffered in memory (capped while it streams, so a chunked request can't skip the limit).
+  // Stream to disk (busboy) if the limit grows well past 25 MB. Signed-in first: nobody unknown gets a byte read.
+  const user = await getCurrentUser();
+  if (Number(request.headers.get("content-length")) > MAX_BODY) return fail(413, TOO_BIG);
+  let form: FormData | null = null;
+  try {
+    form = await cappedForm(request, MAX_BODY);
+  } catch (e) {
+    if (isTooLarge(e)) return fail(413, TOO_BIG);
+  }
   const file = form?.get("file");
   if (!(file instanceof File)) return fail(400, "Choose a file to upload.");
   if (file.size > MAX_UPLOAD_BYTES) return fail(413, TOO_BIG);
@@ -27,7 +35,6 @@ export async function POST(request: Request) {
   if (!pageId.success) return fail(400, "That page id isn't valid.");
 
   try {
-    const user = await getCurrentUser();
     const bytes = new Uint8Array(await file.arrayBuffer());
     const upload = await normalizeImage({ bytes, name: cleanName(file.name), mime: resolveMime(bytes, file.type) }).catch(() => null);
     if (!upload) return fail(400, "Couldn't read this HEIC photo. Export it as JPEG and try again.");
