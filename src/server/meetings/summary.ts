@@ -563,7 +563,7 @@ export async function listTaskTargets(user: User) {
     const lvl = await pageLevel(user, r.t.tableId);
     if (!lvl?.level) continue;
     const props = await loadProps(db as never, r.t.tableId);
-    out.push({ ...r.t, tableTitle: r.table, canAdd: ["edit", "full"].includes(lvl.level), problems: mappingProblems(r.t.fieldMap, props), props: props.map((p) => ({ id: p.id, name: p.name, type: p.type })) });
+    out.push({ ...r.t, tableTitle: r.table, canManage: isAdmin(user) || r.t.createdBy === user.id, canSetDefault: isAdmin(user), canAdd: ["edit", "full"].includes(lvl.level), problems: mappingProblems(r.t.fieldMap, props), props: props.map((p) => ({ id: p.id, name: p.name, type: p.type })) });
   }
   return out;
 }

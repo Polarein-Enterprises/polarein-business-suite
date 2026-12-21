@@ -37,7 +37,7 @@ export type TemplateRow = {
   defaultAttendeeIds: string[];
   useCount: number;
 };
-export type TargetRow = { id: string; name: string; tableId: string; tableTitle: string; fieldMap: TaskFieldMap; isDefault: boolean; canAdd: boolean; problems: string[] };
+export type TargetRow = { id: string; name: string; tableId: string; tableTitle: string; fieldMap: TaskFieldMap; isDefault: boolean; canAdd: boolean; canManage: boolean; canSetDefault: boolean; problems: string[] };
 type AudioDue = {
   due: { id: string; meetingId: string; title: string; owner: string; heldAt: string | null; deleteAfter: string | null; bytes: number; error: string | null; confirmed: boolean }[];
   totalBytes: number;
@@ -81,6 +81,7 @@ export function MeetingSettingsPage({
   templates,
   people,
   targets,
+  canSetDefaultTarget,
   audio,
 }: {
   canManage: boolean;
@@ -89,6 +90,8 @@ export function MeetingSettingsPage({
   templates: TemplateRow[];
   people: { id: string; name: string; email?: string }[];
   targets: TargetRow[];
+  /** Owners and admins: may set the default destination (the first one added becomes it). */
+  canSetDefaultTarget: boolean;
   audio: AudioDue | null;
 }) {
   const [v, setV] = useState(settings);
@@ -272,7 +275,7 @@ export function MeetingSettingsPage({
 
       {audio ? <AudioDueList audio={audio} /> : null}
       <MeetingTemplates templates={templates} people={people} targets={targets} />
-      <TaskTargets targets={targets} />
+      <TaskTargets targets={targets} canSetDefault={canSetDefaultTarget} />
     </div>
   );
 }

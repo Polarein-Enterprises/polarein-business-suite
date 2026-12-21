@@ -34,12 +34,12 @@ const FIXED_TYPES = ["status", "select", "checkbox"];
 export type Draft = { id?: string; name: string; tableId: string; fieldMap: TaskFieldMap; isDefault: boolean };
 
 /**
- * The server decides who may change what (src/server/meetings/summary.ts: anyone adds; the creator or an owner/admin edits and
- * removes; only owners/admins set the default) and sends it per row. A missing flag means "not told": show the action, the server still refuses.
+ * The server decides who may change what (src/server/meetings/summary.ts listTaskTargets: anyone adds; the creator or an
+ * owner/admin edits and removes; only owners/admins set the default). The flags come with every row; none means none.
  */
-type Row = TargetRow & { canManage?: boolean; canSetDefault?: boolean };
+type Row = TargetRow;
 
-export function TaskTargets({ targets, canSetDefault = true }: { targets: Row[]; canSetDefault?: boolean }) {
+export function TaskTargets({ targets, canSetDefault }: { targets: Row[]; canSetDefault: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [editing, setEditing] = useState<Draft | null>(null);
@@ -79,7 +79,7 @@ export function TaskTargets({ targets, canSetDefault = true }: { targets: Row[];
                 ))}
                 {t.canAdd ? null : <span className="text-ink-3">You can’t add rows to this table.</span>}
               </div>
-              {t.canManage === false ? null : (
+              {!t.canManage ? null : (
                 <DM.Root>
                   <DM.Trigger asChild>
                     <IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />
@@ -89,7 +89,7 @@ export function TaskTargets({ targets, canSetDefault = true }: { targets: Row[];
                       <DM.Item className={itemClass} disabled={!t.canAdd} onSelect={() => setEditing(draftOf(t))}>
                         Edit…
                       </DM.Item>
-                      {t.isDefault || t.canSetDefault === false ? null : (
+                      {t.isDefault || !t.canSetDefault ? null : (
                         <DM.Item className={itemClass} disabled={!t.canAdd || t.problems.length > 0} onSelect={() => act(() => saveTaskTarget({ ...draftOf(t), isDefault: true }))}>
                           Make default
                         </DM.Item>
@@ -114,7 +114,7 @@ export function TaskTargets({ targets, canSetDefault = true }: { targets: Row[];
         </Button>
       </div>
 
-      {editing ? <TargetDialog draft={editing} canSetDefault={editing.id ? targets.find((t) => t.id === editing.id)?.canSetDefault !== false : canSetDefault} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
+      {editing ? <TargetDialog draft={editing} canSetDefault={editing.id ? Boolean(targets.find((t) => t.id === editing.id)?.canSetDefault) : canSetDefault} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
       {deleting ? (
         <Dialog
           open

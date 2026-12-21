@@ -84,9 +84,3 @@ export async function createWorkspace(input: string): Promise<AuthReply> {
   });
   return switchWorkspace(id);
 }
-
-/** Whether to offer "Create organisation" (same rule as createWorkspace, which enforces it). */
-export async function canCreateOrganisations(): Promise<boolean> {
-  const email = await getSignedInEmail();
-  return email ? (await organisationCreation(email)).ok : false;
-}
