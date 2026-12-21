@@ -1,0 +1,378 @@
+/*
+ * 7.4 CA-4: create, read, change, move and delete Google events as the signed-in person (PBS-7.4.4). Plain functions with
+ * injectable Google access (`deps`), so tests run against a fake and no mail leaves. The server actions in
+ * ../calendar-event-actions.ts wrap these in calendarAction() and zod.
+ *
+ * Rules kept here:
+ * - Only calendars the CALLER owns (google_calendars.user_id) are touched, checked on every call; writing needs access_role
+ *   owner or writer and never a push calendar. Another person's rows are never read.
+ * - Google is always called with sendUpdates=none. Invitations, updates and cancellations leave from the organiser's own
+ *   Gmail (decision Q2), through src/server/meetings/invite.ts. A mail failure is a warning; it never undoes the event.
+ * - Times go to Google as wall time plus the zone's name (src/lib/calendar/event-body.ts).
+ */
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { zonedToUtc } from "../../lib/reminders";
+import { createBody, createEventSchema, meetPending, meetUrl, patchBody, patchEventSchema, wallTime, type EventPatch, type CreateEventInput, type GEvent, type Scope } from "../../lib/calendar/event-body";
+import { resolveTimezone } from "../../lib/calendar/tz";
+import type { MoveInput } from "../../lib/calendar/contracts";
+import { db, schema } from "../db";
+import { MeetingError, workspaceMeta } from "../meetings/core";
+import { buildInviteRaw, type Invite } from "../meetings/invite";
+import { GMAIL_SEND_SCOPE, type PlatformCtx } from "../meetings/platforms";
+import type { CalendarUser } from "./action";
+import { calendarFetch, GoogleUnavailable, type CalendarFetchDeps } from "./google";
+
+const { googleCalendars: gc, calendarEvents: ce, userConnections: uc } = schema;
+type CalRow = typeof gc.$inferSelect;
+type EvRow = typeof ce.$inferSelect;
+
+export type EventDeps = {
+  /** Fake fetch, sleep and token for calendarFetch. */
+  cf?: CalendarFetchDeps;
+  sleep?: (ms: number) => Promise<void>;
+  /** Sends one invitation mail from the organiser's Gmail; returns a warning text on failure. Default: Gmail through calendarFetch. */
+  sendMail?: (ctx: PlatformCtx, raw: string) => Promise<string | null>;
+};
+
+export type EventView = {
+  id: string;
+  calendarId: string;
+  calendarName: string;
+  googleEventId: string;
+  recurring: boolean;
+  title: string;
+  description: string | null;
+  location: string | null;
+  allDay: boolean;
+  /** An instant (ISO, UTC) for timed events, a date for all-day (end exclusive). */
+  start: string;
+  end: string;
+  timeZone: string;
+  guests: { email: string; name?: string; response?: string; organizer?: boolean; resource?: boolean }[];
+  organizerEmail: string | null;
+  isOrganizer: boolean;
+  conferenceUrl: string | null;
+  htmlLink: string;
+  canEdit: boolean;
+  readOnlyReason: string | null;
+  etag: string;
+  myResponse: EvRow["myResponse"];
+  createdInApp: boolean;
+};
+export type EventResult = { event: EventView; warning?: string; meetPending?: boolean };
+
+export const ctxOf = (u: CalendarUser): PlatformCtx => ({ workspaceId: u.workspaceId, userId: u.id, email: u.email });
+export async function zoneOf(u: CalendarUser) {
+  return resolveTimezone(u.settings["general.timezone"], (await workspaceMeta(u.workspaceId)).timeZone);
+}
+
+const GONE = "This event doesn't exist or you can't open it.";
+const eid = encodeURIComponent;
+
+/* Ownership ---------------------------------------------------------------------------------------------------------- */
+
+/** The caller's own calendar. `write` also needs owner/writer and a non-push calendar. */
+export async function ownCalendar(u: CalendarUser, calendarId: string, write: boolean): Promise<CalRow> {
+  const [cal] = await db.select().from(gc).where(and(eq(gc.id, calendarId), eq(gc.userId, u.id), eq(gc.workspaceId, u.workspaceId), isNull(gc.deletedAt)));
+  if (!cal) throw new MeetingError("NOT_FOUND", GONE);
+  if (write && (cal.isPushCalendar || (cal.accessRole !== "owner" && cal.accessRole !== "writer"))) throw new MeetingError("FORBIDDEN", "You can't add or change events on this calendar.");
+  return cal;
+}
+
+async function ownEvent(u: CalendarUser, ref: { calendarId: string; eventId: string }, write: boolean) {
+  const cal = await ownCalendar(u, ref.calendarId, write);
+  const [ev] = await db.select().from(ce).where(and(eq(ce.id, ref.eventId), eq(ce.calendarId, cal.id), isNull(ce.deletedAt)));
+  if (!ev) throw new MeetingError("NOT_FOUND", GONE);
+  return { cal, ev };
+}
+
+/* Google rows ------------------------------------------------------------------------------------------------------- */
+
+const RESPONSE: Record<string, EvRow["myResponse"]> = { needsAction: "needs_action", accepted: "accepted", declined: "declined", tentative: "tentative" };
+
+function rowValues(u: CalendarUser, cal: CalRow, e: GEvent, createdInApp: boolean) {
+  const allDay = Boolean(e.start?.date);
+  const zone = e.start?.timeZone ?? cal.timeZone;
+  const at = (t: GEvent["start"]) => (t?.dateTime ? new Date(t.dateTime) : zonedToUtc(`${t?.date}T00:00`, cal.timeZone) ?? new Date(NaN));
+  const startsAt = at(e.start);
+  const endsAt = e.end ? at(e.end) : startsAt;
+  const self = e.attendees?.find((a) => a.self);
+  const organizerSelf = Boolean(e.organizer?.self) || (e.organizer?.email ?? "").toLowerCase() === cal.googleId.toLowerCase();
+  const writable = (cal.accessRole === "owner" || cal.accessRole === "writer") && !cal.isPushCalendar;
+  return {
+    workspaceId: u.workspaceId,
+    calendarId: cal.id,
+    googleEventId: e.id,
+    icalUid: e.iCalUID ?? null,
+    recurringEventId: e.recurringEventId ?? null,
+    title: e.summary ?? "",
+    description: e.description ?? null,
+    location: e.location ?? null,
+    isAllDay: allDay,
+    startsAt,
+    endsAt: endsAt < startsAt ? startsAt : endsAt,
+    startDate: allDay ? e.start!.date! : null,
+    endDate: allDay ? (e.end?.date ?? e.start!.date!) : null,
+    timeZone: zone,
+    status: e.status === "tentative" ? ("tentative" as const) : ("confirmed" as const),
+    myResponse: self?.responseStatus ? (RESPONSE[self.responseStatus] ?? "none") : "none",
+    attendees: (e.attendees ?? []).map((a) => ({ email: a.email, name: a.displayName, response: a.responseStatus, optional: a.optional, organizer: a.organizer, self: a.self, resource: a.resource })),
+    organizerEmail: e.organizer?.email ?? null,
+    creatorEmail: e.creator?.email ?? null,
+    conferenceUrl: meetUrl(e),
+    htmlLink: e.htmlLink ?? "",
+    visibility: e.visibility ?? "default",
+    colorId: e.colorId ?? null,
+    canEdit: writable && (organizerSelf || !e.attendees?.length || Boolean(e.guestsCanModify)),
+    createdInApp,
+    etag: e.etag ?? "",
+    googleUpdatedAt: e.updated ? new Date(e.updated) : new Date(),
+    deletedAt: null,
+  };
+}
+
+async function upsert(u: CalendarUser, cal: CalRow, e: GEvent, createdInApp = false): Promise<EvRow> {
+  const v = rowValues(u, cal, e, createdInApp);
+  const { createdInApp: _keep, calendarId: _c, googleEventId: _g, workspaceId: _w, ...update } = v;
+  const [row] = await db
+    .insert(ce)
+    .values(v)
+    .onConflictDoUpdate({ target: [ce.calendarId, ce.googleEventId], set: { ...update, ...(createdInApp ? { createdInApp } : {}), updatedAt: new Date() } })
+    .returning();
+  return row;
+}
+
+/** The caller organised it: Google lists them as organiser, or the organiser is the calendar itself, or nobody was invited. */
+const isOrganizer = (cal: Pick<CalRow, "googleId">, r: EvRow) => r.attendees.some((a) => a.organizer && a.self) || r.organizerEmail?.toLowerCase() === cal.googleId.toLowerCase() || !r.attendees.length;
+
+export function viewOf(cal: Pick<CalRow, "id" | "name" | "googleId" | "accessRole" | "isPushCalendar">, r: EvRow): EventView {
+  const organizer = r.attendees.find((a) => a.organizer);
+  const who = organizer?.name ?? r.organizerEmail;
+  return {
+    id: r.id,
+    calendarId: cal.id,
+    calendarName: cal.name,
+    googleEventId: r.googleEventId,
+    recurring: Boolean(r.recurringEventId),
+    title: r.title,
+    description: r.description,
+    location: r.location,
+    allDay: r.isAllDay,
+    start: r.isAllDay ? r.startDate! : r.startsAt.toISOString(),
+    end: r.isAllDay ? r.endDate! : r.endsAt.toISOString(),
+    timeZone: r.timeZone,
+    guests: r.attendees.filter((a) => !a.self || r.attendees.length > 1).map((a) => ({ email: a.email, name: a.name, response: a.response, organizer: a.organizer, resource: a.resource })),
+    organizerEmail: r.organizerEmail,
+    isOrganizer: isOrganizer(cal, r),
+    conferenceUrl: r.conferenceUrl,
+    htmlLink: r.htmlLink,
+    canEdit: r.canEdit,
+    readOnlyReason: r.canEdit ? null : cal.accessRole === "reader" || cal.accessRole === "free_busy_reader" || cal.isPushCalendar ? "This calendar is read-only." : who ? `Only ${who}, who organised this, can change it.` : "Only the organiser can change this event.",
+    etag: r.etag,
+    myResponse: r.myResponse,
+    createdInApp: r.createdInApp,
+  };
+}
+
+/* Google calls ------------------------------------------------------------------------------------------------------ */
+
+const calPath = (cal: CalRow) => `/calendars/${eid(cal.googleId)}/events`;
+
+async function readJson<T>(res: Response): Promise<T | null> {
+  return (await res.json().catch(() => null)) as T | null;
+}
+
+/** A failed answer from Google, in plain words (logic 7); nothing is written. */
+function refused(res: Response): MeetingError {
+  if (res.status === 403) return new MeetingError("FORBIDDEN", "Google doesn't let you change this event.");
+  if (res.status === 404 || res.status === 410) return new MeetingError("NOT_FOUND", GONE);
+  if (res.status === 400) return new MeetingError("VALIDATION", "Google didn't accept the event. Check a guest's email address and the times.");
+  return new MeetingError("VALIDATION", "Google Calendar did not answer. Your event was not saved. Try again.");
+}
+
+async function getGoogle(ctx: PlatformCtx, cal: CalRow, id: string, deps: EventDeps): Promise<GEvent | null> {
+  const r = await calendarFetch(ctx, `${calPath(cal)}/${eid(id)}`, {}, deps.cf);
+  if (r.status === 404 || r.status === 410) return null;
+  if (!r.ok) throw refused(r);
+  return readJson<GEvent>(r);
+}
+
+/* Mail from the organiser's Gmail ------------------------------------------------------------------------------------ */
+
+async function ownConnection(u: CalendarUser) {
+  const [c] = await db.select().from(uc).where(and(eq(uc.userId, u.id), eq(uc.workspaceId, u.workspaceId), eq(uc.provider, "google")));
+  return c ?? null;
+}
+export const canSendMail = async (u: CalendarUser) => Boolean((await ownConnection(u))?.scopes.includes(GMAIL_SEND_SCOPE));
+
+const defaultSend = (deps: EventDeps) => async (ctx: PlatformCtx, raw: string): Promise<string | null> => {
+  const r = await calendarFetch(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", json: { raw } }, deps.cf);
+  return r.ok ? null : "Gmail couldn't send the invitations.";
+};
+
+/** One REQUEST (new or updated) or CANCEL mail to the guests, from the organiser's own Gmail. Returns a warning, never throws. */
+async function mailGuests(u: CalendarUser, e: GEvent, method: Invite["method"], timeZone: string, deps: EventDeps): Promise<string | undefined> {
+  const to = (e.attendees ?? []).filter((a) => !a.self && !a.organizer && !a.resource).map((a) => a.email);
+  if (!to.length || !e.start || !e.end) return undefined;
+  const conn = await ownConnection(u);
+  if (!conn?.scopes.includes(GMAIL_SEND_SCOPE)) return "Guests weren't emailed. Reconnect Google to send invitations from your email.";
+  const at = (t: NonNullable<GEvent["start"]>) => (t.dateTime ? new Date(t.dateTime) : new Date(`${t.date}T00:00:00Z`));
+  try {
+    const raw = buildInviteRaw({ method, uid: e.iCalUID ?? e.id, sequence: (e.sequence ?? 0) + (method === "REQUEST" ? 0 : 1), from: conn.accountEmail ?? u.email, to, title: e.summary || "(No title)", startsAt: at(e.start), endsAt: at(e.end), timeZone, meetUrl: meetUrl(e), agenda: e.description ?? null });
+    const warn = await (deps.sendMail ?? defaultSend(deps))(ctxOf(u), raw);
+    return warn ?? undefined;
+  } catch {
+    return "Guests weren't emailed. Gmail couldn't be reached.";
+  }
+}
+
+/* Create ------------------------------------------------------------------------------------------------------------ */
+
+export async function createEvent(u: CalendarUser, raw: CreateEventInput, deps: EventDeps = {}): Promise<EventResult> {
+  const input = createEventSchema.parse(raw);
+  const cal = await ownCalendar(u, input.calendarId, true);
+  const zone = await zoneOf(u);
+  const ctx = ctxOf(u);
+  const res = await calendarFetch(ctx, `${calPath(cal)}?conferenceDataVersion=1&sendUpdates=none`, { method: "POST", json: createBody(input, zone) }, deps.cf);
+  let g: GEvent | null;
+  let fresh = true;
+  if (res.status === 409) {
+    // Save pressed twice or the browser retried: the event is already there, so read it instead of making another (logic 1).
+    fresh = false;
+    g = await getGoogle(ctx, cal, input.requestId, deps);
+    if (!g) throw refused(res);
+  } else if (!res.ok) {
+    throw refused(res);
+  } else {
+    g = await readJson<GEvent>(res);
+  }
+  if (!g) throw new GoogleUnavailable();
+  // Meet can finish a moment after insert: read again up to 3 times, a second apart (logic 5).
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let n = 0; n < 3 && input.addMeet && !meetUrl(g) && meetPending(g); n++) {
+    await sleep(1000);
+    g = (await getGoogle(ctx, cal, input.requestId, deps)) ?? g;
+  }
+  const row = await upsert(u, cal, g, true);
+  const warning = fresh && input.guests.length ? await mailGuests(u, g, "REQUEST", zone, deps) : undefined;
+  return { event: viewOf(cal, row), ...(warning ? { warning } : {}), ...(input.addMeet && !row.conferenceUrl ? { meetPending: true } : {}) };
+}
+
+/* Read -------------------------------------------------------------------------------------------------------------- */
+
+export async function getEvent(u: CalendarUser, ref: { calendarId: string; eventId: string }): Promise<EventView> {
+  const { cal, ev } = await ownEvent(u, ref, false);
+  return viewOf(cal, ev);
+}
+
+/* Change ------------------------------------------------------------------------------------------------------------ */
+
+const conflict = () => new MeetingError("CONFLICT", "This event changed in Google while you were editing. Your changes were not saved. Review the new version.");
+
+/** Series master for "All events": the event id Google patches, and its etag from a fresh read. */
+async function target(ctx: PlatformCtx, cal: CalRow, ev: EvRow, scope: Scope, deps: EventDeps): Promise<{ id: string; etag?: string; master: GEvent | null }> {
+  if (scope === "all" && ev.recurringEventId) {
+    const master = await getGoogle(ctx, cal, ev.recurringEventId, deps);
+    if (!master) throw new MeetingError("NOT_FOUND", GONE);
+    return { id: master.id, etag: master.etag, master };
+  }
+  return { id: ev.googleEventId, master: null };
+}
+
+/** After a patch: cache the answer; a 412 re-reads the event into the cache and says CONFLICT (logic 12). */
+async function sendPatch(u: CalendarUser, cal: CalRow, ev: EvRow, id: string, body: Record<string, unknown>, etag: string | undefined, scope: Scope, deps: EventDeps) {
+  const ctx = ctxOf(u);
+  const res = await calendarFetch(ctx, `${calPath(cal)}/${eid(id)}?conferenceDataVersion=1&sendUpdates=none`, { method: "PATCH", json: body, headers: etag ? { "If-Match": etag } : undefined }, deps.cf);
+  if (res.status === 412) {
+    const fresh = await getGoogle(ctx, cal, ev.googleEventId, deps);
+    if (fresh) await upsert(u, cal, fresh);
+    throw conflict();
+  }
+  if (!res.ok) throw refused(res);
+  const g = await readJson<GEvent>(res);
+  if (!g) throw new GoogleUnavailable();
+  if (scope === "all" && ev.recurringEventId) {
+    // Every cached occurrence is stale now: have the calendar re-read at the next sync tick, and re-read this occurrence at once.
+    await db.update(gc).set({ lastSyncedAt: null, updatedAt: new Date() }).where(eq(gc.id, cal.id));
+    const occ = await getGoogle(ctx, cal, ev.googleEventId, deps);
+    return { g: occ ?? g, mailed: g };
+  }
+  return { g, mailed: g };
+}
+
+const curOf = (r: EvRow) => ({ title: r.title, description: r.description, location: r.location, guests: r.attendees.filter((a) => !a.organizer && !a.self).map((a) => a.email.toLowerCase()), allDay: r.isAllDay, start: r.isAllDay ? r.startDate! : r.startsAt.toISOString(), end: r.isAllDay ? r.endDate! : r.endsAt.toISOString() });
+
+export async function updateEvent(u: CalendarUser, ref: { calendarId: string; eventId: string }, rawPatch: EventPatch, scope: Scope, etag: string | undefined, deps: EventDeps = {}): Promise<EventResult> {
+  const patch = patchEventSchema.parse(rawPatch);
+  const { cal, ev } = await ownEvent(u, ref, true);
+  if (!ev.canEdit) throw new MeetingError("FORBIDDEN", "You can't change this event.");
+  const zone = await zoneOf(u);
+  const body = patchBody(patch, curOf(ev), zone, ev.googleEventId.slice(0, 30));
+  if (!Object.keys(body).length) return { event: viewOf(cal, ev) };
+  const ctx = ctxOf(u);
+  const t = await target(ctx, cal, ev, scope, deps);
+  // A series patch changes the master; its own start/end are not the occurrence's, so a time change on "All events" is moved by the difference.
+  const { g, mailed } = await sendPatch(u, cal, ev, t.id, t.master && (body.start || body.end) ? seriesTime(body, ev, t.master, cal) : body, t.etag ?? etag ?? ev.etag, scope, deps);
+  const row = await upsert(u, cal, g);
+  const timeOrText = "summary" in body || "start" in body || "location" in body || "attendees" in body;
+  const warning = timeOrText && !row.recurringEventId ? await mailGuests(u, mailed, "REQUEST", zone, deps) : undefined;
+  return { event: viewOf(cal, row), ...(warning ? { warning } : {}) };
+}
+
+/** The same shift the person made to one occurrence, applied to the series master (which keeps its own date). */
+function seriesTime(body: Record<string, unknown>, ev: EvRow, master: GEvent, cal: CalRow): Record<string, unknown> {
+  type T = { date?: string; dateTime?: string; timeZone?: string };
+  const zone = master.start?.timeZone ?? cal.timeZone;
+  const shift = (t: T | undefined, m: GEvent["start"], was: number): T | undefined => {
+    if (!t || !m) return t;
+    if (t.date) return m.date ? { date: new Date(Date.parse(m.date) + Date.parse(t.date) - was).toISOString().slice(0, 10) } : t;
+    if (!m.dateTime) return t;
+    const now = zonedToUtc(t.dateTime!.slice(0, 16), t.timeZone ?? zone)?.getTime() ?? NaN;
+    return { dateTime: wallTime(Date.parse(m.dateTime) + now - was, zone), timeZone: zone };
+  };
+  const out = { ...body };
+  if (out.start) out.start = shift(out.start as T, master.start, ev.isAllDay ? Date.parse(ev.startDate!) : ev.startsAt.getTime());
+  if (out.end) out.end = shift(out.end as T, master.end, ev.isAllDay ? Date.parse(ev.endDate!) : ev.endsAt.getTime());
+  return out;
+}
+
+/** Drag, resize or Change date (decision Q4). `previous` must still match the cache, or CONFLICT (nothing changes). */
+export async function moveEvent(u: CalendarUser, ref: { calendarId: string; eventId: string }, move: MoveInput, scope: Scope, deps: EventDeps = {}): Promise<EventResult> {
+  const { ev } = await ownEvent(u, ref, true);
+  if (!ev.canEdit) throw new MeetingError("FORBIDDEN", "You can't change this event.");
+  const cur = curOf(ev);
+  const same = (a: { start: string; end: string | null; allDay: boolean }) => a.allDay === cur.allDay && (a.allDay ? a.start === cur.start && (a.end ?? "") === cur.end : Date.parse(a.start) === Date.parse(cur.start) && Date.parse(a.end ?? a.start) === Date.parse(cur.end));
+  if (!same(move.previous)) throw new MeetingError("CONFLICT", "This event changed while you were moving it. Nothing was moved.");
+  const end = move.end ?? (move.allDay ? nextDay(move.start) : new Date(Date.parse(move.start) + (ev.endsAt.getTime() - ev.startsAt.getTime())).toISOString());
+  return updateEvent(u, ref, { when: { allDay: move.allDay, start: move.start, end } }, scope, undefined, deps);
+}
+const nextDay = (d: string) => new Date(Date.parse(d) + 86_400_000).toISOString().slice(0, 10);
+
+/* Delete ------------------------------------------------------------------------------------------------------------ */
+
+/** Logic 14. Someone else's event is removed from the person's own calendar only. "Send" mails a CANCEL from the organiser's Gmail (decision 15). */
+export async function deleteEvent(u: CalendarUser, ref: { calendarId: string; eventId: string }, scope: Scope, sendCancellation: boolean, deps: EventDeps = {}): Promise<{ warning?: string }> {
+  const { cal, ev } = await ownEvent(u, ref, true);
+  const ctx = ctxOf(u);
+  const hasGuests = ev.attendees.some((a) => !a.self && !a.organizer && !a.resource);
+  const organiser = isOrganizer(cal, ev);
+  if (sendCancellation && organiser && hasGuests && !(await canSendMail(u))) throw new MeetingError("VALIDATION", "Reconnect Google to send cancellations from your email.");
+  const id = scope === "all" && ev.recurringEventId ? ev.recurringEventId : ev.googleEventId;
+  const res = await calendarFetch(ctx, `${calPath(cal)}/${eid(id)}?sendUpdates=none`, { method: "DELETE" }, deps.cf);
+  if (!res.ok && res.status !== 404 && res.status !== 410) throw refused(res);
+  const now = new Date();
+  await db.update(ce).set({ deletedAt: now, updatedAt: now }).where(and(eq(ce.calendarId, cal.id), isNull(ce.deletedAt), id === ev.googleEventId ? eq(ce.googleEventId, id) : or(eq(ce.googleEventId, id), eq(ce.recurringEventId, id))));
+  if (!(sendCancellation && organiser && hasGuests)) return {};
+  const g: GEvent = { id: ev.googleEventId, iCalUID: ev.icalUid ?? undefined, summary: ev.title, description: ev.description ?? undefined, start: { dateTime: ev.startsAt.toISOString() }, end: { dateTime: ev.endsAt.toISOString() }, attendees: ev.attendees, hangoutLink: ev.conferenceUrl ?? undefined };
+  const warning = await mailGuests(u, g, "CANCEL", ev.timeZone, deps);
+  return warning ? { warning } : {};
+}
+
+/* Quick create ------------------------------------------------------------------------------------------------------ */
+
+/** The calendar new events go to: the person's default if they still can write to it, else their primary, else the first writable one. */
+export async function defaultCalendar(u: CalendarUser): Promise<CalRow | null> {
+  const writable = await db.select().from(gc).where(and(eq(gc.userId, u.id), eq(gc.workspaceId, u.workspaceId), isNull(gc.deletedAt), eq(gc.isPushCalendar, false), inArray(gc.accessRole, ["owner", "writer"])));
+  const [prefs] = await db.select().from(schema.calendarPrefs).where(eq(schema.calendarPrefs.userId, u.id));
+  return writable.find((c) => c.id === prefs?.defaultEventCalendarId) ?? writable.find((c) => c.isPrimary) ?? writable[0] ?? null;
+}
