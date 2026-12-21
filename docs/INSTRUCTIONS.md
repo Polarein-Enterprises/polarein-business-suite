@@ -319,12 +319,11 @@ Claude chose each default below without asking. Aman should confirm or change ea
 
 ## 16. Decisions on 21 Dec 2026
 
-- **21 Dec 2026, in chat (agents):** every agent runs on Sonnet at medium effort. This replaces the 18 Dec "low efforts" rule.
+- **21 Dec 2026, in chat (agents):** coding agents run on Sonnet at medium effort; documentation agents run on Haiku at medium effort. This replaces the 18 Dec "low efforts" rule.
 - **21 Dec 2026, in chat (7.4):** the answers to the build plan's questions and the design questions are in `docs/spec/7.4-decisions.md`. Where that file and the plan differ, the file wins.
 - **21 Dec 2026, in chat (organisations):** creating an organisation defaults to owners and admins. Settings ▸ Security can change it; guests never create one.
 - **21 Dec 2026, in chat (meetings):** the audio retention controls are removed from the UI. Audio is deleted after transcription.
 - **21 Dec 2026, in chat (git):** a push needs Aman's approval for each branch.
-- **21 Dec 2026, in chat (agents, correction):** coding agents run on Sonnet at medium effort, and documentation agents run on Haiku at medium effort. This corrects the first agents line above, which names Sonnet for every agent.
 - **21 Dec 2026, in chat (sign-in):** sign-in emails are sent only through the platform mailer.
 - **21 Dec 2026, in chat (keys):** Google and AI environment keys are shared by all organisations.
 - **21 Dec 2026, in chat (formulas):** formula regex patterns are capped at 200 characters.
