@@ -113,6 +113,8 @@ function SearchRow() {
 
 /** Which app a path belongs to (Meetings and Calendar own their subpaths; everything else is Workspace). */
 const appOf = (pathname: string) => APPS.find((a) => a.href !== "/" && isActive(pathname, a.href)) ?? APPS[0];
+/** Guests have no Calendar and no My day (7.4 decisions 10 and 18); the server refuses them too, this only hides the doors. */
+const appsFor = (guest: boolean) => (guest ? APPS.filter((a) => a.href !== "/calendar") : APPS);
 const LAST_KEY = "pbs:last-app-path";
 const MotionLink = motion.create(Link);
 
@@ -121,7 +123,7 @@ const MotionLink = motion.create(Link);
  * moment you click (before the route loads). Each app reopens where you left it; clicking the active app again
  * goes to its start page.
  */
-function AppTabs() {
+function AppTabs({ guest }: { guest: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const current = appOf(pathname);
@@ -147,7 +149,7 @@ function AppTabs() {
   };
   return (
     <nav aria-label="Apps" className="hidden gap-0.5 rounded-full bg-active p-0.5 sb-full:flex">
-      {APPS.map((item) => {
+      {appsFor(guest).map((item) => {
         const active = shown === item.href;
         const Icon = item.icon;
         return (
@@ -449,16 +451,16 @@ function SidebarPanel({
         {/* Phones: the drawer's own close button (the collapse toggle is a desktop control). */}
         <IconButton id={`${SIDEBAR_ID}-close`} label="Close menu" noTooltip icon={<IconClose size={16} />} onClick={() => setDrawer(false)} className="text-ink-3 min-[768px]:hidden" />
       </div>
-      <AppTabs />
+      <AppTabs guest={sidebar.guest} />
       <nav aria-label="Main" className="flex flex-col gap-px">
         {/* Rail (768–1179): no room for a row, so the apps stack as icons. */}
-        {APPS.map((item) => (
+        {appsFor(sidebar.guest).map((item) => (
           <span key={item.href} className="sb-full:hidden">
             <SidebarLink item={item} pill={false} />
           </span>
         ))}
         <SearchRow />
-        <SidebarLink item={MY_DAY} />
+        {sidebar.guest ? null : <SidebarLink item={MY_DAY} />}
       </nav>
       {/* layoutScroll: the gliding current-page fill measures rows correctly while the tree is scrolled. */}
       <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-(--sb-x) sb-full:block">
@@ -526,7 +528,7 @@ function TopBar() {
 function BottomBar({ guest }: { guest: boolean }) {
   const pathname = usePathname();
   const [more, setMore] = useState(false);
-  const items = [MY_DAY, APPS[0], APPS[1]];
+  const items = guest ? [APPS[0], APPS[1]] : [MY_DAY, APPS[0], APPS[1]];
   return (
     <nav
       aria-label="Main"
@@ -566,7 +568,7 @@ function BottomBar({ guest }: { guest: boolean }) {
       </button>
       <Sheet open={more} onOpenChange={setMore} title="More">
         <nav aria-label="More" className="flex flex-col gap-1">
-          {[CAPTURE, APPS[2], INBOX, TEMPLATES, TRASH, SETTINGS].map((item) => {
+          {[CAPTURE, ...(guest ? [] : [APPS[2]]), INBOX, TEMPLATES, TRASH, SETTINGS].map((item) => {
             const Icon = item.icon;
             return (
               <Link

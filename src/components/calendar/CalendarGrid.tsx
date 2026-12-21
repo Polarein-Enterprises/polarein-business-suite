@@ -6,7 +6,9 @@ import interactionPlugin from "@fullcalendar/react/interaction";
 import listPlugin from "@fullcalendar/react/list";
 import timeGridPlugin from "@fullcalendar/react/timegrid";
 import "@fullcalendar/react/skeleton.css";
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
+import { zonedToUtc } from "@/lib/reminders";
+import { wallIn } from "@/lib/calendar/zones";
 import { CalendarItem, itemClass, type CalendarItemData } from "./CalendarItem";
 import "./calendar.css";
 
@@ -21,7 +23,8 @@ const VIEW_TYPE: Record<CalendarView, string> = { day: "timeGridDay", week: "tim
 export const viewOf = (type: string): CalendarView => (Object.entries(VIEW_TYPE).find(([, t]) => t === type)?.[0] as CalendarView | undefined) ?? "week";
 
 export type BusinessHours = { daysOfWeek: number[]; startTime: string; endTime: string }[];
-export type SelectedRange = { start: string; end: string; allDay: boolean };
+/** x and y are the pointer's screen position, where the quick-create popover anchors. */
+export type SelectedRange = { start: string; end: string; allDay: boolean; x?: number; y?: number };
 export type MovedItem = { id: string; start: string; end: string | null; allDay: boolean; revert: () => void };
 
 export type CalendarGridProps = {
@@ -45,7 +48,20 @@ export type CalendarGridProps = {
   onItemClick?: (id: string) => void;
   onItemMove?: (m: MovedItem) => void;
   onItemResize?: (m: MovedItem) => void;
-  onRange?: (info: { start: string; end: string; title: string }) => void;
+  onRange?: (info: { start: string; end: string; title: string; view: CalendarView }) => void;
+  /** A second time column in the gutter: the same hours in this zone (CA-10). `refDate` is the day it is worked out for. */
+  secondZone?: string | null;
+  refDate?: string;
+};
+
+/** "10 AM" from the grid's slot label as minutes since midnight, or null. */
+const slotMinutes = (text: string) => {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)$/i.exec(text.trim());
+  return m ? ((+m[1] % 12) + (m[3].toUpperCase() === "PM" ? 12 : 0)) * 60 + +(m[2] ?? 0) : null;
+};
+const hm12 = (time: string) => {
+  const h = +time.slice(0, 2);
+  return `${h % 12 || 12}${time.slice(2) === ":00" ? "" : time.slice(2)} ${h < 12 ? "AM" : "PM"}`;
 };
 
 const toInput = (d: CalendarItemData): EventInput => ({
@@ -61,10 +77,25 @@ const toInput = (d: CalendarItemData): EventInput => ({
 const DRAFT: CalendarItemData = { id: "", kind: "event", title: "", start: "", allDay: false, colour: "blue" };
 const itemOf = (e: { extendedProps: Record<string, unknown> }) => (e.extendedProps.item as CalendarItemData | undefined) ?? DRAFT;
 
-export function CalendarGrid({ controller, items, view, timeZone, initialDate, firstDay = 1, weekends = true, businessHours, dayMaxEvents = 4, selectable = true, editable = true, nowIndicator = true, onSelect, onItemClick, onItemMove, onItemResize, onRange }: CalendarGridProps) {
+export function CalendarGrid({ controller, items, view, timeZone, initialDate, firstDay = 1, weekends = true, businessHours, dayMaxEvents = 4, selectable = true, editable = true, nowIndicator = true, onSelect, onItemClick, onItemMove, onItemResize, onRange, secondZone, refDate }: CalendarGridProps) {
+  const wrap = useRef<HTMLDivElement>(null);
+  // Faint "+" at the half hour under the pointer on an empty stretch of a day column. It only shows; the click is the grid's own select.
+  const [plus, setPlus] = useState<{ x: number; y: number } | null>(null);
+  const hover = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement;
+    const lane = t.closest(".pbs-cal-lane");
+    if (!lane || t.closest(".pbs-cal-item") || e.buttons) return setPlus(null);
+    const r = lane.getBoundingClientRect();
+    if (r.height < 400) return setPlus(null); // the all-day band, not a timed column
+    const min = Math.floor(((e.clientY - r.top) / r.height) * 48) * 30;
+    const w = wrap.current!.getBoundingClientRect();
+    setPlus({ x: r.left - w.left + 6, y: r.top - w.top + (min / 1440) * r.height + 3 });
+  };
   const events = useMemo(() => items.map(toInput), [items]);
   const moved = (i: EventDropInfo): MovedItem => ({ id: i.event.id, start: i.event.startStr, end: i.event.endStr || null, allDay: i.event.allDay, revert: i.revert });
   return (
+    <div ref={wrap} className="relative h-full" onMouseMove={hover} onMouseLeave={() => setPlus(null)} onScrollCapture={() => setPlus(null)}>
+    {plus ? <span aria-hidden className="pbs-cal-plus" style={{ left: plus.x, top: plus.y }}>+</span> : null}
     <FullCalendar
       controller={controller}
       plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
@@ -94,7 +125,7 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
       slotHeaderFormat={{ hour: "numeric", hour12: true }}
       dayHeaderFormat={{ weekday: "short" }}
-      views={{ timeGrid: { dayHeaderFormat: { weekday: "short", day: "numeric" } } }}
+      views={{ timeGrid: { dayHeaderFormat: { weekday: "short", day: "numeric" } }, timeGridWeek: { titleFormat: { year: "numeric", month: "long", day: "numeric" } }, listWeek: { titleFormat: { year: "numeric", month: "long", day: "numeric" } } }}
       // Structure and look: class names only, styled in calendar.css.
       viewClass="pbs-cal-view"
       tableClass="pbs-cal-table"
@@ -130,7 +161,18 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       eventTitleClass="pbs-cal-title"
       listDayHeaderClass="pbs-cal-listhead"
       listDayClass="pbs-cal-listday"
-      slotHeaderContent={({ text }) => text.replace(/(\d)(AM|PM)/i, "$1 $2")}
+      slotHeaderContent={({ text }) => {
+        const label = text.replace(/(\d)(AM|PM)/i, "$1 $2");
+        const min = secondZone && refDate ? slotMinutes(label) : null;
+        if (min === null || !secondZone || !refDate) return label;
+        const at = zonedToUtc(`${refDate}T${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`, timeZone);
+        return (
+          <span className="pbs-cal-2zone">
+            <span className="pbs-cal-2zone-b">{at ? hm12(wallIn(at, secondZone).time) : ""}</span>
+            <span>{label}</span>
+          </span>
+        );
+      }}
       eventContent={({ event, timeText, timeClass, titleClass }) => <CalendarItem item={itemOf(event)} timeText={timeText} timeClass={timeClass} titleClass={titleClass} />}
       dayHeaderContent={({ weekdayText, dayNumberText, isToday, view: v }) => (
         <>
@@ -138,11 +180,12 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
           {dayNumberText && v.type !== "dayGridMonth" ? <span className={isToday ? "pbs-cal-num is-today" : "pbs-cal-num"}>{dayNumberText}</span> : null}
         </>
       )}
-      select={(i: DateSelectInfo) => onSelect?.({ start: i.startStr, end: i.endStr, allDay: i.allDay })}
+      select={(i: DateSelectInfo) => onSelect?.({ start: i.startStr, end: i.endStr, allDay: i.allDay, x: i.jsEvent?.clientX, y: i.jsEvent?.clientY })}
       eventClick={(i: EventClickInfo) => onItemClick?.(i.event.id)}
       eventDrop={(i) => onItemMove?.(moved(i))}
       eventResize={(i) => onItemResize?.(moved(i as unknown as EventDropInfo))}
-      datesSet={(i: DatesSetInfo) => onRange?.({ start: i.startStr, end: i.endStr, title: i.view.title })}
+      datesSet={(i: DatesSetInfo) => onRange?.({ start: i.startStr, end: i.endStr, title: i.view.title, view: viewOf(i.view.type) })}
     />
+    </div>
   );
 }

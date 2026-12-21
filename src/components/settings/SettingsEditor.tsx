@@ -622,7 +622,8 @@ function TextControl({ id, def, value, fallback, set, describedBy }: ControlProp
       <Input
         id={id}
         value={draft}
-        placeholder={String(fallback ?? "") || "None"}
+        placeholder={def.key === "general.timezone" ? "Follows the workspace" : String(fallback ?? "") || "None"}
+        list={def.key === "general.timezone" ? "pbs-timezones" : undefined}
         aria-describedby={describedBy}
         aria-invalid={error ? true : undefined}
         spellCheck={false}
@@ -636,6 +637,7 @@ function TextControl({ id, def, value, fallback, set, describedBy }: ControlProp
         }}
         className="max-w-md"
       />
+      {def.key === "general.timezone" ? <datalist id="pbs-timezones">{Intl.supportedValuesOf("timeZone").map((z) => <option key={z} value={z} />)}</datalist> : null}
       {error ? <p className="text-sm text-danger-ink">{error}</p> : null}
     </div>
   );

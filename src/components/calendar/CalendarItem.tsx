@@ -26,6 +26,9 @@ export type CalendarItemData = {
   declined?: boolean;
   /** Dragging and resizing: Google events with can_edit, table rows with Edit access. */
   editable?: boolean;
+  /** The call link (already through safeHref) and the "where from" line, for Join on the phone agenda and My day. */
+  joinUrl?: string;
+  sourceLine?: string;
   /** Where the item comes from, so the page knows which drawer opens and which action a drag calls (src/lib/calendar/contracts.ts). */
   ref?: ItemRef;
 };
