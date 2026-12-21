@@ -42,7 +42,9 @@
 .pbs-cal-slot { border-top: 1px solid var(--cal-line); }
 .pbs-cal-slothead { color: var(--ink-3); font-size: 11px; justify-content: flex-end; align-items: flex-start; padding-inline-end: 8px; overflow: visible; }
 .pbs-cal-slothead-in { position: relative; line-height: 1; transform: translateY(-50%); white-space: nowrap; }
-.pbs-cal-slothead-in.is-first { visibility: hidden; }
+/* 12 AM at the top sits just under the line (it would be cut off if centred on it); 12 AM at the bottom sits just above the last line. */
+.pbs-cal-slothead-in.is-first { transform: none; }
+.pbs-cal-slothead-end { position: absolute; inset-inline-end: 0; top: calc(48px + 50%); transform: translateY(-100%); }
 .pbs-cal-allday-head { color: var(--ink-3); font-size: 11px; justify-content: flex-end; padding-inline-end: 8px; }
 .pbs-cal-highlight { background: color-mix(in oklch, var(--accent) 10%, transparent); }
 

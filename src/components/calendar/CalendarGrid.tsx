@@ -268,7 +268,8 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       slotHeaderContent={({ text }) => {
         const label = text.replace(/(\d)(AM|PM)/i, "$1 $2");
         const min = secondZone && refDate ? slotMinutes(label) : null;
-        if (min === null || !secondZone || !refDate) return label;
+        // The day ends at 12 AM as it starts: the last hour (11 PM) also labels the grid's bottom line.
+        if (min === null || !secondZone || !refDate) return /^11 PM$/i.test(label) ? <>{label}<span className="pbs-cal-slothead-end">12 AM</span></> : label;
         const at = zonedToUtc(`${refDate}T${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`, timeZone);
         return (
           <span className="pbs-cal-2zone">
