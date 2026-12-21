@@ -180,6 +180,17 @@ test("Google events: create, save twice, conflict, ownership, limits, delete", {
     assert.equal((await fb.getWorkingHours(me))[1].end, "12:00");
     await assert.rejects(fb.setDefaults(me, { defaultEventCalendarId: push.id }), (e: any) => e.code === "FORBIDDEN");
     assert.equal((await fb.setDefaults(me, { defaultDurationMin: 45, defaultAddMeet: false })).durationMin, 45);
+
+    // "All events" on a repeating event reads the calendar back at once (one list call), instead of only flagging it for later.
+    const master = await ev.createEvent(me, input({ requestId: "mastr12345", guests: [], addMeet: false }), deps);
+    g.events.set("mastr12345_20261223", { ...g.events.get("mastr12345")!, id: "mastr12345_20261223", recurringEventId: "mastr12345" });
+    const [occ] = await db.insert(calendarEvents).values({ workspaceId: ws.id, calendarId: mine.id, googleEventId: "mastr12345_20261223", recurringEventId: "mastr12345", title: "ZZ event", isAllDay: false, startsAt: new Date("2026-12-23T04:30:00Z"), endsAt: new Date("2026-12-23T05:00:00Z"), timeZone: "Asia/Kolkata", canEdit: true, etag: "", htmlLink: "", googleUpdatedAt: new Date() }).returning();
+    await db.update(schema.googleCalendars).set({ isShown: true }).where(eq(schema.googleCalendars.id, mine.id));
+    await db.update(schema.userConnections).set({ status: "connected" }).where(eq(schema.userConnections.id, myConn.id));
+    const callsBefore = g.calls.length;
+    await ev.updateEvent(me, { calendarId: mine.id, eventId: occ.id }, { title: "ZZ series" }, "all", undefined, deps);
+    assert.ok(g.calls.slice(callsBefore).some((c) => c.method === "GET" && /\/events\?/.test(c.path)), "the calendar is re-read at once");
+    assert.ok(master.event.id);
   } finally {
     await db.delete(schema.calendarPrefs).where(eq(schema.calendarPrefs.workspaceId, ws.id));
     await db.delete(schema.calendarWorkingHours).where(eq(schema.calendarWorkingHours.workspaceId, ws.id));

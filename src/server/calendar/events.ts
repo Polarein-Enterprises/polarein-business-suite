@@ -12,6 +12,7 @@
  */
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { zonedToUtc } from "../../lib/reminders";
+import { mapGoogleEvent } from "../../lib/calendar/map-event";
 import { createBody, createEventSchema, meetPending, meetUrl, patchBody, patchEventSchema, wallTime, type EventPatch, type CreateEventInput, type GEvent, type Scope } from "../../lib/calendar/event-body";
 import { resolveTimezone } from "../../lib/calendar/tz";
 import type { MoveInput } from "../../lib/calendar/contracts";
@@ -21,6 +22,7 @@ import { buildInviteRaw, type Invite } from "../meetings/invite";
 import { GMAIL_SEND_SCOPE, type PlatformCtx } from "../meetings/platforms";
 import type { CalendarUser } from "./action";
 import { calendarFetch, GoogleUnavailable, type CalendarFetchDeps } from "./google";
+import { queueCalendarSync } from "./sync";
 
 const { googleCalendars: gc, calendarEvents: ce, userConnections: uc } = schema;
 type CalRow = typeof gc.$inferSelect;
@@ -90,51 +92,11 @@ async function ownEvent(u: CalendarUser, ref: { calendarId: string; eventId: str
 
 /* Google rows ------------------------------------------------------------------------------------------------------- */
 
-const RESPONSE: Record<string, EvRow["myResponse"]> = { needsAction: "needs_action", accepted: "accepted", declined: "declined", tentative: "tentative" };
-
-function rowValues(u: CalendarUser, cal: CalRow, e: GEvent, createdInApp: boolean) {
-  const allDay = Boolean(e.start?.date);
-  const zone = e.start?.timeZone ?? cal.timeZone;
-  const at = (t: GEvent["start"]) => (t?.dateTime ? new Date(t.dateTime) : zonedToUtc(`${t?.date}T00:00`, cal.timeZone) ?? new Date(NaN));
-  const startsAt = at(e.start);
-  const endsAt = e.end ? at(e.end) : startsAt;
-  const self = e.attendees?.find((a) => a.self);
-  const organizerSelf = Boolean(e.organizer?.self) || (e.organizer?.email ?? "").toLowerCase() === cal.googleId.toLowerCase();
-  const writable = (cal.accessRole === "owner" || cal.accessRole === "writer") && !cal.isPushCalendar;
-  return {
-    workspaceId: u.workspaceId,
-    calendarId: cal.id,
-    googleEventId: e.id,
-    icalUid: e.iCalUID ?? null,
-    recurringEventId: e.recurringEventId ?? null,
-    title: e.summary ?? "",
-    description: e.description ?? null,
-    location: e.location ?? null,
-    isAllDay: allDay,
-    startsAt,
-    endsAt: endsAt < startsAt ? startsAt : endsAt,
-    startDate: allDay ? e.start!.date! : null,
-    endDate: allDay ? (e.end?.date ?? e.start!.date!) : null,
-    timeZone: zone,
-    status: e.status === "tentative" ? ("tentative" as const) : ("confirmed" as const),
-    myResponse: self?.responseStatus ? (RESPONSE[self.responseStatus] ?? "none") : "none",
-    attendees: (e.attendees ?? []).map((a) => ({ email: a.email, name: a.displayName, response: a.responseStatus, optional: a.optional, organizer: a.organizer, self: a.self, resource: a.resource })),
-    organizerEmail: e.organizer?.email ?? null,
-    creatorEmail: e.creator?.email ?? null,
-    conferenceUrl: meetUrl(e),
-    htmlLink: e.htmlLink ?? "",
-    visibility: e.visibility ?? "default",
-    colorId: e.colorId ?? null,
-    canEdit: writable && (organizerSelf || !e.attendees?.length || Boolean(e.guestsCanModify)),
-    createdInApp,
-    etag: e.etag ?? "",
-    googleUpdatedAt: e.updated ? new Date(e.updated) : new Date(),
-    deletedAt: null,
-  };
-}
-
 async function upsert(u: CalendarUser, cal: CalRow, e: GEvent, createdInApp = false): Promise<EvRow> {
-  const v = rowValues(u, cal, e, createdInApp);
+  // The one Google→row mapper (the same the sync uses), so a saved event and a synced one are the same row.
+  const m = mapGoogleEvent(e, { calendarGoogleId: cal.googleId, calendarTimeZone: cal.timeZone, accessRole: cal.accessRole, selfEmail: (await ownConnection(u))?.accountEmail ?? u.email });
+  if (m.kind !== "event") throw new GoogleUnavailable();
+  const v = { ...m.row, workspaceId: u.workspaceId, calendarId: cal.id, createdInApp, deletedAt: null };
   const { createdInApp: _keep, calendarId: _c, googleEventId: _g, workspaceId: _w, ...update } = v;
   const [row] = await db
     .insert(ce)
@@ -295,9 +257,9 @@ async function sendPatch(u: CalendarUser, cal: CalRow, ev: EvRow, id: string, bo
   const g = await readJson<GEvent>(res);
   if (!g) throw new GoogleUnavailable();
   if (scope === "all" && ev.recurringEventId) {
-    // Every cached occurrence is stale now: have the calendar re-read at the next sync tick, and re-read this occurrence at once.
-    await db.update(gc).set({ lastSyncedAt: null, updatedAt: new Date() }).where(eq(gc.id, cal.id));
+    // Every cached occurrence is stale now: read the calendar back at once, and this occurrence too so the answer is exact.
     const occ = await getGoogle(ctx, cal, ev.googleEventId, deps);
+    await queueCalendarSync(cal.id, { ...deps.cf, sleep: deps.sleep ?? deps.cf?.sleep });
     return { g: occ ?? g, mailed: g };
   }
   return { g, mailed: g };

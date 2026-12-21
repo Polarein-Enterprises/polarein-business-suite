@@ -6,7 +6,6 @@ import { useCalendarController } from "@fullcalendar/react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Button, IconButton } from "@/components/ui/Button";
 import { IconRefresh } from "@/components/ui/icons";
-import { Dialog } from "@/components/ui/Dialog";
 import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
@@ -15,7 +14,6 @@ import type { ItemRef, MoveInput, NewItemDraft, Range } from "@/lib/calendar/con
 import { toInstant, wallIn } from "@/lib/calendar/zones";
 import { isMac, isTyping, shortcutFor, type ShortcutId } from "@/lib/shortcuts";
 import { zonedToUtc } from "@/lib/reminders";
-import { moveCalendarEvent } from "@/server/calendar-event-actions";
 import { refreshCalendarNowAction, updateCalendarPrefsAction } from "@/server/calendar-actions";
 import { moveRowDate } from "@/server/calendar-row-actions";
 import type { CalendarPrefs, CalendarSetup } from "@/server/calendar/range";
@@ -23,15 +21,19 @@ import type { CalendarView, MovedItem, SelectedRange } from "./CalendarGrid";
 import type { CalendarItemData } from "./CalendarItem";
 import { CalendarHeader } from "./CalendarHeader";
 import { EventDialog } from "./EventDialog";
-import { EventDrawer } from "./EventDrawer";
+import { EventDrawer, ScopeDialog } from "./EventDrawer";
 import { GoogleCalendarList } from "./GoogleCalendarList";
 import { MiniMonth } from "./MiniMonth";
 import { PhoneAgenda } from "./PhoneAgenda";
 import { QuickCreate } from "./QuickCreate";
+import { ScheduleDialog } from "@/components/meetings/start/ScheduleDialog";
+import { usePlatformChoice } from "@/components/meetings/start/PlatformPicker";
+import type { MeetingFormContext } from "@/components/meetings/start/StartDialog";
 import { RowDrawer } from "./RowDrawer";
 import { SettingsMenu } from "./SettingsMenu";
 import { SourceList } from "./SourceList";
 import { StatusLine } from "./StatusLine";
+import { useEventDrag } from "./useEventDrag";
 import { useCalendarRange } from "./useCalendarRange";
 
 // The grid reads "now" and the time zone in the browser, so it is drawn on the client only (no server markup to mismatch).
@@ -83,7 +85,7 @@ const norm = (s: string, allDay: boolean) => (allDay ? s.slice(0, 10) : new Date
 
 type Override = { start: string; end: string | null; allDay: boolean };
 
-export function CalendarPage({ setup }: { setup: CalendarSetup }) {
+export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; meetingContext: MeetingFormContext }) {
   const timeZone = setup.timeZone;
   const router = useRouter();
   const controller = useCalendarController();
@@ -106,7 +108,8 @@ export function CalendarPage({ setup }: { setup: CalendarSetup }) {
   const [openRow, setOpenRow] = useState<Extract<ItemRef, { type: "row" }> | null>(null);
   // Optimistic moves: shown over the server data until the refetch brings the saved version.
   const [moved, setMoved] = useState<Record<string, Override>>({});
-  const [ask, setAsk] = useState<{ item: CalendarItemData; move: MoveInput } | null>(null);
+  const [meeting, setMeeting] = useState<NewItemDraft | null>(null);
+  const [platform, setPlatform] = usePlatformChoice(meetingContext.defaultPlatform);
 
   const items = useMemo(() => (data?.items ?? []).map((i) => (moved[i.id] ? { ...i, ...moved[i.id], end: moved[i.id].end ?? undefined } : i)), [data, moved]);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
@@ -202,14 +205,16 @@ export function CalendarPage({ setup }: { setup: CalendarSetup }) {
     else if (ref.type === "meeting") router.push(`/meetings/${ref.meetingId}`);
   };
 
-  // Drag or resize: the grid snaps back at once (revert), the item is drawn from `moved` while the save runs.
-  const run = async (item: CalendarItemData, move: MoveInput, scope: "this" | "all") => {
-    const ref = item.ref;
-    if (!ref || (ref.type !== "event" && ref.type !== "row")) return;
+  // Events: useEventDrag saves, asks This/All for a repeating one, and shows the one Undo toast. The grid keeps the dropped
+  // position; a refusal or Cancel calls revert.
+  const drag = useEventDrag({ say: toast.show, onChanged: () => void refetch() });
+
+  // Table rows: the grid snaps back at once (revert), the item is drawn from `moved` while the save runs.
+  const runRow = async (item: CalendarItemData, ref: Extract<ItemRef, { type: "row" }>, move: MoveInput) => {
     const prev = move.previous;
+    const to = (mv: MoveInput) => moveRowDate({ sourceId: ref.sourceId, rowId: ref.rowId }, mv);
     setMoved((m) => ({ ...m, [item.id]: { start: move.start, end: move.end, allDay: move.allDay } }));
-    const send = (mv: MoveInput) => (ref.type === "row" ? moveRowDate({ sourceId: ref.sourceId, rowId: ref.rowId }, mv) : moveCalendarEvent({ calendarId: ref.calendarId, eventId: ref.eventId }, mv, scope));
-    const res = await send(move);
+    const res = await to(move);
     if (!res.ok) {
       setMoved(({ [item.id]: _, ...rest }) => rest);
       setNotice(res.code === "CONFLICT" ? "This was changed by someone else. Showing the latest." : res.error);
@@ -220,19 +225,20 @@ export function CalendarPage({ setup }: { setup: CalendarSetup }) {
     setMoved(({ [item.id]: _, ...rest }) => rest);
     const label = move.allDay ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${move.start.slice(0, 10)}T00:00:00Z`)) : new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone }).format(new Date(move.start));
     toast.show(`Moved to ${label}`, async () => {
-      const back = await send({ start: prev.start, end: prev.end, allDay: prev.allDay, previous: { start: move.start, end: move.end, allDay: move.allDay } });
+      const back = await to({ start: prev.start, end: prev.end, allDay: prev.allDay, previous: { start: move.start, end: move.end, allDay: move.allDay } });
       if (!back.ok) setNotice(back.error);
       await refetch();
     });
   };
 
   const onMove = (m: MovedItem) => {
-    m.revert();
     const item = byId.get(m.id);
-    if (!item?.ref) return;
+    const ref = item?.ref;
+    if (!item || !ref || (ref.type !== "event" && ref.type !== "row")) return m.revert();
     const move: MoveInput = { start: norm(m.start, m.allDay), end: m.end ? norm(m.end, m.allDay) : null, allDay: m.allDay, previous: { start: norm(item.start, item.allDay), end: item.end ? norm(item.end, item.allDay) : null, allDay: item.allDay } };
-    if (item.ref.type === "event" && item.ref.recurring) setAsk({ item, move });
-    else void run(item, move, "this");
+    if (ref.type === "event") return drag.run(ref, move, m.revert);
+    m.revert();
+    void runRow(item, ref, move);
   };
 
   const connection = data?.connection ?? setup.connection;
@@ -346,21 +352,19 @@ export function CalendarPage({ setup }: { setup: CalendarSetup }) {
         </div>
       </div>
       <UndoStatus status={toast.status} toast />
-      <QuickCreate draft={quick?.draft ?? null} anchor={quick?.anchor ?? null} timeZone={timeZone} onClose={() => setQuick(null)} onSaved={() => { setQuick(null); void refetch(); }} onMore={(d) => { setQuick(null); setDialog(d); }} />
+      <QuickCreate draft={quick?.draft ?? null} anchor={quick?.anchor ?? null} timeZone={timeZone} onClose={() => setQuick(null)} onSaved={() => { setQuick(null); void refetch(); }} onMore={(d) => { setQuick(null); if (d.kind === "meeting") setMeeting(d); else setDialog(d); }} />
       <EventDialog draft={dialog} timeZone={timeZone} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); void refetch(); }} />
       <EventDrawer item={openEvent} timeZone={timeZone} onClose={() => setOpenEvent(null)} onChanged={() => void refetch()} />
       <RowDrawer item={openRow} timeZone={timeZone} onClose={() => setOpenRow(null)} onChanged={() => void refetch()} />
-      <Dialog
-        open={!!ask}
-        onOpenChange={(o) => !o && setAsk(null)}
-        title="Move a repeating event"
-        footer={
-          <>
-            <Button onClick={() => setAsk(null)}>Cancel</Button>
-            <Button onClick={() => { const a = ask!; setAsk(null); void run(a.item, a.move, "all"); }}>All events</Button>
-            <Button variant="primary" onClick={() => { const a = ask!; setAsk(null); void run(a.item, a.move, "this"); }}>This event</Button>
-          </>
-        }
+      <ScopeDialog open={drag.pending !== null} onChoose={drag.choose} onCancel={drag.cancel} />
+      <ScheduleDialog
+        {...meetingContext}
+        open={meeting !== null}
+        onOpenChange={(o) => !o && setMeeting(null)}
+        platform={platform}
+        onPlatform={setPlatform}
+        prefill={meeting ? { start: meeting.start, end: meeting.end } : null}
+        onScheduled={(m) => { toast.show(m); void refetch(); }}
       />
     </div>
   );
