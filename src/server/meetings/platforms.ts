@@ -175,7 +175,7 @@ const google: MeetingPlatform = {
   id: "google_meet",
   label: PLATFORM_LABEL.google_meet,
   async availability(ctx) {
-    if (!(await getCredential(ctx.workspaceId, "google"))) return { state: "needs_key", hint: "Add your Google OAuth client in Settings ▸ Keys & connections" };
+    if (!(await getCredential(ctx.workspaceId, "google"))) return { state: "needs_key", hint: "Google isn't set up on the server yet. Ask an admin" };
     const c = await connection(ctx);
     return c?.status === "connected" ? { state: "ready", hint: c.accountEmail ?? "Connected" } : { state: "needs_connection", hint: "Connect your Google account" };
   },
@@ -301,7 +301,7 @@ const google: MeetingPlatform = {
 const zoom: MeetingPlatform = {
   id: "zoom",
   label: PLATFORM_LABEL.zoom,
-  availability: async (ctx) => ((await getCredential(ctx.workspaceId, "zoom")) ? { state: "ready", hint: "Connected by your admin" } : { state: "needs_key", hint: "Add your Zoom key in Settings ▸ Keys & connections" }),
+  availability: async (ctx) => ((await getCredential(ctx.workspaceId, "zoom")) ? { state: "ready", hint: "Connected by your admin" } : { state: "needs_key", hint: "Zoom isn't set up on the server yet. Ask an admin" }),
   async createLink(ctx, m, f = fetch) {
     const cred = await getCredential(ctx.workspaceId, "zoom");
     if (!cred) return needKey("Zoom");

@@ -44,7 +44,7 @@ export function KeysConnections({ initial, email, storageDir, redirectUri, googl
   const [views, setViews] = useState(initial);
   const [platform, setPlatform] = useState(defaultPlatform);
   const [pending, start] = useTransition();
-  const [note, setNote] = useState<string | null>(connect === "google" ? "Google connected." : connect === "failed" ? "Google didn't connect. Try again." : connect === "no-key" ? "Add the Google OAuth client first." : connect === "microsoft" ? "Microsoft connected." : connect === "failed-microsoft" ? "Microsoft didn't connect. Try again." : connect === "no-key-microsoft" ? "Add the Microsoft app details first." : connect === "webex" ? "Webex connected." : connect === "failed-webex" ? "Webex didn't connect. Try again." : connect === "no-key-webex" ? "Add the Webex integration first." : null);
+  const [note, setNote] = useState<string | null>(connect === "google" ? "Google connected." : connect === "failed" ? "Google didn't connect. Try again." : connect === "no-key" ? "Google isn\u2019t set up on the server yet." : connect === "microsoft" ? "Microsoft connected." : connect === "failed-microsoft" ? "Microsoft didn't connect. Try again." : connect === "no-key-microsoft" ? "Add the Microsoft app details first." : connect === "webex" ? "Webex connected." : connect === "failed-webex" ? "Webex didn't connect. Try again." : connect === "no-key-webex" ? "Add the Webex integration first." : null);
   const savePlatform = (p: PlatformId) => {
     setPlatform(p);
     start(async () => {
@@ -124,7 +124,8 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
   const [pending, start] = useTransition();
   const set = (k: string, x: string) => setVals((s) => ({ ...s, [k]: x }));
-  const anySaved = v.state === "saved" || v.state === "unreadable";
+  const envOnly = v.id === "google" || v.id === "zoom"; // keys live in the server's environment; only a status shows here
+  const anySaved = !envOnly && (v.state === "saved" || v.state === "unreadable");
   const run = (f: () => Promise<{ ok: true; data: IntegrationView[] | { result: { ok: boolean; message: string }; views: IntegrationView[] } } | { ok: false; error: string }>, done: string) =>
     start(async () => {
       setStatus(null);
@@ -164,7 +165,7 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
           {v.label}
         </h4>
         <span className={cx("text-xs", v.state === "empty" ? "text-ink-3" : v.state === "unreadable" ? "text-danger-ink" : "text-ink-2")}>
-          {STATE[v.state]}
+          {envOnly ? (v.state === "empty" ? "Not set up on the server" : "Set up on the server") : STATE[v.state]}
           {v.lastTestedAt ? (v.lastTestOk ? " · test passed" : " · test failed") : ""}
         </span>
         {v.group === "video" ? (
@@ -222,7 +223,7 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
                 Connect my Google account
               </Button>
             ) : (
-              <span>Save the client ID and secret to connect your Google account.</span>
+              <span>Not set up on the server yet.</span>
             )}
           </div>
         </div>
@@ -251,7 +252,7 @@ function Provider({ v, onViews, redirectUri, google, microsoft, microsoftRedirec
           </div>
         </div>
       ) : null}
-      {v.id === "zoom" ? <p className="text-sm text-ink-3">Server-to-Server OAuth: one organisation app, no redirect address and no per-person sign-in. Meetings are created for the Zoom user whose email matches the person&rsquo;s PBS email.</p> : null}
+      {v.id === "zoom" ? <p className="text-sm text-ink-3">One organisation app, no per-person sign-in. Meetings are created for the Zoom user whose email matches the person&rsquo;s PBS email.</p> : null}
       {v.id === "webex" ? (
         <div className="flex flex-col gap-2 text-sm text-ink-3">
           <p>
