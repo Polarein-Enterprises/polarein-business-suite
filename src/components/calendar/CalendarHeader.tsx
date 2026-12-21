@@ -11,7 +11,6 @@ const VIEWS: { value: CalendarView; label: string }[] = [
   { value: "day", label: "Day" },
   { value: "week", label: "Week" },
   { value: "month", label: "Month" },
-  { value: "agenda", label: "Agenda" },
 ];
 
 /** The one header (DESIGN-7.4 §3.1): each control once. */

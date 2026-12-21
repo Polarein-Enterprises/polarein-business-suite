@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { CalendarItemData } from "../../components/calendar/CalendarItem";
 import { isTimeZone } from "../../lib/appearance";
 import { safeHref } from "../../lib/safe-url";
-import { nearestTagColour } from "../../lib/calendar/colour";
+import { KIND_COLOUR, firstLine } from "../../lib/calendar/colour";
 import { MAX_EVENTS_PER_RANGE, MAX_RANGE_DAYS } from "../../lib/calendar/config";
 import type { ItemRef, Range, SourceStatus } from "../../lib/calendar/contracts";
 import { resolveTimezone } from "../../lib/calendar/tz";
@@ -68,8 +68,9 @@ export async function getCalendarRange(user: User, raw: unknown, deps: { tableIt
   const from = new Date(range.from);
   const to = new Date(range.to);
   const prefs = await prefsOf(user);
-  const [connection, cals] = await Promise.all([
+  const [connection, [taskPref], cals] = await Promise.all([
     connectionState(user),
+    db.select({ id: calendarPrefs.taskSourceId }).from(calendarPrefs).where(eq(calendarPrefs.userId, user.id)),
     // Only this person's own calendars, only the ones they show (user_id comes from the session, never the client).
     db.select().from(googleCalendars).where(and(eq(googleCalendars.userId, user.id), eq(googleCalendars.workspaceId, user.workspaceId), eq(googleCalendars.isShown, true), isNull(googleCalendars.deletedAt))),
   ]);
@@ -96,14 +97,18 @@ export async function getCalendarRange(user: User, raw: unknown, deps: { tableIt
   let truncated = events.length > MAX_EVENTS_PER_RANGE;
   const shownEvents = events.slice(0, MAX_EVENTS_PER_RANGE);
 
-  // Planned PBS meetings in range that the person can open; one that already has a cached event is drawn once, as the meeting.
+  // PBS meetings in range, planned and held (not cancelled), that the person can open; one that already has a cached event is drawn once, as the meeting.
   const vis = await visibilityOf(user);
-  const meetingRows = await db.execute<{ id: string; title: string; held_at: Date; scheduled_end: Date | null; external_event_id: string | null; join_url: string | null }>(sql`
-    select m.id, p.title, m.held_at, m.scheduled_end, m.external_event_id,
+  const meetingRows = await db.execute<{ id: string; title: string; held_at: Date; scheduled_end: Date | null; ended_at: Date | null; external_event_id: string | null; join_url: string | null; summary: string | null }>(sql`
+    select m.id, p.title, m.held_at, m.scheduled_end, m.ended_at, m.external_event_id,
+      -- the notes' first line only for the owner and attendees, like the call link; read as stored, never generated here
+      case when m.owner_user_id = ${user.id} or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) then (select coalesce(nullif(s.tldr, ''), s.overview) from meeting_summaries s where s.meeting_id = m.id and s.is_current and s.status = 'ready' limit 1) end as summary,
       -- the call link only for the owner and attendees (share scopes may hide it from others)
       case when m.platform_status = 'ready' and (m.owner_user_id = ${user.id} or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id})) then m.join_url end as join_url
     from meetings m join pages p on p.id = m.id
-    where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.status = 'scheduled'
+    where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.status <> 'cancelled'
+      -- a recording or processing state left over from days ago is stuck, not a meeting to show
+      and not (m.status in ('recording', 'paused', 'processing') and m.held_at < now() - interval '1 day')
       and m.held_at >= ${from.toISOString()}::timestamptz and m.held_at < ${to.toISOString()}::timestamptz
       and ${visibleSql(user, vis)}
     order by m.held_at, m.id limit 500`);
@@ -122,7 +127,7 @@ export async function getCalendarRange(user: User, raw: unknown, deps: { tableIt
       start: e.isAllDay && e.startDate ? e.startDate : isoOf(e.startsAt),
       end: e.isAllDay && e.endDate ? e.endDate : isoOf(e.endsAt),
       allDay: e.isAllDay,
-      colour: cal.colourOverride ?? nearestTagColour(cal.googleColour),
+      colour: cal.colourOverride ?? KIND_COLOUR.event,
       meet: hasMeet(e.conferenceUrl),
       tentative: e.status === "tentative" || e.myResponse === "tentative",
       declined: e.myResponse === "declined",
@@ -139,9 +144,11 @@ export async function getCalendarRange(user: User, raw: unknown, deps: { tableIt
       kind: "meeting",
       title: m.title,
       start: isoOf(start),
-      end: isoOf(m.scheduled_end ? new Date(m.scheduled_end) : new Date(start.getTime() + 30 * 60_000)),
+      // a held meeting with no planned end draws at least 30 minutes, so its block (and summary line) stays readable
+      end: isoOf(new Date(m.scheduled_end ?? Math.max(m.ended_at ? new Date(m.ended_at).getTime() : 0, start.getTime() + 30 * 60_000))),
       allDay: false,
-      colour: "teal",
+      colour: KIND_COLOUR.meeting,
+      summary: firstLine(m.summary),
       joinUrl: safeHref(m.join_url),
       sourceLine: "Meeting",
       ref: { type: "meeting", meetingId: m.id },
@@ -152,7 +159,8 @@ export async function getCalendarRange(user: User, raw: unknown, deps: { tableIt
   let sources: SourceStatus[] = [];
   try {
     const t = await (deps.tableItems ?? defaultTableItems)(user, { from: range.from, to: range.to });
-    items.push(...t.items);
+    // The person's task table draws in the task colour; every other table source keeps the colour picked for it.
+    items.push(...t.items.map((i) => (taskPref?.id && i.ref?.type === "row" && i.ref.sourceId === taskPref.id ? { ...i, colour: KIND_COLOUR.task } : i)));
     sources = t.sources;
     if (t.sources.some((s) => s.state === "truncated")) truncated = true;
   } catch (e) {

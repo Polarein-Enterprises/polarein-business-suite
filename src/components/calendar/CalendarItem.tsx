@@ -19,7 +19,7 @@ export type CalendarItemData = {
   start: string;
   end?: string;
   allDay: boolean;
-  /** One of the ten tag colours (src/lib/props/registry.ts OPTION_COLORS). Meetings are always teal. */
+  /** One of the ten tag colours (src/lib/props/registry.ts OPTION_COLORS). Fixed per kind where nothing was picked: src/lib/calendar/colour.ts KIND_COLOUR. */
   colour: OptionColor;
   meet?: boolean;
   tentative?: boolean;
@@ -28,6 +28,8 @@ export type CalendarItemData = {
   editable?: boolean;
   /** The call link (already through safeHref) and the "where from" line, for Join on the phone agenda and My day. */
   joinUrl?: string;
+  /** A held meeting's one line from its notes (read from the stored notes; owner and attendees only). */
+  summary?: string;
   sourceLine?: string;
   /** Where the item comes from, so the page knows which drawer opens and which action a drag calls (src/lib/calendar/contracts.ts). */
   ref?: ItemRef;
@@ -52,6 +54,7 @@ export function CalendarItem({ item, timeText, timeClass, titleClass }: { item: 
         <div className={titleClass}>{item.title || (item.id ? "(No title)" : "New event")}</div>
       </div>
       {timeText ? <div className={timeClass}>{timeText}</div> : null}
+      {item.summary && item.end && Date.parse(item.end) < Date.now() ? <div className="pbs-cal-sum" title={item.summary}>{item.summary}</div> : null}
     </>
   );
 }

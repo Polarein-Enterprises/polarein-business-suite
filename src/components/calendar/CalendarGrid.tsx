@@ -19,10 +19,10 @@ import "./calendar.css";
  * timed items are instants and shift with it, all-day items are dates and never do.
  */
 export type CalendarView = "day" | "week" | "month" | "agenda";
-const VIEW_TYPE: Record<CalendarView, string> = { day: "timeGridDay", week: "timeGridWeek", month: "dayGridMonth", agenda: "listWeek" };
+/** "agenda" is a saved pref from before the Agenda tab was dropped (Rohit's review, 21 Dec): it opens Week. */
+const VIEW_TYPE: Record<CalendarView, string> = { day: "timeGridDay", week: "timeGridWeek", month: "dayGridMonth", agenda: "timeGridWeek" };
 export const viewOf = (type: string): CalendarView => (Object.entries(VIEW_TYPE).find(([, t]) => t === type)?.[0] as CalendarView | undefined) ?? "week";
 
-export type BusinessHours = { daysOfWeek: number[]; startTime: string; endTime: string }[];
 /** x and y are the pointer's screen position, where the quick-create popover anchors. */
 export type SelectedRange = { start: string; end: string; allDay: boolean; x?: number; y?: number };
 export type MovedItem = { id: string; start: string; end: string | null; allDay: boolean; revert: () => void };
@@ -38,7 +38,6 @@ export type CalendarGridProps = {
   /** 0 Sunday, 1 Monday. */
   firstDay?: 0 | 1;
   weekends?: boolean;
-  businessHours?: BusinessHours;
   /** Items per day in month view before "+N more". */
   dayMaxEvents?: number | boolean;
   selectable?: boolean;
@@ -62,8 +61,8 @@ export type CalendarGridProps = {
   renderItem?: (item: CalendarItemData, ctx: { timeText: string; timeClass: string; titleClass: string }) => React.ReactNode;
   /** A "+" on each day of a month or week grid; hover or touch. `at` is the click's screen position. */
   dayAdd?: (date: string, at: { x: number; y: number }) => void;
-  /** Tint Saturday and Sunday cells (the table view). */
-  shadeWeekends?: boolean;
+  /** The item drawn with the accent ring (the next meeting today). */
+  nextId?: string;
   /** Text for an empty list view. */
   noItemsText?: string;
   /** Something dragged in from outside (the Undated panel) was dropped on a day or slot. `el` is the dragged element. */
@@ -110,7 +109,7 @@ const toInput = (d: CalendarItemData): EventInput => ({
 const DRAFT: CalendarItemData = { id: "", kind: "event", title: "", start: "", allDay: false, colour: "blue" };
 const itemOf = (e: { extendedProps: Record<string, unknown> }) => (e.extendedProps.item as CalendarItemData | undefined) ?? DRAFT;
 
-export function CalendarGrid({ controller, items, view, timeZone, initialDate, firstDay = 1, weekends = true, businessHours, dayMaxEvents = 4, selectable = true, editable = true, nowIndicator = true, onSelect, onItemClick, onItemMove, onItemResize, onRange, secondZone, refDate, viewType, height = "100%", navLinks = true, renderItem, dayAdd, noItemsText, shadeWeekends, onExternalDrop }: CalendarGridProps) {
+export function CalendarGrid({ controller, items, view, timeZone, initialDate, firstDay = 1, weekends = true, dayMaxEvents = 4, selectable = true, editable = true, nowIndicator = true, onSelect, onItemClick, onItemMove, onItemResize, onRange, secondZone, refDate, viewType, height = "100%", navLinks = true, renderItem, dayAdd, noItemsText, nextId, onExternalDrop }: CalendarGridProps) {
   const wrap = useRef<HTMLDivElement>(null);
   // Faint "+" at the half hour under the pointer on an empty stretch of a day column. It only shows; the click is the grid's own select.
   const [plus, setPlus] = useState<{ x: number; y: number } | null>(null);
@@ -140,7 +139,6 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       timeZone={timeZone}
       firstDay={firstDay}
       weekends={weekends}
-      businessHours={businessHours}
       nowIndicator={nowIndicator}
       selectable={selectable}
       selectMirror
@@ -170,19 +168,18 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       dayHeaderDividerClass="pbs-cal-divider"
       allDayDividerClass="pbs-cal-divider"
       slotHeaderDividerClass="pbs-cal-slotdiv"
-      dayCellClass={({ isToday, isOther, dow }) => ["pbs-cal-cell", isToday && "is-today", isOther && "is-other", shadeWeekends && (dow === 0 || dow === 6) && "is-weekend"].filter(Boolean).join(" ")}
+      dayCellClass={({ isToday, isOther }) => ["pbs-cal-cell", isToday && "is-today", isOther && "is-other"].filter(Boolean).join(" ")}
       dayLaneClass="pbs-cal-lane"
       dayCellTopInnerClass={({ isToday }) => ["pbs-cal-daynum", isToday && "is-today"].filter(Boolean).join(" ")}
       slotLaneClass="pbs-cal-slot"
       slotHeaderClass="pbs-cal-slothead"
       allDayHeaderClass="pbs-cal-allday-head"
-      nonBusinessHoursClass="pbs-cal-nonbiz"
       nowIndicatorLineClass="pbs-cal-now"
       nowIndicatorDotClass="pbs-cal-now-dot"
       highlightClass="pbs-cal-highlight"
       moreLinkClass="pbs-cal-more"
       popoverClass="pbs-cal-popover"
-      eventClass={({ event }) => (itemOf(event) === DRAFT ? `${itemClass(DRAFT)} pbs-cal-draft` : itemClass(itemOf(event)))}
+      eventClass={({ event }) => (itemOf(event) === DRAFT ? `${itemClass(DRAFT)} pbs-cal-draft` : itemClass(itemOf(event)) + (nextId && event.id === nextId ? " pbs-cal-next" : ""))}
       blockEventClass="pbs-cal-block"
       rowEventClass="pbs-cal-row"
       columnEventClass="pbs-cal-col"

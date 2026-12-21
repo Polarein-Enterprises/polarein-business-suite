@@ -5,19 +5,20 @@ import { useRouter } from "next/navigation";
 import { useCalendarController } from "@fullcalendar/react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Button, IconButton } from "@/components/ui/Button";
-import { IconInbox, IconRefresh } from "@/components/ui/icons";
+import { IconChevronLeft, IconChevronRight, IconInbox } from "@/components/ui/icons";
 import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import type { ItemRef, MoveInput, NewItemDraft, Range } from "@/lib/calendar/contracts";
+import { addDays, itemDays } from "@/lib/calendar/agenda";
 import { toInstant, wallIn } from "@/lib/calendar/zones";
 import { isMac, isTyping, shortcutFor, type ShortcutId } from "@/lib/shortcuts";
 import { zonedToUtc } from "@/lib/reminders";
 import { refreshCalendarNowAction, updateCalendarPrefsAction } from "@/server/calendar-actions";
 import type { CalendarPrefs, CalendarSetup } from "@/server/calendar/range";
 import type { CalendarView, MovedItem, SelectedRange } from "./CalendarGrid";
-import type { CalendarItemData } from "./CalendarItem";
+import { itemClass, type CalendarItemData } from "./CalendarItem";
 import { CalendarHeader } from "./CalendarHeader";
 import { EventDialog } from "./EventDialog";
 import { EventDrawer, ScopeDialog } from "./EventDrawer";
@@ -40,7 +41,7 @@ import { useCalendarRange } from "./useCalendarRange";
 // The grid reads "now" and the time zone in the browser, so it is drawn on the client only (no server markup to mismatch).
 const CalendarGrid = dynamic(() => import("./CalendarGrid").then((m) => m.CalendarGrid), { ssr: false, loading: () => <GridSkeleton /> });
 
-const VIEW_TYPE: Record<CalendarView, string> = { day: "timeGridDay", week: "timeGridWeek", month: "dayGridMonth", agenda: "listWeek" };
+const VIEW_TYPE: Record<CalendarView, string> = { day: "timeGridDay", week: "timeGridWeek", month: "dayGridMonth", agenda: "timeGridWeek" };
 const DAY = 86_400_000;
 const CONNECT = "/api/connections/google?return=/calendar";
 
@@ -71,15 +72,43 @@ function usePhone() {
   );
 }
 
-/** The next free half hour as a draft, 30 minutes long. */
-function nextSlot(tz: string): NewItemDraft {
-  const now = wallIn(new Date(), tz);
+/** The next free half hour as a draft, 30 minutes long; on another day (`day`, the one Day view shows), 9:00 that day. */
+function nextSlot(tz: string, day?: string): NewItemDraft {
+  const today = wallIn(new Date(), tz);
+  const now = day && day !== today.date ? { date: day, time: "08:30" } : today;
   const [h, m] = now.time.split(":").map(Number);
   const mins = m < 30 ? h * 60 + 30 : (h + 1) * 60;
   const date = mins >= 1440 ? new Date(Date.parse(`${now.date}T00:00:00Z`) + DAY).toISOString().slice(0, 10) : now.date;
   const t = mins % 1440;
   const start = zonedToUtc(`${date}T${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`, tz) ?? new Date();
   return { kind: "event", title: "", start: start.toISOString(), end: new Date(start.getTime() + 30 * 60_000).toISOString(), allDay: false };
+}
+
+/** Day view: the day before or after, beside the open day; its heading moves there. */
+function DaySide({ date, dir, items, timeZone, onGo, onOpen }: { date: string; dir: -1 | 1; items: CalendarItemData[]; timeZone: string; onGo: () => void; onOpen: (i: CalendarItemData) => void }) {
+  const label = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${date}T12:00:00Z`)).replace(",", "");
+  const key = (i: CalendarItemData) => (i.allDay ? 0 : Date.parse(i.start));
+  const day = items.filter((i) => { const d = itemDays(i, timeZone); return d.first <= date && date <= d.last; }).sort((a, b) => key(a) - key(b));
+  return (
+    <section aria-label={label} className="flex w-[168px] shrink-0 flex-col opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 max-[1099px]:hidden">
+      <button type="button" aria-label={`${dir < 0 ? "Previous" : "Next"} day, ${label}`} onClick={onGo} className={cx("flex h-10 items-center gap-1 rounded-md px-2 text-sm font-medium text-ink-2 hover:bg-hover hover:text-ink", dir > 0 && "justify-end")}>
+        {dir < 0 ? <IconChevronLeft size={16} /> : null}
+        {label}
+        {dir > 0 ? <IconChevronRight size={16} /> : null}
+      </button>
+      <ul className="pbs-cal min-h-0 flex-1 overflow-y-auto">
+        {day.map((i) => (
+          <li key={i.id}>
+            <button type="button" onClick={() => onOpen(i)} className={cx("pbs-cal-li w-full text-left", itemClass(i))}>
+              <span className="pbs-cal-dot shrink-0" />
+              <span className="pbs-cal-title min-w-0 flex-1">{i.title || "(No title)"}</span>
+              {i.allDay ? null : <span className="pbs-cal-time">{wallIn(new Date(i.start), timeZone).time}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 const norm = (s: string, allDay: boolean) => (allDay ? s.slice(0, 10) : new Date(s).toISOString());
@@ -91,7 +120,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
   const phone = usePhone();
   const toast = useUndo(8000);
   const [prefs, setPrefs] = useState<CalendarPrefs>(setup.prefs);
-  const [view, setView] = useState<CalendarView>(setup.prefs.defaultView);
+  const [view, setView] = useState<CalendarView>(setup.prefs.defaultView === "agenda" ? "week" : setup.prefs.defaultView);
   const [title, setTitle] = useState("");
   const [range, setRange] = useState<Range | null>(null);
   const [anchorDate, setAnchorDate] = useState(() => wallIn(new Date(), timeZone).date);
@@ -123,6 +152,18 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
 
   const items = useMemo(() => data?.items ?? [], [data]);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+  // The next meeting today (still to start, or running) gets the accent ring; looked at again each minute.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const nextId = useMemo(() => {
+    const today = wallIn(new Date(nowMs), timeZone).date;
+    return items
+      .filter((i) => !i.allDay && !i.declined && (i.kind === "meeting" || i.meet) && Date.parse(i.end ?? i.start) > nowMs && wallIn(new Date(i.start), timeZone).date === today)
+      .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0]?.id;
+  }, [items, nowMs, timeZone]);
 
   // Phone: no grid, so no datesSet; the agenda asks for ranges itself, and starts with a fortnight around today.
   useEffect(() => {
@@ -139,7 +180,8 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
   }, []);
 
   const changeView = useCallback(
-    (v: CalendarView) => {
+    (to: CalendarView) => {
+      const v = to === "agenda" ? "week" : to; // the Agenda tab is gone; old links, keys and saved prefs open Week
       setView(v);
       controller.changeView(VIEW_TYPE[v]);
       void savePrefs({ defaultView: v }); // the last view is the default view (decision 11)
@@ -158,8 +200,8 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
 
   const openNew = useCallback((draft?: NewItemDraft, at?: { x: number; y: number }) => {
     const b = newRef.current?.getBoundingClientRect();
-    setQuick({ draft: draft ?? nextSlot(timeZone), anchor: at ?? { x: b ? b.right - 372 : 200, y: b ? b.bottom + 8 : 120 } });
-  }, [timeZone]);
+    setQuick({ draft: draft ?? nextSlot(timeZone, view === "day" ? anchorDate : undefined), anchor: at ?? { x: b ? b.right - 372 : 200, y: b ? b.bottom + 8 : 120 } });
+  }, [timeZone, view, anchorDate]);
 
   // Keys (registered in src/lib/shortcuts.ts); never while typing or while a dialog is open.
   useEffect(() => {
@@ -173,7 +215,6 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
         calDay: () => changeView("day"),
         calWeek: () => changeView("week"),
         calMonth: () => changeView("month"),
-        calAgenda: () => changeView("agenda"),
         calToday: () => controller.today(),
         calNew: () => openNew(),
         calNext: () => controller.next(),
@@ -268,7 +309,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
   );
 
   return (
-    <div data-page-width="full" className="flex h-[calc(100dvh-7.5rem)] min-h-[520px] flex-col gap-3">
+    <div data-page-width="full" className="flex h-[calc(100dvh-7.5rem)] min-h-[520px] flex-col gap-3 min-[768px]:-mb-12 min-[768px]:h-[calc(100dvh-1.5rem)]">
       {phone ? null : <CalendarHeader
         title={title}
         view={view}
@@ -314,7 +355,9 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
         <aside aria-label="Calendar panel" className={cx("w-[248px] shrink-0 flex-col gap-4 overflow-y-auto min-[1100px]:static min-[1100px]:flex min-[1100px]:p-0 min-[1100px]:shadow-none", panelOpen ? "absolute inset-y-0 left-0 z-20 flex rounded-md bg-canvas p-3 shadow-md" : "hidden", phone && "hidden")}>
           {panel}
         </aside>
-        <div className={cx("relative min-h-0 min-w-0 flex-1", connection === "reconnect" && "pbs-cal-stale")}>
+        <div className="flex min-h-0 min-w-0 flex-1 justify-center gap-3">
+        {view === "day" && !phone ? <DaySide date={addDays(anchorDate, -1)} dir={-1} items={items} timeZone={timeZone} onGo={() => controller.prev()} onOpen={open} /> : null}
+        <div className={cx("relative min-h-0 min-w-0 flex-1", view === "day" && !phone && "max-w-[720px]", connection === "reconnect" && "pbs-cal-stale")}>
           {phone ? (
             <PhoneAgenda items={items} timeZone={timeZone} onOpen={open} onCreate={() => openNew()} onRefresh={refresh} refreshing={refreshing} settings={<><IconButton ref={undatedRef} label="Undated" icon={<IconInbox size={16} />} onClick={() => setUndatedOpen(true)} className="size-11" /><SettingsMenu prefs={prefs} onChange={savePrefs} /></>} onRange={(from, to) => setRange({ from, to })} />
           ) : (
@@ -327,7 +370,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
                 key={timeZone}
                 firstDay={prefs.weekStartsOn}
                 weekends={prefs.showWeekends}
-                businessHours={setup.workingHours.filter((d) => d.isWorking).map((d) => ({ daysOfWeek: [d.weekday], startTime: d.startTime, endTime: d.endTime }))}
+                nextId={nextId}
                 secondZone={prefs.secondaryTimezone}
                 refDate={anchorDate}
                 editable
@@ -336,7 +379,9 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
                   setView(r.view);
                   const from = toInstant(r.start, timeZone);
                   const to = toInstant(r.end, timeZone);
-                  setRange({ from, to });
+                  // Day view also loads the day before and after, for the two side columns.
+                  const pad = r.view === "day" ? DAY : 0;
+                  setRange({ from: new Date(Date.parse(from) - pad).toISOString(), to: new Date(Date.parse(to) + pad).toISOString() });
                   // The anchor is the first day shown (the middle of a month, so the mini month names the right month).
                   const first = (r.start.length === 10 ? r.start : wallIn(new Date(from), timeZone).date);
                   setAnchorDate(r.view === "month" ? new Date(Date.parse(`${first}T00:00:00Z`) + 14 * DAY).toISOString().slice(0, 10) : first);
@@ -352,6 +397,8 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
               {showGridSkeleton ? <div className="absolute inset-0 bg-canvas"><GridSkeleton /></div> : null}
             </>
           )}
+        </div>
+        {view === "day" && !phone ? <DaySide date={addDays(anchorDate, 1)} dir={1} items={items} timeZone={timeZone} onGo={() => controller.next()} onOpen={open} /> : null}
         </div>
         {undatedOpen ? <UndatedPanel version={undatedTick} phone={phone} onClose={closeUndated} onOpen={(r) => setOpenRow({ type: "row", ...r, hasEnd: false })} onVisibility={() => void refetch()} /> : null}
       </div>

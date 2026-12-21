@@ -41,7 +41,6 @@
 .pbs-cal-slot { border-top: 1px solid var(--line-faint); }
 .pbs-cal-slothead { color: var(--ink-3); font-size: 11px; justify-content: flex-end; padding-inline-end: 8px; }
 .pbs-cal-allday-head { color: var(--ink-3); font-size: 11px; justify-content: flex-end; padding-inline-end: 8px; }
-.pbs-cal-nonbiz { background: var(--surface); }
 .pbs-cal-highlight { background: color-mix(in oklch, var(--accent) 10%, transparent); }
 
 /* Month: day numbers in the cell, today as the accent circle. */
@@ -68,6 +67,12 @@
 .pbs-cal-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pbs-cal-time { color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; }
 .pbs-cal-col .pbs-cal-time { font-weight: 400; }
+.pbs-cal-sum { color: var(--ink-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pbs-cal-li .pbs-cal-sum, .pbs-cal-row .pbs-cal-sum { display: none; }
+/* A timed block of an ended meeting shows its notes' first line in place of the time (the grid already says when). */
+.pbs-cal-col:has(.pbs-cal-sum) .pbs-cal-time { display: none; }
+/* The next meeting today: an accent ring. */
+.pbs-cal-next { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--cal-radius); }
 .pbs-cal-tentative { border-style: dashed; border-width: 1px; border-inline-start-style: solid; border-inline-start-width: 3px; border-color: var(--item); }
 .pbs-cal-declined .pbs-cal-title { text-decoration: line-through; color: var(--ink-3); }
 .pbs-cal-k-busy { background: repeating-linear-gradient(135deg, var(--surface) 0 6px, var(--line-faint) 6px 12px); }
@@ -106,4 +111,3 @@
 .pbs-cal-add:hover { background: var(--hover); color: var(--ink); }
 .pbs-cal-cell:hover .pbs-cal-add, .pbs-cal-add:focus-visible { opacity: 1; }
 @media (pointer: coarse) { .pbs-cal-add { opacity: 1; width: 44px; height: 44px; } }
-.pbs-cal-cell.is-weekend:not(.is-other) { background: var(--surface); }

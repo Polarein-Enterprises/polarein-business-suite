@@ -83,7 +83,7 @@ test("getCalendarRange: own events only (Admin too), guest FORBIDDEN, 62 days, d
     const merged = (await range.getCalendarRange(ann, R, none)).items.filter((i) => i.title.includes("Standup"));
     assert.equal(merged.length, 1);
     assert.equal(merged[0].kind, "meeting");
-    assert.equal(merged[0].colour, "teal");
+    assert.equal(merged[0].colour, "purple");
     assert.deepEqual(merged[0].ref, { type: "meeting", meetingId: m.meetingId });
     // Nobody else sees Ann's planned meeting.
     assert.deepEqual((await range.getCalendarRange(admin, R, none)).items.filter((i) => i.kind === "meeting"), []);

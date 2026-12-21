@@ -177,7 +177,6 @@ export default function CalendarViewImpl(v: ViewProps) {
                 selectable={false}
                 editable={writable}
                 nowIndicator={false}
-                shadeWeekends
                 dayAdd={writable && !phone ? newOn : undefined}
                 noItemsText="No rows in this range"
                 onItemMove={onMove}
