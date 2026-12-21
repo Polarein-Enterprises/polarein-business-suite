@@ -146,9 +146,57 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
     tilt.current = null;
   };
   useEffect(() => tiltStop, []);
+  // Slide: a new range in the same view comes in from the side it is going to (calendar.css; off under reduced motion). Not on first load or a view switch.
+  const shown = useRef<{ type: string; start: number } | null>(null);
+  const slide = (type: string, start: number) => {
+    const was = shown.current;
+    shown.current = { type, start };
+    const el = wrap.current;
+    if (!el) return;
+    delete el.dataset.slide;
+    if (!was || was.type !== type || was.start === start) return;
+    void el.offsetWidth; // restart the animation when ranges change in quick succession
+    el.dataset.slide = start > was.start ? "next" : "prev";
+  };
+  // Swipe or sideways trackpad scroll: one gesture moves one range. Not while an item is dragged, nor from inside something that itself scrolls sideways.
+  const busy = useRef(false);
+  const scrollsX = (t: EventTarget | null) => {
+    for (let el = t as HTMLElement | null; el && el !== wrap.current; el = el.parentElement) if (el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+    return false;
+  };
+  const go = (dir: number) => (dir > 0 ? controller.next() : controller.prev());
+  const touch = useRef<{ x: number; y: number; t: number } | null>(null);
+  const touchStart = (e: React.TouchEvent) => {
+    touch.current = e.touches.length === 1 && !scrollsX(e.target) ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp } : null;
+  };
+  const touchEnd = (e: React.TouchEvent) => {
+    const s = touch.current;
+    touch.current = null;
+    if (!s || busy.current || e.timeStamp - s.t > 600) return; // a long press is the grid's own select or drag
+    const dx = e.changedTouches[0].clientX - s.x;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(e.changedTouches[0].clientY - s.y)) go(-dx);
+  };
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    let sum = 0;
+    let locked = false;
+    let rest: ReturnType<typeof setTimeout> | undefined;
+    const wheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || busy.current || scrollsX(e.target)) return;
+      e.preventDefault(); // else the browser's own back/forward swipe fires
+      clearTimeout(rest);
+      rest = setTimeout(() => ((sum = 0), (locked = false)), 180); // the gesture (and its inertia) has ended
+      if (locked) return;
+      sum += e.deltaX;
+      if (Math.abs(sum) > 60) ((locked = true), go(sum));
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => (el.removeEventListener("wheel", wheel), clearTimeout(rest));
+  }, [controller]);
   const moved = (i: EventDropInfo): MovedItem => ({ id: i.event.id, start: i.event.startStr, end: i.event.endStr || null, allDay: i.event.allDay, revert: i.revert });
   return (
-    <div ref={wrap} className={height === "auto" ? "relative" : "relative h-full"} onMouseMove={hover} onMouseLeave={() => setPlus(null)} onScrollCapture={() => setPlus(null)}>
+    <div ref={wrap} className={["pbs-cal-wrap relative", height !== "auto" && "h-full", renderItem && "pbs-cal-cards"].filter(Boolean).join(" ")} onTouchStart={touchStart} onTouchEnd={touchEnd} onAnimationEnd={(e) => e.animationName.startsWith("pbs-cal-slide") && delete e.currentTarget.dataset.slide} onMouseMove={hover} onMouseLeave={() => setPlus(null)} onScrollCapture={() => setPlus(null)}>
     {plus ? <span aria-hidden className="pbs-cal-plus" style={{ left: plus.x, top: plus.y }}>+</span> : null}
     <FullCalendar
       controller={controller}
@@ -174,9 +222,9 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       events={events}
       slotDuration="01:00:00"
       snapDuration="00:15:00"
-      slotMinHeight={88}
+      slotMinHeight={48}
       slotEventOverlap={false}
-      scrollTime="08:00:00"
+      scrollTime="07:30:00"
       eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
       slotHeaderFormat={{ hour: "numeric", hour12: true }}
       dayHeaderFormat={{ weekday: "short" }}
@@ -195,13 +243,15 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       dayCellTopInnerClass={({ isToday }) => ["pbs-cal-daynum", isToday && "is-today"].filter(Boolean).join(" ")}
       slotLaneClass="pbs-cal-slot"
       slotHeaderClass="pbs-cal-slothead"
+      slotHeaderInnerClass={({ isFirst }) => (isFirst ? "pbs-cal-slothead-in is-first" : "pbs-cal-slothead-in")}
+      dayCellTopClass="pbs-cal-daytop"
       allDayHeaderClass="pbs-cal-allday-head"
       nowIndicatorLineClass="pbs-cal-now"
       nowIndicatorDotClass="pbs-cal-now-dot"
       highlightClass="pbs-cal-highlight"
       moreLinkClass="pbs-cal-more"
       popoverClass="pbs-cal-popover"
-      eventClass={({ event, isMirror, isDragging }) => (itemOf(event) === DRAFT ? `${itemClass(DRAFT)} pbs-cal-draft` : itemClass(itemOf(event)) + (nextId && event.id === nextId ? " pbs-cal-next" : "") + (isMirror && isDragging ? " pbs-cal-dragging" : ""))}
+      eventClass={({ event, isMirror, isDragging, isShort }) => (itemOf(event) === DRAFT ? `${itemClass(DRAFT)} pbs-cal-draft` : itemClass(itemOf(event)) + (nextId && event.id === nextId ? " pbs-cal-next" : "") + (isMirror && isDragging ? " pbs-cal-dragging" : "")) + (isShort ? " is-short" : "")}
       blockEventClass="pbs-cal-block"
       rowEventClass="pbs-cal-row"
       columnEventClass="pbs-cal-col"
@@ -228,19 +278,22 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
         );
       }}
       eventContent={({ event, timeText, timeClass, titleClass }) => (renderItem && itemOf(event) !== DRAFT ? renderItem(itemOf(event), { timeText, timeClass, titleClass }) : <CalendarItem item={itemOf(event)} timeText={timeText} timeClass={timeClass} titleClass={titleClass} />)}
-      dayCellTopContent={dayAdd ? ({ text, date }) => (
+      dayCellTopContent={({ text, date }) => (
         <>
-          <button
-            type="button"
-            aria-label={`Add on ${dayOf(date)}`}
-            className="pbs-cal-add"
-            ref={ownClicks((e) => dayAdd((e.currentTarget as Element).closest("[data-date]")?.getAttribute("data-date")?.slice(0, 10) ?? dayOf(date), { x: e.clientX, y: e.clientY }))}
-          >
-            +
-          </button>
-          {text}
+          {dayAdd ? (
+            <button
+              type="button"
+              aria-label={`Add on ${dayOf(date)}`}
+              className="pbs-cal-add"
+              ref={ownClicks((e) => dayAdd((e.currentTarget as Element).closest("[data-date]")?.getAttribute("data-date")?.slice(0, 10) ?? dayOf(date), { x: e.clientX, y: e.clientY }))}
+            >
+              +
+            </button>
+          ) : null}
+          {/* The first of a month reads "1 Jan". */}
+          {date.getDate() === 1 && /^\d+$/.test(text) ? `1 ${date.toLocaleString("en", { month: "short" })}` : text}
         </>
-      ) : undefined}
+      )}
       noEventsContent={noItemsText}
       dayHeaderContent={({ weekdayText, dayNumberText, isToday, view: v }) => (
         <>
@@ -250,11 +303,13 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       )}
       select={(i: DateSelectInfo) => onSelect?.({ start: i.startStr, end: i.endStr, allDay: i.allDay, x: i.jsEvent?.clientX, y: i.jsEvent?.clientY })}
       eventClick={(i: EventClickInfo) => onItemClick?.(i.event.id)}
-      eventDragStart={tiltStart}
-      eventDragStop={tiltStop}
+      eventDragStart={() => ((busy.current = true), tiltStart())}
+      eventDragStop={() => ((busy.current = false), tiltStop())}
+      eventResizeStart={() => void (busy.current = true)}
+      eventResizeStop={() => void (busy.current = false)}
       eventDrop={(i) => onItemMove?.(moved(i))}
       eventResize={(i) => onItemResize?.(moved(i as unknown as EventDropInfo))}
-      datesSet={(i: DatesSetInfo) => onRange?.({ start: i.startStr, end: i.endStr, title: i.view.title, view: viewOf(i.view.type) })}
+      datesSet={(i: DatesSetInfo) => (slide(i.view.type, +i.start), onRange?.({ start: i.startStr, end: i.endStr, title: i.view.title, view: viewOf(i.view.type) }))}
     />
     </div>
   );

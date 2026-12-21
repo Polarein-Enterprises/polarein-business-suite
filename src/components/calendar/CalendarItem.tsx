@@ -4,7 +4,7 @@ import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import type { OptionColor } from "@/lib/props/types";
 
 /**
- * One calendar item (docs/calendar/DESIGN-7.4.md §2): tinted fill, 3px bar in the item's colour, title, time, and a glyph slot
+ * One calendar item (docs/calendar/DESIGN-7.4.md §2): a solid fill in the item's colour (a dot in month rows), title, time, and a glyph slot
  * so colour is never the only signal. Every grid view draws its events through this one component; the box itself
  * (fill, bar, dashed or struck) comes from calendar.css via the classes `itemClass` returns.
  */
