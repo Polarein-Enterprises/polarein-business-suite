@@ -106,6 +106,16 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
   const [openRow, setOpenRow] = useState<Extract<ItemRef, { type: "row" }> | null>(null);
   const [meeting, setMeeting] = useState<NewItemDraft | null>(null);
   const [platform, setPlatform] = usePlatformChoice(meetingContext.defaultPlatform);
+  useEffect(() => {
+    const on = () => void refetch();
+    window.addEventListener("pbs-calendar-changed", on);
+    return () => window.removeEventListener("pbs-calendar-changed", on);
+  }, [refetch]);
+  // The grid's select mirror (the outlined "New event" block) stays until the selection is cleared: clear it once nothing is being created.
+  // ponytail: v7's controller has no unselect(); this reaches its api (private field). Replace when the controller exposes it.
+  useEffect(() => {
+    if (!quick && !dialog && !meeting) (controller as unknown as { calendarApi?: { unselect(): void } }).calendarApi?.unselect();
+  }, [controller, quick, dialog, meeting]);
 
   const items = useMemo(() => data?.items ?? [], [data]);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
@@ -323,7 +333,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
         </div>
       </div>
       <UndoStatus status={toast.status} toast />
-      <QuickCreate draft={quick?.draft ?? null} anchor={quick?.anchor ?? null} timeZone={timeZone} onClose={() => setQuick(null)} onSaved={() => { setQuick(null); void refetch(); }} onMore={(d) => { setQuick(null); if (d.kind === "meeting") setMeeting(d); else setDialog(d); }} />
+      <QuickCreate draft={quick?.draft ?? null} anchor={quick?.anchor ?? null} timeZone={timeZone} onClose={() => setQuick(null)} onSaved={(row) => { setQuick(null); void refetch(); if (row) setOpenRow(row); }} onMore={(d) => { setQuick(null); if (d.kind === "meeting") setMeeting(d); else setDialog(d); }} />
       <EventDialog draft={dialog} timeZone={timeZone} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); void refetch(); }} />
       <EventDrawer item={openEvent} timeZone={timeZone} onClose={() => setOpenEvent(null)} onChanged={() => void refetch()} />
       <RowDrawer item={openRow} timeZone={timeZone} onClose={() => setOpenRow(null)} onChanged={() => void refetch()} />

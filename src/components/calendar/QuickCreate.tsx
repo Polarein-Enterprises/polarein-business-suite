@@ -13,7 +13,7 @@ import { Input, selectClass } from "@/components/ui/Input";
 import { Popover } from "@/components/ui/Popover";
 import { Segmented } from "@/components/ui/Segmented";
 import { wallTime } from "@/lib/calendar/event-body";
-import type { NewItemDraft } from "@/lib/calendar/contracts";
+import type { ItemRef, NewItemDraft } from "@/lib/calendar/contracts";
 import { createQuickEvent } from "@/server/calendar-event-actions";
 
 type Kind = NewItemDraft["kind"];
@@ -32,7 +32,7 @@ const when = (d: NewItemDraft, tz: string) => {
 };
 const dayOf = (d: NewItemDraft, tz: string) => (d.allDay ? d.start : wallTime(d.start, tz).slice(0, 10));
 
-export function QuickCreate({ draft, anchor, timeZone, onClose, onSaved, onMore }: { draft: NewItemDraft | null; anchor: { x: number; y: number } | null; timeZone: string; onClose: () => void; onSaved: () => void; onMore: (d: NewItemDraft) => void }) {
+export function QuickCreate({ draft, anchor, timeZone, onClose, onSaved, onMore }: { draft: NewItemDraft | null; anchor: { x: number; y: number } | null; timeZone: string; onClose: () => void; onSaved: (row?: Extract<ItemRef, { type: "row" }>) => void; onMore: (d: NewItemDraft) => void }) {
   return (
     <Popover
       open={draft !== null}
@@ -47,7 +47,7 @@ export function QuickCreate({ draft, anchor, timeZone, onClose, onSaved, onMore 
   );
 }
 
-function Body({ draft, tz, onSaved, onMore }: { draft: NewItemDraft; tz: string; onSaved: () => void; onMore: (d: NewItemDraft) => void }) {
+function Body({ draft, tz, onSaved, onMore }: { draft: NewItemDraft; tz: string; onSaved: (row?: Extract<ItemRef, { type: "row" }>) => void; onMore: (d: NewItemDraft) => void }) {
   const [kind, setKind] = useState<Kind>("event");
   const [title, setTitle] = useState(draft.title);
   const [sources, setSources] = useState<TaskSource[] | null>(null);
@@ -82,7 +82,7 @@ function Body({ draft, tz, onSaved, onMore }: { draft: NewItemDraft; tz: string;
     setBusy(false);
     if (!r.ok) return setError(r.error);
     localStorage.setItem(LAST_SOURCE, source);
-    onSaved();
+    onSaved((r.data as { ref?: Extract<ItemRef, { type: "row" }> } | undefined)?.ref); // decision 4: the new row opens in the row peek
   };
 
   return (
