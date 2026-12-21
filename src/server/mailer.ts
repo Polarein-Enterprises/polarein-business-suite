@@ -3,11 +3,13 @@ import "server-only";
  * Email delivery, set up in Settings ▸ Workspace ▸ Email (src/components/settings/EmailSettings.tsx):
  * - off: PBS sends no email (the Send dialog offers "Open in my mail app" instead);
  * - smtp: through the workspace's SMTP server with nodemailer; the password is sealed with APP_SECRET;
+ *   (sign-in links never use a workspace's server: signInMailConfig below);
  * - log: nothing leaves the server; each email is only written to the outbox (development).
  * Every email, whatever the mode, gets an outbox row (Settings ▸ Sent mail) with its status.
  */
-import { and, count, eq, gt } from "drizzle-orm";
+import { and, asc, count, eq, gt, isNull } from "drizzle-orm";
 import { z } from "zod";
+import { platformEmailConfig } from "@/lib/platform-mail";
 import { db, schema } from "./db";
 import { open } from "./secret-box";
 
@@ -34,6 +36,18 @@ export async function emailConfig(workspaceId: string): Promise<EmailConfig> {
   const [ws] = await db.select({ settings: schema.workspaces.settings }).from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId));
   const r = emailConfigSchema.safeParse(ws?.settings?.email);
   return r.success ? r.data : { mode: "off" };
+}
+
+/**
+ * Where sign-in links are sent from: the platform mailer (PBS_SMTP_*), else the mail setup of the oldest live organisation
+ * on this server (the operator's own). Never any other organisation: its admin could point SMTP at their own server and
+ * read someone else's link. A failure doesn't fall through to another one.
+ */
+export async function signInMailConfig(): Promise<EmailConfig> {
+  const platform = platformEmailConfig();
+  if (platform) return platform;
+  const [oldest] = await db.select({ id: schema.workspaces.id }).from(schema.workspaces).where(isNull(schema.workspaces.deletedAt)).orderBy(asc(schema.workspaces.createdAt), asc(schema.workspaces.id)).limit(1);
+  return oldest ? emailConfig(oldest.id) : { mode: "off" };
 }
 
 /** Whether PBS can send email at all right now. */
