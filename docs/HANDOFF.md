@@ -1,6 +1,6 @@
 # PBS handoff: read this first
 
-Written 17 Dec 2026 (IST) and last updated 18 Dec 2026, late afternoon, when work was paused at the owner's request. Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
+Written 17 Dec 2026 (IST) and last updated 21 Dec 2026. Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
 
 If anything here disagrees with `git log`, the code or the database, trust those and fix this file.
 
@@ -91,21 +91,23 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 - **Branch and PR.** Work is on `claude/hardening-7.3-7.4`. Draft PR #39: https://github.com/Polarein-Enterprises/polarein-business-suite/pull/39. Nothing is merged. Push only when Aman says so, per branch (rule 6).
 - **7.3 Meetings: done.** Includes sharing meetings with groups and teamspaces, the agenda-style list, the meeting page redesign, and removal of the audio retention controls (audio is deleted after transcription). Status per item: `docs/meetings/PRD-CHECK.md`.
-- **7.4 Calendar: built, not checked against real Google.** CA-12 is not built and the in-table calendar view is not yet on the shared grid (T14). What exists, files, setup and the open questions: `docs/calendar/README.md`, `ADMIN.md`, `PRD-CHECK.md`. The owner's answers are in `docs/spec/7.4-decisions.md` and win over the plan.
+- **7.4 Calendar: built, not checked against real Google.** Head is `c9bd347`. Commits since `f6a333e`, newest last in the list: `d5fe205` (decisions 20 and 21 recorded), `66f8b81` and `98f4f1a` (QA fixes), `6e42951` (local Docker sign-in), `d4d124b` and `de50f79` (image build can use pre-downloaded wheels), `492114a` (per-person task table), `d869527` (T14: the in-table calendar view is on the shared grid), `c9bd347` (CA-12: the Undated side list). CA-12 is built but not browser-checked. What exists, files, setup and the open questions: `docs/calendar/README.md`, `ADMIN.md`, `PRD-CHECK.md`. The owner's answers are in `docs/spec/7.4-decisions.md` and win over the plan.
+- **Browser QA on 21 Dec** (fake Google, nothing real called). Most desktop and guest checks passed; phone and admin checks are still open. Details and the list of gaps: `docs/calendar/PRD-CHECK.md`, "Browser checks".
 - **Security hardening.** One pass over the whole app, commits prefixed `PBS-SEC:`. Summary: access control (guests in teamspaces, removed people, files, send, links, templates); one URL-safety helper against stored XSS; formula regex guard; public forms capped per form per day; sign-in links only through the platform mailer, with the `APP_URL` origin; OAuth connection state bound to the signed-in user; weak secrets rejected at start, dev autologin only outside production; request bodies capped while streaming; security headers and compose and Dockerfile hardening; who can create organisations (default owners and admins). Operator notes and accepted risks: `docs/SECURITY.md`.
 - **Checks.** Run `pnpm typecheck` and `pnpm test` before the next push. I did not re-run them for this handoff.
-- **The running image** is still whatever `docker images pbs-app` shows for `pbs-app:latest`. Code on this branch reaches the live app only after the stack is rebuilt (§8); I did not check which commit the live image holds.
+- **The running image** is `pbs-app:de50f79` (tagged `latest`, built 21 Dec). `pbs-app:prev` is the 7.3 image `ba920ca`. The live image does **not** include `c9bd347` (CA-12) yet, so it needs a rebuild (§8). Containers `pbs-web-1` and `pbs-collab-1` run it, and `pbs-db-1` is healthy.
+- **Live database.** Migrations `7.3-share-groups`, `7.4-calendar` and `7.4-calendar-task-table` are applied to the live DB and the dev DB. `calendar_prefs` has `task_source_id` and `hidden_source_ids`.
+- **`.env`.** `PBS_DB_PASSWORD` and `PBS_MODELS_DIR` are set (they match the existing volume). The local Docker sign-in reads `PBS_DEV_AUTOLOGIN` from `.env` (default 0). `compose.yaml` sets `PBS_PLAIN_HTTP=1` for the web container, and `6e42951` lets autologin work only when that is set. Ports stay on 127.0.0.1.
 
 ### 4.0.1 Owner actions (Aman)
 
 1. Make the GitHub repository private (the Switzer font licence needs it).
-2. Add `PBS_DB_PASSWORD` and `PBS_MODELS_DIR` to the Mac's `.env`. `compose.yaml` now refuses to start without them. `PBS_MODELS_DIR` is the folder that holds `faster-whisper/`.
-3. Google Cloud: add the scope `https://www.googleapis.com/auth/calendar` (and `gmail.send` if not done) to the consent screen. Steps: `docs/calendar/ADMIN.md`.
-4. Everyone reconnects Google once (Settings ▸ Keys & connections).
-5. Apply two migrations to the live database (command style in §8):
-   `docs/migrations/7.3-share-groups.sql` and `docs/migrations/7.4-calendar.sql`.
-6. Rebuild and restart the stack (§8). Collab must restart: the calendar workers run inside it.
-7. Answer the open questions in `docs/calendar/PRD-CHECK.md` and say whether live Google checks may start.
+2. **Done.** `PBS_DB_PASSWORD` and `PBS_MODELS_DIR` are in the Mac's `.env`.
+3. **Open.** Google Cloud: add the scope `https://www.googleapis.com/auth/calendar` and `gmail.send` to the consent screen. Steps: `docs/calendar/ADMIN.md`.
+4. **Open.** Everyone reconnects Google once (Settings ▸ Keys & connections). Needs step 3 first.
+5. **Done.** Migrations `7.3-share-groups`, `7.4-calendar` and `7.4-calendar-task-table` are applied to the live DB.
+6. **Open.** Rebuild and restart the stack (§8) to get `c9bd347` (CA-12) live. The last rebuild, `de50f79`, is already running. Collab must restart: the calendar workers run inside it.
+7. **Open.** Answer the open questions in `docs/calendar/PRD-CHECK.md` and say whether live Google checks may start.
 
 ### 4.0.2 Earlier state (18 Dec 2026, afternoon)
 
@@ -356,14 +358,15 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 ## 5. Plan for the next session (from 22 Dec), in this order
 
 1. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.
-2. Get Aman's answers to the owner actions in §4.0.1, and to the open questions in `docs/calendar/PRD-CHECK.md`.
-3. Once the Google scope is added and people have reconnected, and Aman says yes: run the live Calendar checks with "ZZ" data only, no guests, and clean up (build plan §6, risk 10). Record the results in `docs/calendar/PRD-CHECK.md`.
-4. 7.4 leftovers, if Aman agrees: T14 (move the in-table calendar view onto the shared grid), `scripts/perf-calendar.ts` and a 20,000-row table check, an inbox notification kind for calendar alerts. CA-12 stays "Later".
-5. Apply the two migrations, rebuild and restart the live app (§8), then check the live app at 375 px and 1440 px.
-6. Ask Aman about: the Notion controls PBS has no feature for; template rename and delete in the `+` chooser; the 66 stuck meetings; the older open decisions in §4.0.2.
-7. Check Aman's 18 Dec 11:14 meeting, and run one two-speaker meeting to verify speaker separation on faster-whisper. Then the Notetaker after-call transcription.
-8. Next module after 7.4: the order is in §1 (PRD modules).
-9. Push only when Aman says so, per branch. Update §4 and §5 of this file before the end of the day.
+2. **Phone and admin checks still open** (`docs/calendar/PRD-CHECK.md`, "Browser checks"): on a 375 px phone, add a table source, quick-create a Task or Meeting, the side panel toggle and ⌘K. Then a full admin click-through, and CA-12 in the browser (locked rows, drop onto Day and Month, touch drag). Then T14's embedded view and Undo.
+3. **Rebuild the image with `c9bd347`** (§8), then check the Undated panel on the live app at 1440 px and 375 px. The image build needs the pre-downloaded wheels step in §8 if PyPI is slow.
+4. Get Aman's answers to the owner actions in §4.0.1 (steps 3, 4 and 7 are still open), and to the open questions in `docs/calendar/PRD-CHECK.md`. Open for him now: the phone agenda's "today" question (Q3 there), and whether `gmail.send` and the Calendar scope are added.
+5. Once the Google scope is added, people have reconnected, and Aman says yes: run the live Calendar checks with "ZZ" data only, no guests, and clean up (build plan §6, risk 10). Record the results in `docs/calendar/PRD-CHECK.md`.
+6. 7.4 leftovers, if Aman agrees: an inbox notification kind for calendar alerts. The perf script `scripts/perf-calendar.ts` exists and its figures are in `PRD-CHECK.md`. CA-12 is built, so it is not a leftover.
+7. Ask Aman about: the Notion controls PBS has no feature for; template rename and delete in the `+` chooser; the 66 stuck meetings; the older open decisions in §4.0.2. The Notion "PBS — Project Home" log is a private page; Aman moves it into a "PBS" teamspace himself.
+8. Check Aman's 18 Dec 11:14 meeting, and run one two-speaker meeting to verify speaker separation on faster-whisper. Then the Notetaker after-call transcription.
+9. Next module after 7.4: the order is in §1 (PRD modules).
+10. Push only when Aman says so, per branch. Push at the end of the day if he asks. Update §4 and §5 of this file before the end of the day.
 
 ---
 
@@ -432,6 +435,15 @@ A code change reaches :3100 only after an image rebuild. Build from committed co
    ```bash
    rm -rf /tmp/pbs-ctx && mkdir /tmp/pbs-ctx && git archive HEAD | tar -x -C /tmp/pbs-ctx
    ```
+2a. Put the faster-whisper wheels in the build context. Only needed when PyPI is slow. The `.whl` files are git-ignored, never commit them. Download them into the repo once:
+   ```bash
+   pip download --only-binary=:all: --platform manylinux_2_28_aarch64 --platform manylinux2014_aarch64 --platform manylinux_2_17_aarch64 --python-version 3.11 --implementation cp -d docker/stt-faster-whisper/wheels -r docker/stt-faster-whisper/requirements.txt
+   ```
+   Then copy them into the context (the folder already exists in the context from step 2):
+   ```bash
+   cp docker/stt-faster-whisper/wheels/*.whl /tmp/pbs-ctx/docker/stt-faster-whisper/wheels/
+   ```
+   With no `.whl` files the Dockerfile falls back to PyPI.
 3. Build the image. Take `NEXT_PUBLIC_SENTRY_DSN` from `.env`, and never print it:
    ```bash
    docker build -t pbs-app:$(git rev-parse --short HEAD) --build-arg NEXT_PUBLIC_COLLAB_URL=ws://127.0.0.1:1234 --build-arg NEXT_PUBLIC_SENTRY_DSN="<value from .env, never print it>" /tmp/pbs-ctx
