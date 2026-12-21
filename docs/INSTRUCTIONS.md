@@ -324,6 +324,7 @@ Claude chose each default below without asking. Aman should confirm or change ea
 - **21 Dec 2026, in chat (organisations):** creating an organisation defaults to owners and admins. Settings ▸ Security can change it; guests never create one.
 - **21 Dec 2026, in chat (meetings):** the audio retention controls are removed from the UI. Audio is deleted after transcription.
 - **21 Dec 2026, in chat (git):** a push needs Aman's approval for each branch.
+- **21 Dec 2026, in chat (git, later):** commit locally as work lands; do not push or open PRs during the day. All commits are pushed together at the end of the day.
 - **21 Dec 2026, in chat (sign-in):** sign-in emails are sent only through the platform mailer.
 - **21 Dec 2026, in chat (keys):** Google and AI environment keys are shared by all organisations.
 - **21 Dec 2026, in chat (formulas):** formula regex patterns are capped at 200 characters.
