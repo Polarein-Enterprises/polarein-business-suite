@@ -22,7 +22,8 @@ export async function getTaskTable() {
   return calendarAction((user) => mapApp(() => taskTable(user)));
 }
 
-export async function setTaskTable(sourceId: string | null) {
+/** A source id, or a dated table not on the calendar yet (it is switched on with that date field). */
+export async function setTaskTable(sourceId: string | null | { tableId: string; dateFieldId: string }) {
   return calendarAction((user) => mapApp(() => setTable(user, sourceId)));
 }
 

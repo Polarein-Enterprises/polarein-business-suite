@@ -12,7 +12,6 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Popover } from "@/components/ui/Popover";
 import { Segmented } from "@/components/ui/Segmented";
-import { kindDot } from "@/lib/calendar/colour";
 import { wallTime } from "@/lib/calendar/event-body";
 import type { ItemRef, NewItemDraft } from "@/lib/calendar/contracts";
 import { TaskTableSelect } from "./TaskTableSelect";
@@ -86,14 +85,13 @@ function Body({ draft, tz, onSaved, onMore }: { draft: NewItemDraft; tz: string;
         value={kind}
         onChange={setKind}
         options={[
-          { value: "event", label: "Event", dot: kindDot("event") },
-          { value: "meeting", label: "Meeting", dot: kindDot("meeting") },
-          { value: "task", label: "Task", dot: kindDot("task"), disabled: !taskReady, title: taskReady ? undefined : "Tasks aren't available yet" },
+          { value: "event", label: "Event" },
+          { value: "meeting", label: "Meeting" },
+          { value: "task", label: "Task", disabled: !taskReady, title: taskReady ? undefined : "Tasks aren't available yet" },
         ]}
       />
       <Input aria-label="Title" autoFocus value={title} maxLength={kind === "task" ? 200 : 1024} placeholder={kind === "meeting" ? "Meeting title" : kind === "task" ? "Task title" : "Add title"} onChange={(e) => setTitle(e.target.value)} />
       <p className="num flex items-center gap-2 px-1 text-sm text-ink-2">
-        <span aria-hidden className="size-2 shrink-0 rounded-full transition-colors duration-200 motion-reduce:transition-none" style={{ background: kindDot(kind) }} />
         {when(draft, tz)}
       </p>
       {kind === "task" && hasTable === false ? <TaskTableSelect onSaved={(id) => setHasTable(Boolean(id))} /> : null}

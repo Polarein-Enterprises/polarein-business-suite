@@ -13,7 +13,8 @@ export function TaskTableSelect({ onSaved, className = "" }: { onSaved?: (source
     getTaskTable().then((r) => (r.ok ? setD(r.data) : setError(r.error)));
   }, []);
   const save = async (v: string) => {
-    const r = await setTaskTable(v || null);
+    const [tableId, dateFieldId] = v.startsWith("t:") ? v.slice(2).split(":") : [];
+    const r = await setTaskTable(tableId ? { tableId, dateFieldId } : v || null);
     if (r.ok) (setD(r.data), setError(null), onSaved?.(r.data.sourceId));
     else setError(r.error);
   };
@@ -21,8 +22,9 @@ export function TaskTableSelect({ onSaved, className = "" }: { onSaved?: (source
   return (
     <>
       <select aria-label="Task table" title="Task table" value={d.sourceId ?? ""} onChange={(e) => save(e.target.value)} className={`${selectClass} ${className}`}>
-        <option value="">{d.choices.length ? "Choose a table" : "No tables"}</option>
-        {d.choices.map((s) => <option key={s.sourceId} value={s.sourceId}>{s.name || s.tableName || "Untitled table"}</option>)}
+        <option value="">{d.choices.length || d.tables.length ? "Choose a table" : "No tables with a date"}</option>
+        {d.choices.length ? <optgroup label="On the calendar">{d.choices.map((s) => <option key={s.sourceId} value={s.sourceId}>{s.name || s.tableName || "Untitled table"}</option>)}</optgroup> : null}
+        {d.tables.length ? <optgroup label="Other tables">{d.tables.map((t) => <option key={t.tableId} value={`t:${t.tableId}:${t.dateFieldId}`}>{t.teamspace ? `${t.name} · ${t.teamspace}` : t.name}</option>)}</optgroup> : null}
       </select>
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
     </>
