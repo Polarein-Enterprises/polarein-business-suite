@@ -329,6 +329,8 @@ Claude chose each default below without asking. Aman should confirm or change ea
 - **21 Dec 2026, in chat (keys):** Google and AI environment keys are shared by all organisations.
 - **21 Dec 2026, in chat (formulas):** formula regex patterns are capped at 200 characters.
 - **21 Dec 2026, in chat (decision log):** every owner decision is logged in yellow in the PRD copy, `docs/spec/<module>-with-decisions.md` (7.2, 7.3 and 7.4 so far). Decisions that belong to no module PRD are logged here.
+- **21 Dec 2026, in chat (Notion):** Aman creates a "PBS" teamspace in Notion. Claude then logs everything about PBS there, like any other teamspace, except the PRDs.
+- **21 Dec 2026, in chat (7.4):** CA-12 is built in 7.4; a Task from a calendar slot goes to one table each person picks in the calendar settings (decisions 20 and 21 in `docs/spec/7.4-decisions.md`).
 
 ---
 
