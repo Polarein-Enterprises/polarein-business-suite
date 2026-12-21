@@ -1,12 +1,13 @@
 import { teamspaceProgress } from "@/server/teamspace-progress";
 import "server-only";
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, max, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, max, ne, notInArray, or, sql } from "drizzle-orm";
 import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { db, schema } from "./db";
 import { emailFor, getSidebar, myTeamspaceIds, pageLevels } from "./pages";
 import { createTeamspaceError, listsTeamspace } from "./teamspace-access";
 import { notARow, realPage } from "./page-filters";
 import type { CurrentUser } from "./session";
+import { readRecent, RECENT_KEY } from "@/lib/sidebar-prefs";
 
 const { pages, teamspaces, teamspaceMembers, users, workspaces, favorites } = schema;
 
@@ -20,7 +21,7 @@ export function visibleTo(user: CurrentUser, tsIds: string[]) {
  * Keeps the rows whose page I can open: teamspace membership (visibleTo) is not enough, a restricted page (or one under a
  * restricted parent) is hidden from members who weren't given access. Loads the ancestors and asks pageLevels, as the sidebar does.
  */
-async function openable<T extends { id: string }>(user: CurrentUser, rows: T[]): Promise<T[]> {
+export async function openable<T extends { id: string }>(user: CurrentUser, rows: T[]): Promise<T[]> {
   if (!rows.length) return rows;
   const ids = sql.join(rows.map((r) => sql`${r.id}::uuid`), sql`, `);
   const chain = await db.execute<{ id: string; parentId: string | null; teamspaceId: string | null; ownerId: string | null; kind: string; accessRestricted: boolean }>(sql`
@@ -134,6 +135,25 @@ export async function recentlyVisited(user: CurrentUser, limit = 15) {
     .limit(limit * 3); // over-fetch: restricted pages are dropped below
   return (await openable(user, rows)).slice(0, limit);
 }
+
+/**
+ * The sidebar's Recent (src/lib/sidebar-prefs.ts): what I opened, newest first, kept to what I can still open. Meetings
+ * by the Meetings rule (filterVisibleMeetings), every other page (tables, dashboards, rows) by the page rules (openable).
+ */
+export async function recentItems(user: CurrentUser, ids = readRecent(user.settings?.[RECENT_KEY])) {
+  if (!ids.length) return [];
+  const rows = await db
+    .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, kind: pages.kind })
+    .from(pages)
+    .where(and(inArray(pages.id, ids), eq(pages.workspaceId, user.workspaceId), isNull(pages.deletedAt), ne(pages.kind, "synced")));
+  const meetingIds = rows.filter((r) => r.kind === "meeting").map((r) => r.id);
+  const { filterVisibleMeetings } = await import("./meetings/core");
+  const [okPages, okMeetings] = await Promise.all([openable(user, rows.filter((r) => r.kind !== "meeting")), meetingIds.length ? filterVisibleMeetings(user, meetingIds) : []]);
+  const ok = new Set([...okPages.map((r) => r.id), ...okMeetings]);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids.filter((id) => ok.has(id)).map((id) => byId.get(id)!);
+}
+export type RecentItem = Awaited<ReturnType<typeof recentItems>>[number];
 
 /** Meetings held today (workspace day) that I may see, earliest first. Same rule as the Meetings list (listMeetings). */
 export async function meetingsToday(user: CurrentUser, now = new Date()) {

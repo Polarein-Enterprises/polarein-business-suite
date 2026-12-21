@@ -13,6 +13,7 @@ import { signOut } from "@/server/auth-actions";
 import { updateSettings } from "@/server/settings-actions";
 import { CHOICES } from "@/lib/appearance";
 import { isMac, SHORTCUTS_EVENT } from "@/lib/shortcuts";
+import { CUSTOMIZE_SIDEBAR_EVENT } from "@/lib/sidebar-prefs";
 import { Sheet } from "@/components/ui/Dialog";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cx } from "@/components/ui/cx";
@@ -26,6 +27,7 @@ import {
   IconLogOut,
   IconMessage,
   IconQuestion,
+  IconSliders,
   IconSun,
   IconTemplate,
   IconTrash,
@@ -156,6 +158,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         })),
       },
       { label: "Notifications", icon: <IconBell size={20} />, href: "/settings/notifications" },
+      { label: "Customize sidebar", icon: <IconSliders size={20} />, run: () => window.dispatchEvent(new Event(CUSTOMIZE_SIDEBAR_EVENT)) },
       {
         label: "Help",
         icon: <IconQuestion size={20} />,

@@ -18,6 +18,7 @@ import { endSession, sessionEmail } from "./auth";
 import { fileIdOf, isFileUrl } from "@/lib/teamspace-icon";
 import { AVATAR_KEY } from "@/lib/avatar";
 import { SHORTCUTS_KEY } from "@/lib/shortcuts";
+import { RECENT_KEY, SECTIONS_KEY } from "@/lib/sidebar-prefs";
 
 const AVATAR_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const AVATAR_MAX = 2 * 1024 * 1024;
@@ -40,7 +41,7 @@ async function store(userId: string, next: Settings) {
   await db
     .update(u)
     .set({
-      settings: sql`${JSON.stringify(normalize(next, inherited))}::jsonb || jsonb_strip_nulls(jsonb_build_object(${LAYOUT_KEY}::text, ${u.settings} -> ${LAYOUT_KEY}::text, ${AVATAR_KEY}::text, ${u.settings} -> ${AVATAR_KEY}::text, ${SHORTCUTS_KEY}::text, ${u.settings} -> ${SHORTCUTS_KEY}::text))`,
+      settings: sql`${JSON.stringify(normalize(next, inherited))}::jsonb || jsonb_strip_nulls(jsonb_build_object(${LAYOUT_KEY}::text, ${u.settings} -> ${LAYOUT_KEY}::text, ${AVATAR_KEY}::text, ${u.settings} -> ${AVATAR_KEY}::text, ${SHORTCUTS_KEY}::text, ${u.settings} -> ${SHORTCUTS_KEY}::text, ${RECENT_KEY}::text, ${u.settings} -> ${RECENT_KEY}::text, ${SECTIONS_KEY}::text, ${u.settings} -> ${SECTIONS_KEY}::text))`,
     })
     .where(eq(u.id, userId));
   revalidatePath("/", "layout");
@@ -82,6 +83,8 @@ export async function updateSettings(patch: Record<string, unknown>): Promise<Sa
   delete next[LAYOUT_KEY]; // not a setting; store() keeps it
   delete next[AVATAR_KEY];
   delete next[SHORTCUTS_KEY];
+  delete next[RECENT_KEY]; // the sidebar's own (src/server/sidebar-actions.ts); store() keeps them
+  delete next[SECTIONS_KEY];
   for (const [k, v] of Object.entries(patch ?? {})) {
     if (v === null) delete next[k];
     else next[k] = v;
