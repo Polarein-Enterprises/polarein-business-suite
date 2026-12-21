@@ -278,7 +278,8 @@ export async function setMeetingAttendees(user: User, meetingId: string, raw: un
     const drop = before.filter((b) => !b.guestUserId && (b.userId ? !keepIds.has(b.userId) : !keepOutsiders.has(b.displayName.toLowerCase())));
     if (drop.length) await tx.delete(meetingAttendees).where(inArray(meetingAttendees.id, drop.map((d) => d.id)));
     const fresh = [
-      ...added.map((m) => ({ meetingId, userId: m.id, displayName: m.name.slice(0, 80), addedBy: user.id })),
+      // Only the owner adds people with edit rights; an editor's additions are Viewers (as in addAttendees).
+      ...added.map((m) => ({ meetingId, userId: m.id, displayName: m.name.slice(0, 80), addedBy: user.id, ...(a.isOwner ? {} : { role: "viewer" as const }) })),
       ...outsiders.filter((o) => !before.some((b) => !b.userId && b.displayName.toLowerCase() === o.name.toLowerCase())).map((o) => ({ meetingId, displayName: o.name, email: o.email ?? null, isExternal: true, addedBy: user.id })),
     ];
     if (fresh.length) await tx.insert(meetingAttendees).values(fresh);

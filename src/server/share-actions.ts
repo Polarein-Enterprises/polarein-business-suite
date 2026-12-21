@@ -11,12 +11,12 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { atLeast, canExpire, expiryFor, isLive, LEVELS, LINK_LEVELS, principalLevels, type Level, type LinkLevel } from "@/lib/access";
+import { atLeast, canExpire, expiryFor, isLive, LEVELS, LINK_LEVELS, principalLevels, rank, type Level, type LinkLevel } from "@/lib/access";
 import { signCollabToken } from "@/lib/collab-token";
 import type { TokenReply } from "@/lib/offline-cleanup";
 import { db, schema } from "./db";
 import { changeLiveDoc } from "./live-doc";
-import { AppError, chainOf, pageAccess, requireSharer, toNodes } from "./pages";
+import { AppError, chainOf, emailFor, pageAccess, requireSharer, toNodes } from "./pages";
 import { canShareWithClients } from "@/lib/org-security";
 import { LINKS_OFF, orgSecurity } from "./org-security";
 import { liveLink } from "./public-share";
@@ -78,7 +78,7 @@ export async function getShareState(pageId: string) {
     const [allShares, titles, people, spaces, link, requests] = await Promise.all([
       db.select({ id: pageShares.id, pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level, workspaceWide: pageShares.workspaceWide, expiresAt: pageShares.expiresAt }).from(pageShares).where(inArray(pageShares.pageId, ids)),
       db.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, ids)),
-      db.select({ id: users.id, name: users.name, email: users.email, role: users.role }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt))).orderBy(asc(users.name)),
+      db.select({ id: users.id, name: users.name, email: emailFor(user), role: users.role }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt))).orderBy(asc(users.name)),
       db
         .select({ id: teamspaces.id, name: teamspaces.name, members: sql<number>`(select count(*)::int from teamspace_members m where m.teamspace_id = ${teamspaces.id})` })
         .from(teamspaces)
@@ -145,8 +145,9 @@ export async function getShareState(pageId: string) {
       link: link ? { token: link.token, level: link.level as LinkLevel, expiresAt: link.expiresAt?.toISOString() ?? null } : null,
       requests,
       // Guests (clients) are offered only where the organisation lets this person share with them; anyone who already has access stays listed above.
-      people: people.filter((p) => p.role !== "guest" || clients).map((p) => ({ id: p.id, name: p.name, email: p.email, guest: p.role === "guest" })),
-      teamspaces: spaces.map((t) => ({ id: t.id, name: t.name, members: t.members })),
+      // Only people who can share see who could be added (and, for guests, never other people's emails).
+      people: (a.canShare ? people.filter((p) => p.role !== "guest" || clients) : []).map((p) => ({ id: p.id, name: p.name, email: p.email, guest: p.role === "guest" })),
+      teamspaces: (a.canShare ? spaces : []).map((t) => ({ id: t.id, name: t.name, members: t.members })),
     };
   }, false);
 }
@@ -324,6 +325,8 @@ async function applyLink(user: CurrentUser, pageId: string, v: { level: LinkLeve
   const expiresAt = v.expiresOn ? new Date(`${v.expiresOn}T23:59:59`) : null;
   if (expiresAt && expiresAt.getTime() <= Date.now()) throw new AppError("VALIDATION", "Pick a day from today on.");
   if (live) {
+    // Raising the level must not lift people who opened the link earlier: they re-open it to get the new level.
+    if (rank(v.level) > rank(live.level as Level)) await db.delete(schema.shareLinkRedemptions).where(eq(schema.shareLinkRedemptions.linkId, live.id));
     await db.update(shareLinks).set({ level: v.level, expiresAt }).where(eq(shareLinks.id, live.id));
     await audit(user, user.workspaceId, pageId, "link.change", { linkId: live.id, level: v.level, expiresAt });
     return live.token;

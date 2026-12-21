@@ -165,6 +165,11 @@ export async function loadReckon(input: { teamspaceId: string | null; project: s
       name = ts.name;
     } else projectId = parseReckonProject(z.string().max(300).parse(input.project));
     if (!projectId) throw new AppError("VALIDATION", "Paste a Reckon project link, or pick a teamspace linked to Reckon.");
+    // Only projects this organisation has linked to one of its teamspaces: a pasted id can't probe another firm's Reckon data.
+    if (!input.teamspaceId) {
+      const [linked] = await db.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), sql`lower(${teamspaces.reckonProject}) = ${projectId}`)).limit(1);
+      if (!linked) throw new AppError("NOT_FOUND", "Reckon has no such project.");
+    }
     const r = await getReckonSync(projectId);
     if (!r.ok) throw new AppError("NOT_FOUND", r.reason === "not_found" ? "Reckon has no such project." : "Reckon isn't reachable right now.");
     return { name: name || r.project.name, percent: r.progress.percent, done: r.progress.done, total: r.progress.total, url: r.url, from: "reckon" as const };

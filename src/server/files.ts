@@ -13,10 +13,10 @@ import { createReadStream } from "node:fs";
 import { mkdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { fileIdOf, ICON_IMAGE_TYPES } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
-import { AppError, requirePage } from "./pages";
+import { AppError, myTeamspaceIds, pageAccess, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
 
 const uploadDir = () => path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"));
@@ -73,11 +73,37 @@ export async function saveFile(user: CurrentUser, input: { bytes: Uint8Array; na
   return saveFileBytes(user.workspaceId, user.id, input);
 }
 
-/** The file row if the person may see it: its page is visible to them, or it has no page and is in their workspace. */
+/**
+ * A page-less file the person may see because something they can open shows it: a teamspace icon or cover (open
+ * teamspaces and their own), a colleague's profile photo, the organisation logo, or a page's cover they can open.
+ */
+async function shownToEveryone(user: CurrentUser, id: string) {
+  const url = `/api/files/${id}`;
+  const { teamspaces: ts, users: u, workspaces: w, pages: p } = schema;
+  const mine = await myTeamspaceIds(user);
+  const [[logo], [space], [person], covered] = await Promise.all([
+    db.select({ id: w.id }).from(w).where(and(eq(w.id, user.workspaceId), sql`${w.settings} -> 'org' ->> 'logoUrl' = ${url}`)),
+    db
+      .select({ id: ts.id })
+      .from(ts)
+      .where(and(eq(ts.workspaceId, user.workspaceId), or(eq(ts.iconUrl, url), eq(ts.coverUrl, url)), or(eq(ts.visibility, "open"), mine.length ? inArray(ts.id, mine) : undefined))),
+    db.select({ id: u.id }).from(u).where(and(eq(u.workspaceId, user.workspaceId), sql`${u.settings} ->> 'avatarUrl' = ${url}`)),
+    db.select({ id: p.id }).from(p).where(and(eq(p.workspaceId, user.workspaceId), eq(p.coverUrl, url))).limit(20),
+  ]);
+  if (logo || space || person) return true;
+  for (const c of covered) if ((await pageAccess(user, c.id))?.level) return true;
+  return false;
+}
+
+/**
+ * The file row if the person may see it: its page is visible to them; or it has no page and they uploaded it, or
+ * something they can open shows it (shownToEveryone). Page-less files are never open to the whole workspace.
+ */
 export async function requireFile(user: CurrentUser, id: string) {
   const [file] = await db.select().from(schema.files).where(and(eq(schema.files.id, id), eq(schema.files.workspaceId, user.workspaceId)));
   if (!file) throw new AppError("NOT_FOUND", "This file doesn't exist or you can't open it.");
   if (file.pageId) await requirePage(user, file.pageId, "view");
+  else if (file.createdBy !== user.id && !(await shownToEveryone(user, id))) throw new AppError("NOT_FOUND", "This file doesn't exist or you can't open it.");
   return file;
 }
 

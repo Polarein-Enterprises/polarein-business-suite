@@ -45,6 +45,11 @@ export async function setTeamspaceMember(teamspaceId: string, userId: string, pa
         ownerCount: rows.filter((r) => r.role === "owner").length,
       });
       if (err) throw new AppError("FORBIDDEN", err);
+      // A guest (client) can't own a teamspace: owner would give them Full access and its people settings.
+      if (v.patch.role === "owner") {
+        const [target] = await tx.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, v.userId));
+        if (target?.role === "guest") throw new AppError("FORBIDDEN", "Guests can't be teamspace owners.");
+      }
       if (v.patch.role === undefined && v.patch.title === undefined) return;
       await tx.update(teamspaceMembers).set(v.patch).where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.userId, v.userId)));
     });

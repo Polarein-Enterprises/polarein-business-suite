@@ -574,9 +574,18 @@ export async function tableFields(user: User, tableId: string) {
   return (await loadProps(db as never, tableId)).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options }));
 }
 
+/** Anyone but a guest adds destinations (the spec's "Add destination"); only owners and admins set the firm default or change someone else's. */
+const isAdmin = (user: User) => user.role === "owner" || user.role === "admin";
+const OTHERS_TARGET = "Only the person who made this destination, or an owner or admin, can change it.";
+
 export async function saveTaskTarget(user: User, raw: unknown) {
   if (user.role === "guest") throw new MeetingError("FORBIDDEN", "Guests can't add destinations.");
   const input = targetSchema.parse(raw);
+  if (input.isDefault && !isAdmin(user)) throw new MeetingError("FORBIDDEN", "Only owners and admins can set the default destination.");
+  if (input.id && !isAdmin(user)) {
+    const [t] = await db.select({ by: meetingTaskTargets.createdBy }).from(meetingTaskTargets).where(and(eq(meetingTaskTargets.id, input.id), eq(meetingTaskTargets.workspaceId, user.workspaceId)));
+    if (t && t.by !== user.id) throw new MeetingError("FORBIDDEN", OTHERS_TARGET);
+  }
   await requireTable(user, input.tableId);
   const problems = mappingProblems(input.fieldMap, await loadProps(db as never, input.tableId));
   if (problems.length) throw new MeetingError("VALIDATION", problems[0]);
@@ -599,7 +608,10 @@ export async function saveTaskTarget(user: User, raw: unknown) {
 
 export async function deleteTaskTarget(user: User, targetId: string) {
   if (user.role === "guest") throw new MeetingError("FORBIDDEN", "Guests can't remove destinations.");
-  await db.update(meetingTaskTargets).set({ deletedAt: new Date(), isDefault: false }).where(and(eq(meetingTaskTargets.id, uuid.parse(targetId)), eq(meetingTaskTargets.workspaceId, user.workspaceId)));
+  await db
+    .update(meetingTaskTargets)
+    .set({ deletedAt: new Date(), isDefault: false })
+    .where(and(eq(meetingTaskTargets.id, uuid.parse(targetId)), eq(meetingTaskTargets.workspaceId, user.workspaceId), isAdmin(user) ? undefined : eq(meetingTaskTargets.createdBy, user.id)));
 }
 
 /** The destination the Send dialog preselects: the template's, else the firm default (logic 2). */

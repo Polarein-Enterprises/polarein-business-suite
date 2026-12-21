@@ -8,6 +8,7 @@ import { canEdit, type TeamspaceRole } from "@/lib/teamspace-roles";
 import { canManageTeamspace } from "@/lib/access";
 import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
+import { emailFor } from "./email-for";
 import { createTeamspaceError, manageTeamspaceError, teamsForTeamspace } from "./teamspace-access";
 import type { CurrentUser } from "./session";
 
@@ -116,6 +117,18 @@ async function linkLevelFor(user: CurrentUser, chain: ChainRow[]): Promise<Level
   return top && !atLeast(sec.clientMaxLevel, top) ? sec.clientMaxLevel : top;
 }
 
+/**
+ * The level a teamspace role gives. An organisation guest (client) never gets more than the organisation's client
+ * maximum (Settings ▸ Security), whatever role the teamspace row says, and never keeps Full on restricted pages.
+ */
+async function teamspaceBase(user: CurrentUser, role: TeamspaceRole | null): Promise<{ level: Level | null; keeps: boolean }> {
+  const level = roleLevel(role);
+  if (user.role !== "guest" || !level) return { level, keeps: role === "owner" };
+  const { orgSecurity } = await import("./org-security");
+  const { clientMaxLevel } = await orgSecurity(user.workspaceId);
+  return { level: atLeast(clientMaxLevel, level) ? level : clientMaxLevel, keeps: false };
+}
+
 /** The person's level on a page in their workspace (live or in Trash) and where it comes from; null level = no access. Once per render per page (cache). */
 export const pageAccess = cache(async function pageAccess(user: CurrentUser, pageId: string) {
   const [page] = await db.select().from(pages).where(and(eq(pages.id, pageId), eq(pages.workspaceId, user.workspaceId)));
@@ -124,7 +137,8 @@ export const pageAccess = cache(async function pageAccess(user: CurrentUser, pag
   const role = page.teamspaceId && tsIds.includes(page.teamspaceId) ? await myRole(user, page.teamspaceId) : null;
   const shares = await sharesFor(user, tsIds, chain.map((c) => c.id));
   const own = !page.teamspaceId && page.ownerId === user.id;
-  let a = effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : roleLevel(role), keepsBase: own || role === "owner", baseSource: own ? "owner" : "teamspace" });
+  const ts = await teamspaceBase(user, role);
+  let a = effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : ts.level, keepsBase: own || ts.keeps, baseSource: own ? "owner" : "teamspace" });
   // 7.1: a live "Anyone with the link" lifts a signed-in member to the link's level, whatever their other access.
   const viaLink = page.deletedAt ? null : await linkLevelFor(user, chain);
   if (viaLink && atLeast(viaLink, "view") && (!a.level || maxLevel(a.level, viaLink) !== a.level)) a = { level: viaLink, source: "link" };
@@ -148,15 +162,16 @@ export async function pageLevels(user: CurrentUser, rows: { id: string; parentId
     tsIds.length ? db.select({ id: teamspaceMembers.teamspaceId, role: teamspaceMembers.role }).from(teamspaceMembers).where(and(eq(teamspaceMembers.userId, user.id), inArray(teamspaceMembers.teamspaceId, tsIds))) : [],
   ]);
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const roleIn = new Map(roles.map((r) => [r.id, r.role]));
+  const bases = new Map<string, { level: Level | null; keeps: boolean }>();
+  for (const r of roles) bases.set(r.id, await teamspaceBase(user, r.role));
   const out = new Map<string, Level | null>();
   for (const r of rows) {
     const chain: ChainRow[] = [];
     for (let c: typeof r | undefined = r; c && chain.length < 100; c = c.parentId ? byId.get(c.parentId) : undefined)
       chain.push({ id: c.id, parent_id: c.parentId, kind: c.kind, access_restricted: c.accessRestricted });
-    const role = r.teamspaceId ? (roleIn.get(r.teamspaceId) ?? null) : null;
+    const ts = (r.teamspaceId ? bases.get(r.teamspaceId) : undefined) ?? { level: null, keeps: false };
     const own = !r.teamspaceId && r.ownerId === user.id;
-    out.set(r.id, effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : roleLevel(role), keepsBase: own || role === "owner" }).level);
+    out.set(r.id, effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : ts.level, keepsBase: own || ts.keeps }).level);
   }
   return out;
 }
@@ -208,6 +223,8 @@ export async function requirePage(user: CurrentUser, pageId: string, need: Level
 export async function requireTeamspace(user: CurrentUser, teamspaceId: string, need: "view" | "edit" = "edit") {
   if (!(await myTeamspaceIds(user)).includes(teamspaceId)) throw new AppError("FORBIDDEN", "You're not in this teamspace.");
   if (need === "edit" && !canEdit(await myRole(user, teamspaceId))) throw new AppError("FORBIDDEN", READ_ONLY);
+  // A client (guest) edits teamspace content only where the organisation lets clients edit.
+  if (need === "edit" && user.role === "guest" && !atLeast((await teamspaceBase(user, "member")).level, "edit")) throw new AppError("FORBIDDEN", READ_ONLY);
 }
 
 /** Settings and people of a teamspace: its owners and organisation owners/admins only (src/server/teamspace-access.ts). */
@@ -216,13 +233,31 @@ export async function requireTeamspaceManager(user: CurrentUser, teamspaceId: st
   if (err) throw new AppError("FORBIDDEN", err);
 }
 
-/** Guests see other people's names but not their emails (spec item 13); their own stays. */
-export const emailFor = (user: CurrentUser) => (user.role === "guest" ? sql<string>`case when ${users.id} = ${user.id} then ${users.email} else '' end` : users.email);
+/** A saved template (page or table) is renamed by the person who saved it or an organisation owner/admin. */
+export const requireTemplateEditor = (user: CurrentUser, createdBy: string) => {
+  if (createdBy !== user.id && !canManageOrg(user.role)) throw new AppError("FORBIDDEN", "Only the person who saved this template, or an admin, can rename it.");
+};
+
+export { emailFor };
 
 /** SQL condition: the page isn't a database row (rows show inside their table, not in page trees). */
 const notARow = sql`not exists (select 1 from pages db where db.id = ${pages.parentId} and db.kind = 'database')`;
 /** SQL condition: omit synced-block hidden pages, meetings (they live in Meetings, 7.3) and inline tables embedded inside another page. */
 const notHiddenKind = sql`${pages.kind} not in ('synced', 'meeting') and not (${pages.kind} = 'database' and coalesce(${pages.props}->>'inline', '') = 'true')`;
+
+/**
+ * Of these pages, the ids the person can open (live or in Trash). Shares and restricted pages count, so a title never
+ * reaches someone who couldn't open the page. ponytail: like getSidebar, loads the workspace's pages to walk chains.
+ */
+async function openPageIds(user: CurrentUser, ids: string[]) {
+  if (!ids.length) return new Set<string>();
+  const rows = await db
+    .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId, kind: pages.kind, accessRestricted: pages.accessRestricted })
+    .from(pages)
+    .where(eq(pages.workspaceId, user.workspaceId));
+  const levels = await pageLevels(user, rows);
+  return new Set(ids.filter((id) => levels.get(id)));
+}
 
 export async function getSidebar(user: CurrentUser) {
   const tsIds = await myTeamspaceIds(user);
@@ -309,6 +344,8 @@ export async function getTeamspaceOverview(user: CurrentUser, teamspaceId: strin
     teamsForTeamspace(user, teamspaceId),
   ]);
   const memberIds = new Set(members.map((m) => m.userId));
+  const open = await openPageIds(user, pageRows.map((p) => p.id));
+  const visible = pageRows.filter((p) => open.has(p.id));
   return {
     teamspace,
     /** I may change its name, icon, access and people (teamspace owner, or organisation owner/admin). */
@@ -316,9 +353,9 @@ export async function getTeamspaceOverview(user: CurrentUser, teamspaceId: strin
     /** The organisation's teams, for "Add a team" in Add people. */
     teams,
     members,
-    pages: pageRows,
-    stats: pageStats(pageRows),
-    recent: pageRows
+    pages: visible,
+    stats: pageStats(visible),
+    recent: visible
       .filter((p) => p.lastEditedAt)
       .sort((a, b) => b.lastEditedAt!.getTime() - a.lastEditedAt!.getTime())
       .slice(0, 5),
@@ -383,22 +420,25 @@ export async function getPersonProfile(user: CurrentUser, personId: string) {
       .from(pages)
       .where(and(eq(pages.lastEditedBy, personId), isNull(pages.deletedAt), visibleTo(user, tsIds), notARow, notHiddenKind))
       .orderBy(desc(pages.lastEditedAt))
-      .limit(8),
+      .limit(100),
   ]);
-  return { person, teamspaces: memberships, recent };
+  const open = await openPageIds(user, recent.map((p) => p.id));
+  return { person, teamspaces: memberships, recent: recent.filter((p) => open.has(p.id)).slice(0, 8) };
 }
 export type PersonProfile = NonNullable<Awaited<ReturnType<typeof getPersonProfile>>>;
 
 /** Trash roots I can see, newest first. */
 export async function listTrash(user: CurrentUser) {
   const tsIds = await myTeamspaceIds(user);
-  return db
+  const roots = await db
     .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, deletedAt: pages.deletedAt, teamspace: teamspaces.name })
     .from(pages)
     .leftJoin(teamspaces, eq(teamspaces.id, pages.teamspaceId))
     // L9: a synced block's hidden page is never a Trash entry of its own (it goes and comes back with its host page).
     .where(and(isNotNull(pages.deletedAt), sql`${pages.trashRootId} = ${pages.id}`, sql`${pages.kind} <> 'synced'`, visibleTo(user, tsIds)))
     .orderBy(desc(pages.deletedAt));
+  const open = await openPageIds(user, roots.map((p) => p.id));
+  return roots.filter((p) => open.has(p.id));
 }
 
 /** Last sibling key in a home and parent, compared byte-wise like the client does. Pass `q` = a transaction to read inside it. */

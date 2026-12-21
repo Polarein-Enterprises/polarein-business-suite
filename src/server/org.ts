@@ -232,8 +232,8 @@ export async function inviteInto(user: Who, input: InviteInput, q: W): Promise<I
     } else if (!existing.removedAt && existing.active) {
       results.push({ email, status: "member" });
       continue;
-    } else if (!existing.removedAt && (!canManageOrg(user.role) || (existing.role === "owner" && user.role !== "owner"))) {
-      // Deactivated, not removed: reactivating is an admin's call (and an owner's, for an owner).
+    } else if (!canManageOrg(user.role) || (existing.role === "owner" && user.role !== "owner")) {
+      // Deactivated or removed: bringing them back is an admin's call (and an owner's, for an owner).
       results.push({ email, status: "deactivated" });
       continue;
     } else {

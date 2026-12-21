@@ -60,7 +60,11 @@ async function teamRole(userId: string, teamspaceId: string) {
   const [r] = await db.select({ role: teamspaceMembers.role }).from(teamspaceMembers).where(and(eq(teamspaceMembers.teamspaceId, teamspaceId), eq(teamspaceMembers.userId, userId)));
   return r?.role ?? null;
 }
-const mayAdminister = async (user: User, teamspaceId: string) => ["owner", "admin"].includes(user.role) || (await teamRole(user.id, teamspaceId)) === "owner";
+/** An organisation owner/admin, or the teamspace's owner; the teamspace must be in the person's own organisation. */
+const mayAdminister = async (user: User, teamspaceId: string) => {
+  const [ts] = await db.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.id, teamspaceId), eq(teamspaces.workspaceId, user.workspaceId)));
+  return Boolean(ts) && (["owner", "admin"].includes(user.role) || (await teamRole(user.id, teamspaceId)) === "owner");
+};
 
 /** Admin: pick which table is this teamspace's task table (and optionally remap columns). */
 export async function setTaskTable(user: User, teamspaceId: string, tableId: string | null) {

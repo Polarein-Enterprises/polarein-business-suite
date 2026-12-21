@@ -6,6 +6,8 @@
 import { eq, sql } from "drizzle-orm";
 import { LAYOUT_KEY, readLayout } from "@/lib/home-layout";
 import { db, schema } from "./db";
+import { AppError } from "./pages";
+import { requireAdmin } from "./org-run";
 import { getCurrentUser } from "./session";
 
 type Saved = { ok: true } | { ok: false; error: string };
@@ -32,13 +34,18 @@ export async function saveHomeLayout(input: unknown): Promise<Saved> {
 
 /**
  * The workspace default, for everyone without their own layout; null goes back to the built-in one.
- * ponytail: anyone who can open Settings may set workspace defaults (settings-actions.ts); gate on the workspace
- * admin role when 7.6 adds it.
+ * Owners and admins only.
  */
 export async function saveWorkspaceHomeLayout(input: unknown): Promise<Saved> {
   const p = parse(input);
   if (!p.ok) return p;
-  const user = await getCurrentUser();
+  let user;
+  try {
+    user = await requireAdmin();
+  } catch (e) {
+    if (e instanceof AppError) return { ok: false, error: e.message };
+    throw e;
+  }
   await db.transaction(async (tx) => {
     await tx.update(schema.workspaces).set({ settings: put(schema.workspaces.settings, p.json) }).where(eq(schema.workspaces.id, user.workspaceId));
     await tx.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "workspace.home_layout", detail: { cleared: p.json === null } });

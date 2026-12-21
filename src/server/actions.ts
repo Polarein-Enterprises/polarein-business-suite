@@ -13,6 +13,7 @@ import { isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
 import { checkIconFile } from "./files";
 import { db, schema } from "./db";
 import { copyPageTree } from "./duplicate";
+import { grantableUsers } from "./share-policy";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace, requireTeamspaceManager } from "./pages";
 import { createTeamspaceError, teamJoiners } from "./teamspace-access";
 import { canManageOrg } from "@/lib/org";
@@ -153,6 +154,7 @@ export async function addTeamspaceMember(teamspaceId: string, userId: string) {
     await requireTeamspaceManager(user, v.teamspaceId);
     const [person] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, v.userId), eq(users.workspaceId, user.workspaceId), eq(users.active, true)));
     if (!person) throw new AppError("NOT_FOUND", "That person isn't in this workspace.");
+    await grantableUsers(user, [person.id], "view"); // a guest (client) joins only where this person may share with clients
     const [last] = await db.select({ p: teamspaceMembers.sidebarPosition }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, person.id)).orderBy(sql`${teamspaceMembers.sidebarPosition} collate "C" desc`).limit(1);
     await db.insert(teamspaceMembers).values({ teamspaceId: v.teamspaceId, userId: person.id, sidebarPosition: generateKeyBetween(last?.p ?? null, null) }).onConflictDoNothing();
   });
@@ -172,6 +174,7 @@ export async function addTeamspaceMembers(teamspaceId: string, userIds: string[]
     return db.transaction(async (tx) => {
       const people = await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.active, true)));
       if (people.length !== ids.length) throw new AppError("NOT_FOUND", "Some of those people aren't active in this workspace.");
+      await grantableUsers(user, ids, "view"); // guests (clients) only where this person may share with clients
       return insertMembers(tx, v.teamspaceId, ids);
     });
   });

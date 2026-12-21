@@ -9,6 +9,7 @@
 import { sql } from "drizzle-orm";
 import { AUDIT_KIND, EVENT_KINDS, KIND_FILTERS, STAT_SQL, statParams, tracksViews, type DebouncedKind, type EventKind } from "@/lib/page-events";
 import { atLeast } from "@/lib/access";
+import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
 import type { CurrentUser } from "./session";
 
@@ -77,6 +78,10 @@ export type PageAnalytics = Awaited<ReturnType<typeof pageAnalytics>>;
 export const PAGE_SIZE = 30;
 const KIND_OF_AUDIT = sql.raw(`case a.action ${Object.entries(AUDIT_KIND).map(([k, v]) => `when '${k}' then '${v}'`).join(" ")} else 'other' end`);
 
+/** Who submitted something (a hashed address, a browser) is for owners and admins; page editors see the event only. */
+const PRIVATE_DETAIL = ["ipHash", "userAgent"];
+const stripPrivate = (detail: Record<string, unknown>) => Object.fromEntries(Object.entries(detail ?? {}).filter(([k]) => !PRIVATE_DETAIL.includes(k)));
+
 /** The activity list: the page's audit_log rows, newest first, filtered by filter ids (KIND_FILTERS) and person, paged. */
 export async function pageActivity(user: CurrentUser, pageId: string, o: { filters?: string[]; userId?: string | null; offset?: number }) {
   await editorAccess(user, pageId);
@@ -91,7 +96,7 @@ export async function pageActivity(user: CurrentUser, pageId: string, o: { filte
     where true ${kindIn} ${who}
     order by x.at desc, x.id limit ${PAGE_SIZE + 1} offset ${offset}`))];
   return {
-    events: rows.slice(0, PAGE_SIZE).map((r) => ({ id: r.id, kind: (EVENT_KINDS as readonly string[]).includes(r.kind) ? r.kind : ("other" as EventKind), userId: r.user_id, name: r.name, at: iso(r.at)!, detail: r.detail })),
+    events: rows.slice(0, PAGE_SIZE).map((r) => ({ id: r.id, kind: (EVENT_KINDS as readonly string[]).includes(r.kind) ? r.kind : ("other" as EventKind), userId: r.user_id, name: r.name, at: iso(r.at)!, detail: canManageOrg(user.role) ? r.detail : stripPrivate(r.detail) })),
     more: rows.length > PAGE_SIZE,
   };
 }
