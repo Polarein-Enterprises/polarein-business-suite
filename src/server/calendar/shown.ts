@@ -3,6 +3,7 @@
  * caller's own user id (and workspace), so nobody reads or changes another person's rows, whatever id the client sends.
  * No "server-only": the DB test imports this file directly.
  */
+import * as sync from "./sync";
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { MAX_SHOWN_CALENDARS } from "../../lib/calendar/config";
@@ -20,9 +21,7 @@ type Person = { id: string; workspaceId: string };
 export type CalendarRow = typeof gc.$inferSelect;
 
 /*
- * The Google side of turning a calendar on or off. T1 builds these in src/server/calendar/sync.ts (syncCalendarEvents full,
- * startCalendarWatch, stopCalendarWatch, syncCalendarList). TODO(T1): replace the no-op defaults below with those imports once
- * sync.ts is merged; nothing else here changes. Tests pass fakes.
+ * The Google side of turning a calendar on or off, from src/server/calendar/sync.ts. Tests pass fakes.
  */
 export type SyncDeps = {
   fullSync: (cal: CalendarRow) => Promise<void>;
@@ -30,8 +29,12 @@ export type SyncDeps = {
   stopWatch: (cal: CalendarRow) => Promise<void>;
   syncList: (person: Person) => Promise<void>;
 };
-const noop = async () => {};
-export const defaultSyncDeps: SyncDeps = { fullSync: noop, startWatch: noop, stopWatch: noop, syncList: noop };
+export const defaultSyncDeps: SyncDeps = {
+  fullSync: async (cal) => void (await sync.syncCalendarEvents(cal.id, { full: true })),
+  startWatch: async (cal) => void (await sync.startCalendarWatch(cal.id)),
+  stopWatch: (cal) => sync.stopCalendarWatch(cal.id),
+  syncList: async (person) => void (await sync.syncCalendarList(person.id)),
+};
 
 export const shownPatch = z
   .object({ isShown: z.boolean().optional(), colourOverride: z.enum(COLOURS).nullable().optional() })
