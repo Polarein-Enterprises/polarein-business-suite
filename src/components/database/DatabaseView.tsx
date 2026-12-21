@@ -33,8 +33,9 @@ import { cx } from "@/components/ui/cx";
 import type { GalleryEditor } from "@/components/editor/components/Gallery";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { RepeatMenu } from "./RepeatMenu";
+import { AddSourceDialog } from "@/components/calendar/AddSourceDialog";
 import { TableHistoryPanel } from "@/components/page-tools/TableHistoryPanel";
-import { IconClock, IconClose, IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import { IconCalendar, IconClock, IconClose, IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
 import { useMotionTokens } from "@/lib/motion";
 import type { Prop } from "@/lib/props/types";
 import { parentItemProp } from "@/lib/views/apply";
@@ -330,6 +331,7 @@ function DatabaseViewInner({
         isFavorite={isFavorite}
         props={state.props}
         readOnly={ro}
+        canShowOnCalendar={atLeast(level, "full")}
         locked={locked}
         hasSubItems={hasSubItems}
         hasDeps={hasDeps}
@@ -736,6 +738,7 @@ function Header({
   isFavorite,
   props = [],
   readOnly = false,
+  canShowOnCalendar = false,
   locked = false,
   hasSubItems = false,
   hasDeps = false,
@@ -752,6 +755,8 @@ function Header({
   isFavorite: boolean;
   props?: Prop[];
   readOnly?: boolean;
+  /** 7.4: Full access on the table (a calendar source needs it). */
+  canShowOnCalendar?: boolean;
   locked?: boolean;
   hasSubItems?: boolean;
   hasDeps?: boolean;
@@ -772,6 +777,7 @@ function Header({
   const [importing, setImporting] = useState(false);
   const [iconOpen, setIconOpen] = useState(false);
   const [history, setHistory] = useState(false);
+  const [onCalendar, setOnCalendar] = useState(false);
   const [, start] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const sep = <span className="text-ink-3">/</span>;
@@ -859,6 +865,11 @@ function Header({
                 <DM.Item className={itemClass} onSelect={() => setSaving(true)}>
                   <IconTable size={15} /> Save as template…
                 </DM.Item>
+                {canShowOnCalendar && !readOnly ? (
+                  <DM.Item className={itemClass} onSelect={() => setOnCalendar(true)}>
+                    <IconCalendar size={15} /> Show on calendar
+                  </DM.Item>
+                ) : null}
                 {!readOnly ? (
                   <DM.Item className={itemClass} onSelect={() => setHistory(true)}>
                     <IconClock size={15} /> Page history
@@ -898,6 +909,7 @@ function Header({
           </DM.Root>
         </span>
       </div>
+      {onCalendar ? <AddSourceDialog open onOpenChange={setOnCalendar} tableId={page.id} onSaved={() => router.push("/calendar")} /> : null}
       {readOnly ? null : <TableHistoryPanel tableId={page.id} open={history} onOpenChange={setHistory} locked={locked} onRestored={() => (tableChanged(page.id), router.refresh())} />}
       {/* The icon sits on the title's line; with no icon, "Add icon" is in the hover row that fills the gap above the title. */}
       <header className="group/header -mt-4 flex flex-col gap-3 max-sm:-mt-3">

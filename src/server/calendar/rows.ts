@@ -9,7 +9,7 @@ import { atLeast, type Level } from "@/lib/access";
 import { MAX_ITEMS_PER_SOURCE, SOURCE_TIMEOUT_MS } from "@/lib/calendar/config";
 import type { Range, SourceStatus } from "@/lib/calendar/contracts";
 import { spanToItem, type Span } from "@/lib/calendar/move";
-import { parseDate } from "@/lib/props/registry";
+import { groupOf, parseDate } from "@/lib/props/registry";
 import type { Prop } from "@/lib/props/types";
 import { dateIn } from "@/lib/views/apply";
 import { defaultSpec, readViewSpec } from "@/lib/views/spec";
@@ -105,7 +105,7 @@ export function spanOfRow(row: Pick<TableRow, "props" | "computed">, date: Pick<
   return { start: a.start, end };
 }
 
-export type SourceRead = { rows: { row: TableRow; span: Span; canEdit: boolean }[]; undated: number; props: Prop[]; date: Prop; end: Prop | null; tableLevel: Level | null };
+export type SourceRead = { rows: { row: TableRow; span: Span; canEdit: boolean }[]; undated: number; undatedRows: { row: TableRow; canEdit: boolean }[]; tableName: string; props: Prop[]; date: Prop; end: Prop | null; tableLevel: Level | null };
 
 const addDay = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const WIDE = { start: "1970-01-01", end: "2100-12-31" };
@@ -131,10 +131,12 @@ export async function readSourceRows(user: CalendarUser, s: SourceRow, days?: { 
   const visible = all.filter((r) => atLeast(levels.get(r.id), "view"));
   const out: SourceRead["rows"] = [];
   let undated = 0;
+  const undatedRows: SourceRead["undatedRows"] = [];
   for (const row of visible) {
     const span = spanOfRow(row, date, end);
     if (!span) {
       undated++;
+      undatedRows.push({ row, canEdit: date.type === "date" && atLeast(levels.get(row.id), "edit") });
       continue;
     }
     // An end before the start draws on the start day only.
@@ -143,7 +145,7 @@ export async function readSourceRows(user: CalendarUser, s: SourceRow, days?: { 
     out.push({ row, span, canEdit: date.type === "date" && atLeast(levels.get(row.id), "edit") });
   }
   const access = await pageAccess(user, s.tableId);
-  return { rows: out, undated, props, date, end, tableLevel: access?.level ?? null };
+  return { rows: out, undated, undatedRows, tableName: access?.page.title || "Untitled", props, date, end, tableLevel: access?.level ?? null };
 }
 
 const timeout = <T>(p: Promise<T>, ms: number) =>
@@ -151,6 +153,24 @@ const timeout = <T>(p: Promise<T>, ms: number) =>
     const t = setTimeout(() => resolve("timeout"), ms);
     p.then((v) => (clearTimeout(t), resolve(v)), (e) => (clearTimeout(t), reject(e)));
   });
+
+/** What My day needs on top of a grid item: whether the row is done (its Status is in the Complete group; null without a Status) and the table's name. */
+export type TableItem = CalendarItemData & { done: boolean | null; sourceLine: string; people: string[] };
+
+/** User ids named in any Person column of the row (the Team calendar's "due for" rule). */
+function peopleOf(props: Prop[], row: Pick<TableRow, "props">): string[] {
+  const ids = new Set<string>();
+  for (const p of props) if (p.type === "person" && Array.isArray(row.props[p.id])) for (const id of row.props[p.id] as unknown[]) if (typeof id === "string") ids.add(id);
+  return [...ids];
+}
+
+function doneOf(props: Prop[], row: Pick<TableRow, "props">): boolean | null {
+  const status = props.find((p) => p.type === "status");
+  if (!status) return null;
+  const v = row.props[status.id];
+  const opt = status.options.find((o) => o.id === v);
+  return opt ? groupOf(status, opt) === "complete" : false;
+}
 
 export const rowItemId = (sourceId: string, rowId: string) => `row:${sourceId}:${rowId}`;
 
@@ -166,7 +186,7 @@ async function activeSources(user: CalendarUser) {
  * PBS-7.4.2: table items for `range` from the viewer's switched-on sources, in parallel, each limited to 4 seconds and 1,000 items.
  * A source the viewer can't open at all gives nothing and no name; one reached only through a row share gives those rows with name null.
  */
-export async function tableItemsInRange(user: CalendarUser, range: Range): Promise<{ items: CalendarItemData[]; sources: SourceStatus[] }> {
+export async function tableItemsInRange(user: CalendarUser, range: Range): Promise<{ items: TableItem[]; sources: SourceStatus[] }> {
   const [wsTz, viewTz] = await Promise.all([workspaceMeta(user.workspaceId).then((m) => m.timeZone), calendarZone(user)]);
   const days = { start: addDay(range.from.slice(0, 10), -1), end: addDay(range.to.slice(0, 10), 1) }; // slack for zone differences; items are cut exactly below
   const from = Date.parse(range.from);
@@ -174,7 +194,7 @@ export async function tableItemsInRange(user: CalendarUser, range: Range): Promi
   const firstDay = dateIn(range.from, viewTz);
   const lastDay = dateIn(new Date(to - 1), viewTz);
   const per = await Promise.all(
-    (await activeSources(user)).map(async (s): Promise<{ items: CalendarItemData[]; status: SourceStatus | null }> => {
+    (await activeSources(user)).map(async (s): Promise<{ items: TableItem[]; status: SourceStatus | null }> => {
       const base = { sourceId: s.id, colour: s.colour };
       try {
         const reason = await diagnose(s);
@@ -185,12 +205,12 @@ export async function tableItemsInRange(user: CalendarUser, range: Range): Promi
         if (read === "timeout") return { items: [], status: atLeast(level, "view") ? { ...base, name: s.name, state: "timeout" } : null };
         if (!atLeast(read.tableLevel, "view") && !read.rows.length) return { items: [], status: null };
         const hasEnd = read.date.type === "date" && fieldShape(read.date).range ? true : Boolean(read.end);
-        const items: CalendarItemData[] = [];
+        const items: TableItem[] = [];
         for (const { row, span, canEdit } of read.rows) {
           const t = spanToItem(span, wsTz, viewTz);
           const overlaps = t.allDay ? t.start <= lastDay && (t.end ?? addDay(t.start, 1)) > firstDay : Date.parse(t.end ?? t.start) + (t.end ? 0 : 60 * 60_000) > from && Date.parse(t.start) < to;
           if (!overlaps) continue;
-          items.push({ id: rowItemId(s.id, row.id), kind: "table", title: row.title, ...t, colour: s.colour as OptionColor, editable: canEdit, ref: { type: "row", sourceId: s.id, tableId: s.tableId, rowId: row.id, hasEnd } });
+          items.push({ id: rowItemId(s.id, row.id), kind: "table", title: row.title, ...t, colour: s.colour as OptionColor, editable: canEdit, ref: { type: "row", sourceId: s.id, tableId: s.tableId, rowId: row.id, hasEnd }, done: doneOf(read.props, row), people: peopleOf(read.props, row), sourceLine: atLeast(read.tableLevel, "view") ? read.tableName : "" });
         }
         items.sort((x, y) => (x.start < y.start ? -1 : x.start > y.start ? 1 : 0));
         const truncated = items.length > MAX_ITEMS_PER_SOURCE;
@@ -214,4 +234,34 @@ export async function listRowsInDateRange(user: CalendarUser, sourceId: string, 
   if (!s) return { items: [] as CalendarItemData[] };
   const all = await tableItemsInRange(user, range);
   return { items: all.items.filter((i) => i.ref?.type === "row" && i.ref.sourceId === sourceId) };
+}
+
+/**
+ * My day, "No date, changed this week": rows where a Person column includes the viewer, the source's date field is empty and the row changed
+ * since `since`. The viewer's own access only. The item sits on the day the row was last edited (all-day), in the viewer's zone.
+ */
+export async function undatedRowsForMe(user: CalendarUser, since: Date): Promise<TableItem[]> {
+  const viewTz = await calendarZone(user);
+  const out: TableItem[] = [];
+  for (const s of await activeSources(user)) {
+    try {
+      const reason = await diagnose(s);
+      await syncStatus(s, reason);
+      if (reason) continue;
+      const read = await timeout(readSourceRows(user, s), SOURCE_TIMEOUT_MS);
+      if (read === "timeout") continue;
+      const people = read.props.filter((p) => p.type === "person");
+      if (!people.length) continue;
+      const hasEnd = read.date.type === "date" && fieldShape(read.date).range ? true : Boolean(read.end);
+      for (const { row, canEdit } of read.undatedRows) {
+        const edited = row.meta.editedAt ?? row.meta.createdAt;
+        if (new Date(edited) < since) continue;
+        if (!people.some((p) => Array.isArray(row.props[p.id]) && (row.props[p.id] as unknown[]).includes(user.id))) continue;
+        out.push({ id: rowItemId(s.id, row.id), kind: "table", title: row.title, start: dateIn(edited, viewTz), allDay: true, colour: s.colour as OptionColor, editable: canEdit, ref: { type: "row", sourceId: s.id, tableId: s.tableId, rowId: row.id, hasEnd }, done: doneOf(read.props, row), people: peopleOf(read.props, row), sourceLine: atLeast(read.tableLevel, "view") ? read.tableName : "" });
+      }
+    } catch (e) {
+      console.error("[calendar] undated", s.id, e instanceof Error ? e.message : e);
+    }
+  }
+  return out;
 }

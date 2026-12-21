@@ -13,7 +13,9 @@ import { matchesPrevious, MoveError, planMove, spanToItem, wallOf, type ItemTime
 import { cleanValue, type Prop } from "@/lib/db-props";
 import { joinDate } from "@/lib/props/registry";
 import { db, schema } from "../db";
-import { getProps } from "../databases";
+import { getProps, workspacePeople } from "../databases";
+import { withReadValues } from "../relations";
+import type { TableRow } from "../views";
 import { workspaceMeta, MeetingError } from "../meetings/core";
 import { lastSiblingPosition, pageAccess } from "../pages";
 import { nextRowNumbers, recompute } from "../table-engine";
@@ -138,4 +140,42 @@ export async function addTaskRow(user: CalendarUser, sourceIdRaw: string, titleR
     return row.id;
   });
   return { rowId, ref: { type: "row" as const, sourceId: s.id, tableId: s.tableId, rowId, hasEnd: fieldShape(date).range || Boolean(s.endDateFieldId) } };
+}
+
+/** Everything RowPeek needs for one row, read through the viewer's own access (nothing for a row they can't open). */
+export async function openRowFromCalendar(user: CalendarUser, ref: { sourceId: string; rowId: string }) {
+  const s = await liveSource(user, ref.sourceId);
+  const a = await pageAccess(user, uuid.parse(ref.rowId));
+  if (!a?.level || a.page.deletedAt || a.page.parentId !== s.tableId) return fail("NOT_FOUND", "This row was deleted.");
+  const [props, people] = await Promise.all([getProps(s.tableId), workspacePeople(user)]);
+  const p = a.page;
+  const stored: TableRow = {
+    id: p.id,
+    title: p.title,
+    iconEmoji: p.iconEmoji,
+    props: p.props ?? {},
+    computed: p.computed ?? {},
+    meta: { createdAt: p.createdAt.toISOString(), createdBy: p.createdBy, editedAt: p.lastEditedAt?.toISOString() ?? null, editedBy: p.lastEditedBy, number: p.rowNumber },
+  } as TableRow;
+  const [row] = await withReadValues(user, s.tableId, [stored], props, people);
+  const date = props.find((x) => x.id === s.dateFieldId)!;
+  const end = props.find((x) => x.id === s.endDateFieldId) ?? null;
+  const shape = fieldShape(date);
+  const [wsTz, viewTz] = await Promise.all([workspaceMeta(user.workspaceId).then((m) => m.timeZone), calendarZone(user)]);
+  return {
+    row,
+    props,
+    people,
+    canEdit: atLeast(a.level, "edit"),
+    /** Why the date can't be changed, when it can't. */
+    locked: date.type !== "date" || (end && end.type !== "date") ? "This date is calculated." : null,
+    wsTz,
+    viewTz,
+    /** The item as the grid has it now, for `previous` of the next move. */
+    current: (() => {
+      const span = spanOfRow(row, date, end);
+      return span ? spanToItem(span, wsTz, viewTz) : { start: "", end: undefined, allDay: true };
+    })(),
+    field: { time: shape.canTime, range: shape.range, hasEnd: shape.range || Boolean(end), value: (row.props[date.id] as string | undefined) ?? null, endValue: end ? ((row.props[end.id] as string | undefined) ?? null) : null },
+  };
 }

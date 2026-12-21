@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { MoveInput } from "@/lib/calendar/contracts";
 import { calendarAction } from "./calendar/action";
-import { addTaskRow as addTask, moveRowDate as move } from "./calendar/move-row";
+import { addTaskRow as addTask, moveRowDate as move, openRowFromCalendar as open } from "./calendar/move-row";
 import { listTaskSources as taskSources, mapApp } from "./calendar/sources";
 
 /** Drag, resize, "Change date" and Undo of a table item (PBS-7.4.3, task T7). Edit access on the row; CONFLICT when `previous` is stale. */
@@ -18,4 +18,9 @@ export async function addTaskRow(sourceId: string, title: string, date: string) 
 /** The tables the Task tab offers, last used first. */
 export async function listTaskSources() {
   return calendarAction((user) => mapApp(() => taskSources(user)));
+}
+
+/** The row peek's data for a table item: the row, its columns and people, whether the person may edit it, and the date field's shape. */
+export async function openRowFromCalendar(ref: { sourceId: string; rowId: string }) {
+  return calendarAction((user) => mapApp(() => open(user, z.object({ sourceId: z.uuid(), rowId: z.uuid() }).parse(ref))));
 }

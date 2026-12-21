@@ -41,6 +41,7 @@ test("table sources: access, duplicates, hidden names, row share, broken and rep
     assert.deepEqual(lead.items.map((i) => i.title).sort(), ["Alpha", "Beta", "Private row"]);
     assert.equal(lead.sources[0].withoutDate, 1);
     assert.ok(lead.items.every((i) => i.editable && i.kind === "table" && i.ref?.type === "row" && i.allDay));
+    assert.ok(lead.items.every((i) => i.sourceLine === "ZZ Tasks" && i.done === null && Array.isArray(i.people)));
     const viewer = await rows.tableItemsInRange(f.viewer, RANGE);
     assert.equal(viewer.items.length, 3);
     assert.ok(viewer.items.every((i) => !i.editable));
@@ -54,6 +55,7 @@ test("table sources: access, duplicates, hidden names, row share, broken and rep
     await f.db.insert(f.schema.pageShares).values({ pageId: secret.id, userId: f.outsider.id, level: "view", createdBy: f.lead.id });
     const shared = await rows.tableItemsInRange(f.outsider, RANGE);
     assert.deepEqual(shared.items.map((i) => i.title), ["Private row"]);
+    assert.equal(shared.items[0].sourceLine, ""); // the table's name stays hidden
     assert.equal(shared.sources[0].name, null);
     assert.deepEqual(await src.listCalendarSources(f.outsider), []);
 
@@ -126,6 +128,27 @@ test("saved-view sources: filter respected on every read, personal views of othe
     const whole = await rows.tableItemsInRange(f.lead, RANGE);
     assert.equal(whole.sources[0].state, "ok");
     assert.equal(whole.items.length, 2);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("undatedRowsForMe: my undated rows changed since, through my own access", { skip, timeout: 60_000 }, async () => {
+  const f = await fixture();
+  try {
+    const src = await import("./sources");
+    const rows = await import("./rows");
+    const [who] = await f.db.insert(f.schema.databaseProps).values({ databasePageId: f.table.id, name: "Owner", type: "person", options: [], config: {}, position: "a5" } as never).returning();
+    await src.createCalendarSource(f.lead, { kind: "table", tableId: f.table.id, dateFieldId: f.due.id });
+    await f.row("Mine, no date", { [who.id]: [f.editor.id] });
+    await f.row("Not mine", { [who.id]: [f.lead.id] });
+    await f.row("Mine, dated", { [who.id]: [f.editor.id], [f.due.id]: "2026-12-05" });
+    const since = new Date(Date.now() - 7 * 864e5);
+    assert.deepEqual((await rows.undatedRowsForMe(f.editor, since)).map((i) => i.title), ["Mine, no date"]);
+    assert.deepEqual(await rows.undatedRowsForMe(f.editor, new Date(Date.now() + 864e5)), []);
+    assert.deepEqual(await rows.undatedRowsForMe(f.outsider, since), []);
+    const withPeople = (await rows.tableItemsInRange(f.lead, RANGE)).items.find((i) => i.title === "Mine, dated");
+    assert.deepEqual(withPeople?.people, [f.editor.id]);
   } finally {
     await f.cleanup();
   }
