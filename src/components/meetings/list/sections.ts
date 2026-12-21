@@ -46,6 +46,22 @@ export function statusChip(m: Row, now = new Date()): { label: string; tone: Ton
   }
 }
 
+/**
+ * The chip a list card draws: only states the tab does not already say. "Scheduled" (Upcoming) and "Ended" (Past) are
+ * implied, so they are left out; Live, Paused, Processing, Failed, Cancelled, Not held, Summary pending/failed stay.
+ */
+export function rowChip(m: Row, now = new Date()): { label: string; tone: Tone } | null {
+  const c = statusChip(m, now);
+  return c.label === "Scheduled" || c.label === "Ended" ? null : c;
+}
+
+/** "Starts in 6 min" for a planned meeting that begins within the hour; null otherwise. */
+export function startsIn(m: Row, now = new Date()): string | null {
+  if (m.status !== "scheduled") return null;
+  const min = Math.ceil((startOf(m) - now.getTime()) / 60_000);
+  return min > 0 && min <= 60 ? `Starts in ${min} min` : null;
+}
+
 /** Join shows for a live meeting, and for a planned one from 15 minutes before it starts until it should be over. */
 export function canJoin(m: Row, now = new Date()): boolean {
   if (!m.joinUrl) return false;

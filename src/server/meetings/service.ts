@@ -953,6 +953,8 @@ export type MeetingListItem = {
   scheduledEnd: string | null;
   attendees: { userId: string | null; name: string }[];
   attendeeCount: number;
+  /** Replies of everyone on the meeting; all zero when the person may not see attendees. */
+  rsvp: { yes: number; maybe: number; no: number; awaiting: number };
   overview: string | null;
   failureReason: string | null;
   platform: string;
@@ -974,12 +976,13 @@ export async function listMeetings(user: User, raw: unknown = {}) {
   }
   const rows = await db.execute<{
     id: string; title: string; icon_emoji: string | null; held_at: Date; status: string; mode: string; type_name: string | null; owner_user_id: string; recorded_ms: number; summary_status: string;
-    action_items_total: number; action_items_sent: number; linked_page_id: string | null; context_type: string; context_id: string | null; context_access: string; teamspace_id: string | null; scheduled_end: Date | null; show_attendees: boolean; attendees: { userId: string | null; name: string }[]; attendee_count: number; overview: string | null; failure_reason: string | null; platform: string; join_url: string | null; show_link: boolean; ts_name: string | null;
+    action_items_total: number; action_items_sent: number; linked_page_id: string | null; context_type: string; context_id: string | null; context_access: string; teamspace_id: string | null; scheduled_end: Date | null; show_attendees: boolean; attendees: { userId: string | null; name: string }[]; attendee_count: number; rsvp: { yes: number; maybe: number; no: number; awaiting: number }; overview: string | null; failure_reason: string | null; platform: string; join_url: string | null; show_link: boolean; ts_name: string | null;
   }>(sql`
     select m.id, p.title, p.icon_emoji, m.held_at, m.status, m.mode, m.template_snapshot->>'name' as type_name, m.owner_user_id, m.recorded_ms, m.summary_status,
       m.action_items_total, m.action_items_sent, m.linked_page_id, m.failure_reason, m.context_type, m.context_id, m.context_access, m.teamspace_id, m.scheduled_end,
       coalesce((select json_agg(json_build_object('userId', a.user_id, 'name', a.display_name) order by a.created_at) from (select * from meeting_attendees a where a.meeting_id = m.id order by a.created_at limit 4) a), '[]') as attendees,
       (select count(*)::int from meeting_attendees a where a.meeting_id = m.id) as attendee_count,
+      (select json_build_object('yes', count(*) filter (where a.rsvp = 'accepted'), 'maybe', count(*) filter (where a.rsvp = 'tentative'), 'no', count(*) filter (where a.rsvp = 'declined'), 'awaiting', count(*) filter (where a.rsvp = 'pending')) from meeting_attendees a where a.meeting_id = m.id) as rsvp,
       (m.owner_user_id = ${user.id}
         ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
         or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${vis.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${sql.join(vis.tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}) and coalesce(sc.include_attendees, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now()))) as show_attendees,
@@ -1036,6 +1039,7 @@ export async function listMeetings(user: User, raw: unknown = {}) {
     scheduledEnd: r.scheduled_end ? new Date(r.scheduled_end).toISOString() : null,
     attendees: r.show_attendees ? r.attendees : [],
     attendeeCount: r.show_attendees ? r.attendee_count : 0,
+    rsvp: r.show_attendees ? r.rsvp : { yes: 0, maybe: 0, no: 0, awaiting: 0 },
     overview: r.overview,
     failureReason: r.failure_reason,
     platform: r.show_link ? r.platform : "none",
