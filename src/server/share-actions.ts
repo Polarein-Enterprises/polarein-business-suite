@@ -12,6 +12,7 @@ import { headers } from "next/headers";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { atLeast, canExpire, expiryFor, isLive, LEVELS, LINK_LEVELS, principalLevels, rank, type Level, type LinkLevel } from "@/lib/access";
+import { clientIp } from "@/lib/forms";
 import { signCollabToken } from "@/lib/collab-token";
 import type { TokenReply } from "@/lib/offline-cleanup";
 import { db, schema } from "./db";
@@ -502,7 +503,7 @@ export async function visitorComment(token: string, input: { name: string; text:
     const link = await liveLink(null, z.string().max(64).parse(token));
     if (!link || link.level === "view") throw new AppError("FORBIDDEN", "This link no longer takes comments.");
     const h = await headers();
-    const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "local";
+    const ip = clientIp(h) ?? "local"; // a forged X-Forwarded-For counts only behind our own proxy (TRUST_PROXY)
     if (rateLimited(`${ip}|${link.token}`)) throw new AppError("CONFLICT", "Too many comments. Try again in a minute.");
     const name = v.name.replace(/[\u0000-\u001f]/g, "");
     const visitorId = `visitor:${name}`;
