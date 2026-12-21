@@ -10,7 +10,7 @@ import { googleCaps, googleFeatures, type GoogleCaps, type GoogleFeature } from 
 import { db, schema } from "../db";
 import { open } from "../secret-box";
 
-const { userConnections: uc, notifications, pages } = schema;
+const { userConnections: uc, notifications, pages, driveAccessCache } = schema;
 type Fetch = typeof fetch;
 const WEEK = 7 * 24 * 3600_000;
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
@@ -52,6 +52,7 @@ export async function markConnectionBroken(by: { connectionId: string } | { user
   const where = "connectionId" in by ? eq(uc.id, by.connectionId) : and(eq(uc.userId, by.userId), eq(uc.provider, "google"));
   const [c] = await db.update(uc).set({ status: "expired", lastError: BROKEN_TEXT[code], lastErrorCode: code, lastErrorAt: now, updatedAt: now }).where(and(where, eq(uc.provider, "google"))).returning();
   if (!c) return;
+  await db.delete(driveAccessCache).where(eq(driveAccessCache.connectionId, c.id)); // answers from before Google refused us must not be trusted
   const due = !c.reconnectNotifiedAt || now.getTime() - c.reconnectNotifiedAt.getTime() >= WEEK;
   if (!due) return;
   const [page] = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.workspaceId, c.workspaceId), eq(pages.ownerId, c.userId), isNull(pages.deletedAt))).limit(1);
@@ -102,4 +103,24 @@ export async function getGoogleHealth(workspaceId: string, clientId: string | nu
     needReconnectNames: rows.filter((r) => r.status === "expired" || r.status === "error").map((r) => r.name || r.email).slice(0, 20),
     clientIdTail: clientId && clientId.length >= 6 ? clientId.slice(-6) : null,
   };
+}
+
+export type GoogleGrant = { email: string | null; sub: string | null; scopes: string[]; accessSealed: string; refreshSealed: string; expiresAt: Date };
+/**
+ * Saves a finished Google consent for this person. If they connected a DIFFERENT Google account this time (another `sub`, or,
+ * for a connection made before 7.5, another email), the old account's cached data goes first: the calendar cache (with its
+ * watches stopped while the old token still works) and the Drive access answers. Otherwise they would see the old account's
+ * events under the new one. Same account: nothing is wiped, scopes and tokens are replaced.
+ */
+export async function saveGoogleConnection(who: { workspaceId: string; userId: string }, g: GoogleGrant): Promise<{ switched: boolean }> {
+  const [old] = await db.select({ id: uc.id, sub: uc.googleSub, email: uc.accountEmail }).from(uc).where(and(eq(uc.userId, who.userId), eq(uc.provider, "google")));
+  const switched = !!old && (old.sub && g.sub ? old.sub !== g.sub : !!old.email && !!g.email && old.email.toLowerCase() !== g.email.toLowerCase());
+  if (old && switched) {
+    await (await import("../calendar/sync")).removeCalendarDataForUser(who.userId).catch((e) => console.error("[google] calendar cleanup", e instanceof Error ? e.message : e));
+    await db.delete(driveAccessCache).where(eq(driveAccessCache.connectionId, old.id));
+  }
+  const now = new Date();
+  const v = { workspaceId: who.workspaceId, userId: who.userId, provider: "google" as const, accountEmail: g.email, scopes: g.scopes, accessSealed: g.accessSealed, refreshSealed: g.refreshSealed, expiresAt: g.expiresAt, status: "connected" as const, lastError: null, lastErrorCode: null, lastErrorAt: null, reconnectNotifiedAt: null, revokedAt: null, lastUsedAt: now, connectedAt: now, updatedAt: now, ...(g.sub ? { googleSub: g.sub } : {}), ...(switched ? { recentFolders: [] } : {}) };
+  await db.insert(uc).values(v).onConflictDoUpdate({ target: [uc.userId, uc.provider], set: v });
+  return { switched: !!switched };
 }

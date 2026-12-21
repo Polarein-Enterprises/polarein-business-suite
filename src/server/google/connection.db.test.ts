@@ -133,3 +133,41 @@ test("startGoogleReconnect only returns same-site paths", async () => {
   assert.match(startGoogleReconnect("/settings/connected-apps"), /return=%2Fsettings%2Fconnected-apps&set=connect/);
   assert.match(startGoogleReconnect("/x", "drive_save"), /set=drive_save/);
 });
+
+test("connecting a different Google account wipes the old account's calendar cache and Drive answers; the same account keeps them", { skip, timeout: 60_000 }, async () => {
+  const s = await setup();
+  try {
+    const { saveGoogleConnection } = await import("./connection");
+    const { seal } = await import("../secret-box");
+    const { googleCalendars, userConnections: uc, driveAccessCache } = s.schema;
+    const who = { workspaceId: s.ws.id, userId: s.u.id };
+    const grant = (email: string, sub: string | null) => ({ email, sub, scopes: ["openid", "https://www.googleapis.com/auth/calendar"], accessSealed: seal("at-x"), refreshSealed: seal("rt-x"), expiresAt: new Date(Date.now() + 3600_000) });
+    await saveGoogleConnection(who, grant("ana@example.com", "sub-A"));
+    const [c] = await s.db.select().from(uc).where(eq(uc.userId, s.u.id));
+    assert.equal(c.googleSub, "sub-A");
+    await s.db.update(uc).set({ recentFolders: [{ id: "f", driveId: null, name: "Old", path: "Old" }] }).where(eq(uc.id, c.id));
+    const seed = async () => {
+      await s.db.insert(googleCalendars).values({ workspaceId: s.ws.id, userId: s.u.id, connectionId: c.id, googleId: "primary", name: "Ana", accessRole: "owner" }).onConflictDoNothing();
+      await s.db.insert(driveAccessCache).values({ connectionId: c.id, driveFileId: "file-1", state: "open", expiresAt: new Date(Date.now() + 60_000) }).onConflictDoNothing();
+    };
+    await seed();
+    // The same account again (new scopes, new tokens): nothing is wiped.
+    assert.deepEqual(await saveGoogleConnection(who, grant("ana@example.com", "sub-A")), { switched: false });
+    assert.equal((await s.db.select().from(googleCalendars).where(eq(googleCalendars.userId, s.u.id))).length, 1);
+    assert.equal((await s.db.select().from(driveAccessCache).where(eq(driveAccessCache.connectionId, c.id))).length, 1);
+    assert.equal((await s.db.select().from(uc).where(eq(uc.id, c.id)))[0].recentFolders.length, 1);
+    // A different account: the old one's data goes before the new tokens are saved.
+    assert.deepEqual(await saveGoogleConnection(who, grant("bo@example.com", "sub-B")), { switched: true });
+    assert.equal((await s.db.select().from(googleCalendars).where(eq(googleCalendars.userId, s.u.id))).length, 0);
+    assert.equal((await s.db.select().from(driveAccessCache).where(eq(driveAccessCache.connectionId, c.id))).length, 0);
+    const [after2] = await s.db.select().from(uc).where(eq(uc.id, c.id));
+    assert.deepEqual([after2.googleSub, after2.accountEmail, after2.recentFolders.length, after2.status], ["sub-B", "bo@example.com", 0, "connected"]);
+    // A connection made before 7.5 has no sub: a different email counts as a switch too.
+    await s.db.update(uc).set({ googleSub: null }).where(eq(uc.id, c.id));
+    await seed();
+    assert.deepEqual(await saveGoogleConnection(who, grant("cy@example.com", "sub-C")), { switched: true });
+    assert.equal((await s.db.select().from(googleCalendars).where(eq(googleCalendars.userId, s.u.id))).length, 0);
+  } finally {
+    await s.cleanup();
+  }
+});

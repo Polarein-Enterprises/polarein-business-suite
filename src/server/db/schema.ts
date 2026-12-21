@@ -1674,3 +1674,65 @@ export const calendarWorkingHours = pgTable(
   },
   (t) => [uniqueIndex("calendar_working_hours_user_day").on(t.userId, t.weekday), check("calendar_working_hours_weekday", sql`${t.weekday} between 0 and 6`), check("calendar_working_hours_range", sql`${t.endTime} > ${t.startTime}`)],
 );
+
+/* 7.5 Google Workspace: Drive (docs/migrations/7.5-drive.sql). Text + CHECK; the migration holds every constraint. */
+export type DrivePreviewKind = "doc" | "sheet" | "slides" | "form" | "image" | "pdf" | "video" | "audio" | "office" | "folder" | "other";
+
+/** One Google Drive file or folder the workspace knows about. Blocks and table cells point at this row; only name, type and ids are kept, never content. */
+export const driveFileLinks = pgTable(
+  "drive_file_links",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    driveFileId: text("drive_file_id").notNull(),
+    driveId: text("drive_id"),
+    kind: text("kind").notNull().$type<"file" | "folder">(),
+    name: text("name").notNull(),
+    mimeType: text("mime_type").notNull(),
+    previewKind: text("preview_kind").notNull().$type<DrivePreviewKind>(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }),
+    driveModifiedAt: timestamp("drive_modified_at", { withTimezone: true }),
+    webViewLink: text("web_view_link").notNull(),
+    metaRefreshedAt: timestamp("meta_refreshed_at", { withTimezone: true }).notNull().defaultNow(),
+    firstLinkedBy: uuid("first_linked_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("drive_file_links_ws_file").on(t.workspaceId, t.driveFileId)],
+);
+
+/** Whether one person could open one file a moment ago, so a page with many Drive files loads fast. Never trusted past expires_at. */
+export const driveAccessCache = pgTable(
+  "drive_access_cache",
+  {
+    id: id(),
+    connectionId: uuid("connection_id").notNull().references(() => userConnections.id, { onDelete: "cascade" }),
+    driveFileId: text("drive_file_id").notNull(),
+    state: text("state").notNull().$type<"open" | "no_access" | "trashed">(),
+    canEdit: boolean("can_edit").notNull().default(false),
+    canComment: boolean("can_comment").notNull().default(false),
+    canAddChildren: boolean("can_add_children").notNull().default(false),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("drive_access_cache_conn_file").on(t.connectionId, t.driveFileId), index("drive_access_cache_expires").on(t.expiresAt)],
+);
+
+/** "Request access" presses: one per person per file per day. */
+export const driveAccessRequests = pgTable(
+  "drive_access_requests",
+  {
+    id: id(),
+    linkId: uuid("link_id").notNull().references(() => driveFileLinks.id, { onDelete: "cascade" }),
+    requesterUserId: uuid("requester_user_id").notNull().references(() => users.id),
+    notifiedUserId: uuid("notified_user_id").references(() => users.id),
+    message: text("message"),
+    status: text("status").notNull().default("sent").$type<"sent" | "no_recipient" | "resolved">(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("drive_access_requests_link").on(t.linkId, t.requesterUserId, t.createdAt.desc())],
+);
