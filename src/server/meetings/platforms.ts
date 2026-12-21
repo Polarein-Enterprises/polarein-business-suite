@@ -28,8 +28,10 @@ const { userConnections: uc } = schema;
 /* Google: the person's connection ------------------------------------------------------------------------------ */
 
 export const MEET_SPACE_SCOPE = "https://www.googleapis.com/auth/meetings.space.created";
+/** Full Calendar scope (7.4 decision Q1): lists calendars, reads free and busy, creates and shares a calendar. Replaces calendar.events; everyone reconnects Google once. */
+export const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
 export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
-export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/calendar.events", MEET_SPACE_SCOPE, GMAIL_SEND_SCOPE];
+export const GOOGLE_SCOPES = ["openid", "email", CALENDAR_SCOPE, MEET_SPACE_SCOPE, GMAIL_SEND_SCOPE];
 export const RECONNECT_GOOGLE = "Reconnect Google to send invitations from your email";
 const connection = async (ctx: PlatformCtx) => (await db.select().from(uc).where(and(eq(uc.userId, ctx.userId), eq(uc.provider, "google"))))[0] ?? null;
 
