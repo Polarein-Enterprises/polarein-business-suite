@@ -10,7 +10,7 @@ import { DropdownMenu as DM } from "radix-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import { createWorkspace, switchWorkspace } from "@/server/auth-actions";
+import { canCreateOrganisations, createWorkspace, switchWorkspace } from "@/server/auth-actions";
 import { canManageOrg, ORG_ROLE_LABEL, type OrgRole } from "@/lib/org";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -63,6 +63,15 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
   const [pending, start] = useTransition();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // From the server (Security ▸ Who can create new organisations); hidden until known. createWorkspace enforces it either way.
+  const [mayCreate, setMayCreate] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void canCreateOrganisations().then((ok) => live && setMayCreate(ok));
+    return () => {
+      live = false;
+    };
+  }, [account.currentId]);
 
   const go = (id: string) => {
     if (id === account.currentId) return;
@@ -150,10 +159,14 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
                 {w.id === account.currentId ? <IconCheck size={16} className="shrink-0 text-accent-text" aria-label="Current organisation" /> : i < 9 ? <Kbd className="max-[767px]:hidden">{`${mod}${i + 1}`}</Kbd> : null}
               </DM.Item>
             ))}
-            <DM.Separator className="my-1 h-px bg-line" />
-            <DM.Item className={itemClass} onSelect={() => setCreating(true)}>
-              <IconPlus size={15} /> Create organisation
-            </DM.Item>
+            {mayCreate ? (
+              <>
+                <DM.Separator className="my-1 h-px bg-line" />
+                <DM.Item className={itemClass} onSelect={() => setCreating(true)}>
+                  <IconPlus size={15} /> Create organisation
+                </DM.Item>
+              </>
+            ) : null}
           </DM.Content>
         </DM.Portal>
       </DM.Root>

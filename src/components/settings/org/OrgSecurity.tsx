@@ -2,7 +2,7 @@
 
 /* Settings ▸ Organisation ▸ Security (docs/org-settings-spec.md §2.4). Saves on change; owners only. Server: saveSecurity. */
 import { useId, useState, type ReactNode } from "react";
-import type { Security } from "@/lib/org-security";
+import { CREATE_ORG_RULES, CREATE_ORG_WHO, type Security } from "@/lib/org-security";
 import { saveSecurity } from "@/server/security-actions";
 import { Section, Switch, selectClass, useAutosave } from "./autosave";
 
@@ -31,6 +31,15 @@ export function OrgSecurity({ initial, canEdit }: { initial: Security; canEdit: 
         ))}
       </select>
     ));
+  const createOrgs = row("createOrganisations", "Who can create new organisations", "Guests can never create organisations. Someone in several organisations needs every one of them to allow it.", (id, d) => (
+    <select id={id} aria-describedby={d} value={v.createOrganisations} onChange={(e) => put("createOrganisations", e.target.value as Security["createOrganisations"])} className={`${selectClass} w-auto`}>
+      {CREATE_ORG_RULES.map((value) => (
+        <option key={value} value={value}>
+          {CREATE_ORG_WHO[value][0].toUpperCase() + CREATE_ORG_WHO[value].slice(1)}
+        </option>
+      ))}
+    </select>
+  ));
   const toggle = (k: "allowGuests" | "publicLinks" | "publicForms" | "pageExport" | "membersShareWithClients", label: string, on: string, off: string) =>
     row(k, label, v[k] ? on : off, (id, d) => <Switch id={id} aria-describedby={d} checked={v[k]} onChange={(x) => put(k, x)} />);
 
@@ -42,6 +51,7 @@ export function OrgSecurity({ initial, canEdit }: { initial: Security; canEdit: 
           {who("invite", "Who can invite members", "Guests can never invite.")}
           {toggle("allowGuests", "Allow guests", "People outside the organisation can be added to chosen teamspaces as guests.", "Existing guests keep access; the Guest role can't be chosen for new people.")}
           {who("createTeamspaces", "Who can create teamspaces", "Guests can never create teamspaces.")}
+          {createOrgs}
         </Section>
         <Section title="Sharing outside the organisation">
           {toggle("publicLinks", "Allow public share links", "Anyone with the link can open pages shared to the web.", "New links are refused and existing links stop working. They aren't deleted: turning this back on restores them.")}

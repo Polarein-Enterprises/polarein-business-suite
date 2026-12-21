@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canCreateTeamspace, canExport, canInvite, readSecurity, SECURITY_DEFAULTS, securitySchema } from "./org-security";
+import { canCreateOrganisation, canCreateTeamspace, canExport, canInvite, readSecurity, SECURITY_DEFAULTS, securitySchema } from "./org-security";
 
 test("defaults: admins invite, everyone but guests creates teamspaces, guests, links, forms and export allowed", () => {
-  assert.deepEqual(SECURITY_DEFAULTS, { invite: "admins", createTeamspaces: "members", allowGuests: true, publicLinks: true, publicForms: true, pageExport: true, clientMaxLevel: "comment", membersShareWithClients: true });
+  assert.deepEqual(SECURITY_DEFAULTS, { invite: "admins", createTeamspaces: "members", createOrganisations: "admins", allowGuests: true, publicLinks: true, publicForms: true, pageExport: true, clientMaxLevel: "comment", membersShareWithClients: true });
   assert.deepEqual(readSecurity(null), SECURITY_DEFAULTS);
   assert.deepEqual(readSecurity({ other: 1 }), SECURITY_DEFAULTS);
 });
@@ -38,4 +38,15 @@ test("export off: only owners and admins export", () => {
   const off = { ...SECURITY_DEFAULTS, pageExport: false };
   assert.deepEqual((["owner", "admin", "member", "guest"] as const).map((r) => canExport(off, r)), [true, true, false, false]);
   assert.deepEqual((["owner", "admin", "member", "guest"] as const).map((r) => canExport(SECURITY_DEFAULTS, r)), [true, true, true, true]);
+});
+
+test("who can create organisations: default owners and admins; guests never; the schema refuses other values", () => {
+  assert.equal(SECURITY_DEFAULTS.createOrganisations, "admins");
+  assert.equal(readSecurity({ "org.security": { publicLinks: false } }).createOrganisations, "admins", "an existing organisation without a value gets the default");
+  const roles = ["owner", "admin", "member", "guest"] as const;
+  const for_ = (createOrganisations: "owners" | "admins" | "members") => roles.map((r) => canCreateOrganisation({ createOrganisations }, r));
+  assert.deepEqual(for_("owners"), [true, false, false, false]);
+  assert.deepEqual(for_("admins"), [true, true, false, false]);
+  assert.deepEqual(for_("members"), [true, true, true, false]);
+  assert.equal(securitySchema.safeParse({ ...SECURITY_DEFAULTS, createOrganisations: "everyone" }).success, false);
 });
