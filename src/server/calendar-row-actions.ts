@@ -1,11 +1,21 @@
 "use server";
+import { z } from "zod";
 import type { MoveInput } from "@/lib/calendar/contracts";
 import { calendarAction } from "./calendar/action";
-import { MeetingError } from "./meetings/core";
+import { addTaskRow as addTask, moveRowDate as move } from "./calendar/move-row";
+import { listTaskSources as taskSources, mapApp } from "./calendar/sources";
 
-/** Drag, resize or "Change date" of a table item (PBS-7.4.3, task T7). Stub until T7. */
-export async function moveRowDate(_ref: { sourceId: string; rowId: string }, _move: MoveInput) {
-  return calendarAction(async () => {
-    throw new MeetingError("FORBIDDEN", "Moving table items isn't ready yet.");
-  });
+/** Drag, resize, "Change date" and Undo of a table item (PBS-7.4.3, task T7). Edit access on the row; CONFLICT when `previous` is stale. */
+export async function moveRowDate(ref: { sourceId: string; rowId: string }, moveInput: MoveInput) {
+  return calendarAction((user) => mapApp(() => move(user, z.object({ sourceId: z.uuid(), rowId: z.uuid() }).parse(ref), moveInput)));
+}
+
+/** Quick-create Task tab: a row with a title and a date in a switched-on table the person can add rows to (T8's QuickCreate calls this). */
+export async function addTaskRow(sourceId: string, title: string, date: string) {
+  return calendarAction((user) => mapApp(() => addTask(user, sourceId, title, date)));
+}
+
+/** The tables the Task tab offers, last used first. */
+export async function listTaskSources() {
+  return calendarAction((user) => mapApp(() => taskSources(user)));
 }
