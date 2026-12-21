@@ -32,6 +32,7 @@ jobs:
       DATABASE_URL: postgres://pbs:pbs@localhost:5432/pbs
       APP_SECRET: ci-dummy-app-secret-not-real-0000000000000000
       COLLAB_SECRET: ci-dummy-collab-secret-not-real-000000000000
+      PBS_DEV_USER_EMAIL: ci-dev@example.com  # the person scripts/seed.ts acts as (no built-in default)
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
