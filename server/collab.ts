@@ -141,3 +141,5 @@ console.log(`collab listening on ws://${process.env.COLLAB_HOST ?? "127.0.0.1"}:
 (await import("./realtime")).startRealtime(); // 7.3: live meeting audio gateway on REALTIME_PORT (server/realtime.ts)
 // Live transcript only: keep the Whisper model loaded from the start, so the first live words are not delayed by loading it. Otherwise it starts when a meeting is transcribed.
 if (process.env.MEETINGS_LIVE_TRANSCRIPT === "1") void import("./stt/whisper-server").then(async (w) => (await import("./stt/whisper")).whisperAvailable() && w.serverPossible() && w.ensureServer().then(() => console.log("whisper-server ready"), (e) => console.warn("[whisper] not started:", String(e.message).slice(0, 160))));
+(await import("./calendar-sync")).startCalendarSync(); // 7.4: Google events in, every few minutes (server/calendar-sync.ts)
+(await import("./calendar-push")).startCalendarPush(); // 7.4: table dates out to shared Google calendars (server/calendar-push.ts)

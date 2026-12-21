@@ -2,8 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 
-/** Areas in the navigation that aren't built yet (7.4 Calendar and My day). Inbox and Meetings have their own routes. */
-const SECTIONS: Record<string, string> = { calendar: "Calendar", "my-day": "My day" };
+/** Areas in the navigation that aren't built yet (none left: Calendar and My day have their own routes since 7.4). Inbox and Meetings have their own routes. */
+const SECTIONS: Record<string, string> = {};
 
 export const dynamicParams = false;
 export function generateStaticParams() {
