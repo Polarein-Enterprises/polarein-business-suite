@@ -52,6 +52,20 @@ export type CalendarGridProps = {
   /** A second time column in the gutter: the same hours in this zone (CA-10). `refDate` is the day it is worked out for. */
   secondZone?: string | null;
   refDate?: string;
+  /** Table calendar view (PBS-7.4 T14). A FullCalendar view type that overrides `view`, e.g. "dayGridWeek". */
+  viewType?: string;
+  /** "auto" lets the rows grow with their cards instead of filling a fixed box. */
+  height?: string;
+  /** Day numbers link to the Day view (the Calendar page); the table view has no Day view. */
+  navLinks?: boolean;
+  /** Draws an item's content instead of CalendarItem (the table view's cards). */
+  renderItem?: (item: CalendarItemData, ctx: { timeText: string; timeClass: string; titleClass: string }) => React.ReactNode;
+  /** A "+" on each day of a month or week grid; hover or touch. */
+  dayAdd?: (date: string) => void;
+  /** Tint Saturday and Sunday cells (the table view). */
+  shadeWeekends?: boolean;
+  /** Text for an empty list view. */
+  noItemsText?: string;
 };
 
 /** "10 AM" from the grid's slot label as minutes since midnight, or null. */
@@ -77,7 +91,7 @@ const toInput = (d: CalendarItemData): EventInput => ({
 const DRAFT: CalendarItemData = { id: "", kind: "event", title: "", start: "", allDay: false, colour: "blue" };
 const itemOf = (e: { extendedProps: Record<string, unknown> }) => (e.extendedProps.item as CalendarItemData | undefined) ?? DRAFT;
 
-export function CalendarGrid({ controller, items, view, timeZone, initialDate, firstDay = 1, weekends = true, businessHours, dayMaxEvents = 4, selectable = true, editable = true, nowIndicator = true, onSelect, onItemClick, onItemMove, onItemResize, onRange, secondZone, refDate }: CalendarGridProps) {
+export function CalendarGrid({ controller, items, view, timeZone, initialDate, firstDay = 1, weekends = true, businessHours, dayMaxEvents = 4, selectable = true, editable = true, nowIndicator = true, onSelect, onItemClick, onItemMove, onItemResize, onRange, secondZone, refDate, viewType, height = "100%", navLinks = true, renderItem, dayAdd, noItemsText, shadeWeekends }: CalendarGridProps) {
   const wrap = useRef<HTMLDivElement>(null);
   // Faint "+" at the half hour under the pointer on an empty stretch of a day column. It only shows; the click is the grid's own select.
   const [plus, setPlus] = useState<{ x: number; y: number } | null>(null);
@@ -94,16 +108,16 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
   const events = useMemo(() => items.map(toInput), [items]);
   const moved = (i: EventDropInfo): MovedItem => ({ id: i.event.id, start: i.event.startStr, end: i.event.endStr || null, allDay: i.event.allDay, revert: i.revert });
   return (
-    <div ref={wrap} className="relative h-full" onMouseMove={hover} onMouseLeave={() => setPlus(null)} onScrollCapture={() => setPlus(null)}>
+    <div ref={wrap} className={height === "auto" ? "relative" : "relative h-full"} onMouseMove={hover} onMouseLeave={() => setPlus(null)} onScrollCapture={() => setPlus(null)}>
     {plus ? <span aria-hidden className="pbs-cal-plus" style={{ left: plus.x, top: plus.y }}>+</span> : null}
     <FullCalendar
       controller={controller}
       plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
       scopeClass="pbs-cal"
-      initialView={VIEW_TYPE[view]}
+      initialView={viewType ?? VIEW_TYPE[view]}
       initialDate={initialDate}
       headerToolbar={false}
-      height="100%"
+      height={height}
       timeZone={timeZone}
       firstDay={firstDay}
       weekends={weekends}
@@ -114,7 +128,7 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       editable={editable}
       eventResizableFromStart={false}
       dayMaxEvents={dayMaxEvents}
-      navLinks
+      navLinks={navLinks}
       navLinkDayClick="timeGridDay"
       events={events}
       slotDuration="01:00:00"
@@ -125,7 +139,7 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
       slotHeaderFormat={{ hour: "numeric", hour12: true }}
       dayHeaderFormat={{ weekday: "short" }}
-      views={{ timeGrid: { dayHeaderFormat: { weekday: "short", day: "numeric" } }, timeGridWeek: { titleFormat: { year: "numeric", month: "long", day: "numeric" } }, listWeek: { titleFormat: { year: "numeric", month: "long", day: "numeric" } } }}
+      views={{ timeGrid: { dayHeaderFormat: { weekday: "short", day: "numeric" } }, timeGridWeek: { titleFormat: { year: "numeric", month: "long", day: "numeric" } }, dayGridWeek: { titleFormat: { year: "numeric", month: "long", day: "numeric" } }, listWeek: { titleFormat: { year: "numeric", month: "long", day: "numeric" } } }}
       // Structure and look: class names only, styled in calendar.css.
       viewClass="pbs-cal-view"
       tableClass="pbs-cal-table"
@@ -135,7 +149,7 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       dayHeaderDividerClass="pbs-cal-divider"
       allDayDividerClass="pbs-cal-divider"
       slotHeaderDividerClass="pbs-cal-slotdiv"
-      dayCellClass={({ isToday, isOther }) => ["pbs-cal-cell", isToday && "is-today", isOther && "is-other"].filter(Boolean).join(" ")}
+      dayCellClass={({ isToday, isOther, dow }) => ["pbs-cal-cell", isToday && "is-today", isOther && "is-other", shadeWeekends && (dow === 0 || dow === 6) && "is-weekend"].filter(Boolean).join(" ")}
       dayLaneClass="pbs-cal-lane"
       dayCellTopInnerClass={({ isToday }) => ["pbs-cal-daynum", isToday && "is-today"].filter(Boolean).join(" ")}
       slotLaneClass="pbs-cal-slot"
@@ -173,7 +187,23 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
           </span>
         );
       }}
-      eventContent={({ event, timeText, timeClass, titleClass }) => <CalendarItem item={itemOf(event)} timeText={timeText} timeClass={timeClass} titleClass={titleClass} />}
+      eventContent={({ event, timeText, timeClass, titleClass }) => (renderItem && itemOf(event) !== DRAFT ? renderItem(itemOf(event), { timeText, timeClass, titleClass }) : <CalendarItem item={itemOf(event)} timeText={timeText} timeClass={timeClass} titleClass={titleClass} />)}
+      dayCellTopContent={dayAdd ? ({ text, date }) => (
+        <>
+          <button
+            type="button"
+            aria-label={`New row on ${date.toISOString().slice(0, 10)}`}
+            className="pbs-cal-add"
+            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => dayAdd(date.toISOString().slice(0, 10))}
+          >
+            +
+          </button>
+          {text}
+        </>
+      ) : undefined}
+      noEventsContent={noItemsText}
       dayHeaderContent={({ weekdayText, dayNumberText, isToday, view: v }) => (
         <>
           <span className={v.type === "dayGridMonth" ? "pbs-cal-wd is-plain" : "pbs-cal-wd"}>{weekdayText}</span>
