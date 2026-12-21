@@ -22,7 +22,7 @@ const fake = (async (url: string | URL, init?: RequestInit) => {
   else if (method === "GET") return new Response(JSON.stringify({ items: [...events.values()] }), { status: 200 });
   return new Response(JSON.stringify(body), { status: 200 });
 }) as typeof fetch;
-const deps = () => ({ google: { fetch: fake, sleep: async () => {}, token: async () => ({ ok: true as const, token: "t" }) }, now: () => clock, pace: async () => {}, origin: null });
+const deps = () => ({ google: { fetch: fake, sleep: async () => {}, token: async () => ({ ok: true as const, token: "t" }) }, now: () => clock, pace: async () => {}, workspaceId: wsId, origin: null });
 
 const tag = `zz-t10-${Date.now()}`;
 const ids: Record<string, string> = {};

@@ -26,7 +26,9 @@ export type PushCalendar = typeof calendarPushCalendars.$inferSelect;
 export type PushItem = typeof calendarPushItems.$inferSelect;
 
 /** Test seams: the Google fetch, the clock, the pause between calls and the app origin. */
-export type PushDeps = { google?: CalendarFetchDeps; now?: () => Date; pace?: (ms: number) => Promise<void>; origin?: string | null };
+export type PushDeps = { google?: CalendarFetchDeps; now?: () => Date; pace?: (ms: number) => Promise<void>; origin?: string | null;
+  /** Tests: only this workspace's items are claimed, picked up and checked, so parallel test files can't take each other's queue. Unset in production. */
+  workspaceId?: string };
 
 export const BACKOFF_SECONDS = [30, 120, 600, 1800, 1800, 1800] as const;
 export const MAX_ATTEMPTS = BACKOFF_SECONDS.length;
@@ -257,6 +259,7 @@ export async function drainPushQueue(opts: { fresh?: boolean; pushCalendarId?: s
       where status = 'pending' and (next_attempt_at is null or next_attempt_at <= ${now.toISOString()}::timestamptz)
         ${opts.fresh ? sql`and attempts = 0` : sql``}
         ${opts.pushCalendarId ? sql`and push_calendar_id = ${opts.pushCalendarId}` : sql``}
+        ${d?.workspaceId ? sql`and source_id in (select id from calendar_sources where workspace_id = ${d.workspaceId})` : sql``}
       order by updated_at limit ${opts.limit ?? 200} for update skip locked)
     returning source_id, row_id`);
   const results: Record<string, number> = {};
@@ -300,7 +303,7 @@ export async function pickUpChanges(since: Date, d?: PushDeps): Promise<{ queued
     select s.id, p.id, s.push_calendar_id, encode(sha256((s.id::text || ':' || p.id::text)::bytea), 'hex')
     from calendar_sources s
     join pages p on p.parent_id = s.table_id
-    where s.push_enabled and s.deleted_at is null and s.push_calendar_id is not null and s.push_status in ('active', 'backfilling')
+    where ${d?.workspaceId ? sql`s.workspace_id = ${d.workspaceId} and` : sql``} s.push_enabled and s.deleted_at is null and s.push_calendar_id is not null and s.push_status in ('active', 'backfilling')
       and greatest(p.updated_at, coalesce(p.deleted_at, 'epoch'::timestamptz)) > ${since.toISOString()}::timestamptz
       and greatest(p.updated_at, coalesce(p.deleted_at, 'epoch'::timestamptz)) <= ${upper.toISOString()}::timestamptz
       and (p.props ? s.date_field_id::text or p.computed ? s.date_field_id::text

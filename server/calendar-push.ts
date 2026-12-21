@@ -34,7 +34,7 @@ export function createPushLoop(deps: PushDeps = {}) {
   /** One calendar per tick: never checked, or not for 23 hours and it is night in the workspace. */
   async function nightly() {
     const t = now();
-    const due = await db.select().from(schema.calendarPushCalendars).where(and(isNull(schema.calendarPushCalendars.deletedAt), eq(schema.calendarPushCalendars.status, "active"), or(isNull(schema.calendarPushCalendars.lastReconciledAt), lt(schema.calendarPushCalendars.lastReconciledAt, new Date(t.getTime() - 23 * 3600_000)))));
+    const due = await db.select().from(schema.calendarPushCalendars).where(and(isNull(schema.calendarPushCalendars.deletedAt), deps.workspaceId ? eq(schema.calendarPushCalendars.workspaceId, deps.workspaceId) : undefined, eq(schema.calendarPushCalendars.status, "active"), or(isNull(schema.calendarPushCalendars.lastReconciledAt), lt(schema.calendarPushCalendars.lastReconciledAt, new Date(t.getTime() - 23 * 3600_000)))));
     for (const cal of due) {
       if (cal.lastReconciledAt) {
         const tz = (await workspaceMeta(cal.workspaceId)).timeZone;

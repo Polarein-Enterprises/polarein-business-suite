@@ -48,7 +48,7 @@ const fakeFetch = (async (url: string | URL, init?: RequestInit) => {
   return json({}, 400);
 }) as typeof fetch;
 
-const deps = () => ({ google: { fetch: fakeFetch, sleep: async () => {}, token: async () => ({ ok: true as const, token: "t" }) }, now: () => clock, pace: async () => {}, origin: "https://pbs.example.com" });
+const deps = () => ({ google: { fetch: fakeFetch, sleep: async () => {}, token: async () => ({ ok: true as const, token: "t" }) }, now: () => clock, pace: async () => {}, workspaceId: ws?.id, origin: "https://pbs.example.com" });
 
 let ws: { id: string };
 const ids: Record<string, string> = {};
