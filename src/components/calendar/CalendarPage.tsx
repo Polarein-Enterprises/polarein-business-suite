@@ -15,7 +15,6 @@ import { toInstant, wallIn } from "@/lib/calendar/zones";
 import { isMac, isTyping, shortcutFor, type ShortcutId } from "@/lib/shortcuts";
 import { zonedToUtc } from "@/lib/reminders";
 import { refreshCalendarNowAction, updateCalendarPrefsAction } from "@/server/calendar-actions";
-import { moveRowDate } from "@/server/calendar-row-actions";
 import type { CalendarPrefs, CalendarSetup } from "@/server/calendar/range";
 import type { CalendarView, MovedItem, SelectedRange } from "./CalendarGrid";
 import type { CalendarItemData } from "./CalendarItem";
@@ -34,6 +33,7 @@ import { SettingsMenu } from "./SettingsMenu";
 import { SourceList } from "./SourceList";
 import { StatusLine } from "./StatusLine";
 import { useEventDrag } from "./useEventDrag";
+import { useRowDrag } from "./useRowDrag";
 import { useCalendarRange } from "./useCalendarRange";
 
 // The grid reads "now" and the time zone in the browser, so it is drawn on the client only (no server markup to mismatch).
@@ -83,8 +83,6 @@ function nextSlot(tz: string): NewItemDraft {
 
 const norm = (s: string, allDay: boolean) => (allDay ? s.slice(0, 10) : new Date(s).toISOString());
 
-type Override = { start: string; end: string | null; allDay: boolean };
-
 export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; meetingContext: MeetingFormContext }) {
   const timeZone = setup.timeZone;
   const router = useRouter();
@@ -106,12 +104,10 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
   const [dialog, setDialog] = useState<NewItemDraft | null>(null);
   const [openEvent, setOpenEvent] = useState<Extract<ItemRef, { type: "event" }> | null>(null);
   const [openRow, setOpenRow] = useState<Extract<ItemRef, { type: "row" }> | null>(null);
-  // Optimistic moves: shown over the server data until the refetch brings the saved version.
-  const [moved, setMoved] = useState<Record<string, Override>>({});
   const [meeting, setMeeting] = useState<NewItemDraft | null>(null);
   const [platform, setPlatform] = usePlatformChoice(meetingContext.defaultPlatform);
 
-  const items = useMemo(() => (data?.items ?? []).map((i) => (moved[i.id] ? { ...i, ...moved[i.id], end: moved[i.id].end ?? undefined } : i)), [data, moved]);
+  const items = useMemo(() => data?.items ?? [], [data]);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
 
   // Phone: no grid, so no datesSet; the agenda asks for ranges itself, and starts with a fortnight around today.
@@ -209,36 +205,17 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
   // position; a refusal or Cancel calls revert.
   const drag = useEventDrag({ say: toast.show, onChanged: () => void refetch() });
 
-  // Table rows: the grid snaps back at once (revert), the item is drawn from `moved` while the save runs.
-  const runRow = async (item: CalendarItemData, ref: Extract<ItemRef, { type: "row" }>, move: MoveInput) => {
-    const prev = move.previous;
-    const to = (mv: MoveInput) => moveRowDate({ sourceId: ref.sourceId, rowId: ref.rowId }, mv);
-    setMoved((m) => ({ ...m, [item.id]: { start: move.start, end: move.end, allDay: move.allDay } }));
-    const res = await to(move);
-    if (!res.ok) {
-      setMoved(({ [item.id]: _, ...rest }) => rest);
-      setNotice(res.code === "CONFLICT" ? "This was changed by someone else. Showing the latest." : res.error);
-      await refetch();
-      return;
-    }
-    await refetch();
-    setMoved(({ [item.id]: _, ...rest }) => rest);
-    const label = move.allDay ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${move.start.slice(0, 10)}T00:00:00Z`)) : new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone }).format(new Date(move.start));
-    toast.show(`Moved to ${label}`, async () => {
-      const back = await to({ start: prev.start, end: prev.end, allDay: prev.allDay, previous: { start: move.start, end: move.end, allDay: move.allDay } });
-      if (!back.ok) setNotice(back.error);
-      await refetch();
-    });
-  };
+  // Table rows: useRowDrag saves, springs back on failure and offers Undo through the same toast.
+  const rows = useRowDrag({ items, timeZone, onChanged: () => void refetch(), say: toast.show });
 
   const onMove = (m: MovedItem) => {
     const item = byId.get(m.id);
     const ref = item?.ref;
-    if (!item || !ref || (ref.type !== "event" && ref.type !== "row")) return m.revert();
+    if (!item || !ref) return m.revert();
+    if (ref.type === "row") return void rows.drag(m);
+    if (ref.type !== "event") return m.revert();
     const move: MoveInput = { start: norm(m.start, m.allDay), end: m.end ? norm(m.end, m.allDay) : null, allDay: m.allDay, previous: { start: norm(item.start, item.allDay), end: item.end ? norm(item.end, item.allDay) : null, allDay: item.allDay } };
-    if (ref.type === "event") return drag.run(ref, move, m.revert);
-    m.revert();
-    void runRow(item, ref, move);
+    drag.run(ref, move, m.revert);
   };
 
   const connection = data?.connection ?? setup.connection;

@@ -14,8 +14,11 @@ const label = (iso: string, allDay: boolean, timeZone: string) =>
  * item in its new place, so this saves it, springs it back with the reason on failure and offers Undo for 8 seconds. Render
  * <UndoStatus toast status={status} /> once on the page. `onChanged` refetches the range (the saved times replace the guess).
  */
-export function useRowDrag({ items, timeZone, onChanged }: { items: CalendarItemData[]; timeZone: string; onChanged: () => void }) {
-  const { status, show } = useUndo(UNDO_MS);
+export function useRowDrag({ items, timeZone, onChanged, say }: { items: CalendarItemData[]; timeZone: string; onChanged: () => void; say?: (text: string, undo?: () => void) => void }) {
+  // A page that also drags events passes its own `say`, so rows and events share one toast.
+  const own = useUndo(UNDO_MS);
+  const { status } = own;
+  const show = say ?? own.show;
   const drag = useCallback(
     async (m: MovedItem) => {
       const item = items.find((i) => i.id === m.id);
