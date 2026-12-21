@@ -15,7 +15,7 @@ import type { Prop } from "@/lib/props/types";
 import type { Level } from "@/lib/access";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconChevronDown, IconChevronUp } from "@/components/ui/icons";
+import { IconArrowUpRight, IconCalendar, IconChevronDown, IconChevronUp } from "@/components/ui/icons";
 import { RepeatMenu } from "./RepeatMenu";
 import { RowProps } from "./RowProps";
 import { titleEditable } from "@/lib/title";
@@ -50,6 +50,7 @@ export function RowPeek({
   onMode,
   addProp,
   onHideProp,
+  onChangeDate,
 }: {
   row: TableRow;
   props: Prop[];
@@ -68,6 +69,8 @@ export function RowPeek({
   addProp?: ReactNode;
   /** "Hide in this view" on a property's label menu: hides it from the view this row was opened from. */
   onHideProp?: (propId: string) => void;
+  /** 7.4 Calendar: the one "Change date" button, the keyboard and phone path for a drag. Only passed when the person may change the row's date. */
+  onChangeDate?: () => void;
 }) {
   const name = useMyName();
   const Shell = mode === "center" ? Dialog : Sheet;
@@ -112,6 +115,11 @@ export function RowPeek({
           <Link href={`/p/${row.id}`} className="flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink">
             <IconArrowUpRight size={14} /> Open as page
           </Link>
+          {onChangeDate ? (
+            <button type="button" onClick={onChangeDate} className="flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+              <IconCalendar size={14} /> Change date
+            </button>
+          ) : null}
           {onMode ? (
             <span role="radiogroup" aria-label="Open rows in" className="ml-auto flex items-center rounded-sm border border-line p-0.5 max-sm:hidden">
               {(["side", "center"] as const).map((m) => (
