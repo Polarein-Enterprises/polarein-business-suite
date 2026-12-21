@@ -21,8 +21,8 @@ Use the same Google Cloud project and OAuth client as Meetings (`docs/meetings/A
 
 The new scope reaches a person only when they connect again.
 
-1. Open **Settings ▸ Keys & connections**.
-2. Press **Reconnect** (or **Connect**) next to Google and accept the new permissions.
+1. Open **Calendar** (or My day, or the Connect button beside Google Meet when scheduling a meeting).
+2. Press **Connect Google** (or **Reconnect** on the banner) and accept the permissions on Google's one screen. That single consent covers Calendar, Meet and Gmail; nobody needs a Google Cloud project of their own. Settings ▸ Organisation ▸ Keys & connections is for owners and admins only.
 
 Until they do, the Calendar page shows **Reconnect Google to refresh your events**, with the cached events greyed. Table items still show. Tell people before you restart the stack.
 
