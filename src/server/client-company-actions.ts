@@ -1,7 +1,7 @@
 "use server";
 /*
- * 7.6 AC-23 client companies: a client's firm. Owners and admins only (requireAdmin). A company with clients in it can't be
- * deleted, and a client can't be taken out of a company: either would turn them into a plain guest, who sees more than a client.
+ * 7.6 AC-23 client companies: a guest's firm (optional: a guest is a client with or without one). Owners and admins only
+ * (requireAdmin). A company with guests in it can't be deleted.
  * Every change writes an audit line in its own transaction. Emails are returned to owners and admins only.
  */
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
@@ -32,16 +32,16 @@ export async function listClientCompanies() {
   });
 }
 
-/** Every client (a guest with a company) with the company's name. */
+/** Every guest, with the company's name when they have one. */
 export async function listClients() {
   return runClient(async () => {
     const user = await requireAdmin();
     const rows = await db
       .select({ id: users.id, name: users.name, email: users.email, active: users.active, companyId: clientCompanies.id, company: clientCompanies.name })
       .from(users)
-      .innerJoin(clientCompanies, eq(clientCompanies.id, users.clientCompanyId))
+      .leftJoin(clientCompanies, eq(clientCompanies.id, users.clientCompanyId))
       .where(and(eq(users.workspaceId, user.workspaceId), eq(users.role, "guest"), isNull(users.removedAt)))
-      .orderBy(asc(clientCompanies.name), asc(users.name));
+      .orderBy(asc(sql`coalesce(${clientCompanies.name}, '')`), asc(users.name));
     return rows;
   });
 }
@@ -82,7 +82,7 @@ export async function deleteClientCompany(companyId: string) {
     await db.transaction(async (tx) => {
       const [c] = await tx.select({ name: clientCompanies.name }).from(clientCompanies).where(and(eq(clientCompanies.id, id), eq(clientCompanies.workspaceId, user.workspaceId))).for("update");
       if (!c) throw new AppError("NOT_FOUND", GONE);
-      const [still] = await tx.select({ id: users.id }).from(users).where(eq(users.clientCompanyId, id)).limit(1); // removed clients count too: the company link would drop them to plain guests
+      const [still] = await tx.select({ id: users.id }).from(users).where(eq(users.clientCompanyId, id)).limit(1); // removed guests count too
       if (still) throw new AppError("VALIDATION", "This company still has clients, including removed ones. Move them first.");
       await tx.delete(clientCompanies).where(eq(clientCompanies.id, id));
       await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: label(user), action: "client.company.delete", targetType: "client_company", targetId: id, targetLabel: c.name });
@@ -90,16 +90,16 @@ export async function deleteClientCompany(companyId: string) {
   });
 }
 
-/** Moves a client to another company (never out of companies: that would make them a plain guest). */
-export async function moveClient(userId: string, companyId: string) {
+/** Moves a guest to another company, or out of companies with `null`. */
+export async function moveClient(userId: string, companyId: string | null) {
   return runClient(async () => {
     const user = await requireAdmin();
     const id = uuid.parse(userId);
-    const cid = uuid.parse(companyId);
+    const cid = companyId === null ? null : uuid.parse(companyId);
     await db.transaction(async (tx) => {
-      const [to] = await tx.select({ name: clientCompanies.name }).from(clientCompanies).where(and(eq(clientCompanies.id, cid), eq(clientCompanies.workspaceId, user.workspaceId)));
+      const [to] = cid ? await tx.select({ name: clientCompanies.name }).from(clientCompanies).where(and(eq(clientCompanies.id, cid), eq(clientCompanies.workspaceId, user.workspaceId))) : [null];
       const [who] = await tx.select({ name: users.name, from: users.clientCompanyId }).from(users).where(and(eq(users.id, id), eq(users.workspaceId, user.workspaceId), eq(users.role, "guest"), isNull(users.removedAt))).for("update");
-      if (!to || !who?.from) throw new AppError("NOT_FOUND", "That client isn't available.");
+      if (to === undefined || !who) throw new AppError("NOT_FOUND", "That client isn't available.");
       await tx.update(users).set({ clientCompanyId: cid }).where(eq(users.id, id));
       await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: label(user), action: "client.company.move", targetType: "user", targetId: id, targetLabel: who.name, detail: { from: who.from, to: cid } });
     });

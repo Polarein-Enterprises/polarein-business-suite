@@ -431,6 +431,16 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
         </button>
       ) : null}
       {why ? <p className="basis-full text-xs text-ink-2">{why}</p> : null}
+      {editable && direct && isClient ? (
+        <div role="group" aria-label={`What ${e.name} can do`} className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-2">
+          {(["comment", "approve", "forms"] as const).map((a) => (
+            <label key={a} className="flex min-h-6 items-center gap-1.5 pointer-coarse:min-h-11">
+              <input type="checkbox" className="accent-accent" checked={e.clientActions.includes(a)} onChange={(ev) => run(() => setShare(state.pageId, e.shareId!, e.level, undefined, ev.target.checked ? [...e.clientActions, a] : e.clientActions.filter((x) => x !== a)))} />
+              {a === "comment" ? "Comment" : a === "approve" ? "Approve" : "Forms"}
+            </label>
+          ))}
+        </div>
+      ) : null}
       {editable && direct && canExpire(e.level) && !e.expiresAt && !ending ? (
         <button type="button" className="shrink-0 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink max-[767px]:min-h-11" onClick={() => setEnding(true)}>
           Set end date

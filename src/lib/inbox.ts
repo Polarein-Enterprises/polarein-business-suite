@@ -21,7 +21,7 @@ const noticeHref = (n: InboxNote) => {
   if (n.kind === "client_invited" && /^\/(?!\/)[\w\-./?=&#]*$/.test(h)) return h;
   return null;
 };
-export const inboxHref = (n: InboxNote) => noticeHref(n) ?? (n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}${n.detail?.blockId ? `#${n.detail.blockId}` : ""}`);
+export const inboxHref = (n: InboxNote) => noticeHref(n) ?? (!n.pageId ? "/inbox" : n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}${n.detail?.blockId ? `#${n.detail.blockId}` : ""}`);
 
 const VERB: Record<string, string> = { mention: "mentioned you in", comment_mention: "commented and mentioned you in", sent_to_you: "sent you", show: "wants to show you", reminder: "Reminder on", access_request: "is asking for access to", access_granted: "gave you access to" };
 

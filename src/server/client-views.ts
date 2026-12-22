@@ -109,8 +109,8 @@ async function requireManagedShare(user: CurrentUser, viewShareId: string) {
 async function assertClientPrincipal(user: CurrentUser, p: { userId?: string | null; teamId?: string | null }) {
   if (Boolean(p.userId) === Boolean(p.teamId)) throw new AppError("VALIDATION", "Pick one person or one group.");
   if (p.userId) {
-    const [u] = await db.select({ role: users.role, companyId: users.clientCompanyId, active: users.active }).from(users).where(and(eq(users.id, p.userId), eq(users.workspaceId, user.workspaceId)));
-    if (!u || !u.active || !isClient({ role: u.role, clientCompanyId: u.companyId })) throw new AppError("VALIDATION", "Views can only be shared with clients.");
+    const [u] = await db.select({ role: users.role, active: users.active }).from(users).where(and(eq(users.id, p.userId), eq(users.workspaceId, user.workspaceId)));
+    if (!u || !u.active || !isClient(u)) throw new AppError("VALIDATION", "Views can only be shared with clients.");
   } else {
     const [t] = await db.select({ kind: teams.kind }).from(teams).where(and(eq(teams.id, p.teamId!), eq(teams.workspaceId, user.workspaceId)));
     if (!t || t.kind !== "clients") throw new AppError("VALIDATION", "Views can only be shared with a clients group.");

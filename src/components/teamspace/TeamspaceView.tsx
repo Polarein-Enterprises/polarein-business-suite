@@ -43,10 +43,10 @@ const optional = <span className="text-xs font-normal text-ink-3">Optional</span
 const OWNERS_ONLY = "Only teamspace owners and organisation admins can change this.";
 
 /**
- * `tables`: this teamspace's tables, for Progress source "From a table". `canManage`: name and access are the
- * teamspace's settings (owners and organisation admins); members edit the rest.
+ * `tables`: this teamspace's tables, for Progress source "From a table". `canSettings`: name, access and
+ * default access (owners, admins, or a role with manage_teamspace_settings); `canManage`: the task table (owners and admins); members edit the rest.
  */
-export function EditDetails({ ts, tables = [], canManage = true, taskTable = null }: { ts: Ts; tables?: { id: string; title: string }[]; canManage?: boolean; taskTable?: { id: string; source: "mapped" | "detected" } | null }) {
+export function EditDetails({ ts, tables = [], canManage = true, canSettings = canManage, taskTable = null }: { ts: Ts; tables?: { id: string; title: string }[]; canManage?: boolean; canSettings?: boolean; taskTable?: { id: string; source: "mapped" | "detected" } | null }) {
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState(ts.progressTable ?? "");
   // Which table meeting action items land in: the saved choice, else automatic ("" = a table named Tasks, if any).
@@ -65,7 +65,7 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
     start(async () => {
       const r = await updateTeamspace(ts.id, {
         // Disabled fields aren't submitted: leave name and access alone for non-owners.
-        name: canManage ? s("name") : undefined,
+        name: canSettings ? s("name") : undefined,
         description: s("description"),
         project: s("project"),
         client: s("client"),
@@ -77,7 +77,7 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
         progressTable: source || null,
         startDate: s("startDate") || null,
         targetDate: s("targetDate") || null,
-        visibility: canManage ? (s("visibility") as Ts["visibility"]) : undefined,
+        visibility: canSettings ? (s("visibility") as Ts["visibility"]) : undefined,
         showProgress: f.get("showProgress") === "on",
       });
       if (!r.ok) return setError(r.error);
@@ -85,7 +85,7 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
         const t = await setTaskTable(ts.id, taskSel || null);
         if (!t.ok) return setError(t.error);
       }
-      if (canManage && memberLevel !== (ts.memberLevel ?? "")) {
+      if (canSettings && memberLevel !== (ts.memberLevel ?? "")) {
         const t = await setTeamspaceMemberLevel(ts.id, memberLevel || null);
         if (!t.ok) return setError(t.error);
       }
@@ -119,7 +119,7 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
         {/* The icon is changed by clicking it in the header (TeamspaceIconEditor). */}
         <div className="grid gap-3">
-          <Field label="Name" hint={canManage ? undefined : OWNERS_ONLY}>{(p) => <Input {...p} name="name" defaultValue={ts.name} maxLength={60} required disabled={!canManage} />}</Field>
+          <Field label="Name" hint={canSettings ? undefined : OWNERS_ONLY}>{(p) => <Input {...p} name="name" defaultValue={ts.name} maxLength={60} required disabled={!canSettings} />}</Field>
         </div>
         <Field label={<>Description {optional}</>}>{(p) => <Textarea {...p} name="description" defaultValue={ts.description ?? ""} maxLength={4000} />}</Field>
         <div className="grid gap-3 min-[480px]:grid-cols-2">
@@ -176,8 +176,8 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
             </select>
           )}
         </Field>
-        {canManage ? <TeamspaceDriveFolder teamspaceId={ts.id} name={ts.defaultDriveFolderName} /> : null}
-        <fieldset className="flex flex-col gap-1.5" disabled={!canManage}>
+        {canSettings ? <TeamspaceDriveFolder teamspaceId={ts.id} name={ts.defaultDriveFolderName} /> : null}
+        <fieldset className="flex flex-col gap-1.5" disabled={!canSettings}>
           <legend className="mb-1.5 text-sm font-medium text-ink">Access</legend>
           {(["open", "closed", "private"] as const).map((v) => (
             <label key={v} className="flex h-7 items-center gap-2 text-base text-ink-2">
@@ -185,9 +185,9 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
               {VISIBILITY_LABEL[v]}
             </label>
           ))}
-          {canManage ? null : <p className="text-sm text-ink-3">{OWNERS_ONLY}</p>}
+          {canSettings ? null : <p className="text-sm text-ink-3">{OWNERS_ONLY}</p>}
         </fieldset>
-        {canManage ? (
+        {canSettings ? (
           <Field label="Default access for members">
             {(p) => (
               <select {...p} value={memberLevel} onChange={(e) => setMemberLevel(e.target.value)} className={selectClass}>

@@ -13,7 +13,7 @@ import { cx } from "@/components/ui/cx";
 import { addClient } from "@/server/client-invite-actions";
 import { createClientCompany, deleteClientCompany, listClientCompanies, listClients, moveClient } from "@/server/client-company-actions";
 
-type Client = { id: string; name: string; email: string; active: boolean; companyId: string; company: string };
+type Client = { id: string; name: string; email: string; active: boolean; companyId: string | null; company: string | null };
 type Company = { id: string; name: string; clients: number };
 const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8 min-[768px]:text-sm");
 
@@ -103,7 +103,7 @@ export function OrgClients({ query }: { query: string }) {
       await load();
     });
   const q = query.trim().toLowerCase();
-  const shown = (clients ?? []).filter((c) => !q || `${c.name} ${c.email} ${c.company}`.toLowerCase().includes(q));
+  const shown = (clients ?? []).filter((c) => !q || `${c.name} ${c.email} ${c.company ?? ""}`.toLowerCase().includes(q));
   return (
     <div className={cx("flex flex-col gap-6", pending && "opacity-70")} aria-busy={pending}>
       <section className="flex flex-col gap-2">
@@ -122,7 +122,8 @@ export function OrgClients({ query }: { query: string }) {
                 <span className="truncate text-sm text-ink">{c.name}</span>
                 <span className="truncate text-xs text-ink-3">{c.email}</span>
               </span>
-              <select aria-label={`Company for ${c.name}`} value={c.companyId} onChange={(e) => act(() => moveClient(c.id, e.target.value))} className={cx(selectClass, "w-auto max-w-48")}>
+              <select aria-label={`Company for ${c.name}`} value={c.companyId ?? ""} onChange={(e) => act(() => moveClient(c.id, e.target.value || null))} className={cx(selectClass, "w-auto max-w-48")}>
+                <option value="">No company</option>
                 {companies.map((co) => (
                   <option key={co.id} value={co.id}>
                     {co.name}

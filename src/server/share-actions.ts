@@ -67,6 +67,8 @@ export type ShareEntry = {
   shareId: string | null;
   /** When this share ends (ISO), for Viewer and Commenter shares set to expire. */
   expiresAt: string | null;
+  /** What a guest or clients team may do on this share (empty for everyone else). */
+  clientActions: ClientAction[];
 };
 
 /** Everything the Share popover shows. */
@@ -81,7 +83,7 @@ export async function getShareState(pageId: string) {
     const ids = chain.map((c) => c.id);
     const client = isClient(user); // 7.6 AC-6: a client sees the page, never who else has it or its link
     const [allShares, titles, people, spaces, link, requests, orgTeams, subs] = await Promise.all([
-      db.select({ id: pageShares.id, pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, teamId: pageShares.teamId, level: pageShares.level, workspaceWide: pageShares.workspaceWide, expiresAt: pageShares.expiresAt }).from(pageShares).where(inArray(pageShares.pageId, ids)),
+      db.select({ id: pageShares.id, pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, teamId: pageShares.teamId, level: pageShares.level, workspaceWide: pageShares.workspaceWide, expiresAt: pageShares.expiresAt, clientActions: pageShares.clientActions }).from(pageShares).where(inArray(pageShares.pageId, ids)),
       db.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, ids)),
       db.select({ id: users.id, name: users.name, email: emailFor(user), role: users.role, company: sql<string | null>`(select c.name from client_companies c where c.id = ${users.clientCompanyId})` }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt))).orderBy(asc(users.name)),
       db
@@ -115,10 +117,10 @@ export async function getShareState(pageId: string) {
       const [ou] = await db.select().from(users).where(eq(users.id, a.ownerId));
       ownerLevel = ou ? ((await pageAccess(ou, id))?.level ?? null) : null;
     }
-    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? "Owner", sub: [owner?.email, ownerLevel ? "" : "No access"].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresAt: null });
+    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? "Owner", sub: [owner?.email, ownerLevel ? "" : "No access"].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresAt: null, clientActions: [] });
     if (page.teamspaceId && !cut && !client) {
       const ts = space.get(page.teamspaceId);
-      entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: `Everyone in ${ts?.name ?? "the teamspace"}`, sub: "Owners: Full access · Members: Can edit · Viewers: Can view · Guests: only if invited", level: "edit", from: { kind: "teamspace" }, shareId: null, expiresAt: null });
+      entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: `Everyone in ${ts?.name ?? "the teamspace"}`, sub: "Owners: Full access · Members: Can edit · Viewers: Can view · Guests: only if invited", level: "edit", from: { kind: "teamspace" }, shareId: null, expiresAt: null, clientActions: [] });
     }
     let workspace: { level: Level; shareId: string | null; from: string | null } | null = null;
     for (const [principal, g] of grants) {
@@ -126,7 +128,7 @@ export async function getShareState(pageId: string) {
       if (client) continue;
       const own = kind === "ws" ? shares.find((s) => s.pageId === id && s.workspaceWide) : shares.find((s) => s.pageId === id && (kind === "user" ? s.userId === pid : kind === "team" ? s.teamId === pid : s.teamspaceId === pid));
       const from: ShareEntry["from"] = g.pageId === id ? { kind: "direct" } : { kind: "inherited", pageId: g.pageId, title: title.get(g.pageId) ?? "a parent page" };
-      const base = { level: g.level, from, shareId: own?.id ?? null, expiresAt: own?.expiresAt?.toISOString() ?? null };
+      const base = { level: g.level, from, shareId: own?.id ?? null, expiresAt: own?.expiresAt?.toISOString() ?? null, clientActions: own?.clientActions ?? [] };
       if (kind === "ws") workspace = { level: g.level, shareId: base.shareId, from: g.pageId === id ? null : (title.get(g.pageId) ?? "a parent page") };
       else if (kind === "user") {
         if (pid === a.ownerId) continue; // listed once, as the owner
@@ -209,6 +211,7 @@ async function pendingRequests(pageId: string) {
 
 const principal = z.object({ kind: z.enum(["user", "teamspace", "team"]), id: uuid });
 const CLIENT_ACTIONS = ["comment", "approve", "forms"] as const;
+type ClientAction = (typeof CLIENT_ACTIONS)[number];
 const day = z.iso.date("Use a valid date.");
 
 /** Only Full access gives or changes Full access; an Editor who may share can't hand out more than that, or touch the owner. */
@@ -355,7 +358,7 @@ async function notifyShared(user: CurrentUser, page: typeof pages.$inferSelect, 
 }
 
 /** Changes the role of a share on this page, or removes it (level null). `expiresOn` (when given) sets or clears the end day. */
-export async function setShare(pageId: string, shareId: string, newLevel: Level | null, expiresOn?: string | null) {
+export async function setShare(pageId: string, shareId: string, newLevel: Level | null, expiresOn?: string | null, clientActions?: ClientAction[]) {
   return run(async () => {
     const user = await getCurrentUser();
     const a = await requireSharer(user, uuid.parse(pageId));
@@ -366,11 +369,16 @@ export async function setShare(pageId: string, shareId: string, newLevel: Level 
     guardFull(a, share.level, lv);
     if (lv && !atLeast(a.level, lv)) throw new AppError("FORBIDDEN", "You can't give more access than you have."); // AC-4
     if (lv && !atLeast("comment", lv) && (await isClientShare(share))) throw new AppError("VALIDATION", "Clients can have at most Commenter access.");
+    let actions: ClientAction[] | undefined;
+    if (clientActions !== undefined) {
+      if (!(await isClientShare(share))) throw new AppError("VALIDATION", "Only a guest or a clients team has client actions.");
+      actions = [...new Set(z.array(z.enum(CLIENT_ACTIONS)).max(CLIENT_ACTIONS.length).parse(clientActions))];
+    }
     if (lv) {
       const expiresAt = expiresOn === undefined ? (canExpire(lv) ? share.expiresAt : null) : expiryOf(lv, expiresOn);
-      await db.update(pageShares).set({ level: lv, expiresAt }).where(eq(pageShares.id, share.id));
+      await db.update(pageShares).set({ level: lv, expiresAt, ...(actions ? { clientActions: actions } : {}) }).where(eq(pageShares.id, share.id));
     } else await db.delete(pageShares).where(eq(pageShares.id, share.id));
-    await audit(user, user.workspaceId, page.id, lv ? "share.change" : "share.remove", { userId: share.userId, teamspaceId: share.teamspaceId, teamId: share.teamId, workspaceWide: share.workspaceWide, from: share.level, to: lv });
+    await audit(user, user.workspaceId, page.id, lv ? "share.change" : "share.remove", { userId: share.userId, teamspaceId: share.teamspaceId, teamId: share.teamId, workspaceWide: share.workspaceWide, from: share.level, to: lv, ...(actions ? { clientActions: actions, fromClientActions: share.clientActions } : {}) });
   });
 }
 

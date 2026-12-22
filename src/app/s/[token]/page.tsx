@@ -1,7 +1,7 @@
 /*
  * 7.6.8 public link page: a page shared with "Anyone with the link", outside the app shell. Read-only HTML
- * from the stored body (src/server/blocknote.ts), tables as a plain table, and with "Can comment" visitors
- * comment by name (src/components/share/PublicPage.tsx). Hidden from search engines here and in
+ * from the stored body (src/server/blocknote.ts), tables as a plain table, and comments marked "For client"
+ * shown read-only (src/components/share/PublicPage.tsx). Visitors cannot comment. Hidden from search engines here and in
  * next.config.ts (X-Robots-Tag). A revoked or expired link shows only "This link no longer works".
  */
 import type { Metadata } from "next";
@@ -52,7 +52,7 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
     <div className="min-h-dvh bg-canvas text-ink">
       <div className="flex h-10 items-center justify-between gap-4 border-b border-line px-4 text-sm text-ink-3">
         <span>Shared from PBS</span>
-        <span>{data.level === "comment" ? "You can view and comment" : "View only"}</span>
+        <span>View only</span>
       </div>
       {page.coverUrl ? (
         <div
@@ -95,7 +95,7 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
             <p className="num pt-2 text-sm text-ink-3">{data.table.rows.length === 1 ? "1 row" : `${data.table.rows.length} rows`}</p>
           </div>
         ) : null}
-        <PublicBody token={data.token} level={data.level} blocks={data.blocks} threads={data.threads} />
+        <PublicBody blocks={data.blocks} threads={data.threads} />
       </main>
     </div>
   );

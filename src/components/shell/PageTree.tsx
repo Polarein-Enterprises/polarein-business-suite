@@ -558,7 +558,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
     info ? (
       <TeamspaceMenuItems
         P={P}
-        ts={{ id: info.id, name, canManage: info.canManage }}
+        ts={{ id: info.id, name, canManageSettings: info.canManageSettings, canManagePeople: info.canManagePeople }}
         isAdmin={isAdmin}
         href={href}
         showProgress={showProgress}
@@ -616,11 +616,11 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
             onClick={() => toggle(closedKey)}
             {...(drag ? { "aria-roledescription": "draggable teamspace", "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
             onKeyDown={(e) => {
-              if (e.key === "F2" && info?.canManage) (e.preventDefault(), setRenaming(true));
+              if (e.key === "F2" && info?.canManageSettings) (e.preventDefault(), setRenaming(true));
               else if (teamspaceId && !s.isDragging && ((e.key === "ArrowRight" && !open) || (e.key === "ArrowLeft" && open))) (e.preventDefault(), toggle(closedKey));
               else if (drag) h.keys.onKeyDown(e);
             }}
-            onDoubleClick={() => info?.canManage && setRenaming(true)}
+            onDoubleClick={() => info?.canManageSettings && setRenaming(true)}
             className={cx(teamspaceId && "sb-label", "min-w-0 cursor-pointer truncate rounded-xs text-left")}
           >
             {name}
