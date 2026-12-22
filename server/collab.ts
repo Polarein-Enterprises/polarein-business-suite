@@ -143,3 +143,4 @@ console.log(`collab listening on ws://${process.env.COLLAB_HOST ?? "127.0.0.1"}:
 if (process.env.MEETINGS_LIVE_TRANSCRIPT === "1") void import("./stt/whisper-server").then(async (w) => (await import("./stt/whisper")).whisperAvailable() && w.serverPossible() && w.ensureServer().then(() => console.log("whisper-server ready"), (e) => console.warn("[whisper] not started:", String(e.message).slice(0, 160))));
 (await import("./calendar-sync")).startCalendarSync(); // 7.4: Google events in, every few minutes (server/calendar-sync.ts)
 (await import("./calendar-push")).startCalendarPush(); // 7.4: table dates out to shared Google calendars (server/calendar-push.ts)
+(await import("./google-sweep")).startGoogleSweep(); // 7.5 GW-2: daily Google purge (03:00) and connection sweep (03:30), server/google-sweep.ts
