@@ -1,0 +1,79 @@
+/*
+ * 7.7 phase 1: the touchpoint allowlist. Aman, 22 Dec: nothing from 7.1 to 7.6 changes behaviour, so the only earlier-module files that
+ * may import a 7.7 module are the named touchpoints in docs/spec/7.7-build-plan.md section 6, each a few additive lines. This test fails
+ * when a file outside the allowlist imports one (add it here only after review) and when an allowlist entry no longer imports one
+ * (remove it). Today the list is empty. Plain unit test: no database.
+ *
+ * To add a touchpoint: put its path in TOUCHPOINTS with the reason. Paths are repo-relative, with extension.
+ * Keep SEVEN_SEVEN (and the copy in platform-gate.test.ts) in step with the plan's file lists.
+ */
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { test } from "node:test";
+
+export const TOUCHPOINTS: Record<string, string> = {
+  // "src/server/session.ts": "phase 9a: one branch for the API actor override",
+};
+
+/** Repo-relative paths, no extension, that belong to 7.7. */
+export const SEVEN_SEVEN: RegExp[] = [
+  /^src\/lib\/(search|notify|net|api|mcp)\//,
+  /^src\/server\/(search|net|api|mcp|notify)\//,
+  /^src\/server\/(notify|follow-actions|push-actions|notification-prefs-actions|mail-transport-shared|platform-settings|inbox-actions)$/,
+  /^server\/(search-index|notify-events|notify-comments|push-send|email-send|api-purge|webhooks-deliver)$/,
+  /^src\/components\/(search|settings\/api)\//,
+  /^src\/components\/settings\/(McpGrants|ConnectorPanel|PushDevices)$/,
+  /^src\/components\/shell\/UnreadTitle$/,
+  /^src\/app\/(\(app\)\/search|api\/v1|mcp|oauth|\.well-known|api\/notifications\/stream|sw\.js)(\/|$)/,
+];
+export const isSevenSeven = (relNoExt: string) => SEVEN_SEVEN.some((r) => r.test(relNoExt));
+
+const noExt = (p: string) => p.replace(/\.(tsx?|jsx?|mjs)$/, "");
+const IMPORT = /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"']+)["']/g;
+
+/** Repo-relative path (no extension) that an import specifier points at, or null for a package. */
+export function resolveImport(root: string, fromFile: string, spec: string): string | null {
+  if (spec.startsWith("@/")) return noExt(join("src", spec.slice(2)));
+  if (spec.startsWith(".")) return noExt(relative(root, resolve(dirname(fromFile), spec)));
+  return null;
+}
+
+/** The 7.7 modules a source file imports (repo-relative, no extension). */
+export function sevenSevenImports(root: string, file: string, src: string) {
+  return [...src.matchAll(IMPORT)].map((m) => resolveImport(root, file, m[1])).filter((p): p is string => p !== null && isSevenSeven(p));
+}
+
+function walk(dir: string, out: string[] = []) {
+  if (!existsSync(dir)) return out;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) walk(p, out);
+    else if (/\.(tsx?|mjs)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) out.push(p);
+  }
+  return out;
+}
+
+test("the checker: resolves aliases and relative imports, ignores packages and the old search module", () => {
+  const r = process.cwd();
+  assert.deepEqual(sevenSevenImports(r, join(r, "src/a.ts"), `import x from "@/lib/notify/routing";\nimport y from "@/lib/search";\nimport z from "zod";\nawait import("./server/api/auth")`), ["src/lib/notify/routing", "src/server/api/auth"]);
+  assert.deepEqual(sevenSevenImports(r, join(r, "server/collab.ts"), `import { a } from "./notify-events";\nimport { b } from "./notify-mentions";`), ["server/notify-events"]);
+  assert.deepEqual(sevenSevenImports(r, join(r, "src/b.ts"), `import { c } from "@/server/search";\nimport { d } from "@/server/notify-mentions"`), []);
+});
+
+test("only the allowlisted earlier-module files import a 7.7 module", () => {
+  const root = process.cwd();
+  const found = new Map<string, string[]>();
+  for (const dir of ["src", "server", "scripts"]) {
+    for (const file of walk(join(root, dir))) {
+      const rel = relative(root, file);
+      if (isSevenSeven(noExt(rel))) continue; // 7.7's own files may import each other
+      const hits = sevenSevenImports(root, file, readFileSync(file, "utf8"));
+      if (hits.length) found.set(rel, hits);
+    }
+  }
+  const unlisted = [...found].filter(([f]) => !(f in TOUCHPOINTS)).map(([f, h]) => `${f} imports ${h.join(", ")}`);
+  assert.deepEqual(unlisted, [], "earlier-module files importing 7.7 modules that are not in TOUCHPOINTS (review, then add)");
+  assert.deepEqual(Object.keys(TOUCHPOINTS).filter((f) => !found.has(f)), [], "TOUCHPOINTS entries that no longer import a 7.7 module (remove them)");
+});
