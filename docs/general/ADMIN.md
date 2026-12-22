@@ -15,7 +15,7 @@ The live database is the one in the `pbs-db-1` container. **Don't run `pnpm migr
    ```bash
    docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts --mark-through 7.7-page-origins-mcp.sql
    ```
-4. **See what is left.** It must list exactly `7.8-general.sql` and `7.8-checks.sql`:
+4. **See what is left.** It must list exactly `7.8-general.sql`, `7.8-checks.sql` and `7.8-rls.sql`:
    ```bash
    docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts --dry-run
    ```
@@ -24,6 +24,8 @@ The live database is the one in the `pbs-db-1` container. **Don't run `pnpm migr
    docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts
    ```
 6. **Only then** restart `web` and `collab` from the new image (`docs/HANDOFF.md` §8, step 5).
+
+Apply with nobody using the app: `7.8-rls.sql` briefly locks every table. It changes nothing for the app until `PBS_RLS=1` is set. Turning that on is a separate step with its own check first: `docs/general/DATABASE-SEPARATION.md`, "Turning it on".
 
 ## 2. A new dedicated server
 

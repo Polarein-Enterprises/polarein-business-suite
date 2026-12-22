@@ -2,7 +2,7 @@
 
 Source: `docs/spec/7.8.md` (PRD, v2 box), `docs/spec/7.8-build-plan.md` (plan), `docs/spec/7.8-with-decisions.md` (decisions). Marks: **Done**, **Partly**, **Excluded**. Tests use fakes and the dev database; nothing is run on the live database, and no live Google, mail, push or AI service is called.
 
-Status 22 Dec 2026: phases 0 to 19 are committed on branch `7.8` (`origin/main..7.8`). Phase 1 regression pins are done. The commits below are the evidence for each mark. Marks come from the commit messages and the code paths named in them. The DB tests were not re-run for this document.
+Status 22 Dec 2026: phases 0 to 19 are in `main` (PR #45, `a1efdfb`). The items finished after that are on branch `7.8-completion`, not pushed. Neither is live. Phase 1 regression pins are done. The commits below are the evidence for each mark. Marks come from the commit messages and the code paths named in them. Every suite was run on `0c268d3` on 22 Dec: `pnpm test` 1031 pass, 0 fail, 206 skipped; 121 DB files, 0 failed (`diarize.db.test.ts` skips, it needs the speech tools); isolation suite 1854 attacking calls and 588 controls, 0 failed, with `PBS_RLS` off and on; production build passes.
 
 - Phase 1 (regression pins): done. `general-regression.db.test.ts`, `format-golden.test.ts`, `general-touchpoints.test.ts`, `general-gate.test.ts`, `messages/inventory.json` (`scripts/i18n-inventory.ts`).
 
@@ -10,7 +10,7 @@ Status 22 Dec 2026: phases 0 to 19 are committed on branch `7.8` (`origin/main..
 
 | ID | PRD item | Mark | Commit / evidence |
 |---|---|---|---|
-| GP-1 | Hosted version, many workspaces | Partly | `896e8f3` (isolation suite), `619ebbc`, `754c869` (other organisations' ids are not stored), `94ff10c`, `cde0afc`. Not built: row level security, `/w/{slug}` addresses, support access (plan Q1, Q2). |
+| GP-1 | Hosted version, many workspaces | Partly | `896e8f3` (isolation suite), `619ebbc`, `754c869` (other organisations' ids are not stored), `94ff10c`, `cde0afc`. Row level security: built, off until `PBS_RLS=1` (`3c2bafc` to `03f23c4`, `0c268d3`; `docs/general/DATABASE-SEPARATION.md`). Not built, Aman's decision 22 Dec: `/w/{slug}` addresses and support access. |
 | GP-2 | Dedicated install, one-command install and update | Partly | `804c5ce` (install, update, polarein commands, setup link, emergency admin), `9880375` (migration runner, health route), `5b41927` (root-only backups), `b425dbf` (CHECK constraints for new installs), `abac516`, `f7e06a0`, `c256ef1`. Not proven on a real Ubuntu server (owner step). |
 | GP-3 | Setup: new workspace; setup check on dedicated | Partly | `e8f2ce8` (setup service, one-time code, first admin claim), `00546f7` (wizard screens), `e49ff94`, `84e2e6a`, `3faf099` (setup token lock). Google sign-in inside the wizard is not proven live. |
 | GP-4 | Export and delete a whole workspace | Done | `6089534` (streaming archive, manifest for every table), `26e59ef` (full export for owners, purge off by default), `2adcdde` (export panel), `939eb26` (an imported organisation is never due for purging). |
@@ -31,7 +31,7 @@ Status 22 Dec 2026: phases 0 to 19 are committed on branch `7.8` (`origin/main..
 
 Defaults from `docs/spec/7.8-build-plan.md` §9, one line each. Aman's answers are marked.
 
-- **Q1 RLS:** not built. Isolation tests on every route instead. RLS is a later module.
+- **Q1 RLS:** built after Aman's answer of 22 Dec ("Database separation"), switched off by default.
 - **Q2 `/w/{slug}`, data region, support access:** not built.
 - **Q3 organisation creation:** unchanged, anyone allowed today may still create one.
 - **Q4 export:** everything, owners only, all owners notified. It never goes to AI or an outside service.
@@ -73,4 +73,5 @@ Defaults from `docs/spec/7.8-build-plan.md` §9, one line each. Aman's answers a
 - Keyboard-only use of the new screens.
 - Live page editing with the language sweep in place.
 - Live audio and background jobs in the isolation suite.
+- Database separation (`PBS_RLS=1`) under load, with real Google, and with live co-editing: collab was only started with it. Checked on a real `next start`: pages of two organisations and 200 mixed parallel requests, none saw the other's.
 - 93 of the 587 isolation cases have no successful control, so a pass for them proves less. Each has its reason in `isolation-cases.ts`.

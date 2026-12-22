@@ -89,7 +89,10 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ### 4.00000 22 Dec, evening: 7.8 built and sent to `main`, not live (read first)
 
-- **7.8 General platform is built** on branch `7.8`, pushed as `origin/7.8-General-Platform`; Aman said on 22 Dec to push and merge it (check `git log origin/main` for the merge). Not live. Status per item: `docs/general/PRD-CHECK.md`; owner steps: `docs/general/ADMIN.md`; where it lives: `docs/general/README.md`; plan and defaults: `docs/spec/7.8-build-plan.md` §9.
+- **7.8 General platform is in `main`** (PR #45, `a1efdfb`). **Not live.** Status per item: `docs/general/PRD-CHECK.md`; owner steps: `docs/general/ADMIN.md`; where it lives: `docs/general/README.md`; plan and defaults: `docs/spec/7.8-build-plan.md` §9.
+- **The leftovers of 7.5 and 7.8 are on local branch `7.8-completion`, not pushed** (Aman, 22 Dec: "complete all items from 7.8 and 7.5"): moving files to and from Drive with server-side block switching (GW-13), `polarein import` (GP-5), `polarein speech-models` (GP-2), other organisations' ids never stored, and database separation (GP-1, `docs/general/DATABASE-SEPARATION.md`), off until `PBS_RLS=1`. An independent review was done and its findings fixed. All suites pass on `0c268d3`.
+- **Speaker separation was off since the move to Docker (18 Dec):** `.env` held Mac paths for the `SHERPA_*` models. `compose.yaml` now sets them (`70fa7f3`). It works again from the next image and restart.
+- **Skipped on Aman's word, in a drafted mail (not sent):** Hindi, firm wording, Gmail threads, domain-only sign-in, `/w/{slug}` addresses, support access.
 - **All screen text is in `messages/en/*.json`.** Never write text into a component: `pnpm i18n:check` and the tests fail on it. Rules: top of `src/i18n/config.ts`.
 - **Checked 22 Dec:** typecheck and production build clean; all 118 DB test files pass on fresh databases; the isolation suite passes (`pnpm exec tsx --env-file=.env scripts/isolation-parallel.ts`, about a minute); an independent security review, findings fixed (`PBS-SEC:` commits); browser checks at 1440 and 375 px.
 - **CI:** the job `ci` that branch protection requires now waits for `checks` and the four `isolation` jobs.
@@ -424,7 +427,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 ---
 
 ## 5. Plan for the next session (from 22 Dec), in this order
-1. 7.8: make sure the PR is merged; then, with Aman's yes, the live update (`docs/general/ADMIN.md` §1). Then the next module (7.9).
+1. 7.8: push `7.8-completion` and open its PR when Aman says so; then, with his separate yes, the live update (`docs/general/ADMIN.md` §1). Then the next module (7.9).
 
 2. 7.5: read §4.00. Finish whatever the browser check found. Then ask Aman for: the owner steps in `docs/google/PRD-CHECK.md`, a yes for live Google checks, and whether to push `7.5`.
 3. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.
