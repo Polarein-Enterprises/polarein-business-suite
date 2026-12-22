@@ -21,13 +21,14 @@ export const TOUCHPOINTS: Record<string, string> = {
 /** Repo-relative paths, no extension, that belong to 7.7. */
 export const SEVEN_SEVEN: RegExp[] = [
   /^src\/lib\/(search|notify|net|api|mcp)\//,
-  /^src\/server\/(search|net|api|mcp|notify)\//,
+  /^src\/server\/(search|net|api|mcp|notify|push)\//,
   /^src\/server\/(notify|search-actions|follow-actions|push-actions|notification-prefs-actions|mail-transport-shared|platform-settings|inbox-actions|api-token-actions|mcp-grant-actions)$/,
   /^server\/(search-index|notify-events|notify-comments|push-send|email-send|api-purge|webhooks-deliver)$/,
   /^src\/components\/(search|settings\/api)\//,
   /^src\/components\/settings\/(McpGrants|ConnectorPanel|PushDevices)$/,
   /^src\/components\/shell\/UnreadTitle$/,
-  /^src\/app\/(\(app\)\/search|api\/v1|mcp|oauth|\.well-known|api\/notifications\/stream|sw\.js)(\/|$)/,
+  /^src\/app\/(\(app\)\/search|\(app\)\/settings\/organisation\/api|api\/v1|mcp|oauth|\.well-known|api\/notifications\/stream|sw\.js|unsubscribe)(\/|$)/,
+  /^scripts\/(perf-search|make-vapid)$/,
 ];
 export const isSevenSeven = (relNoExt: string) => SEVEN_SEVEN.some((r) => r.test(relNoExt));
 
