@@ -7,6 +7,7 @@ import "server-only";
  */
 import { and, count, eq, gt, inArray, lt } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { cache } from "react";
 import { clientIp } from "@/lib/forms";
 import { maskIp } from "@/lib/user-agent";
@@ -36,6 +37,7 @@ export async function startSession(email: string) {
   const jar = await cookies();
   const old = jar.get(SESSION_COOKIE)?.value;
   if (isToken(old)) await db.delete(sessions).where(eq(sessions.id, hashToken(old)));
+  if (allowed === "retry") redirect(`/login?m=${encodeURIComponent("Sign-in didn't finish. Try again.")}`); // for every caller
   if (!allowed) return; // their only invitation had expired unused
   await db.delete(sessions).where(lt(sessions.expiresAt, new Date()));
   const token = newToken();

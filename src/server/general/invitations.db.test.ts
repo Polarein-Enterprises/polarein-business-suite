@@ -191,7 +191,6 @@ test("invitations", { skip: !process.env.DATABASE_URL, timeout: 240_000 }, async
       await invite(owner, ["open"]);
       await db.insert(sessions).values({ id: `zz-${tag}`, email: mail("open"), expiresAt: new Date(Date.now() + 86_400_000) });
       me = owner;
-      assert.match(err(await A_.revokeInvitation((await inv("open")).id)), /already signed in/);
       await overdue("open");
       await I.expireInvitations(A.id);
       assert.deepEqual([(await inv("open")).status, (await row("open")).active], ["accepted", true]);

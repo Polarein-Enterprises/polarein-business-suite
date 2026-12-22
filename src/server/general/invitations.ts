@@ -81,11 +81,25 @@ async function markAccepted(q: Q, inv: Invitation) {
 }
 
 /**
- * Ends a locked pending invitation and deactivates its never-used person. Someone who has signed in is marked
- * accepted instead and keeps access (false). The only active owner is never deactivated.
+ * Has this person used THIS organisation since the invitation (a page viewed or edited, or a welcome step)? Only
+ * what happened here counts, so a refusal built on it says nothing about an account elsewhere.
+ */
+export async function openedHere(q: Pick<typeof db, "execute">, inv: Invitation): Promise<boolean> {
+  if (!inv.userId) return false;
+  const since = inv.createdAt.toISOString();
+  const r = await q.execute<{ yes: boolean }>(sql`select (
+    exists (select 1 from page_person_stats p where p.user_id = ${inv.userId} and greatest(p.last_viewed_at, p.last_edited_at) > ${since}::timestamptz)
+    or exists (select 1 from onboarding_state o where o.user_id = ${inv.userId} and o.updated_at > ${since}::timestamptz and (o.welcome_status <> 'pending' or o.completed_steps <> '{}'))) as yes`);
+  return [...r][0].yes;
+}
+
+/**
+ * Ends a locked pending invitation and deactivates its person in this organisation only. On expiry, someone who has
+ * signed in is marked accepted instead and keeps access (false); a cancel is the admin's decision. The only active
+ * owner is never deactivated.
  */
 export async function endInvitation(q: Q, inv: Invitation, status: "expired" | "revoked", actorId: string | null): Promise<boolean> {
-  if (await hasSignedIn(q, inv)) {
+  if (status === "expired" && (await hasSignedIn(q, inv))) {
     await markAccepted(q, inv);
     return false;
   }
@@ -132,23 +146,32 @@ export async function expireInvitations(only?: string): Promise<number> {
 
 /**
  * Sign-in (startSession): overdue unused invitations expire now, without waiting for the job; the rest are accepted.
- * False = that left this email with no organisation, so no session. A failure here never blocks a sign-in.
+ * False = that left this email with no organisation, so no session. A fault while looking for one never blocks a
+ * sign-in; once one is found, failing twice to settle it answers "retry" (no session: it may have expired).
  */
-export async function acceptInvitations(email: string): Promise<boolean> {
+export async function acceptInvitations(email: string): Promise<boolean | "retry"> {
+  const mine = and(eq(invitations.email, email), eq(invitations.status, "pending"));
+  const log = (e: unknown) => console.error("[invitations] accept", e instanceof Error ? e.message : e);
   try {
-    const mine = and(eq(invitations.email, email), eq(invitations.status, "pending"));
     if (!(await db.select({ id: invitations.id }).from(invitations).where(mine).limit(1)).length) return true;
-    await db.transaction(async (tx) => {
-      // Oldest expiry first, so a live invitation accepted here can't count for an overdue one.
-      const rows = await tx.select().from(invitations).where(mine).orderBy(asc(invitations.expiresAt)).for("update");
-      for (const inv of rows) {
-        if (effectiveStatus(inv, new Date()) === "expired") await endInvitation(tx, inv, "expired", null);
-        else await markAccepted(tx, inv);
-      }
-    });
-    return (await membershipRows(email)).length > 0;
   } catch (e) {
-    console.error("[invitations] accept", e instanceof Error ? e.message : e);
+    log(e);
     return true;
   }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await db.transaction(async (tx) => {
+        // Oldest expiry first, so a live invitation accepted here can't count for an overdue one.
+        const rows = await tx.select().from(invitations).where(mine).orderBy(asc(invitations.expiresAt)).for("update");
+        for (const inv of rows) {
+          if (effectiveStatus(inv, new Date()) === "expired") await endInvitation(tx, inv, "expired", null);
+          else await markAccepted(tx, inv);
+        }
+      });
+      return (await membershipRows(email)).length > 0;
+    } catch (e) {
+      log(e);
+    }
+  }
+  return "retry";
 }
