@@ -3,6 +3,7 @@
  * Inbox changes anywhere. Counts only, never content. Last-Event-ID is the last count the browser saw: an unchanged count on
  * reconnect is not sent again. Ends after 5 minutes so the browser reconnects through the session check below.
  */
+import { withWorkspace } from "@/server/db/tenant";
 import { frame, onUnreadChange, unreadCount } from "@/server/notify/stream";
 import { getSignedInUser } from "@/server/session";
 
@@ -26,7 +27,8 @@ export async function GET(request: Request) {
       };
       let timer: ReturnType<typeof setTimeout> | undefined;
       const push = async () => {
-        const n = await unreadCount(user).catch(() => null);
+        // 7.8 GP-1: a push is called from the process's one LISTEN connection, so it names its own organisation.
+        const n = await withWorkspace(user.workspaceId, () => unreadCount(user)).catch(() => null);
         if (n !== null && n !== last) send(frame((last = n)));
       };
       const off = await onUnreadChange(user.id, () => {
