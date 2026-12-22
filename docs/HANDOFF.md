@@ -87,7 +87,17 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.000 22 Dec: 7.5 live, 7.6 merged, 7.7 built (read first)
+### 4.0000 22 Dec, end of day: 7.1 to 7.7 merged and live (read first)
+
+- `main` holds 7.1 to 7.7: #40 (7.4), #41 (7.5), #42 (calendar swipe and phone Month view), #43 (7.6, `78cac07`), #44 (7.7, `4e13ca6`).
+- **Live on :3100** since 22 Dec evening: image `pbs-app:b7a21e9` (code identical to `4e13ca6`); `pbs-app:prev` is the earlier 7.5 build.
+- **Live DB migrations applied** after backups in `/Users/aman/.local/share/pbs/backups/` (`pbs-before-7.6-*.dump`, `pbs-before-7.7-*.dump`): `7.6-access`, `7.6-notifications-teamspace`, `7.7-platform`, `7.7-page-origins-api`, `7.7-page-origins-mcp`.
+- **`.env`** now holds `GOOGLE_CLIENT_ID`/`SECRET` (moved from the app) and the VAPID keys for push (`VAPID_SUBJECT` is Aman's Polarein address). Never print them.
+- **Still published on the Wi-Fi** (`PBS_BIND=0.0.0.0`, http://192.168.31.24:3100) with autologin on. Close it with `docker compose up -d --no-build web collab` (no `PBS_BIND`).
+- **Follow-up:** `docs/migrations/7.6-access.sql` has inline CHECKs that a `drizzle-kit push`-first database misses (CI and fresh installs); fix it the way `ba1de87` fixed 7.7. The live DB is fine.
+- **Next:** 7.8, on branch `7.8` cut from `main`.
+
+### 4.000 22 Dec: 7.5 live, 7.6 merged, 7.7 built (earlier)
 
 - **7.5 Google Workspace is merged (PR #41) and live on :3100.** Its four migrations (`7.5-google-connection.sql`, `7.5-drive.sql`, `7.5-drive-rest.sql`, `7.5-drive-link-pages.sql`) are applied to the live DB, after a backup at `/Users/aman/.local/share/pbs/backups/`.
 - **Calendar swipe fixes and the phone Month view and swipe** are in PR #42 and live (commits `3ecd0b5`, `87a4ad9`, `f0e29f2`, `86acf55`).
