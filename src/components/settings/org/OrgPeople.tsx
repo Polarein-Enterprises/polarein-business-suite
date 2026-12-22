@@ -94,7 +94,7 @@ export function OrgPeople({
         </Tabs.Content>
       ) : null}
       <Tabs.Content value="teams" className="outline-none">
-        <OrgTeams teams={data.teams} people={data.people} canManage={data.canManage} query={q} />
+        <OrgTeams teams={data.teams} people={data.people} canManage={data.canManageTeams} query={q} />
       </Tabs.Content>
 
       {invite.canInvite ? <InviteDialog open={inviting} onOpenChange={setInviting} options={invite} /> : null}

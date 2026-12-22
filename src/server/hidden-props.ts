@@ -80,3 +80,50 @@ export function stripHidden<R extends { props: Record<string, unknown>; computed
 export const stripValues = (values: Record<string, unknown>, hidden: Set<string>): Record<string, unknown> =>
   hidden.size ? Object.fromEntries(Object.entries(values).filter(([k]) => !hidden.has(k))) : values;
 
+
+/* ---- Saving a view must not delete rules the saver can't see (AC-25). ---- */
+type Group = { op: "and" | "or"; children: (Record<string, unknown> | Group)[] };
+const isGroup = (c: unknown): c is Group => !!c && typeof c === "object" && "children" in c;
+const touches = (c: Record<string, unknown> | Group, hidden: Set<string>): boolean => (isGroup(c) ? c.children.some((x) => touches(x, hidden)) : hidden.has(String(c.propId)));
+/** The group as readViewSpec shows it to someone who can't see `hidden`. */
+const prune = (g: Group, hidden: Set<string>): Group => ({ op: g.op, children: g.children.filter((c) => isGroup(c) || !hidden.has(String(c.propId))).map((c) => (isGroup(c) ? prune(c, hidden) : c)) });
+
+/** The filter the saver sent, plus the stored conditions on hidden columns. A mixed group they left unchanged comes back whole.
+ * ponytail: a mixed group the saver edited keeps only what they saw; hidden conditions inside it are lost (rare; needs a tree diff). */
+function mergeFilter(stored: Group, next: Group, hidden: Set<string>): Group {
+  const children = [...next.children];
+  for (const s of stored.children) {
+    if (!touches(s, hidden)) continue;
+    if (!isGroup(s)) { children.push(s); continue; }
+    const seen = JSON.stringify(prune(s, hidden));
+    const at = children.findIndex((c) => isGroup(c) && JSON.stringify(c) === seen);
+    if (at >= 0) children[at] = s;
+    else if (!prune(s, hidden).children.length) children.push(s);
+  }
+  return { op: next.op, children };
+}
+
+/** `next` (validated, from a client that never saw the hidden columns) with every rule `stored` holds on a hidden column put back. Same object when nothing is hidden. */
+export function mergeHiddenRules<S extends { filter: unknown; sorts: { propId: string }[]; group: { propId: string } | null; subGroup: { propId: string } | null; calcs: Record<string, unknown>; colorRules: { filter: unknown; target: string }[]; props: { id: string }[] }>(stored: S, next: S, hidden: Set<string>): S {
+  if (!hidden.size) return next;
+  const colorRules = [...next.colorRules];
+  for (const c of stored.colorRules) {
+    if (hidden.has(c.target)) colorRules.push(c);
+    else if (touches(c.filter as Group, hidden)) {
+      const seen = JSON.stringify(prune(c.filter as Group, hidden));
+      const at = colorRules.findIndex((n) => n.target === c.target && JSON.stringify(n.filter) === seen);
+      if (at >= 0) colorRules[at] = c;
+    }
+  }
+  const order = new Set(next.props.map((p) => p.id));
+  return {
+    ...next,
+    filter: mergeFilter(stored.filter as Group, next.filter as Group, hidden),
+    sorts: [...next.sorts, ...stored.sorts.filter((s) => hidden.has(s.propId))],
+    group: next.group ?? (stored.group && hidden.has(stored.group.propId) ? stored.group : null),
+    subGroup: next.subGroup ?? (stored.subGroup && hidden.has(stored.subGroup.propId) ? stored.subGroup : null),
+    calcs: { ...next.calcs, ...Object.fromEntries(Object.entries(stored.calcs).filter(([id]) => hidden.has(id))) },
+    colorRules,
+    props: [...next.props, ...stored.props.filter((p) => hidden.has(p.id) && !order.has(p.id))],
+  };
+}

@@ -11,7 +11,11 @@ import { eq } from "drizzle-orm";
 import { purgeAuditLog } from "./test-support/purge-audit";
 import { files, pages, shareLinks, users, workspaces } from "./db/schema";
 
-after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
+// loadPublicPage starts the page-converter worker thread (src/server/blocknote.ts); it keeps this process alive until it is stopped.
+after(async () => {
+  await (globalThis as { pbsBlocknote?: { worker: { terminate: () => Promise<number> } } }).pbsBlocknote?.worker.terminate();
+  await (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end();
+});
 const skip = !process.env.DATABASE_URL;
 const req = createRequire(`${process.cwd()}/src/server/x.ts`);
 const stub = (id: string, exports: object) => {

@@ -7,8 +7,8 @@ export type InboxDetail = { subject?: string; message?: string; blockId?: string
 export type InboxNote = { kind: string; pageId: string; pageTitle: string; actorName: string | null; detail?: InboxDetail };
 
 /** 7.5 Drive and Google notices, and the 7.6 teamspace-request and client-invited notices. Their detail carries the whole sentence (subject), so the row shows it as it is, like a meeting alert. */
-export const GOOGLE_NOTICE_KINDS = ["drive_access_request", "drive_access_granted", "drive_move_failed", "google_reconnect", "teamspace_request", "client_invited"] as const;
-export const isGoogleNotice = (kind: string) => (GOOGLE_NOTICE_KINDS as readonly string[]).includes(kind);
+export const SUBJECT_NOTICE_KINDS = ["drive_access_request", "drive_access_granted", "drive_move_failed", "google_reconnect", "teamspace_request", "client_invited"] as const;
+export const isGoogleNotice = (kind: string) => (SUBJECT_NOTICE_KINDS as readonly string[]).includes(kind);
 
 /** The page at the mentioned or sent block (/p/<id>#<block>), or the meeting. */
 /** The in-app link a notice carries in detail.href, when its kind may carry one (never another site). */

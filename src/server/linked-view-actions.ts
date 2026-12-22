@@ -18,6 +18,7 @@ import { defaultSpec, kindOf, LOAD_LIMITS, readViewSpec, validateViewSpec, VIEW_
 import { ME, parseConfig, TODAY, type Config } from "@/lib/components";
 import { db, schema } from "./db";
 import { getProps, getVisibleProps, workspacePeople } from "./databases";
+import { hiddenPropIds, mergeHiddenRules } from "./hidden-props";
 import { AppError, lastSiblingPosition, pageAccess, pageLevels, requireDownload, requirePage, requireUnlockedSchema } from "./pages";
 import { copyPageTree } from "./duplicate";
 import { insertInlineDatabase, startTemplate, type InlineSeed } from "./inline-table";
@@ -207,7 +208,8 @@ export async function updateLinkedView(viewId: string, patch: { name?: string; s
     const tableAccess = await viewEditAccess(user, view);
     requireUnlockedSchema(tableAccess.page);
     const props = v.spec !== undefined ? await getProps(view.databasePageId) : [];
-    const nextSpec = v.spec !== undefined ? validateViewSpec(v.spec, props) : undefined;
+    const hidden = v.spec !== undefined ? await hiddenPropIds(user, view.databasePageId) : new Set<string>();
+    const nextSpec = v.spec !== undefined ? mergeHiddenRules(readViewSpec(view.spec, props), validateViewSpec(v.spec, props), hidden) : undefined;
     await db
       .update(databaseViews)
       .set({

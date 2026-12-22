@@ -77,6 +77,8 @@ export async function getOrgPeople(user: Who, q: Q = db) {
     })),
     teams: teamList,
     canManage: admin,
+    /** Teams tab: owners and admins, or a Member whose custom role adds manage_teams (saveTeam/deleteTeam gate). */
+    canManageTeams: await hasCapability(user, "manage_teams", q),
     allowGuests: sec.allowGuests,
     canInvite: await hasCapability(user, "invite", q),
   };
@@ -180,7 +182,7 @@ export async function inviteOptions(user: Who, q: Q = db) {
   const admin = canManageOrg(user.role);
   const member = sql`exists (select 1 from teamspace_members m where m.teamspace_id = ${teamspaces.id} and m.user_id = ${user.id})`;
   const [teamRows, spaces] = await Promise.all([
-    admin ? q.select({ id: teams.id, name: teams.name, color: teams.color, emoji: teams.emoji }).from(teams).where(eq(teams.workspaceId, user.workspaceId)).orderBy(asc(teams.name)) : [],
+    admin ? q.select({ id: teams.id, name: teams.name, color: teams.color, emoji: teams.emoji, kind: teams.kind }).from(teams).where(eq(teams.workspaceId, user.workspaceId)).orderBy(asc(teams.name)) : [],
     q
       .select({ id: teamspaces.id, name: teamspaces.name, iconEmoji: teamspaces.iconEmoji, iconUrl: teamspaces.iconUrl, isDefault: teamspaces.isDefault })
       .from(teamspaces)
@@ -191,6 +193,9 @@ export async function inviteOptions(user: Who, q: Q = db) {
   return { canInvite: await hasCapability(user, "invite", q), allowGuests: sec.allowGuests, roles, teams: teamRows, teamspaces: spaces };
 }
 export type InviteOptions = Awaited<ReturnType<typeof inviteOptions>>;
+
+/** Guests and clients belong in clients groups; a members group is for members. */
+export const GUEST_IN_MEMBERS_TEAM = "Guests and clients can only be added to a clients group.";
 
 export type InviteInput = { emails: string[]; role: OrgRole; teamIds: string[]; teamspaceIds: string[] };
 
@@ -211,6 +216,7 @@ export async function inviteInto(user: Who, input: InviteInput, q: W): Promise<I
   const teamIds = [...new Set(input.teamIds)];
   const chosen = [...new Set(input.teamspaceIds)];
   if (teamIds.some((id) => !opts.teams.some((t) => t.id === id))) throw new OrgRefusal(canManageOrg(user.role) ? "Pick teams from this organisation." : "Only owners and admins can add people to teams.");
+  if (input.role === "guest" && teamIds.some((id) => opts.teams.find((t) => t.id === id)?.kind === "members")) throw new OrgRefusal(GUEST_IN_MEMBERS_TEAM);
   if (chosen.some((id) => !opts.teamspaces.some((t) => t.id === id))) throw new OrgRefusal("Pick teamspaces you can see in this organisation.");
 
   const results: InviteResult[] = [];

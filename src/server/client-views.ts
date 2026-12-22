@@ -250,7 +250,9 @@ async function scopedRows(user: CurrentUser, r: Resolved) {
   let stored = await loadRows(r.database.id, { covers: false });
   if (company) stored = stored.filter((row) => company.has(row.id));
   const base = readViewSpec(r.view.spec, props);
-  const spec = { ...base, filter: { op: "and" as const, children: [base.filter, extra] }, group: null, subGroup: null, calcs: {}, subItems: "flat" as const, search: "" };
+  // A sort on a column the client can't see would show its order, so only sorts on shown fields stay.
+  const shown = new Set(fields.map((f) => f.id));
+  const spec = { ...base, sorts: base.sorts.filter((x) => shown.has(x.propId)), filter: { op: "and" as const, children: [base.filter, extra] }, group: null, subGroup: null, calcs: {}, subItems: "flat" as const, search: "" };
   const ctx: ViewCtx = { me: user.id, databaseId: r.database.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(), rowTitles: new Map() };
   const result = applyView(stored, props, spec, ctx, "");
   const rows = result.groups.flatMap((g) => g.rows).map((row) => ({ id: row.id, cells: Object.fromEntries(fields.map((p) => [p.id, cellOut(p, p.type === "title" ? row.title : row.props[p.id])])) }));

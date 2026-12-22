@@ -4,6 +4,9 @@
  * (trigger audit_log_append_only, docs/migrations/7.6-access.sql). Never put secrets or tokens in `detail`.
  */
 import "server-only";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { z } from "zod";
+import { auditLabel } from "@/lib/audit-labels";
 import { db, schema } from "./db";
 
 type Writer = Pick<typeof db, "insert">;
@@ -35,9 +38,6 @@ export async function writeAudit(q: Writer, e: AuditEntry): Promise<void> {
 }
 
 /* ---- Reading the log (AC-17). Every query is scoped to one workspace; nothing here writes. ---- */
-import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
-import { z } from "zod";
-import { auditLabel } from "@/lib/audit-labels";
 
 export const AUDIT_PAGE = 50;
 export const AUDIT_CSV_CHUNK = 5000;

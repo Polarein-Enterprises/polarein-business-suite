@@ -8,6 +8,7 @@ import { canEdit, type TeamspaceRole } from "@/lib/teamspace-roles";
 import { canManageTeamspace } from "@/lib/access";
 import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
+import { hasCapability } from "./capabilities";
 import { emailFor } from "./email-for";
 import { createTeamspaceError, manageTeamspaceError, teamsForTeamspace } from "./teamspace-access";
 import type { CurrentUser } from "./session";
@@ -332,6 +333,7 @@ export async function getSidebar(user: CurrentUser) {
   ]);
   // 7.6: keep pages I can open. A page whose parent I can't open shows at the top of its home; one whose home
   // isn't in my sidebar (shared from a teamspace I'm not in, or someone's My pages) goes under Shared.
+  const capManage = await hasCapability(user, "manage_teamspace_settings"); // 7.6 AC-20: a Member's custom role adds this
   const levels = await pageLevels(user, pageRows);
   // "Shared with me" lists pages someone gave me or a teamspace of mine, not everything "Anyone in the workspace" opens.
   const direct = await pageLevels(user, pageRows, { workspace: false });
@@ -342,7 +344,7 @@ export async function getSidebar(user: CurrentUser) {
   const shared = open.filter((p) => !inSidebar(p) && direct.get(p.id) && !(p.parentId && openIds.has(p.parentId))).map((p) => ({ id: p.id, title: p.title, iconEmoji: p.iconEmoji, position: p.position, kind: p.kind }));
   return {
     /** `canManage`: rename, change icon, settings (teamspace owner, or organisation owner/admin). */
-    teamspaces: tsRows.map(({ role, ...t }) => ({ ...t, canManage: canManageTeamspace(user.role, role), canEdit: canEdit(role) })),
+    teamspaces: tsRows.map(({ role, ...t }) => ({ ...t, canManage: canManageTeamspace(user.role, role) || capManage, canEdit: canEdit(role) })),
     pages: list,
     meId: user.id,
     /** Organisation owner/admin: may archive a teamspace (updateOrgTeamspace). */
@@ -385,13 +387,14 @@ export async function getTeamspaceOverview(user: CurrentUser, teamspaceId: strin
       .orderBy(asc(users.name)),
     teamsForTeamspace(user, teamspaceId),
   ]);
+  const capManage = await hasCapability(user, "manage_teamspace_settings"); // 7.6 AC-20: a Member's custom role adds this
   const memberIds = new Set(members.map((m) => m.userId));
   const open = await openPageIds(user, pageRows.map((p) => p.id));
   const visible = pageRows.filter((p) => open.has(p.id));
   return {
     teamspace,
     /** I may change its name, icon, access and people (teamspace owner, or organisation owner/admin). */
-    canManage: canManageTeamspace(user.role, members.find((m) => m.userId === user.id)?.role),
+    canManage: canManageTeamspace(user.role, members.find((m) => m.userId === user.id)?.role) || capManage,
     /** The organisation's teams, for "Add a team" in Add people. */
     teams,
     members,

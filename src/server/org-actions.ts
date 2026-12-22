@@ -12,7 +12,7 @@ import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { normalizeEmail } from "@/lib/auth";
 import { issueSignInLink, type SignInLinkResult } from "./sign-in-link";
 import { db, schema } from "./db";
-import { inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
+import { GUEST_IN_MEMBERS_TEAM, inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
 import { audit, requireAdmin, requireCapability, run } from "./org-run";
 import { writeAudit } from "./audit";
 import { AppError } from "./pages";
@@ -138,11 +138,19 @@ export async function saveTeam(input: z.input<typeof teamSchema>) {
     const user = await requireCapability("manage_teams");
     const v = teamSchema.parse(input);
     const ids = [...new Set([...v.memberIds, ...(v.leadUserId ? [v.leadUserId] : [])])];
+    let guests: string[] = [];
     if (ids.length) {
-      const found = await db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, user.workspaceId), isNull(users.removedAt), inArray(users.id, ids)));
+      const found = await db.select({ id: users.id, role: users.role }).from(users).where(and(eq(users.workspaceId, user.workspaceId), isNull(users.removedAt), inArray(users.id, ids)));
       if (found.length !== ids.length) throw new AppError("VALIDATION", "Pick people from this organisation.");
+      guests = found.filter((f) => f.role === "guest").map((f) => f.id);
     }
     await db.transaction(async (tx) => {
+      // A guest or client can't be newly added to a members group. People already in it stay (existing rows are left alone).
+      if (guests.length) {
+        const [cur] = v.id ? await tx.select({ kind: teams.kind }).from(teams).where(and(eq(teams.id, v.id), eq(teams.workspaceId, user.workspaceId))) : [{ kind: "members" as const }];
+        const had = v.id ? new Set((await tx.select({ id: teamMembers.userId }).from(teamMembers).where(eq(teamMembers.teamId, v.id))).map((r) => r.id)) : new Set<string>();
+        if (cur?.kind === "members" && guests.some((g) => !had.has(g))) throw new AppError("VALIDATION", GUEST_IN_MEMBERS_TEAM);
+      }
       const taken = await tx.select({ id: teams.id }).from(teams).where(and(eq(teams.workspaceId, user.workspaceId), sql`lower(${teams.name}) = lower(${v.name})`, v.id ? ne(teams.id, v.id) : undefined));
       if (taken.length) throw new AppError("CONFLICT", "A team with this name already exists.");
       const values = { name: v.name, description: v.description, leadUserId: v.leadUserId, color: v.color, emoji: v.emoji };
