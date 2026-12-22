@@ -1,0 +1,32 @@
+# Security notes for operators
+
+What to set, and what is known and accepted. Reporting a problem: tell the organisation owner or whoever runs the server.
+
+## TRUST_PROXY (per-address rate limits)
+
+`TRUST_PROXY` says how many reverse proxies sit in front of PBS (`1`, or `true`, for one; `2` for two). Leave it **empty** unless every request reaches PBS through a proxy you control that **overwrites** the `X-Forwarded-For` header. Without that, any visitor can send their own `X-Forwarded-For` and pick a new "address" for every request, which defeats the limits below.
+
+- **Empty (default):** PBS ignores `X-Forwarded-For`. There is no per-address key: sign-in, public forms, visitor comments and the phone stub use only their per-address (email), per-form or shared limits.
+- **Set:** PBS reads the client address that many entries from the right of `X-Forwarded-For` (`clientIp` in `src/lib/forms.ts`) and adds per-address limits to:
+  - email sign-in links: 20 a minute per address (5 a minute per email address always applies);
+  - public forms: the per-address allowance on answers and upload bytes (the per-form daily cap always applies);
+  - visitor comments on shared pages: per address and link;
+  - the phone-call stub (`/api/meetings/phone`);
+  - the address shown, masked, in the sign-in session list.
+
+If you set it to a number larger than the proxies you really have, the leftmost entries are client-controlled again; if smaller, you rate-limit your own proxy. Check with the header your proxy actually sends.
+
+## APP_URL
+
+Links in emails (sign-in, share, send) and the OAuth redirect addresses use `APP_URL`, never the request's `Host` header. Without `APP_URL`, only a development server falls back to a local or private-network host. In production, PBS refuses to send those links until it is set (the Send dialog says so; the sign-in form tells the visitor to ask an admin).
+
+## Who can create organisations
+
+Settings ▸ Security ▸ "Who can create new organisations": owners, owners and admins (default), or members and above. Guests never. Someone in several organisations needs every one of them to allow their role there (the strictest rule wins). Owners change it; the change is in the Audit log.
+
+## Known advisories
+
+Both are moderate and reported by `pnpm audit`; each entry says why it is not patched.
+
+- **uuid 8.3.2 (GHSA-w5hq-g745-h8pq, buffer bounds in v3/v5/v6 when a buffer is passed)**, reached through `exceljs`. Not reachable: exceljs calls only `v4()` with no arguments (`lib/xlsx/xform/sheet/cf-ext/cf-rule-ext-xform.js`), never the buffer form of v3/v5/v6. PBS itself does not import `uuid`. No override; revisit when exceljs updates.
+- **glob 7.2.3 (GHSA-c6wh-w8c3-cv3g, absolute `ignore` pattern with braces)**, reached through `exceljs > archiver > archiver-utils`. Not reachable: glob is used only by archiver-utils' `file.expand`/`file.match` helpers, which archiver's `append` and exceljs's writer never call, and no pattern or `ignore` option comes from a user. PBS writes spreadsheets with `writeBuffer()` and reads them with `load()` (`src/server/spreadsheet.ts`). No override; revisit when exceljs updates archiver.

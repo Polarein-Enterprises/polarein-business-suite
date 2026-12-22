@@ -13,6 +13,7 @@ import { IconClose, IconLink, IconPlus } from "@/components/ui/icons";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { cx } from "@/components/ui/cx";
 import { buildTrees } from "@/lib/tree";
+import { safeHref } from "@/lib/safe-url";
 import { STATUS_LABEL, VISIBILITY_LABEL } from "@/lib/teamspace";
 
 type Ts = TeamspaceOverview["teamspace"];
@@ -244,7 +245,7 @@ export function Resources({ teamspaceId, resources }: { teamspaceId: string; res
           {resources.map((r) => (
             <li key={r.id} className="flex items-center gap-3 border-b border-line py-2.5">
               <IconLink size={15} className="shrink-0 text-ink-3" />
-              <a href={r.url} target="_blank" rel="noopener noreferrer" className="group/link flex min-w-0 flex-1 flex-col rounded-xs">
+              <a href={safeHref(r.url)} target="_blank" rel="noopener noreferrer" className="group/link flex min-w-0 flex-1 flex-col rounded-xs">
                 <span className="truncate text-base text-ink decoration-(--link-line) underline-offset-4 group-hover/link:underline">{r.title}</span>
                 <span className="truncate text-xs text-ink-3">{URL.canParse(r.url) ? new URL(r.url).hostname : r.url}</span>
               </a>

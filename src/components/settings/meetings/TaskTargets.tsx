@@ -33,11 +33,17 @@ const FIELDS: [Key, string, string[]][] = [
 const FIXED_TYPES = ["status", "select", "checkbox"];
 export type Draft = { id?: string; name: string; tableId: string; fieldMap: TaskFieldMap; isDefault: boolean };
 
-export function TaskTargets({ targets }: { targets: TargetRow[] }) {
+/**
+ * The server decides who may change what (src/server/meetings/summary.ts listTaskTargets: anyone adds; the creator or an
+ * owner/admin edits and removes; only owners/admins set the default). The flags come with every row; none means none.
+ */
+type Row = TargetRow;
+
+export function TaskTargets({ targets, canSetDefault }: { targets: Row[]; canSetDefault: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [editing, setEditing] = useState<Draft | null>(null);
-  const [deleting, setDeleting] = useState<TargetRow | null>(null);
+  const [deleting, setDeleting] = useState<Row | null>(null);
   const [error, setError] = useState<string>();
   const act = (fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) =>
     start(async () => {
@@ -47,7 +53,7 @@ export function TaskTargets({ targets }: { targets: TargetRow[] }) {
       after?.();
       router.refresh();
     });
-  const draftOf = (t: TargetRow): Draft => ({ id: t.id, name: t.name, tableId: t.tableId, fieldMap: t.fieldMap, isDefault: t.isDefault });
+  const draftOf = (t: Row): Draft => ({ id: t.id, name: t.name, tableId: t.tableId, fieldMap: t.fieldMap, isDefault: t.isDefault });
 
   return (
     <Section title="Action-item destinations" hint="Tables that “Send to tasks” adds a row to, and which field gets the title, owner, due date and link back. Templates can pick their own.">
@@ -73,27 +79,29 @@ export function TaskTargets({ targets }: { targets: TargetRow[] }) {
                 ))}
                 {t.canAdd ? null : <span className="text-ink-3">You can’t add rows to this table.</span>}
               </div>
-              <DM.Root>
-                <DM.Trigger asChild>
-                  <IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />
-                </DM.Trigger>
-                <DM.Portal>
-                  <DM.Content align="end" sideOffset={4} collisionPadding={12} className={`${menuClass} shadow-md`}>
-                    <DM.Item className={itemClass} disabled={!t.canAdd} onSelect={() => setEditing(draftOf(t))}>
-                      Edit…
-                    </DM.Item>
-                    {t.isDefault ? null : (
-                      <DM.Item className={itemClass} disabled={!t.canAdd || t.problems.length > 0} onSelect={() => act(() => saveTaskTarget({ ...draftOf(t), isDefault: true }))}>
-                        Make default
+              {!t.canManage ? null : (
+                <DM.Root>
+                  <DM.Trigger asChild>
+                    <IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />
+                  </DM.Trigger>
+                  <DM.Portal>
+                    <DM.Content align="end" sideOffset={4} collisionPadding={12} className={`${menuClass} shadow-md`}>
+                      <DM.Item className={itemClass} disabled={!t.canAdd} onSelect={() => setEditing(draftOf(t))}>
+                        Edit…
                       </DM.Item>
-                    )}
-                    <DM.Separator className="my-1 h-px bg-line" />
-                    <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setDeleting(t)}>
-                      Remove…
-                    </DM.Item>
-                  </DM.Content>
-                </DM.Portal>
-              </DM.Root>
+                      {t.isDefault || !t.canSetDefault ? null : (
+                        <DM.Item className={itemClass} disabled={!t.canAdd || t.problems.length > 0} onSelect={() => act(() => saveTaskTarget({ ...draftOf(t), isDefault: true }))}>
+                          Make default
+                        </DM.Item>
+                      )}
+                      <DM.Separator className="my-1 h-px bg-line" />
+                      <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setDeleting(t)}>
+                        Remove…
+                      </DM.Item>
+                    </DM.Content>
+                  </DM.Portal>
+                </DM.Root>
+              )}
             </li>
           ))}
         </ul>
@@ -101,12 +109,12 @@ export function TaskTargets({ targets }: { targets: TargetRow[] }) {
         <p className="text-sm text-ink-3">No destinations yet. Add the table your team keeps tasks in.</p>
       )}
       <div>
-        <Button icon={<IconPlus size={14} />} onClick={() => setEditing({ name: "", tableId: "", fieldMap: { title: "" }, isDefault: targets.length === 0 })}>
+        <Button icon={<IconPlus size={14} />} onClick={() => setEditing({ name: "", tableId: "", fieldMap: { title: "" }, isDefault: targets.length === 0 && canSetDefault })}>
           Add destination
         </Button>
       </div>
 
-      {editing ? <TargetDialog draft={editing} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
+      {editing ? <TargetDialog draft={editing} canSetDefault={editing.id ? Boolean(targets.find((t) => t.id === editing.id)?.canSetDefault) : canSetDefault} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
       {deleting ? (
         <Dialog
           open
@@ -129,7 +137,7 @@ export function TaskTargets({ targets }: { targets: TargetRow[] }) {
   );
 }
 
-export function TargetDialog({ draft, onClose, onSaved }: { draft: Draft; onClose: () => void; onSaved: (id?: string) => void }) {
+export function TargetDialog({ draft, canSetDefault, onClose, onSaved }: { draft: Draft; canSetDefault: boolean; onClose: () => void; onSaved: (id?: string) => void }) {
   const [d, setD] = useState(draft);
   const [tables, setTables] = useState<{ id: string; title: string; iconEmoji: string | null }[] | null>(null);
   const [cols, setCols] = useState<Col[] | null>(null);
@@ -275,10 +283,12 @@ export function TargetDialog({ draft, onClose, onSaved }: { draft: Draft; onClos
           </fieldset>
         ) : null}
 
-        <label className="flex items-center gap-2 text-sm text-ink">
-          <input type="checkbox" checked={d.isDefault} onChange={(e) => setD((x) => ({ ...x, isDefault: e.target.checked }))} />
-          Make this the default destination
-        </label>
+        {canSetDefault ? (
+          <label className="flex items-center gap-2 text-sm text-ink">
+            <input type="checkbox" checked={d.isDefault} onChange={(e) => setD((x) => ({ ...x, isDefault: e.target.checked }))} />
+            Make this the default destination
+          </label>
+        ) : null}
         {error ? (
           <p role="alert" className="text-sm text-danger-ink">
             {error}

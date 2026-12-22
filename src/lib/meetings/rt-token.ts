@@ -4,9 +4,11 @@
  * and a collab token never opens a stream. Valid 60 seconds; the gateway also takes each capture token once.
  */
 import { signCollabToken, verifyCollabToken } from "../collab-token";
+import { isStrongSecret } from "../secret-check";
 import type { Level } from "../access";
 
-const key = () => (process.env.COLLAB_SECRET ? `${process.env.COLLAB_SECRET}:meetings-rt` : "");
+// A weak or placeholder COLLAB_SECRET gives an empty key, which sign throws on and verify rejects (the suffix must not make a short secret look long enough).
+const key = () => (isStrongSecret(process.env.COLLAB_SECRET) ? `${process.env.COLLAB_SECRET}:meetings-rt` : "");
 export type RtRole = "capture" | "watch";
 
 export const signStreamToken = (c: { userId: string; name: string; meetingId: string; level: Level; role: RtRole }) =>

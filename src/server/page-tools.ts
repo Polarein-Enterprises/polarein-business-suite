@@ -15,7 +15,7 @@ import { blocksToState, stateToHTML } from "./blocknote";
 import { db, schema } from "./db";
 import { changeLiveDoc, replaceBody } from "./live-doc";
 import { insertPages, moveTargets, pageSubtree, resolveHome, touch } from "./page-data";
-import { AppError, requirePage } from "./pages";
+import { AppError, requirePage, requireTemplateEditor } from "./pages";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser } from "./session";
 
@@ -129,7 +129,10 @@ export async function renamePageTemplate(templateId: string, name: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ id: uuid, name: z.string().trim().min(1, "Give the template a name.").max(100) }).parse({ id: templateId, name });
-    await db.update(pageTemplates).set({ name: v.name, updatedAt: new Date() }).where(and(eq(pageTemplates.id, v.id), eq(pageTemplates.workspaceId, user.workspaceId)));
+    const [t] = await db.select({ createdBy: pageTemplates.createdBy }).from(pageTemplates).where(and(eq(pageTemplates.id, v.id), eq(pageTemplates.workspaceId, user.workspaceId)));
+    if (!t) throw new AppError("NOT_FOUND", "That template no longer exists.");
+    requireTemplateEditor(user, t.createdBy);
+    await db.update(pageTemplates).set({ name: v.name, updatedAt: new Date() }).where(eq(pageTemplates.id, v.id));
     dropTemplates(user.workspaceId);
   }, false);
 }

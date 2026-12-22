@@ -9,6 +9,7 @@ import { z } from "zod";
 import { atLeast } from "../../lib/access";
 import { canShareWithClients, readSecurity } from "../../lib/org-security";
 import { db, schema } from "../db";
+import { emailFor } from "../email-for";
 import { MeetingError, meetingAudit, notify, requireMeeting, workspaceMeta, type Q, type User } from "./core";
 
 const { meetings, meetingAttendees, meetingNotes, meetingShareScopes, pages, pageShares, teamspaceMembers, teamspaces, users } = schema;
@@ -32,7 +33,7 @@ export async function pickerData(user: User): Promise<PickerData> {
   const sec = readSecurity((await workspaceMeta(user.workspaceId)).raw);
   const clients = canShareWithClients(sec, user.role);
   const rows = await db
-    .select({ id: users.id, name: users.name, email: users.email, role: users.role })
+    .select({ id: users.id, name: users.name, email: emailFor(user), role: users.role })
     .from(users)
     .where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt), clients ? undefined : ne(users.role, "guest")))
     .orderBy(asc(users.name));
@@ -71,6 +72,7 @@ const addInput = z.object({ userIds: z.array(uuid).min(1, "Pick someone to add."
 /**
  * Adds people (members and, where allowed, guests) as attendees, keeping the ones already there. Each new person gets
  * an Inbox invitation. A guest also gets a client share (only the owner may add one, and only when the organisation allows it).
+ * Only the owner chooses the role: an editor's additions are Viewers, so editors can't hand out edit rights.
  */
 export async function addAttendees(user: User, meetingId: string, raw: unknown) {
   const a = await requireMeeting(user, meetingId, "edit");
@@ -91,7 +93,7 @@ export async function addAttendees(user: User, meetingId: string, raw: unknown) 
   if (before.length + fresh.length > 50) throw new MeetingError("LIMIT", "A meeting has at most 50 attendees.");
   await db.transaction(async (tx) => {
     if (fresh.length)
-      await tx.insert(meetingAttendees).values(fresh.map((p) => ({ meetingId, userId: p.id, displayName: p.name.slice(0, 80) || p.email.slice(0, 80), email: p.email, guestUserId: p.role === "guest" ? p.id : null, role: v.role, invitedAt: new Date(), invitedVia: "in_app", addedBy: user.id }))).onConflictDoNothing();
+      await tx.insert(meetingAttendees).values(fresh.map((p) => ({ meetingId, userId: p.id, displayName: p.name.slice(0, 80) || p.email.slice(0, 80), email: p.email, guestUserId: p.role === "guest" ? p.id : null, role: a.isOwner ? v.role : "viewer", invitedAt: new Date(), invitedVia: "in_app", addedBy: user.id }))).onConflictDoNothing();
     for (const g of fresh.filter((p) => p.role === "guest")) await ensureClientShare(tx, user, meetingId, g.id);
     await notify(tx, { workspaceId: user.workspaceId, userIds: fresh.map((p) => p.id), actorId: user.id, meetingId, sourceId: `meeting-invite:${meetingId}`, subject: `invited you to ${a.title || "a meeting"}`, message: "Open the meeting to say if you can come.", invite: true });
     if (fresh.length) await meetingAudit(tx, user, meetingId, "attendees_added", { users: fresh.map((p) => p.id), guests: fresh.filter((p) => p.role === "guest").length });

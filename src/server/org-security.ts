@@ -5,11 +5,13 @@
  * src/server/security.db.test.ts can run them.
  */
 import { and, eq, isNull, or, sql } from "drizzle-orm";
-import { canExport, readSecurity } from "@/lib/org-security";
+import { CREATE_ORG_WHO, canCreateOrganisation, canExport, readSecurity, securitySchema, type CreateOrgRule, type Security } from "@/lib/org-security";
 import { db, schema } from "./db";
 import type { CurrentUser } from "./session";
 
-const { shareLinks, pages, workspaces, databaseForms } = schema;
+type Tx = Pick<typeof db, "select" | "update" | "insert">;
+
+const { shareLinks, pages, workspaces, databaseForms, users } = schema;
 type Q = Pick<typeof db, "select">;
 
 export async function orgSecurity(workspaceId: string, q: Q = db) {
@@ -60,4 +62,38 @@ export async function findForm(token: string, q: Q = db) {
 export async function liveForm(token: string, q: Q = db) {
   const row = await findForm(token, q);
   return row && row.form.status === "open" && !row.table.deletedAt ? row : null;
+}
+
+/**
+ * May this email start a new organisation? Strictest wins: every organisation where they are an active, non-guest
+ * member must allow their role there, so a throwaway organisation can't be used to escape a restriction. Someone who
+ * is only a guest (or nowhere) is refused. `error` is the message to show.
+ */
+export async function organisationCreation(email: string, q: Q = db): Promise<{ ok: true } | { ok: false; error: string }> {
+  const rows = await q
+    .select({ role: users.role, settings: workspaces.settings })
+    .from(users)
+    .innerJoin(workspaces, eq(workspaces.id, users.workspaceId))
+    .where(and(eq(users.email, email), eq(users.active, true), isNull(users.removedAt), isNull(workspaces.deletedAt)));
+  const real = rows.filter((r) => r.role !== "guest");
+  if (!real.length) return { ok: false, error: "Guests can't create new organisations. Ask an owner." };
+  const blocking = real.filter((r) => !canCreateOrganisation(readSecurity(r.settings), r.role)).map((r) => readSecurity(r.settings).createOrganisations);
+  if (!blocking.length) return { ok: true };
+  const strictest = (["owners", "admins", "members"] as CreateOrgRule[]).find((k) => blocking.includes(k))!;
+  return { ok: false, error: `Your organisation only lets ${CREATE_ORG_WHO[strictest]} create new organisations. Ask an owner.` };
+}
+
+/** The body of saveSecurity (security-actions.ts): merge into workspaces.settings["org.security"], keep other keys, one audit row. Call inside a transaction, as an owner. */
+export async function applySecurityPatch(user: Pick<CurrentUser, "id" | "workspaceId">, patch: Partial<Security>, tx: Tx) {
+  const [ws] = await tx.select({ settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, user.workspaceId)).for("update");
+  const before = readSecurity(ws?.settings);
+  // Validate the merged whole (strict: unknown keys refused); a partial schema would fill defaults in.
+  const next = securitySchema.parse({ ...before, ...patch });
+  const changed = Object.fromEntries(Object.entries(next).filter(([k, v]) => before[k as keyof Security] !== v));
+  if (!Object.keys(changed).length) return;
+  await tx
+    .update(workspaces)
+    .set({ settings: sql`${workspaces.settings} || ${JSON.stringify({ "org.security": next })}::jsonb` })
+    .where(eq(workspaces.id, user.workspaceId));
+  await tx.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "org.security", detail: changed });
 }

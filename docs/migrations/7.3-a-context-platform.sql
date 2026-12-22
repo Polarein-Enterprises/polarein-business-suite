@@ -30,7 +30,7 @@ alter table meetings add column if not exists time_zone text;
 alter table meetings add column if not exists agenda text;
 alter table meetings add column if not exists location text;
 alter table meetings drop constraint if exists meetings_status_v;
-alter table meetings add constraint meetings_status_v check (status in ('scheduled','recording','paused','processing','ready','failed','cancelled'));
+alter table meetings add constraint meetings_status_v check (status in ('scheduled','recording','paused','processing','ready','failed','cancelled','not_recorded'));
 alter table meetings drop constraint if exists meetings_mode;
 alter table meetings add constraint meetings_mode check (mode in ('in_person','online','upload','phone_call','notes_only'));
 -- consent is captured when recording starts, so a scheduled meeting has none yet.

@@ -8,19 +8,20 @@
  *
  * Page history (WS-10): each store may also snapshot the state into page_versions, at most once per
  * 5 minutes per page (the last edits of a burst land when the 5 minutes are up) plus once when everyone
- * has left. Editors are the people (awareness user names) whose connections changed the doc since the last
+ * has left. Editors are the people (user ids from the signed token) whose connections changed the doc since the last
  * snapshot. Restores come in as ordinary changes from src/server/live-doc.ts.
  * Versions older than the workspace's "workspace.historyDays" are deleted at each snapshot (0 keeps all).
  * ponytail: pruned per page when it is next snapshotted, so an idle page keeps its old versions; a daily
  * sweep over page_versions if that matters. No thinning (hourly, then daily) yet.
- * ponytail: editors are matched to users by name, because connections carry no user id until sign-in (7.6).
  */
 import "./sentry";
-import { Server, type Connection, type Document } from "@hocuspocus/server";
+import { Server } from "@hocuspocus/server";
 import postgres from "postgres";
 import * as Y from "yjs";
 import { readWorkspaceSettings } from "../src/lib/appearance";
 import { verifyCollabToken } from "../src/lib/collab-token";
+import { assertStrongSecret } from "../src/lib/secret-check";
+import { assertProductionConfig } from "../src/lib/startup-check";
 import { STAT_SQL, statParams } from "../src/lib/page-events";
 import { syncActionDone } from "./meeting-actions-sync";
 import { notifyMentions } from "./notify-mentions";
@@ -28,10 +29,11 @@ import { notifyMentions } from "./notify-mentions";
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 5 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SNAPSHOT_EVERY = Number(process.env.PBS_SNAPSHOT_EVERY_MS ?? 5 * 60_000);
-const SECRET = process.env.COLLAB_SECRET ?? "";
-if (SECRET.length < 32 || SECRET.startsWith("change-me")) throw new Error("Set COLLAB_SECRET in .env (openssl rand -hex 32); collab refuses every connection without it.");
+assertProductionConfig();
+const SECRET = assertStrongSecret("COLLAB_SECRET", process.env.COLLAB_SECRET); // collab refuses every connection without it
+const MAX_MESSAGE_BYTES = Number(process.env.COLLAB_MAX_MESSAGE_MB ?? 16) * 1024 * 1024; // one websocket message, enforced before sign-in
 
-type Track = { lastSnapshot: number; dirty: boolean; editors: Set<string>; /** user ids with edits not yet counted in page_stats (7.4) */ uids: Set<string>; state?: Buffer; timer?: ReturnType<typeof setTimeout> };
+type Track = { lastSnapshot: number; dirty: boolean; /** user ids of the editors since the last snapshot */ editors: Set<string>; /** user ids with edits not yet counted in page_stats (7.4) */ uids: Set<string>; state?: Buffer; timer?: ReturnType<typeof setTimeout> };
 const tracks = new Map<string, Track>();
 const track = (name: string) => {
   let t = tracks.get(name);
@@ -44,11 +46,10 @@ async function snapshot(name: string) {
   clearTimeout(t.timer);
   t.timer = undefined;
   if (!t.dirty || !t.state) return;
-  const names = [...t.editors];
+  const ids = [...t.editors];
   t.dirty = false;
   t.editors.clear();
   t.lastSnapshot = Date.now();
-  const ids = names.length ? (await sql`select id from users where name = any(${names})`).map((r) => r.id as string) : [];
   await sql`insert into page_versions (page_id, state, editor_ids) values (${name}, ${t.state}, ${ids}::uuid[])`;
   // Retention (5A): Settings ▸ Workspace ▸ Page history, 0 keeps all. Read at every snapshot, so a new value applies at the next one.
   const [ws] = await sql`select w.settings from workspaces w join pages p on p.workspace_id = w.id where p.id = ${name}`;
@@ -64,21 +65,13 @@ function scheduleSnapshot(name: string) {
   t.timer ??= setTimeout(() => void snapshot(name).catch((e) => console.error("[snapshot]", e)), wait);
 }
 
-/** Names of the people behind the connection that made a change (its awareness states). */
-function editorNames(document: Document, connection: Connection | undefined): string[] {
-  const states = document.awareness.getStates();
-  return [...(connection ? (document.connections.get(connection)?.clients ?? []) : [])].flatMap((id) => {
-    const name = (states.get(id) as { user?: { name?: unknown } } | undefined)?.user?.name;
-    return typeof name === "string" && name ? [name] : [];
-  });
-}
-
 const server = new Server({
   address: process.env.COLLAB_HOST ?? "127.0.0.1", // 0.0.0.0 to reach it from other devices on the network
   port: Number(process.env.COLLAB_PORT ?? 1234),
   debounce: 2000,
   maxDebounce: 10000,
   quiet: true,
+  websocketOptions: { maxPayload: MAX_MESSAGE_BYTES },
   async onAuthenticate({ documentName, token, connectionConfig }) {
     if (!UUID.test(documentName)) throw new Error("Unknown page");
     const claims = verifyCollabToken(token, SECRET);
@@ -96,13 +89,15 @@ const server = new Server({
     track(documentName).lastSnapshot = last?.at ? new Date(last.at).getTime() : 0;
     return document;
   },
-  async onChange({ documentName, document, connection, context }) {
+  async onChange({ documentName, context }) {
     const t = track(documentName);
     t.dirty = true;
     // 7.4 analytics: who edited. Service clients (comments, restores) record their own event in the app.
     const c = context as { userId?: string; service?: string | null } | undefined;
-    if (c?.userId && !c.service && UUID.test(c.userId)) t.uids.add(c.userId);
-    for (const n of editorNames(document, connection)) t.editors.add(n);
+    if (c?.userId && !c.service && UUID.test(c.userId)) {
+      t.uids.add(c.userId);
+      t.editors.add(c.userId); // from the signed token, never from awareness, which any client can set to any name
+    }
   },
   async onStoreDocument({ documentName, document }) {
     const state = Buffer.from(Y.encodeStateAsUpdate(document));
@@ -111,8 +106,8 @@ const server = new Server({
       on conflict (page_id) do update set state = excluded.state, updated_at = now()`;
     const t = track(documentName);
     t.state = state;
-    const [editor] = t.editors.size ? await sql`select id from users where name = any(${[...t.editors]}) limit 1` : [];
-    await sql`update pages set last_edited_at = now(), updated_at = now(), last_edited_by = coalesce(${editor?.id ?? null}::uuid, last_edited_by) where id = ${documentName}`;
+    const editor = [...t.editors][0] ?? null;
+    await sql`update pages set last_edited_at = now(), updated_at = now(), last_edited_by = coalesce(${editor}::uuid, last_edited_by) where id = ${documentName}`;
     // 7.4 page analytics: one counted edit per person per 5-minute stretch (src/lib/page-events.ts). Never fails the save.
     const uids = [...t.uids];
     t.uids.clear();
@@ -146,3 +141,5 @@ console.log(`collab listening on ws://${process.env.COLLAB_HOST ?? "127.0.0.1"}:
 (await import("./realtime")).startRealtime(); // 7.3: live meeting audio gateway on REALTIME_PORT (server/realtime.ts)
 // Live transcript only: keep the Whisper model loaded from the start, so the first live words are not delayed by loading it. Otherwise it starts when a meeting is transcribed.
 if (process.env.MEETINGS_LIVE_TRANSCRIPT === "1") void import("./stt/whisper-server").then(async (w) => (await import("./stt/whisper")).whisperAvailable() && w.serverPossible() && w.ensureServer().then(() => console.log("whisper-server ready"), (e) => console.warn("[whisper] not started:", String(e.message).slice(0, 160))));
+(await import("./calendar-sync")).startCalendarSync(); // 7.4: Google events in, every few minutes (server/calendar-sync.ts)
+(await import("./calendar-push")).startCalendarPush(); // 7.4: table dates out to shared Google calendars (server/calendar-push.ts)

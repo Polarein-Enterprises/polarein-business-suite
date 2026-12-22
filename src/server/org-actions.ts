@@ -9,7 +9,8 @@ import { ORG_ROLES, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org"
 import { MAX_INVITES, type InviteResult } from "@/lib/org-invite";
 import { readSecurity } from "@/lib/org-security";
 import { isIconEmojiValue } from "@/lib/teamspace-icon";
-import { requestEmailLink } from "./auth-actions";
+import { normalizeEmail } from "@/lib/auth";
+import { issueSignInLink, type SignInLinkResult } from "./sign-in-link";
 import { db, schema } from "./db";
 import { inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
 import { audit, requireAdmin, run } from "./org-run";
@@ -40,6 +41,13 @@ export async function getInviteOptions() {
   return inviteOptions(await getCurrentUser());
 }
 
+const LINK_NOT_SENT: Partial<Record<SignInLinkResult["status"], string>> = {
+  failed: "the email couldn't be delivered. They can ask for a link on the sign-in page.",
+  no_mailer: "email sign-in isn't set up on this server. Ask your administrator (docs/sign-in.md).",
+  no_origin: "APP_URL isn't set on this server. Ask your administrator.",
+  slow_down: "too many sign-in emails for this address just now. They can ask for a link on the sign-in page in a minute.",
+};
+
 /**
  * Invite by email (inviteInto in org.ts has the rules), then the usual sign-in link for each one invited (emailed
  * when Email is set up; in development, printed in the server log). One result line per email.
@@ -52,8 +60,10 @@ export async function inviteMembers(input: z.input<typeof inviteSchema>): Promis
     results = await db.transaction((tx) => inviteInto(user, v, tx)).catch(refusal);
     for (const line of results) {
       if (line.status !== "invited") continue;
-      const link = await requestEmailLink(line.email);
-      if (!link.ok) line.note = `The sign-in link wasn't sent: ${link.error}`;
+      // The real outcome, shown only to the signed-in inviter (the public login form gets one generic reply).
+      const { status } = await issueSignInLink(normalizeEmail(line.email));
+      const why = LINK_NOT_SENT[status];
+      if (why) line.note = `The sign-in link wasn't sent: ${why}`;
     }
   });
   return r.ok ? { ok: true, results } : r;

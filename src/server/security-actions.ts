@@ -3,11 +3,12 @@
 /* Settings ▸ Organisation ▸ Security (docs/org-settings-spec.md §2.4): owners change it, one audit row per save. */
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { readSecurity, securitySchema, type Security } from "@/lib/org-security";
+import type { Security } from "@/lib/org-security";
 import { db, schema } from "./db";
-import { audit, requireAdmin, requireOwner, run } from "./org-run";
+import { applySecurityPatch } from "./org-security";
+import { requireAdmin, requireOwner, run } from "./org-run";
 
-const { workspaces, auditLog, users, pages } = schema;
+const { auditLog, users, pages } = schema;
 
 export type AuditRow = { id: string; at: string; actor: string | null; action: string; page: { id: string; title: string } | null; detail: Record<string, unknown> };
 const PAGE = 50;
@@ -56,18 +57,6 @@ export async function auditFilters() {
 export async function saveSecurity(patch: Partial<Security>) {
   return run(async () => {
     const user = await requireOwner();
-    await db.transaction(async (tx) => {
-      const [ws] = await tx.select({ settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, user.workspaceId)).for("update");
-      const before = readSecurity(ws?.settings);
-      // Validate the merged whole (strict: unknown keys refused); a partial schema would fill defaults in.
-      const next = securitySchema.parse({ ...before, ...patch });
-      const changed = Object.fromEntries(Object.entries(next).filter(([k, v]) => before[k as keyof Security] !== v));
-      if (!Object.keys(changed).length) return;
-      await tx
-        .update(workspaces)
-        .set({ settings: sql`${workspaces.settings} || ${JSON.stringify({ "org.security": next })}::jsonb` })
-        .where(eq(workspaces.id, user.workspaceId));
-      await audit(user, "org.security", changed, tx);
-    });
+    await db.transaction((tx) => applySecurityPatch(user, patch, tx));
   });
 }

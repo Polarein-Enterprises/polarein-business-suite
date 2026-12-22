@@ -28,6 +28,8 @@ export type Account = {
   role: OrgRole;
   /** Invite members is allowed for me here (Security ▸ Who can invite); the invite entries are hidden otherwise. */
   canInvite: boolean;
+  /** Create organisation is allowed for me (Security ▸ Who can create new organisations, all my organisations; computed once in the app layout). createWorkspace enforces it. */
+  canCreateOrg: boolean;
   /**
    * logoUrl / icon: the organisation's mark (Settings ▸ Organisation ▸ General); its initial when neither is set.
    * deletesOn: set while it's pending deletion (only its owners still see it), e.g. "22 December 2026".
@@ -75,7 +77,7 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
   };
 
   useEffect(() => {
-    const create = () => setCreating(true);
+    const create = () => account.canCreateOrg && setCreating(true);
     window.addEventListener(CREATE_WORKSPACE_EVENT, create);
     return () => window.removeEventListener(CREATE_WORKSPACE_EVENT, create);
   }, []);
@@ -150,10 +152,14 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
                 {w.id === account.currentId ? <IconCheck size={16} className="shrink-0 text-accent-text" aria-label="Current organisation" /> : i < 9 ? <Kbd className="max-[767px]:hidden">{`${mod}${i + 1}`}</Kbd> : null}
               </DM.Item>
             ))}
-            <DM.Separator className="my-1 h-px bg-line" />
-            <DM.Item className={itemClass} onSelect={() => setCreating(true)}>
-              <IconPlus size={15} /> Create organisation
-            </DM.Item>
+            {account.canCreateOrg ? (
+              <>
+                <DM.Separator className="my-1 h-px bg-line" />
+                <DM.Item className={itemClass} onSelect={() => setCreating(true)}>
+                  <IconPlus size={15} /> Create organisation
+                </DM.Item>
+              </>
+            ) : null}
           </DM.Content>
         </DM.Portal>
       </DM.Root>

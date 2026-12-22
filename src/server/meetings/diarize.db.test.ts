@@ -29,7 +29,15 @@ const voices = (names: string[]) => {
     return false;
   }
 };
-const skip = !process.env.DATABASE_URL || !process.env.SHERPA_SEGMENTATION_MODEL || !process.env.SHERPA_EMBEDDING_MODEL || !voices(["Daniel", "Samantha"]) || !has("ffmpeg", ["-version"]);
+// Why it is skipped is printed by node:test ("# SKIP ..."). It needs macOS `say` (the two test voices), so it never runs on Linux CI or the cloud sandbox, only on a Mac with the sherpa models set up (scripts/setup-transcription.sh).
+const missing = [
+  !process.env.DATABASE_URL && "DATABASE_URL",
+  !process.env.SHERPA_SEGMENTATION_MODEL && "SHERPA_SEGMENTATION_MODEL",
+  !process.env.SHERPA_EMBEDDING_MODEL && "SHERPA_EMBEDDING_MODEL",
+  !voices(["Daniel", "Samantha"]) && "macOS `say` voices Daniel and Samantha",
+  !has("ffmpeg", ["-version"]) && "ffmpeg",
+].filter(Boolean);
+const skip = missing.length ? `needs ${missing.join(", ")}` : false;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
 process.env.MEETINGS_DATA_DIR = tmp;
 process.env.PBS_STT_FAKE = "1";

@@ -9,8 +9,9 @@ const d = (o: Partial<VexaInput>) => decideVexa({ ...base, ...o });
 test("off by default; needs VEXA_AUTO=1 and the API url", () => {
   assert.equal(vexaCfg({}).auto, false);
   assert.equal(vexaCfg({ VEXA_AUTO: "1" }).auto, false);
-  const c = vexaCfg({ VEXA_AUTO: "1", VEXA_API_URL: "http://x", VEXA_START_BEFORE_MIN: "12" });
-  assert.deepEqual([c.auto, c.startBeforeMs, c.stopIdleMs, c.dir], [true, 12 * MIN, 15 * MIN, "/Users/aman/vexa"]);
+  assert.equal(vexaCfg({ VEXA_AUTO: "1", VEXA_API_URL: "http://x" }).auto, false, "VEXA_DIR has no default: without it auto stays off");
+  const c = vexaCfg({ VEXA_AUTO: "1", VEXA_API_URL: "http://x", VEXA_DIR: "/srv/vexa", VEXA_START_BEFORE_MIN: "12" });
+  assert.deepEqual([c.auto, c.startBeforeMs, c.stopIdleMs, c.dir], [true, 12 * MIN, 15 * MIN, "/srv/vexa"]);
   assert.equal(d({ cfg: { ...base.cfg, auto: false }, up: false, needSoon: true }).action, "hold");
 });
 

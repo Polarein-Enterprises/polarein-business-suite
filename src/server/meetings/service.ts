@@ -31,6 +31,7 @@ import {
   pageLevel,
   recordingDir,
   requireMeeting,
+  shareHolderSql,
   storageKey,
   storagePath,
   visibilityOf,
@@ -278,7 +279,8 @@ export async function setMeetingAttendees(user: User, meetingId: string, raw: un
     const drop = before.filter((b) => !b.guestUserId && (b.userId ? !keepIds.has(b.userId) : !keepOutsiders.has(b.displayName.toLowerCase())));
     if (drop.length) await tx.delete(meetingAttendees).where(inArray(meetingAttendees.id, drop.map((d) => d.id)));
     const fresh = [
-      ...added.map((m) => ({ meetingId, userId: m.id, displayName: m.name.slice(0, 80), addedBy: user.id })),
+      // Only the owner adds people with edit rights; an editor's additions are Viewers (as in addAttendees).
+      ...added.map((m) => ({ meetingId, userId: m.id, displayName: m.name.slice(0, 80), addedBy: user.id, ...(a.isOwner ? {} : { role: "viewer" as const }) })),
       ...outsiders.filter((o) => !before.some((b) => !b.userId && b.displayName.toLowerCase() === o.name.toLowerCase())).map((o) => ({ meetingId, displayName: o.name, email: o.email ?? null, isExternal: true, addedBy: user.id })),
     ];
     if (fresh.length) await tx.insert(meetingAttendees).values(fresh);
@@ -952,6 +954,8 @@ export type MeetingListItem = {
   scheduledEnd: string | null;
   attendees: { userId: string | null; name: string }[];
   attendeeCount: number;
+  /** Replies of everyone on the meeting; all zero when the person may not see attendees. */
+  rsvp: { yes: number; maybe: number; no: number; awaiting: number };
   overview: string | null;
   failureReason: string | null;
   platform: string;
@@ -973,20 +977,21 @@ export async function listMeetings(user: User, raw: unknown = {}) {
   }
   const rows = await db.execute<{
     id: string; title: string; icon_emoji: string | null; held_at: Date; status: string; mode: string; type_name: string | null; owner_user_id: string; recorded_ms: number; summary_status: string;
-    action_items_total: number; action_items_sent: number; linked_page_id: string | null; context_type: string; context_id: string | null; context_access: string; teamspace_id: string | null; scheduled_end: Date | null; show_attendees: boolean; attendees: { userId: string | null; name: string }[]; attendee_count: number; overview: string | null; failure_reason: string | null; platform: string; join_url: string | null; show_link: boolean; ts_name: string | null;
+    action_items_total: number; action_items_sent: number; linked_page_id: string | null; context_type: string; context_id: string | null; context_access: string; teamspace_id: string | null; scheduled_end: Date | null; show_attendees: boolean; attendees: { userId: string | null; name: string }[]; attendee_count: number; rsvp: { yes: number; maybe: number; no: number; awaiting: number }; overview: string | null; failure_reason: string | null; platform: string; join_url: string | null; show_link: boolean; ts_name: string | null;
   }>(sql`
     select m.id, p.title, p.icon_emoji, m.held_at, m.status, m.mode, m.template_snapshot->>'name' as type_name, m.owner_user_id, m.recorded_ms, m.summary_status,
       m.action_items_total, m.action_items_sent, m.linked_page_id, m.failure_reason, m.context_type, m.context_id, m.context_access, m.teamspace_id, m.scheduled_end,
       coalesce((select json_agg(json_build_object('userId', a.user_id, 'name', a.display_name) order by a.created_at) from (select * from meeting_attendees a where a.meeting_id = m.id order by a.created_at limit 4) a), '[]') as attendees,
       (select count(*)::int from meeting_attendees a where a.meeting_id = m.id) as attendee_count,
+      (select json_build_object('yes', count(*) filter (where a.rsvp = 'accepted'), 'maybe', count(*) filter (where a.rsvp = 'tentative'), 'no', count(*) filter (where a.rsvp = 'declined'), 'awaiting', count(*) filter (where a.rsvp = 'pending')) from meeting_attendees a where a.meeting_id = m.id) as rsvp,
       (m.owner_user_id = ${user.id}
         ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
-        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${vis.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${sql.join(vis.tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}) and coalesce(sc.include_attendees, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now()))) as show_attendees,
+        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${shareHolderSql(user, vis)}) and coalesce(sc.include_attendees, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now()))) as show_attendees,
       (select s.overview from meeting_summaries s where s.meeting_id = m.id and s.is_current) as overview,
       m.platform, m.join_url,
       ((${user.role === "guest" ? sql`m.status in ('scheduled', 'recording', 'paused')` : sql`true`}) and m.platform_status = 'ready' and m.join_url is not null and (m.owner_user_id = ${user.id}
         ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
-        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${vis.tsIds.length && user.role !== "guest" ? sql`or s.teamspace_id in (${sql.join(vis.tsIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}) and coalesce(sc.include_join_link, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now())))) as show_link,
+        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${shareHolderSql(user, vis)}) and coalesce(sc.include_join_link, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now())))) as show_link,
       (select t.name from teamspaces t join teamspace_members tm on tm.teamspace_id = t.id and tm.user_id = ${user.id} where t.id = m.teamspace_id) as ts_name
     from meetings m join pages p on p.id = m.id
     where m.workspace_id = ${user.workspaceId} and ${f.trash ? sql`p.deleted_at is not null and m.owner_user_id = ${user.id}` : sql`p.deleted_at is null`}
@@ -1035,6 +1040,7 @@ export async function listMeetings(user: User, raw: unknown = {}) {
     scheduledEnd: r.scheduled_end ? new Date(r.scheduled_end).toISOString() : null,
     attendees: r.show_attendees ? r.attendees : [],
     attendeeCount: r.show_attendees ? r.attendee_count : 0,
+    rsvp: r.show_attendees ? r.rsvp : { yes: 0, maybe: 0, no: 0, awaiting: 0 },
     overview: r.overview,
     failureReason: r.failure_reason,
     platform: r.show_link ? r.platform : "none",

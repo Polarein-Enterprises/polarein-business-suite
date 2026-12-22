@@ -17,6 +17,7 @@ import { Popover } from "@/components/ui/Popover";
 import { IconFullscreen, IconGear, IconPip, IconPlay } from "@/components/ui/icons";
 import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { formatTime, isAllowedEmbedSrc, parseTime, playerSrc, thumbSrc, videoRef, youtubeThumb, type VideoRef } from "@/lib/embeds";
+import { safeHref, safeMediaUrl } from "@/lib/safe-url";
 
 /** Play options, shared by the embed block and the video block. */
 export const playProps = {
@@ -470,7 +471,7 @@ function UploadedVideo({ block, editor }: { block: { id: string; props: Record<s
             video.current = v;
             if (v) v.muted = playing === "auto"; // before autoplay starts, or the browser blocks it
           }}
-          src={String(p.url)}
+          src={safeMediaUrl(p.url)}
           poster={poster || undefined}
           autoPlay
           playsInline
@@ -515,7 +516,7 @@ export const videoBlock = createReactBlockSpec(
     toExternalHTML: ({ block }) =>
       block.props.url ? (
         <figure>
-          <a href={block.props.url}>{block.props.posterUrl ? <img src={block.props.posterUrl} alt={block.props.name || "Video"} /> : block.props.name || block.props.url}</a>
+          <a href={safeHref(block.props.url)}>{block.props.posterUrl ? <img src={block.props.posterUrl} alt={block.props.name || "Video"} /> : block.props.name || block.props.url}</a>
           {block.props.caption ? <figcaption>{block.props.caption}</figcaption> : null}
         </figure>
       ) : (

@@ -26,7 +26,7 @@ import { CALC_LABEL, defaultSpec, readViewSpec } from "@/lib/views/spec";
 import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
 import { getDatabase, getProps, listTemplates, workspacePeople } from "./databases";
-import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireUnlockedSchema } from "./pages";
+import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema } from "./pages";
 import { propForCell, propForSchema } from "./prop-access";
 import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
 import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink, viewableRowIds } from "./relations";
@@ -167,6 +167,8 @@ async function syncRelationPartner(
   }
   const partnerId = nextCfg.pairedPropId;
   const [partner] = partnerId ? await tx.select().from(databaseProps).where(eq(databaseProps.id, partnerId)) : [];
+  // The other side must be a relation column of the related table, or a crafted id could rewrite any column anywhere.
+  if (partnerId && (!partner || partner.type !== "relation" || partner.databasePageId !== nextCfg.databaseId)) throw new AppError("VALIDATION", "That paired column isn't in the related table.");
   if (prevCfg?.pairedPropId && prevCfg.pairedPropId !== nextCfg.pairedPropId) {
     const [old] = await tx.select().from(databaseProps).where(eq(databaseProps.id, prevCfg.pairedPropId));
     if (old?.type === "relation") {
@@ -925,7 +927,10 @@ export async function renameDbTemplate(templateId: string, name: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ id: uuid, name: z.string().trim().min(1, "Give the template a name.").max(100) }).parse({ id: templateId, name });
-    await db.update(dbTemplates).set({ name: v.name }).where(and(eq(dbTemplates.id, v.id), eq(dbTemplates.workspaceId, user.workspaceId)));
+    const [t] = await db.select({ createdBy: dbTemplates.createdBy }).from(dbTemplates).where(and(eq(dbTemplates.id, v.id), eq(dbTemplates.workspaceId, user.workspaceId)));
+    if (!t) throw new AppError("NOT_FOUND", "That template no longer exists.");
+    requireTemplateEditor(user, t.createdBy);
+    await db.update(dbTemplates).set({ name: v.name }).where(eq(dbTemplates.id, v.id));
     dropTemplates(user.workspaceId);
   });
 }

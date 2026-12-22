@@ -21,6 +21,7 @@ import { join } from "node:path";
 import * as Y from "yjs";
 import { serviceToken } from "../src/lib/collab-token";
 import { db, schema } from "../src/server/db";
+import { devUserEmail } from "./dev-user";
 
 const TEAMSPACE_ID = "ec2d4be5-75ea-4732-af3b-380cf612af28"; // PBS
 const PBS_TASKS_ID = "5177689a-837c-4c0c-a53b-b0efbb0080dd"; // PBS Tasks database
@@ -249,7 +250,7 @@ function unwrapQuotes(md: string): string {
 
 const [ts] = await db.select().from(teamspaces).where(eq(teamspaces.id, TEAMSPACE_ID));
 if (!ts) throw new Error(`No PBS teamspace ${TEAMSPACE_ID}.`);
-const [me] = await db.select().from(users).where(eq(users.email, process.env.PBS_DEV_USER_EMAIL ?? "aman.raj@polarein.com"));
+const [me] = await db.select().from(users).where(eq(users.email, devUserEmail()));
 if (!me) throw new Error("Run pnpm db:seed first.");
 const editor = ServerBlockNoteEditor.create(undefined, getDocument());
 

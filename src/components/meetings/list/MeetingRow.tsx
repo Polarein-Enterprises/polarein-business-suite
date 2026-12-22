@@ -7,7 +7,7 @@
  */
 import Link from "next/link";
 import type { CSSProperties } from "react";
-import { Avatar } from "@/components/settings/org/TeamChip";
+import { AvatarStack } from "@/components/ui/AvatarStack";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import {
@@ -22,7 +22,7 @@ import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import type { PlatformId } from "@/lib/integrations";
 import { dateParts, displayTitle } from "@/lib/meetings/templates";
 import type { MeetingListItem } from "@/server/meetings/service";
-import { canJoin, statusChip, timeText, type Tone } from "./sections";
+import { canJoin, rowChip, startsIn, statusChip, timeText, type Tone } from "./sections";
 
 const TONE: Record<Tone, string> = {
   live: "bg-danger-soft text-danger-ink",
@@ -33,8 +33,9 @@ const TONE: Record<Tone, string> = {
   neutral: "bg-hover text-ink-2",
 };
 
-export function StatusChip({ m, now, className }: { m: MeetingListItem; now: Date; className?: string }) {
-  const c = statusChip(m, now);
+export function StatusChip({ m, now, className, hideImplied = false }: { m: MeetingListItem; now: Date; className?: string; hideImplied?: boolean }) {
+  const c = hideImplied ? rowChip(m, now) : statusChip(m, now);
+  if (!c) return null;
   return (
     <span
       title={m.status === "failed" ? (m.failureReason ?? undefined) : undefined}
@@ -88,6 +89,25 @@ export function ContextChip({
   );
 }
 
+const BAR = ["blue", "purple", "green", "teal", "orange", "pink", "amber"] as const;
+/** A calendar-like colour per place (teamspace, page, client); personal meetings use the accent. Decoration only: the place is also written out. */
+function barColour(m: MeetingListItem) {
+  if (m.contextType === "personal" || !m.contextId) return "var(--accent)";
+  const h = [...m.contextId].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 0);
+  return `var(--tag-${BAR[h % BAR.length]})`;
+}
+
+const clockMs = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+/** "3 yes · 1 maybe": the replies, only the non-zero ones. */
+export function rsvpText(r: MeetingListItem["rsvp"]) {
+  return [r.yes ? `${r.yes} yes` : null, r.maybe ? `${r.maybe} maybe` : null, r.no ? `${r.no} no` : null, r.awaiting ? `${r.awaiting} awaiting` : null].filter(Boolean).join(" · ");
+}
+
+/** One meeting card: colour bar, time and length, title, logo, place, one status chip, guests with replies, Join. */
 export function MeetingRow({
   m,
   i = 0,
@@ -101,99 +121,91 @@ export function MeetingRow({
   timeZone: string;
   now: Date;
   withDate?: boolean;
+  /** Name the place (teamspace, page, client); off inside a place's own list. */
   showContext?: boolean;
 }) {
   const at = new Date(m.heldAt);
   const title = displayTitle(m.title, at, timeZone);
-  const more = m.attendeeCount - m.attendees.length;
   const join = canJoin(m, now);
   const cancelled = m.status === "cancelled";
+  const live = m.status === "recording" || m.status === "paused";
+  const planned = m.status === "scheduled" || cancelled;
   const { date, time } = dateParts(at, timeZone);
   const platform = m.platform !== "none" ? SERVICE_FOR[m.platform as PlatformId] : null;
+  const [range, length] = timeText(m, timeZone).split(" · ");
+  const soon = startsIn(m, now);
+  const replies = planned ? rsvpText(m.rsvp) : m.rsvp.yes ? `${m.rsvp.yes} yes` : "";
+  const tasks = !planned && !live && m.actionItemsTotal > 0 ? `${m.actionItemsSent} of ${m.actionItemsTotal} tasks sent` : null;
+  const joinButton = join ? (
+    <Button asChild size="md" variant={m.status === "scheduled" && !soon ? "secondary" : "primary"} className="shrink-0 pointer-coarse:h-11">
+      <a href={m.joinUrl!} target="_blank" rel="noopener noreferrer" aria-label={`Join ${title}`}>
+        {platform ? <ServiceLogo id={platform} size={16} decorative /> : <IconVideo size={14} />}
+        Join
+      </a>
+    </Button>
+  ) : null;
+
+  if (live)
+    return (
+      <li style={{ "--i": Math.min(i, 12) } as CSSProperties} className="enter">
+        <div className="flex items-center gap-3 rounded-md bg-danger-soft px-4 py-3 has-focus-visible:outline-2 has-focus-visible:outline-(--accent-mark)">
+          <Link href={`/meetings/${m.id}`} data-row className="flex min-w-0 flex-1 items-center gap-4 rounded-sm outline-none max-sm:flex-col max-sm:items-start max-sm:gap-0.5">
+            <StatusChip m={m} now={now} className="shrink-0 bg-transparent px-0 text-sm" />
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate text-md font-medium text-ink">{title}</span>
+              <span className="num truncate text-sm text-ink-2">
+                Started {time}
+                {m.recordedMs > 0 ? ` · recorded ${clockMs(m.recordedMs)}` : ""}
+                {m.attendeeCount ? ` · ${m.attendeeCount} guest${m.attendeeCount === 1 ? "" : "s"}` : ""}
+              </span>
+            </span>
+          </Link>
+          <Button asChild variant="primary" className="shrink-0 pointer-coarse:h-11">
+            <Link href={`/meetings/${m.id}`} aria-label={`Open ${title}`}>Open</Link>
+          </Button>
+        </div>
+      </li>
+    );
+
   return (
-    <li style={{ "--i": Math.min(i, 12) } as CSSProperties} className="enter">
-      <div className="group flex items-center gap-3 rounded-sm px-2 transition-colors hover:bg-hover has-focus-visible:bg-hover">
+    <li style={{ "--i": Math.min(i, 12) } as CSSProperties} className="enter flex flex-col gap-1">
+      <div className="group relative flex items-center gap-3 overflow-hidden rounded-md bg-surface py-2.5 pr-3 pl-4 transition-colors hover:bg-hover has-focus-visible:bg-hover max-sm:py-3">
+        <span aria-hidden className="absolute inset-y-2 left-0 w-1 rounded-r-full" style={{ background: barColour(m) }} />
         <Link
           href={`/meetings/${m.id}`}
           data-row
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-sm py-2.5 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-mark) pointer-coarse:py-3"
+          className="flex min-w-0 flex-1 items-center gap-4 rounded-sm py-0.5 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-mark)"
         >
-          <span className="num hidden w-20 shrink-0 flex-col text-sm text-ink-2 sm:flex">
-            <span className={cx("font-medium", cancelled && "line-through")}>
-              {withDate ? date : time}
-            </span>
-            <span className="truncate text-xs text-ink-3">
-              {withDate ? time : (timeText(m, timeZone).split(" · ")[1] ?? "")}
-            </span>
+          <span className="num flex w-[88px] shrink-0 flex-col max-sm:hidden">
+            <span className={cx("text-md font-medium text-ink", cancelled && "line-through")}>{withDate ? date : range.split(" – ")[0]}</span>
+            <span className="truncate text-sm text-ink-3">{withDate ? time : (length ?? "")}</span>
           </span>
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span
-              className={cx(
-                "truncate text-base font-medium text-ink",
-                cancelled && "text-ink-3 line-through",
-              )}
-            >
-              {title}
-            </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className={cx("truncate text-md font-medium text-ink", cancelled && "text-ink-3 line-through")}>{title}</span>
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-3">
               <span className="num shrink-0 sm:hidden">
                 {withDate ? `${date}, ` : ""}
                 {timeText(m, timeZone)}
               </span>
-              <StatusChip m={m} now={now} className="sm:hidden" />
-              {showContext ? (
-                <ContextChip type={m.contextType} name={m.contextName} />
-              ) : null}
               {platform ? (
                 <span className="inline-flex shrink-0 items-center">
                   <ServiceLogo id={platform} size={16} />
                 </span>
               ) : null}
+              {showContext ? <ContextChip type={m.contextType} name={m.contextName} className="bg-transparent px-0 text-sm text-ink-2" /> : null}
+              {soon ? <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-info-soft px-2 text-xs font-medium text-info-ink">{soon}</span> : null}
+              <StatusChip m={m} now={now} hideImplied />
+              {tasks ? <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-success-soft px-2 text-xs font-medium text-success-ink">{tasks}</span> : null}
             </span>
           </span>
         </Link>
-        {m.attendees.length ? (
-          <span
-            className="hidden shrink-0 items-center md:flex"
-            role="img"
-            aria-label={`${m.attendeeCount} attendee${m.attendeeCount === 1 ? "" : "s"}`}
-          >
-            {m.attendees.map((a, n) => (
-              <span
-                key={`${a.userId ?? a.name}${n}`}
-                title={a.name}
-                className="-ml-1.5 rounded-full ring-2 ring-canvas first:ml-0"
-              >
-                <Avatar name={a.name} />
-              </span>
-            ))}
-            {more > 0 ? (
-              <span className="num ml-1.5 text-xs text-ink-3">+{more}</span>
-            ) : null}
-          </span>
-        ) : null}
-        <StatusChip m={m} now={now} className="max-sm:hidden" />
-        <span className="flex shrink-0 justify-end">
-          {join ? (
-            <Button
-              asChild
-              size="sm"
-              variant={m.status === "scheduled" ? "secondary" : "primary"}
-              className="shrink-0"
-            >
-              <a
-                href={m.joinUrl!}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`Join ${title}`}
-              >
-                {m.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[m.platform]} size={16} decorative /> : <IconVideo size={14} />}
-                Join
-              </a>
-            </Button>
-          ) : null}
+        <span className="flex shrink-0 flex-col items-end gap-0.5 max-md:hidden">
+          <AvatarStack people={m.attendees} total={m.attendeeCount} ring="ring-surface" />
+          {replies ? <span className="num text-sm text-ink-3">{replies}</span> : null}
         </span>
+        {joinButton}
       </div>
+      {!planned && m.overview ? <p className="line-clamp-1 pl-4 text-base text-ink-2 sm:pl-[120px]">{m.overview}</p> : null}
     </li>
   );
 }

@@ -34,24 +34,39 @@ function nextSlot(now: Date, timeZone: string) {
   return { day: dayKey(at, timeZone), time };
 }
 
-export function ScheduleDialog({ open, onOpenChange, startContext, platform, onPlatform, onScheduled, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (o: boolean) => void; startContext?: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void; onScheduled: (message: string) => void }) {
+/** `prefill`: a start and end (instants) the dialog opens with, e.g. from an empty slot on the Calendar (7.4); the length is the nearest choice below. */
+export type SchedulePrefill = { start: string; end: string };
+
+/** The prefilled start as day and time in the zone. */
+function prefillSlot(p: SchedulePrefill, timeZone: string) {
+  const at = new Date(p.start);
+  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(at);
+  return { day: dayKey(at, timeZone), time };
+}
+/** The longest listed length that fits the prefilled span (30 when it is shorter than 15 minutes or unreadable). */
+function lengthFor(p: SchedulePrefill) {
+  const min = (Date.parse(p.end) - Date.parse(p.start)) / 60_000;
+  return [...LENGTHS].reverse().find((n) => n <= min) ?? 30;
+}
+
+export function ScheduleDialog({ open, onOpenChange, startContext, platform, onPlatform, onScheduled, prefill, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (o: boolean) => void; startContext?: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void; onScheduled: (message: string) => void; prefill?: SchedulePrefill | null }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Schedule a meeting" className="max-w-xl">
-      <ScheduleForm {...ctx} startContext={startContext ?? null} platform={platform} onPlatform={onPlatform} onDone={(m) => (onOpenChange(false), onScheduled(m))} />
+      <ScheduleForm {...ctx} prefill={prefill ?? null} startContext={startContext ?? null} platform={platform} onPlatform={onPlatform} onDone={(m) => (onOpenChange(false), onScheduled(m))} />
     </Dialog>
   );
 }
 
-function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspaces, notetaker, startContext, platform, onPlatform, onDone }: MeetingFormContext & { startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void; onDone: (message: string) => void }) {
+function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspaces, notetaker, startContext, platform, onPlatform, onDone, prefill }: MeetingFormContext & { prefill: SchedulePrefill | null; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void; onDone: (message: string) => void }) {
   const now = useMemo(() => new Date(), []);
   const today = dayKey(now, timeZone);
   const ids = useId();
   const [title, setTitle] = useState("");
   const [context, setContext] = useState<ContextValue>(startContext?.type === "teamspace" ? { type: "teamspace", id: startContext.id, name: startContext.name } : startContext?.type === "page" ? { type: "page", id: startContext.id, title: startContext.name } : { type: "personal" });
-  const slot = useMemo(() => nextSlot(now, timeZone), [now, timeZone]);
+  const slot = useMemo(() => (prefill && !Number.isNaN(Date.parse(prefill.start)) ? prefillSlot(prefill, timeZone) : nextSlot(now, timeZone)), [now, timeZone, prefill]);
   const [date, setDate] = useState(slot.day);
   const [time, setTime] = useState(slot.time);
-  const [minutes, setMinutes] = useState(30);
+  const [minutes, setMinutes] = useState(() => (prefill ? lengthFor(prefill) : 30));
   const [attendees, setAttendees] = useState<Attendee[]>(() => attendeesFor(templates[0], people));
   const [clients, setClients] = useState<string[]>([]);
   const [agenda, setAgenda] = useState("");

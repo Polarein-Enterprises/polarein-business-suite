@@ -20,6 +20,7 @@ import {
   pgTable,
   primaryKey,
   text,
+  time,
   timestamp,
   uniqueIndex,
   uuid,
@@ -463,6 +464,8 @@ export const pageShares = pgTable(
     pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     teamspaceId: uuid("teamspace_id").references(() => teamspaces.id, { onDelete: "cascade" }),
+    /** 7.3: a meeting shared with an organisation team (group); its members get the share while they are in it. */
+    teamId: uuid("team_id").references(() => teams.id, { onDelete: "cascade" }),
     level: pageLevel("level").notNull(),
     createdBy: uuid("created_by").notNull().references(() => users.id),
     createdAt: createdAt(),
@@ -472,10 +475,12 @@ export const pageShares = pgTable(
     workspaceWide: boolean("workspace_wide").notNull().default(false),
   },
   (t) => [
-    check("page_shares_one_principal", sql`(${t.userId} is not null)::int + (${t.teamspaceId} is not null)::int + ${t.workspaceWide}::int = 1`),
+    check("page_shares_one_principal", sql`(${t.userId} is not null)::int + (${t.teamspaceId} is not null)::int + (${t.teamId} is not null)::int + ${t.workspaceWide}::int = 1`),
     uniqueIndex("page_shares_workspace").on(t.pageId).where(sql`${t.workspaceWide}`),
     uniqueIndex("page_shares_user").on(t.pageId, t.userId),
     uniqueIndex("page_shares_teamspace").on(t.pageId, t.teamspaceId),
+    uniqueIndex("page_shares_team").on(t.pageId, t.teamId),
+    index("page_shares_team_id").on(t.teamId),
     index("page_shares_user_id").on(t.userId),
   ],
 );
@@ -1428,4 +1433,234 @@ export const userConnections = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex("user_connections_user_provider").on(t.userId, t.provider), index("user_connections_ws").on(t.workspaceId, t.provider), check("user_connections_provider", inList(t.provider, ["google", "zoom", "microsoft", "webex"])), check("user_connections_status", inList(t.status, ["connected", "expired", "revoked", "error"]))],
+);
+
+/* 7.4 Calendar (docs/migrations/7.4-calendar.sql). Text + CHECK like 7.3; the migration holds every constraint, the ones below are the ones worth reading next to the columns. */
+const CAL_COLOURS = ["gray", "blue", "pink", "olive", "teal", "green", "amber", "red", "purple", "orange"] as const;
+export type CalendarColour = (typeof CAL_COLOURS)[number];
+export type CalendarAttendee = { email: string; name?: string; response?: string; optional?: boolean; organizer?: boolean; self?: boolean; resource?: boolean };
+
+/** One Google calendar a person can see, with its sync position. connection_id is user_connections.id. */
+export const googleCalendars = pgTable(
+  "google_calendars",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    connectionId: uuid("connection_id").notNull().references(() => userConnections.id, { onDelete: "cascade" }),
+    googleId: text("google_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    timeZone: text("time_zone").notNull().default("Asia/Kolkata"),
+    googleColour: text("google_colour").notNull().default("#4285F4"),
+    colourOverride: text("colour_override").$type<CalendarColour>(),
+    accessRole: text("access_role").notNull().$type<"owner" | "writer" | "reader" | "free_busy_reader">(),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    isShown: boolean("is_shown").notNull().default(false),
+    isPushCalendar: boolean("is_push_calendar").notNull().default(false),
+    syncToken: text("sync_token"),
+    windowStart: timestamp("window_start", { withTimezone: true }),
+    windowEnd: timestamp("window_end", { withTimezone: true }),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    syncState: text("sync_state").notNull().default("never").$type<"never" | "ok" | "error">(),
+    syncError: text("sync_error"),
+    watchChannelId: uuid("watch_channel_id").unique(),
+    watchResourceId: text("watch_resource_id"),
+    watchExpiresAt: timestamp("watch_expires_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("google_calendars_user_google").on(t.userId, t.googleId),
+    index("google_calendars_shown_synced").on(t.isShown, t.lastSyncedAt).where(sql`${t.deletedAt} is null`),
+    index("google_calendars_watch_expires").on(t.watchExpiresAt),
+    check("google_calendars_role", inList(t.accessRole, ["owner", "writer", "reader", "free_busy_reader"])),
+    check("google_calendars_colour", sql`${t.colourOverride} is null or ${inList(t.colourOverride, CAL_COLOURS)}`),
+    check("google_calendars_sync_state", inList(t.syncState, ["never", "ok", "error"])),
+    check("google_calendars_push_hidden", sql`not ${t.isPushCalendar} or not ${t.isShown}`),
+  ],
+);
+
+/** The cached copy of Google events; a repeating event is one row per occurrence. All-day events are drawn by start_date/end_date (end exclusive). */
+export const calendarEvents = pgTable(
+  "calendar_events",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    calendarId: uuid("calendar_id").notNull().references(() => googleCalendars.id, { onDelete: "cascade" }),
+    googleEventId: text("google_event_id").notNull(),
+    icalUid: text("ical_uid"),
+    recurringEventId: text("recurring_event_id"),
+    title: text("title").notNull().default(""),
+    description: text("description"),
+    location: text("location"),
+    isAllDay: boolean("is_all_day").notNull().default(false),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    startDate: date("start_date"),
+    endDate: date("end_date"),
+    timeZone: text("time_zone").notNull(),
+    status: text("status").notNull().default("confirmed").$type<"confirmed" | "tentative">(),
+    myResponse: text("my_response").notNull().default("none").$type<"none" | "needs_action" | "accepted" | "declined" | "tentative">(),
+    attendees: jsonb("attendees").$type<CalendarAttendee[]>().notNull().default([]),
+    organizerEmail: text("organizer_email"),
+    creatorEmail: text("creator_email"),
+    conferenceUrl: text("conference_url"),
+    htmlLink: text("html_link").notNull(),
+    visibility: text("visibility").notNull().default("default"),
+    colorId: text("color_id"),
+    canEdit: boolean("can_edit").notNull().default(false),
+    createdInApp: boolean("created_in_app").notNull().default(false),
+    etag: text("etag").notNull(),
+    googleUpdatedAt: timestamp("google_updated_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("calendar_events_calendar_google").on(t.calendarId, t.googleEventId),
+    index("calendar_events_ical_uid").on(t.icalUid),
+    index("calendar_events_series").on(t.calendarId, t.recurringEventId),
+    index("calendar_events_range").on(t.calendarId, t.startsAt, t.endsAt).where(sql`${t.deletedAt} is null`),
+    check("calendar_events_range_ok", sql`${t.endsAt} >= ${t.startsAt}`),
+    check("calendar_events_all_day", sql`not ${t.isAllDay} or (${t.startDate} is not null and ${t.endDate} is not null)`),
+    check("calendar_events_status", inList(t.status, ["confirmed", "tentative"])),
+    check("calendar_events_response", inList(t.myResponse, ["none", "needs_action", "accepted", "declined", "tentative"])),
+  ],
+);
+
+/** The firm's shared Google calendars that table dates are pushed to (Admin only). owner_connection_id is user_connections.id. */
+export const calendarPushCalendars = pgTable(
+  "calendar_push_calendars",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    name: text("name").notNull(),
+    googleId: text("google_id").notNull(),
+    ownerConnectionId: uuid("owner_connection_id").references(() => userConnections.id, { onDelete: "set null" }),
+    timeZone: text("time_zone").notNull().default("Asia/Kolkata"),
+    shareMode: text("share_mode").notNull().default("domain").$type<"domain" | "people">(),
+    sharedWithEmails: text("shared_with_emails").array().notNull().default(sql`'{}'::text[]`),
+    status: text("status").notNull().default("active").$type<"active" | "owner_lost" | "error" | "missing_in_google">(),
+    statusReason: text("status_reason"),
+    lastReconciledAt: timestamp("last_reconciled_at", { withTimezone: true }),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("calendar_push_calendars_ws_google").on(t.workspaceId, t.googleId),
+    check("calendar_push_calendars_share", inList(t.shareMode, ["domain", "people"])),
+    check("calendar_push_calendars_status", inList(t.status, ["active", "owner_lost", "error", "missing_in_google"])),
+  ],
+);
+
+/** A table (or saved view) switched on for the calendar and/or pushed. No foreign keys on table_id, view_id and the field ids: a deleted field leaves a broken source to fix. */
+export const calendarSources = pgTable(
+  "calendar_sources",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    kind: text("kind").notNull().default("table").$type<"table" | "view">(),
+    /** The database page id. */
+    tableId: uuid("table_id").notNull(),
+    /** database_views.id */
+    viewId: uuid("view_id"),
+    /** database_props.id */
+    dateFieldId: uuid("date_field_id").notNull(),
+    endDateFieldId: uuid("end_date_field_id"),
+    name: text("name").notNull(),
+    colour: text("colour").notNull().default("blue").$type<CalendarColour>(),
+    showOnCalendar: boolean("show_on_calendar").notNull().default(true),
+    pushEnabled: boolean("push_enabled").notNull().default(false),
+    pushCalendarId: uuid("push_calendar_id").references(() => calendarPushCalendars.id, { onDelete: "set null" }),
+    pushTitleMode: text("push_title_mode").notNull().default("table_and_row").$type<"row_title" | "table_and_row" | "busy_only">(),
+    pushStatus: text("push_status").notNull().default("off").$type<"off" | "backfilling" | "active" | "paused" | "error">(),
+    pushStatusReason: text("push_status_reason"),
+    pushLastRunAt: timestamp("push_last_run_at", { withTimezone: true }),
+    status: text("status").notNull().default("ok").$type<"ok" | "broken">(),
+    statusReason: text("status_reason"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    updatedBy: uuid("updated_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("calendar_sources_table").on(t.tableId),
+    uniqueIndex("calendar_sources_unique").on(t.tableId, t.dateFieldId, sql`coalesce(${t.viewId}, '00000000-0000-0000-0000-000000000000'::uuid)`).where(sql`${t.deletedAt} is null`),
+    check("calendar_sources_kind", inList(t.kind, ["table", "view"])),
+    check("calendar_sources_view", sql`(${t.kind} = 'view') = (${t.viewId} is not null)`),
+    check("calendar_sources_colour", inList(t.colour, CAL_COLOURS)),
+    check("calendar_sources_push", sql`not ${t.pushEnabled} or ${t.pushCalendarId} is not null`),
+    check("calendar_sources_title_mode", inList(t.pushTitleMode, ["row_title", "table_and_row", "busy_only"])),
+    check("calendar_sources_push_status", inList(t.pushStatus, ["off", "backfilling", "active", "paused", "error"])),
+    check("calendar_sources_status", inList(t.status, ["ok", "broken"])),
+  ],
+);
+
+/** One pushed table row and its Google event. row_id has no foreign key, on purpose (the item outlives the row until its event is deleted). */
+export const calendarPushItems = pgTable(
+  "calendar_push_items",
+  {
+    id: id(),
+    sourceId: uuid("source_id").notNull().references(() => calendarSources.id, { onDelete: "cascade" }),
+    rowId: uuid("row_id").notNull(),
+    pushCalendarId: uuid("push_calendar_id").notNull().references(() => calendarPushCalendars.id),
+    googleEventId: text("google_event_id").notNull(),
+    status: text("status").notNull().default("pending").$type<"pending" | "synced" | "error" | "removed">(),
+    payloadHash: text("payload_hash"),
+    attempts: smallint("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    lastPushedAt: timestamp("last_pushed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("calendar_push_items_source_row").on(t.sourceId, t.rowId),
+    index("calendar_push_items_status").on(t.status, t.nextAttemptAt),
+    check("calendar_push_items_status_ok", inList(t.status, ["pending", "synced", "error", "removed"])),
+  ],
+);
+
+/** One row per person: calendar page settings. */
+export const calendarPrefs = pgTable(
+  "calendar_prefs",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+    defaultView: text("default_view").notNull().default("week").$type<"day" | "week" | "month" | "agenda">(),
+    weekStartsOn: smallint("week_starts_on").notNull().default(1),
+    showWeekends: boolean("show_weekends").notNull().default(true),
+    showDeclined: boolean("show_declined").notNull().default(false),
+    hiddenSourceIds: uuid("hidden_source_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    secondaryTimezone: text("secondary_timezone"),
+    defaultEventCalendarId: uuid("default_event_calendar_id").references(() => googleCalendars.id, { onDelete: "set null" }),
+    defaultAddMeet: boolean("default_add_meet").notNull().default(true),
+    defaultDurationMin: smallint("default_duration_min").notNull().default(30),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [check("calendar_prefs_view", inList(t.defaultView, ["day", "week", "month", "agenda"])), check("calendar_prefs_week", sql`${t.weekStartsOn} in (0, 1)`), check("calendar_prefs_duration", sql`${t.defaultDurationMin} in (15, 30, 45, 60, 90, 120)`)],
+);
+
+/** The hours a person is available, one row per weekday (0 Sunday to 6 Saturday), in their own time zone. */
+export const calendarWorkingHours = pgTable(
+  "calendar_working_hours",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    weekday: smallint("weekday").notNull(),
+    isWorking: boolean("is_working").notNull().default(true),
+    startTime: time("start_time").notNull().default("10:00"),
+    endTime: time("end_time").notNull().default("18:30"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("calendar_working_hours_user_day").on(t.userId, t.weekday), check("calendar_working_hours_weekday", sql`${t.weekday} between 0 and 6`), check("calendar_working_hours_range", sql`${t.endTime} > ${t.startTime}`)],
 );

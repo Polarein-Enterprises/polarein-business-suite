@@ -1,0 +1,342 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
+import { useCalendarController } from "@fullcalendar/react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Button, IconButton } from "@/components/ui/Button";
+import { IconRefresh } from "@/components/ui/icons";
+import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
+import { ServiceLogo } from "@/components/ui/ServiceLogo";
+import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
+import { cx } from "@/components/ui/cx";
+import type { ItemRef, MoveInput, NewItemDraft, Range } from "@/lib/calendar/contracts";
+import { toInstant, wallIn } from "@/lib/calendar/zones";
+import { isMac, isTyping, shortcutFor, type ShortcutId } from "@/lib/shortcuts";
+import { zonedToUtc } from "@/lib/reminders";
+import { refreshCalendarNowAction, updateCalendarPrefsAction } from "@/server/calendar-actions";
+import type { CalendarPrefs, CalendarSetup } from "@/server/calendar/range";
+import type { CalendarView, MovedItem, SelectedRange } from "./CalendarGrid";
+import type { CalendarItemData } from "./CalendarItem";
+import { CalendarHeader } from "./CalendarHeader";
+import { EventDialog } from "./EventDialog";
+import { EventDrawer, ScopeDialog } from "./EventDrawer";
+import { GoogleCalendarList } from "./GoogleCalendarList";
+import { MiniMonth } from "./MiniMonth";
+import { PhoneAgenda } from "./PhoneAgenda";
+import { QuickCreate } from "./QuickCreate";
+import { ScheduleDialog } from "@/components/meetings/start/ScheduleDialog";
+import { usePlatformChoice } from "@/components/meetings/start/PlatformPicker";
+import type { MeetingFormContext } from "@/components/meetings/start/StartDialog";
+import { RowDrawer } from "./RowDrawer";
+import { SettingsMenu } from "./SettingsMenu";
+import { SourceList } from "./SourceList";
+import { StatusLine } from "./StatusLine";
+import { useEventDrag } from "./useEventDrag";
+import { useRowDrag } from "./useRowDrag";
+import { useCalendarRange } from "./useCalendarRange";
+
+// The grid reads "now" and the time zone in the browser, so it is drawn on the client only (no server markup to mismatch).
+const CalendarGrid = dynamic(() => import("./CalendarGrid").then((m) => m.CalendarGrid), { ssr: false, loading: () => <GridSkeleton /> });
+
+const VIEW_TYPE: Record<CalendarView, string> = { day: "timeGridDay", week: "timeGridWeek", month: "dayGridMonth", agenda: "listWeek" };
+const DAY = 86_400_000;
+const CONNECT = "/api/connections/google?return=/calendar";
+
+function GridSkeleton() {
+  return (
+    <SkeletonGroup label="Loading calendar" className="flex h-full flex-col gap-2 p-2">
+      <Skeleton className="h-10 w-full" />
+      {Array.from({ length: 6 }, (_, i) => (
+        <div key={i} className="flex gap-2">
+          <Skeleton className="h-16 w-12" />
+          <Skeleton className="h-16 flex-1" style={{ opacity: 1 - i * 0.12 }} />
+        </div>
+      ))}
+    </SkeletonGroup>
+  );
+}
+
+/** True under 768px (the phone agenda replaces the grid); false on the server. */
+function usePhone() {
+  return useSyncExternalStore(
+    (cb) => {
+      const q = window.matchMedia("(max-width: 767px)");
+      q.addEventListener("change", cb);
+      return () => q.removeEventListener("change", cb);
+    },
+    () => window.matchMedia("(max-width: 767px)").matches,
+    () => false,
+  );
+}
+
+/** The next free half hour as a draft, 30 minutes long. */
+function nextSlot(tz: string): NewItemDraft {
+  const now = wallIn(new Date(), tz);
+  const [h, m] = now.time.split(":").map(Number);
+  const mins = m < 30 ? h * 60 + 30 : (h + 1) * 60;
+  const date = mins >= 1440 ? new Date(Date.parse(`${now.date}T00:00:00Z`) + DAY).toISOString().slice(0, 10) : now.date;
+  const t = mins % 1440;
+  const start = zonedToUtc(`${date}T${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`, tz) ?? new Date();
+  return { kind: "event", title: "", start: start.toISOString(), end: new Date(start.getTime() + 30 * 60_000).toISOString(), allDay: false };
+}
+
+const norm = (s: string, allDay: boolean) => (allDay ? s.slice(0, 10) : new Date(s).toISOString());
+
+export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; meetingContext: MeetingFormContext }) {
+  const timeZone = setup.timeZone;
+  const router = useRouter();
+  const controller = useCalendarController();
+  const phone = usePhone();
+  const toast = useUndo(8000);
+  const [prefs, setPrefs] = useState<CalendarPrefs>(setup.prefs);
+  const [view, setView] = useState<CalendarView>(setup.prefs.defaultView);
+  const [title, setTitle] = useState("");
+  const [range, setRange] = useState<Range | null>(null);
+  const [anchorDate, setAnchorDate] = useState(() => wallIn(new Date(), timeZone).date);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const { data, loading, error, refetch } = useCalendarRange(range);
+  const newRef = useRef<HTMLButtonElement>(null);
+
+  const [quick, setQuick] = useState<{ draft: NewItemDraft; anchor: { x: number; y: number } } | null>(null);
+  const [dialog, setDialog] = useState<NewItemDraft | null>(null);
+  const [openEvent, setOpenEvent] = useState<Extract<ItemRef, { type: "event" }> | null>(null);
+  const [openRow, setOpenRow] = useState<Extract<ItemRef, { type: "row" }> | null>(null);
+  const [meeting, setMeeting] = useState<NewItemDraft | null>(null);
+  const [platform, setPlatform] = usePlatformChoice(meetingContext.defaultPlatform);
+
+  const items = useMemo(() => data?.items ?? [], [data]);
+  const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+
+  // Phone: no grid, so no datesSet; the agenda asks for ranges itself, and starts with a fortnight around today.
+  useEffect(() => {
+    if (!phone || range) return;
+    const today = wallIn(new Date(), timeZone).date;
+    const day = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+    setRange({ from: toInstant(day(-3), timeZone), to: toInstant(day(18), timeZone) });
+  }, [phone, range, timeZone]);
+
+  const savePrefs = useCallback(async (patch: Partial<CalendarPrefs>) => {
+    setPrefs((p) => ({ ...p, ...patch }));
+    const r = await updateCalendarPrefsAction(patch);
+    if (!r.ok) setNotice(r.error);
+  }, []);
+
+  const changeView = useCallback(
+    (v: CalendarView) => {
+      setView(v);
+      controller.changeView(VIEW_TYPE[v]);
+      void savePrefs({ defaultView: v }); // the last view is the default view (decision 11)
+    },
+    [controller, savePrefs],
+  );
+  const gotoDate = useCallback((d: string) => { controller.gotoDate(d); setAnchorDate(d); }, [controller]);
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    const r = await refreshCalendarNowAction();
+    if (!r.ok) setNotice(r.error);
+    await refetch();
+    setRefreshing(false);
+  }, [refetch]);
+
+  const openNew = useCallback((draft?: NewItemDraft, at?: { x: number; y: number }) => {
+    const b = newRef.current?.getBoundingClientRect();
+    setQuick({ draft: draft ?? nextSlot(timeZone), anchor: at ?? { x: b ? b.right - 372 : 200, y: b ? b.bottom + 8 : 120 } });
+  }, [timeZone]);
+
+  // Keys (registered in src/lib/shortcuts.ts); never while typing or while a dialog is open.
+  useEffect(() => {
+    const mac = isMac();
+    const on = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || isTyping(e.target) || document.querySelector('[role="dialog"]')) return;
+      const id = shortcutFor(e, mac) as ShortcutId | undefined;
+      if (!id?.startsWith("cal")) return;
+      e.preventDefault();
+      const run: Partial<Record<ShortcutId, () => void>> = {
+        calDay: () => changeView("day"),
+        calWeek: () => changeView("week"),
+        calMonth: () => changeView("month"),
+        calAgenda: () => changeView("agenda"),
+        calToday: () => controller.today(),
+        calNew: () => openNew(),
+        calNext: () => controller.next(),
+        calPrev: () => controller.prev(),
+      };
+      run[id]?.();
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [changeView, controller, openNew]);
+
+  // ⌘K links: ?view=day|week|month|agenda, ?date=YYYY-MM-DD, ?new=1. Applied once the grid is up, then dropped from the URL.
+  const linked = useRef(false);
+  useEffect(() => {
+    if (!range || linked.current) return;
+    linked.current = true;
+    const q = new URLSearchParams(window.location.search);
+    if (![...q.keys()].some((k) => ["view", "date", "new"].includes(k))) return;
+    const v = q.get("view");
+    if (v === "day" || v === "week" || v === "month" || v === "agenda") changeView(v);
+    const d = q.get("date");
+    if (d && /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d)) gotoDate(d);
+    if (q.get("new") === "1") openNew();
+    window.history.replaceState(null, "", window.location.pathname);
+  }, [range, changeView, gotoDate, openNew]);
+
+  const onSelect = (r: SelectedRange) => {
+    const allDay = r.allDay;
+    const start = allDay ? r.start.slice(0, 10) : new Date(r.start).toISOString();
+    const end = allDay ? r.end.slice(0, 10) : new Date(r.end).toISOString();
+    openNew({ kind: "event", title: "", start, end, allDay }, r.x !== undefined && r.y !== undefined ? { x: Math.min(r.x + 12, window.innerWidth - 390), y: Math.min(r.y, window.innerHeight - 320) } : undefined);
+  };
+
+  const open = (item: CalendarItemData) => {
+    const ref = item.ref;
+    if (!ref) return;
+    if (ref.type === "event") setOpenEvent(ref);
+    else if (ref.type === "row") setOpenRow(ref);
+    else if (ref.type === "meeting") router.push(`/meetings/${ref.meetingId}`);
+  };
+
+  // Events: useEventDrag saves, asks This/All for a repeating one, and shows the one Undo toast. The grid keeps the dropped
+  // position; a refusal or Cancel calls revert.
+  const drag = useEventDrag({ say: toast.show, onChanged: () => void refetch() });
+
+  // Table rows: useRowDrag saves, springs back on failure and offers Undo through the same toast.
+  const rows = useRowDrag({ items, timeZone, onChanged: () => void refetch(), say: toast.show });
+
+  const onMove = (m: MovedItem) => {
+    const item = byId.get(m.id);
+    const ref = item?.ref;
+    if (!item || !ref) return m.revert();
+    if (ref.type === "row") return void rows.drag(m);
+    if (ref.type !== "event") return m.revert();
+    const move: MoveInput = { start: norm(m.start, m.allDay), end: m.end ? norm(m.end, m.allDay) : null, allDay: m.allDay, previous: { start: norm(item.start, item.allDay), end: item.end ? norm(item.end, item.allDay) : null, allDay: item.allDay } };
+    drag.run(ref, move, m.revert);
+  };
+
+  const connection = data?.connection ?? setup.connection;
+  const firstSync = connection === "ok" && !setup.hasCalendars && !data?.syncedAt && (data?.calendars.length ?? 0) === 0;
+  const empty = !!data && !loading && data.items.length === 0;
+  const showGridSkeleton = !data && !error;
+
+  const panel = (
+    <>
+      <MiniMonth date={anchorDate} view={view} weekStartsOn={prefs.weekStartsOn} timeZone={timeZone} onPick={(d) => { gotoDate(d); setPanelOpen(false); }} />
+      <SourceList statuses={data?.sources ?? []} onChanged={refetch} />
+      <GoogleCalendarList onChanged={refetch} />
+      <div className="mt-auto">
+        <StatusLine syncedAt={data?.syncedAt ?? null} calendars={data?.calendars ?? []} sources={data?.sources ?? []} connection={connection} />
+      </div>
+    </>
+  );
+
+  return (
+    <div data-page-width="full" className="flex h-[calc(100dvh-7.5rem)] min-h-[520px] flex-col gap-3">
+      {phone ? null : <CalendarHeader
+        title={title}
+        view={view}
+        timeZone={timeZone}
+        refreshing={refreshing}
+        panelOpen={panelOpen}
+        newRef={newRef}
+        settings={<SettingsMenu prefs={prefs} onChange={savePrefs} />}
+        onToday={() => controller.today()}
+        onPrev={() => controller.prev()}
+        onNext={() => controller.next()}
+        onView={changeView}
+        onScope={(s) => s === "team" && router.push("/calendar/team")}
+        onRefresh={refresh}
+        onPanel={() => setPanelOpen((o) => !o)}
+        onNew={() => openNew()}
+      />}
+      {connection === "reconnect" ? (
+        <div role="status" className="flex items-center gap-3 rounded-md bg-warning-soft px-3 py-2 text-sm text-ink">
+          <span className="flex-1">Reconnect Google to refresh your events.</span>
+          <Button size="sm" asChild><a href={CONNECT}>Reconnect</a></Button>
+        </div>
+      ) : null}
+      {connection === "none" ? (
+        <div className="flex items-center gap-3 rounded-md bg-surface px-3 py-2.5 text-sm text-ink">
+          <ServiceLogo id="google_calendar" size={20} decorative />
+          <span className="flex-1">Connect your Google account to see your events.</span>
+          <Button size="sm" variant="primary" asChild><a href={CONNECT}>Connect Google</a></Button>
+        </div>
+      ) : null}
+      {data?.truncated ? <p role="status" className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">Showing the first {2000} items of this range. Pick a shorter range to see everything.</p> : null}
+      {notice ? (
+        <p role="alert" className="flex items-center gap-3 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger-ink">
+          <span className="flex-1">{notice}</span>
+          <button type="button" className="font-medium underline" onClick={() => setNotice(null)}>Dismiss</button>
+        </p>
+      ) : null}
+      {error && !data ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
+      <div className="relative flex min-h-0 flex-1 gap-4">
+        <aside aria-label="Calendar panel" className={cx("w-[248px] shrink-0 flex-col gap-4 overflow-y-auto min-[1100px]:static min-[1100px]:flex min-[1100px]:p-0 min-[1100px]:shadow-none", panelOpen ? "absolute inset-y-0 left-0 z-20 flex rounded-md bg-canvas p-3 shadow-md" : "hidden", phone && "hidden")}>
+          {panel}
+        </aside>
+        <div className={cx("relative min-h-0 min-w-0 flex-1", connection === "reconnect" && "pbs-cal-stale")}>
+          {phone ? (
+            <PhoneAgenda items={items} timeZone={timeZone} onOpen={open} onCreate={() => openNew()} onRefresh={refresh} refreshing={refreshing} settings={<SettingsMenu prefs={prefs} onChange={savePrefs} />} onRange={(from, to) => setRange({ from, to })} />
+          ) : (
+            <>
+              <CalendarGrid
+                controller={controller}
+                items={items}
+                view={setup.prefs.defaultView}
+                timeZone={timeZone}
+                key={timeZone}
+                firstDay={prefs.weekStartsOn}
+                weekends={prefs.showWeekends}
+                businessHours={setup.workingHours.filter((d) => d.isWorking).map((d) => ({ daysOfWeek: [d.weekday], startTime: d.startTime, endTime: d.endTime }))}
+                secondZone={prefs.secondaryTimezone}
+                refDate={anchorDate}
+                editable
+                onRange={(r) => {
+                  setTitle(r.title);
+                  setView(r.view);
+                  const from = toInstant(r.start, timeZone);
+                  const to = toInstant(r.end, timeZone);
+                  setRange({ from, to });
+                  // The anchor is the first day shown (the middle of a month, so the mini month names the right month).
+                  const first = (r.start.length === 10 ? r.start : wallIn(new Date(from), timeZone).date);
+                  setAnchorDate(r.view === "month" ? new Date(Date.parse(`${first}T00:00:00Z`) + 14 * DAY).toISOString().slice(0, 10) : first);
+                }}
+                onSelect={onSelect}
+                onItemClick={(id) => { const i = byId.get(id); if (i) open(i); }}
+                onItemMove={onMove}
+                onItemResize={onMove}
+              />
+              {showGridSkeleton ? <div className="absolute inset-0 bg-canvas"><GridSkeleton /></div> : null}
+              {firstSync ? <p className="absolute inset-x-0 top-24 text-center text-sm text-ink-3">Connecting to Google Calendar…</p> : null}
+              {empty && !firstSync ? (
+                <div className="pointer-events-none absolute inset-x-0 top-1/3 flex flex-col items-center gap-2 text-center">
+                  <p className="text-md font-medium text-ink">Nothing scheduled</p>
+                  {connection === "none" ? <a href={CONNECT} className="pointer-events-auto text-sm font-medium text-accent-text hover:underline">Connect a Google calendar</a> : null}
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      </div>
+      <UndoStatus status={toast.status} toast />
+      <QuickCreate draft={quick?.draft ?? null} anchor={quick?.anchor ?? null} timeZone={timeZone} onClose={() => setQuick(null)} onSaved={() => { setQuick(null); void refetch(); }} onMore={(d) => { setQuick(null); if (d.kind === "meeting") setMeeting(d); else setDialog(d); }} />
+      <EventDialog draft={dialog} timeZone={timeZone} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); void refetch(); }} />
+      <EventDrawer item={openEvent} timeZone={timeZone} onClose={() => setOpenEvent(null)} onChanged={() => void refetch()} />
+      <RowDrawer item={openRow} timeZone={timeZone} onClose={() => setOpenRow(null)} onChanged={() => void refetch()} />
+      <ScopeDialog open={drag.pending !== null} onChoose={drag.choose} onCancel={drag.cancel} />
+      <ScheduleDialog
+        {...meetingContext}
+        open={meeting !== null}
+        onOpenChange={(o) => !o && setMeeting(null)}
+        platform={platform}
+        onPlatform={setPlatform}
+        prefill={meeting ? { start: meeting.start, end: meeting.end } : null}
+        onScheduled={(m) => { toast.show(m); void refetch(); }}
+      />
+    </div>
+  );
+}

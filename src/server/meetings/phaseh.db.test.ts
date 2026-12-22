@@ -5,10 +5,15 @@
  * pnpm tsx --env-file=.env --test src/server/meetings/phaseh.db.test.ts
  */
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { eq, inArray, sql } from "drizzle-orm";
 
 const skip = !process.env.DATABASE_URL;
+// "server-only" throws outside Next's server build (the integrations module imports it); stub it for this file, as the other server tests do.
+const req = createRequire(import.meta.url);
+const so = req.resolve("server-only");
+req.cache[so] = { id: so, filename: so, loaded: true, exports: {} } as never;
 delete process.env.ANTHROPIC_BASE_URL; // the stub answers the default address
 delete process.env.ANTHROPIC_API_KEY;
 after(async () => {

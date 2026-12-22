@@ -7,7 +7,7 @@ export const SHORTCUTS_EVENT = "pbs:shortcuts";
 /** Opens the command palette without a keyboard (the phone top bar's search button). Here, not in CommandPalette, so the Shell can fire it without loading the palette. */
 export const PALETTE_EVENT = "pbs:palette";
 
-export const GROUPS = ["General", "Page", "Editor"] as const;
+export const GROUPS = ["General", "Page", "Calendar", "Editor"] as const;
 export type Shortcut = { id: string; keys: string; alt?: string; label: string; group: (typeof GROUPS)[number] };
 
 export const SHORTCUTS = [
@@ -23,6 +23,15 @@ export const SHORTCUTS = [
   { id: "copyLink", keys: "Mod+L", label: "Copy link to the page", group: "Page" },
   { id: "comments", keys: "Mod+Shift+M", label: "Comment on the selected text; with nothing selected, show or hide comments", group: "Page" },
   { id: "present", keys: "Mod+Shift+P", alt: "Mod+Alt+P", label: "Present", group: "Page" },
+  // Calendar page (7.4): bare keys, only while no text field has focus; handled by CalendarPage, not the global handler.
+  { id: "calDay", keys: "D", label: "Calendar: Day view", group: "Calendar" },
+  { id: "calWeek", keys: "W", label: "Calendar: Week view", group: "Calendar" },
+  { id: "calMonth", keys: "M", label: "Calendar: Month view", group: "Calendar" },
+  { id: "calAgenda", keys: "A", label: "Calendar: Agenda view", group: "Calendar" },
+  { id: "calToday", keys: "T", label: "Calendar: Today", group: "Calendar" },
+  { id: "calNew", keys: "N", alt: "C", label: "Calendar: New event", group: "Calendar" },
+  { id: "calNext", keys: "ArrowRight", alt: "J", label: "Calendar: Next range", group: "Calendar" },
+  { id: "calPrev", keys: "ArrowLeft", alt: "K", label: "Calendar: Previous range", group: "Calendar" },
   { id: "slash", keys: "/", label: "Insert a block", group: "Editor" },
   { id: "bold", keys: "Mod+B", label: "Bold", group: "Editor" },
   { id: "italic", keys: "Mod+I", label: "Italic", group: "Editor" },
@@ -79,7 +88,7 @@ export function matches(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctr
 /* Per-person overrides (users.settings["keys.shortcuts"], src/server/shortcut-actions.ts). Only the ones PBS handles itself can change; the editor's are BlockNote's. */
 export const SHORTCUTS_KEY = "keys.shortcuts";
 export const SHORTCUTS_CHANGED = "pbs:shortcuts-changed";
-export const EDITABLE: readonly ShortcutId[] = ["palette", "newPage", "back", "forward", "sidebar", "settings", "theme", "shortcuts", "parent", "copyLink", "present"];
+export const EDITABLE: readonly ShortcutId[] = ["calDay", "calWeek", "calMonth", "calAgenda", "calToday", "calNew", "calNext", "calPrev", "palette", "newPage", "back", "forward", "sidebar", "settings", "theme", "shortcuts", "parent", "copyLink", "present"];
 const BINDING = /^(?:(?:Mod|Alt|Shift)\+){0,3}(?:[A-Z0-9\[\]\\,\/.;'=-]|Arrow(?:Up|Down|Left|Right)|F(?:[1-9]|1[0-2]))$/;
 let overrides: Record<string, string> = {};
 export const setShortcutOverrides = (o: Record<string, string>) => void (overrides = o);

@@ -31,7 +31,7 @@ export function AskBox({ meetingId }: { meetingId?: string } = {}) {
       <form onSubmit={ask} className="flex items-center gap-2">
         <label className="min-w-0 flex-1">
           <span className="sr-only">Ask a question across your meetings</span>
-          <input value={q} onChange={(e) => setQ(e.target.value)} maxLength={300} placeholder="Ask your meetings: what did we decide about the banner?" className={cx(fieldClass, "border-line-input h-11 px-3 text-base min-[768px]:h-9")} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} maxLength={300} placeholder="Ask your meetings…" title="For example: what did we decide about the banner?" aria-label="Ask your meetings" className={cx(fieldClass, "border-line-input h-11 px-3 text-base min-[768px]:h-9")} />
         </label>
         <Button type="submit" variant="secondary" disabled={busy || q.trim().length < 3}>{busy ? "Asking…" : "Ask"}</Button>
       </form>

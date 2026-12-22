@@ -16,6 +16,7 @@ import { cleanName, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
 import {
   buildFormRowPayload,
   capStream,
+  checkFormDaily,
   checkFormRateLimit,
   clientIp,
   FORM_CLOSED,
@@ -84,6 +85,8 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
     ipHash = ip ? dailyIpHash(ip, process.env.APP_SECRET ?? "", now) : null;
     await db.delete(formRateLimits).where(lt(formRateLimits.windowStart, new Date(now.getTime() - 5 * 60_000)));
     if (!(await checkFormRateLimit({ ipHash, formId: row.form.id }, hit, now.getTime()))) return fail(429, "Too many submissions. Please wait a minute and try again.");
+    // Per form, so it holds when the address is unknown (no TRUST_PROXY) and against many addresses.
+    if (!(await checkFormDaily("rows", row.form.id, 0, hit, now.getTime()))) return fail(429, "This form has had too many answers today. Please try again tomorrow.");
     if (ipHash) {
       const dayStart = new Date(`${now.toISOString().slice(0, 10)}T00:00:00Z`);
       const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(formSubmissions).where(and(eq(formSubmissions.ipHash, ipHash), gte(formSubmissions.createdAt, dayStart)));
@@ -147,6 +150,8 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
       pendingFiles.push({ propId: f.propId, bytes, name, mime });
     }
   }
+
+  if (!isMembers && totalBytes > 0 && !(await checkFormDaily("bytes", row.form.id, totalBytes, hit, now.getTime()))) return fail(429, "This form has had too many uploads today. Please try again tomorrow.");
 
   const base = { fields, props, submitted, todayISO: todayIn(now), access: row.form.access };
   const placeholders: Record<string, { name: string; url: string }[]> = {};

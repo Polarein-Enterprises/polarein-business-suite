@@ -9,7 +9,6 @@
  * - "Show to…" is an Inbox notification of kind "show", which pops up live in their app (src/components/shell/LiveToasts.tsx).
  */
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { headers } from "next/headers";
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { z } from "zod";
@@ -38,9 +37,12 @@ import { threadsOf } from "@/lib/threads";
 import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
 import { deliver, emailConfig, emailConfigSchema, emailReady, sentLastHour, type EmailConfig } from "./mailer";
-import { AppError, pageAccess } from "./pages";
+import { exportAllowed, EXPORT_OFF } from "./org-security";
+import { AppError, emailFor, NOT_ALLOWED_DOWNLOAD, pageAccess } from "./pages";
 import { liveLink } from "./public-share";
 import { seal } from "./secret-box";
+import { smtpTargetError } from "./smtp-host";
+import { appOrigin } from "./app-url";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { invite, setGeneralAccess } from "./share-actions";
 
@@ -79,6 +81,9 @@ type Item = {
 async function describe(user: CurrentUser, t: z.infer<typeof target>): Promise<{ item: Item; level: Level; page: typeof pages.$inferSelect }> {
   const a = await pageAccess(user, t.pageId);
   if (!a?.level || a.page.deletedAt) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
+  // Sending a page's content (snapshot, link) is like exporting it: the owner's download switch and the organisation's export rule apply.
+  if (!a.canDownload) throw new AppError("FORBIDDEN", NOT_ALLOWED_DOWNLOAD);
+  if (!(await exportAllowed(user))) throw new AppError("FORBIDDEN", EXPORT_OFF);
   const page = a.page;
   const title = page.title || "Untitled";
   const [doc] = await db.select({ state: pageDocs.state }).from(pageDocs).where(eq(pageDocs.pageId, page.id));
@@ -133,17 +138,9 @@ function defaultSubject(sender: string, i: Item) {
   return oneLine(`${sender} shared ‘${i.title}’`);
 }
 
-/** The app's address for links in emails: APP_URL, else this request's own host. */
-async function appOrigin() {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, "");
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3100";
-  const proto = h.get("x-forwarded-proto") ?? (/^(localhost|127\.|\[::1\])/.test(host) ? "http" : "https");
-  return `${proto}://${host}`;
-}
-
-const people = (user: CurrentUser) =>
-  db.select({ id: users.id, name: users.name, email: users.email, settings: users.settings }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true))).orderBy(asc(users.name));
+/** Everyone active here. `masked`: what the person may see (a guest gets no one else's email); sending itself uses the real addresses. */
+const people = (user: CurrentUser, masked = false) =>
+  db.select({ id: users.id, name: users.name, email: masked ? emailFor(user) : users.email, settings: users.settings }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true))).orderBy(asc(users.name));
 
 /* Reads ------------------------------------------------------------------------------------------------ */
 
@@ -152,7 +149,7 @@ export async function getSendContext(input: SendTarget) {
   return run(async () => {
     const user = await getCurrentUser();
     const t = target.parse(input);
-    const [{ item, level }, list, cfg, link, sent] = await Promise.all([describe(user, t), people(user), emailConfig(user.workspaceId), liveLink(t.pageId), sentLastHour(user.id)]);
+    const [{ item, level }, list, cfg, link, sent] = await Promise.all([describe(user, t), people(user, true), emailConfig(user.workspaceId), liveLink(t.pageId), sentLastHour(user.id)]);
     const access = readSettings(user.settings)["notifications.defaultAccess"] ?? "view";
     return {
       kind: item.kind,
@@ -186,6 +183,9 @@ const sendInput = z.object({
 });
 export type SendInput = z.input<typeof sendInput>;
 
+/** Links in emails need a trusted address; this is shown when APP_URL is unset (see src/server/app-url.ts). */
+const APP_URL_MISSING = "PBS doesn't know its own web address yet, so it can't put links in emails. Ask your administrator to set APP_URL.";
+
 export async function sendItem(input: SendInput) {
   return run(async () => {
     const user = await getCurrentUser();
@@ -198,8 +198,11 @@ export async function sendItem(input: SendInput) {
     if (recipients.length > MAX_RECIPIENTS) throw new AppError("VALIDATION", `Send to ${MAX_RECIPIENTS} people or fewer at a time.`);
     const members = recipients.filter((r) => r.kind === "member");
     const outsiders = recipients.filter((r) => r.kind === "outsider");
+    if (user.role === "guest" && outsiders.length) throw new AppError("FORBIDDEN", "Guests can send only to people in this organisation.");
 
     // Everything that can refuse comes before anything is granted or sent.
+    const origin = await appOrigin();
+    if (!origin) throw new AppError("VALIDATION", APP_URL_MISSING);
     const cfg = await emailConfig(user.workspaceId);
     const settingsOf = new Map(list.map((p) => [p.id, readSettings(p.settings)]));
     const emailMembers = v.via === "app" && emailReady(cfg) ? members.filter((m) => m.id !== user.id && settingsOf.get(m.id)?.["notifications.emailSentToYou"] !== false) : [];
@@ -235,7 +238,6 @@ export async function sendItem(input: SendInput) {
       link = await liveLink(page.id);
     }
 
-    const origin = await appOrigin();
     const memberUrl = `${origin}${item.path}`;
     const publicUrl = link ? `${origin}/s/${link.token}${item.hash}` : null;
     const subject = oneLine(v.subject) || defaultSubject(user.name, item);
@@ -336,7 +338,9 @@ export async function saveEmailSettings(input: z.input<typeof emailForm>) {
     const v = emailForm.parse(input);
     const prev = await emailConfig(user.workspaceId);
     if (v.mode === "smtp") {
-      if (!/^[A-Za-z0-9.-]+$/.test(v.smtp.host)) throw new AppError("VALIDATION", "Enter the SMTP server's host name, e.g. smtp.example.com.");
+      const refused = smtpTargetError(v.smtp.host, v.smtp.port);
+      if (refused) throw new AppError("VALIDATION", refused);
+      if (!/^[A-Za-z0-9.:-]+$/.test(v.smtp.host)) throw new AppError("VALIDATION", "Enter the SMTP server's host name, e.g. smtp.example.com.");
       if (!isEmail(v.smtp.fromAddress)) throw new AppError("VALIDATION", "Enter the From address, e.g. pbs@example.com.");
     }
     if (v.smtp.password && (process.env.APP_SECRET ?? "").length < 32) throw new AppError("VALIDATION", "Set APP_SECRET in .env first (openssl rand -hex 32): the password is encrypted with it.");
@@ -361,6 +365,7 @@ export async function sendTestEmail() {
     if (!emailReady(cfg)) throw new AppError("VALIDATION", "Save a delivery setup first.");
     if (!rateLimit(await sentLastHour(user.id), 1).ok) throw new AppError("CONFLICT", "You've sent 30 emails this hour. Try again later.");
     const origin = await appOrigin();
+    if (!origin) throw new AppError("VALIDATION", APP_URL_MISSING);
     const subject = "PBS test email";
     const body = renderEmail({ senderName: user.name, workspaceName: "", subject, message: "If you can read this, PBS can send email.", itemLabel: "a test email", url: `${origin}/settings/organisation/email`, accessLine: "Settings ▸ Organisation ▸ Email.", snapshot: null });
     const [r] = await deliver(cfg, [{ to: user.email, subject, ...body }], { workspaceId: user.workspaceId, senderId: user.id, itemRef: "test" });

@@ -1,20 +1,13 @@
 import { MeetingsHome, type ListFilter } from "@/components/meetings/list/MeetingsHome";
-import type { TemplateOption } from "@/components/meetings/start/StartDialog";
 import { consentFor, effectiveProvider, NO_PROVIDER } from "@/lib/meetings/settings";
-import { listMeetingTemplates, listMeetings } from "@/server/meeting-actions";
-import { aiConfigured } from "@/server/meetings/ai";
-import { workspaceMeta } from "@/server/meetings/core";
 import { configuredProviders } from "@/server/meetings/providers";
-import { getOrgPeople } from "@/server/org";
 import { db, schema } from "@/server/db";
 import { pageLevel } from "@/server/meetings/core";
 import { and, eq } from "drizzle-orm";
-import { homeRails, teamspaceChoices } from "@/server/meetings/home";
-import { readSettings } from "@/lib/appearance";
+import { listMeetings } from "@/server/meeting-actions";
+import { loadMeetingFormContext } from "@/server/meetings/form-context";
+import { homeRails } from "@/server/meetings/home";
 import { PLATFORM_IDS } from "@/lib/integrations";
-import type { PlatformChoice } from "@/components/meetings/start/PlatformPicker";
-import { canManageOrg } from "@/lib/org";
-import { platformStates } from "@/server/meetings/platforms";
 import { getCurrentUser } from "@/server/session";
 
 export const metadata = { title: "Meetings" };
@@ -64,33 +57,15 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
   const scheduleContext = user.role === "guest" || startContext ? null : await startContextFrom(sp, user, "schedule");
   // Live now, planned and recent are three lists with the same filter; a status filter makes it one list.
   const single = Boolean(filter.status) || Boolean(filter.trash);
-  const [list, liveList, upcomingList, tpl, org, meta, rails, teamspaces] = await Promise.all([
+  const [list, liveList, upcomingList, form, rails] = await Promise.all([
     listMeetings(single ? filter : { ...filter, past: true }),
     single ? null : listMeetings({ ...filter, live: true, limit: 20 }),
     single ? null : listMeetings({ ...filter, status: "scheduled", limit: 50 }),
-    listMeetingTemplates(),
-    getOrgPeople(user),
-    workspaceMeta(user.workspaceId),
+    loadMeetingFormContext(user),
     homeRails(user),
-    teamspaceChoices(user),
   ]);
-  const { settings, timeZone } = meta;
+  const { ctx, settings } = form;
   const canStart = user.role !== "guest";
-  const templates: TemplateOption[] = (tpl.ok ? tpl.data : [])
-    .toSorted((a, b) => b.useCount - a.useCount) // most used first; position breaks ties (stable sort)
-    .map((t) => ({
-      id: t.id,
-      name: t.name,
-      iconEmoji: t.iconEmoji,
-      titlePattern: t.titlePattern,
-      defaultMode: t.defaultMode,
-      defaultLanguage: t.defaultLanguage,
-      defaultAttendeeIds: t.defaultAttendeeIds,
-    }));
-  const platformList = canStart ? await platformStates({ workspaceId: user.workspaceId, userId: user.id, email: user.email }) : [];
-  // Their own choice (account setting) if it is still on, else the organisation's default if it is on, else the first one that is.
-  const mine = String(readSettings(user.settings)["meetings.platform"] ?? "");
-  const startPlatform = platformList.some((p) => p.id === mine) ? (mine as PlatformChoice) : platformList.some((p) => p.id === settings.defaultPlatform) ? settings.defaultPlatform : (platformList[0]?.id ?? "none");
   const live = liveList?.ok ? liveList.data.items : [];
   const upcoming = upcomingList?.ok ? upcomingList.data.items : [];
 
@@ -113,18 +88,7 @@ export default async function MeetingsPage({ searchParams }: { searchParams: Pro
       startContext={startContext}
       consentText={consentFor(settings)}
       maxUploadMb={settings.maxUploadMb}
-      ctx={{
-        templates,
-        people: org.people.filter((p) => p.active && p.role !== "guest").map((p) => ({ id: p.id, name: p.name })),
-        defaultLanguage: settings.defaultLanguage,
-        timeZone,
-        aiReady: await aiConfigured(user.workspaceId),
-        platforms: platformList,
-        defaultPlatform: startPlatform,
-        isAdmin: canManageOrg(user.role),
-        teamspaces,
-        notetaker: { enabled: settings.notetakerEnabled, name: settings.notetakerName },
-      }}
+      ctx={ctx}
     />
   );
 }

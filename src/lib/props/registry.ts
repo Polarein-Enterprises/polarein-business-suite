@@ -294,7 +294,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
   text: textLike("Text", z.string().max(10_000), {
     configSchema: z.object({ text: z.object({ multiline: z.boolean() }).optional() }) as z.ZodType<PropConfig>,
   }),
-  url: textLike("URL", z.string().max(10_000)),
+  url: textLike("URL", z.string().max(10_000).refine((s) => !/^(javascript|data|vbscript):/i.test(s.replace(/[\u0000-\u0020\u007f-\u009f]/g, "")), "That link type isn't allowed.")),
   email: textLike("Email", z.string().max(320).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/), { group: "advanced" }),
   phone: textLike("Phone", z.string().max(40).regex(/^\+?[\d\s().-]{3,40}$/).refine((s) => (s.match(/\d/g) ?? []).length >= 3), { group: "advanced" }),
   number: def({

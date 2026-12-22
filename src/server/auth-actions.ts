@@ -2,9 +2,11 @@
 /*
  * 7.0/7.6 sign-in and workspace switching (src/app/login, src/components/shell/WorkspaceMenu.tsx).
  * Only emails that already have an active users row somewhere may sign in: no open sign-up.
- * Email links: one-time, 15 minutes, hashed at rest, deleted on use, sent through a workspace's mail setup.
+ * Email links: one-time, 15 minutes, hashed at rest, deleted on use, sent only through the platform mailer (PBS_SMTP_*) or,
+ * without it, the oldest organisation's mail setup (src/server/mailer.ts signInMailConfig). The reply is the same whether or not
+ * the address can sign in, so the form can't be used to find out who has an account.
  */
-import { and, eq, gt } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -13,70 +15,27 @@ import { escapeHtml } from "@/lib/html-export";
 import { hashToken, isToken, MAGIC_LINK_MINUTES, newToken, normalizeEmail, WORKSPACE_COOKIE } from "@/lib/auth";
 import { cookieOptions, endSession, memberships, startSession } from "./auth";
 import { db, schema } from "./db";
-import { deliver, emailConfig, emailReady } from "./mailer";
-import { hit, sweep } from "./rate-limit";
+import { organisationCreation } from "./org-security";
+import { issueSignInLink } from "./sign-in-link";
 import { getSignedInEmail, VIEW_AS_COOKIE } from "./session";
 
 const { loginTokens, users, workspaces } = schema;
 export type AuthReply = { ok: true; message?: string } | { ok: false; error: string };
 const NO_WORKSPACE = "No workspace for this email yet; ask an admin to invite you.";
+const LINK_SENT = "If that address can sign in, we sent a sign-in link. Check your email.";
+const NO_ORIGIN = "Email sign-in needs APP_URL set on the server. Ask an admin.";
+const DEV_LOG = "Email isn't set up, so the sign-in link is in the server log (development only).";
 const SLOW_DOWN = "Too many sign-in attempts. Wait a minute and try again.";
 
-/** Sign-in attempts: 5 a minute per address, 20 a minute per client IP (when TRUST_PROXY makes it knowable). */
-async function allowed(email: string) {
-  await sweep();
-  const windowStart = new Date(Math.floor(Date.now() / 60_000) * 60_000);
-  const ip = clientIp(await headers());
-  if (ip && (await hit(`login-ip:${hashToken(ip)}`, windowStart)) > 20) return false;
-  return (await hit(`login:${hashToken(email)}`, windowStart)) <= 5;
-}
-
-/** Where email links point. Production requires APP_URL: a forged Host header must never pick the link's domain. */
-async function linkOrigin() {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, "");
-  if (process.env.NODE_ENV === "production") return null;
-  return `http://${(await headers()).get("host") ?? "localhost:3100"}`;
-}
-
+/** Public sign-in form. Every outcome except a malformed address, the rate limit and a missing APP_URL gets the same reply, so it can't be used to find out who has an account. */
 export async function requestEmailLink(input: string): Promise<AuthReply> {
   const parsed = z.email().max(254).safeParse(normalizeEmail(String(input ?? "")));
   if (!parsed.success) return { ok: false, error: "Enter a valid email address." };
-  const email = parsed.data;
-  if (!(await allowed(email))) return { ok: false, error: SLOW_DOWN };
-  const rows = await memberships(email);
-  if (!rows.length) return { ok: false, error: NO_WORKSPACE };
-  const origin = await linkOrigin();
-  if (!origin) return { ok: false, error: "Email sign-in needs APP_URL set on the server. Ask an admin." };
-
-  const token = newToken();
-  await db.delete(loginTokens).where(eq(loginTokens.email, email));
-  await db.insert(loginTokens).values({ id: hashToken(token), email, expiresAt: new Date(Date.now() + MAGIC_LINK_MINUTES * 60_000) });
-  const url = `${origin}/login?t=${token}`;
-
-  // The first of their workspaces that can send mail sends it.
-  for (const row of rows) {
-    const cfg = await emailConfig(row.workspaceId);
-    if (!emailReady(cfg)) continue;
-    const [r] = await deliver(
-      cfg,
-      [
-        {
-          to: email,
-          subject: "Your PBS sign-in link",
-          text: `Sign in to PBS: ${url}\n\nThe link works once, for ${MAGIC_LINK_MINUTES} minutes. If you didn't ask for it, ignore this email.`,
-          html: `<p>Sign in to PBS:</p><p><a href="${escapeHtml(url)}">Sign in</a></p><p style="color:#666">The link works once, for ${MAGIC_LINK_MINUTES} minutes. If you didn't ask for it, ignore this email.</p>`,
-        },
-      ],
-      { workspaceId: row.workspaceId, senderId: row.id, itemRef: "login", redact: token },
-    );
-    if (cfg.mode === "log" && process.env.NODE_ENV !== "production") console.info(`[pbs auth] sign-in link for ${email}: ${url}`);
-    if (r?.status !== "failed") return { ok: true, message: `Check ${email} for a sign-in link.` };
-  }
-  if (process.env.NODE_ENV !== "production") {
-    console.info(`[pbs auth] email isn't set up; sign-in link for ${email}: ${url}`);
-    return { ok: true, message: "Email isn't set up, so the sign-in link is in the server log (development only)." };
-  }
-  return { ok: false, error: "Email isn't set up for your workspace. Ask an admin, or continue with Google." };
+  const r = await issueSignInLink(parsed.data);
+  if (r.status === "slow_down") return { ok: false, error: SLOW_DOWN };
+  if (r.status === "no_origin") return { ok: false, error: NO_ORIGIN };
+  if (r.status === "dev_log") return { ok: true, message: DEV_LOG };
+  return { ok: true, message: LINK_SENT };
 }
 
 /** Uses an email link (the button on /login?t=…, never a GET, so mail scanners can't spend it). */
@@ -116,6 +75,8 @@ export async function createWorkspace(input: string): Promise<AuthReply> {
   const mine = await memberships(email);
   if (!mine.length) return { ok: false, error: NO_WORKSPACE };
   if (mine.length >= 20) return { ok: false, error: "You can be in up to 20 organisations. Leave one first." };
+  const may = await organisationCreation(email); // Security ▸ Who can create new organisations, strictest wins
+  if (!may.ok) return may;
   const id = await db.transaction(async (tx) => {
     const [ws] = await tx.insert(workspaces).values({ name: name.data }).returning({ id: workspaces.id });
     await tx.insert(users).values({ workspaceId: ws.id, email, name: mine[0].name, role: "owner" });

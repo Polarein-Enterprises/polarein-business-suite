@@ -8,6 +8,7 @@ import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import * as Y from "yjs";
 import { analyzePropImpact, impactSummaryLines, redactImpactInput, type ImpactBlock, type ImpactProp, type PropImpact } from "@/lib/prop-impact";
 import { db, schema } from "./db";
+import { listCalendarSyncsForField } from "./calendar/sources";
 import { AppError, pageAccess } from "./pages";
 import type { CurrentUser } from "./session";
 
@@ -99,7 +100,10 @@ export async function propImpactFor(user: CurrentUser, prop: { id: string }, dat
       }
     }),
   };
-  return analyzePropImpact(redactImpactInput(input, user.id, canOpen));
+  const impact = analyzePropImpact(redactImpactInput(input, user.id, canOpen));
+  // 7.4: calendar sources on this column (the source breaks if the column goes). They sit on this table, which the person can open.
+  const calendars = (await listCalendarSyncsForField(prop.id)).map((n) => `Calendar: ${n}`);
+  return calendars.length ? { ...impact, blocks: [...impact.blocks, ...calendars], total: impact.total + calendars.length } : impact;
 }
 
 /** Refuses a delete or retype that would break dependents unless the person confirmed it after seeing them. */

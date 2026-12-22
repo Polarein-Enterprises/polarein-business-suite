@@ -26,6 +26,7 @@ import type { Prop, PropConfig, PropOption, PropType } from "../src/lib/props/ty
 import { readViewSpec, type ViewSpec } from "../src/lib/views/spec";
 import { db, schema } from "../src/server/db";
 import { compileFormula, loadProps, nextRowNumbers, recompute } from "../src/server/table-engine";
+import { devUserEmail } from "./dev-user";
 
 const TEAMSPACE_ID = "ec2d4be5-75ea-4732-af3b-380cf612af28";
 const RECKON_PROJECT = "019b1d70-0223-4a57-888d-057f749564cb";
@@ -107,7 +108,7 @@ function mergeOptions(have: PropOption[], want: PropOption[]): PropOption[] {
 }
 
 const editor = ServerBlockNoteEditor.create();
-const [me] = await db.select().from(users).where(eq(users.email, process.env.PBS_DEV_USER_EMAIL ?? "aman.raj@polarein.com"));
+const [me] = await db.select().from(users).where(eq(users.email, devUserEmail()));
 if (!me) throw new Error("Run pnpm db:seed first.");
 const people = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(and(eq(users.workspaceId, ts.workspaceId), eq(users.active, true)));
 /** A person by full name or email, else by a unique first name ("Chaitanya"). */

@@ -25,6 +25,7 @@ export const ORG_SECTIONS = [
   ["people", "People", "member"],
   ["teamspaces", "Teamspaces", "member"],
   ["meetings", "Meetings", "member"],
+  ["calendar", "Calendar", "admin"],
   ["security", "Security", "admin"],
   ["defaults", "Defaults", "admin"],
   ["email", "Email", "admin"],

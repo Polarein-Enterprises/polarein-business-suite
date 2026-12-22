@@ -120,4 +120,8 @@ test("secret box: AES-256-GCM round trip; wrong key or tampering fails", () => {
   assert.throws(() => open(s, "z".repeat(64)));
   assert.throws(() => open(s.slice(0, -2) + (s.endsWith("AA") ? "BB" : "AA"), key));
   assert.throws(() => seal("x", "short"));
+  assert.throws(() => seal("x", "change-me-run-openssl-rand-hex-32"));
+  const [v, iv, tag, body] = s.split(".");
+  assert.throws(() => open([v, iv, tag.slice(0, 8), body].join("."), key), /Not a sealed value/);
+  assert.throws(() => open([v, iv.slice(0, 8), tag, body].join("."), key), /Not a sealed value/);
 });

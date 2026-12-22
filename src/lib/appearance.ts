@@ -118,9 +118,11 @@ export function familyStack(v: string): string | null {
   return sanitizeFamily(v) || null;
 }
 
-const isTimeZone = (v: string) => {
+/** True for a usable IANA zone name ("Asia/Kolkata"); the one check for the workspace zone, the person's zone and the Calendar. */
+export const isTimeZone = (v: unknown): v is string => {
+  if (typeof v !== "string" || !v.trim()) return false;
   try {
-    new Intl.DateTimeFormat("en", { timeZone: v });
+    new Intl.DateTimeFormat("en-US", { timeZone: v.trim() });
     return true;
   } catch {
     return false;
@@ -186,6 +188,7 @@ export const allSettingsSchema = z
     "meetings.askToRecord": bool,
     "meetings.platform": z.string().max(20).optional(),
     "notifications.defaultAccess": choice("notifications.defaultAccess"),
+    "general.timezone": z.string().trim().min(1).max(64).refine(isTimeZone, "Use a time zone like Asia/Kolkata.").optional(),
     "workspace.timezone": z.string().trim().min(1).max(64).refine(isTimeZone, "Use a time zone like Asia/Kolkata.").optional(),
     "workspace.historyDays": intRange(0, HISTORY_MAX, "History days"),
     "workspace.embedHosts": z.string().trim().max(2000).regex(HOSTS_RE, "Use host names separated by commas, like figma.com, loom.com.").or(z.literal("")).optional(),
@@ -263,6 +266,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "notifications.toasts", title: "Notifications: Pop-up alerts", description: "Show a pop-up in the app when someone sends you something or wants to show you a page right now.", kind: "toggle", section: "notifications" },
   { key: "meetings.askToRecord", title: "Meetings: Ask me to record planned meetings", description: "When a meeting you planned is about to start, show a pop-up with Start recording. It never records by itself: you still confirm the notice first.", kind: "toggle", section: "notifications" },
   pick("notifications.defaultAccess", "Notifications: Default access when I send", "What people can do with what you send, preselected in the Send dialog.", "notifications"),
+  { key: "general.timezone", title: "Time zone", description: "The zone your Calendar and meeting times show in. Leave it empty to follow the workspace's. An IANA name, like Europe/London.", kind: "text", section: "formats" },
   { key: "workspace.timezone", title: "Time zone", description: "The workspace's time zone for dates without a time and for scheduled work. An IANA name, like Asia/Kolkata.", kind: "text", section: "workspace" },
   { key: "workspace.historyDays", title: "Page history", description: `Days of page history to keep, 0 to ${HISTORY_MAX}. 0 keeps all of it.`, kind: "number", section: "workspace", min: 0, max: HISTORY_MAX, unit: "days" },
   { key: "workspace.embedHosts", title: "Allowed embed sites", description: "Extra sites that embed blocks may show, as host names separated by commas.", kind: "text", section: "workspace" },
@@ -274,7 +278,7 @@ export const PERSON_DEFS = SETTINGS.filter((d) => d.section !== "workspace");
  * What a workspace can default (workspaces.settings): the ui.*, pages.* and tables.* defaults, not fonts or
  * notifications, plus the workspace-only keys.
  */
-export const WORKSPACE_DEFS = SETTINGS.filter((d) => d.section !== "notifications" && d.kind !== "family" && d.kind !== "size" && d.kind !== "lineHeight");
+export const WORKSPACE_DEFS = SETTINGS.filter((d) => d.section !== "notifications" && d.key !== "general.timezone" && d.kind !== "family" && d.kind !== "size" && d.kind !== "lineHeight");
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const OLD_THEMES = { graphite: "dark", paper: "light" } as const;

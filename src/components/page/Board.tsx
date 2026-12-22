@@ -14,6 +14,7 @@ import { createReactBlockSpec } from "@blocknote/react";
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { IconDocument } from "@/components/ui/icons";
 import { snapLines, snapMove, snapResize, type Corner, type Lines, type Rect, type Size } from "@/lib/board-snap";
+import { safeHref } from "@/lib/safe-url";
 import { uuid } from "@/lib/uuid";
 
 export type BoardItem = { id: string; kind: "image" | "file" | "text"; x: number; y: number; w: number; h: number; url?: string; name?: string; text?: string };
@@ -23,8 +24,7 @@ const MIN_HEIGHT = 120;
 const NONE: Lines = { x: [], y: [] };
 const CORNERS: Corner[] = ["nw", "ne", "sw", "se"];
 
-// Same-origin paths and http(s) only: a co-editor's JSON can't put a javascript: URL into an href or src.
-const safeUrl = (u: unknown) => (typeof u === "string" && /^(\/(?!\/)|https?:\/\/)/i.test(u) ? u : undefined);
+// A co-editor's JSON can't put a javascript: URL into an href or src: every url goes through safeHref.
 const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 
@@ -38,7 +38,7 @@ export function parseItems(json: string): BoardItem[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((i) => i && typeof i.id === "string" && ["image", "file", "text"].includes(i.kind))
-    .map((i) => ({ id: i.id, kind: i.kind, x: num(i.x, 0), y: num(i.y, 0), w: Math.max(MIN, num(i.w, 160)), h: Math.max(MIN, num(i.h, 40)), url: safeUrl(i.url), name: str(i.name), text: str(i.text) }));
+    .map((i) => ({ id: i.id, kind: i.kind, x: num(i.x, 0), y: num(i.y, 0), w: Math.max(MIN, num(i.w, 160)), h: Math.max(MIN, num(i.h, 40)), url: safeHref(i.url), name: str(i.name), text: str(i.text) }));
 }
 
 const clampXY = (r: Rect, b: Size) => ({ x: Math.max(0, Math.min(r.x, b.w - r.w)), y: Math.max(0, Math.min(r.y, b.h - r.h)) });
@@ -116,7 +116,7 @@ function Board({ block, editor }: { block: BoardBlock; editor: BoardEditor }) {
         if (!editor.uploadFile) throw new Error("Uploads aren't available here.");
         const isImage = file.type.startsWith("image/");
         const dims = isImage ? await createImageBitmap(file).then((b) => { const d = { w: b.width, h: b.height }; b.close(); return d; }, () => ({ w: 200, h: 150 })) : null;
-        const url = safeUrl(await editor.uploadFile(file, block.id));
+        const url = safeHref(await editor.uploadFile(file, block.id));
         if (!url) throw new Error("Couldn't upload the file. Try again.");
         const s = dims ? Math.min(1, 240 / dims.w, 240 / dims.h) : 1;
         const size = dims ? { w: Math.max(MIN, Math.round(dims.w * s)), h: Math.max(MIN, Math.round(dims.h * s)) } : { w: 200, h: 40 };

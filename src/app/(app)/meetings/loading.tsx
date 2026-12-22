@@ -1,17 +1,27 @@
 import { Skeleton, SkeletonGroup, SkeletonText } from "@/components/ui/Skeleton";
 
-/* Meetings home (MeetingsHome): the h1 and three buttons, the search box, the filter row, then section heads and rows of time, title, meta, chip, with the rail beside them. */
-const row = (w: number) => (
-  <div key={w} className="flex items-center gap-3 px-2 py-2.5">
-    <div className="hidden w-20 shrink-0 flex-col gap-1.5 sm:flex">
-      <Skeleton className="h-3.5 w-12" />
-      <Skeleton className="h-2.5 w-10" />
+/* Meetings home (MeetingsHome): h1 with the view switch and New meeting, search, tabs, the filter chips, then a date column beside cards, with the rail on the right. */
+const card = (w: number) => (
+  <div key={w} className="flex items-center gap-4 rounded-md bg-surface py-3.5 pr-3 pl-4">
+    <div className="flex w-[88px] shrink-0 flex-col gap-1.5 max-sm:hidden">
+      <Skeleton className="h-4 w-12" />
+      <Skeleton className="h-3 w-14" />
     </div>
-    <div className="flex flex-1 flex-col gap-1.5">
-      <Skeleton className="h-3.5" w={`${w}%`} />
-      <Skeleton className="h-2.5" w={`${w / 2}%`} />
+    <div className="flex flex-1 flex-col gap-2">
+      <Skeleton className="h-4" w={`${w}%`} />
+      <Skeleton className="h-3" w={`${w / 2}%`} />
     </div>
-    <Skeleton className="h-5 w-20 rounded-full" />
+    <Skeleton className="h-8 w-20 max-sm:w-16" />
+  </div>
+);
+
+const day = (cards: number[]) => (
+  <div className="flex gap-4">
+    <div className="flex w-14 shrink-0 flex-col items-center gap-1.5 pt-2 max-sm:hidden">
+      <Skeleton className="h-3 w-8" />
+      <Skeleton className="size-10 rounded-full" />
+    </div>
+    <div className="flex min-w-0 flex-1 flex-col gap-2">{cards.map(card)}</div>
   </div>
 );
 
@@ -21,32 +31,27 @@ export default function Loading() {
       <div className="flex items-center gap-3">
         <SkeletonText lines={1} widths={["7rem"]} className="text-title" />
         <span className="flex-1" />
-        <Skeleton className="hidden h-8 w-32 sm:block" />
-        <Skeleton className="h-8 w-24" />
+        <Skeleton className="h-9 w-24 rounded-full sm:w-36" />
         <Skeleton className="h-8 w-36" />
       </div>
-      <div className="flex flex-col gap-3">
-        <Skeleton className="h-11 min-[768px]:h-9" />
-        <div className="flex flex-wrap gap-2">
-          {[128, 104, 112, 112, 200, 120].map((w, i) => (
-            <Skeleton key={i} className="h-8" w={w} />
-          ))}
-        </div>
+      <Skeleton className="h-11 min-[768px]:h-10" />
+      <div className="flex gap-3 border-b border-line pb-3">
+        <Skeleton className="h-4 w-20" />
+        <Skeleton className="h-4 w-12" />
       </div>
-      <div className="grid items-start gap-10 min-[1024px]:grid-cols-[minmax(0,1fr)_280px] min-[1024px]:gap-12">
-        <div className="flex min-w-0 flex-col gap-8">
-          <div className="flex flex-col gap-1">
-            <SkeletonText lines={1} widths={["4rem"]} className="px-2 text-md" />
-            {[58, 44].map(row)}
-          </div>
-          <div className="flex flex-col gap-1">
-            <SkeletonText lines={1} widths={["5rem"]} className="px-2 text-md" />
-            {[66, 50, 40, 62, 48].map(row)}
-          </div>
+      <div className="flex gap-2 overflow-hidden">
+        {[96, 128, 116, 150, 100, 130, 120].map((w, i) => (
+          <Skeleton key={i} className="h-9 shrink-0" w={w} />
+        ))}
+      </div>
+      <div className="grid items-start gap-x-12 gap-y-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="flex min-w-0 flex-col gap-6">
+          {day([58, 44])}
+          {day([66, 50, 40])}
         </div>
         <div className="hidden flex-col gap-4 min-[1024px]:flex">
-          <SkeletonText lines={1} widths={["8rem"]} className="px-2 text-md" />
-          <SkeletonText lines={5} className="px-2 text-base" />
+          <SkeletonText lines={1} widths={["8rem"]} className="text-md" />
+          <SkeletonText lines={5} className="text-base" />
         </div>
       </div>
     </SkeletonGroup>

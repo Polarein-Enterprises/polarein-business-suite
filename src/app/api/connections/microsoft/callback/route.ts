@@ -1,8 +1,6 @@
 /* GET /api/connections/microsoft/callback: swaps the code (with the PKCE verifier) for tokens and stores them sealed for this person. */
-import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { safeEqual } from "@/lib/auth";
-import { idTokenEmail, microsoftRedirectUri, safeReturn } from "@/server/connections";
+import { finishOAuth, idTokenEmail, microsoftRedirectUri } from "@/server/connections";
 import { db, schema } from "@/server/db";
 import { ENDPOINTS, getCredential } from "@/server/integrations";
 import { MS_SCOPES } from "@/server/meetings/platforms";
@@ -11,16 +9,12 @@ import { getCurrentUser } from "@/server/session";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const jar = await cookies();
-  const [state, verifier, ...rest] = (jar.get("pbs_conn_ms")?.value ?? "").split(".");
-  const rawBack = rest.join(".");
-  jar.delete({ name: "pbs_conn_ms", path: "/api/connections/microsoft/callback" });
-  const back = safeReturn(rawBack ? decodeURIComponent(rawBack) : null);
-  const to = (r: string) => NextResponse.redirect(new URL(`${back}${back.includes("?") ? "&" : "?"}connect=${r}`, url.origin));
   const user = await getCurrentUser();
+  const { back, verifier } = await finishOAuth("pbs_conn_ms", "/api/connections/microsoft/callback", user.id, url.searchParams.get("state"));
+  const to = (r: string) => NextResponse.redirect(new URL(`${back}${back.includes("?") ? "&" : "?"}connect=${r}`, url.origin));
   const cred = await getCredential(user.workspaceId, "microsoft");
   const code = url.searchParams.get("code");
-  if (url.searchParams.has("error") || !cred || !code || !state || !verifier || !safeEqual(state, url.searchParams.get("state") ?? "")) return to("failed-microsoft");
+  if (url.searchParams.has("error") || !cred || !code || !verifier) return to("failed-microsoft");
   try {
     const res = await fetch(ENDPOINTS.msToken(cred.values.tenantId), {
       method: "POST",

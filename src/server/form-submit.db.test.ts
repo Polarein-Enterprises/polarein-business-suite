@@ -142,6 +142,31 @@ test("against the database: forms per the PRD", { skip }, async () => {
     await db.insert(formSubmissions).values(Array.from({ length: 100 }, () => ({ formId: daily.id, ipHash: dailyIpHash("198.51.100.50", process.env.APP_SECRET ?? ""), outcome: "accepted" as const })));
     assert.equal((await post(daily.token, { [title.id]: "late" }, { ip: "198.51.100.50" })).status, 429);
 
+    // Per-form daily caps hold even when the client address is unknown (no TRUST_PROXY), and one address can't use them up for others.
+    const capForm = await mkForm();
+    const nextMidnight = new Date((Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000);
+    const { formRateLimits } = schema;
+    const noIp = (files: File[] = []) => {
+      const fd = new FormData();
+      fd.set("_hp", "");
+      fd.set("_t", String(Date.now() - 10_000));
+      fd.set("payload", JSON.stringify({ [title.id]: "cap" }));
+      for (const f of files) fd.append(`file:${docs.id}`, f);
+      return submitForm(new Request("http://localhost/api/forms/x/submit", { method: "POST", body: fd }), capForm.token, null, { now: new Date() });
+    };
+    process.env.TRUST_PROXY = "";
+    try {
+      assert.equal((await noIp()).status, 201, "below the cap an unknown address can still answer");
+      await db.insert(formRateLimits).values({ bucket: `day:${capForm.id}`, windowStart: nextMidnight, hits: 500 }).onConflictDoUpdate({ target: [formRateLimits.bucket, formRateLimits.windowStart], set: { hits: 500 } });
+      assert.equal((await noIp()).status, 429, "501st answer of the day is refused");
+      await db.delete(formRateLimits).where(eq(formRateLimits.bucket, `day:${capForm.id}`));
+      await db.insert(formRateLimits).values({ bucket: `dayMiB:${capForm.id}`, windowStart: nextMidnight, hits: 500 }).onConflictDoUpdate({ target: [formRateLimits.bucket, formRateLimits.windowStart], set: { hits: 500 } });
+      assert.equal((await noIp([new File([PNG], "a.png", { type: "image/png" })])).status, 429, "uploads over the daily byte cap are refused");
+      assert.equal((await noIp()).status, 201, "answers without files still work");
+    } finally {
+      process.env.TRUST_PROXY = "true";
+    }
+
     // Done when: after "New link" the old link is a 404 (the action swaps the token; the old token matches nothing).
     const relink = await mkForm();
     await db.update(databaseForms).set({ token: `zznew${stamp}`.padEnd(24, "y") }).where(eq(databaseForms.id, relink.id));

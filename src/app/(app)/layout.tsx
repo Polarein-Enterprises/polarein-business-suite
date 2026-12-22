@@ -2,6 +2,7 @@ import { Shell } from "@/components/shell/Shell";
 import { getSidebar } from "@/server/pages";
 import { connection } from "next/server";
 import { getBaseUser, getCurrentUser, getSignedInEmail, getViewAs, getWorkspace } from "@/server/session";
+import { organisationCreation } from "@/server/org-security";
 import { workspaceList } from "@/server/auth";
 import { ViewingAsPill } from "@/components/settings/ViewAs";
 import { DEFAULTS, readSettings, resolveSettings, toCssText, toCssVars } from "@/lib/appearance";
@@ -34,12 +35,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   await connection();
   const user = await getCurrentUser();
   const email = (await getSignedInEmail()) ?? user.email;
-  const [sidebar, ws, workspaces, me, links] = await Promise.all([getSidebar(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId)]);
+  const [sidebar, ws, workspaces, me, links, mayCreateOrg] = await Promise.all([getSidebar(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId), organisationCreation(email)]);
   // The switcher lists the signed-in email's workspaces; under "View as" the current one is still mine.
   // role and canInvite are the effective person's (View as included), so the menus hide what they can't do.
   const role = user.role as OrgRole;
   const canInvite = canInviteBy(readSecurity(ws?.settings), role);
-  const account = { email, currentId: me?.workspaceId ?? user.workspaceId, role, canInvite, workspaces, ...links };
+  const account = { email, currentId: me?.workspaceId ?? user.workspaceId, role, canInvite, canCreateOrg: mayCreateOrg.ok, workspaces, ...links };
   // Pending deletion (only its owners get here): one screen with Cancel deletion instead of the app.
   if (ws?.deletedAt) return <DeletedOrgScreen name={ws.name} deletesOn={deletesOn(ws.deletedAt)} account={account} />;
   return (

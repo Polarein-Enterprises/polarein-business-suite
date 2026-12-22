@@ -5,7 +5,7 @@
  * with guests, and the highest level a client can have. Only the owner shares. In-app notices only; email is a
  * separate, opt-in step (emailLinkTo in link.ts).
  */
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { rank, type Level } from "../../lib/access";
 import { clientParts, type Reveal, type Scope } from "../../lib/meetings/access";
@@ -14,7 +14,7 @@ import { db, schema } from "../db";
 import { MeetingError, meetingAudit, notify, requireMeeting, workspaceMeta, type User } from "./core";
 import { CLIENT_SHARE_DEFAULTS } from "./people";
 
-const { meetingAttendees, meetingShareScopes, meetingSummaries, meetingActionItems, pageShares, teamspaces, users } = schema;
+const { meetingAttendees, meetingShareScopes, meetingSummaries, meetingActionItems, pageShares, teams, teamspaces, users } = schema;
 const uuid = z.uuid();
 const SHARE_LEVELS = ["view", "comment", "edit"] as const;
 const MEMBER_SHARE_DEFAULTS = { includeActionItems: true, includeNotes: false, includeTranscript: true, includeAudio: false, includeAgenda: true, includeJoinLink: true, includeAttendees: true } as const;
@@ -40,29 +40,57 @@ export const defaultShareScope = (guest: boolean): ShareScope => fromRow(null, g
 
 const limitsOf = (sec: Security, user: User) => ({ allowGuests: sec.allowGuests, canShareWithClients: canShareWithClients(sec, user.role), clientMaxLevel: sec.clientMaxLevel });
 
-export type ShareRow = { shareId: string; kind: "user" | "teamspace"; id: string; name: string; email: string | null; guest: boolean; level: Level; scope: ShareScope; expiresOn: string | null };
+export type ShareRow = { shareId: string; kind: "user" | "team" | "teamspace"; id: string; name: string; email: string | null; guest: boolean; members: number | null; level: Level; scope: ShareScope; expiresOn: string | null };
+
+/** People who actually receive a group share: active, not removed, not guests. */
+const receives = sql`u.active and u.removed_at is null and u.role <> 'guest'`;
+async function memberCounts(workspaceId: string) {
+  const rows = await db.execute<{ kind: "team" | "teamspace"; id: string; n: number }>(sql`
+    select 'team' as kind, tm.team_id as id, count(*)::int as n from team_members tm join users u on u.id = tm.user_id
+      where u.workspace_id = ${workspaceId} and ${receives} group by tm.team_id
+    union all
+    select 'teamspace', m.teamspace_id, count(*)::int from teamspace_members m join users u on u.id = m.user_id
+      where u.workspace_id = ${workspaceId} and ${receives} and m.role <> 'guest' group by m.teamspace_id`);
+  const out = { team: new Map<string, number>(), teamspace: new Map<string, number>() };
+  for (const r of rows) out[r.kind].set(r.id, r.n);
+  return out;
+}
+
+/** The groups and teamspaces the Share picker offers, with member counts. Teamspaces: the ones the person is in (admins: all), as the people picker does. */
+export async function shareTargets(user: User) {
+  const [t, s, counts] = await Promise.all([
+    db.select({ id: teams.id, name: teams.name }).from(teams).where(eq(teams.workspaceId, user.workspaceId)).orderBy(asc(teams.name)),
+    db.select({ id: teamspaces.id, name: teamspaces.name }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), user.role === "owner" || user.role === "admin" ? undefined : sql`exists (select 1 from teamspace_members me where me.teamspace_id = ${teamspaces.id} and me.user_id = ${user.id})`)).orderBy(asc(teamspaces.name)),
+    memberCounts(user.workspaceId),
+  ]);
+  return { groups: t.map((x) => ({ ...x, members: counts.team.get(x.id) ?? 0 })), teamspaces: s.map((x) => ({ ...x, members: counts.teamspace.get(x.id) ?? 0 })) };
+}
 
 /** Everything the Share dialog shows. Owner only (a share is the owner's to give). */
 export async function getSharing(user: User, meetingId: string) {
   await requireMeeting(user, meetingId, "full");
   const sec = readSecurity((await workspaceMeta(user.workspaceId)).raw);
   const rows = await db
-    .select({ shareId: pageShares.id, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level, userName: users.name, email: users.email, role: users.role, tsName: teamspaces.name, scope: meetingShareScopes })
+    .select({ shareId: pageShares.id, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, teamId: pageShares.teamId, level: pageShares.level, userName: users.name, email: users.email, role: users.role, tsName: teamspaces.name, teamName: teams.name, scope: meetingShareScopes })
     .from(pageShares)
     .leftJoin(users, eq(users.id, pageShares.userId))
     .leftJoin(teamspaces, eq(teamspaces.id, pageShares.teamspaceId))
+    .leftJoin(teams, eq(teams.id, pageShares.teamId))
     .leftJoin(meetingShareScopes, eq(meetingShareScopes.shareId, pageShares.id))
     .where(eq(pageShares.pageId, meetingId))
     .orderBy(asc(pageShares.createdAt));
+  const counts = await memberCounts(user.workspaceId);
   const shares: ShareRow[] = rows.map((r) => {
     const guest = r.role === "guest";
-    return { shareId: r.shareId, kind: r.userId ? "user" : "teamspace", id: (r.userId ?? r.teamspaceId)!, name: r.userName ?? r.tsName ?? "Someone", email: r.email, guest, level: r.level, scope: fromRow(r.scope, guest), expiresOn: r.scope?.expiresAt?.toISOString().slice(0, 10) ?? null };
+    const kind = r.userId ? "user" : r.teamId ? "team" : "teamspace";
+    const id = (r.userId ?? r.teamId ?? r.teamspaceId)!;
+    return { shareId: r.shareId, kind, id, name: r.userName ?? r.teamName ?? r.tsName ?? "Someone", email: r.email, guest, members: kind === "user" ? null : (counts[kind].get(id) ?? 0), level: r.level, scope: fromRow(r.scope, guest), expiresOn: r.scope?.expiresAt?.toISOString().slice(0, 10) ?? null };
   });
   return { shares, limits: limitsOf(sec, user), path: `/meetings/${meetingId}` };
 }
 
 const shareInput = z.object({
-  principals: z.array(z.object({ kind: z.enum(["user", "teamspace"]), id: uuid })).min(1, "Pick someone to share with.").max(50),
+  principals: z.array(z.object({ kind: z.enum(["user", "team", "teamspace"]), id: uuid })).min(1, "Pick someone to share with.").max(50),
   level: z.enum(SHARE_LEVELS).default("view"),
   scope: shareScopeInput.partial().optional(),
   expiresOn: z.iso.date("Use a valid date.").nullable().optional(),
@@ -80,25 +108,28 @@ const endOf = (day: string | null | undefined) => {
   return d;
 };
 
-/** Shares the meeting with people (members and guests) and teamspaces. An existing share changes to the new level and scope. */
+/** Shares the meeting with people (members and guests), teams (groups) and teamspaces. An existing share changes to the new level and scope. */
 export async function shareMeeting(user: User, meetingId: string, raw: unknown) {
   const a = await requireMeeting(user, meetingId, "full");
   const v = shareInput.parse(raw);
   const sec = readSecurity((await workspaceMeta(user.workspaceId)).raw);
   const userIds = [...new Set(v.principals.filter((p) => p.kind === "user").map((p) => p.id))];
   const tsIds = [...new Set(v.principals.filter((p) => p.kind === "teamspace").map((p) => p.id))];
+  const teamIds = [...new Set(v.principals.filter((p) => p.kind === "team").map((p) => p.id))];
   if (userIds.includes(a.meeting.ownerUserId)) throw new MeetingError("VALIDATION", "The owner already has full access.");
-  const [people, spaces] = await Promise.all([
+  const [people, spaces, groups] = await Promise.all([
     userIds.length ? db.select({ id: users.id, role: users.role }).from(users).where(and(inArray(users.id, userIds), eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt))) : [],
     tsIds.length ? db.select({ id: teamspaces.id }).from(teamspaces).where(and(inArray(teamspaces.id, tsIds), eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt))) : [],
+    teamIds.length ? db.select({ id: teams.id }).from(teams).where(and(inArray(teams.id, teamIds), eq(teams.workspaceId, user.workspaceId))) : [],
   ]);
-  if (people.length !== userIds.length || spaces.length !== tsIds.length) throw new MeetingError("VALIDATION", "Someone you picked isn't in this organisation.");
+  if (people.length !== userIds.length || spaces.length !== tsIds.length || groups.length !== teamIds.length) throw new MeetingError("VALIDATION", "Someone you picked isn't in this organisation.");
   const expiresAt = endOf(v.expiresOn);
   if (people.some((p) => p.role === "guest")) checkClient(sec, user, v.level);
   const created: string[] = [];
   await db.transaction(async (tx) => {
-    const put = async (target: { userId: string } | { teamspaceId: string }, guest: boolean) => {
-      const where = "userId" in target ? and(eq(pageShares.pageId, meetingId), eq(pageShares.userId, target.userId)) : and(eq(pageShares.pageId, meetingId), eq(pageShares.teamspaceId, target.teamspaceId));
+    const put = async (target: { userId: string } | { teamspaceId: string } | { teamId: string }, guest: boolean) => {
+      const col = "userId" in target ? pageShares.userId : "teamId" in target ? pageShares.teamId : pageShares.teamspaceId;
+      const where = and(eq(pageShares.pageId, meetingId), eq(col, Object.values(target)[0]));
       const [ex] = await tx.select({ id: pageShares.id }).from(pageShares).where(where);
       let shareId = ex?.id;
       if (shareId) await tx.update(pageShares).set({ level: v.level }).where(eq(pageShares.id, shareId));
@@ -113,10 +144,11 @@ export async function shareMeeting(user: User, meetingId: string, raw: unknown) 
     };
     for (const p of people) await put({ userId: p.id }, p.role === "guest");
     for (const t of spaces) await put({ teamspaceId: t.id }, false);
+    for (const t of groups) await put({ teamId: t.id }, false);
     await notify(tx, { workspaceId: user.workspaceId, userIds: created, actorId: user.id, meetingId, sourceId: `meeting-share:${meetingId}`, subject: `shared the meeting ${a.title || "Untitled"} with you` });
-    await meetingAudit(tx, user, meetingId, "shared", { users: userIds, teamspaces: tsIds, level: v.level, guests: people.filter((p) => p.role === "guest").length });
+    await meetingAudit(tx, user, meetingId, "shared", { users: userIds, teamspaces: tsIds, teams: teamIds, level: v.level, guests: people.filter((p) => p.role === "guest").length });
   });
-  return { shared: people.length + spaces.length };
+  return { shared: people.length + spaces.length + groups.length };
 }
 
 const patchInput = z.object({ level: z.enum(SHARE_LEVELS).optional(), scope: shareScopeInput.partial().optional(), expiresOn: z.iso.date().nullable().optional() });
@@ -152,7 +184,7 @@ export async function removeShare(user: User, meetingId: string, shareId: string
   await db.transaction(async (tx) => {
     await tx.delete(pageShares).where(eq(pageShares.id, share.id));
     if (share.userId) await tx.delete(meetingAttendees).where(and(eq(meetingAttendees.meetingId, meetingId), eq(meetingAttendees.guestUserId, share.userId)));
-    await meetingAudit(tx, user, meetingId, "share_removed", { userId: share.userId, teamspaceId: share.teamspaceId });
+    await meetingAudit(tx, user, meetingId, "share_removed", { userId: share.userId, teamspaceId: share.teamspaceId, teamId: share.teamId });
   });
 }
 

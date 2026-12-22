@@ -8,10 +8,10 @@
  */
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import { consentFor, DEFAULT_MODEL, LANGUAGE_LABEL, RETENTION_DAYS, type MeetingSettings, type SttProviderId } from "@/lib/meetings/settings";
+import { consentFor, DEFAULT_MODEL, LANGUAGE_LABEL, type MeetingSettings, type SttProviderId } from "@/lib/meetings/settings";
 import type { TaskFieldMap, TemplateSection } from "@/server/db/schema";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
-import { confirmAudioDeletion, extendAudioRetention, getNotetakerStack, testSpeechEngine, updateMeetingSettings } from "@/server/meeting-actions";
+import { confirmAudioDeletion, getNotetakerStack, testSpeechEngine, updateMeetingSettings } from "@/server/meeting-actions";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input, Textarea } from "@/components/ui/Input";
@@ -37,7 +37,7 @@ export type TemplateRow = {
   defaultAttendeeIds: string[];
   useCount: number;
 };
-export type TargetRow = { id: string; name: string; tableId: string; tableTitle: string; fieldMap: TaskFieldMap; isDefault: boolean; canAdd: boolean; problems: string[] };
+export type TargetRow = { id: string; name: string; tableId: string; tableTitle: string; fieldMap: TaskFieldMap; isDefault: boolean; canAdd: boolean; canManage: boolean; canSetDefault: boolean; problems: string[] };
 type AudioDue = {
   due: { id: string; meetingId: string; title: string; owner: string; heldAt: string | null; deleteAfter: string | null; bytes: number; error: string | null; confirmed: boolean }[];
   totalBytes: number;
@@ -81,6 +81,7 @@ export function MeetingSettingsPage({
   templates,
   people,
   targets,
+  canSetDefaultTarget,
   audio,
 }: {
   canManage: boolean;
@@ -89,6 +90,8 @@ export function MeetingSettingsPage({
   templates: TemplateRow[];
   people: { id: string; name: string; email?: string }[];
   targets: TargetRow[];
+  /** Owners and admins: may set the default destination (the first one added becomes it). */
+  canSetDefaultTarget: boolean;
   audio: AudioDue | null;
 }) {
   const [v, setV] = useState(settings);
@@ -99,7 +102,7 @@ export function MeetingSettingsPage({
     setV((s) => ({ ...s, [k]: value }));
     if (send) commit(k, { [k]: value });
   };
-  const num = (k: "audioReminderDays" | "maxMeetingMinutes" | "maxUploadMb", label: string, min: number, max: number, hint: string) => (
+  const num = (k: "maxMeetingMinutes" | "maxUploadMb", label: string, min: number, max: number, hint: string) => (
     <AutoField label={label} hint={hint} status={status(k)}>
       {(p) => (
         <Input
@@ -199,7 +202,7 @@ export function MeetingSettingsPage({
         </Section>
 
         <Section title="Consent notice" hint="Shown in the Start dialog. Whoever starts a meeting ticks it every time; it can’t be turned off.">
-          <AutoField label="Notice" status={status("consentText")} hint={`20 to 1,000 characters. {days} becomes the retention period. Changing it doesn’t change meetings already recorded.`}>
+          <AutoField label="Notice" status={status("consentText")} hint={`20 to 1,000 characters. Changing it doesn’t change meetings already recorded.`}>
             {(p) => <Textarea {...p} rows={4} value={v.consentText} maxLength={1000} onChange={(e) => put("consentText", e.target.value, false)} {...saveOn((x) => commit("consentText", { consentText: x.trim() }, x.trim().length < 20 ? "The notice needs at least 20 characters." : null))} />}
           </AutoField>
           <div className="flex flex-col gap-1.5">
@@ -211,24 +214,6 @@ export function MeetingSettingsPage({
               </label>
             </div>
           </div>
-        </Section>
-
-        <Section title="Audio retention" hint="Audio is deleted only after the meeting’s owner or an admin confirms. Transcripts, notes and summaries are kept.">
-          <div className="grid gap-4 min-[640px]:grid-cols-2">
-            <AutoField label="Keep audio for" status={status("audioRetentionDays")} hint="Applies to meetings stopped from now on.">
-              {(p) => (
-                <select {...p} value={v.audioRetentionDays} className={selectClass} onChange={(e) => put("audioRetentionDays", Number(e.target.value))}>
-                  {RETENTION_DAYS.map((d) => (
-                    <option key={d} value={d}>
-                      {d} days
-                    </option>
-                  ))}
-                </select>
-              )}
-            </AutoField>
-            {num("audioReminderDays", "Remind again every (days)", 1, 30, "While audio waits for someone to confirm.")}
-          </div>
-          <p className="text-sm text-ink-3">Backups taken before audio is deleted keep it until they expire.</p>
         </Section>
 
         <Section title="Notetaker" hint="A bot that joins your scheduled video meetings as a visible participant, listens and writes the transcript. Its name in the call is the notice people see. In-person and phone meetings never get one.">
@@ -272,7 +257,7 @@ export function MeetingSettingsPage({
 
       {audio ? <AudioDueList audio={audio} /> : null}
       <MeetingTemplates templates={templates} people={people} targets={targets} />
-      <TaskTargets targets={targets} />
+      <TaskTargets targets={targets} canSetDefault={canSetDefaultTarget} />
     </div>
   );
 }
@@ -352,18 +337,6 @@ function AudioDueList({ audio }: { audio: AudioDue }) {
                         <span className="text-ink-3">Deleting…</span>
                       ) : (
                         <span className="flex items-center justify-end gap-1">
-                          <select
-                            aria-label={`Keep audio of ${d.title || "Untitled meeting"} longer`}
-                            value=""
-                            disabled={pending}
-                            className={cx(selectClass, "w-auto")}
-                            onChange={(e) => e.target.value && run(() => extendAudioRetention(d.id, Number(e.target.value)))}
-                          >
-                            <option value="">Keep longer…</option>
-                            <option value="30">30 more days</option>
-                            <option value="90">90 more days</option>
-                            <option value="180">180 more days</option>
-                          </select>
                           <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming([d.id])}>
                             Delete now
                           </Button>

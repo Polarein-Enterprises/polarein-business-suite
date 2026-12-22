@@ -14,6 +14,7 @@ import { BlockNoteSchema, createBlockSpec, createInlineContentSpec, createVideoB
 import { ServerBlockNoteEditor } from "@blocknote/server-util";
 import { getDocument } from "@blocknote/server-util/dom";
 import * as Y from "yjs";
+import { safeHref } from "./safe-href.mjs";
 
 const FRAGMENT = "document-store";
 const dom = getDocument();
@@ -58,7 +59,7 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 const videoFigure = ({ href, poster, title, label, duration, caption }) => {
   const img = poster ? el("img", { src: poster, alt: title || "Video" }) : el("span", { "data-pbs-video-blank": "" });
-  const fig = el("figure", { "data-pbs-video": "" }, el("a", { href, target: "_blank", rel: "noopener noreferrer" }, img, el("span", { "data-pbs-video-play": "" }, "▶")));
+  const fig = el("figure", { "data-pbs-video": "" }, el("a", { href: safeHref(href) ?? "#", target: "_blank", rel: "noopener noreferrer" }, img, el("span", { "data-pbs-video-play": "" }, "▶")));
   fig.append(el("figcaption", {}, [title || label, duration > 0 ? fmt(duration) : "", caption].filter(Boolean).join(" · ")));
   return { dom: fig };
 };
@@ -88,7 +89,6 @@ const video = createBlockSpec(
  * boxes, a board as its images, files and notes in order, mentions as text (a page mention links to it).
  * Text goes in through textContent / append, never as markup; URLs only http(s) or same-origin paths.
  */
-const safeHref = (u) => (typeof u === "string" && (/^https?:\/\//i.test(u) || /^\/(?!\/)/.test(u)) ? u : "");
 const calloutHTML = (block) => {
   const text = el("span", { "data-pbs-callout-text": "" });
   const icon = block.props.icon && !block.props.icon.startsWith("icon:") ? [el("span", { "data-pbs-callout-icon": "" }, block.props.icon), " "] : [];

@@ -18,7 +18,7 @@ import { defaultSpec, kindOf, LOAD_LIMITS, readViewSpec, validateViewSpec, VIEW_
 import { ME, parseConfig, TODAY, type Config } from "@/lib/components";
 import { db, schema } from "./db";
 import { getProps, workspacePeople } from "./databases";
-import { AppError, lastSiblingPosition, pageAccess, pageLevels, requirePage, requireUnlockedSchema } from "./pages";
+import { AppError, lastSiblingPosition, pageAccess, pageLevels, requireDownload, requirePage, requireUnlockedSchema } from "./pages";
 import { copyPageTree } from "./duplicate";
 import { insertInlineDatabase, startTemplate, type InlineSeed } from "./inline-table";
 import { getCurrentUser } from "./session";
@@ -109,8 +109,10 @@ export async function claimInlineDatabase(input: { databaseId: string; hostPageI
     const props = (src.props ?? {}) as Record<string, unknown>;
     if (props.block === v.blockId) return { databaseId: src.id, viewId: await firstViewId(src.id), copied: false, title: src.title };
     if (v.original) {
+      // Copying is "copy" in the Make a copy sense (src/server/copy-actions.ts): a viewer whose owner turned off download can't.
+      await requireDownload(user, src.id);
       const copy = await db.transaction(async (tx) => {
-        const id = await copyPageTree(tx, user.id, src);
+        const id = await copyPageTree(tx, user.id, src, { viewer: user });
         await tx.update(pages).set({ props: { ...props, inline: true, block: v.blockId } }).where(eq(pages.id, id));
         return id;
       });

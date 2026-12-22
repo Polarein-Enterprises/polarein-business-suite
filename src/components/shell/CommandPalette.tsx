@@ -7,11 +7,16 @@
  */
 import { Dialog as RD } from "radix-ui";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
 import { createPage } from "@/server/actions";
 import { createDatabase } from "@/server/database-actions";
 import { searchPages } from "@/server/search";
 import { updateSettings } from "@/server/settings-actions";
+import { createQuickEvent } from "@/server/calendar-event-actions";
+import { calendarPaletteContext } from "@/server/calendar-palette-actions";
+import { parseQuickAdd, parseQuickDate } from "@/lib/calendar/quick-add";
+import { CALENDAR_COMMANDS, GO_TO_DATE_PREFIX, calendarDateHref, dateCommandLabel, describeWhen } from "@/components/calendar/palette-commands";
+import type { NewItemDraft } from "@/lib/calendar/contracts";
 import { CHOICES } from "@/lib/appearance";
 import type { SearchHit } from "@/lib/search";
 import { formatKeys, isMac, keysOf, PALETTE_EVENT, shortcutFor, SHORTCUTS_EVENT, type ShortcutId } from "@/lib/shortcuts";
@@ -24,10 +29,10 @@ import { Kbd } from "@/components/ui/Kbd";
 import { IconButton } from "@/components/ui/Button";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
-import { IconCommand, IconDashboard, IconGear, IconInbox, IconLink, IconPage, IconPlay, IconPlus, IconShare, IconSliders, IconSun, IconTable, IconTemplate, IconTrash, IconArrowUpRight, IconQuestion, IconSearch, IconStar, IconStarFilled } from "@/components/ui/icons";
+import { IconCommand, IconDashboard, IconGear, IconInbox, IconLink, IconPage, IconPlay, IconPlus, IconShare, IconSliders, IconSun, IconTable, IconTemplate, IconTrash, IconArrowUpRight, IconCalendar, IconQuestion, IconSearch, IconStar, IconStarFilled } from "@/components/ui/icons";
 
-type Command = { id: string; label: string; icon: ReactNode; shortcut?: ShortcutId; run: () => void };
-type Item = { kind: "page"; hit: SearchHit } | { kind: "command"; cmd: Command };
+type Command = { id: string; label: string; icon: ReactNode; shortcut?: ShortcutId; run: () => void; keepOpen?: boolean };
+type Item = { kind: "page"; hit: SearchHit } | { kind: "command"; cmd: Command } | { kind: "quick"; draft: NewItemDraft; when: string };
 
 const PAGE_RE = /^\/p\/([0-9a-f-]{36})(?:\/|$)/;
 const html = () => document.documentElement;
@@ -42,6 +47,8 @@ export function CommandPalette() {
   const [active, setActive] = useState(0);
   const [queued, setQueued] = useState<{ newTab: boolean } | null>(null);
   const toast = useUndo(2500);
+  // The calendar part of the palette: null for guests (and until the answer arrives), else the zone typed times are read in.
+  const [cal, setCal] = useState<{ zone: string } | null>(null);
   const commandMode = q.startsWith(">");
 
   const go = (href: string) => router.push(href);
@@ -75,6 +82,12 @@ export function CommandPalette() {
     if (href) go(href);
   };
 
+  /** Typed quick-add (decision 6): creates the event through T8's action and says what happened. */
+  const quickCreate = async (draft: NewItemDraft) => {
+    const r = await createQuickEvent(draft);
+    toast.show(r.ok ? `Event created: ${draft.title}` : r.error);
+  };
+
   const commands: Command[] = [
     { id: "new-page", label: "New page", icon: <IconPlus size={16} />, shortcut: "newPage", run: () => void make("page") },
     { id: "new-table", label: "New table", icon: <IconTable size={16} />, run: () => void make("table") },
@@ -84,6 +97,12 @@ export function CommandPalette() {
           { id: "share", label: "Share", icon: <IconShare size={16} />, run: () => window.dispatchEvent(new Event(OPEN_SHARE_EVENT)) },
           { id: "present", label: "Present", icon: <IconPlay size={16} />, shortcut: "present" as const, run: () => go(`/p/${pageId}/present`) },
           { id: "copy-link", label: "Copy link to the page", icon: <IconLink size={16} />, shortcut: "copyLink" as const, run: copyLink },
+        ]
+      : []),
+    ...(cal
+      ? [
+          ...CALENDAR_COMMANDS.map((c) => ({ id: c.id, label: c.label, icon: <IconCalendar size={16} />, run: () => go(c.href) })),
+          { id: "cal-date", label: "Go to date…", icon: <IconCalendar size={16} />, keepOpen: true, run: () => setQ(`>${GO_TO_DATE_PREFIX} `) },
         ]
       : []),
     { id: "templates", label: "Go to Templates", icon: <IconTemplate size={16} />, run: () => go("/templates") },
@@ -97,9 +116,25 @@ export function CommandPalette() {
   ];
 
   const words = q.slice(1).trim().toLowerCase().split(/\s+/).filter(Boolean);
+  // ">go to date 24 dec" (or ">date fri") offers the day itself.
+  const dateText = commandMode && cal ? /^\s*(?:go to )?date\b\s*(.*)$/i.exec(q.slice(1))?.[1].trim() : "";
+  const goTo = useMemo(() => {
+    const ymd = dateText && cal ? parseQuickDate(dateText, cal.zone, new Date()) : null;
+    return ymd ? ({ id: "cal-go", label: dateCommandLabel(ymd), icon: <IconCalendar size={16} />, run: () => go(calendarDateHref(ymd)) } satisfies Command) : null;
+  }, [dateText, cal]);
+  const quick = useMemo(() => {
+    const draft = !commandMode && cal && q.trim() ? parseQuickAdd(q, cal.zone, new Date()) : null;
+    return draft && cal ? ({ kind: "quick", draft, when: describeWhen(draft, cal.zone) } satisfies Item) : null;
+  }, [q, commandMode, cal]);
   const items: Item[] = commandMode
-    ? commands.filter((c) => words.every((w) => c.label.toLowerCase().includes(w))).map((cmd) => ({ kind: "command", cmd }))
-    : res.hits.map((hit) => ({ kind: "page", hit }));
+    ? [...(goTo ? [goTo] : []), ...commands.filter((c) => words.every((w) => c.label.toLowerCase().includes(w)))].map((cmd) => ({ kind: "command", cmd }))
+    : [...(quick ? [quick] : []), ...res.hits.map((hit): Item => ({ kind: "page", hit }))];
+
+  // Who sees calendar commands is the server's call (guests have no Calendar); asked once, the first time the palette opens.
+  useEffect(() => {
+    if (!open || cal) return;
+    void calendarPaletteContext().then((r) => r.ok && setCal(r.data));
+  }, [open, cal]);
 
   // Search as you type; the server filters by access. A late answer for an older query is dropped.
   useEffect(() => {
@@ -115,7 +150,9 @@ export function CommandPalette() {
   const close = () => setOpen(false);
   const choose = (item: Item | undefined, newTab = false) => {
     if (!item) return;
+    if (item.kind === "command" && item.cmd.keepOpen) return (item.cmd.run(), setActive(0));
     close();
+    if (item.kind === "quick") return void quickCreate(item.draft);
     if (item.kind === "command") return setTimeout(item.cmd.run, 0); // after the palette lets go of focus
     const href = item.hit.href ?? `/p/${item.hit.id}`;
     if (newTab) window.open(href, "_blank", "noopener");
@@ -240,7 +277,7 @@ export function CommandPalette() {
                 const shortcut = item.kind === "command" && item.cmd.shortcut ? formatKeys(keysOf(item.cmd.shortcut), mac) : null;
                 return (
                   <li
-                    key={item.kind === "page" ? item.hit.id : item.cmd.id}
+                    key={item.kind === "page" ? item.hit.id : item.kind === "quick" ? "quick-add" : item.cmd.id}
                     id={optionId(i)}
                     role="option"
                     aria-selected={i === active}
@@ -254,9 +291,10 @@ export function CommandPalette() {
                     )}
                   >
                     <span className="grid w-4 shrink-0 place-items-center text-sm text-ink-3">
-                      {item.kind === "command" ? item.cmd.icon : item.hit.iconEmoji ?? (item.hit.kind === "database" ? <IconTable size={16} /> : item.hit.kind === "dashboard" ? <IconDashboard size={16} /> : <IconPage size={16} />)}
+                      {item.kind === "quick" ? <IconCalendar size={16} /> : item.kind === "command" ? item.cmd.icon : item.hit.iconEmoji ?? (item.hit.kind === "database" ? <IconTable size={16} /> : item.hit.kind === "dashboard" ? <IconDashboard size={16} /> : <IconPage size={16} />)}
                     </span>
-                    <span className="truncate">{item.kind === "page" ? item.hit.title || "Untitled" : item.cmd.label}</span>
+                    <span className="truncate">{item.kind === "page" ? item.hit.title || "Untitled" : item.kind === "quick" ? <><span className="max-[639px]:sr-only">Create event: </span>{item.draft.title}</> : item.cmd.label}</span>
+                    {item.kind === "quick" ? <span className="shrink-0 text-sm text-ink-3">· {item.when}</span> : null}
                     {item.kind === "page" && item.hit.parent ? <span className="truncate text-sm text-ink-3">{item.hit.parent}</span> : null}
                     {shortcut ? <Kbd className="ml-auto">{shortcut}</Kbd> : null}
                   </li>

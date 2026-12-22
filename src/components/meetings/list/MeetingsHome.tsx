@@ -10,24 +10,22 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { Segmented } from "@/components/editor/components/Settings";
 import { Button } from "@/components/ui/Button";
 import { fieldClass } from "@/components/ui/Input";
+import { AgendaDay } from "./AgendaDay";
 import { AskBox } from "./AskBox";
-import { Popover } from "@/components/ui/Popover";
+import { FilterBar } from "./FilterBar";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { Kbd } from "@/components/ui/Kbd";
-import { IconAtRisk, IconCalendar, IconChevronDown, IconClose, IconFilter, IconPlus, IconSearch, IconUpload, IconVideo } from "@/components/ui/icons";
-import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
-import { Tooltip } from "@/components/ui/Tooltip";
-import { PLATFORM_IDS, PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
+import { IconAtRisk, IconCalendar, IconChevronDown, IconMenu, IconPlus, IconSearch, IconUpload, IconVideo } from "@/components/ui/icons";
 import { dateParts, displayTitle } from "@/lib/meetings/templates";
 import type { HomeRails } from "@/server/meetings/home";
 import { deleteMeetingForever, listMeetings, restoreMeeting, searchMeetings } from "@/server/meeting-actions";
+import type { PlatformId } from "@/lib/integrations";
+import { Popover } from "@/components/ui/Popover";
 import { Dialog } from "@/components/ui/Dialog";
 import type { MeetingListItem, MeetingSearchHit } from "@/server/meetings/service";
-import { PagePicker } from "../start/PagePicker";
 import { usePlatformChoice } from "../start/PlatformPicker";
 import { ScheduleDialog } from "../start/ScheduleDialog";
 import { StartDialog, type MeetingFormContext, type StartContext } from "../start/StartDialog";
@@ -50,24 +48,6 @@ export type ListFilter = {
   trash?: true;
 };
 export type Page = { items: MeetingListItem[]; nextCursor: string | null };
-
-const STATUS_OPTIONS: [string, string][] = [
-  ["scheduled", "Scheduled"],
-  ["recording", "Live"],
-  ["paused", "Paused"],
-  ["processing", "Processing"],
-  ["ready", "Ended"],
-  ["failed", "Failed"],
-  ["cancelled", "Cancelled"],
-];
-const CONTEXT_OPTIONS: [string, string][] = [
-  ["teamspace", "Teamspace"],
-  ["page", "Page or row"],
-  ["client", "Client"],
-  ["personal", "Personal"],
-];
-const filterSelect = cx(fieldClass, "border-line-input h-11 w-auto max-w-40 px-2 text-sm min-[768px]:h-8");
-const moreSelect = cx(fieldClass, "border-line-input h-11 w-full px-2 text-base min-[768px]:h-8 min-[768px]:text-sm");
 
 /** 754000 → "12:34"; an hour or more → "1:02:03". */
 const clock = (ms: number) => {
@@ -193,7 +173,6 @@ export function MeetingsHome({
   };
   const clearFilters = () => startTransition(() => router.replace("/meetings", { scroll: false }));
   const filtered = Object.values(filter).some(Boolean);
-  const moreCount = [filter.templateId, filter.personId, filter.status, filter.linkedPageId].filter(Boolean).length;
 
   const loadMore = async () => {
     if (!page.nextCursor || more.busy) return;
@@ -206,8 +185,6 @@ export function MeetingsHome({
 
   const sections = splitSections([...live, ...upcoming, ...page.items], ctx.timeZone, now);
   const empty = !sections.live.length && !sections.today.length && !sections.upcoming.length && !sections.past.length && !error;
-  const row = (m: MeetingListItem, i: number, withDate = false) => <MeetingRow key={m.id} m={m} i={i} timeZone={ctx.timeZone} now={now} withDate={withDate} />;
-  const h2 = "px-2 pb-1 text-sm font-medium text-ink-3";
 
   const hasRail = rails.items.length > 0 || rails.attention.length > 0;
   const planned = sections.today.length + sections.upcoming.length;
@@ -237,26 +214,41 @@ export function MeetingsHome({
     document.getElementById(`tab-${next}`)?.focus();
   };
 
+  const tzAt = (m: { heldAt: string }) => new Date(m.heldAt);
+  const day = (g: { label: string; items: MeetingListItem[] }, start: number) => (
+    <AgendaDay key={g.label} label={g.label} at={tzAt(g.items[0])} timeZone={ctx.timeZone} now={now}>
+      {g.items.map((m, i) => <MeetingRow key={m.id} m={m} i={start + i} timeZone={ctx.timeZone} now={now} showContext />)}
+    </AgendaDay>
+  );
+  const showMain = hits === null && !filter.trash;
+
   return (
     <div className="flex max-w-[1120px] flex-col gap-6">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-3">
         <h1 className="text-title font-semibold">Meetings</h1>
         <span className="flex-1" />
-        <Button asChild variant="ghost">
-          <Link href="/meetings/calendar">Calendar</Link>
-        </Button>
+        <nav aria-label="Meetings view" className="inline-flex rounded-full bg-active p-0.5 text-sm font-medium">
+          <span aria-current="page" className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-raised px-3 text-ink shadow-sm pointer-coarse:h-10">
+            <IconMenu size={14} aria-hidden />
+            <span className="max-sm:sr-only">List</span>
+          </span>
+          <Link href="/meetings/calendar" className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-ink-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) pointer-coarse:h-10">
+            <IconCalendar size={14} aria-hidden />
+            <span className="max-sm:sr-only">Calendar</span>
+          </Link>
+        </nav>
         {canStart ? <NewMeetingMenu blocked={Boolean(blocked)} onPick={setDialog} /> : null}
-        {canStart && blocked ? (
-          <p className="flex w-full items-center gap-2 text-sm text-ink-3 sm:justify-end">
-            <IconAtRisk size={14} className="shrink-0" />
-            {blocked}
-          </p>
-        ) : null}
       </header>
+      {canStart && blocked ? (
+        <p role="status" className="flex items-center gap-3 rounded-md bg-surface px-4 py-3 text-base text-ink-2">
+          <IconAtRisk size={16} className="shrink-0 text-warning" />
+          {blocked}
+        </p>
+      ) : null}
 
-      {filter.trash ? null : (
-        <div className="flex flex-col gap-3">
-          <label className="relative block">
+      <div className={cx("grid grid-cols-[minmax(0,1fr)] items-start gap-x-12 gap-y-6", showMain && (hasRail || ask) && "min-[1024px]:grid-cols-[minmax(0,1fr)_300px] min-[1024px]:grid-rows-[auto_auto_auto_1fr]")}>
+        {filter.trash ? null : (
+          <label className="relative block min-[1024px]:col-span-full">
             <span className="sr-only">Search meetings</span>
             <IconSearch size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
             <input
@@ -267,179 +259,88 @@ export function MeetingsHome({
               onKeyDown={(e) => e.key === "Escape" && (setQ(""), searchRef.current?.blur())}
               placeholder="Search titles, notes, summaries and transcripts"
               maxLength={200}
-              className={cx(fieldClass, "border-line-input h-11 pr-3 pl-8.5 text-base min-[768px]:h-9")}
+              className={cx(fieldClass, "border-line-input h-11 pr-9 pl-8.5 text-base min-[768px]:h-10")}
             />
+            <Kbd aria-hidden className="absolute top-1/2 right-3 -translate-y-1/2 max-[767px]:hidden">/</Kbd>
           </label>
-          {ask && hits === null ? <AskBox /> : null}
-          {hits === null ? (
-            <div className={cx("flex flex-wrap items-center gap-2 border-b border-line transition-opacity", pending && "opacity-60")}>
+        )}
+        {showMain && ask ? (
+          <div className="flex flex-col gap-2 min-[1024px]:col-start-2 min-[1024px]:row-start-3">
+            <h2 className="text-md font-semibold text-ink max-[1023px]:sr-only">Ask your meetings</h2>
+            <AskBox />
+          </div>
+        ) : null}
+        {showMain ? (
+          <div className="flex min-w-0 flex-col gap-3 min-[1024px]:col-span-full">
+            <div className="flex items-center border-b border-line">
               <div role="tablist" aria-label="Meetings" onKeyDown={onTabKey} className="flex gap-1">
                 {tabButton("upcoming", "Upcoming")}
                 {tabButton("past", "Past")}
               </div>
-              <span className="flex-1" />
-              <div className="flex items-center gap-2 pb-1.5">
-                <Segmented label="Whose meetings" value={filter.mine ? "mine" : "all"} onChange={(v) => setFilter({ mine: v === "mine" || undefined })} options={[["all", "All"], ["mine", "Mine"]]} />
-                {ctx.teamspaces.length ? (
-                  <select aria-label="Teamspace" value={filter.teamspaceId ?? ""} onChange={(e) => setFilter({ teamspaceId: e.target.value || undefined })} className={filterSelect}>
-                    <option value="">Any teamspace</option>
-                    {ctx.teamspaces.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
-                <Popover
-                  align="end"
-                  className="w-80 p-3"
-                  trigger={
-                    <Button size="sm" variant={moreCount ? "secondary" : "ghost"} icon={<IconFilter size={14} />}>
-                      More filters{moreCount ? <span className="num ml-1 text-xs text-accent-text">{moreCount}</span> : null}
-                    </Button>
-                  }
-                >
-                  <div className="flex flex-col gap-3">
-                    <MoreField label="Context">
-                      <select value={filter.contextType ?? ""} onChange={(e) => setFilter({ contextType: (e.target.value || undefined) as ListFilter["contextType"] })} className={moreSelect}>
-                        <option value="">Any context</option>
-                        {CONTEXT_OPTIONS.map(([v, l]) => (
-                          <option key={v} value={v}>
-                            {l}
-                          </option>
-                        ))}
-                      </select>
-                    </MoreField>
-                    <MoreField label="Video platform">
-                      <div role="group" aria-label="Video platform" className="flex flex-wrap gap-1.5">
-                        {PLATFORM_IDS.map((p) => (
-                          <Tooltip key={p} content={PLATFORM_LABEL[p]}>
-                            <button type="button" aria-pressed={filter.platform === p} aria-label={PLATFORM_LABEL[p]} onClick={() => setFilter({ platform: filter.platform === p ? undefined : p })} className={cx("inline-flex h-8 min-w-9 items-center justify-center rounded-sm border px-2", filter.platform === p ? "border-(--accent-mark) bg-hover" : "border-line-input hover:bg-hover")}>
-                              <ServiceLogo id={SERVICE_FOR[p]} size={16} decorative />
-                            </button>
-                          </Tooltip>
-                        ))}
-                      </div>
-                    </MoreField>
-                    <MoreField label="Type">
-                      <select value={filter.templateId ?? ""} onChange={(e) => setFilter({ templateId: e.target.value || undefined })} className={moreSelect}>
-                        <option value="">Any type</option>
-                        {ctx.templates.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name}
-                          </option>
-                        ))}
-                      </select>
-                    </MoreField>
-                    <MoreField label="Person">
-                      <select value={filter.personId ?? ""} onChange={(e) => setFilter({ personId: e.target.value || undefined })} className={moreSelect}>
-                        <option value="">Anyone</option>
-                        {ctx.people.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.id === meId ? `${p.name} (you)` : p.name}
-                          </option>
-                        ))}
-                      </select>
-                    </MoreField>
-                    <MoreField label="Status">
-                      <select value={filter.status ?? ""} onChange={(e) => setFilter({ status: (e.target.value || undefined) as ListFilter["status"] })} className={moreSelect}>
-                        <option value="">Any status</option>
-                        {STATUS_OPTIONS.map(([v, l]) => (
-                          <option key={v} value={v}>
-                            {l}
-                          </option>
-                        ))}
-                      </select>
-                    </MoreField>
-                    <div className="flex flex-col items-start gap-1 text-xs font-medium text-ink-3">
-                      Project or client
-                      <PagePicker value={filter.linkedPageId ? { id: filter.linkedPageId, title: pageTitle ?? "Linked page" } : null} onChange={(p) => setFilter({ linkedPageId: p?.id, pageTitle: p?.title ?? null })} placeholder="Any page" />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <MoreField label="From">
-                        <input type="date" value={filter.from ?? ""} max={filter.to} onChange={(e) => setFilter({ from: e.target.value || undefined })} className={cx(moreSelect, "num")} />
-                      </MoreField>
-                      <MoreField label="To">
-                        <input type="date" value={filter.to ?? ""} min={filter.from} onChange={(e) => setFilter({ to: e.target.value || undefined })} className={cx(moreSelect, "num")} />
-                      </MoreField>
-                    </div>
-                  </div>
-                </Popover>
-                {filtered ? (
-                  <Button size="sm" variant="ghost" icon={<IconClose size={12} />} onClick={clearFilters}>
-                    Clear
-                  </Button>
-                ) : null}
-              </div>
             </div>
-          ) : null}
-        </div>
-      )}
-
-      {filter.trash ? (
-        <TrashList items={initial.items} timeZone={ctx.timeZone} onChanged={(m) => (show(m), router.refresh())} />
-      ) : hits !== null ? (
-        <SearchResults q={q.trim()} hits={hits} error={searchError} timeZone={ctx.timeZone} />
-      ) : (
-        <div className={cx("grid items-start gap-10", hasRail && "min-[1024px]:grid-cols-[minmax(0,1fr)_280px] min-[1024px]:gap-12")}>
-          <div ref={listRef} onKeyDown={moveRow} id="meetings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className={cx("flex min-w-0 flex-col gap-8 transition-opacity", pending && "opacity-60")} aria-busy={pending || undefined}>
-            {error ? (
-              <p role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger-ink">
-                <IconAtRisk size={16} className="mt-px shrink-0" />
-                {error}
-              </p>
-            ) : null}
-
-            {empty ? (
-              filtered ? (
-                <p className="py-6 text-base text-ink-2">No meetings match these filters.</p>
-              ) : (
-                <EmptyState canStart={canStart} />
-              )
-            ) : tab === "upcoming" ? (
-              <>
-                {sections.live.length ? (
-                  <section aria-label="Live now">
-                    <h2 className={h2}>Live now</h2>
-                    <ul className="flex flex-col">{sections.live.map((m, i) => row(m, i))}</ul>
-                  </section>
-                ) : null}
-                {plannedDays.map((g) => (
-                  <section key={g.label} aria-label={g.label} className="flex flex-col">
-                    <h2 className={h2}>{g.label}</h2>
-                    <ul className="flex flex-col">{g.items.map((m, i) => row(m, i))}</ul>
-                  </section>
-                ))}
-                {!upcomingCount ? (
-                  <p className="py-6 text-base text-ink-3">Nothing planned.</p>
-                ) : null}
-              </>
-            ) : (
-              <>
-                {sections.past.map((g) => (
-                  <section key={g.label} aria-label={g.label} className="flex flex-col">
-                    <h2 className={h2}>{g.label}</h2>
-                    <ul className="flex flex-col">{g.items.map((m, i) => row(m, i))}</ul>
-                  </section>
-                ))}
-                {!sections.past.length ? <p className="py-6 text-base text-ink-3">No past meetings yet.</p> : null}
-                {page.nextCursor ? (
-                  <div className="flex flex-col items-center gap-2">
-                    <Button onClick={() => void loadMore()} disabled={more.busy}>
-                      {more.busy ? "Loading…" : "Load more"}
-                    </Button>
-                    {more.error ? <p className="text-sm text-danger-ink">{more.error}</p> : null}
-                  </div>
-                ) : null}
-              </>
-            )}
-            <Link href="/meetings?trash=1" className="w-fit px-2 text-sm text-ink-3 underline-offset-4 hover:text-ink hover:underline">
-              Trash
-            </Link>
+            <FilterBar filter={filter} setFilter={setFilter} clear={clearFilters} filtered={filtered} ctx={ctx} meId={meId} pageTitle={pageTitle} pending={pending} />
           </div>
-          <HomeRail rails={rails} timeZone={ctx.timeZone} now={now} />
-        </div>
-      )}
+        ) : null}
+
+        {filter.trash ? (
+          <div className="min-[1024px]:col-span-full">
+            <TrashList items={initial.items} timeZone={ctx.timeZone} onChanged={(m) => (show(m), router.refresh())} />
+          </div>
+        ) : hits !== null ? (
+          <div className="min-[1024px]:col-span-full">
+            <SearchResults q={q.trim()} hits={hits} error={searchError} timeZone={ctx.timeZone} />
+          </div>
+        ) : (
+          <>
+            <div ref={listRef} onKeyDown={moveRow} id="meetings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className={cx("flex min-w-0 flex-col gap-6 transition-opacity", pending && "opacity-60", (hasRail || ask) && "min-[1024px]:row-span-2 min-[1024px]:row-start-3")} aria-busy={pending || undefined}>
+              {error ? (
+                <p role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger-ink">
+                  <IconAtRisk size={16} className="mt-px shrink-0" />
+                  {error}
+                </p>
+              ) : null}
+
+              {empty ? (
+                filtered ? (
+                  <p className="py-6 text-base text-ink-2">No meetings match these filters.</p>
+                ) : (
+                  <EmptyState canStart={canStart} />
+                )
+              ) : tab === "upcoming" ? (
+                <>
+                  {sections.live.length ? (
+                    <section aria-label="Live now">
+                      <h2 className="sr-only">Live now</h2>
+                      <ul className="flex flex-col gap-2">{sections.live.map((m, i) => <MeetingRow key={m.id} m={m} i={i} timeZone={ctx.timeZone} now={now} showContext />)}</ul>
+                    </section>
+                  ) : null}
+                  {plannedDays.map((g, i) => day(g, i * 3))}
+                  {!upcomingCount ? <p className="py-6 text-base text-ink-3">Nothing planned.</p> : null}
+                </>
+              ) : (
+                <>
+                  {sections.past.map((g, i) => day(g, i * 3))}
+                  {!sections.past.length ? <p className="py-6 text-base text-ink-3">No past meetings yet.</p> : null}
+                  {page.nextCursor ? (
+                    <div className="flex flex-col items-center gap-2">
+                      <Button onClick={() => void loadMore()} disabled={more.busy}>
+                        {more.busy ? "Loading…" : "Load more"}
+                      </Button>
+                      {more.error ? <p className="text-sm text-danger-ink">{more.error}</p> : null}
+                    </div>
+                  ) : null}
+                </>
+              )}
+              <Link href="/meetings?trash=1" className="w-fit rounded-xs px-1 text-sm text-ink-3 underline-offset-4 hover:text-ink hover:underline">
+                Trash
+              </Link>
+            </div>
+            <div className={cx("min-w-0", ask ? "min-[1024px]:col-start-2 min-[1024px]:row-start-4" : "min-[1024px]:col-start-2 min-[1024px]:row-start-3")}>
+              <HomeRail rails={rails} timeZone={ctx.timeZone} now={now} />
+            </div>
+          </>
+        )}
+      </div>
 
       {ready ? (
         <>
@@ -504,15 +405,6 @@ function NewMeetingMenu({ blocked, onPick }: { blocked: boolean; onPick: (d: "st
         ))}
       </div>
     </Popover>
-  );
-}
-
-function MoreField({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="flex flex-col gap-1 text-xs font-medium text-ink-3">
-      {label}
-      {children}
-    </label>
   );
 }
 

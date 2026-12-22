@@ -8,6 +8,7 @@ import "server-only";
 import { and, count, eq, gt, inArray, lt } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { cache } from "react";
+import { clientIp } from "@/lib/forms";
 import { maskIp } from "@/lib/user-agent";
 import { hashToken, isToken, newToken, SESSION_COOKIE, SESSION_DAYS } from "@/lib/auth";
 import { orgMark } from "@/lib/org";
@@ -36,7 +37,7 @@ export async function startSession(email: string) {
   await db.delete(sessions).where(lt(sessions.expiresAt, new Date()));
   const token = newToken();
   const h = await headers();
-  const ip = maskIp(h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip"));
+  const ip = maskIp(clientIp(h)); // X-Forwarded-For counts only behind our own proxy (TRUST_PROXY)
   await db.insert(sessions).values({ id: hashToken(token), email, userAgent: h.get("user-agent")?.slice(0, 400) ?? null, ip, expiresAt: new Date(Date.now() + SESSION_DAYS * 86400_000) });
   jar.set(SESSION_COOKIE, token, cookieOptions(SESSION_DAYS * 86400));
 }
