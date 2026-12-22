@@ -47,7 +47,7 @@ export async function sendDuePush(sql: Sql, deps: SendDeps = {}) {
   const out = { sent: 0, skipped: 0, retried: 0, failed: 0 };
   if (!vapid) return out; // push is off on this server: items stay pending
   const now = deps.now?.() ?? new Date();
-  const words = perLanguage((language) => translator(language, "server.event"));
+  const words = perLanguage((language) => translator(language, "events"));
   await sql.begin(async (tx) => {
     const rows = await tx<Row[]>`
       select n.id, n.user_id, n.kind, n.category, n.params, n.group_count, n.read_at, n.archived_at, n.push_after, n.page_id, n.actor_label,

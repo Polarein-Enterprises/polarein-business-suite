@@ -30,7 +30,7 @@ const NOUN: Record<NotifyEvent, string> = {
   "table.recompute_failed": "a table", "user.removed": "a token",
 };
 
-/** 7.8: the recipient's words, from `translator(language, "server.event")`. Without one the sentence is today's English. */
+/** 7.8: the recipient's words, from `translator(language, "events")` (messages/en/events.json). Without one the sentence is today's English. */
 export type Words = (key: string, values?: Record<string, string | number>) => string;
 
 /** One line of plain text: control characters and runs of space collapse, then cut at `max` characters. */
@@ -44,6 +44,7 @@ const ACTOR_MAX = 80;
 const TITLE_MAX = 120;
 
 export function sentence(event: NotifyEvent, i: SentenceInput = {}, max = { actor: ACTOR_MAX, title: TITLE_MAX }, t?: Words): string {
+  if (!Object.hasOwn(NOUN, event)) return undefined as never; // an event this version does not know: the caller words it
   const actor = clean(i.actor, max.actor) || (t ? t("someone") : NO_ACTOR);
   const title = (!i.hideTitle && clean(i.title, max.title)) || (t ? t(`noun.${NOUN[event].split(" ")[1]}`) : NOUN[event]);
   const n = Math.max(1, Math.floor(i.count ?? 1));

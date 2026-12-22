@@ -91,7 +91,7 @@ export async function notifyComments(sql: Sql, pageId: string, doc: Y.Doc, o: { 
   };
 
   const visitor = perLanguage((language) => {
-    const t = translator(language, "server.event");
+    const t = translator(language, "events");
     return t("visitor");
   });
   let made = 0;

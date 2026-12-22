@@ -22,7 +22,7 @@ after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
 const skip = !process.env.DATABASE_URL;
 
 test("the English messages say what the code's own English says", () => {
-  const t = translator("en", "server.event");
+  const t = translator("en", "events");
   const events: NotifyEvent[] = [
     "mention.created", "comment.created", "comment.resolved", "comment.reopened", "row.person_added", "review.requested", "review.completed", "form.submitted",
     "teamspace.member_added", "meeting.added", "meeting.started", "summary.ready", "summary.failed", "notes.enhanced", "table.recompute_failed", "user.removed",
@@ -46,7 +46,8 @@ test("a chosen language changes that person's notification and email, nobody els
     mkdirSync(join(root, "messages/hi"));
     const put = (name: string, value: unknown) => writeFileSync(join(root, "messages/hi", name), JSON.stringify(value));
     put("_meta.json", { name: "Hindi", nativeName: "Hindi", dir: "ltr" });
-    put("server.json", { meeting: { addedYou: "ZZHI added {title}" }, event: { mention_created: "ZZHI {actor} {title}" }, reminder: { property: "ZZHI {name} {value}" } });
+    put("server.json", { meeting: { addedYou: "ZZHI added {title}" }, reminder: { property: "ZZHI {name} {value}" } });
+    put("events.json", { mention_created: "ZZHI {actor} {title}" });
     put("mail.json", { alert: { openInbox: "ZZHI inbox" }, reminder: { word: "ZZHI-reminder" } });
     process.chdir(root);
     await db.update(users).set({ settings: { "general.language": "hi" } }).where(eq(users.id, bob.id));

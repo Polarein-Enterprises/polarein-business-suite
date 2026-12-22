@@ -145,7 +145,11 @@
     "atThisTime": "Inbox notification at this time",
     "group": "Reminders",
     "pick": "Remind me: pick a date and time…",
-    "orType": "Or type: @remind in 10 min, tomorrow 9am, 2026-12-20 14:30"
+    "orType": "Or type: @remind in 10 min, tomorrow 9am, 2026-12-20 14:30",
+    "pickTime": "Pick a time",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "yesterday": "Yesterday"
   },
   "synced": {
     "title": "Synced block",
@@ -409,6 +413,12 @@
     "nothing": "Nothing to plot yet."
   },
   "inbox": {
+    "days": {
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "week": "Last 7 days",
+      "older": "Older"
+    },
     "empty": {
       "all": {
         "title": "Nothing in your Inbox",

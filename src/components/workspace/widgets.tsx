@@ -512,7 +512,7 @@ export function Shared({ data }: { data: HomeData }) {
 
 /** The Inbox page's sentence (src/lib/inbox.ts), on one line. */
 function InboxLine({ n }: { n: HomeData["inbox"]["latest"][number] }) {
-  const s = inboxSentence(n);
+  const s = inboxSentence(n, useTranslations("events"));
   const th = useTranslations("workspace.home");
   return (
     <>

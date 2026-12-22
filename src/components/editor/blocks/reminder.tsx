@@ -38,7 +38,7 @@ function RemindChip({ at, onChange }: { at: string; onChange: (iso: string) => v
   return (
     <span className="pbs-mention" data-kind="reminder" contentEditable={false} title={past ? t("passed") : t("upcoming")}>
       <button type="button" onClick={open} className="inline-flex items-center gap-1">
-        @{remindLabel(at)} <IconClock size={12} />
+        @{remindLabel(at, new Date(), t)} <IconClock size={12} />
       </button>
       <input
         ref={input}
@@ -66,16 +66,17 @@ export function reminderItems(editor: BlockNoteEditor<any, any, any>, me: string
   const m = /^rem(?:i(?:n(?:d(?:\s+(.*))?)?)?)?$/i.exec(query.trim());
   if (!m || !("reminder" in editor.schema.inlineContentSchema)) return [];
   const now = new Date();
+  const label = (d: Date) => remindLabel(d.toISOString(), now, (k) => t(`reminder.${k}`));
   const insert = (at: string) => () => editor.insertInlineContent([{ type: "reminder", props: { at, mid: uuid(), by: me } } as never, " "]);
   const parsed = m[1] ? parseRemind(m[1], now) : null;
   const tomorrow9 = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9);
   const presets = parsed
-    ? [{ at: parsed.toISOString(), title: remindLabel(parsed.toISOString(), now) }]
+    ? [{ at: parsed.toISOString(), title: label(parsed) }]
     : m[1]
       ? [] // typed something we can't read: only the picker
       : [
           { at: new Date(now.getTime() + 3600_000).toISOString(), title: t("reminder.inAnHour") },
-          { at: tomorrow9.toISOString(), title: remindLabel(tomorrow9.toISOString(), now) },
+          { at: tomorrow9.toISOString(), title: label(tomorrow9) },
         ];
   const icon = <IconClock size={18} />;
   return [

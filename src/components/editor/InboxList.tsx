@@ -34,6 +34,8 @@ const useTimeZone = () => useSyncExternalStore(noop, () => Intl.DateTimeFormat()
 
 // The built tabs keep their places; the 7.7 category tabs come after them.
 const TABS = [...INBOX_TABS, ...INBOX_EXTRA_TABS];
+// dayGroups names its groups in English; these are their message keys.
+const DAY_KEY: Record<string, string> = { Today: "today", Yesterday: "yesterday", "Last 7 days": "week", Older: "older" };
 
 export function InboxList({ items }: { items: Item[] }) {
   const t = useTranslations("editor.inbox");
@@ -147,8 +149,8 @@ export function InboxList({ items }: { items: Item[] }) {
       ) : (
         <div data-inbox-list className="-mx-2 flex flex-col pb-6">
           {groups.map((g) => (
-            <section key={g.label} aria-label={g.label}>
-              <h2 className="px-4 pt-5 pb-1 text-xs font-medium text-ink-3">{g.label}</h2>
+            <section key={g.label} aria-label={t(`days.${DAY_KEY[g.label]}`)}>
+              <h2 className="px-4 pt-5 pb-1 text-xs font-medium text-ink-3">{t(`days.${DAY_KEY[g.label]}`)}</h2>
               <ul className="flex flex-col">
                 {g.items.map((i, n) => (
                   <Row
@@ -178,7 +180,7 @@ export function InboxList({ items }: { items: Item[] }) {
 function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n: number; rowRef: (el: HTMLAnchorElement | null) => void; onFocus: () => void; onOpen: () => void; onRead: () => void; onArchive: () => void }) {
   const t = useTranslations("editor.inbox");
   const loc = useUserLocale();
-  const s = inboxSentence(i);
+  const s = inboxSentence(i, useTranslations("events"));
   const unread = !i.readAt;
   // Swipe left to archive on a touch screen: only a clear, mostly horizontal swipe counts, so scrolling and taps are untouched.
   const from = useRef<{ x: number; y: number } | null>(null);

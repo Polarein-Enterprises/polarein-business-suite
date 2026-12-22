@@ -1,37 +1,4 @@
 {
-  "event": {
-    "someone": "Someone",
-    "visitor": "A visitor",
-    "noun": {
-      "page": "a page",
-      "task": "a task",
-      "form": "a form",
-      "teamspace": "a teamspace",
-      "meeting": "a meeting",
-      "table": "a table",
-      "token": "a token"
-    },
-    "mention_created": "{actor} mentioned you in {title}",
-    "comment_created": "{count, plural, one {{actor} commented on {title}} other {{actor} commented {count} times on {title}}}",
-    "comment_resolved": "{actor} resolved your thread on {title}",
-    "comment_reopened": "{actor} reopened your thread on {title}",
-    "row_person_added": "{count, plural, one {{actor} assigned you to {title}} other {{actor} assigned you {count} tasks}}",
-    "review_requested": "{count, plural, one {{actor} asked you to review {title}} other {{actor} asked you to review {count} pages}}",
-    "review_completed": "{actor} approved {title}",
-    "changes_requested": "{actor} asked for changes on {title}",
-    "form_submitted": "{count, plural, one {New answer on {title}} other {{count} new answers on {title}}}",
-    "teamspace_member_added": "You were added to {title}",
-    "meeting_added": "{actor} added you to the meeting {title}",
-    "meeting_started": "{title} has started",
-    "summary_ready": "Notes are ready for {title}",
-    "summary_failed": "Notes for {title} could not be made",
-    "notes_enhanced": "Enhanced notes are ready for {title}",
-    "table_recompute_failed": "A calculation in {title} stopped. Open the table to recalculate.",
-    "user_removed": "API token {title} is paused because {actor} left",
-    "reminder": "Reminder: {title}",
-    "activity": "New activity on {title}",
-    "generic": "You have a new notification"
-  },
   "form": {
     "opened": "{name} is open",
     "newAnswerOn": "New answer on ‘{name}’",

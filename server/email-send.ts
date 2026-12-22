@@ -55,7 +55,7 @@ const KIND_EVENT: Record<string, NotifyEvent> = { mention: "mention.created", co
 type Row = { id: string; user_id: string; workspace_id: string; page_id: string | null; kind: string; category: string | null; params: Record<string, unknown> | null; group_count: number; read_at: Date | string | null; archived_at: Date | string | null; email_due_at: Date | string; actor_label: string | null; actor_name: string | null; page_title: string | null };
 
 /** One fixed sentence for an alert. Names and titles only, shortened; no body text exists in these inputs. */
-export function alertSentence(r: Pick<Row, "kind" | "params" | "group_count" | "actor_label" | "actor_name" | "page_title">, t = translator("en", "server.event")): string {
+export function alertSentence(r: Pick<Row, "kind" | "params" | "group_count" | "actor_label" | "actor_name" | "page_title">, t = translator("en", "events")): string {
   const ev = r.params?.event;
   const event = typeof ev === "string" && ev in ROUTES ? (ev as NotifyEvent) : KIND_EVENT[r.kind];
   const outcome = r.params?.outcome === "changes_requested" ? "changes_requested" : r.params?.outcome === "approved" ? "approved" : undefined;
@@ -97,7 +97,7 @@ export async function emailSweep(sql: Sql, now = new Date(), base = origin()): P
     const access = new Map<string, boolean>();
     const mark = async (ids: string[], state: "sent" | "skipped" | "failed") => { if (ids.length) await t`update notifications set email_state = ${state}, updated_at = now() where id = any(${ids}::uuid[])`; };
     let sent = 0;
-    const words = perLanguage((language) => ({ event: translator(language, "server.event"), mail: translator(language, "mail.alert") }));
+    const words = perLanguage((language) => ({ event: translator(language, "events"), mail: translator(language, "mail.alert") }));
     for (const [userId, mine] of byUser) {
       const [u] = await t<{ email: string; active: boolean; removed_at: Date | null; workspace_id: string; settings: unknown; ws_settings: unknown }[]>`
         select u.email, u.active, u.removed_at, u.workspace_id, u.settings, w.settings as ws_settings from users u join workspaces w on w.id = u.workspace_id where u.id = ${userId}`;

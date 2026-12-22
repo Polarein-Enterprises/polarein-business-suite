@@ -4,7 +4,7 @@
  */
 
 import { categoryOf, inCategoryTab, type NotifyCategory } from "@/lib/notify/categories";
-import { sentence, type NotifyEvent } from "@/lib/notify/sentences";
+import { sentence, type NotifyEvent, type Words } from "@/lib/notify/sentences";
 
 export type InboxDetail = { subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string; requestId?: string; href?: string } | null;
 export type InboxNote = { kind: string; pageId: string; pageTitle: string; actorName: string | null; detail?: InboxDetail; /** 7.7: the event and title a phase 5 writer stored, and how many alerts a folded row stands for. Old rows have neither. */ params?: { event?: string; title?: string | null; outcome?: "approved" | "changes_requested" }; groupCount?: number };
@@ -32,20 +32,23 @@ const VERB: Record<string, string> = { mention: "mentioned you in", comment_ment
  * The row's sentence in three parts: who (bold), what they did, and whether the page follows (not when the sentence is whole, as
  * meeting alerts carry their own: "added you to the meeting Morning scrum").
  */
-export function inboxSentence(n: InboxNote): { actor: string | null; verb: string; page: boolean } {
+export function inboxSentence(n: InboxNote, t?: Words): { actor: string | null; verb: string; page: boolean } {
+  // 7.8: `t` is the reader's words (messages/en/events.json). Without it the line is today's English.
   // 7.7 rows carry their event: one fixed sentence (names and titles only), the actor kept bold. Old rows have no event and fall through.
   if (n.params?.event) {
-    const text = sentence(n.params.event as NotifyEvent, { actor: n.actorName, title: n.params.title ?? n.pageTitle, count: n.groupCount, outcome: n.params.outcome });
+    const text = sentence(n.params.event as NotifyEvent, { actor: n.actorName, title: n.params.title ?? n.pageTitle, count: n.groupCount, outcome: n.params.outcome }, undefined, t);
     if (typeof text === "string") return n.actorName && text.startsWith(n.actorName) ? { actor: n.actorName, verb: text.slice(n.actorName.length).trimStart(), page: false } : { actor: null, verb: text, page: false };
   }
-  if (n.kind === "meeting") return { actor: n.actorName, verb: n.detail?.subject ?? n.pageTitle ?? "Meeting", page: false };
-  if (isGoogleNotice(n.kind)) return { actor: null, verb: n.detail?.subject ?? n.pageTitle ?? "Google", page: false };
-  if (n.kind === "reminder") return { actor: null, verb: VERB.reminder, page: true };
+  if (n.kind === "meeting") return { actor: n.actorName, verb: n.detail?.subject ?? n.pageTitle ?? (t ? t("meeting") : "Meeting"), page: false };
+  if (isGoogleNotice(n.kind)) return { actor: null, verb: n.detail?.subject ?? n.pageTitle ?? (t ? t("google") : "Google"), page: false };
+  if (n.kind === "reminder") return { actor: null, verb: t ? t("verb.reminder") : VERB.reminder, page: true };
   // No sender: a public form's submission ("Form submission on ‘PBS Bugs’: <the new row>").
   if (n.kind === "sent_to_you" && !n.actorName && n.detail?.label) return { actor: null, verb: `${n.detail.label}:`, page: true };
   // "sent you the row <page>" — the label names what was sent when it is more than the page itself.
   const what = n.kind === "sent_to_you" && n.detail?.label && !n.detail.label.startsWith("‘") ? ` ${n.detail.label.replace(/ ‘.*$/, "")}` : "";
-  return { actor: n.actorName ?? "Someone", verb: `${VERB[n.kind] ?? "mentioned you in"}${what}`, page: true };
+  const kind = Object.hasOwn(VERB, n.kind) ? n.kind : "mention";
+  const verb = !t ? `${VERB[kind]}${what}` : what ? t("verb.sentWhat", { what: what.slice(1) }) : t(`verb.${kind}`);
+  return { actor: n.actorName ?? (t ? t("someone") : "Someone"), verb, page: true };
 }
 
 export const INBOX_TABS = [
