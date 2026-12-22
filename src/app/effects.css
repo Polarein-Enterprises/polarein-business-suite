@@ -41,7 +41,7 @@
     background-color: var(--frost-bar);
     backdrop-filter: saturate(180%) blur(20px);
   }
-  .app-frame aside[aria-label="Primary"] {
+  .app-frame aside[data-sidebar] {
     background-color: var(--frost-sidebar);
     backdrop-filter: saturate(180%) blur(24px);
   }

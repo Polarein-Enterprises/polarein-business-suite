@@ -44,7 +44,7 @@ function AddClient({ companies, onClose, onDone }: { companies: Company[]; onClo
     });
   };
   return (
-    <Dialog open onOpenChange={(o) => o || onClose()} className="max-[767px]:[&_[aria-label=Close]]:size-11" title={t("addGuest")}>
+    <Dialog open onOpenChange={(o) => o || onClose()} className="max-[767px]:[&_[data-close]]:size-11" title={t("addGuest")}>
       <form onSubmit={submit} className="flex flex-col gap-4">
         <Field label={t("email")}>{(f) => <Input {...f} type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("nameClientCom")} />}</Field>
         <Field label={t("name")}>{(f) => <Input {...f} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}</Field>

@@ -597,6 +597,7 @@ function SidebarPanel({
     <aside
       id={SIDEBAR_ID}
       data-tour="sidebar"
+      data-sidebar
       aria-label={t("primary")}
       className="sticky top-0 flex h-dvh flex-col gap-3 border-r border-line py-2.5"
     >

@@ -62,7 +62,7 @@ export function TeamspaceAdminDrawer({ team, meId, people, onClose }: { team: { 
   const locked = !detail || detail.archived;
 
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()} title={detail?.name ?? team.name} className="[&_[aria-label=Close]]:pointer-coarse:size-11">
+    <Sheet open onOpenChange={(o) => !o && onClose()} title={detail?.name ?? team.name} className="[&_[data-close]]:pointer-coarse:size-11">
       {!detail ? (
         error ? (
           <div className="flex flex-col items-start gap-3">

@@ -39,7 +39,7 @@ export function PropEditor({ prop, className, open: openProp, onOpenChange }: { 
       </button>
     ) : undefined;
   return (
-    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} className="max-[767px]:[&_[aria-label=Close]]:size-11" title={t("editProperty")} description={t("typeProperty", { type: tt(prop.type) })}>
+    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} className="max-[767px]:[&_[data-close]]:size-11" title={t("editProperty")} description={t("typeProperty", { type: tt(prop.type) })}>
       {open ? <Body prop={prop} close={() => setOpen(false)} /> : null}
     </Dialog>
   );

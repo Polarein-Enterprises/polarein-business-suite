@@ -105,7 +105,7 @@ export function EditDetails({ ts, tables = [], canManage = true, canSettings = c
       }}
       trigger={<Button size="sm">{t("editDetails")}</Button>}
       title={t("editDetails")}
-      className="max-[767px]:[&_[aria-label=Close]]:size-11"
+      className="max-[767px]:[&_[data-close]]:size-11"
       footer={
         <>
           <Button variant="ghost" className="max-[767px]:h-11" onClick={() => setOpen(false)}>

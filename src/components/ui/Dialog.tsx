@@ -31,6 +31,7 @@ function Header({ title, description }: { title: ReactNode; description?: ReactN
         ) : null}
       </div>
       <RD.Close
+        data-close
         aria-label={t("close")}
         className="-mt-1 -mr-2 inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink"
       >

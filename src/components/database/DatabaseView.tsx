@@ -970,6 +970,7 @@ function Header({
           }}
           placeholder={tr("untitled")}
           autoFocus={!page.title}
+          data-table-title
           aria-label={tr("tableTitle")}
           readOnly={readOnly}
           className="min-w-0 flex-1 bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
