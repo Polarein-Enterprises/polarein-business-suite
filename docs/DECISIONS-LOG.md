@@ -209,3 +209,11 @@ A button went only where the other way to do the same thing is on screen at the 
 - **Row changes made by an automation** show who or what made them: "Created by" names the source, and the row's history has a "Changed automatically" list.
 - **A large column change that keeps failing** is set aside after 5 tries. The table's editors are told and get Retry. The way out is restoring the table to the version from before the change. Until then, alerts, workflows and clients see nothing from the affected columns.
 - **Organisations take turns.** One with a long queue of changes can't hold up another's alerts.
+
+## Differences from the PRDs that stay (23 Dec 2026)
+
+- **Old `.xls` files can't be imported** (PRD 7.2 asks for them). The library in use reads only `.xlsx`, and reading the old format safely would need a new one. The app says "Save as .xlsx or CSV and try again."
+- **Charts use Recharts and our own parts,** not ECharts as PRD 7.2 says. They do the same job.
+- **Deleted columns come back through the table's Page history,** not through a separate "Deleted fields" list. A short history setting for the workspace also shortens the time they can be brought back.
+- **No switch for languages and no language choice at sign-in** while English is the only language.
+- **There is no PRD file for 7.1 in the repository.** 7.1 was checked against the planning documents, the 16 December review and the way it worked before.
