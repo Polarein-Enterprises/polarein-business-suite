@@ -35,6 +35,8 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Public links:** none on tables or rows, and 60 requests a minute per address (PRD). Switching public links off stops them all; switching them on again brings the old ones back, because the PRD says "stops", not "deletes".
 - **Guests** can no longer open a teamspace's overview or see the workspace's lists of people, teams and templates.
 - **One role for guests and clients:** a teamspace gives a guest nothing (no reading, writing or listing), guests create no pages, and a team share reaches a guest only through a clients group.
+- **A meeting's notes page follows the meeting:** only someone shown the action items, the transcript, the agenda, the join link and the attendee names opens the page itself. Others, including people who only follow the linked page, see the summary and key points on the meeting screen. A guest reads it at most, and only the owner can move or trash it.
+- **Guests and old shares:** a share made before someone counted as a guest shows them nothing until it is shared again, then with the client defaults. A guest is never treated as the owner of anything; an admin takes such a meeting over.
 - **Clients teams** hold only guests, and only admins change them.
 
 ## Fixes to 7.3 and 7.4 (22 Dec 2026)
