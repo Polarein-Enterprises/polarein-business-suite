@@ -87,12 +87,13 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.00000 22 Dec, evening: 7.8 built on branch `7.8`, not pushed, not live (read first)
+### 4.00000 22 Dec, evening: 7.8 built and sent to `main`, not live (read first)
 
-- **7.8 General platform is built** on local branch `7.8` (cut from `main`). Not pushed, no PR, not live. Status per item: `docs/general/PRD-CHECK.md`; owner steps: `docs/general/ADMIN.md`; where it lives: `docs/general/README.md`; plan and defaults: `docs/spec/7.8-build-plan.md` §9.
+- **7.8 General platform is built** on branch `7.8`, pushed as `origin/7.8-General-Platform`; Aman said on 22 Dec to push and merge it (check `git log origin/main` for the merge). Not live. Status per item: `docs/general/PRD-CHECK.md`; owner steps: `docs/general/ADMIN.md`; where it lives: `docs/general/README.md`; plan and defaults: `docs/spec/7.8-build-plan.md` §9.
 - **All screen text is in `messages/en/*.json`.** Never write text into a component: `pnpm i18n:check` and the tests fail on it. Rules: top of `src/i18n/config.ts`.
 - **Checked 22 Dec:** typecheck and production build clean; all 118 DB test files pass on fresh databases; the isolation suite passes (`pnpm exec tsx --env-file=.env scripts/isolation-parallel.ts`, about a minute); an independent security review, findings fixed (`PBS-SEC:` commits); browser checks at 1440 and 375 px.
-- **CI:** the job `ci` that branch protection requires now waits for `checks` and the four `isolation` jobs. It has not run on GitHub yet.
+- **CI:** the job `ci` that branch protection requires now waits for `checks` and the four `isolation` jobs.
+- **The local app was stopped** on 22 Dec at Aman's request (`docker compose stop`; the data is kept). Start it with `docker compose up -d --no-build` (still the 7.7 image, not published on the Wi-Fi without `PBS_BIND`).
 - **Deploy order:** follow `docs/general/ADMIN.md` §1. The migrations (`7.8-general.sql`, `7.8-checks.sql`) go to the live DB before the new image starts, after a backup, and only with Aman's yes. Never run `pnpm migrate` on the Mac for this: `.env` points at the stale copy.
 - **Not proven:** the install scripts on a real Ubuntu server and a real Google sign-in in the setup wizard. Try both before a client uses them.
 - **For Aman to confirm:** four choices marked "Claude's default" in `docs/spec/7.8-with-decisions.md`.
@@ -423,7 +424,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 ---
 
 ## 5. Plan for the next session (from 22 Dec), in this order
-1. 7.8: PR and merge when Aman says yes; then, with a separate yes, the live update (`docs/general/ADMIN.md` §1). Then the next module (7.9).
+1. 7.8: make sure the PR is merged; then, with Aman's yes, the live update (`docs/general/ADMIN.md` §1). Then the next module (7.9).
 
 2. 7.5: read §4.00. Finish whatever the browser check found. Then ask Aman for: the owner steps in `docs/google/PRD-CHECK.md`, a yes for live Google checks, and whether to push `7.5`.
 3. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.
