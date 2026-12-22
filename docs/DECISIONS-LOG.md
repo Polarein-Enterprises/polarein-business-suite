@@ -172,3 +172,11 @@ A button went only where the other way to do the same thing is on screen at the 
 - **A personal rule only ever tells the person who made it.**
 - **When the condition, column or view of a rule is gone,** the rule never matches, and its maker is told once (the Admins if the maker is gone).
 - **If Slack fails, the alert goes to the Inbox too,** with a note. A Slack message may arrive twice after a crash; it is never lost.
+
+## 7.9: GitHub and Tally (23 Dec 2026)
+
+- **GitHub:** PBS stores no GitHub token. It only reads the signed messages GitHub sends when a pull request is merged. A row moves once per pull request.
+- **Tally only reads.** Nothing is ever written back to Tally. Only ledgers of customers and suppliers, open bills and receipts go out. Salary and staff names are refused on the PC and again on the server.
+- **A paid bill gets the amount 0** instead of disappearing. An empty answer from Tally changes nothing.
+- **The small Tally program doesn't update itself.** It only says when a newer one exists.
+- **TallyPrime has no public documentation for the exact fields,** so this part must be tried with a real Tally before anyone relies on the amounts.
