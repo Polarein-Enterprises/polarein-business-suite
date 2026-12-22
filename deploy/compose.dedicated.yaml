@@ -30,6 +30,10 @@ x-env: &env
   WHISPER_MODEL: /models/faster-whisper/large-v3-turbo
   WHISPER_BIN: ""
   WHISPER_SERVER_URL: ""
+  # Speaker separation, voice profiles and pause detection. "polarein speech-models" puts these files there.
+  SHERPA_SEGMENTATION_MODEL: /models/diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx
+  SHERPA_EMBEDDING_MODEL: /models/diarization/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx
+  SHERPA_VAD_MODEL: /models/vad/silero_vad.onnx
   PBS_STT_FAKE: "0"
   PBS_RLS: ${PBS_RLS:-0} # 1: the database itself separates organisations (docs/general/DATABASE-SEPARATION.md)
 

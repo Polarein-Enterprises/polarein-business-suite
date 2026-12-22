@@ -37,6 +37,8 @@ The server needs Ubuntu, a domain name whose A record points at the server, and 
    It installs Docker and curl if they are missing, writes `.env` (readable only by its owner), builds the image, applies the migrations, waits for `/api/health`, and prints a one-time setup link. Running it again keeps `.env` and refuses if the server is already set up.
 3. Open the setup link and finish the wizard.
 
+After the link, the installer downloads the speech models for meeting transcription (about 1.7 GB, from Hugging Face and GitHub) into `/var/lib/pbs-models` (or `PBS_MODELS_DIR` in `.env`). PBS can be used meanwhile. If the download fails the install still succeeds; run `sudo deploy/polarein speech-models` to continue it.
+
 The install script has not been run on a real Ubuntu server. It was tried only in a throw-away project.
 
 ## 3. Commands on a dedicated server
@@ -50,6 +52,7 @@ All commands run as `sudo deploy/polarein <command>`:
 | `restart` | Restarts the app after you edit `.env` |
 | `logs [service]` | Follows the logs (web, collab, db, caddy) |
 | `env-check` | Checks `.env` without printing any value |
+| `speech-models` | Downloads the missing speech model files and checks each against a fixed checksum. Safe to run again; a broken download continues where it stopped. `update` runs it only when a file is missing. |
 | `setup-token` | A new setup link, while setup is not finished |
 | `emergency-admin <email>` | A one-time sign-in link for an existing owner or admin, valid 15 minutes. It creates no account and changes no role. Use it when email and Google sign-in are broken. |
 | `backup` | A database dump and an archive of uploads and data |

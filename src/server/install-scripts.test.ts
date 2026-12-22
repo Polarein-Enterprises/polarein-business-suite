@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,7 +36,19 @@ case "$*" in
   *" exec -T web node "*) [ -z "$BAD_NEW" ] || [ "$(get latest old)" != new ] ;;
 esac
 `;
-const stubs: Record<string, string> = { docker: DOCKER, curl: `#!/bin/sh\necho '{"ok":true}'\n`, id: "#!/bin/sh\necho 0\n", chown: "#!/bin/sh\n", sleep: "#!/bin/sh\n" };
+// The health check, or (with -o) a download from $S/remote that continues the file it is given, as curl -C - does.
+const CURL = `#!/bin/bash
+args="$*"; out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; http*) url=$1 ;; esac; shift; done
+if [ -z "$out" ]; then echo '{"ok":true}'; exit 0; fi
+echo "$args" >> "$S/downloads"
+[ -z "$FAIL_DOWNLOAD" ] || exit 22
+name=\${url##*/}; have=0; [ -f "$out" ] && have=$(($(wc -c < "$out")))
+if [ "$CUT" = "$name" ] && [ $have = 0 ]; then head -c 3 "$S/remote/$name" > "$out"; exit 18; fi
+tail -c +$((have + 1)) "$S/remote/$name" >> "$out"
+`;
+const DF = `#!/bin/sh\necho head\necho "fs 1 1 \${DF_FREE:-99999999} 1% /"\n`;
+const stubs: Record<string, string> = { docker: DOCKER, curl: CURL, df: DF, id: "#!/bin/sh\necho 0\n", chown: "#!/bin/sh\n", sleep: "#!/bin/sh\n" };
 
 const dirs: string[] = [];
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -60,7 +73,7 @@ function server() {
       const r = spawnSync("bash", [at(`deploy/${script}`), ...args], {
         encoding: "utf8",
         input: "",
-        env: { PATH: `${bin}:${process.env.PATH}`, S: root, PBS_BACKUP_DIR: at("backups"), PBS_DOMAIN: "zz.example.test", PBS_HEALTH_TRIES: "2", NODE_ENV: "test", ...env },
+        env: { PATH: `${bin}:${process.env.PATH}`, S: root, PBS_BACKUP_DIR: at("backups"), PBS_DOMAIN: "zz.example.test", PBS_HEALTH_TRIES: "2", PBS_MODELS_DIR: at("zz models"), NODE_ENV: "test", ...env },
       });
       return { code: r.status, out: r.stdout + r.stderr };
     },
@@ -249,4 +262,114 @@ test("compose file: only the proxy is published, no dev sign-in or plain http, r
   assert.equal(c.services.web.build.args.NEXT_PUBLIC_COLLAB_URL, "wss://zz.example.test/collab");
   assert.equal(c.services.db.image, "postgres:16");
   assert.doesNotMatch(JSON.stringify(c), /PBS_DEV_AUTOLOGIN|PBS_PLAIN_HTTP/);
+});
+
+// The speech files, with made-up contents: the copied script gets their checksums in place of the real ones.
+const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
+const SPEECH = [
+  "diarization/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+  "diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
+  "vad/silero_vad.onnx",
+  ...["config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json", "model.bin"].map((f) => `faster-whisper/large-v3-turbo/${f}`),
+];
+function fakeSpeech(s: ReturnType<typeof server>) {
+  rmSync(s.at("downloads"), { force: true }); // what an earlier install asked for
+  const remote = s.at("remote");
+  const member = "sherpa-onnx-pyannote-segmentation-3-0/model.onnx";
+  mkdirSync(join(remote, "sherpa-onnx-pyannote-segmentation-3-0"), { recursive: true });
+  writeFileSync(join(remote, member), "made-up segmentation");
+  execFileSync("tar", ["-cjf", join(remote, "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"), "-C", remote, member]);
+  const rows = SPEECH.map((path) => {
+    const url = `https://zz.example.test/${path === SPEECH[1] ? "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2" : path.split("/").pop()}`;
+    const file = join(remote, url.split("/").pop()!);
+    if (path !== SPEECH[1]) writeFileSync(file, `made-up ${path}`);
+    const body = readFileSync(file);
+    return [sha(body), body.length, path, url, ...(path === SPEECH[1] ? [member, sha("made-up segmentation")] : [])].join(" ");
+  });
+  const script = readFileSync(s.at("deploy/polarein"), "utf8");
+  writeFileSync(s.at("deploy/polarein"), script.replace(/^speech_files\(\) \{[\s\S]*?^\}$/m, `speech_files() {\n  cat <<EOF\n${rows.join("\n")}\nEOF\n}`));
+}
+const downloads = (s: ReturnType<typeof server>) => (existsSync(s.at("downloads")) ? readFileSync(s.at("downloads"), "utf8").trim().split("\n") : []);
+const inPlace = (s: ReturnType<typeof server>) => SPEECH.filter((p) => existsSync(s.at(`zz models/${p}`)));
+
+test("speech models: the real list is pinned, and compose points at the files in it", () => {
+  const script = readFileSync("deploy/polarein", "utf8");
+  assert.match(script, /resolve\/4df90f75321148c3a29a9e2351b7ddf8f5b115a8\n/);
+  assert.match(script, /^e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da 1617884929 \$w\/model\.bin /m);
+  const compose = readFileSync("deploy/compose.dedicated.yaml", "utf8");
+  for (const p of SPEECH.slice(0, 3)) assert.ok(compose.includes(`: /models/${p}\n`), p);
+  assert.ok(compose.includes("WHISPER_MODEL: /models/faster-whisper/large-v3-turbo\n"));
+});
+
+test("speech models: install fetches them after the setup link; readable; present files are left, a damaged one is fetched again", () => {
+  const s = server();
+  fakeSpeech(s);
+  const r = s.run("install.sh");
+  assert.equal(r.code, 0, r.out);
+  assert.ok(r.out.indexOf("ZZ-TOKEN") < r.out.indexOf("Downloading the speech models"), r.out);
+  assert.deepEqual(inPlace(s), SPEECH, r.out);
+  assert.equal(readFileSync(s.at(`zz models/${SPEECH[1]}`), "utf8"), "made-up segmentation");
+  for (const p of SPEECH) assert.equal(statSync(s.at(`zz models/${p}`)).mode & 0o777, 0o644, p);
+  for (const d of ["zz models", "zz models/faster-whisper/large-v3-turbo", "zz models/diarization", "zz models/vad"]) assert.equal(statSync(s.at(d)).mode & 0o777, 0o755, d);
+  assert.deepEqual(readdirSync(s.at("zz models")).sort(), ["diarization", "faster-whisper", "vad"]);
+
+  rmSync(s.at("downloads"));
+  assert.equal(s.run("polarein", ["speech-models"]).code, 0);
+  assert.equal(downloads(s).length, 0);
+  writeFileSync(s.at(`zz models/${SPEECH[2]}`), "damaged");
+  s.set("workspaces", 1);
+  assert.equal(s.run("polarein", ["update"]).code, 0);
+  assert.equal(downloads(s).length, 0, "update only fetches what is missing");
+  assert.equal(s.run("polarein", ["speech-models"]).code, 0);
+  assert.equal(downloads(s).length, 1);
+  rmSync(s.at(`zz models/${SPEECH[2]}`));
+  assert.match(s.run("polarein", ["env-check"]).out, /speech model files are missing/);
+  assert.equal(s.run("polarein", ["update"]).code, 0);
+  assert.deepEqual(inPlace(s), SPEECH);
+  assert.doesNotMatch(s.run("polarein", ["env-check"]).out, /missing/);
+});
+
+test("speech models: a broken download continues; half a model never gets the model's name", () => {
+  const s = installed();
+  fakeSpeech(s);
+  const cut = s.run("polarein", ["speech-models"], { CUT: "model.bin" });
+  assert.notEqual(cut.code, 0);
+  assert.match(cut.out, /Run the command again/);
+  assert.ok(!existsSync(s.at("zz models/faster-whisper/large-v3-turbo")));
+  assert.equal(statSync(s.at("zz models/.partial/model.bin")).size, 3);
+  rmSync(s.at("downloads"));
+  const again = s.run("polarein", ["speech-models"]);
+  assert.equal(again.code, 0, again.out);
+  assert.equal(downloads(s).length, 1);
+  assert.match(downloads(s)[0], / -C - .*model\.bin$/);
+  assert.deepEqual(inPlace(s), SPEECH);
+  assert.equal(readFileSync(s.at(`zz models/${SPEECH[7]}`), "utf8"), `made-up ${SPEECH[7]}`);
+});
+
+test("speech models: wrong content is not kept; no space downloads nothing; a failed download does not fail the install or update", () => {
+  const wrong = installed();
+  fakeSpeech(wrong);
+  writeFileSync(wrong.at("remote/model.bin"), "somebody else's file");
+  const w = wrong.run("polarein", ["speech-models"]);
+  assert.notEqual(w.code, 0);
+  assert.match(w.out, /Wrong checksum, not kept/);
+  assert.ok(!existsSync(wrong.at("zz models/.partial/model.bin")) && !existsSync(wrong.at("zz models/faster-whisper/large-v3-turbo")));
+
+  const full = installed();
+  fakeSpeech(full);
+  const n = full.run("polarein", ["speech-models"], { DF_FREE: "1000" });
+  assert.notEqual(n.code, 0);
+  assert.match(n.out, /Not enough free space/);
+  assert.equal(downloads(full).length, 0);
+
+  const s = server();
+  fakeSpeech(s);
+  const r = s.run("install.sh", [], { FAIL_DOWNLOAD: "1" });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Try again: sudo deploy\/polarein speech-models/);
+  assert.deepEqual(inPlace(s), []);
+  s.set("workspaces", 1);
+  const u = s.run("polarein", ["update"], { FAIL_DOWNLOAD: "1" });
+  assert.equal(u.code, 0, u.out);
+  assert.match(u.out, /Try again/);
 });

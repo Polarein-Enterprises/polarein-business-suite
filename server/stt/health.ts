@@ -9,7 +9,9 @@ import { diarizationAvailable } from './diarize';
 import { ensureServer, fasterWhisper, serverBin, serverIsRemote, serverPid, serverStats, serverUrl } from './whisper-server';
 
 const exec = promisify(execFile);
-export const SETUP_HINT = 'Run scripts/setup-transcription.sh on the server, put the lines it prints in .env, and restart.';
+export const SETUP_HINT = process.env.DEPLOYMENT === 'dedicated'
+  ? 'On the server, run: sudo deploy/polarein speech-models'
+  : 'Run scripts/setup-transcription.sh on the server, put the lines it prints in .env, and restart.';
 export type Check = { id: string; label: string; ok: boolean; detail: string };
 export type SpeechHealth = { ok: boolean; checks: Check[]; hint: string | null };
 

@@ -116,6 +116,100 @@ healthy() {
   return 1
 }
 
+# Speech models for meeting transcription. They are not in the image: the folder is mounted into web and collab at /models.
+speech_files() { # sha256 bytes path url [file inside the archive, its sha256]: fixed here, so a changed download is never used
+  local hf=https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8
+  local gh=https://github.com/k2-fsa/sherpa-onnx/releases/download w=faster-whisper/large-v3-turbo
+  local seg=sherpa-onnx-pyannote-segmentation-3-0 emb=3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx
+  cat <<EOF
+f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498 39593762 diarization/$emb $gh/speaker-recongition-models/$emb
+24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488 6958444 diarization/$seg/model.onnx $gh/speaker-segmentation-models/$seg.tar.bz2 $seg/model.onnx 220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079
+9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6 643854 vad/silero_vad.onnx $gh/asr-models/silero_vad.onnx
+b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e 2263 $w/config.json $hf/config.json
+7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711 340 $w/preprocessor_config.json $hf/preprocessor_config.json
+297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd 2710337 $w/tokenizer.json $hf/tokenizer.json
+c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1 1068114 $w/vocabulary.json $hf/vocabulary.json
+e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da 1617884929 $w/model.bin $hf/model.bin
+EOF
+}
+
+speech_dir() {
+  local dir="${PBS_MODELS_DIR:-$(env_get PBS_MODELS_DIR)}"
+  printf '%s' "${dir:-/var/lib/pbs-models}"
+}
+
+has_sha() { [ -f "$1" ] && [ "$(sha256sum < "$1" | cut -d' ' -f1)" = "$2" ]; }
+
+# Only that every file is there; "speech-models" also checks what is in them.
+speech_present() {
+  local dir sha bytes path rest
+  dir=$(speech_dir)
+  while read -r sha bytes path rest; do [ -s "$dir/$path" ] || return 1; done <<< "$(speech_files)"
+}
+
+# Continues a half-downloaded file. It is kept when the connection breaks and dropped when its content is wrong.
+download() { # download url file bytes sha256
+  local url=$1 file=$2 bytes=$3 sha=$4 code=0
+  has_sha "$file" "$sha" && return 0
+  [ ! -f "$file" ] || [ "$(wc -c < "$file")" -lt "$bytes" ] || rm -f "$file"
+  curl -fL --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 120 -C - -o "$file" "$url" || code=$?
+  if [ "$code" != 0 ]; then
+    [ "$code" != 33 ] || rm -f "$file" # the server would not continue it
+    return 1
+  fi
+  has_sha "$file" "$sha" || { rm -f "$file"; say "Wrong checksum, not kept: $url"; return 1; }
+}
+
+# A subshell, so umask stays here: the app runs as uid 1000 and must be able to read what root downloads.
+fetch_speech_models() (
+  umask 022
+  dir=$(speech_dir)
+  case "$dir" in /*) ;; *) say "PBS_MODELS_DIR must be a full path."; exit 1 ;; esac
+  # A new Whisper folder gets its name only when complete, so the app never sees half a model.
+  whisper="$dir/faster-whisper/large-v3-turbo" new="$dir/faster-whisper/.large-v3-turbo.new"
+  mkdir -p "$dir/.partial" "$dir/faster-whisper" "$dir/diarization/sherpa-onnx-pyannote-segmentation-3-0" "$dir/vad" || exit 1
+  chmod 755 "$dir" "$dir/faster-whisper" "$dir/diarization" "$dir/diarization/sherpa-onnx-pyannote-segmentation-3-0" "$dir/vad" || exit 1
+  [ -d "$whisper" ] && new="$whisper"
+  mkdir -p "$new" && chmod 755 "$new" || exit 1
+
+  missing="" need=0
+  while read -r sha bytes path url member inner; do
+    target="$dir/$path"
+    case "$path" in faster-whisper/*) target="$new/${path##*/}" ;; esac
+    if has_sha "$target" "${inner:-$sha}"; then chmod 644 "$target" || exit 1; continue; fi
+    have=0
+    [ ! -f "$dir/.partial/${url##*/}" ] || have=$(wc -c < "$dir/.partial/${url##*/}")
+    need=$((need + bytes - have))
+    missing+="$sha $bytes $url ${member:--} ${inner:--} $target"$'\n' # the folder last: it may hold spaces
+  done <<< "$(speech_files)"
+
+  if [ -n "$missing" ]; then
+    free=$(($(df -Pk "$dir" | awk 'NR==2 { print $4 }') * 1024))
+    [ "$free" -gt $((need + 500000000)) ] || { say "Not enough free space in $dir: $(((need + 500000000) / 1000000)) MB are needed."; exit 1; }
+    say "Downloading the speech models into $dir ($((need / 1000000)) MB). PBS can be used meanwhile."
+  fi
+  while read -r sha bytes url member inner target; do
+    [ -n "$sha" ] || continue
+    part="$dir/.partial/${url##*/}"
+    download "$url" "$part" "$bytes" "$sha" || exit 1
+    if [ "$member" != - ]; then
+      tar -xjf "$part" -O "$member" > "$part.file" && has_sha "$part.file" "$inner" || { rm -f "$part" "$part.file"; say "Could not unpack $url"; exit 1; }
+      rm -f "$part"
+      part="$part.file"
+    fi
+    chmod 644 "$part" && mv -f "$part" "$target" || exit 1
+  done <<< "$missing"
+
+  [ "$new" = "$whisper" ] || mv "$new" "$whisper" || exit 1
+  rm -rf "$dir/.partial"
+  say "Speech models are in place in $dir."
+)
+
+# Never fails the install or update that calls it.
+add_speech_models() {
+  fetch_speech_models || say "The speech models are not complete, so meetings cannot be transcribed yet. Everything else works. Try again: sudo deploy/polarein speech-models"
+}
+
 migrate() { dc run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts "$@" </dev/null; }
 
 workspace_count() {
@@ -175,7 +269,7 @@ cmd_install() {
   url=$(env_get APP_URL)
   say "Checking $url (the certificate can take a minute)."
   curl -fsS --retry 12 --retry-delay 5 --retry-all-errors --max-time 10 "$url/api/health" 2>/dev/null | grep -q '"ok":true' ||
-    die "$url does not answer over HTTPS. Point the A record at this server's address and open ports 80 and 443, then run install.sh again."
+    die "$url does not answer over HTTPS with a trusted certificate. One is only issued once the A record points at this server's address and ports 80 and 443 are open; it can take a few minutes. Then run install.sh again (certificate messages: sudo deploy/polarein logs caddy)."
 
   if [ "$(query "select count(*) from setup_state where setup_token_hash is not null")" = 0 ]; then
     app_run pnpm exec tsx scripts/setup-token.ts --yes
@@ -183,6 +277,7 @@ cmd_install() {
     say "A setup link was already printed. For a new one: sudo deploy/polarein setup-token"
   fi
   say "PBS is running at $url"
+  add_speech_models
 }
 
 # Writes a dump, reads all of it back, and only then gives it its name. Sets DUMP.
@@ -293,6 +388,7 @@ Nothing was restored or deleted."
   if dc up -d --no-build --force-recreate web collab caddy </dev/null && healthy; then
     say "Updated and healthy. $database"
     say "Backup from before the update: $DUMP"
+    speech_present || add_speech_models
     return 0
   fi
 
@@ -349,6 +445,7 @@ usage() {
   say "  restart                 restart the app after editing .env"
   say "  logs [service]          follow the logs (web, collab, db, caddy)"
   say "  env-check               check .env without showing any value"
+  say "  speech-models           download the missing speech models (meeting transcription)"
   say "  setup-token             a new setup link while setup is not finished"
   say "  emergency-admin <email> a one-time sign-in link for an owner or admin"
   say "  backup                  database dump and files into $BACKUPS"
@@ -364,7 +461,12 @@ main() {
     update) cmd_update "$@" ;;
     restart) cmd_restart ;;
     logs) require_root; dc logs -f --tail=200 "$@" ;;
-    env-check) env_check; say ".env looks right." ;;
+    env-check)
+      env_check
+      say ".env looks right."
+      speech_present || say "Note: speech model files are missing in $(speech_dir), so meetings cannot be transcribed. Run: sudo deploy/polarein speech-models"
+      ;;
+    speech-models) require_root; env_check; fetch_speech_models || die "The speech models are not complete. Run the command again to continue." ;;
     setup-token) require_root; env_check; db_up; app_run pnpm exec tsx scripts/setup-token.ts "$@" ;;
     emergency-admin) require_root; env_check; db_up; app_run pnpm exec tsx scripts/emergency-admin.ts "$@" ;;
     backup) cmd_backup ;;
