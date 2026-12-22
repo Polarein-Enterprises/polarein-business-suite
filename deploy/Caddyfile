@@ -1,8 +1,9 @@
 # 7.8 GP-2: HTTPS for the domain (Caddy gets and renews the certificate, and sends http to https by itself).
 {$PBS_DOMAIN} {
-	# Largest upload a workspace can allow is 500 MB, plus a margin.
+	# The app's largest body is one file of 100 MB (MAX_UPLOAD_CEILING_MB, src/lib/files.ts); meeting recordings arrive
+	# in pieces of at most 64 MB. Both are MiB, and Caddy's MB is 1,000,000 bytes, so 110MB leaves room for the form.
 	request_body {
-		max_size 520MB
+		max_size 110MB
 	}
 
 	# Live meeting audio (server/realtime.ts). WebSockets pass through with no time limit.
