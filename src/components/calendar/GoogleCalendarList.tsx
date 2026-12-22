@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { IconCheck } from "@/components/ui/icons";
@@ -17,6 +18,7 @@ export function GoogleCalendarList({ onChanged }: { onChanged: () => void }) {
   const [items, setItems] = useState<CalendarListItem[] | null>(null);
   const [error, setError] = useState("");
   const [, start] = useTransition();
+  const t = useTranslations("calendar.google");
 
   const load = useCallback(async () => {
     const r = await getGoogleCalendars();
@@ -46,8 +48,8 @@ export function GoogleCalendarList({ onChanged }: { onChanged: () => void }) {
 
   if (!items?.length) return error ? <p role="alert" className="text-xs text-danger">{error}</p> : null;
   const groups = [
-    { title: "My calendars", rows: items.filter((i) => i.group === "mine") },
-    { title: "Other calendars", rows: items.filter((i) => i.group === "other") },
+    { title: t("mine"), rows: items.filter((i) => i.group === "mine") },
+    { title: t("other"), rows: items.filter((i) => i.group === "other") },
   ].filter((g) => g.rows.length);
 
   return (
@@ -66,13 +68,16 @@ export function GoogleCalendarList({ onChanged }: { onChanged: () => void }) {
 }
 
 function Row({ c, onToggle, onColour, onDefault }: { c: CalendarListItem; onToggle: () => void; onColour: (v: (typeof COLOURS)[number] | null) => void; onDefault: () => void }) {
+  const t = useTranslations("calendar.google");
+  const tColour = useTranslations("calendar.colour");
+  const tColourName = useTranslations("calendar.colourName");
   const colour = cssColour(c.colour);
   if (c.isPush) {
     return (
       <div className="flex items-center gap-2 rounded-sm px-1 py-1 text-sm text-ink-4">
         <span aria-hidden className="size-4 shrink-0 rounded-xs border border-line" />
         <span className="min-w-0 flex-1 truncate">{c.name}</span>
-        <span className="shrink-0 text-xs">Shown through tables</span>
+        <span className="shrink-0 text-xs">{t("throughTables")}</span>
       </div>
     );
   }
@@ -84,21 +89,21 @@ function Row({ c, onToggle, onColour, onDefault }: { c: CalendarListItem; onTogg
           {c.isShown ? <IconCheck size={12} /> : null}
         </span>
         <span className="min-w-0 flex-1 truncate">{c.name}</span>
-        {c.isDefault ? <span className="shrink-0 text-xs text-ink-4">Default</span> : null}
+        {c.isDefault ? <span className="shrink-0 text-xs text-ink-4">{t("default")}</span> : null}
       </label>
       <Popover
         align="end"
         className="w-56"
         trigger={
-          <button type="button" aria-label={`Colour and options for ${c.name}`} className="grid size-6 shrink-0 place-items-center rounded-sm hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent">
+          <button type="button" aria-label={t("options", { name: c.name })} className="grid size-6 shrink-0 place-items-center rounded-sm hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent">
             <span aria-hidden className="size-3 rounded-full" style={{ background: colour }} />
           </button>
         }
       >
-        <div role="group" aria-label="Colour" className="grid grid-cols-5 gap-2">
+        <div role="group" aria-label={t("colour")} className="grid grid-cols-5 gap-2">
           {COLOURS.map((n) => (
-            <Tooltip key={n} content={n[0].toUpperCase() + n.slice(1)}>
-              <button type="button" aria-label={n} aria-pressed={c.colourOverride === n} onClick={() => onColour(n)} className="grid size-8 place-items-center rounded-full text-white focus-visible:ring-2 focus-visible:ring-accent" style={{ background: `var(--tag-${n})` }}>
+            <Tooltip key={n} content={tColourName(n)}>
+              <button type="button" aria-label={tColour(n)} aria-pressed={c.colourOverride === n} onClick={() => onColour(n)} className="grid size-8 place-items-center rounded-full text-white focus-visible:ring-2 focus-visible:ring-accent" style={{ background: `var(--tag-${n})` }}>
                 {c.colourOverride === n ? <IconCheck size={14} /> : null}
               </button>
             </Tooltip>
@@ -107,7 +112,7 @@ function Row({ c, onToggle, onColour, onDefault }: { c: CalendarListItem; onTogg
         <div className="mt-3 flex flex-col gap-1">
           <Button size="sm" variant="ghost" disabled={c.colourOverride === null} onClick={() => onColour(null)}>Google&apos;s colour</Button>
           {c.writable ? (
-            <Button size="sm" variant="ghost" disabled={c.isDefault} onClick={onDefault}>{c.isDefault ? "Default for new events" : "Use for new events"}</Button>
+            <Button size="sm" variant="ghost" disabled={c.isDefault} onClick={onDefault}>{c.isDefault ? t("isDefault") : t("useForNew")}</Button>
           ) : null}
         </div>
       </Popover>

@@ -1,4 +1,5 @@
 "use client";
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconButton, Button } from "@/components/ui/Button";
 import { IconClose, IconLock } from "@/components/ui/icons";
@@ -21,6 +22,7 @@ const EMPTY: Group = { rows: [], next: null, canTime: false, loading: true };
  * `version` changes after a drop so the list reloads. `onOpen` is the row drawer (tap on a phone, where nothing is dragged).
  */
 export function UndatedPanel({ version, phone, onClose, onOpen, onVisibility }: { version: number; phone: boolean; onClose: () => void; onOpen: (s: { sourceId: string; tableId: string; rowId: string }) => void; onVisibility: () => void }) {
+  const t = useTranslations("calendar.undated");
   const [sources, setSources] = useState<SourceListItem[] | null>(null);
   const [groups, setGroups] = useState<Record<string, Group>>({});
   const [query, setQuery] = useState("");
@@ -88,12 +90,12 @@ export function UndatedPanel({ version, phone, onClose, onOpen, onVisibility }: 
   };
 
   return (
-    <section aria-label="Undated rows" onKeyDown={(e) => e.key === "Escape" && onClose()} className={cx("flex min-h-0 flex-col gap-3 bg-canvas", phone ? "fixed inset-x-0 top-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 p-4" : "w-[280px] shrink-0")}>
+    <section aria-label={t("label")} onKeyDown={(e) => e.key === "Escape" && onClose()} className={cx("flex min-h-0 flex-col gap-3 bg-canvas", phone ? "fixed inset-x-0 top-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 p-4" : "w-[280px] shrink-0")}>
       <div className="flex items-center gap-2">
-        <h2 className="flex-1 text-md font-semibold">Undated</h2>
-        <IconButton label="Close" icon={<IconClose size={16} />} onClick={onClose} className={phone ? "size-11" : undefined} />
+        <h2 className="flex-1 text-md font-semibold">{t("title")}</h2>
+        <IconButton label={t("close")} icon={<IconClose size={16} />} onClick={onClose} className={phone ? "size-11" : undefined} />
       </div>
-      <Input type="search" aria-label="Filter by title" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus={!phone} />
+      <Input type="search" aria-label={t("filterLabel")} placeholder={t("filter")} value={query} onChange={(e) => setQuery(e.target.value)} autoFocus={!phone} />
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
       <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
         {sources?.map((s) => {
@@ -101,7 +103,7 @@ export function UndatedPanel({ version, phone, onClose, onOpen, onVisibility }: 
           return (
             <div key={s.id} className="flex flex-col gap-1">
               <label className="flex min-h-8 items-center gap-2 px-1 text-xs font-medium text-ink-3">
-                <input type="checkbox" checked={!s.hidden} onChange={() => void tick(s)} aria-label={`Show ${s.name}`} style={{ accentColor: COLOR_VAR[s.colour as Colour] }} className="size-4 shrink-0" />
+                <input type="checkbox" checked={!s.hidden} onChange={() => void tick(s)} aria-label={t("show", { name: s.name })} style={{ accentColor: COLOR_VAR[s.colour as Colour] }} className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
               </label>
               {!s.hidden && g ? (
@@ -110,7 +112,7 @@ export function UndatedPanel({ version, phone, onClose, onOpen, onVisibility }: 
                     {g.rows.map((r) => {
                       const body = (
                         <>
-                          <span className="min-w-0 flex-1 truncate">{r.title || "Untitled"}</span>
+                          <span className="min-w-0 flex-1 truncate">{r.title || t("untitled")}</span>
                           {r.canEdit ? null : <IconLock size={14} className="shrink-0" />}
                         </>
                       );
@@ -120,7 +122,7 @@ export function UndatedPanel({ version, phone, onClose, onOpen, onVisibility }: 
                           {r.canEdit && !phone ? (
                             <div data-undated="1" data-source={s.id} data-row={r.rowId} data-title={r.title} data-time={g.canTime ? "1" : "0"} className={cls}>{body}</div>
                           ) : (
-                            <Tooltip content={r.canEdit ? "Open" : "You can view this row but not change it"}>
+                            <Tooltip content={r.canEdit ? t("open") : t("viewOnly")}>
                               <button type="button" onClick={() => onOpen({ sourceId: s.id, tableId: s.tableId, rowId: r.rowId })} className={cx(cls, "cursor-pointer")}>{body}</button>
                             </Tooltip>
                           )}
@@ -128,15 +130,15 @@ export function UndatedPanel({ version, phone, onClose, onOpen, onVisibility }: 
                       );
                     })}
                   </ul>
-                  {g.loading && !g.rows.length ? <p role="status" className="px-2 text-sm text-ink-3">Loading</p> : null}
-                  {!g.loading && !g.rows.length ? <p className="px-2 text-sm text-ink-3">{query ? "No matches" : "None"}</p> : null}
-                  {g.next !== null ? <Button size="sm" variant="ghost" disabled={g.loading} onClick={() => void more(s)}>More</Button> : null}
+                  {g.loading && !g.rows.length ? <p role="status" className="px-2 text-sm text-ink-3">{t("loading")}</p> : null}
+                  {!g.loading && !g.rows.length ? <p className="px-2 text-sm text-ink-3">{query ? t("noMatches") : t("empty")}</p> : null}
+                  {g.next !== null ? <Button size="sm" variant="ghost" disabled={g.loading} onClick={() => void more(s)}>{t("more")}</Button> : null}
                 </>
               ) : null}
             </div>
           );
         })}
-        {sources && !sources.length ? <p className="px-2 text-sm text-ink-3">No tables on the calendar</p> : null}
+        {sources && !sources.length ? <p className="px-2 text-sm text-ink-3">{t("noTables")}</p> : null}
       </div>
     </section>
   );

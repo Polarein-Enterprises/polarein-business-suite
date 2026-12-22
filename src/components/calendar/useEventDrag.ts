@@ -5,6 +5,7 @@
  * All (the page renders <ScopeDialog open={pending !== null} onChoose={choose} onCancel={cancel} />); success says "Event moved"
  * with Undo, failure puts the item back and shows the reason. `say` is useUndo().show.
  */
+import { useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
 import type { ItemRef, MoveInput } from "@/lib/calendar/contracts";
 import { moveCalendarEvent } from "@/server/calendar-event-actions";
@@ -13,6 +14,7 @@ type EventRef = Extract<ItemRef, { type: "event" }>;
 type Pending = { ref: EventRef; move: MoveInput; revert: () => void };
 
 export function useEventDrag({ say, onChanged }: { say: (text: string, undo?: () => void) => void; onChanged: () => void }) {
+  const t = useTranslations("calendar.drag");
   const [pending, setPending] = useState<Pending | null>(null);
 
   const apply = useCallback(
@@ -26,13 +28,13 @@ export function useEventDrag({ say, onChanged }: { say: (text: string, undo?: ()
       }
       onChanged();
       const back: MoveInput = { ...move.previous, previous: { start: move.start, end: move.end, allDay: move.allDay } };
-      say("Event moved", async () => {
+      say(t("eventMoved"), async () => {
         const u = await moveCalendarEvent({ calendarId: ref.calendarId, eventId: ref.eventId }, back, scope);
         if (!u.ok) say(u.error);
         onChanged();
       });
     },
-    [say, onChanged],
+    [say, onChanged, t],
   );
 
   const run = useCallback(

@@ -1,5 +1,8 @@
 "use client";
 
+import { useTranslations } from "next-intl";
+import { formatDate } from "@/lib/format";
+import { useCalendarLocale } from "./formats";
 import FullCalendar, { type CalendarController, type DateSelectInfo, type EventDropInfo, type EventClickInfo, type DatesSetInfo, type EventInput } from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/react/daygrid";
 import interactionPlugin from "@fullcalendar/react/interaction";
@@ -113,6 +116,8 @@ const itemOf = (e: { extendedProps: Record<string, unknown> }) => (e.extendedPro
 
 export function CalendarGrid({ controller, items, view, timeZone, initialDate, firstDay = 1, weekends = true, dayMaxEvents = 4, selectable = true, editable = true, nowIndicator = true, onSelect, onItemClick, onItemMove, onItemResize, onRange, secondZone, refDate, viewType, height = "100%", navLinks = true, renderItem, dayAdd, noItemsText, nextId, onExternalDrop }: CalendarGridProps) {
   const wrap = useRef<HTMLDivElement>(null);
+  const t = useTranslations("calendar.grid");
+  const loc = useCalendarLocale();
   // Faint "+" at the half hour under the pointer on an empty stretch of a day column. It only shows; the click is the grid's own select.
   const [plus, setPlus] = useState<{ x: number; y: number } | null>(null);
   const hover = (e: React.MouseEvent) => {
@@ -293,7 +298,7 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
           {dayAdd ? (
             <button
               type="button"
-              aria-label={`Add on ${dayOf(date)}`}
+              aria-label={t("addOn", { date: dayOf(date) })}
               className="pbs-cal-add"
               ref={ownClicks((e) => dayAdd((e.currentTarget as Element).closest("[data-date]")?.getAttribute("data-date")?.slice(0, 10) ?? dayOf(date), { x: e.clientX, y: e.clientY }))}
             >
@@ -301,7 +306,7 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
             </button>
           ) : null}
           {/* The first of a month reads "1 Jan". */}
-          {date.getDate() === 1 && /^\d+$/.test(text) ? `1 ${date.toLocaleString("en", { month: "short" })}` : text}
+          {date.getDate() === 1 && /^\d+$/.test(text) ? `1 ${formatDate(new Date(`${dayOf(date)}T00:00:00Z`), loc, { locale: "en", timeZone: "UTC" }, { month: "short" })}` : text}
         </>
       )}
       noEventsContent={noItemsText}

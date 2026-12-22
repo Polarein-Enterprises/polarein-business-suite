@@ -1,5 +1,8 @@
 "use client";
 
+import { useTranslations } from "next-intl";
+import { formatDate, formatTime } from "@/lib/format";
+import { gb, useCalendarLocale } from "./formats";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCalendarController } from "@fullcalendar/react";
@@ -45,8 +48,9 @@ const DAY = 86_400_000;
 const CONNECT = "/api/connections/google?return=/calendar";
 
 function GridSkeleton() {
+  const t = useTranslations("calendar.calendarPage");
   return (
-    <SkeletonGroup label="Loading calendar" className="flex h-full flex-col gap-2 p-2">
+    <SkeletonGroup label={t("loading")} className="flex h-full flex-col gap-2 p-2">
       <Skeleton className="h-10 w-full" />
       {Array.from({ length: 6 }, (_, i) => (
         <div key={i} className="flex gap-2">
@@ -85,12 +89,15 @@ function nextSlot(tz: string, day?: string): NewItemDraft {
 
 /** Day view: the day before or after, beside the open day; its heading moves there. */
 function DaySide({ date, dir, items, timeZone, onGo, onOpen }: { date: string; dir: -1 | 1; items: CalendarItemData[]; timeZone: string; onGo: () => void; onOpen: (i: CalendarItemData) => void }) {
-  const label = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${date}T12:00:00Z`)).replace(",", "");
+  const t = useTranslations("calendar.calendarPage");
+  const tCommon = useTranslations("calendar.common");
+  const loc = useCalendarLocale();
+  const label = formatDate(new Date(`${date}T12:00:00Z`), loc, gb(), { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
   const key = (i: CalendarItemData) => (i.allDay ? 0 : Date.parse(i.start));
   const day = items.filter((i) => { const d = itemDays(i, timeZone); return d.first <= date && date <= d.last; }).sort((a, b) => key(a) - key(b));
   return (
     <section aria-label={label} className="flex w-[168px] shrink-0 flex-col opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 max-[1099px]:hidden">
-      <button type="button" aria-label={`${dir < 0 ? "Previous" : "Next"} day, ${label}`} onClick={onGo} className={cx("flex h-10 items-center gap-1 rounded-md px-2 text-sm font-medium text-ink-2 hover:bg-hover hover:text-ink", dir > 0 && "justify-end")}>
+      <button type="button" aria-label={t("sideDay", { direction: dir < 0 ? t("previous") : t("next"), date: label })} onClick={onGo} className={cx("flex h-10 items-center gap-1 rounded-md px-2 text-sm font-medium text-ink-2 hover:bg-hover hover:text-ink", dir > 0 && "justify-end")}>
         {dir < 0 ? <IconChevronLeft size={16} /> : null}
         {label}
         {dir > 0 ? <IconChevronRight size={16} /> : null}
@@ -100,8 +107,8 @@ function DaySide({ date, dir, items, timeZone, onGo, onOpen }: { date: string; d
           <li key={i.id}>
             <button type="button" onClick={() => onOpen(i)} className={cx("pbs-cal-li w-full text-left", itemClass(i))}>
               <span className="pbs-cal-dot shrink-0" />
-              <span className="pbs-cal-title min-w-0 flex-1">{i.title || "(No title)"}</span>
-              {i.allDay ? null : <span className="pbs-cal-time">{wallIn(new Date(i.start), timeZone).time}</span>}
+              <span className="pbs-cal-title min-w-0 flex-1">{i.title || tCommon("noTitle")}</span>
+              {i.allDay ? null : <span className="pbs-cal-time">{formatTime(new Date(i.start), loc, gb(timeZone), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</span>}
             </button>
           </li>
         ))}
@@ -118,6 +125,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
   const controller = useCalendarController();
   const phone = usePhone();
   const toast = useUndo(8000);
+  const t = useTranslations("calendar.calendarPage");
   const [prefs, setPrefs] = useState<CalendarPrefs>(setup.prefs);
   const [view, setView] = useState<CalendarView>(setup.prefs.defaultView === "agenda" ? "week" : setup.prefs.defaultView);
   const [title, setTitle] = useState("");
@@ -312,27 +320,27 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
       />}
       {connection === "reconnect" ? (
         <div role="status" className="flex items-center gap-3 rounded-md bg-warning-soft px-3 py-2 text-sm text-ink">
-          <span className="flex-1">Reconnect Google to refresh your events.</span>
-          <Button size="sm" asChild><a href={CONNECT}>Reconnect</a></Button>
+          <span className="flex-1">{t("reconnectBanner")}</span>
+          <Button size="sm" asChild><a href={CONNECT}>{t("reconnect")}</a></Button>
         </div>
       ) : null}
       {connection === "none" ? (
         <div className="flex items-center gap-3 rounded-md bg-surface px-3 py-2.5 text-sm text-ink">
           <ServiceLogo id="google_calendar" size={20} decorative />
-          <span className="flex-1">Connect your Google account to see your events.</span>
-          <Button size="sm" variant="primary" asChild><a href={CONNECT}>Connect Google</a></Button>
+          <span className="flex-1">{t("connectBanner")}</span>
+          <Button size="sm" variant="primary" asChild><a href={CONNECT}>{t("connect")}</a></Button>
         </div>
       ) : null}
-      {data?.truncated ? <p role="status" className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">Showing the first {2000} items of this range. Pick a shorter range to see everything.</p> : null}
+      {data?.truncated ? <p role="status" className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{t("truncated", { count: 2000 })}</p> : null}
       {notice ? (
         <p role="alert" className="flex items-center gap-3 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger-ink">
           <span className="flex-1">{notice}</span>
-          <button type="button" className="font-medium underline" onClick={() => setNotice(null)}>Dismiss</button>
+          <button type="button" className="font-medium underline" onClick={() => setNotice(null)}>{t("dismiss")}</button>
         </p>
       ) : null}
       {error && !data ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
       <div className="relative flex min-h-0 flex-1 gap-4">
-        <aside aria-label="Calendar panel" className={cx("w-[248px] shrink-0 flex-col gap-4 overflow-y-auto min-[1100px]:static min-[1100px]:flex min-[1100px]:p-0 min-[1100px]:shadow-none", panelOpen ? "absolute inset-y-0 left-0 z-20 flex rounded-md bg-canvas p-3 shadow-md" : "hidden", phone && "hidden")}>
+        <aside aria-label={t("panel")} className={cx("w-[248px] shrink-0 flex-col gap-4 overflow-y-auto min-[1100px]:static min-[1100px]:flex min-[1100px]:p-0 min-[1100px]:shadow-none", panelOpen ? "absolute inset-y-0 left-0 z-20 flex rounded-md bg-canvas p-3 shadow-md" : "hidden", phone && "hidden")}>
           {panel}
         </aside>
         <div className="flex min-h-0 min-w-0 flex-1 justify-center gap-3">
@@ -371,7 +379,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
                 onItemClick={(id) => { const i = byId.get(id); if (i) open(i); }}
                 onItemMove={onMove}
                 onItemResize={onMove}
-                noItemsText={firstSync ? "Connecting to Google Calendar…" : "Nothing scheduled"}
+                noItemsText={firstSync ? t("connecting") : t("nothing")}
               />
               {showGridSkeleton ? <div className="absolute inset-0 bg-canvas"><GridSkeleton /></div> : null}
             </>

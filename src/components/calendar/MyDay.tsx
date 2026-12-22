@@ -1,4 +1,6 @@
 "use client";
+import { useTranslations } from "next-intl";
+import { useCalendarLocale } from "./formats";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -14,6 +16,8 @@ type Props = { data: Omit<MyDayData, "nowMs"> & { nowMs: number } };
 /** My day (PBS-7.4.13, design §3.9): Overdue, Today, No date changed this week, in one 720 px column. It lists; it creates nothing. */
 export function MyDay({ data }: Props) {
   const router = useRouter();
+  const t = useTranslations("calendar.myDay");
+  const loc = useCalendarLocale();
   const [open, setOpen] = useState<ItemRef | null>(null);
   const [nowMs, setNowMs] = useState(data.nowMs);
   useEffect(() => {
@@ -28,22 +32,22 @@ export function MyDay({ data }: Props) {
   };
   const empty = !data.overdue.length && !data.today.length && !data.undated.length;
   const groups: AgendaGroup[] = [];
-  if (data.overdue.length) groups.push({ id: "overdue", heading: "Overdue", count: data.overdue.length, items: data.overdue, leading: "date" });
-  groups.push({ id: "today", heading: "Today", count: data.today.length || undefined, items: data.today, leading: "time", empty: "Nothing scheduled" });
-  if (data.undated.length) groups.push({ id: "undated", heading: "No date, changed this week", count: data.undated.length, items: data.undated, leading: "none" });
+  if (data.overdue.length) groups.push({ id: "overdue", heading: t("overdue"), count: data.overdue.length, items: data.overdue, leading: "date" });
+  groups.push({ id: "today", heading: t("today"), count: data.today.length || undefined, items: data.today, leading: "time", empty: t("nothing") });
+  if (data.undated.length) groups.push({ id: "undated", heading: t("undated"), count: data.undated.length, items: data.undated, leading: "none" });
 
   return (
     <div className="mx-auto w-full max-w-[720px]">
-      <h1 className="text-title font-semibold">My day</h1>
-      <p className="mb-6 text-md text-ink-3">{dayLabel(data.date, { weekday: "long", day: "numeric", month: "long" })}</p>
+      <h1 className="text-title font-semibold">{t("title")}</h1>
+      <p className="mb-6 text-md text-ink-3">{dayLabel(data.date, { weekday: "long", day: "numeric", month: "long" }, loc)}</p>
       {data.problems.length ? (
         <p role="status" className="mb-4 text-sm text-ink-3">{data.problems.join(". ")}.</p>
       ) : null}
       <AgendaList groups={groups} timeZone={data.timeZone} nowMs={nowMs} onOpen={onOpen} />
       {empty ? (
         <p className="mt-2 flex flex-wrap gap-x-4 text-sm">
-          {data.hasGoogle ? null : <a className="text-accent hover:underline" href="/api/connections/google?return=/my-day">Connect a Google calendar</a>}
-          <Link className="text-accent hover:underline" href="/calendar">Add a table to the calendar</Link>
+          {data.hasGoogle ? null : <a className="text-accent hover:underline" href="/api/connections/google?return=/my-day">{t("connect")}</a>}
+          <Link className="text-accent hover:underline" href="/calendar">{t("addTable")}</Link>
         </p>
       ) : null}
       <EventDrawer item={open?.type === "event" ? open : null} timeZone={data.timeZone} onClose={() => setOpen(null)} onChanged={() => router.refresh()} />

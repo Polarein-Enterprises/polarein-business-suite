@@ -1,4 +1,7 @@
 "use client";
+import { useTranslations } from "next-intl";
+import { formatDate } from "@/lib/format";
+import { gb, useCalendarLocale } from "./formats";
 import { useEffect, useMemo, useState } from "react";
 import { IconButton } from "@/components/ui/Button";
 import { IconChevronLeft, IconChevronRight } from "@/components/ui/icons";
@@ -10,6 +13,8 @@ const dow = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
 
 /** Side-panel month: its own arrows move only this month; a date jumps the grid; the shown week is tinted. */
 export function MiniMonth({ date, view, weekStartsOn, timeZone, onPick, busy, tall }: { busy?: Set<string>; /** Phone month: no own header or arrows (the swipe moves it), 44 px days with a dot. */ tall?: boolean; date: string; view: string; weekStartsOn: 0 | 1; timeZone: string; onPick: (d: string) => void }) {
+  const t = useTranslations("calendar.miniMonth");
+  const loc = useCalendarLocale();
   const [month, setMonth] = useState(date.slice(0, 7));
   useEffect(() => setMonth(date.slice(0, 7)), [date]);
   const today = wallIn(new Date(), timeZone).date;
@@ -23,15 +28,15 @@ export function MiniMonth({ date, view, weekStartsOn, timeZone, onPick, busy, ta
     d.setUTCMonth(d.getUTCMonth() + n);
     setMonth(d.toISOString().slice(0, 7));
   };
-  const heads = Array.from({ length: 7 }, (_, i) => "SMTWTFS"[(i + weekStartsOn) % 7]);
-  const title = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${first}T00:00:00Z`));
+  const heads = Array.from({ length: 7 }, (_, i) => formatDate(new Date(Date.UTC(2023, 0, 1 + ((i + weekStartsOn) % 7))), loc, gb(), { weekday: "narrow" })); // 1 Jan 2023 is a Sunday
+  const title = formatDate(new Date(`${first}T00:00:00Z`), loc, gb(), { month: "long", year: "numeric" });
   return (
-    <section aria-label="Mini month" className="flex flex-col gap-1">
+    <section aria-label={t("label")} className="flex flex-col gap-1">
       {tall ? null : <div className="flex items-center justify-between">
         <h2 className="pl-1 text-sm font-semibold text-ink">{title}</h2>
         <span className="flex">
-          <IconButton size="sm" label="Previous month" icon={<IconChevronLeft size={14} />} onClick={() => shift(-1)} />
-          <IconButton size="sm" label="Next month" icon={<IconChevronRight size={14} />} onClick={() => shift(1)} />
+          <IconButton size="sm" label={t("previous")} icon={<IconChevronLeft size={14} />} onClick={() => shift(-1)} />
+          <IconButton size="sm" label={t("next")} icon={<IconChevronRight size={14} />} onClick={() => shift(1)} />
         </span>
       </div>}
       <div className="grid grid-cols-7 text-center text-xs text-ink-3">{heads.map((h, i) => <span key={i} className="py-1">{h}</span>)}</div>

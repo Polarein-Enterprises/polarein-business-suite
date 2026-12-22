@@ -1,3 +1,4 @@
+import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import { IconTable, IconVideo } from "@/components/ui/icons";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
@@ -47,11 +48,12 @@ function Glyph({ d }: { d: CalendarItemData }): ReactNode {
 }
 
 export function CalendarItem({ item, timeText, timeClass, titleClass }: { item: CalendarItemData; timeText: string; timeClass: string; titleClass: string }) {
+  const t = useTranslations("calendar.common");
   return (
     <>
       <div className="pbs-cal-head">
         <Glyph d={item} />
-        <div className={titleClass}>{item.title || (item.id ? "(No title)" : "New event")}</div>
+        <div className={titleClass}>{item.title || (item.id ? t("noTitle") : t("newEvent"))}</div>
       </div>
       {timeText ? <div className={timeClass}>{timeText}</div> : null}
       {item.summary && item.end && Date.parse(item.end) < Date.now() ? <div className="pbs-cal-sum" title={item.summary}>{item.summary}</div> : null}

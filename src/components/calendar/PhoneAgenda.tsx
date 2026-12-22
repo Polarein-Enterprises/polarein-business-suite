@@ -1,4 +1,7 @@
 "use client";
+import { useTranslations } from "next-intl";
+import { formatDate } from "@/lib/format";
+import { gb, useCalendarLocale } from "./formats";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
@@ -24,6 +27,8 @@ const PULL_PX = 72;
 
 export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange, settings }: { settings: ReactNode; items: CalendarItemData[]; timeZone: string; onOpen: (item: CalendarItemData) => void; onCreate: () => void; onRange: (from: string, to: string) => void }) {
   const online = useOnline();
+  const t = useTranslations("calendar.phone");
+  const loc = useCalendarLocale();
   const today = useMemo(() => ymdIn(Date.now(), timeZone), [timeZone]);
   const [mode, setMode] = useState<Mode>("today");
   const [selected, setSelected] = useState(today);
@@ -55,18 +60,18 @@ export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange, settin
   const days = useMemo(() => groupByDay(all, timeZone, today, mode === "week" ? list : { from: selected, to: selected }), [all, timeZone, today, mode, selected, list]);
   const groups: AgendaGroup[] = days.map((d) => ({
     id: `day-${d.date}`,
-    heading: `${d.today ? "Today · " : ""}${dayLabel(d.date, { weekday: "long", day: "numeric", month: "short" })}`,
+    heading: d.today ? t("todayHeading", { date: dayLabel(d.date, { weekday: "long", day: "numeric", month: "short" }, loc) }) : dayLabel(d.date, { weekday: "long", day: "numeric", month: "short" }, loc),
     items: d.items,
     leading: "time",
-    empty: d.today || mode !== "week" ? "Nothing scheduled" : undefined,
+    empty: d.today || mode !== "week" ? t("nothing") : undefined,
   }));
-  if (mode !== "week" && !groups.length) groups.push({ id: `day-${selected}`, heading: dayLabel(selected, { weekday: "long", day: "numeric", month: "short" }), items: [], leading: "time", empty: "Nothing scheduled" });
+  if (mode !== "week" && !groups.length) groups.push({ id: `day-${selected}`, heading: dayLabel(selected, { weekday: "long", day: "numeric", month: "short" }, loc), items: [], leading: "time", empty: t("nothing") });
 
   const pick = (d: string) => {
     setSelected(d);
     if (mode === "week") document.getElementById(`day-${d}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  const month = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "short", year: "numeric" }).format(new Date(`${selected}T00:00:00Z`));
+  const month = formatDate(new Date(`${selected}T00:00:00Z`), loc, gb(), { month: "short", year: "numeric" });
   const swipe = useRef<{ x: number; y: number; t: number } | null>(null);
   const move = (dir: number) => {
     const next = shiftDay(selected, UNIT[mode], dir);
@@ -102,7 +107,7 @@ export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange, settin
       <header className="flex items-center justify-between gap-2 px-4 py-2">
         <h1 className="min-w-0 truncate text-title font-semibold">{month}</h1>
         <span className="flex items-center gap-1">
-          <Segmented className="*:h-11" label="Agenda range" value={mode} onChange={(m) => { setMode(m); if (m === "week") { const f = weekStart(selected); setList({ from: f, to: addDays(f, 6) }); } }} options={[{ value: "today", label: "Today" }, { value: "week", label: "Week" }, { value: "month", label: "Month" }]} />
+          <Segmented className="*:h-11" label={t("range")} value={mode} onChange={(m) => { setMode(m); if (m === "week") { const f = weekStart(selected); setList({ from: f, to: addDays(f, 6) }); } }} options={[{ value: "today", label: t("today") }, { value: "week", label: t("week") }, { value: "month", label: t("month") }]} />
           {settings}
         </span>
       </header>
@@ -111,8 +116,8 @@ export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange, settin
       {mode === "month" ? (
         <div className="border-b border-line px-2 py-1"><MiniMonth tall date={selected} view="day" weekStartsOn={1} timeZone={timeZone} busy={busy} onPick={pick} /></div>
       ) : <WeekStrip monday={weekStart(selected)} selected={selected} today={today} busy={busy} onPick={pick} />}
-      {!online ? <p role="status" className="bg-surface-sunken px-4 py-2 text-sm text-ink-2">Offline. Showing what was saved</p> : null}
-      {pulling ? <p role="status" className="px-4 py-1 text-center text-sm text-ink-3">Refreshing</p> : null}
+      {!online ? <p role="status" className="bg-surface-sunken px-4 py-2 text-sm text-ink-2">{t("offline")}</p> : null}
+      {pulling ? <p role="status" className="px-4 py-1 text-center text-sm text-ink-3">{t("refreshing")}</p> : null}
       <div
         ref={scroller}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-24 pt-3"
@@ -124,19 +129,19 @@ export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange, settin
       >
         {mode === "week" ? (
           <div className="flex justify-center pb-2">
-            <Button variant="ghost" size="lg" className="text-accent" onClick={() => { setList({ ...list, from: addDays(list.from, -7) }); }}>Load earlier</Button>
+            <Button variant="ghost" size="lg" className="text-accent" onClick={() => { setList({ ...list, from: addDays(list.from, -7) }); }}>{t("earlier")}</Button>
           </div>
         ) : null}
         <AgendaList groups={groups} timeZone={timeZone} nowMs={nowMs} onOpen={onOpen} />
         {mode === "week" ? (
           <div className="flex justify-center pt-2">
-            <Button variant="ghost" size="lg" className="text-accent" onClick={() => setList({ ...list, to: addDays(list.to, 7) })}>Load later</Button>
+            <Button variant="ghost" size="lg" className="text-accent" onClick={() => setList({ ...list, to: addDays(list.to, 7) })}>{t("later")}</Button>
           </div>
         ) : null}
       </div>
       </div>
       </div>
-      <Button variant="primary" aria-label="New" disabled={!online} onClick={onCreate} className="absolute bottom-4 right-4 size-14 rounded-full shadow-md">
+      <Button variant="primary" aria-label={t("new")} disabled={!online} onClick={onCreate} className="absolute bottom-4 right-4 size-14 rounded-full shadow-md">
         <IconPlus size={24} />
       </Button>
     </div>

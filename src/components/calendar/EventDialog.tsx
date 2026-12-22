@@ -5,6 +5,9 @@
  * Find a time, Meet, place, notes, repeat, calendar. A fresh client request id per opening is the Google event id, so Save twice
  * is one event. On a Google error the dialog stays open with the input. EventForm is shared with the drawer's Edit.
  */
+import { useTranslations } from "next-intl";
+import { formatDateTime, type UserLocale } from "@/lib/format";
+import { gb, useCalendarLocale } from "./formats";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -40,11 +43,12 @@ function initOf(src: { title: string; start: string; end: string; allDay: boolea
 }
 
 const instant = (d: string, t: string, tz: string) => zonedToUtc(`${d}T${t}`, tz);
-const fmtSlot = (iso: string, tz: string) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
+const fmtSlot = (iso: string, loc: UserLocale, tz: string) => formatDateTime(new Date(iso), loc, gb(tz), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 export function EventDialog({ draft, timeZone, onClose, onSaved }: { draft: NewItemDraft | null; timeZone: string; onClose: () => void; onSaved: () => void }) {
+  const t = useTranslations("calendar.eventDialog");
   return (
-    <Dialog open={draft !== null} onOpenChange={(o) => !o && onClose()} title="New event" className="max-w-xl">
+    <Dialog open={draft !== null} onOpenChange={(o) => !o && onClose()} title={t("new")} className="max-w-xl">
       {draft ? <EventForm key={`${draft.start}|${draft.end}|${draft.title}`} mode={{ kind: "new", draft }} timeZone={timeZone} onSaved={onSaved} /> : null}
     </Dialog>
   );
@@ -54,6 +58,9 @@ export type FormMode = { kind: "new"; draft: NewItemDraft } | { kind: "edit"; ev
 
 export function EventForm({ mode, timeZone, onSaved }: { mode: FormMode; timeZone: string; onSaved: (e?: EventView) => void }) {
   const edit = mode.kind === "edit" ? mode.event : null;
+  const t = useTranslations("calendar.eventDialog");
+  const tCommon = useTranslations("calendar.common");
+  const loc = useCalendarLocale();
   const tz = timeZone; // the person's zone; the event keeps its own zone name in Google
   const requestId = useMemo(() => newRequestId(), []);
   const [orig, setOrig] = useState(edit);
@@ -149,8 +156,8 @@ export function EventForm({ mode, timeZone, onSaved }: { mode: FormMode; timeZon
     if (!edit) {
       const r = await createCalendarEvent({ requestId, calendarId, title: f.title.trim(), description: f.notes.trim() || undefined, location: f.location.trim() || undefined, ...w, guests: emails, addMeet: f.meet, repeat });
       setBusy(false);
-      if (!r.ok) return setError(r.code === "GOOGLE_RECONNECT" ? "Reconnect Google to save events." : r.error);
-      if (r.data.warning || r.data.meetPending) return setDone({ warning: [r.data.warning, r.data.meetPending ? "The Meet link is still being created." : null].filter(Boolean).join(" "), event: r.data.event });
+      if (!r.ok) return setError(r.code === "GOOGLE_RECONNECT" ? tCommon("reconnectToSave") : r.error);
+      if (r.data.warning || r.data.meetPending) return setDone({ warning: [r.data.warning, r.data.meetPending ? t("meetPending") : null].filter(Boolean).join(" "), event: r.data.event });
       return onSaved(r.data.event);
     }
     const o = orig!;
@@ -173,51 +180,51 @@ export function EventForm({ mode, timeZone, onSaved }: { mode: FormMode; timeZon
         setF(initOf({ title: fresh.data.title, start: fresh.data.start, end: fresh.data.end, allDay: fresh.data.allDay, guests: fresh.data.guests.filter((g) => !g.organizer), location: fresh.data.location, description: fresh.data.description, meet: Boolean(fresh.data.conferenceUrl) }, tz));
       }
     }
-    setError(r.code === "GOOGLE_RECONNECT" ? "Reconnect Google to save events." : r.error);
+    setError(r.code === "GOOGLE_RECONNECT" ? tCommon("reconnectToSave") : r.error);
   };
 
   if (done)
     return (
       <div className="flex flex-col gap-4">
-        <p role="status" className="text-sm text-ink-2">Saved. {done.warning}</p>
-        <Button variant="primary" className="self-end" onClick={() => onSaved(done.event)} autoFocus>Close</Button>
+        <p role="status" className="text-sm text-ink-2">{t("saved", { warning: done.warning })}</p>
+        <Button variant="primary" className="self-end" onClick={() => onSaved(done.event)} autoFocus>{t("close")}</Button>
       </div>
     );
 
   const sticky = "sticky -bottom-5 z-10 -mx-5 -mb-5 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-overlay px-5 py-3 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6";
   return (
     <form ref={form} onSubmit={submit} className="flex flex-col gap-4">
-      <Field label="Title">{(p) => <Input {...p} value={f.title} maxLength={1024} autoFocus placeholder="Add title" onChange={(e) => set("title", e.target.value)} />}</Field>
+      <Field label={t("title")}>{(p) => <Input {...p} value={f.title} maxLength={1024} autoFocus placeholder={t("titlePlaceholder")} onChange={(e) => set("title", e.target.value)} />}</Field>
 
       <div className="flex flex-col gap-2">
         <div className={f.allDay ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_8rem_8rem]"}>
-          <Field label="Date" className={f.allDay ? "" : "col-span-2 sm:col-span-1"}>{(p) => <Input {...p} type="date" value={f.sDate} className="num" onChange={(e) => e.target.value && moveStartDay(e.target.value)} />}</Field>
-          {f.allDay ? null : <Field label="Starts">{(p) => <Input {...p} type="time" step={900} value={f.sTime} className="num" onChange={(e) => e.target.value && moveStart(f.sDate, e.target.value)} />}</Field>}
-          {f.allDay ? null : <Field label="Ends">{(p) => <Input {...p} type="time" step={900} value={f.eTime} className="num" onChange={(e) => e.target.value && setEnd(e.target.value)} />}</Field>}
-          {f.allDay || f.eDate !== f.sDate ? <Field label="Until" className={f.allDay ? "" : "col-span-2 sm:col-span-1"}>{(p) => <Input {...p} type="date" value={f.eDate} min={f.sDate} className="num" onChange={(e) => e.target.value && set("eDate", e.target.value)} />}</Field> : null}
+          <Field label={t("date")} className={f.allDay ? "" : "col-span-2 sm:col-span-1"}>{(p) => <Input {...p} type="date" value={f.sDate} className="num" onChange={(e) => e.target.value && moveStartDay(e.target.value)} />}</Field>
+          {f.allDay ? null : <Field label={t("starts")}>{(p) => <Input {...p} type="time" step={900} value={f.sTime} className="num" onChange={(e) => e.target.value && moveStart(f.sDate, e.target.value)} />}</Field>}
+          {f.allDay ? null : <Field label={t("ends")}>{(p) => <Input {...p} type="time" step={900} value={f.eTime} className="num" onChange={(e) => e.target.value && setEnd(e.target.value)} />}</Field>}
+          {f.allDay || f.eDate !== f.sDate ? <Field label={t("until")} className={f.allDay ? "" : "col-span-2 sm:col-span-1"}>{(p) => <Input {...p} type="date" value={f.eDate} min={f.sDate} className="num" onChange={(e) => e.target.value && set("eDate", e.target.value)} />}</Field> : null}
         </div>
         <label className="flex w-fit items-center gap-2 text-sm text-ink-2">
           <Switch checked={f.allDay} onChange={(e) => set("allDay", e.target.checked)} />
-          All day
+          {t("allDay")}
         </label>
-        {bad ? <p role="alert" className="flex items-center gap-1.5 text-sm text-danger-ink"><IconAtRisk size={15} />The event must end after it starts.</p> : null}
+        {bad ? <p role="alert" className="flex items-center gap-1.5 text-sm text-danger-ink"><IconAtRisk size={15} />{t("endAfterStart")}</p> : null}
       </div>
 
       <div className="flex flex-col gap-2">
-        <span className="text-sm font-medium text-ink-2">Guests</span>
+        <span className="text-sm font-medium text-ink-2">{t("guests")}</span>
         <GuestsBox value={f.guests} onChange={(g) => set("guests", g)} markers={markers} onError={setError} />
         {f.guests.length && !f.allDay ? (
           <div className="flex flex-col gap-2">
-            <Button size="sm" variant="ghost" className="self-start" onClick={findTime}>Find a time</Button>
+            <Button size="sm" variant="ghost" className="self-start" onClick={findTime}>{t("findTime")}</Button>
             {slots ? (
               slots.length ? (
                 <ul className="flex flex-wrap gap-1.5">
                   {slots.map((s) => (
-                    <li key={s.start}><Button size="sm" onClick={() => pick(s.start, s.end)}>{fmtSlot(s.start, tz)}</Button></li>
+                    <li key={s.start}><Button size="sm" onClick={() => pick(s.start, s.end)}>{fmtSlot(s.start, loc, tz)}</Button></li>
                   ))}
                 </ul>
               ) : (
-                <p className="text-sm text-ink-3">No common free time in the next 7 days</p>
+                <p className="text-sm text-ink-3">{t("noFree")}</p>
               )
             ) : null}
           </div>
@@ -227,22 +234,22 @@ export function EventForm({ mode, timeZone, onSaved }: { mode: FormMode; timeZon
       <label className="flex items-center gap-2.5 text-sm text-ink">
         <Switch checked={f.meet} disabled={Boolean(orig?.conferenceUrl)} onChange={(e) => set("meet", e.target.checked)} />
         <ServiceLogo id="google_meet" size={20} decorative />
-        <span>Add Meet link</span>
+        <span>{t("addMeet")}</span>
       </label>
 
-      <Field label="Place">{(p) => <Input {...p} value={f.location} maxLength={1024} onChange={(e) => set("location", e.target.value)} />}</Field>
-      <Field label="Notes">{(p) => <Textarea {...p} value={f.notes} maxLength={8192} rows={3} onChange={(e) => set("notes", e.target.value)} />}</Field>
+      <Field label={t("place")}>{(p) => <Input {...p} value={f.location} maxLength={1024} onChange={(e) => set("location", e.target.value)} />}</Field>
+      <Field label={t("notes")}>{(p) => <Textarea {...p} value={f.notes} maxLength={8192} rows={3} onChange={(e) => set("notes", e.target.value)} />}</Field>
 
       {edit ? null : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Repeat">
+          <Field label={t("repeat")}>
             {(p) => (
               <select {...p} value={repeat} onChange={(e) => setRepeat(e.target.value as Repeat)} className={selectClass}>
                 {REPEATS.map((r) => <option key={r} value={r}>{REPEAT_LABEL[r]}</option>)}
               </select>
             )}
           </Field>
-          <Field label="Calendar">
+          <Field label={t("calendar")}>
             {(p) => (
               <select {...p} value={calendarId} onChange={(e) => setCalendarId(e.target.value)} className={selectClass}>
                 {(defs?.calendars ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -255,8 +262,8 @@ export function EventForm({ mode, timeZone, onSaved }: { mode: FormMode; timeZon
       {error ? <p role="alert" className="flex items-start gap-1.5 text-sm text-danger-ink"><IconAtRisk size={15} className="mt-px shrink-0" />{error}</p> : null}
 
       <div className={sticky}>
-        {edit?.recurring ? <Segmented label="Apply to" size="sm" value={scope} onChange={setScope} options={[{ value: "this", label: "This event" }, { value: "all", label: "All events" }]} className="mr-auto" /> : null}
-        <Button type="submit" variant="primary" disabled={busy || bad || (!edit && !calendarId)}>{busy ? "Saving…" : "Save"}</Button>
+        {edit?.recurring ? <Segmented label={t("applyTo")} size="sm" value={scope} onChange={setScope} options={[{ value: "this", label: t("thisEvent") }, { value: "all", label: t("allEvents") }]} className="mr-auto" /> : null}
+        <Button type="submit" variant="primary" disabled={busy || bad || (!edit && !calendarId)}>{busy ? t("saving") : t("save")}</Button>
       </div>
     </form>
   );

@@ -1,4 +1,7 @@
 "use client";
+import { useTranslations } from "next-intl";
+import { formatDate, formatTime, type UserLocale } from "@/lib/format";
+import { gb, useCalendarLocale } from "./formats";
 import { IconTable, IconVideo } from "@/components/ui/icons";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { cx } from "@/components/ui/cx";
@@ -20,23 +23,19 @@ export type AgendaGroup = {
   empty?: string;
 };
 
-const timeFmt = new Map<string, Intl.DateTimeFormat>();
-const hm = (iso: string, timeZone: string) => {
-  let f = timeFmt.get(timeZone);
-  if (!f) timeFmt.set(timeZone, (f = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })));
-  return f.format(new Date(iso));
-};
-export const dayLabel = (ymd: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }) =>
-  new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...opts }).format(new Date(`${ymd}T00:00:00Z`));
+const hm = (iso: string, loc: UserLocale, timeZone: string) => formatTime(new Date(iso), loc, gb(timeZone), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+export const dayLabel = (ymd: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }, loc: UserLocale = { language: "en" }) => formatDate(new Date(`${ymd}T00:00:00Z`), loc, gb(), opts);
 
 function Leading({ item, mode, timeZone }: { item: AgendaItem; mode: AgendaGroup["leading"]; timeZone: string }) {
+  const t = useTranslations("calendar.agenda");
+  const loc = useCalendarLocale();
   if (mode === "none") return null;
-  if (mode === "date") return <span className="font-medium text-danger-ink">{dayLabel(itemDays(item, timeZone).last)}</span>;
-  if (item.allDay) return <span>All day</span>;
+  if (mode === "date") return <span className="font-medium text-danger-ink">{dayLabel(itemDays(item, timeZone).last, undefined, loc)}</span>;
+  if (item.allDay) return <span>{t("allDay")}</span>;
   return (
     <span className="flex flex-col tabular-nums">
-      <span>{hm(item.start, timeZone)}</span>
-      {item.end ? <span>{hm(item.end, timeZone)}</span> : null}
+      <span>{hm(item.start, loc, timeZone)}</span>
+      {item.end ? <span>{hm(item.end, loc, timeZone)}</span> : null}
     </span>
   );
 }
@@ -49,6 +48,8 @@ function SourceGlyph({ item }: { item: AgendaItem }) {
 
 export function AgendaRow({ item, leading, timeZone, nowMs, onOpen }: { item: AgendaItem; leading: AgendaGroup["leading"]; timeZone: string; nowMs: number; onOpen: (item: AgendaItem) => void }) {
   const join = joinVisible(item, nowMs);
+  const t = useTranslations("calendar.agenda");
+  const tCommon = useTranslations("calendar.common");
   return (
     <li className="flex items-center gap-2 border-t border-line first:border-t-0">
       <button type="button" onClick={() => onOpen(item)} className={cx("flex min-h-14 min-w-0 flex-1 items-stretch gap-3 py-2 text-left hover:bg-hover max-[767px]:min-h-16", item.declined && "opacity-60")}>
@@ -57,7 +58,7 @@ export function AgendaRow({ item, leading, timeZone, nowMs, onOpen }: { item: Ag
         </span>
         <span aria-hidden className="w-[3px] shrink-0 rounded-full" style={{ background: `var(--tag-${item.colour})` }} />
         <span className="flex min-w-0 flex-1 flex-col justify-center">
-          <span className={cx("truncate text-base text-ink", item.declined && "line-through")}>{item.title || "(No title)"}</span>
+          <span className={cx("truncate text-base text-ink", item.declined && "line-through")}>{item.title || tCommon("noTitle")}</span>
           {item.sourceLine ? (
             <span className="flex items-center gap-1.5 text-sm text-ink-3">
               <SourceGlyph item={item} />
@@ -74,7 +75,7 @@ export function AgendaRow({ item, leading, timeZone, nowMs, onOpen }: { item: Ag
           className="btn press mr-1 inline-flex h-8 shrink-0 items-center gap-2 rounded-sm bg-accent px-3 text-sm font-medium text-accent-ink hover:bg-accent-hover max-[767px]:mr-4 max-[767px]:h-11"
         >
           <ServiceLogo id={item.kind === "meeting" && !item.meet ? "link" : "google_meet"} size={16} decorative />
-          Join
+          {t("join")}
         </a>
       ) : null}
     </li>

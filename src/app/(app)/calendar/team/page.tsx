@@ -1,8 +1,12 @@
+import { getTranslations } from "next-intl/server";
 import { TeamCalendar } from "@/components/calendar/TeamCalendar";
 import { calendarPageUser, calendarZone } from "@/server/calendar/page-gate";
 import { teamPeople, teamPicker } from "@/server/calendar/team";
 
-export const metadata = { title: "Team calendar" };
+export async function generateMetadata() {
+  const t = await getTranslations("calendar.page");
+  return { title: t("team") };
+}
 
 /** 7.4 Team calendar (PBS-7.4.14): who is shown and the day come from the address; the schedules are read live by the page's action. */
 export default async function Team({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {

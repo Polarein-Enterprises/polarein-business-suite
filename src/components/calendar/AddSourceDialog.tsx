@@ -1,4 +1,5 @@
 "use client";
+import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -32,6 +33,8 @@ export function AddSourceDialog({ open, onOpenChange, tableId, source, onSaved }
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
+  const t = useTranslations("calendar.addSource");
+  const tColour = useTranslations("calendar.colour");
 
   useEffect(() => {
     if (!open) return;
@@ -45,7 +48,7 @@ export function AddSourceDialog({ open, onOpenChange, tableId, source, onSaved }
     return () => clearTimeout(t);
   }, [open, query, source]);
 
-  const table = useMemo(() => tables?.find((t) => t.tableId === chosen) ?? null, [tables, chosen]);
+  const table = useMemo(() => tables?.find((x) => x.tableId === chosen) ?? null, [tables, chosen]);
   // Picking a table (or a view) picks its first date field; the label follows until the person types one.
   useEffect(() => {
     if (!table || source) return;
@@ -86,25 +89,25 @@ export function AddSourceDialog({ open, onOpenChange, tableId, source, onSaved }
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={source ? (source.state === "broken" ? "Fix this source" : "Edit source") : "Add table to calendar"}
+      title={source ? (source.state === "broken" ? t("fixTitle") : t("editTitle")) : t("addTitle")}
       className="max-w-3xl"
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
           <Button variant="primary" onClick={save} disabled={!canSave || busy}>
-            {source ? "Save" : "Add"}
+            {source ? t("save") : t("add")}
           </Button>
         </>
       }
     >
       {!source ? (
         <Segmented
-          label="Source"
+          label={t("source")}
           value={tab}
           onChange={setTab}
           options={[
-            { value: "table", label: "Table" },
-            { value: "view", label: "Saved view" },
+            { value: "table", label: t("table") },
+            { value: "view", label: t("savedView") },
           ]}
         />
       ) : null}
@@ -113,19 +116,19 @@ export function AddSourceDialog({ open, onOpenChange, tableId, source, onSaved }
           <div className="flex min-w-0 flex-col gap-2">
             <div className="relative">
               <IconSearch size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tables" aria-label="Search tables" style={{ paddingLeft: 32 }} />
+              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("search")} aria-label={t("search")} style={{ paddingLeft: 32 }} />
             </div>
-            <div role="radiogroup" aria-label="Tables" className="flex max-h-72 flex-col gap-0.5 overflow-auto">
+            <div role="radiogroup" aria-label={t("tables")} className="flex max-h-72 flex-col gap-0.5 overflow-auto">
               {tables === null ? <div className="h-12 animate-pulse rounded-sm bg-surface-sunken" aria-hidden /> : null}
-              {tables?.length === 0 ? <p className="px-2 py-3 text-sm text-ink-3">No table with a date field that you have full access to.</p> : null}
-              {tables?.map((t) => (
-                <button key={t.tableId} type="button" role="radio" aria-checked={chosen === t.tableId} onClick={() => setChosen(t.tableId)} className={cx("flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-left", chosen === t.tableId ? "bg-accent-soft" : "hover:bg-hover")}>
+              {tables?.length === 0 ? <p className="px-2 py-3 text-sm text-ink-3">{t("none")}</p> : null}
+              {tables?.map((x) => (
+                <button key={x.tableId} type="button" role="radio" aria-checked={chosen === x.tableId} onClick={() => setChosen(x.tableId)} className={cx("flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-left", chosen === x.tableId ? "bg-accent-soft" : "hover:bg-hover")}>
                   <IconTable size={16} className="shrink-0 text-ink-3" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-ink">{t.name}</span>
-                    <span className="block truncate text-xs text-ink-3">{[t.teamspace, t.fields.map((f) => f.name).join(", ")].filter(Boolean).join(SEP)}</span>
+                    <span className="block truncate text-sm font-medium text-ink">{x.name}</span>
+                    <span className="block truncate text-xs text-ink-3">{[x.teamspace, x.fields.map((f) => f.name).join(", ")].filter(Boolean).join(SEP)}</span>
                   </span>
-                  <span className="shrink-0 text-xs text-ink-3 tabular-nums">{chosen === t.tableId && counts ? `${counts.total} rows${counts.withoutDate ? `${SEP}${counts.withoutDate} no date` : ""}` : `${t.rows} rows`}</span>
+                  <span className="shrink-0 text-xs text-ink-3 tabular-nums">{chosen === x.tableId && counts ? t("rowsWithNoDate", { count: counts.total, noDate: counts.withoutDate ? t("noDate", { separator: SEP, count: counts.withoutDate }) : "" }) : t("rows", { count: x.rows })}</span>
                 </button>
               ))}
             </div>
@@ -136,10 +139,10 @@ export function AddSourceDialog({ open, onOpenChange, tableId, source, onSaved }
             <>
               <h3 className="truncate text-base font-semibold text-ink">{table.name}</h3>
               {tab === "view" && !source ? (
-                <Field label="Saved view">
+                <Field label={t("savedView")}>
                   {(p) => (
                     <select {...p} className={selectClass} value={viewId} onChange={(e) => setViewId(e.target.value)}>
-                      <option value="">Choose a view</option>
+                      <option value="">{t("chooseView")}</option>
                       {table.views.map((v) => (
                         <option key={v.id} value={v.id}>{v.name}</option>
                       ))}
@@ -149,10 +152,10 @@ export function AddSourceDialog({ open, onOpenChange, tableId, source, onSaved }
               ) : null}
               {source?.kind === "view" ? (
                 <Button size="sm" variant={wholeTable ? "primary" : "secondary"} aria-pressed={wholeTable} icon={<IconEye size={14} />} onClick={() => setWholeTable((w) => !w)} className="self-start">
-                  Use the whole table
+                  {t("wholeTable")}
                 </Button>
               ) : null}
-              <Field label="Date field">
+              <Field label={t("dateField")}>
                 {(p) => (
                   <select {...p} className={selectClass} value={dateId} onChange={(e) => setDateId(e.target.value)}>
                     {table.fields.map((f) => (
@@ -161,25 +164,25 @@ export function AddSourceDialog({ open, onOpenChange, tableId, source, onSaved }
                   </select>
                 )}
               </Field>
-              <Field label="End date field">
+              <Field label={t("endDateField")}>
                 {(p) => (
                   <select {...p} className={selectClass} value={endId} onChange={(e) => setEndId(e.target.value)} disabled={Boolean(field?.range)}>
-                    <option value="">None</option>
+                    <option value="">{t("noEnd")}</option>
                     {others.map((f) => (
                       <option key={f.id} value={f.id}>{f.name}</option>
                     ))}
                   </select>
                 )}
               </Field>
-              <Field label="Label">{(p) => <Input {...p} value={label} maxLength={80} onChange={(e) => (setLabel(e.target.value), setTouched(true))} />}</Field>
-              <div role="radiogroup" aria-label="Colour" className="flex flex-wrap gap-2">
+              <Field label={t("label")}>{(p) => <Input {...p} value={label} maxLength={80} onChange={(e) => (setLabel(e.target.value), setTouched(true))} />}</Field>
+              <div role="radiogroup" aria-label={t("colour")} className="flex flex-wrap gap-2">
                 {OPTION_COLORS.map((c) => (
-                  <button key={c} type="button" role="radio" aria-checked={colour === c} aria-label={c} title={c} onClick={() => setColour(c)} style={{ background: COLOR_VAR[c] }} className={cx("size-6 rounded-full outline-offset-2", colour === c ? "outline-2 outline-ink" : "")} />
+                  <button key={c} type="button" role="radio" aria-checked={colour === c} aria-label={tColour(c)} title={tColour(c)} onClick={() => setColour(c)} style={{ background: COLOR_VAR[c] }} className={cx("size-6 rounded-full outline-offset-2", colour === c ? "outline-2 outline-ink" : "")} />
                 ))}
               </div>
             </>
           ) : (
-            <p className="px-1 py-3 text-sm text-ink-3">{source ? "Loading…" : "Pick a table."}</p>
+            <p className="px-1 py-3 text-sm text-ink-3">{source ? t("loading") : t("pick")}</p>
           )}
           {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
         </div>

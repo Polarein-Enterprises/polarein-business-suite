@@ -1,4 +1,5 @@
 "use client";
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { RowPeek } from "@/components/database/RowPeek";
 import { Button } from "@/components/ui/Button";
@@ -24,6 +25,7 @@ const toPicker = (stored: string | null, wsTz: string, viewTz: string) => {
  * path for a drag; it calls the same moveRowDate as the drag.
  */
 export function RowDrawer({ item, timeZone, onClose, onChanged }: { item: Extract<ItemRef, { type: "row" }> | null; timeZone: string; onClose: () => void; onChanged: () => void }) {
+  const t = useTranslations("calendar.rowDrawer");
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -49,7 +51,7 @@ export function RowDrawer({ item, timeZone, onClose, onChanged }: { item: Extrac
   if (!item) return null;
   if (error)
     return (
-      <Dialog open onOpenChange={(o) => !o && onClose()} title="Can't open this row" footer={<Button onClick={onClose}>Close</Button>}>
+      <Dialog open onOpenChange={(o) => !o && onClose()} title={t("cantOpen")} footer={<Button onClick={onClose}>{t("close")}</Button>}>
         <p role="alert" className="text-sm text-ink-2">{error}</p>
       </Dialog>
     );
@@ -98,7 +100,7 @@ export function RowDrawer({ item, timeZone, onClose, onChanged }: { item: Extrac
         onClose={onClose}
         onChangeDate={canEdit && !locked ? () => (setValue(toPicker(field.value, wsTz, view)), setPicking(true)) : undefined}
       />
-      <Dialog open={picking} onOpenChange={setPicking} title="Change date" footer={<><Button onClick={() => setPicking(false)}>Cancel</Button><Button variant="primary" onClick={save} disabled={saving || !value}>Save</Button></>}>
+      <Dialog open={picking} onOpenChange={setPicking} title={t("changeDate")} footer={<><Button onClick={() => setPicking(false)}>{t("cancel")}</Button><Button variant="primary" onClick={save} disabled={saving || !value}>{t("save")}</Button></>}>
         <DatePicker value={value} onChange={setValue} time={field.time} range={field.range || field.hasEnd} />
         {saveError ? <p role="alert" className="text-sm text-danger">{saveError}</p> : null}
       </Dialog>

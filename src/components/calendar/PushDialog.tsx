@@ -6,6 +6,7 @@
  * source's ••• menu (SourceList). When the source already pushes, the same dialog saves the title style or stops pushing.
  * Server: src/server/calendar-push-actions.ts.
  */
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
@@ -24,9 +25,10 @@ export type PushSourceInfo = { id: string; name: string; colour: string; pushEna
 type Choice = { id: string; name: string; status: string };
 type Preview = { count: number; samples: { title: string; when: string }[]; warnings: string[] };
 
-const MODES: [Mode, string][] = [["row_title", "Row title"], ["table_and_row", "Table name and row title"], ["busy_only", "Show as Busy only"]];
+const MODES = [["row_title", "rowTitle"], ["table_and_row", "tableAndRow"], ["busy_only", "busyOnly"]] as const;
 
 export function PushDialog({ open, onOpenChange, source, isAdmin, onChanged }: { open: boolean; onOpenChange: (o: boolean) => void; source: PushSourceInfo; isAdmin: boolean; onChanged?: () => void }) {
+  const t = useTranslations("calendar.push");
   const pushing = !!source.pushEnabled;
   const [choices, setChoices] = useState<Choice[] | null>(null);
   const [calendar, setCalendar] = useState(source.pushCalendarId ?? "");
@@ -87,26 +89,26 @@ export function PushDialog({ open, onOpenChange, source, isAdmin, onChanged }: {
         title={
           <span className="inline-flex items-center gap-2.5">
             <ServiceLogo id="google_calendar" size={24} decorative />
-            Push to Google calendar
+            {t("heading")}
           </span>
         }
         footer={
           <>
             {pushing ? (
               <Button variant="danger" className="mr-auto" onClick={() => setConfirmStop(true)} disabled={pending}>
-                Stop pushing
+                {t("stop")}
               </Button>
             ) : null}
-            <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
             <Button variant="primary" onClick={save} disabled={pending || !calendar || none}>
-              {pushing ? "Save" : "Start pushing"}
+              {pushing ? t("save") : t("start")}
             </Button>
           </>
         }
       >
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-ink-2">Source</span>
+            <span className="text-sm font-medium text-ink-2">{t("source")}</span>
             <div className="flex h-8 items-center gap-2 rounded-md border border-line-input bg-surface-sunken px-2.5 text-sm text-ink max-[767px]:h-11 max-[767px]:text-base">
               <span aria-hidden className="size-3 shrink-0 rounded-full" style={{ background: COLOR_VAR[source.colour as OptionColor] ?? COLOR_VAR.blue }} />
               <span className="truncate">{source.name}</span>
@@ -115,16 +117,16 @@ export function PushDialog({ open, onOpenChange, source, isAdmin, onChanged }: {
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="push-calendar" className="text-sm font-medium text-ink-2">
-              Shared calendar
+              {t("shared")}
             </label>
             {choices === null ? (
               <Skeleton className="h-8 w-full" />
             ) : none ? (
               <div className="flex items-center justify-between gap-3 rounded-md bg-surface-sunken px-3 py-2 text-sm text-ink-2">
-                Ask an Admin to create a shared calendar
+                {t("askAdmin")}
                 {isAdmin ? (
                   <Link href="/settings/organisation/calendar" className="shrink-0 font-medium text-accent hover:underline">
-                    Create one
+                    {t("createOne")}
                   </Link>
                 ) : null}
               </div>
@@ -145,25 +147,25 @@ export function PushDialog({ open, onOpenChange, source, isAdmin, onChanged }: {
           </div>
 
           <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-sm font-medium text-ink-2">Title in Google</legend>
-            {MODES.map(([v, label]) => (
+            <legend className="mb-1 text-sm font-medium text-ink-2">{t("titleInGoogle")}</legend>
+            {MODES.map(([v, key]) => (
               <label key={v} className="flex min-h-8 cursor-pointer items-center gap-2.5 text-base text-ink min-[768px]:text-sm">
                 <input type="radio" name="push-title" className="size-4 accent-(--accent)" checked={mode === v} onChange={() => setMode(v)} />
-                {label}
+                {t(key)}
               </label>
             ))}
           </fieldset>
 
           {calendar ? (
             <div className="flex flex-col gap-2">
-              <span className="text-sm font-medium text-ink-2">{preview ? `Preview · ${preview.count} ${preview.count === 1 ? "row" : "rows"} will be pushed` : "Preview"}</span>
+              <span className="text-sm font-medium text-ink-2">{preview ? t("previewCount", { count: preview.count, unit: t("row", { count: preview.count }) }) : t("preview")}</span>
               <ul className="flex flex-col rounded-md border border-line px-3" aria-live="polite">
                 {preview === null ? (
                   <li className="py-3">
                     <Skeleton className="h-4 w-2/3" />
                   </li>
                 ) : preview.samples.length === 0 ? (
-                  <li className="py-2.5 text-sm text-ink-3">No rows with a date yet</li>
+                  <li className="py-2.5 text-sm text-ink-3">{t("noRows")}</li>
                 ) : (
                   preview.samples.map((s, i) => (
                     <li key={i} className="flex items-center gap-2.5 border-b border-line-faint py-2 text-sm last:border-0">
@@ -195,13 +197,13 @@ export function PushDialog({ open, onOpenChange, source, isAdmin, onChanged }: {
       <Dialog
         open={open && confirmStop}
         onOpenChange={(o) => !o && setConfirmStop(false)}
-        title="Stop pushing?"
-        description={`Events for ${source.name} are removed from the shared calendar. The table stays on the calendar page.`}
+        title={t("stopTitle")}
+        description={t("stopText", { name: source.name })}
         footer={
           <>
-            <Button onClick={() => setConfirmStop(false)}>Cancel</Button>
+            <Button onClick={() => setConfirmStop(false)}>{t("cancel")}</Button>
             <Button variant="danger" onClick={stop} disabled={pending}>
-              Stop pushing
+              {t("stop")}
             </Button>
           </>
         }

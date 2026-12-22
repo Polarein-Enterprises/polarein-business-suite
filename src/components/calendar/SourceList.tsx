@@ -1,4 +1,5 @@
 "use client";
+import { useTranslations } from "next-intl";
 import { DropdownMenu as DM } from "radix-ui";
 import { useCallback, useEffect, useState } from "react";
 import { itemClass, menuClass } from "@/components/database/AddMenu";
@@ -23,6 +24,7 @@ type Colour = keyof typeof COLOR_VAR;
  * with Edit, Stop showing and Remove for people with Full access. The one "+" opens the Add table dialog.
  */
 export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; onChanged: () => void }) {
+  const t = useTranslations("calendar.sources");
   const [list, setList] = useState<SourceListItem[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<SourceListItem | null>(null);
@@ -59,10 +61,10 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
   const slow = new Map(statuses.filter((s) => s.state === "timeout").map((s) => [s.sourceId, s]));
 
   return (
-    <section aria-label="Tables" className="flex flex-col gap-1">
+    <section aria-label={t("tables")} className="flex flex-col gap-1">
       <div className="flex items-center justify-between px-1">
-        <h2 className="text-xs font-medium text-ink-3">Tables</h2>
-        <IconButton label="Add table" size="sm" icon={<IconPlus size={15} />} onClick={() => setAdding(true)} />
+        <h2 className="text-xs font-medium text-ink-3">{t("tables")}</h2>
+        <IconButton label={t("addTable")} size="sm" icon={<IconPlus size={15} />} onClick={() => setAdding(true)} />
       </div>
       <ul className="flex flex-col">
         {list?.map((s) => {
@@ -74,12 +76,12 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
                 checked={!s.hidden && !broken}
                 disabled={broken}
                 onChange={() => void toggle(s)}
-                aria-label={`Show ${s.name} on my calendar`}
+                aria-label={t("show", { name: s.name })}
                 style={{ accentColor: COLOR_VAR[s.colour as Colour] }}
                 className="size-4 shrink-0"
               />
               {broken ? (
-                <Tooltip content={s.reason ?? "This source is broken"}>
+                <Tooltip content={s.reason ?? t("broken")}>
                   <span className="text-danger-ink"><IconAtRisk size={15} /></span>
                 </Tooltip>
               ) : (
@@ -87,40 +89,40 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
               )}
               <span className={cx("min-w-0 flex-1 truncate text-sm", broken ? "text-danger-ink" : "text-ink-2")}>
                 {s.name}
-                {slow.has(s.id) ? <span className="sr-only"> (could not load)</span> : null}
+                {slow.has(s.id) ? <span className="sr-only"> {t("couldNotLoad")}</span> : null}
               </span>
-              {s.pushStatus !== "off" ? <span className="shrink-0 rounded-xs bg-surface-sunken px-1.5 text-[11px] font-medium text-ink-3">Pushing</span> : null}
+              {s.pushStatus !== "off" ? <span className="shrink-0 rounded-xs bg-surface-sunken px-1.5 text-[11px] font-medium text-ink-3">{t("pushing")}</span> : null}
               {broken && s.canManage ? (
                 <button type="button" className="shrink-0 rounded-sm px-1.5 text-xs font-medium text-danger-ink hover:underline" onClick={() => setEditing(s)}>
-                  Fix
+                  {t("fix")}
                 </button>
               ) : null}
               {s.canManage ? (
-                <ItemMenu item="li" modal={false} trigger={<button type="button" aria-label={`${s.name} options`} className="grid size-6 shrink-0 place-items-center rounded-sm text-ink-3 opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 max-md:opacity-100">
+                <ItemMenu item="li" modal={false} trigger={<button type="button" aria-label={t("options", { name: s.name })} className="grid size-6 shrink-0 place-items-center rounded-sm text-ink-3 opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 max-md:opacity-100">
                       <IconMore size={15} />
                     </button>} className={menuClass}>
                       <DM.Item className={itemClass} onSelect={() => setEditing(s)}>
-                        <IconPencil size={15} /> Edit
+                        <IconPencil size={15} /> {t("edit")}
                       </DM.Item>
                       {s.pushStatus === "off" ? (
                         <DM.Item className={itemClass} onSelect={() => setPushing(s)}>
-                          <IconCalendar size={15} /> Push to Google calendar…
+                          <IconCalendar size={15} /> {t("push")}
                         </DM.Item>
                       ) : (
                         <>
                           <DM.Item className={itemClass} onSelect={() => setPushInfo(s)}>
-                            <IconCalendar size={15} /> Push status
+                            <IconCalendar size={15} /> {t("pushStatus")}
                           </DM.Item>
                           <DM.Item className={itemClass} onSelect={() => setPushing(s)}>
-                            <IconClose size={15} /> Stop pushing
+                            <IconClose size={15} /> {t("stopPush")}
                           </DM.Item>
                         </>
                       )}
                       <DM.Item className={itemClass} onSelect={() => setConfirm({ source: s, kind: "stop" })}>
-                        <IconTable size={15} /> Stop showing on calendar
+                        <IconTable size={15} /> {t("stopShowingItem")}
                       </DM.Item>
                       <DM.Item className={cx(itemClass, "text-danger-ink")} onSelect={() => setConfirm({ source: s, kind: "remove" })}>
-                        <IconTrash size={15} /> Remove
+                        <IconTrash size={15} /> {t("remove")}
                       </DM.Item>
                     </ItemMenu>
               ) : null}
@@ -128,7 +130,7 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
           );
         })}
       </ul>
-      {list && !list.length ? <p className="px-1 py-1 text-sm text-ink-3">No tables yet</p> : null}
+      {list && !list.length ? <p className="px-1 py-1 text-sm text-ink-3">{t("none")}</p> : null}
       {error ? <p role="alert" className="px-1 text-xs text-danger">{error}</p> : null}
       {adding ? <AddSourceDialog open onOpenChange={setAdding} onSaved={changed} /> : null}
       {editing ? <AddSourceDialog open onOpenChange={(o) => !o && setEditing(null)} source={editing} onSaved={changed} /> : null}
@@ -137,15 +139,15 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
       <Dialog
         open={Boolean(confirm)}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title={confirm?.kind === "remove" ? "Remove this source?" : "Stop showing on calendar?"}
+        title={confirm?.kind === "remove" ? t("removeTitle") : t("stopTitle")}
         footer={
           <>
-            <Button onClick={() => setConfirm(null)}>Cancel</Button>
-            <Button variant="danger" onClick={run}>{confirm?.kind === "remove" ? "Remove" : "Stop showing"}</Button>
+            <Button onClick={() => setConfirm(null)}>{t("cancel")}</Button>
+            <Button variant="danger" onClick={run}>{confirm?.kind === "remove" ? t("remove") : t("stopShowing")}</Button>
           </>
         }
       >
-        <p className="text-sm text-ink-2">{confirm ? `${confirm.source.name} disappears from everyone's calendar. Nothing in the table changes.` : null}</p>
+        <p className="text-sm text-ink-2">{confirm ? t("confirm", { name: confirm.source.name }) : null}</p>
       </Dialog>
     </section>
   );
