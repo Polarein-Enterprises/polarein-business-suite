@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   const back = safeReturn(url.searchParams.get("return"));
   const cred = await getCredential(user.workspaceId, "google");
   if (!cred) return NextResponse.redirect(new URL(`${back}${back.includes("?") ? "&" : "?"}connect=no-key`, url.origin));
-  // The browser names a set; the server decides the scopes. Drive comes only from its own buttons (incremental), never from `connect`.
+  // The browser names a set; the server decides the scopes. `connect` includes full Drive (22 Dec); drive_view / drive_save remain as upgrade paths for people connected before.
   const asked = url.searchParams.get("set");
   const set = isScopeSet(asked) ? asked : "connect";
   const uc = schema.userConnections;

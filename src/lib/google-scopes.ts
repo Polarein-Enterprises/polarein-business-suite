@@ -10,8 +10,8 @@ export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 export const DRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 export const DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
 
-/** One click, one Google screen: Meet, Calendar and Gmail (decision 21 Dec 2026). */
-export const CONNECT_SCOPES = ["openid", "email", CALENDAR_SCOPE, MEET_SPACE_SCOPE, GMAIL_SEND_SCOPE];
+/** One click, one Google screen: Meet, Calendar, Gmail send and Drive (decisions 21 and 22 Dec 2026). */
+export const CONNECT_SCOPES = ["openid", "email", CALENDAR_SCOPE, MEET_SPACE_SCOPE, GMAIL_SEND_SCOPE, DRIVE_FULL_SCOPE];
 export const SCOPE_SETS = {
   connect: CONNECT_SCOPES,
   drive_view: [DRIVE_READ_SCOPE],

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CALENDAR_SCOPE, CONNECT_SCOPES, DRIVE_FULL_SCOPE, DRIVE_READ_SCOPE, GMAIL_SEND_SCOPE, googleCaps, googleFeatures, isScopeSet, MEET_SPACE_SCOPE, SCOPE_SETS } from "./google-scopes";
 
-test("the one-click set is Meet, Calendar and Gmail send, with no Drive and no Gmail read", () => {
-  assert.deepEqual([...CONNECT_SCOPES], ["openid", "email", CALENDAR_SCOPE, MEET_SPACE_SCOPE, GMAIL_SEND_SCOPE]);
-  assert.ok(!CONNECT_SCOPES.some((s) => s.includes("drive") || s.includes("gmail.readonly")));
+test("the one-click set is Meet, Calendar, Gmail send and full Drive, with no Gmail read", () => {
+  assert.deepEqual([...CONNECT_SCOPES], ["openid", "email", CALENDAR_SCOPE, MEET_SPACE_SCOPE, GMAIL_SEND_SCOPE, DRIVE_FULL_SCOPE]);
+  assert.ok(!CONNECT_SCOPES.some((s) => s.includes("gmail.readonly")));
 });
 test("only named sets are accepted from the browser", () => {
   for (const k of Object.keys(SCOPE_SETS)) assert.ok(isScopeSet(k));
@@ -18,7 +18,7 @@ test("full Drive also switches on viewing; read-only does not switch on saving",
 });
 test("features list one row each and name a reason when off", () => {
   const f = googleFeatures(googleCaps([...CONNECT_SCOPES]));
-  assert.deepEqual(f.map((x) => [x.id, x.on]), [["gmail", true], ["calendar", true], ["meet", true], ["drive", false]]);
-  assert.match(f[3].reason ?? "", /Drive/);
+  assert.deepEqual(f.map((x) => [x.id, x.on]), [["gmail", true], ["calendar", true], ["meet", true], ["drive", true]]);
+  assert.match(googleFeatures(googleCaps(["openid"]))[3].reason ?? "", /Drive/);
   assert.ok(googleFeatures(null).every((x) => !x.on && x.reason));
 });
