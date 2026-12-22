@@ -19,7 +19,7 @@ import { withReadValues } from "../relations";
 import type { TableRow } from "../views";
 import { workspaceMeta, MeetingError } from "../meetings/core";
 import { lastSiblingPosition, pageAccess } from "../pages";
-import { nextRowNumbers, recompute } from "../table-engine";
+import { lockRows, nextRowNumbers, recompute } from "../table-engine";
 import type { CalendarUser } from "./action";
 import { calendarZone } from "./page-gate";
 import { getTaskTable } from "./sources";
@@ -70,6 +70,7 @@ export async function moveRowDate(user: CalendarUser, ref: { sourceId: string; r
   const hasEnd = shape.range || Boolean(endField);
 
   const saved = await db.transaction(async (tx) => {
+    await lockRows(tx, user.workspaceId); // before the row is locked (the rule at lockRows)
     const [row] = await tx.select({ props: pages.props, computed: pages.computed, deletedAt: pages.deletedAt, editedBy: pages.lastEditedBy }).from(pages).where(eq(pages.id, rowId)).for("update");
     if (!row || row.deletedAt) return fail("NOT_FOUND", "This row was deleted.");
     const current = spanOfRow({ props: row.props ?? {}, computed: row.computed ?? {} }, date, endField);
@@ -151,6 +152,7 @@ export async function addTaskRow(user: CalendarUser, titleRaw: string, dateRaw: 
   const database = a.page;
   const position = generateKeyBetween(await lastSiblingPosition(database, database.id), null);
   const rowId = await db.transaction(async (tx) => {
+    await lockRows(tx, user.workspaceId);
     const [rowNumber] = await nextRowNumbers(tx, database.id, 1);
     const [row] = await tx
       .insert(pages)

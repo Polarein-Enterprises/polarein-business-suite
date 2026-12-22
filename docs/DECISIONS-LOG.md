@@ -64,3 +64,9 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Replacing a page through the API** is refused, with the reason, when the page holds anything the API can't write back: bold text, links, mentions, comments, colours, tables, files. Adding to the end of such a page still works. The PRD doesn't cover this case; losing content silently was the alternative.
 - **Reading a page through the API** gives its text blocks, without file links or table ids.
 - **Inbox** has an "Unread only" switch, as the PRD says, next to the "Unread" tab that was already there. The overlap goes to the duplicate-button pass.
+
+## Calendar invitations after review (23 Dec 2026)
+
+- **Moving a whole repeating series to another day** also changes its repeat rule. Where the new rule would be a guess (for example a Monday to Friday series), PBS refuses and points to Google Calendar. Nothing is mailed.
+- **A ticked "Send cancellation" wins** over the meeting's "Email invitations" setting. Create and edit have no such tick, so they follow the setting; not set means no mail.
+- **Single dates of a series that were changed on their own** are not repeated in a later mail about the whole series. Guests keep the mail they got for that date.

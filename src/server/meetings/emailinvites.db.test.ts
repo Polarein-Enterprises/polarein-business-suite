@@ -102,7 +102,7 @@ test("email invitations: Gmail sends REQUEST, update and CANCEL as the organiser
         assert.equal(mails().length, 2);
         const up = ics(mails()[1]).ics;
         assert.match(up, /METHOD:REQUEST/);
-        assert.match(up, /SEQUENCE:2/);
+        assert.match(up, /SEQUENCE:1/); // the number Google holds after the change
         assert.match(up, new RegExp(`UID:uid-${evId}@google.com`));
       } else assert.ok(!patch.body.includes("attendees"));
       await svc.cancelMeeting(owner, id);

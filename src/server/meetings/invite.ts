@@ -5,6 +5,7 @@
  */
 import { esc as icsEsc, fold, utc } from "../../lib/meetings/ics";
 import { translator } from "../../i18n/translator";
+import { vtimezone } from "../../lib/calendar/vtimezone";
 
 export type Invite = {
   method: "REQUEST" | "CANCEL";
@@ -70,8 +71,10 @@ function icsTime(name: string, d: Date, i: Invite): string {
 
 export function buildIcsRequest(i: Invite, now = new Date()): string {
   const one = i.recurrenceId;
+  // Every TZID named below needs its VTIMEZONE in the same file.
+  const zones = new Set(!i.allDay && i.recurrence?.length ? [i.timeZone, ...i.recurrence.flatMap((l) => /;TZID=([^:;]+)/.exec(l)?.[1] ?? [])] : []);
   const lines = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//PBS//Meetings//EN", "CALSCALE:GREGORIAN", `METHOD:${i.method}`, "BEGIN:VEVENT",
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//PBS//Meetings//EN", "CALSCALE:GREGORIAN", `METHOD:${i.method}`, ...[...zones].flatMap((z) => vtimezone(z, i.startsAt.getUTCFullYear())), "BEGIN:VEVENT",
     `UID:${i.uid}`, `SEQUENCE:${i.sequence}`, `DTSTAMP:${utc(now)}`, icsTime("DTSTART", i.startsAt, i), icsTime("DTEND", i.endsAt, i),
     ...(one ? [one.length === 10 ? `RECURRENCE-ID;VALUE=DATE:${one.replaceAll("-", "")}` : `RECURRENCE-ID:${utc(new Date(one))}`] : (i.recurrence ?? [])),
     `SUMMARY:${icsEsc(i.title)}`,

@@ -179,7 +179,8 @@ async function sendMail(ctx: PlatformCtx, token: string, i: Omit<Invite, "from">
     return { ok: false, message: "Gmail couldn't be reached, so the invitation wasn't sent. Use Send invitation in the meeting menu to try again." };
   }
 }
-const requestOf = (e: GEvent, m: LinkInput, bump: boolean): Omit<Invite, "from"> => ({ method: "REQUEST", uid: e.iCalUID ?? "", sequence: (e.sequence ?? 0) + (bump ? 1 : 0), to: m.attendeeEmails, title: m.title, startsAt: m.startsAt, endsAt: m.endsAt, timeZone: m.timeZone, meetUrl: meetUrl(e), pbsUrl: m.pbsUrl, agenda: m.agenda });
+/** A REQUEST carries Google's own number: a higher one of ours would make guests ignore the next mail that carries Google's. */
+const requestOf = (e: GEvent, m: LinkInput): Omit<Invite, "from"> => ({ method: "REQUEST", uid: e.iCalUID ?? "", sequence: e.sequence ?? 0, to: m.attendeeEmails, title: m.title, startsAt: m.startsAt, endsAt: m.endsAt, timeZone: m.timeZone, meetUrl: meetUrl(e), pbsUrl: m.pbsUrl, agenda: m.agenda });
 
 const google: MeetingPlatform = {
   id: "google_meet",
@@ -224,7 +225,7 @@ const google: MeetingPlatform = {
       }
       const url = meetUrl(e);
       if (!url || !e.id) return failed("Google didn't return a Meet link. Try again.");
-      const sent = m.notify && m.attendeeEmails.length ? await sendMail(ctx, t.token, requestOf(e, m, false), f) : { ok: true as const };
+      const sent = m.notify && m.attendeeEmails.length ? await sendMail(ctx, t.token, requestOf(e, m), f) : { ok: true as const };
       return { ok: true, joinUrl: url, platformMeetingId: e.conferenceData?.conferenceId ?? e.id, externalEventId: e.id, externalCalendarId: "primary", ...(sent.ok ? {} : { warning: sent.message }) };
     } catch {
       return failed("Google couldn't be reached. Try again.");
@@ -239,7 +240,7 @@ const google: MeetingPlatform = {
       const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=none`, { method: "PATCH", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
       if (r.status === 404 || r.status === 410) return { ok: false, message: "The Google Calendar event was deleted there, so it wasn't updated." };
       if (!r.ok) return { ok: false, message: "Google Calendar didn't accept the change. The meeting changed here but not there." };
-      return m.notify ? await sendMail(ctx, t.token, requestOf((await r.json().catch(() => ({}))) as GEvent, m, true), f) : { ok: true };
+      return m.notify ? await sendMail(ctx, t.token, requestOf((await r.json().catch(() => ({}))) as GEvent, m), f) : { ok: true };
     } catch {
       return unreachable("Google");
     }
@@ -286,7 +287,7 @@ const google: MeetingPlatform = {
       const r = await f(`${GCAL}/${encodeURIComponent(ref.externalEventId)}?sendUpdates=none`, { method: "PATCH", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify({ attendees: m.attendeeEmails.map((email) => ({ email })) }), signal: AbortSignal.timeout(20_000) });
       if (r.status === 404 || r.status === 410) return { ok: false, message: "The Google Calendar event was deleted there, so nothing was sent." };
       if (!r.ok) return { ok: false, message: "Google Calendar didn't accept the guest list. Nothing was sent." };
-      return await sendMail(ctx, t.token, requestOf((await r.json().catch(() => ({}))) as GEvent, m, true), f);
+      return await sendMail(ctx, t.token, requestOf((await r.json().catch(() => ({}))) as GEvent, m), f);
     } catch {
       return unreachable("Google");
     }

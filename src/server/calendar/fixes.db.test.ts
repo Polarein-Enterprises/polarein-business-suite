@@ -6,6 +6,7 @@
  */
 import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
+import { event as vevent, offsetFrom, parseIcs, prop, type Comp } from "../../lib/calendar/ics-parse";
 import { after, before, test } from "node:test";
 import { eq, sql } from "drizzle-orm";
 
@@ -308,4 +309,121 @@ test("one save mails nobody twice, and a PBS meeting's event follows its Email i
     assert.deepEqual(all.sort(), ["a@example.com", "b@example.com", "c@example.com"]);
   }
   assert.deepEqual(await save(false), [], "Email invitations off: nothing is sent");
+});
+
+test("a ticked Send cancellation wins over the meeting's Email invitations setting", { skip, timeout: 60_000 }, async () => {
+  const me = await person("ticked");
+  const run = async (tick: boolean, options: Record<string, unknown>) => {
+    const g = google();
+    const s = await series(g, me.cal, me.user);
+    await meeting(me.user, "ZZ planned", "2026-12-10T04:30:00Z", { externalEventId: s.master, options });
+    await x.ev.deleteEvent(me.user, s.ref, "all", tick, g.deps);
+    return g.mails.length;
+  };
+  assert.equal(await run(true, {}), 1, "unset setting, box ticked");
+  assert.equal(await run(true, { emailInvites: false }), 1, "setting off, box ticked");
+  assert.equal(await run(false, { emailInvites: true }), 0, "box not ticked");
+});
+
+/* Calendar findings C1 to C6 (RFC 5545/5546). The mails are read back with a parser of their own. */
+const cal_ = (raw: string): Comp => parseIcs(ics(raw));
+const val = (raw: string, name: string) => prop(vevent(cal_(raw)), name)?.value;
+const seqOf = (raw: string) => Number(val(raw, "SEQUENCE"));
+const weekday = (v: string) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][new Date(`${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}T00:00:00Z`).getUTCDay()];
+const rrule = (raw: string) => val(raw, "RRULE")!;
+
+test("C1: a cancellation outranks Google's current number, and a series is cancelled from its own start and rule", { skip, timeout: 60_000 }, async () => {
+  const me = await person("c1");
+  const g = google();
+  const a = await x.ev.createEvent(me.user, input(me.cal), g.deps);
+  g.editElsewhere(a.event.googleEventId, { sequence: 3 });
+  g.mails.length = 0;
+  await x.ev.deleteEvent(me.user, { calendarId: me.cal.id, eventId: a.event.id }, "this", true, g.deps);
+  assert.equal(val(g.mails[0], "STATUS"), "CANCELLED");
+  assert.equal(seqOf(g.mails[0]), 4);
+  const s = await series(g, me.cal, me.user);
+  g.editElsewhere(s.master, { sequence: 5 });
+  await x.ev.deleteEvent(me.user, s.ref, "all", true, g.deps);
+  assert.equal(seqOf(g.mails[0]), 6);
+  assert.match(rrule(g.mails[0]), /BYDAY=TH/);
+  assert.equal(val(g.mails[0], "DTSTART"), "20261210T100000");
+});
+
+test("C5: a guest removed and added again gets a higher number than the cancellation they got", { skip, timeout: 60_000 }, async () => {
+  const me = await person("c5");
+  const g = google();
+  const d = await x.ev.createEvent(me.user, input(me.cal), g.deps);
+  g.mails.length = 0;
+  const ref = { calendarId: me.cal.id, eventId: d.event.id };
+  await x.ev.updateEvent(me.user, ref, { guests: ["a@example.com"] }, "this", undefined, g.deps);
+  await x.ev.updateEvent(me.user, ref, { guests: ["a@example.com", "b@example.com"] }, "this", undefined, g.deps);
+  const cancel = g.mails.find((m) => val(m, "STATUS") === "CANCELLED")!;
+  const again = g.mails.at(-1)!;
+  assert.ok(seqOf(again) > seqOf(cancel), `${seqOf(again)} > ${seqOf(cancel)}`);
+  const all = g.mails.map(seqOf);
+  assert.deepEqual(all, [...all].sort((p, q) => p - q), "never goes down");
+});
+
+test("C2: moving All events to another weekday changes the rule in Google and in the mail, together", { skip, timeout: 60_000 }, async () => {
+  const me = await person("c2");
+  const g = google();
+  const s = await series(g, me.cal, me.user);
+  g.calls.length = 0;
+  await x.ev.updateEvent(me.user, s.ref, { when: { allDay: false, start: "2026-12-18T10:00:00+05:30", end: "2026-12-18T10:30:00+05:30" } }, "all", undefined, g.deps);
+  const patch = g.calls.find((c) => c.method === "PATCH")!.body;
+  assert.deepEqual(patch.recurrence, ["RRULE:FREQ=WEEKLY;BYDAY=FR"]);
+  assert.equal(patch.start.dateTime, "2026-12-11T10:00:00");
+  assert.match(rrule(g.mails[0]), /BYDAY=FR/);
+  assert.equal(weekday(val(g.mails[0], "DTSTART")!), "FR");
+
+  // Several days: which ones move is a guess, so nothing changes and nobody is mailed.
+  const s2 = await series(g, me.cal, me.user);
+  g.editElsewhere(s2.master, { recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"] });
+  g.calls.length = 0;
+  await assert.rejects(x.ev.updateEvent(me.user, s2.ref, { when: { allDay: false, start: "2026-12-18T10:00:00+05:30", end: "2026-12-18T10:30:00+05:30" } }, "all", undefined, g.deps), /several days/);
+  assert.equal(g.calls.filter((c) => c.method === "PATCH").length + g.mails.length, 0);
+});
+
+test("C3, C4: a series kept in another zone is mailed in that zone, with its VTIMEZONE", { skip, timeout: 60_000 }, async () => {
+  const me = await person("c3");
+  const g = google();
+  const s = await series(g, me.cal, me.user);
+  g.editElsewhere(s.master, { start: { dateTime: "2026-12-08T20:00:00-05:00", timeZone: "America/New_York" }, end: { dateTime: "2026-12-08T20:30:00-05:00", timeZone: "America/New_York" }, recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=TU"] });
+  await x.ev.updateEvent(me.user, s.ref, { title: "ZZ renamed" }, "all", undefined, g.deps);
+  const start = prop(vevent(cal_(g.mails[0])), "DTSTART")!;
+  assert.deepEqual([start.params.TZID, start.value], ["America/New_York", "20261208T200000"]);
+  assert.equal(weekday(start.value), "TU");
+  const tz = cal_(g.mails[0]).children.find((c) => c.name === "VTIMEZONE")!;
+  assert.equal(prop(tz, "TZID")!.value, "America/New_York");
+  assert.equal(offsetFrom(tz, Date.parse("2026-12-09T01:00:00Z")), -300);
+  assert.equal(offsetFrom(tz, Date.parse("2027-07-01T00:00:00Z")), -240);
+});
+
+test("an occurrence deleted earlier stays out of the series mail (EXDATE)", { skip, timeout: 60_000 }, async () => {
+  const me = await person("exdate");
+  const g = google();
+  const s = await series(g, me.cal, me.user);
+  const real = g.deps.cf.fetch;
+  g.deps.cf.fetch = (async (url: string | URL, init?: RequestInit) =>
+    String(url).includes("/instances?") ? new Response(JSON.stringify({ items: [{ status: "cancelled", originalStartTime: { dateTime: "2026-12-24T10:00:00+05:30" } }, { status: "confirmed" }] })) : real(url, init)) as typeof fetch;
+  await x.ev.updateEvent(me.user, s.ref, { title: "ZZ renamed" }, "all", undefined, g.deps);
+  const ex = prop(vevent(cal_(g.mails[0])), "EXDATE")!;
+  assert.deepEqual([ex.params.TZID, ex.value], ["Asia/Kolkata", "20261224T100000"]);
+});
+
+test("C6: a second poll does not queue the calendars the first still has waiting", { skip, timeout: 60_000 }, async () => {
+  const one = await person("c6a");
+  const two = await person("c6b");
+  const reads: string[] = [];
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const deps = { workspaceId: ws.id, token: ready, sleep: async () => {}, fetch: (async (url: string | URL) => (reads.push(String(url)), await held, new Response(JSON.stringify({ items: [], nextSyncToken: "t" })))) as typeof fetch };
+  await x.db.update(x.schema.googleCalendars).set({ lastSyncedAt: new Date() }).where(eq(x.schema.googleCalendars.workspaceId, ws.id));
+  for (const p of [one, two]) await x.db.update(x.schema.googleCalendars).set({ lastSyncedAt: null }).where(eq(x.schema.googleCalendars.id, p.cal.id));
+  const first = x.sync.pollCalendars(deps, 1);
+  while (!reads.length) await new Promise((r) => setTimeout(r, 10));
+  const second = await Promise.race([x.sync.pollCalendars(deps, 1), new Promise<string>((r) => setTimeout(() => r("queued again"), 500))]);
+  release();
+  await first;
+  assert.equal(second, 0);
 });

@@ -380,10 +380,11 @@ export async function pollCalendars(deps: SyncDeps = {}, concurrency = 4): Promi
         or c.window_end < ${healAt.toISOString()}::timestamptz)
     order by c.last_synced_at asc nulls first`);
   const list = [...due].filter((c) => !polling.has(c.id));
+  // Claimed at once: a later tick must not queue the ones still waiting for a worker.
+  for (const c of list) polling.add(c.id);
   let i = 0;
   const worker = async () => {
     for (let c = list[i++]; c; c = list[i++]) {
-      polling.add(c.id);
       try {
         await syncCalendarEvents(c.id, { full: c.heal }, deps);
       } catch (e) {
