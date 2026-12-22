@@ -82,6 +82,7 @@ export async function getShareState(pageId: string) {
     if (!a?.level) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
     const { page } = a;
     const chain = await chainOf(id);
+    const t = translator((await localesFor(db, [user.id]))(user.id).language, "server.share");
     const ids = chain.map((c) => c.id);
     const client = isClient(user); // 7.6 AC-6: a client sees the page, never who else has it or its link
     const [allShares, titles, people, spaces, link, requests, orgTeams, subs] = await Promise.all([
@@ -107,7 +108,7 @@ export async function getShareState(pageId: string) {
     const shares = allShares.filter(isLive); // an ended share no longer applies (and isn't listed)
     const clients = canShareWithClients(await orgSecurity(user.workspaceId), user.role);
     const { grants, cut } = principalLevels(toNodes(chain, shares));
-    const title = new Map(titles.map((t) => [t.id, t.title || "Untitled"]));
+    const title = new Map(titles.map((p) => [p.id, p.title || t("untitled")]));
     const person = new Map(people.map((p) => [p.id, p]));
     const space = new Map(spaces.map((t) => [t.id, t]));
     const teamById = new Map(orgTeams.map((t) => [t.id, t]));
@@ -119,35 +120,35 @@ export async function getShareState(pageId: string) {
       const [ou] = await db.select().from(users).where(eq(users.id, a.ownerId));
       ownerLevel = ou ? ((await pageAccess(ou, id))?.level ?? null) : null;
     }
-    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? "Owner", sub: [owner?.email, ownerLevel ? "" : "No access"].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresAt: null, clientActions: [] });
+    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? t("owner"), sub: [owner?.email, ownerLevel ? "" : t("noAccess")].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresAt: null, clientActions: [] });
     if (page.teamspaceId && !cut && !client) {
       const ts = space.get(page.teamspaceId);
-      entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: `Everyone in ${ts?.name ?? "the teamspace"}`, sub: "Owners: Full access · Members: Can edit · Viewers: Can view · Guests: only if invited", level: "edit", from: { kind: "teamspace" }, shareId: null, expiresAt: null, clientActions: [] });
+      entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: t("everyoneIn", { name: ts?.name ?? t("theTeamspace") }), sub: t("roleSummary"), level: "edit", from: { kind: "teamspace" }, shareId: null, expiresAt: null, clientActions: [] });
     }
     let workspace: { level: Level; shareId: string | null; from: string | null } | null = null;
     for (const [principal, g] of grants) {
       const [kind, pid] = principal.split(":") as ["user" | "ts" | "team" | "ws", string];
       if (client) continue;
       const own = kind === "ws" ? shares.find((s) => s.pageId === id && s.workspaceWide) : shares.find((s) => s.pageId === id && (kind === "user" ? s.userId === pid : kind === "team" ? s.teamId === pid : s.teamspaceId === pid));
-      const from: ShareEntry["from"] = g.pageId === id ? { kind: "direct" } : { kind: "inherited", pageId: g.pageId, title: title.get(g.pageId) ?? "a parent page" };
+      const from: ShareEntry["from"] = g.pageId === id ? { kind: "direct" } : { kind: "inherited", pageId: g.pageId, title: title.get(g.pageId) ?? t("parentPage") };
       const base = { level: g.level, from, shareId: own?.id ?? null, expiresAt: own?.expiresAt?.toISOString() ?? null, clientActions: own?.clientActions ?? [] };
-      if (kind === "ws") workspace = { level: g.level, shareId: base.shareId, from: g.pageId === id ? null : (title.get(g.pageId) ?? "a parent page") };
+      if (kind === "ws") workspace = { level: g.level, shareId: base.shareId, from: g.pageId === id ? null : (title.get(g.pageId) ?? t("parentPage")) };
       else if (kind === "user") {
         if (pid === a.ownerId) continue; // listed once, as the owner
         const p = person.get(pid);
-        entries.push({ key: principal, kind: "user", id: pid, name: p?.name ?? "Someone", sub: [p?.company, p?.email].filter(Boolean).join(" · "), ...base });
+        entries.push({ key: principal, kind: "user", id: pid, name: p?.name ?? t("someone"), sub: [p?.company, p?.email].filter(Boolean).join(" · "), ...base });
       } else if (kind === "team") {
-        const t = teamById.get(pid);
-        entries.push({ key: principal, kind: "team", id: pid, name: t?.name ?? "A team", sub: t ? `${t.members} ${t.members === 1 ? "person" : "people"}${t.kind === "clients" ? " · Clients" : ""}` : "Team", ...base });
+        const team = teamById.get(pid);
+        entries.push({ key: principal, kind: "team", id: pid, name: team?.name ?? t("aTeam"), sub: team ? `${t("teamPeople", { count: team.members })}${team.kind === "clients" ? ` · ${t("clients")}` : ""}` : t("team"), ...base });
       } else {
-        const t = space.get(pid);
-        entries.push({ key: principal, kind: "teamspace", id: pid, name: `${t?.name ?? "A teamspace"} members`, sub: `${t?.members ?? 0} people`, ...base });
+        const ts = space.get(pid);
+        entries.push({ key: principal, kind: "teamspace", id: pid, name: t("teamspaceMembers", { name: ts?.name ?? t("aTeamspace") }), sub: t("memberCount", { count: ts?.members ?? 0 }), ...base });
       }
     }
     const org = canManageOrg(user.role);
     return {
       pageId: id,
-      title: page.title || "Untitled",
+      title: page.title || t("untitled"),
       kind: page.kind,
       canManage: a.canShare,
       /** Full access (or an owner/admin): may change the two settings and give or take Full access. */

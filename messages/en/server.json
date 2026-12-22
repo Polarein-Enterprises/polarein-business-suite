@@ -22,7 +22,21 @@
   "share": {
     "untitled": "Untitled",
     "sharedWithYou": "{name} shared ‘{title}’ with you",
-    "level": "{level, select, view {Viewer access} comment {Commenter access} edit {Editor access} other {Full access access}}"
+    "level": "{level, select, view {Viewer access} comment {Commenter access} edit {Editor access} other {Full access access}}",
+    "owner": "Owner",
+    "noAccess": "No access",
+    "everyoneIn": "Everyone in {name}",
+    "theTeamspace": "the teamspace",
+    "roleSummary": "Owners: Full access · Members: Can edit · Viewers: Can view · Guests: only if invited",
+    "parentPage": "a parent page",
+    "someone": "Someone",
+    "aTeam": "A team",
+    "teamPeople": "{count, plural, one {{count} person} other {{count} people}}",
+    "clients": "Clients",
+    "team": "Team",
+    "teamspaceMembers": "{name} members",
+    "aTeamspace": "A teamspace",
+    "memberCount": "{count} people"
   },
   "send": {
     "untitled": "Untitled",
