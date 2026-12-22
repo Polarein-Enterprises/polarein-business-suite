@@ -5,7 +5,7 @@
  *
  * To add a touchpoint: put its repo-relative path (with extension) in TOUCHPOINTS with the reason.
  * New 7.8 directories or files: add them to GENERAL in test-support/general-paths.ts.
- * The phase 19 sweep makes most screens import @/lib/format and @/i18n; drop those two patterns from GENERAL then.
+ * @/lib/format and @/i18n are not listed there: every screen may use them (phase 19).
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -29,7 +29,7 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/server/client-invite-actions.ts": "GP-6: the client invite records one too",
   "src/server/auth.ts": "GP-6/7: startSession accepts, or expires, the email's pending invitations",
   "src/app/api/auth/google/callback/route.ts": "GP-3: the first owner claim while the server is being set up",
-  "src/app/layout.tsx": "GP-14: the language provider around the app",
+  "src/lib/format.ts": "7.8 itself; not in general-paths because every screen imports it",
   "src/components/settings/SettingsEditor.tsx": "GP-11/12: built-in date and number choices are stored, with an example and the computer's zone",
   "src/app/(app)/settings/[[...section]]/page.tsx": "GP-11: language, tips and welcome replay on Preferences",
   "src/app/(app)/settings/organisation/defaults/page.tsx": "GP-12: the stored choices and their words for the editor",
@@ -51,7 +51,7 @@ export function generalImports(root: string, file: string, src: string) {
 function walk(dir: string, out: string[] = []) {
   if (!existsSync(dir)) return out;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (e.name === "node_modules" || e.name.startsWith(".") || e.name.startsWith("zz-")) continue;
+    if (e.name === "node_modules" || e.name === "test-support" || e.name.startsWith(".") || e.name.startsWith("zz-")) continue;
     const p = join(dir, e.name);
     if (e.isDirectory()) walk(p, out);
     else if (/\.(tsx?|mjs)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) out.push(p);
@@ -61,7 +61,7 @@ function walk(dir: string, out: string[] = []) {
 
 test("the checker resolves aliases and relative imports and ignores packages and earlier modules", () => {
   const r = process.cwd();
-  assert.deepEqual(generalImports(r, join(r, "src/a.ts"), `import x from "@/lib/format";\nimport y from "@/lib/files";\nimport z from "zod";\nawait import("./server/general/setup")`), ["src/lib/format", "src/server/general/setup"]);
+  assert.deepEqual(generalImports(r, join(r, "src/a.ts"), `import x from "@/lib/general-settings";\nimport y from "@/lib/files";\nimport z from "zod";\nawait import("./server/general/setup")`), ["src/lib/general-settings", "src/server/general/setup"]);
   assert.deepEqual(generalImports(r, join(r, "server/collab.ts"), `import { a } from "./heartbeat";\nimport { b } from "./notify-events";`), ["server/heartbeat"]);
   assert.deepEqual(generalImports(r, join(r, "src/b.ts"), `import { c } from "@/lib/number-format";\nimport { d } from "@/server/org"`), []);
 });

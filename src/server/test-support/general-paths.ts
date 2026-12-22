@@ -1,8 +1,7 @@
 /** Repo-relative paths, no extension, that belong to 7.8 (the plan's section 6 file lists). */
 export const GENERAL: RegExp[] = [
   /^src\/lib\/(setup|invitations)\//,
-  /^src\/lib\/(format|general-settings)$/,
-  /^src\/i18n\//,
+  /^src\/lib\/general-settings$/, // lib/format and src/i18n are for every screen (phase 19)
   /^src\/server\/general\//,
   /^src\/server\/(setup-actions|invitation-actions|welcome-actions|teamspace-admin-actions|export-actions|general-settings-actions|public-branding|about)$/,
   /^server\/(heartbeat|invitation-expiry|export-jobs|trash-retention)$/,
