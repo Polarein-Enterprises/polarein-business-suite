@@ -5,13 +5,13 @@
  */
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { canManageTeamspace, MANAGE_TEAMSPACE_ONLY } from "@/lib/access";
-import { canCreateTeamspace, readSecurity } from "@/lib/org-security";
+import { hasCapability } from "./capabilities";
 import { db, schema } from "./db";
 import type { CurrentUser } from "./session";
 
 type Q = Pick<typeof db, "select">;
 type Who = Pick<CurrentUser, "id" | "workspaceId" | "role">;
-const { teamspaces, teamspaceMembers, teams, teamMembers, users, workspaces } = schema;
+const { teamspaces, teamspaceMembers, teams, teamMembers, users } = schema;
 
 /** SQL condition: a teamspace this person sees listed (Home, Settings): theirs, plus open ones unless they're a guest (seesTeamspace). */
 export function listsTeamspace(user: Who) {
@@ -28,8 +28,7 @@ export async function listedTeamspaceIds(user: Who, q: Q = db) {
 /** Why this person can't create a teamspace in their organisation (Security ▸ Who can create teamspaces), or null. */
 export async function createTeamspaceError(user: Who, q: Q = db) {
   if (user.role === "guest") return "Guests can't create teamspaces.";
-  const [ws] = await q.select({ settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, user.workspaceId));
-  return canCreateTeamspace(readSecurity(ws?.settings), user.role) ? null : "Only organisation owners and admins can create teamspaces here.";
+  return (await hasCapability(user, "create_teamspaces", q)) ? null : "Only organisation owners and admins can create teamspaces here.";
 }
 
 /** Why this person can't change the teamspace's settings and people, or null (teamspace owners and organisation owners/admins can). */
@@ -40,7 +39,8 @@ export async function manageTeamspaceError(user: Who, teamspaceId: string, q: Q 
     .leftJoin(teamspaceMembers, and(eq(teamspaceMembers.teamspaceId, teamspaces.id), eq(teamspaceMembers.userId, user.id)))
     .where(and(eq(teamspaces.id, teamspaceId), eq(teamspaces.workspaceId, user.workspaceId)));
   if (!t) return "That teamspace doesn't exist.";
-  return canManageTeamspace(user.role, t.role) ? null : MANAGE_TEAMSPACE_ONLY;
+  if (canManageTeamspace(user.role, t.role)) return null;
+  return (await hasCapability(user, "manage_teamspace_settings", q)) ? null : MANAGE_TEAMSPACE_ONLY; // 7.6 AC-20: a Member's custom role adds this
 }
 
 /** Active people of one of the organisation's teams who aren't in the teamspace yet; guests are left out (add them one by one). */

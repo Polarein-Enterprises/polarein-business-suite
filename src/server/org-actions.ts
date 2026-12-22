@@ -13,7 +13,7 @@ import { normalizeEmail } from "@/lib/auth";
 import { issueSignInLink, type SignInLinkResult } from "./sign-in-link";
 import { db, schema } from "./db";
 import { inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
-import { audit, requireAdmin, run } from "./org-run";
+import { audit, requireAdmin, requireCapability, run } from "./org-run";
 import { writeAudit } from "./audit";
 import { AppError } from "./pages";
 import { getCurrentUser } from "./session";
@@ -98,7 +98,7 @@ async function changeMember(userId: string, change: Change) {
       await tx.update(users).set({ active: false, removedAt: new Date() }).where(eq(users.id, id));
       await tx.delete(teamMembers).where(eq(teamMembers.userId, id));
       await tx.execute(sql`delete from teamspace_members m where m.user_id = ${id} and not (m.role = 'owner' and (select count(*) from teamspace_members o where o.teamspace_id = m.teamspace_id and o.role = 'owner') = 1)`);
-    } else await tx.update(users).set({ role: change }).where(eq(users.id, id));
+    } else await tx.update(users).set({ role: change, customRoleId: null }).where(eq(users.id, id)); // a custom role is for Members only
     // Reactivated, or a guest made a member: into every default teamspace (joinDefaultTeamspaces skips guests).
     if (change === "activate" || (target.role === "guest" && change !== "guest")) await joinDefaultTeamspaces(user.workspaceId, [id], tx);
     await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "org.member", detail: { userId: id, change } });
@@ -135,7 +135,7 @@ const teamSchema = z.object({
 /** Creates or edits a team and replaces its members. The lead and members must be people in this organisation. */
 export async function saveTeam(input: z.input<typeof teamSchema>) {
   return run(async () => {
-    const user = await requireAdmin();
+    const user = await requireCapability("manage_teams");
     const v = teamSchema.parse(input);
     const ids = [...new Set([...v.memberIds, ...(v.leadUserId ? [v.leadUserId] : [])])];
     if (ids.length) {
@@ -161,7 +161,7 @@ export async function saveTeam(input: z.input<typeof teamSchema>) {
 /** Deletes a team (its memberships go with it; the people stay). */
 export async function deleteTeam(teamId: string) {
   return run(async () => {
-    const user = await requireAdmin();
+    const user = await requireCapability("manage_teams");
     const [t] = await db.delete(teams).where(and(eq(teams.id, z.uuid().parse(teamId)), eq(teams.workspaceId, user.workspaceId))).returning({ name: teams.name });
     if (!t) throw new AppError("NOT_FOUND", "This team doesn't exist any more.");
     await audit(user, "org.team.delete", { name: t.name });

@@ -57,7 +57,7 @@ export async function transferOwnership(me: Me, targetId: string, keepMe: boolea
     target: target ? { role: target.role as OrgRole, active: target.active, removed: false } : null,
   });
   if (err) return err;
-  await q.update(users).set({ role: "owner" }).where(eq(users.id, targetId));
+  await q.update(users).set({ role: "owner", customRoleId: null }).where(eq(users.id, targetId));
   if (!keepMe) await q.update(users).set({ role: "admin" }).where(eq(users.id, me.id));
   await q.insert(auditLog).values({ workspaceId: me.workspaceId, actorId: me.id, action: "org.transfer", detail: { userId: targetId, keepMe } });
   return null;

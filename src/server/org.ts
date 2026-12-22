@@ -9,7 +9,8 @@ import { and, asc, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { canManageOrg, readBilling, readOrg, type OrgRole } from "@/lib/org";
 import { isInviteEmail, MAX_INVITES, type InviteResult } from "@/lib/org-invite";
-import { canCreateTeamspace, canInvite, readSecurity } from "@/lib/org-security";
+import { readSecurity } from "@/lib/org-security";
+import { hasCapability } from "./capabilities";
 import { db, schema } from "./db";
 import type { CurrentUser } from "./session";
 
@@ -77,7 +78,7 @@ export async function getOrgPeople(user: Who, q: Q = db) {
     teams: teamList,
     canManage: admin,
     allowGuests: sec.allowGuests,
-    canInvite: canInvite(sec, user.role),
+    canInvite: await hasCapability(user, "invite", q),
   };
 }
 export type OrgPeople = Awaited<ReturnType<typeof getOrgPeople>>;
@@ -131,7 +132,7 @@ export async function getOrgTeamspaces(user: Who, q: Q = db) {
       owners: owners.filter((o) => o.id === r.id).map((o) => o.name),
     })),
     canManage: admin,
-    canCreate: canCreateTeamspace(sec, user.role),
+    canCreate: await hasCapability(user, "create_teamspaces", q),
     /** Active, non-guest people: who joins a teamspace when it becomes a default one. */
     memberCount: eligible[0]?.n ?? 0,
   };
@@ -187,7 +188,7 @@ export async function inviteOptions(user: Who, q: Q = db) {
       .orderBy(asc(teamspaces.name)),
   ]);
   const roles: OrgRole[] = [...(admin ? (["member", "admin"] as const) : (["member"] as const)), ...(sec.allowGuests ? (["guest"] as const) : [])];
-  return { canInvite: canInvite(sec, user.role), allowGuests: sec.allowGuests, roles, teams: teamRows, teamspaces: spaces };
+  return { canInvite: await hasCapability(user, "invite", q), allowGuests: sec.allowGuests, roles, teams: teamRows, teamspaces: spaces };
 }
 export type InviteOptions = Awaited<ReturnType<typeof inviteOptions>>;
 
@@ -238,7 +239,7 @@ export async function inviteInto(user: Who, input: InviteInput, q: W): Promise<I
       continue;
     } else {
       id = existing.id;
-      await q.update(users).set({ active: true, removedAt: null, role: input.role }).where(eq(users.id, id));
+      await q.update(users).set({ active: true, removedAt: null, role: input.role, customRoleId: null }).where(eq(users.id, id));
     }
     joined.push(id);
     if (teamIds.length) await q.insert(teamMembers).values(teamIds.map((teamId) => ({ teamId, userId: id }))).onConflictDoNothing();

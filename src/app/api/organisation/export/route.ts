@@ -5,11 +5,11 @@
  * open; private My pages and restricted pages stay out. One audit_log row "org.export".
  */
 import { and, asc, eq, inArray, isNull, isNotNull, sql } from "drizzle-orm";
-import { canManageOrg } from "@/lib/org";
 import { fileName, pageMarkdown, treePaths } from "@/lib/md-tree";
 import { makeZip, type ZipEntry } from "@/lib/zip";
 import { GET as exportTable } from "@/app/api/databases/[id]/export/route";
 import { stateToMarkdown } from "@/server/blocknote";
+import { hasCapability } from "@/server/capabilities";
 import { db, schema } from "@/server/db";
 import { atLeast } from "@/lib/access";
 import { pageLevels } from "@/server/pages";
@@ -19,7 +19,7 @@ const { pages, pageDocs, teamspaces, auditLog } = schema;
 
 export async function GET(request: Request) {
   const user = await getCurrentUser();
-  if (!canManageOrg(user.role)) return Response.json({ error: "Only organisation owners and admins can export everything." }, { status: 403 });
+  if (!(await hasCapability(user, "export"))) return Response.json({ error: "You don't have permission to export everything." }, { status: 403 });
   const [ws, spaces, rows] = await Promise.all([
     getWorkspace(user.workspaceId),
     db.select({ id: teamspaces.id, name: teamspaces.name }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt))).orderBy(asc(teamspaces.name)),
