@@ -182,6 +182,15 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
     let sum = 0;
     let locked = false;
     let rest: ReturnType<typeof setTimeout> | undefined;
+    // The browser keeps sending a trackpad's wheel events to the element the cursor was over when scrolling began, until the
+    // mouse moves. Changing the range replaces that day cell, so later swipes went to a node no longer in the page and never
+    // reached this listener. Listen on such a removed node too, until the mouse moves and the browser picks a live target again.
+    const orphans = new Set<EventTarget>();
+    const onOrphan = (e: Event) => void (!(e.target as Node).isConnected && wheel(e as WheelEvent));
+    const release = () => {
+      for (const t of orphans) t.removeEventListener("wheel", onOrphan);
+      orphans.clear();
+    };
     const wheel = (e: WheelEvent) => {
       if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || busy.current || scrollsX(e.target)) return;
       e.preventDefault(); // else the browser's own back/forward swipe fires
@@ -189,10 +198,14 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       rest = setTimeout(() => ((sum = 0), (locked = false)), 180); // the gesture (and its inertia) has ended
       if (locked) return;
       sum += e.deltaX;
-      if (Math.abs(sum) > 60) ((locked = true), go(sum));
+      if (Math.abs(sum) <= 60) return;
+      locked = true;
+      if (e.target && !orphans.has(e.target)) (orphans.add(e.target), e.target.addEventListener("wheel", onOrphan, { passive: false }));
+      go(sum);
     };
     el.addEventListener("wheel", wheel, { passive: false });
-    return () => (el.removeEventListener("wheel", wheel), clearTimeout(rest));
+    window.addEventListener("mousemove", release);
+    return () => (el.removeEventListener("wheel", wheel), window.removeEventListener("mousemove", release), release(), clearTimeout(rest));
   }, [controller]);
   const moved = (i: EventDropInfo): MovedItem => ({ id: i.event.id, start: i.event.startStr, end: i.event.endStr || null, allDay: i.event.allDay, revert: i.revert });
   return (
