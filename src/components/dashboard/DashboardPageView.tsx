@@ -8,6 +8,7 @@
 import type { LinkLevel } from "@/lib/access";
 import { PageModeProvider, PageModeToggle, usePageMode } from "@/components/page/PageMode";
 import dynamic from "next/dynamic";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DropdownMenu as DM } from "radix-ui";
@@ -44,8 +45,6 @@ const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false })
 type Crumb = { id: string; title: string; iconEmoji: string | null };
 type Patch = Partial<Omit<DashboardWidget, "id" | "kind" | "denied">>;
 
-const KIND_LABEL: Record<DashboardWidget["kind"], string> = { view: "Linked view", chart: "Chart", kpi: "Number" };
-const NO_ACCESS = <p className="py-2 text-sm text-ink-3">No access</p>;
 
 function DashboardPageViewInner({
   page,
@@ -66,6 +65,7 @@ function DashboardPageViewInner({
   level?: Level;
   publicLink?: LinkLevel | null;
 }) {
+  const t = useTranslations("databaseViews");
   const router = useRouter();
   const { editing } = usePageMode();
   const mayEdit = atLeast(level, "edit");
@@ -161,7 +161,7 @@ function DashboardPageViewInner({
     <article className="flex w-full max-w-[1200px] flex-col gap-6 pb-16">
       {/* Phones: the breadcrumb is one truncating line without the dashboard's own name (the top bar shows it); the buttons wrap under it. */}
       <div className="flex items-center gap-2 max-sm:flex-wrap">
-        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm text-ink-2 max-sm:basis-full sm:flex-wrap">
+        <nav aria-label={t("dashboard.breadcrumb")} className="flex min-w-0 items-center gap-1.5 text-sm text-ink-2 max-sm:basis-full sm:flex-wrap">
           <Link href={home.href} className="inline-flex min-w-0 max-w-48 items-center gap-1 hover:text-ink">
             <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} />
             <span className="truncate">{home.name}</span>
@@ -171,27 +171,27 @@ function DashboardPageViewInner({
               {sep}
               <Link href={`/p/${c.id}`} className="inline-flex min-w-0 max-w-48 items-center gap-1 hover:text-ink">
                 {c.iconEmoji ? <span className="shrink-0 leading-none">{c.iconEmoji}</span> : null}
-                <span className="truncate">{c.title || "Untitled"}</span>
+                <span className="truncate">{c.title || t("untitled")}</span>
               </Link>
             </Fragment>
           ))}
           <span className="contents max-sm:hidden">
             {sep}
             <span aria-current="page" className="max-w-48 truncate text-ink">
-              {title || "Untitled dashboard"}
+              {title || t("dashboard.untitled")}
             </span>
           </span>
         </nav>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {/* 7.4: dashboards have no page menu of their own, so their analytics open from "N views" (editors only). */}
           {mayEdit ? <PageStats pageId={page.id} mountPanel /> : null}
-          {mayEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
+          {mayEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? t("dashboard.canComment") : t("dashboard.viewOnly")}</span>}
           <PageModeToggle />
           <ShareButton pageId={page.id} />
           <SendHost pageId={page.id} notify={show} />
           <IconButton
             data-tour="page-star"
-            label={fav ? "Remove from Favorites" : "Add to Favorites"}
+            label={fav ? t("dashboard.removeFavorite") : t("dashboard.addFavorite")}
             icon={<FavStar on={fav} />}
             onClick={() => {
               setFav(!fav);
@@ -201,27 +201,27 @@ function DashboardPageViewInner({
           <CommentsButton />
           <DM.Root modal={false}>
             <DM.Trigger asChild>
-              <IconButton label="Page options" icon={<IconMore size={16} />} />
+              <IconButton label={t("dashboard.options")} icon={<IconMore size={16} />} />
             </DM.Trigger>
             <DM.Portal>
               <DM.Content align="end" sideOffset={4} collisionPadding={12} className={menuClass}>
                 <DM.Item className={itemClass} onSelect={() => void actions.copyLink()}>
-                  <IconLink size={15} /> Copy link
+                  <IconLink size={15} /> {t("dashboard.copyLink")}
                 </DM.Item>
                 <DM.Item className={itemClass} onSelect={() => window.dispatchEvent(new Event(COMMENTS_EVENT))}>
-                  <IconEye size={15} /> Open comments
+                  <IconEye size={15} /> {t("dashboard.comments")}
                 </DM.Item>
                 {canEdit ? (
                   <>
                     <DM.Item className={itemClass} onSelect={() => setCopying(true)}>
-                      <IconCopy size={15} /> Duplicate…
+                      <IconCopy size={15} /> {t("dashboard.duplicate")}
                     </DM.Item>
                     <DM.Item className={itemClass} onSelect={() => setMoving(true)}>
-                      <IconArrowUpRight size={15} /> Move to…
+                      <IconArrowUpRight size={15} /> {t("dashboard.moveTo")}
                     </DM.Item>
                     <DM.Separator className="my-1 h-px bg-line" />
                     <DM.Item className={itemClass} onSelect={actions.trash}>
-                      <IconTrash size={15} /> Move to Trash
+                      <IconTrash size={15} /> {t("dashboard.trash")}
                     </DM.Item>
                   </>
                 ) : null}
@@ -240,8 +240,8 @@ function DashboardPageViewInner({
           {canEdit ? (
             <input
               value={title}
-              aria-label="Dashboard title"
-              placeholder="Untitled dashboard"
+              aria-label={t("dashboard.title")}
+              placeholder={t("dashboard.untitled")}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur(); // blur saves
@@ -252,14 +252,14 @@ function DashboardPageViewInner({
               className="w-full min-w-0 bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
             />
           ) : (
-            <h1 className="min-w-0 truncate text-page-title font-bold text-ink">{title || "Untitled dashboard"}</h1>
+            <h1 className="min-w-0 truncate text-page-title font-bold text-ink">{title || t("dashboard.untitled")}</h1>
           )}
         </div>
         {canEdit ? (
           <div className="flex flex-wrap items-center gap-1.5">
             {(["view", "chart", "kpi"] as const).map((k) => (
               <Button key={k} size="sm" variant="ghost" icon={<IconPlus size={14} />} onClick={() => addWidget(k)}>
-                {KIND_LABEL[k]}
+                {t(`dashboard.kind.${k}`)}
               </Button>
             ))}
           </div>
@@ -268,10 +268,10 @@ function DashboardPageViewInner({
 
       {!widgets.length ? (
         <div className="flex flex-col items-start gap-3 py-6">
-          <p className="text-base text-ink-2">{canEdit ? "This dashboard has no widgets yet." : "This dashboard is empty."}</p>
+          <p className="text-base text-ink-2">{canEdit ? t("dashboard.noWidgets") : t("dashboard.isEmpty")}</p>
           {canEdit ? (
             <Button variant="primary" icon={<IconPlus size={14} />} onClick={() => addWidget("view")}>
-              Add a linked view
+              {t("dashboard.addView")}
             </Button>
           ) : null}
         </div>
@@ -288,44 +288,44 @@ function DashboardPageViewInner({
               )}
             >
               <div className="-my-1 flex min-h-7 items-center justify-between gap-2">
-                <h2 className="min-w-0 truncate text-sm font-semibold text-ink">{(!w.denied && (w.title || w.config?.title)) || KIND_LABEL[w.kind]}</h2>
+                <h2 className="min-w-0 truncate text-sm font-semibold text-ink">{(!w.denied && (w.title || w.config?.title)) || t(`dashboard.kind.${w.kind}`)}</h2>
                 {canEdit ? (
                   <div className="flex shrink-0 items-center gap-0.5">
                     <Button size="sm" variant="ghost" onClick={() => updateWidget(w.id, { span: w.span === 2 ? 1 : 2 })} className="hidden text-xs text-ink-3 md:inline-flex">
-                      {w.span === 2 ? "Half width" : "Full width"}
+                      {w.span === 2 ? t("dashboard.halfWidth") : t("dashboard.fullWidth")}
                     </Button>
                     {w.kind !== "view" && !w.denied ? (
                       <Settings kind={w.kind} config={w.config ?? DEFAULTS} onChange={(config) => updateWidget(w.id, { config }, true)} />
                     ) : null}
-                    <IconButton label="Remove widget" icon={<IconClose size={14} />} size="sm" className="text-ink-3" onClick={() => setRemoving(w)} />
+                    <IconButton label={t("dashboard.removeWidget")} icon={<IconClose size={14} />} size="sm" className="text-ink-3" onClick={() => setRemoving(w)} />
                   </div>
                 ) : null}
               </div>
 
               {w.denied ? (
-                NO_ACCESS
+                <p className="py-2 text-sm text-ink-3">{t("dashboard.noAccess")}</p>
               ) : w.kind === "view" ? (
                 w.viewId ? (
                   <EmbeddedDatabaseView viewId={w.viewId} compact />
                 ) : canEdit ? (
                   <div className="flex flex-col gap-2 py-1">
-                    <p className="text-sm text-ink-3">{tables === null ? "Loading tables…" : tables.length ? "Pick a table to show:" : "No tables you can open."}</p>
+                    <p className="text-sm text-ink-3">{tables === null ? t("dashboard.loadingTables") : tables.length ? t("dashboard.pickTable") : t("dashboard.noTables")}</p>
                     <div className="flex flex-wrap gap-1.5">
-                      {tables?.map((t) => (
+                      {tables?.map((table) => (
                         <Button
-                          key={t.id}
+                          key={table.id}
                           size="sm"
-                          onClick={() => pickTable(w, t)}
-                          icon={t.iconEmoji ? <span>{t.iconEmoji}</span> : <IconTable size={15} className="text-ink-3" />}
+                          onClick={() => pickTable(w, table)}
+                          icon={table.iconEmoji ? <span>{table.iconEmoji}</span> : <IconTable size={15} className="text-ink-3" />}
                           className="max-w-full"
                         >
-                          <span className="truncate">{t.title || "Untitled"}</span>
+                          <span className="truncate">{table.title || t("untitled")}</span>
                         </Button>
                       ))}
                     </div>
                   </div>
                 ) : (
-                  <p className="py-2 text-sm text-ink-3">No table chosen yet.</p>
+                  <p className="py-2 text-sm text-ink-3">{t("dashboard.noTableChosen")}</p>
                 )
               ) : (
                 <ComponentBody kind={w.kind} c={w.config ?? DEFAULTS} />
@@ -338,12 +338,12 @@ function DashboardPageViewInner({
       <Dialog
         open={Boolean(removing)}
         onOpenChange={(o) => !o && setRemoving(null)}
-        title="Remove widget?"
-        description={removing?.kind === "view" ? "The widget and its linked view are removed. The table and its rows stay." : "The widget is removed. The table and its rows stay."}
+        title={t("dashboard.removeTitle")}
+        description={removing?.kind === "view" ? t("dashboard.removeView") : t("dashboard.removeOther")}
         footer={
           <>
             <DialogClose asChild>
-              <Button variant="ghost">Cancel</Button>
+              <Button variant="ghost">{t("cancel")}</Button>
             </DialogClose>
             <Button
               variant="danger"
@@ -352,21 +352,21 @@ function DashboardPageViewInner({
                 setRemoving(null);
               }}
             >
-              Remove
+              {t("dashboard.remove")}
             </Button>
           </>
         }
       />
       {copying ? <MakeCopyDialog pageId={page.id} onClose={() => setCopying(false)} /> : null}
       {moving ? (
-        <Dialog open onOpenChange={(o) => !o && setMoving(false)} title="Move to" description={`Move “${title || "Untitled dashboard"}”.`}>
+        <Dialog open onOpenChange={(o) => !o && setMoving(false)} title={t("dashboard.moveTitle")} description={t("dashboard.moveDescription", { title: title || t("dashboard.untitled") })}>
           <Destinations
             exclude={page.id}
             onSelect={async (d) => {
               const r = await movePage({ pageId: page.id, parentId: d.parentId, teamspaceId: d.teamspaceId });
               if (!r.ok) return show(r.error);
               setMoving(false);
-              show(`Moved to ${d.label}`);
+              show(t("dashboard.movedTo", { place: d.label }));
               router.refresh();
             }}
           />
