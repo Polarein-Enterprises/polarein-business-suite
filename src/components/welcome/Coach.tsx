@@ -35,9 +35,14 @@ export function Coach({ tour, tips, dismissed, home }: Props) {
     if (!sessionStorage.getItem(SKIPPED_NOTE)) return;
     sessionStorage.removeItem(SKIPPED_NOTE);
     setNote(true);
+  }, [path]);
+
+  // Its own effect: Skip on the tour sets the note without sessionStorage, and it must still go away.
+  useEffect(() => {
+    if (!note) return;
     const timer = setTimeout(() => setNote(false), 8000);
     return () => clearTimeout(timer);
-  }, [path]);
+  }, [note]);
 
   useEffect(() => {
     if (!tips || open || closedOn.current === path) return setTip(null);
