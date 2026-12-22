@@ -69,6 +69,15 @@ export const AUDIT_LABELS: Record<string, string> = {
   "settings.access_changed": "Changed access settings",
   "log.exported": "Downloaded the admin log",
   "field.visibility_changed": "Changed who can see a field",
+  "platform.updated": "Changed search, notification or API settings",
+  "search.rebuilt": "Rebuilt the search index",
+  "api_token.created": "Created an API token",
+  "api_token.updated": "Changed an API token",
+  "api_token.revoked": "Revoked an API token",
+  "api_token.reassigned": "Gave an API token to someone else",
+  "api_token.paused": "An API token was paused",
+  "mcp.grant.create": "Connected an app through the Claude connector",
+  "mcp.grant.revoke": "Disconnected an app from the Claude connector",
 };
 export function auditLabel(action: string): string {
   const known = AUDIT_LABELS[action];

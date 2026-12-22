@@ -24,6 +24,7 @@ import { CoverHero, HeroControls, PageCover, randomGalleryCover, type CoverValue
 import { COMMENTS_EVENT, CommentsButton } from "@/components/editor/CommentsButton";
 import { PageMenu, type SetOption } from "@/components/page-tools/PageMenu";
 import { PagePresence } from "@/components/page-tools/PagePresence";
+import { PageFollow } from "@/components/page-tools/PageFollow";
 import { PageStats, gapMeta, headerGapRow, headerHoverGroup } from "@/components/page-tools/PageStats";
 import { PAGE_BAR_ID } from "@/components/shell/Shell";
 import { SELECT_ALL_BLOCKS_EVENT, titleStep } from "@/lib/select-all";
@@ -339,6 +340,7 @@ function PageViewInner({
             </span>
           )}
           <PagePresence pageId={page.id} />
+          <PageFollow pageId={page.id} notify={show} />
           {/* Phones: Favorites and Send live in the ⋯ menu. */}
           <span className="contents max-sm:hidden">
             <SendHost pageId={page.id} notify={show} />

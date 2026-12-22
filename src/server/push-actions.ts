@@ -15,8 +15,8 @@ import { open, seal } from "./secret-box";
 import { getCurrentUser } from "./session";
 import { sendWebPush, vapidFromEnv } from "./push/webpush";
 
-export const MAX_DEVICES = 20;
-export const TEST_PUSHES_PER_HOUR = 5;
+const MAX_DEVICES = 20;
+const TEST_PUSHES_PER_HOUR = 5;
 const { pushSubscriptions: subs } = schema;
 
 const b64uLen = (n: number) => z.string().regex(/^[\w-]+$/).refine((s) => Buffer.from(s, "base64url").length === n, "bad key");

@@ -64,6 +64,7 @@ import { ContextMenu as CM } from "radix-ui";
 import { menuClass } from "@/components/database/AddMenu";
 import { TrashDrop } from "./TrashDrop";
 import { AccountMenu } from "./AccountMenu";
+import { UnreadTitle } from "./UnreadTitle";
 import { InboxButton, MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
 import { PALETTE_EVENT } from "@/lib/shortcuts";
 
@@ -801,6 +802,7 @@ export function Shell({
       <SidebarControls />
       <CustomizeSidebar sections={sections} onChange={changeSections} />
       <CommandPalette />
+      <UnreadTitle />
       </DndProvider>
     </TreeProvider>
     </ClientShellContext.Provider>

@@ -31,6 +31,7 @@ export const ORG_SECTIONS = [
   ["defaults", "Defaults", "admin"],
   ["email", "Email", "admin"],
   ["keys", "Keys & connections", "admin"],
+  ["api", "API and connections", "admin"],
   ["audit", "Audit log", "admin"],
   ["roles", "Roles", "admin"],
 ] as const;

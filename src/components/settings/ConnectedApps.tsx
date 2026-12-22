@@ -7,7 +7,7 @@
  * Server: src/server/google/connection.ts, src/server/integration-actions.ts. Nothing here ever holds a token.
  */
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { ServiceLogo, type ServiceId } from "@/components/ui/ServiceLogo";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -15,6 +15,8 @@ import { googleConnectUrl } from "@/lib/drive";
 import { cx } from "@/components/ui/cx";
 import type { GoogleStatus } from "@/server/google/connection";
 import { disconnectGoogle, disconnectMicrosoft, disconnectWebex } from "@/server/integration-actions";
+import { getConnectorState, listMcpGrants, type ConnectorState } from "@/server/mcp-grant-actions";
+import { ConnectorPanel, type ConnectorPanelProps } from "./ConnectorPanel";
 
 type Other = { id: "microsoft" | "webex"; label: string; email: string | null; state: "connected" | "needs_reconnect" | "disconnected"; ready: boolean };
 export type ConnectedAppsProps = { google: GoogleStatus; googleReady: boolean; others: Other[]; connect: string | null };
@@ -55,6 +57,21 @@ function Confirm({ what, onYes, busy }: { what: string; onYes: () => void; busy:
       </Button>
     </span>
   );
+}
+
+/** 7.7 SN-12: the Claude connector below the apps: admins get the switches and address, everyone their own connections. */
+function Connector() {
+  const [p, setP] = useState<ConnectorPanelProps | null>(null);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const st = await getConnectorState(); // admins only: members get ok false
+      const g = await listMcpGrants(st.ok ? "all" : "mine");
+      if (live && g.ok) setP({ isAdmin: st.ok, state: st.ok ? (st.state as ConnectorState) : undefined, grants: g.grants as ConnectorPanelProps["grants"] });
+    })().catch(() => {});
+    return () => void (live = false);
+  }, []);
+  return p ? <ConnectorPanel {...p} /> : null;
 }
 
 export function ConnectedApps({ google, googleReady, others, connect }: ConnectedAppsProps) {
@@ -156,6 +173,7 @@ export function ConnectedApps({ google, googleReady, others, connect }: Connecte
           </div>
         ))}
       </div>
+      <Connector />
     </section>
   );
 }
