@@ -3,7 +3,7 @@
 /*
  * 7.7 SN-12 (phase 10c): the apps that are connected to PBS through the Claude connector. A person sees their own; an owner or
  * admin passes `everyone` and sees all of them with the person's name. Disconnect asks once, in place. No tokens ever reach here.
- * Server: src/server/mcp/grant-actions.ts. Mounted by phase 11b.
+ * Server: src/server/mcp-grant-actions.ts. Mounted by phase 11b.
  */
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { disconnectMcpGrant } from "@/server/mcp/grant-actions";
+import { disconnectMcpGrant } from "@/server/mcp-grant-actions";
 
 export type McpGrantItem = { id: string; userName: string; clientName: string; scopes: ("read" | "write")[]; lastUsedAt: Date | string | null; createdAt: Date | string };
 export type McpGrantsProps = { grants: McpGrantItem[]; /** Owner or admin view: show whose connection it is. */ everyone?: boolean };

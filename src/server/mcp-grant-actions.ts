@@ -6,12 +6,12 @@
  */
 import { canManageOrg } from "@/lib/org";
 import { isClient } from "@/lib/access";
-import { mcpResource } from "./oauth";
-import { disconnectGrant, listGrants, type GrantRow } from "./grants";
-import { appOrigin } from "../app-url";
-import { AppError } from "../pages";
-import { getPlatformSettings, updatePlatformSettings } from "../platform-settings";
-import { getCurrentUser } from "../session";
+import { mcpResource } from "./mcp/oauth";
+import { disconnectGrant, listGrants, type GrantRow } from "./mcp/grants";
+import { appOrigin } from "./app-url";
+import { AppError } from "./pages";
+import { getPlatformSettings, updatePlatformSettings } from "./platform-settings";
+import { getCurrentUser } from "./session";
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 const fail = (e: unknown): { ok: false; error: string } => ({ ok: false, error: e instanceof AppError ? e.message : "Something went wrong." });

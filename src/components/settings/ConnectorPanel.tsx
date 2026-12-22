@@ -2,7 +2,7 @@
 
 /*
  * 7.7 SN-12 (phase 10c): Settings ▸ the Claude connector. Admins get the two switches, the address, Test connection and the
- * setup steps, then everyone's connections. Members get their own connections only. Server: src/server/mcp/grant-actions.ts.
+ * setup steps, then everyone's connections. Members get their own connections only. Server: src/server/mcp-grant-actions.ts.
  */
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
@@ -10,7 +10,7 @@ import { cx } from "@/components/ui/cx";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Switch } from "@/components/ui/Switch";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { setConnectorSwitch, type ConnectorState } from "@/server/mcp/grant-actions";
+import { setConnectorSwitch, type ConnectorState } from "@/server/mcp-grant-actions";
 import { McpGrants, type McpGrantItem } from "./McpGrants";
 
 export type ConnectorPanelProps = {

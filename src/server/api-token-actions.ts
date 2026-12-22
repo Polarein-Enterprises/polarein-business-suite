@@ -8,11 +8,11 @@ import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import { generateToken } from "@/lib/api/token";
 import { canManageOrg } from "@/lib/org";
-import { writeAudit } from "../audit";
-import { db, schema } from "../db";
-import { AppError } from "../pages";
-import { getPlatformSettings } from "../platform-settings";
-import { getCurrentUser, type CurrentUser } from "../session";
+import { writeAudit } from "./audit";
+import { db, schema } from "./db";
+import { AppError } from "./pages";
+import { getPlatformSettings } from "./platform-settings";
+import { getCurrentUser, type CurrentUser } from "./session";
 
 const { apiTokens, apiTokenScopes, pages, teamspaces, users } = schema;
 
@@ -37,7 +37,7 @@ export type ApiTokenView = {
   scopes: { type: "table" | "teamspace"; id: string; label: string }[];
 };
 
-async function admin(): Promise<CurrentUser> {
+async function requireApiAdmin(): Promise<CurrentUser> {
   const me = await getCurrentUser();
   if (!canManageOrg(me.role)) throw new AppError("FORBIDDEN", "Only owners and admins can manage API tokens.");
   return me;
@@ -85,7 +85,7 @@ async function load(me: CurrentUser, id: string) {
 
 /** Returns the secret exactly once. */
 export async function createApiToken(input: z.input<typeof createSchema>): Promise<{ id: string; token: string; prefix: string }> {
-  const me = await admin();
+  const me = await requireApiAdmin();
   const v = parse(createSchema, input);
   const owner = await requireOwner(me.workspaceId, v.ownerId ?? me.id);
   const scopes = await checkScopes(me.workspaceId, v.scopes);
@@ -108,7 +108,7 @@ export async function createApiToken(input: z.input<typeof createSchema>): Promi
 
 /** Everyone's tokens in the organisation. Never a hash or secret. */
 export async function listApiTokens(): Promise<ApiTokenView[]> {
-  const me = await admin();
+  const me = await requireApiAdmin();
   const rows = await db.select({ t: apiTokens, ownerName: users.name }).from(apiTokens).leftJoin(users, eq(users.id, apiTokens.ownerId)).where(eq(apiTokens.workspaceId, me.workspaceId)).orderBy(asc(apiTokens.status), asc(apiTokens.name));
   if (!rows.length) return [];
   const sc = await db
@@ -125,7 +125,7 @@ export async function listApiTokens(): Promise<ApiTokenView[]> {
 }
 
 export async function updateApiToken(id: string, patch: z.input<typeof patchSchema>): Promise<void> {
-  const me = await admin();
+  const me = await requireApiAdmin();
   const t = await load(me, id);
   if (t.status === "revoked") throw new AppError("CONFLICT", "A revoked token can't be edited.");
   const v = parse(patchSchema, patch);
@@ -154,7 +154,7 @@ export async function updateApiToken(id: string, patch: z.input<typeof patchSche
 
 /** Takes effect on the token's next request. */
 export async function revokeApiToken(id: string): Promise<void> {
-  const me = await admin();
+  const me = await requireApiAdmin();
   const t = await load(me, id);
   if (t.status === "revoked") return;
   await db.transaction(async (tx) => {
@@ -165,7 +165,7 @@ export async function revokeApiToken(id: string): Promise<void> {
 
 /** Hands the token to another active, non-guest member; a paused token (its owner left) becomes active again. */
 export async function reassignApiToken(id: string, newOwnerId: string): Promise<void> {
-  const me = await admin();
+  const me = await requireApiAdmin();
   const t = await load(me, id);
   if (t.status === "revoked") throw new AppError("CONFLICT", "A revoked token can't be reassigned.");
   const owner = await requireOwner(me.workspaceId, parse(idSchema, newOwnerId));

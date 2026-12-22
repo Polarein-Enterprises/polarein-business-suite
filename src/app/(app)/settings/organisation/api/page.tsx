@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { ApiScreen } from "@/components/settings/api/ApiScreen";
 import { canManageOrg } from "@/lib/org";
-import { listApiTokens } from "@/server/api/tokens-actions";
+import { listApiTokens } from "@/server/api-token-actions";
 import { getPlatformSettings } from "@/server/platform-settings";
 import { getCurrentUser } from "@/server/session";
 

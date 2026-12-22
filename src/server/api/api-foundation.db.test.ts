@@ -26,7 +26,7 @@ stub("next/navigation", { redirect: (to: string) => { throw new Error(`REDIRECT 
 
 test("api foundation", { skip, timeout: 120_000 }, async () => {
   const { db } = load<typeof import("../db/index")>("db/index");
-  const T = load<typeof import("./tokens-actions")>("api/tokens-actions");
+  const T = load<typeof import("../api-token-actions")>("api/tokens-actions");
   const A = load<typeof import("./auth")>("api/auth");
   const Actor = load<typeof import("./actor")>("api/actor");
   const Idem = load<typeof import("./idempotency")>("api/idempotency");
