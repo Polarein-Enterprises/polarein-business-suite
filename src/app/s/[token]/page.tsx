@@ -8,8 +8,8 @@ import type { Metadata } from "next";
 import { galleryCover } from "@/lib/page-options";
 import { PublicBody } from "@/components/share/PublicPage";
 import { HeroBox } from "@/components/page-tools/Cover";
-import { redirect } from "next/navigation";
-import { liveLink, loadPublicPage } from "@/server/public-share";
+import { notFound, redirect } from "next/navigation";
+import { countView, ipAllowed, linkAllowed, liveLink, loadPublicPage } from "@/server/public-share";
 import { getSignedInUser } from "@/server/session";
 import { db, schema } from "@/server/db";
 
@@ -23,7 +23,10 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
 export default async function SharedPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   // 7.1: an Editor link opens in the app for signed-in members of the workspace (that is where they can edit).
-  const link = /^[A-Za-z0-9_-]{16,64}$/.test(token) ? await liveLink(null, token) : null;
+  // AC-12: over the request cap, or any failure, is the one not-found page (not-found.tsx), after the same single lookup.
+  if (!(await ipAllowed("page"))) notFound();
+  const link = await liveLink(null, /^[A-Za-z0-9_-]{16,64}$/.test(token) ? token : "");
+  if (link && !(await linkAllowed(link.id, "page"))) notFound();
   // Opening a link with its token is what gives a signed-in member its level inside the app (src/server/pages.ts linkLevelFor).
   if (link) {
     const me = await getSignedInUser();
@@ -33,15 +36,8 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
     }
   }
   const data = await loadPublicPage(token);
-  if (!data)
-    return (
-      <main className="grid min-h-dvh place-items-center bg-canvas p-6 text-ink">
-        <div className="flex max-w-sm flex-col gap-2 text-center">
-          <h1 className="text-lg font-semibold">This link no longer works</h1>
-          <p className="text-base text-ink-2">Ask the person who shared it for a new one.</p>
-        </div>
-      </main>
-    );
+  if (!data || !link) notFound();
+  await countView(link.id);
   const { page } = data;
   const gallery = galleryCover(page.coverUrl);
   // The icon and title, as the editor placed them: on the cover, or below it.

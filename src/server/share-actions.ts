@@ -434,7 +434,7 @@ async function applyLink(user: CurrentUser, pageId: string, v: { level: LinkLeve
     await audit(user, user.workspaceId, pageId, "link.change", { linkId: live.id, level: v.level, expiresAt });
     return live.token;
   }
-  const token = randomBytes(18).toString("base64url"); // 144 bits
+  const token = randomBytes(32).toString("base64url"); // 256 bits (links made before 7.6 keep their shorter tokens)
   const [row] = await db.insert(shareLinks).values({ token, pageId, level: v.level, expiresAt, createdBy: user.id }).returning({ id: shareLinks.id });
   await audit(user, user.workspaceId, pageId, "link.create", { linkId: row.id, level: v.level, expiresAt });
   return token;
