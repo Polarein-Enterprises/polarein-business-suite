@@ -17,6 +17,9 @@ import { promisify } from 'node:util';
 import { SpeakerClusters, assignProfiles } from './cluster';
 import { assignSpeakers, diarizationAvailable, diarize } from './diarize';
 import { embeddingAvailable, openVad, vadAvailable, type VadSegment } from './sherpa';
+import { filterSegments } from './filter';
+import { groqEnabled, groqTranscribe } from './groq';
+import { sttSettings } from './settings';
 import { fasterWhisper, serverIsRemote, serverPossible, serverTranscribe } from './whisper-server';
 import { BYTES_PER_MS, SttError, normLang, type FileResult, type Language, type LiveSession, type SpeechProvider, type SttSegment } from './types';
 
@@ -126,39 +129,133 @@ async function runCli(pcm: Buffer, language: Language, offsetMs: number): Promis
 }
 
 /**
- * One piece of speech (16 kHz mono PCM) -> text with times. The loaded server first; if it can't be reached or started,
- * whisper-cli (slower). Callers do not queue: this does.
+ * One piece of speech (16 kHz mono PCM) -> text with times, invented lines taken out. The loaded server first; if it
+ * can't be reached or started, whisper-cli (slower). Callers do not queue: this does.
  */
-/** Whisper sometimes repeats the last line of a short piece; an identical neighbour is dropped. */
-export const dropRepeats = (segs: SttSegment[]) => segs.filter((s, i) => i === 0 || s.text !== segs[i - 1].text);
-
-export function transcribePcm(pcm: Buffer, language: Language, offsetMs = 0): Promise<SttSegment[]> {
-  return serial(async () => dropRepeats(await transcribeRaw(pcm, language, offsetMs)));
+export function transcribePcm(pcm: Buffer, language: Language, offsetMs = 0, vocabulary: string[] = [], ctl: Control = {}): Promise<SttSegment[]> {
+  return serial(async () => {
+    ctl.signal?.throwIfAborted();
+    ctl.onStart?.();
+    return filterSegments(await transcribeRaw(pcm, language, offsetMs, vocabulary, ctl.signal), vocabulary);
+  });
 }
 
-async function transcribeRaw(pcm: Buffer, language: Language, offsetMs: number): Promise<SttSegment[]> {
-    if (!whisperAvailable()) throw new SttError('not_configured', 'Local Whisper is not set up (scripts/setup-transcription.sh).', false);
-    if (serverPossible()) {
-      try {
-        return await serverTranscribe(wavBytes(pcm), language, offsetMs);
-      } catch (e) {
-        const code = (e as SttError).code;
-        if (!(e instanceof SttError) || (code !== 'whisper_server_failed' && code !== 'whisper_server_down') || serverIsRemote() || !cliFound()) throw e;
-        console.warn('[whisper] server unavailable, falling back to whisper-cli:', (e as Error).message.slice(0, 160));
-      }
+/** A file job's handle on its own work: told when the engine is first its, and able to stop it. */
+export type Control = { signal?: AbortSignal; onStart?: () => void };
+
+async function transcribeRaw(pcm: Buffer, language: Language, offsetMs: number, vocabulary: string[], signal?: AbortSignal): Promise<SttSegment[]> {
+  if (!whisperAvailable()) throw new SttError('not_configured', 'Local Whisper is not set up (scripts/setup-transcription.sh).', false);
+  if (serverPossible()) {
+    try {
+      return await serverTranscribe(wavBytes(pcm), language, offsetMs, vocabulary, signal);
+    } catch (e) {
+      const code = (e as SttError).code;
+      if (!(e instanceof SttError) || (code !== 'whisper_server_failed' && code !== 'whisper_server_down') || serverIsRemote() || !cliFound()) throw e;
+      console.warn('[whisper] server unavailable, falling back to whisper-cli:', (e as Error).message.slice(0, 160));
     }
-    return runCli(pcm, language, offsetMs);
+  }
+  return runCli(pcm, language, offsetMs);
 }
 
-async function toWav(input: string): Promise<{ wav: string; dir: string; pcm: Buffer; durationMs: number }> {
+/**
+ * A chunk of a recording: Groq when it is switched on and willing, else our own engine. whisper.cpp hears windows of
+ * up to 12 s only, so a chunk it takes over from Groq is cut again.
+ */
+export async function transcribeChunk(pcm: Buffer, language: Language, offsetMs: number, vocabulary: string[], ctl: Control = {}, run = { groq: groqTranscribe, own: transcribePcm }): Promise<SttSegment[]> {
+  ctl.signal?.throwIfAborted();
+  if (groqEnabled() || run.groq !== groqTranscribe) {
+    const segs = await run.groq(wavBytes(pcm), language, vocabulary, offsetMs, process.env, {}, ctl.signal);
+    ctl.signal?.throwIfAborted();
+    if (segs) return (ctl.onStart?.(), filterSegments(segs, vocabulary));
+  }
+  if (fasterWhisper()) return run.own(pcm, language, offsetMs, vocabulary, ctl);
+  const out: SttSegment[] = [];
+  for (const p of await pieces(pcm)) {
+    const slice = pcm.subarray(Math.round(p.startMs * BYTES_PER_MS), Math.round(p.endMs * BYTES_PER_MS));
+    if (slice.length >= MIN_PIECE_MS * BYTES_PER_MS) out.push(...(await run.own(Buffer.from(slice), language, offsetMs + p.startMs, vocabulary, ctl)));
+  }
+  return out;
+}
+
+/** How long a recording may take once its transcription has started: 4 times its length, half an hour at least. */
+export const fileLimitMs = (durationMs: number) => Number(process.env.PBS_STT_LIMIT_MS) || Math.max(30 * 60_000, 4 * durationMs);
+
+type Span = { startMs: number; endMs: number };
+type Word = NonNullable<SttSegment['words']>[number];
+const middle = (x: Span) => (x.startMs + x.endMs) / 2;
+
+/** Lines with only the words that `keep` accepts; a line without word times is kept or not by `keepLine`. */
+function keepWhere(segs: SttSegment[], keep: (w: Word) => boolean, keepLine: (s: Span) => boolean = keep as (s: Span) => boolean): SttSegment[] {
+  return segs.flatMap((s) => {
+    if (!s.words?.length) return keepLine(s) ? [s] : [];
+    const words = s.words.filter(keep);
+    if (words.length === s.words.length) return [s];
+    const text = words.map((w) => w.text).join('').trim();
+    return text ? [{ ...s, text, words, startMs: words[0].startMs, endMs: words.at(-1)!.endMs }] : [];
+  });
+}
+
+/** The part of a chunk's lines that belongs between `fromMs` and `toMs`, by each word's middle (pure; tested). */
+export const keepBetween = (segs: SttSegment[], fromMs: number, toMs: number) => keepWhere(segs, (x) => middle(x) >= fromMs && middle(x) < toMs);
+
+/** Seconds two neighbouring chunks share. */
+export const CHUNK_OVERLAP_MS = 6000;
+/** Two decodes of one word may time it this differently. */
+const SAME_WORD_MS = 1500;
+
+const bare = (w: Word) => w.text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+
+/**
+ * Joins the lines so far to the next chunk's, which heard the same few seconds around `cutMs` again. The join is on the
+ * longest run of words both wrote (at about the same time): the first keeps up to the end of the run, the second goes on
+ * after it, however differently they timed it. With no such run, each word goes by its own time (pure; tested).
+ */
+export function stitch(before: SttSegment[], after: SttSegment[], cutMs: number): SttSegment[] {
+  const near = (w: Word) => Math.abs(middle(w) - cutMs) <= CHUNK_OVERLAP_MS;
+  const a = before.flatMap((s) => s.words ?? []).filter(near);
+  const b = after.flatMap((s) => s.words ?? []).filter(near);
+  let best = { n: 0, i: 0, j: 0, off: 0 };
+  for (let i = 0; i < a.length; i++)
+    for (let j = 0; j < b.length; j++) {
+      let n = 0;
+      while (i + n < a.length && j + n < b.length && bare(a[i + n]) && bare(a[i + n]) === bare(b[j + n]) && Math.abs(middle(a[i + n]) - middle(b[j + n])) <= SAME_WORD_MS) n++;
+      const off = n ? Math.abs(middle(a[i + n - 1]) - cutMs) : 0;
+      if (n > best.n || (n && n === best.n && off < best.off)) best = { n, i, j, off };
+    }
+  if (!best.n) return [...keepWhere(before, (x) => middle(x) < cutMs), ...keepWhere(after, (x) => middle(x) >= cutMs)];
+  const tail = new Set(a.slice(best.i + best.n));
+  const said = after.flatMap((s) => s.words ?? []);
+  const heard = new Set(said.slice(0, said.indexOf(b[best.j + best.n - 1]) + 1));
+  return [...keepWhere(before, (w) => !tail.has(w), (x) => middle(x) < cutMs), ...keepWhere(after, (w) => !heard.has(w), (x) => middle(x) >= cutMs)];
+}
+
+/** A whole 16 kHz mono recording -> lines, in chunks cut at pauses and stitched back together. */
+export async function transcribeLong(pcm: Buffer, language: Language, vocabulary: string[] = [], run: (pcm: Buffer, language: Language, offsetMs: number, vocabulary: string[]) => Promise<SttSegment[]> = transcribeChunk, maxMs = FILE_CHUNK_MS): Promise<SttSegment[]> {
+  const chunks = chunkPieces(pcm, maxMs);
+  let out: SttSegment[] = [];
+  for (const [i, c] of chunks.entries()) {
+    const from = Math.max(0, c.startMs - CHUNK_OVERLAP_MS / 2);
+    const slice = pcm.subarray(from * BYTES_PER_MS, (c.endMs + CHUNK_OVERLAP_MS / 2) * BYTES_PER_MS);
+    if (slice.length < MIN_PIECE_MS * BYTES_PER_MS) continue;
+    const segs = await run(Buffer.from(slice), language, from, vocabulary);
+    out = i ? stitch(out, segs, c.startMs) : segs;
+  }
+  return out;
+}
+
+/** A hung ffmpeg must not hold the queue: every run has a time limit, and a cancelled job stops its own. */
+const ffmpegLimit = (signal?: AbortSignal) => ({ timeout: Number(process.env.PBS_FFMPEG_TIMEOUT_MS) || 15 * 60_000, killSignal: 'SIGKILL' as const, signal });
+
+async function toWav(input: string, audioFilter?: string, signal?: AbortSignal): Promise<{ wav: string; dir: string; pcm: Buffer; durationMs: number }> {
   const dir = await mkdtemp(path.join(tmpdir(), 'pbs-whisper-in-'));
   const wav = path.join(dir, 'in.wav');
   try {
-    await exec(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000', wav], { maxBuffer: 16 * 1024 * 1024 });
+    await exec(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-vn', ...(audioFilter ? ['-af', audioFilter] : []), '-ac', '1', '-ar', '16000', wav], { maxBuffer: 16 * 1024 * 1024, ...ffmpegLimit(signal) });
     const pcm = wavPcm(await readFile(wav));
     return { wav, dir, pcm, durationMs: Math.round(pcm.length / BYTES_PER_MS) };
   } catch (e) {
     await rm(dir, { recursive: true, force: true });
+    if ((e as { killed?: boolean }).killed || signal?.aborted) throw new SttError('timeout', 'Reading this audio took too long.', true);
     throw new SttError('bad_audio', `Couldn't read this audio: ${(e as Error).message.slice(-200)}`, false);
   }
 }
@@ -223,7 +320,7 @@ export function chunkPieces(pcm: Buffer, maxMs = FILE_CHUNK_MS, searchMs = 15_00
 }
 
 export function createWhisper(): SpeechProvider {
-  const jobs = new Map<string, Promise<FileResult>>();
+  const jobs = new Map<string, { result: Promise<FileResult>; abort: AbortController; startedAt?: number; durationMs?: number }>();
 
   return {
     id: 'whisper',
@@ -354,21 +451,25 @@ export function createWhisper(): SpeechProvider {
       return session;
     },
 
-    async transcribeFile({ filePath, language, diarize: wantSpeakers }) {
+    async transcribeFile({ filePath, language, diarize: wantSpeakers, vocabulary = [] }) {
       const jobId = randomUUID();
-      jobs.set(
-        jobId,
-        (async (): Promise<FileResult> => {
-          const { wav, dir, pcm, durationMs } = await toWav(filePath);
+      const job = { abort: new AbortController() } as { result: Promise<FileResult>; abort: AbortController; startedAt?: number; durationMs?: number };
+      const ctl: Control = { signal: job.abort.signal, onStart: () => void (job.startedAt ??= Date.now()) };
+      jobs.set(jobId, job);
+      job.result = (async (): Promise<FileResult> => {
+          const { wav, dir, pcm, durationMs } = await toWav(filePath, sttSettings(language).audioFilter, ctl.signal);
+          job.durationMs = durationMs;
           try {
-            const segments: SttSegment[] = [];
-            for (const p of fasterWhisper() ? chunkPieces(pcm) : await pieces(pcm)) {
-              const slice = pcm.subarray(Math.round(p.startMs * 32), Math.round(p.endMs * 32));
-              if (slice.length >= MIN_PIECE_MS * BYTES_PER_MS) segments.push(...(await transcribePcm(Buffer.from(slice), language, p.startMs)));
-            }
+            let segments: SttSegment[] = [];
+            if (fasterWhisper() || groqEnabled()) segments = await transcribeLong(pcm, language, vocabulary, (c, l, o, v) => transcribeChunk(c, l, o, v, ctl));
+            else
+              for (const p of await pieces(pcm)) {
+                const slice = pcm.subarray(Math.round(p.startMs * 32), Math.round(p.endMs * 32));
+                if (slice.length >= MIN_PIECE_MS * BYTES_PER_MS) segments.push(...(await transcribePcm(Buffer.from(slice), language, p.startMs, vocabulary, ctl)));
+              }
             if (wantSpeakers && diarizationAvailable() && segments.length) {
               try {
-                return { state: 'done', segments: assignSpeakers(segments, await diarize(wav, durationMs)) };
+                return { state: 'done', segments: assignSpeakers(segments, await diarize(wav, durationMs, undefined, undefined, job.abort.signal)) };
               } catch (e) {
                 console.warn('[whisper] speaker separation failed, transcript has no speakers:', (e as Error).message.slice(0, 200)); // ponytail: swallow; text matters more than labels
               }
@@ -377,16 +478,22 @@ export function createWhisper(): SpeechProvider {
           } finally {
             await rm(dir, { recursive: true, force: true });
           }
-        })().catch((e): FileResult => ({ state: 'failed', error: e instanceof SttError ? e : new SttError('whisper_failed', String(e?.message), false) })),
-      );
+        })().catch((e): FileResult => ({ state: 'failed', error: e instanceof SttError ? e : new SttError('whisper_failed', String(e?.message), false) }));
       return { jobId };
     },
 
     async getFileResult(jobId) {
       const j = jobs.get(jobId);
       if (!j) return { state: 'failed', error: new SttError('job_lost', 'Unknown job', true) };
-      const r = await Promise.race([j, Promise.resolve(null)]);
-      return r ?? { state: 'pending' };
+      const r = await Promise.race([j.result, Promise.resolve(null)]);
+      if (!r) return { state: 'pending', queued: !j.startedAt, startedAt: j.startedAt, durationMs: j.durationMs };
+      jobs.delete(jobId); // the transcript is not kept in memory once read
+      return r;
+    },
+
+    cancel(jobId) {
+      jobs.get(jobId)?.abort.abort();
+      jobs.delete(jobId);
     },
   };
 }

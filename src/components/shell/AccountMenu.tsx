@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState, useTransition, type ReactNode } from "react";
+import { clearForSignOut } from "@/components/meetings/live/safety-store";
 import { signOut } from "@/server/auth-actions";
 import { updateSettings } from "@/server/settings-actions";
 import { CHOICES } from "@/lib/appearance";
@@ -176,7 +177,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
       ...(guest ? [] : [{ label: t("templates"), icon: <IconTemplate size={20} />, href: "/templates" }]),
       { label: t("trash"), icon: <IconTrash size={20} />, href: "/trash" },
     ],
-    [{ label: t("logOut"), icon: <IconLogOut size={20} />, run: () => start(() => signOut()) }],
+    [{ label: t("logOut"), icon: <IconLogOut size={20} />, run: () => void clearForSignOut().catch(() => 0).then((unsent) => (!unsent || window.confirm(t("unsentAudio"))) && start(() => signOut())) }],
   ];
 
   return (

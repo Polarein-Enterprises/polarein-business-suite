@@ -3,7 +3,7 @@
 /* Settings ▸ Organisation ▸ Security (docs/org-settings-spec.md §2.4). Saves on change; owners only. Server: saveSecurity. */
 import { useTranslations } from "next-intl";
 import { useId, useState, type ReactNode } from "react";
-import { CREATE_ORG_RULES, type Security } from "@/lib/org-security";
+import { CREATE_ORG_RULES, SESSION_FIELDS, type Security } from "@/lib/org-security";
 import { saveSecurity } from "@/server/security-actions";
 import { Section, Switch, selectClass, useAutosave } from "./autosave";
 
@@ -65,6 +65,25 @@ export function OrgSecurity({ initial, canEdit }: { initial: Security; canEdit: 
             </select>
           ))}
           {toggle("pageExport", t("allowPageExport"), t("everyoneWhoCanOpenA"), t("onlyOwnersAndAdminsCan2"))}
+        </Section>
+        <Section title={t("sessions")}>
+          {(Object.keys(SESSION_FIELDS) as (keyof typeof SESSION_FIELDS)[]).map((k) =>
+            row(k, t(k), t("daysRange", { min: SESSION_FIELDS[k][0], max: SESSION_FIELDS[k][1] }), (id, d) => (
+              <input
+                id={id}
+                aria-describedby={d}
+                type="number"
+                min={SESSION_FIELDS[k][0]}
+                max={SESSION_FIELDS[k][1]}
+                defaultValue={v[k]}
+                onBlur={(e) => {
+                  const n = e.target.valueAsNumber;
+                  if (Number.isInteger(n) && n !== v[k]) put(k, n);
+                }}
+                className={`${selectClass} w-20`}
+              />
+            )),
+          )}
         </Section>
       </fieldset>
     </div>

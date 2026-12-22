@@ -23,6 +23,7 @@ import { updatePageOptions } from "@/server/page-tools";
 import { saveDbTemplate } from "@/server/database-actions";
 import { enableDependencies, enableSubItems } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
+import { filterDefaults } from "@/lib/row-templates";
 import { createView, deleteView, duplicateView, moveView, previewView, setViewPersonal, updateView } from "@/server/view-actions";
 import type { DateWindow, TableRow, ViewData, ViewTab } from "@/server/views";
 import { tableChanged, useTableStream } from "@/components/editor/components/data";
@@ -42,7 +43,8 @@ import { FavStar } from "@/components/page/FavStar";
 import { useMotionTokens } from "@/lib/motion";
 import type { Prop } from "@/lib/props/types";
 import { parentItemProp } from "@/lib/views/apply";
-import type { ViewSpec, ViewType } from "@/lib/views/spec";
+import { readViewSpec, type ViewSpec, type ViewType } from "@/lib/views/spec";
+import { SAVE_VIEW_LEVEL, sharedChanged, splitViewPatch } from "@/lib/views/draft";
 import { CommentsButton } from "@/components/editor/CommentsButton";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendHost } from "@/components/share/SendDialog";
@@ -57,6 +59,9 @@ import { ImportSpreadsheetDialog } from "./ImportSpreadsheetDialog";
 import { RowTemplatesDialog } from "./RowTemplates";
 import type { Person } from "./cells";
 import { FilterEditor } from "./toolbar/FilterEditor";
+import { PhoneLayout } from "./toolbar/PhoneLayout";
+import { ViewNotices } from "./toolbar/ViewNotices";
+import { usePhoneList } from "./views/usePhoneList";
 import { GroupEditor } from "./toolbar/GroupEditor";
 import { PropertiesMenu } from "./toolbar/PropertiesMenu";
 import { SortEditor } from "./toolbar/SortEditor";
@@ -106,7 +111,7 @@ export type ViewProps = {
   userName?: string;
   /** Rows made from a meeting action item: row id to meeting id (7.3), for the "From meeting" mark in table cells. */
   meetingOrigins?: Record<string, string>;
-  newRow: (templateId?: string | null) => void;
+  newRow: (templateId?: string | null, values?: Record<string, unknown>) => void;
   adding: boolean;
   /** "Load more" for a group path (groupPath in src/lib/views/apply.ts) that shows `have` rows. */
   loadMore: (path: string, have: number) => void;
@@ -166,6 +171,7 @@ function DatabaseViewInner({
   meetingOrigins = {},
   exportOff = false,
   meetingStrip = [],
+  updating = false,
 }: {
   page: { id: string; title: string; iconEmoji: string | null };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -195,6 +201,8 @@ function DatabaseViewInner({
   meetingOrigins?: Record<string, string>;
   /** 7.3: today's rows made from meeting action items (the pinned strip above the tabs). */
   meetingStrip?: StripRow[];
+  /** A change to a whole column of a big table is still being written (table-work.ts). */
+  updating?: boolean;
   /** Export is limited to owners and admins (Settings ▸ Security) and I'm neither. */
   exportOff?: boolean;
 }) {
@@ -228,7 +236,8 @@ function DatabaseViewInner({
   const tabKey = `${active.id ?? "default"}:${views.indexOf(active)}`;
   // M9: a viewer's temporary view keeps only its spec; its rows are re-run (below) whenever the server data, the search,
   // Load more or the calendar window change, so they never go stale.
-  const [temp, setTemp] = useState<{ tabKey: string; spec: ViewSpec } | null>(null);
+  // `base`: the saved view the draft started from, so Save can tell that someone else saved meanwhile.
+  const [temp, setTemp] = useState<{ tabKey: string; spec: ViewSpec; base?: ViewSpec } | null>(null);
   const [tempData, setTempData] = useState<ViewData | null>(null);
   const tempOn = temp?.tabKey === tabKey;
   const effectiveSpecBase = tempOn ? temp.spec : active.spec;
@@ -284,15 +293,33 @@ function DatabaseViewInner({
     const s = q.toString();
     router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
   };
+  /** TB-3 logic 11: filter, sort, group, fields and layout wait in `temp` for Save; the rest is stored at once. */
   const setSpec = (patch: Partial<ViewSpec>) => {
-    const next = { ...spec, ...patch };
-    if (specReadOnly) return setTemp({ tabKey, spec: next });
+    if (specReadOnly) return setTemp({ tabKey, spec: { ...spec, ...patch } });
+    const { next, save } = splitViewPatch(active.spec, spec, patch);
+    setTemp(sharedChanged(save ?? active.spec, next) ? { tabKey, spec: next, base: tempOn ? temp.base : active.spec } : null);
+    if (!save) return;
     start(async () => {
       patchSpec(patch);
-      const r = await updateView(page.id, active.id, { spec: next });
+      const r = await updateView(page.id, active.id, { spec: save, base: active.spec });
       if (!r.ok) toast.show(r.error);
+      // The default tab just became a saved view: its unsaved changes move with it.
+      else if (active.id === null) setTemp((t) => t && { ...t, tabKey: `${r.data}:0` });
     });
   };
+  const maySave = !specReadOnly && (active.personal || atLeast(level, SAVE_VIEW_LEVEL));
+  const saveDraft = () =>
+    start(async () => {
+      // Cleaned first: a column deleted since the draft began must not block the save (stored conditions on it stay).
+      const r = await updateView(page.id, active.id, { spec: readViewSpec(temp!.spec, props), base: temp!.base ?? active.spec });
+      if (r.ok) return setTemp(null);
+      toast.show(r.error);
+      // Someone else saved meanwhile: show the draft over their version, so Save again is a choice made knowing it.
+      setTemp((t) => t && { ...t, base: undefined });
+      router.refresh();
+    });
+  const removeBroken = () => start(async () => void (await updateView(page.id, active.id, { spec: active.spec, base: active.spec, dropBroken: true }).then((r) => !r.ok && toast.show(r.error))));
+  const phoneList = usePhoneList(active.id ?? page.id);
   const loadMore = (path: string, have: number) =>
     setParams((q) => {
       const rest = q.getAll("more").filter((m) => m.slice(m.indexOf(":") + 1) !== path);
@@ -315,9 +342,9 @@ function DatabaseViewInner({
     }
   }, [focusRow, state.data]);
 
-  const newRow = (templateId?: string | null) =>
+  const newRow = (templateId?: string | null, values?: Record<string, unknown>) =>
     startAdd(async () => {
-      const r = await addRowFrom(page.id, { viewId: active.id, templateId });
+      const r = await addRowFrom(page.id, { viewId: active.id, templateId, values: { ...filterDefaults(spec.filter, state.props), ...values } });
       if (r.ok) (setFocusRow(r.data), setJustAdded(r.data));
       else toast.show(r.error);
     });
@@ -326,7 +353,8 @@ function DatabaseViewInner({
   const hasSubItems = Boolean(parentItemProp(state.props, page.id));
   const hasDeps = state.props.some((p) => p.type === "relation" && p.config?.relation?.databaseId === page.id && (p.config.relation.blockedBy || /block/i.test(p.name)));
 
-  const View = VIEW_COMPONENTS[spec.type] ?? TableView;
+  const asList = spec.type === "table" && phoneList.list;
+  const View = asList ? ListView : (VIEW_COMPONENTS[spec.type] ?? TableView);
 
   // data-db-page: the table grid runs to the window's bottom (TableView). For tables the negative margin takes back main's bottom padding
   // (Shell.tsx: 48px; phones 96px less the 57px bottom bar), so the page doesn't scroll past the grid.
@@ -391,11 +419,12 @@ function DatabaseViewInner({
       </div>
       {note ? <p className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{note}</p> : null}
 
+      {updating ? <p role="status" className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{tr("updating")}</p> : null}
       <MeetingStrip rows={meetingStrip} />
       <div className="flex flex-col">
         {/* When the content area is 1100px or wider (a 1440px window with the sidebar open) the tabs and the tools share one row; the tabs scroll sideways when there are many. */}
         <div className="flex min-h-10 flex-wrap items-center gap-x-2 border-b border-line @min-[1100px]:flex-nowrap">
-          <div className="contents @min-[1100px]:block @min-[1100px]:min-w-0 @min-[1100px]:flex-1 @min-[1100px]:[&>div]:flex-nowrap @min-[1100px]:[&>div]:overflow-x-auto">
+          <div className="contents @min-[1100px]:block @min-[1100px]:min-w-0 @min-[1100px]:flex-1 @min-[1100px]:[&_[role=tablist]]:flex-nowrap @min-[1100px]:[&_[role=tablist]]:overflow-x-auto">
           <ViewTabs
             views={views}
             active={active}
@@ -439,17 +468,7 @@ function DatabaseViewInner({
           </div>
           {/* Phones: the tools scroll sideways in their own strip; New stays pinned at the end. */}
           <span className="ml-auto flex flex-wrap items-center gap-0.5 py-1 max-sm:ml-0 max-sm:w-full max-sm:flex-nowrap max-sm:pt-0 @min-[1100px]:shrink-0 @min-[1100px]:flex-nowrap">
-          <span className="flex flex-wrap items-center gap-0.5 max-sm:min-w-0 max-sm:flex-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain @min-[1100px]:flex-nowrap">
-            {temp?.tabKey === tabKey ? (
-              <button
-                type="button"
-                onClick={() => setTemp(null)}
-                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm bg-warning-soft px-2 text-sm font-medium text-warning-ink transition-colors hover:brightness-95"
-                title={tr("resetTitle")}
-              >
-                {tr("reset")}
-              </button>
-            ) : null}
+          <span className="pbs-scroll-fade [scrollbar-width:none] flex flex-wrap items-center gap-0.5 max-sm:min-w-0 max-sm:flex-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain @min-[1100px]:flex-nowrap">
             <SearchBox initial={search} onSearch={(s) => setParams((q) => (q.delete("more"), s ? q.set("q", s) : q.delete("q")))} />
             <FilterEditor props={state.props} people={people} filter={spec.filter} onChange={(filter) => setSpec({ filter })} />
             <SortEditor props={state.props} sorts={spec.sorts} onChange={(sorts) => setSpec({ sorts })} />
@@ -501,7 +520,11 @@ function DatabaseViewInner({
         </div>
         {VIEW_COMPONENTS[spec.type] ? null : <p className="border-b border-line py-2 text-sm text-ink-3">{tr("notBuilt", { type: vt(spec.type) })}</p>}
 
+        <ViewNotices blocked={active.clientsSeeNothing} unsaved={tempOn} onReset={() => setTemp(null)} onSave={maySave ? saveDraft : undefined} broken={active.broken} onRemoveBroken={maySave ? removeBroken : undefined} />
+        {spec.type === "table" && phoneList.phone ? <PhoneLayout list={asList} onGrid={phoneList.setGrid} /> : null}
+
         <View
+          {...(asList ? { phoneTable: true } : null)}
           databaseId={page.id}
           spec={spec}
           setSpec={setSpec}
@@ -598,7 +621,7 @@ export function ViewTabs({
           {tr("duplicate")}
         </DM.Item>
       ) : null}
-      {onDelete && list.length > 1 ? (
+      {onDelete && (v.personal || list.filter((x) => !x.personal && x.id).length > 1) ? (
         <DM.Item className={cx(itemClass, "text-danger-ink")} onSelect={() => v.id && onDelete(v.id)}>
           <IconTrash size={14} /> {tr("delete")}
         </DM.Item>
@@ -608,8 +631,9 @@ export function ViewTabs({
   const group = useId();
   const { move } = useMotionTokens();
   return (
-    // Where the strip scrolls sideways (phones, and beside the tools on one row) its cut end fades; no scrollbar under the tabs, and the mask leaves the picked tab's underline whole.
-    <div role="tablist" aria-label={tr("views")} className="pbs-scroll-fade [mask-clip:no-clip] [scrollbar-width:none] flex min-w-0 flex-wrap items-center gap-1 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
+    <div className="flex min-w-0 items-center gap-1 max-sm:w-full">
+    {/* Where the strip scrolls sideways (phones, and beside the tools on one row) its cut end fades; no scrollbar under the tabs, and the mask leaves the picked tab's underline whole. */}
+    <div role="tablist" aria-label={tr("views")} className="pbs-scroll-fade [mask-clip:no-clip] [scrollbar-width:none] flex min-w-0 flex-wrap items-center gap-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
       {list.map((v, i) => {
         const d = dragList(i, list.length, (from, to) => {
           const next = moveItem(list, from, to);
@@ -691,6 +715,7 @@ export function ViewTabs({
       <MenuAt at={rc.at} close={rc.close}>
         {rc.at ? tabItems(rc.at.data) : null}
       </MenuAt>
+    </div>
       <RP.Root onOpenChange={(o) => o && setNewName("")}>
         <span data-edit-only className="inline-flex">
         <RP.Trigger asChild>

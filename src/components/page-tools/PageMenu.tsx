@@ -53,6 +53,7 @@ import { HistoryPanel, useFormatWhen } from "./HistoryPanel";
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
 import { IconActivity, IconChevronDown, IconTable } from "@/components/ui/icons"; // 5B
 import { SwitchTrack } from "@/components/ui/Switch";
+import { useTrashConfirm } from "@/components/database/views/RowDialogs";
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
 type Notify = (text: string, undo?: () => void) => void;
@@ -146,9 +147,9 @@ export function usePageActions(pageId: string, homeHref: string, notify: Notify)
       await navigator.clipboard.writeText(new URL(`/p/${pageId}`, location.origin).href);
       notify(t("linkCopied"));
     },
-    trash: () =>
+    trash: (withSubItems = false) =>
       start(async () => {
-        const r = await trashPage(pageId);
+        const r = await trashPage(pageId, withSubItems);
         if (!r.ok) return notify(r.error);
         router.push(homeHref);
       }),
@@ -207,6 +208,7 @@ export function PageMenu({
     return () => window.removeEventListener(OPEN_HISTORY_EVENT, open);
   }, []);
   const actions = usePageActions(page.id, homeHref, notify);
+  const confirmTrash = useTrashConfirm(); // TB-17: a row with sub-items asks first
   const close = (o: boolean) => !o && setDialog(null);
   // Under 640 px the menu is a bottom sheet (globals.css "Phones"): the same entries, grouped, with 48 px rows.
   const phone = useSyncExternalStore(
@@ -249,7 +251,7 @@ export function PageMenu({
   const favorite: Entry = { icon: <IconStar size={phone ? 18 : 15} />, label: fav ? t("unfavorite") : t("favorite"), run: toggleFav };
   const duplicate = copyOff ? null : item({ icon: <IconCopy size={15} />, label: t("duplicate"), run: () => setDialog("copy") });
   const moveTo = item({ icon: <IconArrowUpRight size={15} />, label: t("moveToEntry"), run: () => setDialog("move") });
-  const trash: Entry = { icon: <IconTrash size={15} />, label: t("trash"), run: actions.trash };
+  const trash: Entry = { icon: <IconTrash size={15} />, label: t("trash"), run: () => void confirmTrash.ask([page.id], actions.trash) };
   const fonts = (
     <>
       <div role="radiogroup" aria-label={t("fontStyle")} className="grid grid-cols-3 gap-1 px-1 pb-1">
@@ -468,6 +470,7 @@ export function PageMenu({
           </DM.Content>
         </DM.Portal>
       </DM.Root>
+      {confirmTrash.dialog}
 
       {dialog === "move" ? (
         <Dialog open onOpenChange={close} title={t("moveTo")} description={t("moveNote", { title: page.title || t("untitled") })}>

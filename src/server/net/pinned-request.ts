@@ -15,7 +15,7 @@ export class OutboundError extends Error {
   }
 }
 
-export type PinnedOptions = { method?: string; headers?: Record<string, string>; body?: string | Buffer; timeoutMs?: number; maxBytes?: number };
+export type PinnedOptions = { method?: string; headers?: Record<string, string>; body?: string | Buffer; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal };
 export type PinnedDeps = {
   resolve?: (host: string) => Promise<string[]>;
   checkUrl?: (raw: string) => UrlCheck;
@@ -85,6 +85,9 @@ export async function pinnedRequest(rawUrl: string, opts: PinnedOptions = {}, de
     );
     const timer = setTimeout(() => fail(new OutboundError("TIMEOUT", "request timed out")), timeoutMs);
     req.on("error", () => fail(new OutboundError("NETWORK", "connection error")));
+    const stop = () => fail(new OutboundError("TIMEOUT", "stopped"));
+    if (opts.signal?.aborted) return stop();
+    opts.signal?.addEventListener("abort", stop, { once: true });
     req.end(opts.body);
   });
 }

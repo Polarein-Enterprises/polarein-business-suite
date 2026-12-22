@@ -2,12 +2,12 @@
  * 7.3 MT-13/MT-14/MT-21: audio access and retention, share scopes, Settings ▸ Meetings, voice profiles.
  * Audio is never deleted by time alone: the daily pass marks it due and reminds; a person confirms (spec Audio logic 3).
  */
-import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, sql, or } from "drizzle-orm";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { writeFile } from "node:fs/promises";
 import { z } from "zod";
-import { dayIn, reminderAction, type Scope } from "../../lib/meetings/access";
+import { dayIn, reminderAction, type Scope, deleteAfterDate } from "../../lib/meetings/access";
 import { patchMeetingSettings, type MeetingSettings } from "../../lib/meetings/settings";
 import { db, schema } from "../db";
 import { embeddingAvailable } from "../../../server/stt/sherpa";
@@ -90,13 +90,7 @@ export async function removeAudioFiles(recordingId: string) {
   const dir = path.join(dataRoot(), "ws", row.ws, row.rec.id);
   let freed = 0;
   try {
-    const { readdir } = await import("node:fs/promises");
-    const walk = async (d: string): Promise<number> => {
-      let n = 0;
-      for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) n += e.isDirectory() ? await walk(path.join(d, e.name)) : ((await stat(path.join(d, e.name)).catch(() => null))?.size ?? 0);
-      return n;
-    };
-    freed = await walk(dir);
+    freed = await folderBytes(dir);
     await rm(dir, { recursive: true, force: true });
     if (await stat(dir).catch(() => null)) throw new Error("The audio folder is still there.");
   } catch (e) {
@@ -111,6 +105,13 @@ export async function removeAudioFiles(recordingId: string) {
   return freed;
 }
 
+async function folderBytes(d: string): Promise<number> {
+  const { readdir, stat } = await import("node:fs/promises");
+  let n = 0;
+  for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) n += e.isDirectory() ? await folderBytes(path.join(d, e.name)) : ((await stat(path.join(d, e.name)).catch(() => null))?.size ?? 0);
+  return n;
+}
+
 /** Daily pass (spec Audio logic 2): due dates reached become due; owners (and admins the first time) are reminded. */
 export async function queueAudioReminders(now = new Date()) {
   const rows = await db
@@ -119,16 +120,22 @@ export async function queueAudioReminders(now = new Date()) {
     .innerJoin(meetings, eq(meetings.id, recordings.meetingId))
     .innerJoin(pages, eq(pages.id, meetings.id))
     .innerJoin(users, eq(users.id, meetings.ownerUserId))
-    .where(and(inArray(recordings.deleteStatus, ["kept", "due"]), isNotNull(recordings.deleteAfter), isNull(pages.deletedAt), isNull(recordings.deletionConfirmedBy)));
+    .where(and(inArray(recordings.deleteStatus, ["kept", "due"]), or(isNotNull(recordings.deleteAfter), eq(recordings.status, "failed")), isNull(pages.deletedAt), isNull(recordings.deletionConfirmedBy)));
   let reminded = 0;
   for (const r of rows) {
     const { timeZone, settings } = await workspaceMeta(r.m.workspaceId);
-    const a = reminderAction({ deleteAfter: r.rec.deleteAfter, deleteStatus: r.rec.deleteStatus, lastRemindedAt: r.rec.lastRemindedAt, ready: r.rec.status === "ready" }, dayIn(now, timeZone), settings.audioReminderDays, now);
+    // Audio that couldn't be transcribed is reminded too (it is never deleted by itself), with its age and size.
+    const failed = r.rec.status === "failed";
+    const bytes = failed ? await folderBytes(path.join(dataRoot(), "ws", r.m.workspaceId, r.rec.id)) : 0;
+    if (failed && !bytes) continue;
+    const deleteAfter = r.rec.deleteAfter ?? (failed ? deleteAfterDate(r.rec.createdAt, settings.audioRetentionDays, timeZone) : null);
+    const a = reminderAction({ deleteAfter, deleteStatus: r.rec.deleteStatus, lastRemindedAt: r.rec.lastRemindedAt, ready: failed || r.rec.status === "ready" }, dayIn(now, timeZone), settings.audioReminderDays, now);
     if (!a.due) continue;
     await db.update(recordings).set({ deleteStatus: "due", ...(a.remind ? { lastRemindedAt: now } : {}) }).where(eq(recordings.id, r.rec.id));
     if (!a.remind) continue;
-    const to = [...(r.ownerActive ? [r.m.ownerUserId] : []), ...(a.first || !r.ownerActive ? await adminIds(r.m.workspaceId) : [])];
-    await notify(db, { workspaceId: r.m.workspaceId, userIds: to, actorId: null, meetingId: r.m.id, sourceId: `audio-due:${r.rec.id}:${dayIn(now, timeZone)}`, subject: (t) => t("audioDue", { title: r.title || t("aMeeting") }), message: (t) => t("audioDueHint") });
+    const to = [...new Set([...(r.ownerActive ? [r.m.ownerUserId] : []), ...(a.first || failed || !r.ownerActive ? await adminIds(r.m.workspaceId) : [])])];
+    const age = Math.max(0, Math.floor((now.getTime() - r.rec.createdAt.getTime()) / 86_400_000));
+    await notify(db, { workspaceId: r.m.workspaceId, userIds: to, actorId: null, meetingId: r.m.id, sourceId: `audio-due:${r.rec.id}:${dayIn(now, timeZone)}`, subject: (t) => t("audioDue", { title: r.title || t("aMeeting") }), message: (t) => (failed ? t("audioFailedHint", { days: age, size: (bytes / 1e6).toFixed(1) }) : t("audioDueHint")) });
     reminded++;
   }
   return reminded;

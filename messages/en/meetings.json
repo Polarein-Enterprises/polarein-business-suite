@@ -23,7 +23,6 @@
     "recordingNotice": "This meeting is being recorded",
     "copyNotice": "Copy recording notice for the call chat",
     "addIcs": "Add to calendar (.ics)",
-    "rescheduleMenu": "Reschedule…",
     "invitationSent": "Invitation sent to {count} {who}",
     "sendInvitation": "Send invitation",
     "transferMenu": "Transfer ownership…",
@@ -215,9 +214,7 @@
     "joinNamed": "Join {title}",
     "started": "Started {time}",
     "recorded": " · recorded {time}",
-    "guests": "{count, plural, one { · {count} guest} other { · {count} guests}}",
-    "open": "Open",
-    "openNamed": "Open {title}"
+    "guests": "{count, plural, one { · {count} guest} other { · {count} guests}}"
   },
   "home": {
     "title": "Meetings",
@@ -526,7 +523,8 @@
     "shareWith": "Share with",
     "access": "Access",
     "accessLevel": "Access level",
-    "clientHint": "Clients are guests of the organisation: at most {level}; they see the summary and action items, agenda, join link and attendee names until you change it. Groups and teamspaces reach members only, never clients.",
+    "clientHint": "Clients are guests of the organisation: at most {level}; they see the summary and action items, agenda, join link and attendee names until you change it. Teamspaces and member groups reach members only, never clients.",
+    "shareAgain": "Clients can’t see this until you share it again.",
     "noClients": "Clients can't be added in this organisation (Settings, Security).",
     "sharedWith": "Shared with {count} {who}. People have a note in their Inbox.",
     "personOrGroup": "{count, plural, one {person or group} other {people and groups}}",
@@ -1018,6 +1016,7 @@
     "late": " {count} arrived after the recording was finished and couldn''t be added. They are still saved on this device.",
     "saved": "Audio from this meeting is still saved on this device. Recover it to add it to the transcript.",
     "recovering": "Recovering…",
-    "recover": "Recover recording"
+    "recover": "Recover recording",
+    "download": "Download the audio"
   }
 }

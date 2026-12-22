@@ -12,15 +12,16 @@ import { refresh as refreshRoute, revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Prop, PropConfig } from "@/lib/props/types";
 import { db, schema } from "./db";
-import { nextRowNumbers, recompute } from "./table-engine";
+import { lockRows, nextRowNumbers, recompute } from "./table-engine";
 import { getVisibleProps } from "./databases";
 import { AppError, lastSiblingPosition, requirePage, requireUnlockedSchema } from "./pages";
 import { OBJECT_KINDS } from "@/lib/object-links";
 import { hiddenPropIds } from "./hidden-props";
 import { refuseHidden } from "./prop-access";
 import { kindsOf, searchObjects, setObjectLinks } from "./object-links";
-import { listViewableDatabases, onlyViewable, searchLinkableRows, setRowLinks, viewableRowIds } from "./relations";
+import { listViewableDatabases, onlyViewable, recomputeLater, searchLinkableRows, setRowLinks, type LaterTotals, viewableRowIds } from "./relations";
 import { getCurrentUser } from "./session";
+import { homeUnder } from "./page-tree";
 
 const { databaseProps, pages, rowLinks } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -56,11 +57,12 @@ export async function setRelationLinks(rowId: string, propId: string, targetRowI
     if (database.deletedAt) throw new AppError("CONFLICT", "Restore this table from Trash to edit it.");
     const [row] = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, rId), eq(pages.parentId, database.id)));
     if (!row || !row.parentId) throw new AppError("VALIDATION", "That row isn't in this table.");
-    const rows = await db.transaction(async (tx) =>
-      (prop.config as PropConfig)?.links
+    const rows = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      return (prop.config as PropConfig)?.links
         ? setObjectLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, await kindsOf(tx, user, targets)) // 7.2.5: a relation that links any object
-        : setRowLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, targets),
-    );
+        : setRowLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, targets);
+    });
     refreshRoute();
     return { rows: await onlyViewable(user, rows) };
   }, false);
@@ -129,9 +131,11 @@ export async function pasteRelationLinks(databaseId: string, input: z.input<type
     }
     const rows = ok.length
       ? await db.transaction(async (tx) => {
-          const out = [];
-          for (const o of ok) out.push(...(await setRowLinks(tx, user, { id: o.rowId, parentId: database.id }, o.prop, o.ids)));
-          return out;
+        await lockRows(tx, user.workspaceId);
+          const later: LaterTotals = new Map();
+          // The ids come from rows just matched among those this person can open, so they aren't checked again one by one.
+          for (const o of ok) await setRowLinks(tx, user, { id: o.rowId, parentId: database.id }, o.prop, o.ids, o.ids, later);
+          return recomputeLater(tx, user.workspaceId, later);
         })
       : [];
     if (ok.length) refreshRoute();
@@ -165,11 +169,12 @@ export async function createLinkedRow(rowId: string, propId: string, title: stri
     const [row] = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, rId), eq(pages.parentId, database.id)));
     if (!row?.parentId) throw new AppError("VALIDATION", "That row isn't in this table.");
     const out = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
       const [rowNumber] = await nextRowNumbers(tx, target.id, 1);
       const position = generateKeyBetween(await lastSiblingPosition(target, target.id), null);
       const [made] = await tx
         .insert(pages)
-        .values({ workspaceId: user.workspaceId, teamspaceId: target.teamspaceId, ownerId: target.ownerId, parentId: target.id, title: name, props: {}, position, rowNumber, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() })
+        .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx, target.id, target)), parentId: target.id, title: name, props: {}, position, rowNumber, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() })
         .returning({ id: pages.id, title: pages.title });
       await recompute(tx, target, [made.id]);
       const have = await tx.select({ id: rowLinks.toRowId }).from(rowLinks).where(and(eq(rowLinks.propId, pId), eq(rowLinks.fromRowId, rId)));
@@ -223,6 +228,7 @@ async function createSelfRelationPair(databaseId: string, aName: string, bName: 
     if (dbPage.kind !== "database") throw new AppError("VALIDATION", "That page isn't a table.");
     requireUnlockedSchema(dbPage);
     return db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
       const existing = await tx
         .select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, config: databaseProps.config, position: databaseProps.position })
         .from(databaseProps)

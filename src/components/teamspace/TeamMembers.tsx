@@ -6,7 +6,7 @@
  * drag people across (left to right adds, right to left removes), or select and press Add.
  * Every removal shows Undo for about 5 s; the server keeps the last owner.
  */
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useId, useRef, useState, useTransition, type ReactNode, type Ref } from "react";
 import { useDraggable } from "@dnd-kit/core";
@@ -135,7 +135,10 @@ export function TeamMembers({
 }) {
   const router = useRouter();
   const t = useTranslations("workspace.teamspace.team");
-  const [open, setOpen] = useState(false);
+  const [opened, setOpen] = useState(false);
+  // The sidebar's "Add members" lands here with ?add=members: the dialog is open until it is closed, which drops the query.
+  const fromMenu = useSearchParams().get("add") === "members";
+  const open = opened || (fromMenu && canManage);
   const uid = useId();
   const drag = useActiveDrag();
   // Remove appears while a member of the main list is dragged.
@@ -201,6 +204,7 @@ export function TeamMembers({
           onOpenChange={(o) => {
             setOpen(o);
             setError(undefined);
+            if (!o && fromMenu) window.history.replaceState(null, "", window.location.pathname);
           }}
           trigger={
             <Button size="sm" variant="ghost" icon={<IconPlus size={14} />}>

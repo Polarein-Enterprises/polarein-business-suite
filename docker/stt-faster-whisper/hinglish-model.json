@@ -1,0 +1,35 @@
+{
+  "name": "Whisper-Hindi2Hinglish-Apex",
+  "repo": "Oriserve/Whisper-Hindi2Hinglish-Apex",
+  "revision": "f3214eed20b4e4d4144e739982d911f87b9cb223",
+  "licence": "Apache-2.0",
+  "language": "en",
+  "quantization": "float16",
+  "downloadMB": 1625,
+  "files": {
+    "added_tokens.json": "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0",
+    "config.json": "14209b98fb68fc127201bbfebd57cc9f834b0f1a0d0d463a561c8051800af9f4",
+    "generation_config.json": "ab32c08bdb83e3ce745c1dc72700b1d7d990aed2b7180a861177d826881061b1",
+    "merges.txt": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+    "normalizer.json": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+    "preprocessor_config.json": "654cf18d3e163b948ceaf9766da56ce0b52de265d58673cf61c9376f126bd499",
+    "special_tokens_map.json": "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74",
+    "tokenizer.json": "5c1bf30c9e716e1477bedef846b01be0013daecb89e9e3ef7ab89b23c178df1b",
+    "tokenizer_config.json": "3c75940dfce3a294fca7041a5faff011677f1b68fa85e47511bb8cf6dccaded6",
+    "vocab.json": "6788c80b082e9b0d1393147d3a3e62ba19285ac0c82ace8e5ef00f37ead58971",
+    "model.safetensors": "5560830fe8fa09b8cdf1b5926d0cc39a2586eadaad685d809e156432c4ebca80"
+  },
+  "packages": [
+    "ctranslate2==4.9.3",
+    "transformers==4.57.1",
+    "tokenizers==0.22.2",
+    "huggingface_hub==0.36.2",
+    "safetensors==0.8.0",
+    "numpy==2.5.5"
+  ],
+  "torch": {
+    "package": "torch==2.16.0",
+    "index": "https://download.pytorch.org/whl/cpu"
+  },
+  "image": "python:3.13.18-slim-bookworm"
+}

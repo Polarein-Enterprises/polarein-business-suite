@@ -1,3 +1,6 @@
+import { stampFilter } from "@/lib/views/exact";
+import type { FilterProblem } from "@/lib/views/exact";
+import { blockedClientViews } from "./client-limit";
 import "server-only";
 /*
  * 7.2 saved views (workspace-plan §3.4): the tabs a table shows and queryView, which runs a view over every
@@ -7,32 +10,37 @@ import "server-only";
  */
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { atLeast } from "@/lib/access";
+import { DEFAULTS, readWorkspaceSettings } from "@/lib/appearance";
 import type { Prop, Row } from "@/lib/props/types";
 import { ALL, applyView, groupPath, sliceGroups, type ViewCtx, type ViewGroup, type ViewResult } from "@/lib/views/apply";
 import { monthGrid, monthOf, rowDateSpan, timelineProps, timelineSpan, timelineWindow, todayIn } from "@/lib/views/calendar";
 import { chartApplySpec, resolveChartConfig } from "@/lib/views/charts";
+import { brokenConditions, sharedChanged, mergeChanged } from "@/lib/views/draft";
 import { STOPPED } from "@/lib/recurrence";
 import { defaultSpec, readViewSpec, type ViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
 import { getProps, workspacePeople } from "./databases";
-import { hiddenPropIds, stripHidden, withoutHidden } from "./hidden-props";
+import { hiddenPropIds, mergeHiddenRules, stripHidden, withoutHidden } from "./hidden-props";
 import { AppError, pageAccess } from "./pages";
 import { attachLinks, withReadValues } from "./relations";
 import type { CurrentUser } from "./session";
 
 const { pages, databaseViews, recurrences } = schema;
 
-/** Workspace calendar for "today", relative dates and week buckets. ponytail: fixed until settings carry a time zone (Phase 2 `tables.*`). */
-export const TIME_ZONE = "Asia/Kolkata";
+/** The workspace's time zone (Settings, 7.8), for "today", relative dates and week buckets; Asia/Kolkata unless set. */
+export async function workspaceTimeZone(workspaceId: string): Promise<string> {
+  const [ws] = await db.select({ settings: schema.workspaces.settings }).from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId));
+  return readWorkspaceSettings(ws?.settings)["workspace.timezone"] ?? DEFAULTS["workspace.timezone"]!;
+}
 export const WEEK_START = "monday" as const;
 
-export type ViewTab = { id: string | null; name: string; personal: boolean; spec: ViewSpec };
+export type ViewTab = { id: string | null; name: string; personal: boolean; spec: ViewSpec; /** TB-3 logic 12: filter conditions on deleted fields. */ broken?: number; /** Shared with clients, who see no rows because of it. */ clientsSeeNothing?: FilterProblem };
 /** `cover*`: the row page's cover, for gallery and board card previews (3A). `repeat` (7.2.18): the next copy's day,
  * "" when the series is over, "paused", or absent when the row doesn't repeat. */
 export type TableRow = Row & { iconEmoji: string | null; coverUrl?: string | null; coverPosition?: number; repeat?: string };
 /** What a client needs to draw one view: the result with rows cut per group. */
 type DataGroup = Omit<ViewGroup, "rows" | "sub"> & { rows: TableRow[]; sub?: DataGroup[] };
-export type ViewData = Omit<ViewResult, "groups"> & { groups: DataGroup[]; all: number; window?: DateWindow };
+export type ViewData = Omit<ViewResult, "groups"> & { groups: DataGroup[]; all: number; window?: DateWindow; /** The workspace's, for the views that work out days on screen. */ timeZone: string };
 /** First and last day ("YYYY-MM-DD") a calendar shows. */
 export type DateWindow = { start: string; end: string };
 
@@ -46,8 +54,70 @@ export async function listViews(user: CurrentUser, databaseId: string, props: Pi
     .from(databaseViews)
     .where(and(eq(databaseViews.databasePageId, databaseId), isNull(databaseViews.hostPageId), or(isNull(databaseViews.ownerId), eq(databaseViews.ownerId, user.id))))
     .orderBy(sql`${databaseViews.position} collate "C"`);
-  const tabs = rows.map((v) => ({ id: v.id, name: v.name, personal: v.ownerId !== null, spec: readViewSpec(v.spec, props) }));
+  const broken = await brokenCounter(databaseId, props);
+  const blocked = await blockedClientViews(user, databaseId, rows.map((v) => v.id));
+  const tabs = rows.map((v) => ({ id: v.id, name: v.name, personal: v.ownerId !== null, spec: readViewSpec(v.spec, props), broken: broken(v.spec), ...(blocked.has(v.id) ? { clientsSeeNothing: blocked.get(v.id) } : {}) }));
   return tabs.length ? tabs : [defaultTab(props)];
+}
+
+/**
+ * What a save of `next` writes over the stored spec `raw`, and whether it changes what TB-3 logic 11 holds behind
+ * "Save" (filter, sort, group, visible fields, layout). Rules the saver can't see (hidden columns, AC-25) and
+ * conditions on deleted fields (TB-3 logic 12: kept until someone removes them) stay as stored.
+ */
+export async function viewSave(user: CurrentUser, databaseId: string, raw: unknown, next: ViewSpec, props: Prop[], { dropBroken = false, base }: { dropBroken?: boolean; /** The saved view the sender's screen started from: only what differs from it is written. */ base?: unknown } = {}) {
+  const hidden = await hiddenPropIds(user, databaseId);
+  const stored = readViewSpec(raw, props);
+  if (base !== undefined) {
+    const visible = withoutHidden(props, hidden);
+    const seen = readViewSpec(base, visible);
+    const current = readViewSpec(raw, visible);
+    const theirs = sharedChanged(seen, current);
+    const merged = mergeChanged(current, seen, next);
+    // A change held behind Save, made on a view someone else has saved since: refuse, don't pick a winner.
+    if (theirs && sharedChanged(seen, next) && sharedChanged(current, merged)) throw new AppError("CONFLICT", VIEW_MOVED_ON);
+    next = merged;
+  }
+  const listed = new Set(((raw as Partial<ViewSpec> | null)?.props ?? []).map((p) => p.id));
+  // A column the stored view never listed (just added) can be placed anywhere: that isn't a change to the view.
+  const unlisted = new Set(listed.size ? next.props.map((p) => p.id).filter((id) => !listed.has(id)) : []);
+  const gone = new Set(brokenConditions(raw, new Set(props.map((p) => p.id))));
+  const held = sharedChanged(readViewSpec(raw, withoutHidden(props, hidden)), next, unlisted) || (dropBroken && gone.size > 0);
+  const kept = dropBroken || !gone.size ? stored : readViewSpec(raw, [...props, ...[...gone].map((id) => ({ id }))]);
+  const spec = mergeHiddenRules(kept, next, new Set([...hidden, ...(dropBroken ? [] : gone)]));
+  return { held, spec: { ...spec, filter: stampFilter(spec.filter, (raw as Partial<ViewSpec> | null)?.filter, props) } };
+}
+export const VIEW_MOVED_ON = "Someone else saved this view while you were changing it. Your changes are still here: Reset shows theirs, Save again replaces them with yours.";
+
+/**
+ * Takes a tab away (delete, or make personal) unless it is the last one of its table or linked block (TB-3 logic 13).
+ * The row lock stops two at once from taking both of the last two.
+ */
+export async function takeTab(view: { id: string; databasePageId: string; hostPageId: string | null; hostBlockId: string | null; ownerId: string | null }, write: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<unknown>) {
+  await db.transaction(async (tx) => {
+    if (!view.ownerId) {
+      const tabs = await tx
+        .select({ id: databaseViews.id })
+        .from(databaseViews)
+        .where(
+          and(
+            eq(databaseViews.databasePageId, view.databasePageId),
+            isNull(databaseViews.ownerId),
+            view.hostPageId ? and(eq(databaseViews.hostPageId, view.hostPageId), eq(databaseViews.hostBlockId, view.hostBlockId ?? "")) : isNull(databaseViews.hostPageId),
+          ),
+        )
+        .for("update");
+      if (tabs.length <= 1) throw new AppError("CONFLICT", "A table needs at least one view.");
+    }
+    await write(tx);
+  });
+}
+export const CANT_SAVE_VIEW = "You can't save this view's filters, sorts, groups, fields or layout for everyone. You can still change them for yourself.";
+
+/** How many of a stored spec's filter conditions point at a deleted field. `props` may lack columns hidden from the viewer: those aren't broken. */
+export async function brokenCounter(databaseId: string, props: Pick<Prop, "id">[]) {
+  const all = new Set([...props, ...((await getProps(databaseId)) as Prop[])].map((p) => p.id));
+  return (spec: unknown) => brokenConditions(spec, all).length;
 }
 
 /** Every live row of a table with its stored results and auto-property values. */
@@ -95,6 +165,8 @@ export type QueryOpts = {
   offset?: number;
   /** Calendar and timeline: the days on screen (M4); default the month grid (calendar) or zoom window (timeline) around today. */
   window?: DateWindow;
+  /** The API's row cursor: gets the filtered rows, the values they were filtered with and every row (computed values filled in). */
+  ordered?: (rows: ViewResult["groups"][number]["rows"], ctx: ViewCtx, all: ViewResult["groups"][number]["rows"]) => void;
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -110,12 +182,14 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
   const hidden = await hiddenPropIds(user, databaseId);
   const props = withoutHidden(have?.props ?? ((await getProps(databaseId)) as Prop[]), hidden);
   if (hidden.size) spec = readViewSpec(spec, props);
+  const timeZone = await workspaceTimeZone(user.workspaceId);
   const search = [spec.search, opts.search ?? ""].filter((s) => s.trim()).join(" ");
   const needsCovers = (spec.type === "board" || spec.type === "gallery") && spec.card?.preview === "cover";
   const hasCalc = Object.keys(spec.calcs).length > 0;
   const hasColorRules = (spec.colorRules?.length ?? 0) > 0;
   const hasSelfRelation = props.some((p) => p.type === "relation" && p.config?.relation?.databaseId === databaseId);
   const canFastPage =
+    !opts.ordered &&
     (spec.type === "table" || spec.type === "list") &&
     !spec.filter.children.length &&
     !search &&
@@ -138,11 +212,12 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
     ]);
     const stored = stripHidden(storedAll, hidden);
     const rowTitles = await attachLinks(user, props, stored);
-    const ctx: ViewCtx = { me: user.id, databaseId, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
+    const ctx: ViewCtx = { me: user.id, databaseId, timeZone, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
     const rows = await withReadValues(user, databaseId, stored, props, people, ctx.now);
     return {
       total,
       all: total,
+      timeZone,
       calcs: {},
       groups: [{ key: ALL, label: "", count: total, calcs: {}, rows }],
     } as ViewData;
@@ -151,7 +226,7 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
   const [storedAll, people] = await Promise.all([loadRows(databaseId, { covers: needsCovers }), have?.people ?? workspacePeople(user)]);
   const stored = stripHidden(storedAll, hidden);
   const rowTitles = await attachLinks(user, props, stored);
-  const ctx: ViewCtx = { me: user.id, databaseId, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
+  const ctx: ViewCtx = { me: user.id, databaseId, timeZone, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
   // Volatile formulas (now/today) and values read across tables some viewers can't open (C1) aren't stored:
   // the table engine evaluates them here, on read, for this viewer.
   let rows = await withReadValues(user, databaseId, stored, props, people, ctx.now);
@@ -160,10 +235,10 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
   const calProp = spec.type === "calendar" ? calendarProp(spec, props) : undefined;
   if (calProp) {
     const w = opts.window && DAY.test(opts.window.start) && DAY.test(opts.window.end) ? opts.window : null;
-    const grid = w ? null : monthGrid(monthOf(todayIn(TIME_ZONE)), spec.calendar?.start ?? "monday").days;
+    const grid = w ? null : monthGrid(monthOf(todayIn(timeZone)), spec.calendar?.start ?? "monday").days;
     window = w ?? { start: grid![0], end: grid!.at(-1)! };
     rows = rows.filter((r) => {
-      const span = rowDateSpan(r, calProp, TIME_ZONE);
+      const span = rowDateSpan(r, calProp, timeZone);
       return !span || (span.end >= window!.start && span.start <= window!.end);
     });
   }
@@ -171,9 +246,9 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
   const tl = spec.type === "timeline" ? timelineProps(spec.timeline, props) : undefined;
   if (tl?.start) {
     const w = opts.window && DAY.test(opts.window.start) && DAY.test(opts.window.end) ? opts.window : null;
-    window = w ?? timelineWindow(spec.timeline?.zoom ?? "month", todayIn(TIME_ZONE));
+    window = w ?? timelineWindow(spec.timeline?.zoom ?? "month", todayIn(timeZone));
     rows = rows.filter((r) => {
-      const span = timelineSpan(r, tl.start!, tl.end, TIME_ZONE);
+      const span = timelineSpan(r, tl.start!, tl.end, timeZone);
       return !span || (span.end >= window!.start && span.start <= window!.end);
     });
   }
@@ -184,10 +259,11 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
         ? chartApplySpec({ ...spec, chart: { ...resolveChartConfig(spec, props), kind: "number", x: undefined, split: undefined } }, props)
         : spec;
   const full = applyView(rows, props, effective, ctx, search);
+  opts.ordered?.(full.groups[0].rows, ctx, rows as ViewResult["groups"][number]["rows"]);
   if (opts.groupKey !== undefined) {
     const offset = Math.max(0, opts.offset ?? 0);
     const cut = (g: ViewResult["groups"][number], path: string) => ({ ...g, rows: path === opts.groupKey ? g.rows.slice(offset, offset + effective.loadLimit) : [] });
-    return { ...full, all: rows.length, window, groups: full.groups.map((g) => (g.sub ? { ...g, rows: [], sub: g.sub.map((s) => cut(s, groupPath(g.key, s.key))) } : cut(g, g.key))) } as ViewData;
+    return { ...full, all: rows.length, window, timeZone, groups: full.groups.map((g) => (g.sub ? { ...g, rows: [], sub: g.sub.map((s) => cut(s, groupPath(g.key, s.key))) } : cut(g, g.key))) } as ViewData;
   }
   // Calendar and timeline (both windowed above) draw every row they get; charts and numbers only need the groups.
   const slicedSpec =
@@ -196,7 +272,7 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
       : spec.type === "chart" || spec.type === "number"
         ? { ...effective, loadLimit: 0 as never }
         : effective;
-  return { ...sliceGroups(full, slicedSpec, opts.shown), all: rows.length, window } as ViewData;
+  return { ...sliceGroups(full, slicedSpec, opts.shown), all: rows.length, window, timeZone } as ViewData;
 }
 
 /** A saved view I can open: its table must be viewable, and a personal view must be mine. */

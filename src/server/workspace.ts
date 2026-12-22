@@ -5,6 +5,8 @@ import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { db, schema } from "./db";
 import { emailFor, getSidebar, myTeamspaceIds, pageLevels } from "./pages";
 import { createTeamspaceError, listsTeamspace } from "./teamspace-access";
+import { visibleNotices } from "./notify/visible";
+import { unreadCount } from "./notify/stream";
 import { notARow, realPage } from "./page-filters";
 import type { CurrentUser } from "./session";
 import { readRecent, RECENT_KEY } from "@/lib/sidebar-prefs";
@@ -176,7 +178,7 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean; 
   const n = schema.notifications;
   const t = schema.pageTemplates;
   const member = sql<boolean>`exists (select 1 from teamspace_members m where m.teamspace_id = ${teamspaces.id} and m.user_id = ${user.id})`;
-  const [extra, memberships, [unread], latest, saved, shared, cantCreateTeamspace, visited, meetings] = await Promise.all([
+  const [extra, memberships, unread, latest, saved, shared, cantCreateTeamspace, visited, meetings] = await Promise.all([
     db
       .select({
         id: teamspaces.id,
@@ -199,15 +201,16 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean; 
     tsIds.length
       ? db.select({ teamspaceId: teamspaceMembers.teamspaceId, userId: teamspaceMembers.userId, role: teamspaceMembers.role, title: teamspaceMembers.title }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds))
       : [],
-    db.select({ n: count() }).from(n).leftJoin(pages, eq(pages.id, n.pageId)).where(and(eq(n.userId, user.id), isNull(n.readAt), isNull(pages.deletedAt))),
+    unreadCount(user),
     db
-      .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${pages.title}, '')`, pageIcon: pages.iconEmoji, actorName: users.name, detail: n.detail })
+      .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${pages.title}, '')`, pageIcon: pages.iconEmoji, actorName: users.name, detail: n.detail, params: n.params, groupCount: n.groupCount })
       .from(n)
       .leftJoin(pages, eq(pages.id, n.pageId))
       .leftJoin(users, eq(users.id, n.actorId))
       .where(and(eq(n.userId, user.id), isNull(n.archivedAt), isNull(pages.deletedAt)))
       .orderBy(desc(n.createdAt))
-      .limit(5),
+      .limit(30)
+      .then(async (rows) => (await visibleNotices(user, rows)).slice(0, 5)),
     db.select({ id: t.id, name: t.name, icon: sql<string | null>`${t.content} -> 0 ->> 'iconEmoji'` }).from(t).where(eq(t.workspaceId, user.workspaceId)).orderBy(asc(t.name)),
     need.shared ? getSidebar(user).then((s) => s.shared) : [],
     createTeamspaceError(user),
@@ -234,7 +237,7 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean; 
       })),
     ),
     memberships,
-    inbox: { unread: unread?.n ?? 0, latest },
+    inbox: { unread, latest },
     templates: [...saved, ...BUILTIN_PAGE_TEMPLATES.map((b) => ({ id: b.key, name: b.name, icon: b.icon }))],
     shared: [...shared].sort((a, b) => a.title.localeCompare(b.title)),
     visited,

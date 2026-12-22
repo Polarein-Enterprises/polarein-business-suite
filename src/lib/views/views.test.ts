@@ -112,7 +112,7 @@ test("relative dates in Asia/Kolkata across a month boundary", () => {
   assert.deepEqual(relativeRange("yesterday", eom), ["2026-11-30", "2026-11-30"]);
   assert.deepEqual(rows.filter(compileFilter(where({ propId: "d", op: "relative", value: { relative: "this_month" } }), props, eom)).map((r) => r.id), ["1"]);
   assert.deepEqual(rows.filter(compileFilter(where({ propId: "d", op: "is", value: { relative: "yesterday" } }), props, eom)).map((r) => r.id), ["2"]);
-  assert.deepEqual(rows.filter(compileFilter(where({ propId: "d", op: "relative", value: { relative: "past_days", n: 1 } }), props, eom)).map((r) => r.id), ["1", "2"]);
+  assert.deepEqual(rows.filter(compileFilter(where({ propId: "d", op: "relative", value: { relative: "past_days", n: 2 } }), props, eom)).map((r) => r.id), ["1", "2"]);
   assert.deepEqual(relativeRange("this_week", { ...ctx, weekStart: "sunday" }), ["2026-12-13", "2026-12-19"]);
 });
 

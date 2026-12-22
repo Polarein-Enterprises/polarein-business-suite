@@ -42,11 +42,25 @@ async function allowed(email: string) {
   return (await hit(`login:${hashToken(email)}`, windowStart)) <= 5;
 }
 
-/** `email` must already be normalised and validated. */
-export async function issueSignInLink(email: string): Promise<SignInLinkResult> {
+/**
+ * `email` must already be normalised and validated. With `defer` (the public form), everything that depends on whether the
+ * address has an account happens after the reply, so the reply's timing says nothing; the answer is then "sent" for any address.
+ */
+export async function issueSignInLink(email: string, defer?: (task: () => Promise<unknown>) => void): Promise<SignInLinkResult> {
   if (!(await allowed(email))) return { status: "slow_down" };
   const origin = await appOrigin(); // APP_URL, never the request's Host header (src/server/app-url.ts)
   if (!origin) return { status: "no_origin" };
+  if (!defer) return send(email, origin);
+  // Development without a mailer says so (the link is in the server log), for any address.
+  if (process.env.NODE_ENV !== "production" && !emailReady(await signInMailConfig())) {
+    await send(email, origin);
+    return { status: "dev_log" };
+  }
+  defer(() => send(email, origin).catch((e) => console.error(`[pbs auth] sign-in link for ${email} failed: ${(e as Error).message}`)));
+  return { status: "sent" };
+}
+
+async function send(email: string, origin: string): Promise<SignInLinkResult> {
   const rows = await memberships(email);
   if (!rows.length) {
     if (process.env.NODE_ENV !== "production") console.info(`[pbs auth] no workspace for ${email}; no link sent.`);

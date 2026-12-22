@@ -340,9 +340,10 @@ async function toDrive(m: FileMove, file: typeof files.$inferSelect, who: Actor,
     }
   }
   const { linkId } = await linkDriveItem(who, driveId, deps);
-  if (file.pageId) await attachLinkToPage(linkId, file.pageId, who.workspaceId);
-  await mustStillEdit(who.id, file);
   await db.transaction(async (tx) => {
+    // Asked first: a person removed during the upload must not leave the link on the page.
+    await mustStillEdit(who.id, file);
+    if (file.pageId) await attachLinkToPage(linkId, file.pageId, who.workspaceId);
     const done = await tx.update(moves).set({ status: "done", bytesDone: st.size, finishedAt: new Date(), updatedAt: new Date() }).where(and(eq(moves.id, m.id), eq(moves.status, "running"))).returning({ id: moves.id });
     if (!done.length) throw new Cancelled(); // cancelled while we finished: roll back, cleanup trashes the Drive copy
     await tx.update(files).set({ storage: "drive", driveFileId: driveId, driveLinkId: linkId, storageKey: null }).where(eq(files.id, file.id));

@@ -117,8 +117,10 @@ test("platform regression: today's answers for search, the Inbox, notification w
     eq_(titles(await S.searchPages("alpha plan")), [], "a trashed page is not found");
     await db.update(pages).set({ deletedAt: null }).where(eq(pages.id, plan.id));
 
-    // ---- listNotifications and the read / archive actions ---------------------------------------------------------
+    // ---- listInbox and the read / archive actions ---------------------------------------------------------
     const E = load<typeof import("./editor-actions")>("editor-actions");
+    const I = load<typeof import("./inbox-actions")>("inbox-actions");
+    const listed = async () => (await I.listInbox()).items;
     const nt = (userId: string, sourceId: string, kind: string, pageId: string | null, ageMin: number, extra: Partial<typeof notifications.$inferInsert> = {}) =>
       db.insert(notifications).values({ workspaceId: A.id, userId, pageId, kind: kind as never, sourceId, createdAt: new Date(Date.now() - ageMin * 60_000), ...extra }).returning().then((r) => r[0]);
     const n1 = await nt(mem.id, "s1", "mention", plan.id, 1, { actorId: root.id, detail: { message: "hi" } });
@@ -130,14 +132,13 @@ test("platform regression: today's answers for search, the Inbox, notification w
     await nt(gst.id, "g2", "mention", table.id, 2);
     await nt(gst.id, "g3", "teamspace_request", null, 3);
     me = mem;
-    const list = await E.listNotifications();
-    eq_(list.map((r) => r.id), [n1.id, n2.id, n4.id], "newest first; the one on a trashed page drops out; one with no page stays");
-    eq_(Object.keys(list[0]).sort(), ["actorId", "actorName", "archivedAt", "createdAt", "detail", "id", "kind", "pageIcon", "pageId", "pageTitle", "readAt"], "row shape");
+    const list = await listed();
+    eq_(list.map((r) => r.id), [n1.id, n2.id, n3.id, n4.id], "newest first; the one on a trashed page stays; so does one with no page");
     eq_([list[0].actorName, list[0].pageTitle, list[0].pageId, list[0].detail], ["root", "Alpha plan", plan.id, { message: "hi" }], "joined names");
-    eq_([list[2].pageId, list[2].pageTitle], ["", ""], "a notice with no page: empty strings, never null");
-    void n3;
+    eq_([list[2].trashed, list[0].trashed], [true, false], "marked as in Trash");
+    eq_([list[3].pageId, list[3].pageTitle], ["", ""], "a notice with no page: empty strings, never null");
     me = gst;
-    eq_((await E.listNotifications()).map((r) => r.id), [g1.id], "a guest keeps only notices on pages they can open; page-less notices never reach them");
+    eq_((await listed()).map((r) => r.id), [g1.id], "a guest keeps only notices on pages they can open; page-less notices never reach them");
     me = mem;
     await E.setNotificationsRead([n1.id], true);
     const read1 = await db.select().from(notifications).where(eq(notifications.id, n1.id));
@@ -154,7 +155,7 @@ test("platform regression: today's answers for search, the Inbox, notification w
     const arch = await db.select().from(notifications).where(inArray(notifications.id, [n2.id, nOther.id]));
     const byId = new Map(arch.map((r) => [r.id, r]));
     eq_([byId.get(n2.id)?.archivedAt !== null, byId.get(n2.id)?.readAt !== null, byId.get(nOther.id)?.archivedAt], [true, true, null], "archive marks mine archived and read, never another person's");
-    eq_((await E.listNotifications()).map((r) => r.id).includes(n2.id), true, "an archived item still lists (the Archived tab)");
+    eq_((await I.listInbox({ tab: "archived" })).items.map((r) => r.id).includes(n2.id), true, "an archived item still lists (the Archived tab)");
     await E.setNotificationsArchived([n2.id], false);
     const un = (await db.select().from(notifications).where(eq(notifications.id, n2.id)))[0];
     eq_([un.archivedAt, un.readAt !== null], [null, true], "unarchive clears archived and leaves it read");

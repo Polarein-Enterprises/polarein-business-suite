@@ -29,6 +29,13 @@ export function meetingReveal(input: { isOwner: boolean; isAttendee: boolean; sh
   return { agenda: rows.some((r) => r.agenda), join_link: rows.some((r) => r.join_link), attendees: rows.some((r) => r.attendees) };
 }
 
+/**
+ * Whether the meeting's page body (the notes page) may be handed over. It holds the action items, the facts noted from the
+ * talk and the names of people in it; never the transcript lines, the agenda, the join link or the audio. A member loses it
+ * only when the action items were left out. A guest also needs the transcript and the names, since the facts come from them.
+ */
+export const bodyShown = (scope: Scope, reveal: Reveal, guest: boolean) => scope.action_items && (!guest || (scope.transcript && reveal.attendees));
+
 /** The highest level an organisation lets a client (guest) have; a guest's level is clipped to it. */
 export const capLevel = (l: Level | null, max: Level): Level | null => (l && !atLeast(max, l) ? max : l);
 
@@ -80,10 +87,12 @@ export type ContextType = "teamspace" | "page" | "client" | "calendar_event" | "
  * (users.role = guest) and never to a teamspace guest member. Teamspace: the member's role level capped at edit,
  * the member-default scope. Page or client: view, summary and action items. Calendar event and personal: nothing.
  */
-export function contextGrant(input: { type: ContextType; access: "follow" | "invitees_only"; guest: boolean; teamspaceRole?: TeamspaceRole | null; pageLevel?: Level | null }): { level: Level; scope: Scope } | null {
+export function contextGrant(input: { type: ContextType; access: "follow" | "invitees_only"; guest: boolean; teamspaceRole?: TeamspaceRole | null; memberLevel?: Level | null; pageLevel?: Level | null }): { level: Level; scope: Scope } | null {
   if (input.guest || input.access !== "follow") return null;
   if (input.type === "teamspace") {
-    const l = roleLevel(input.teamspaceRole);
+    let l = roleLevel(input.teamspaceRole);
+    // 7.6 AC-3: the teamspace's member level caps what its non-owners get from the role.
+    if (l && input.memberLevel && input.teamspaceRole !== "owner" && !atLeast(input.memberLevel, l)) l = input.memberLevel;
     return l ? { level: l === "full" ? "edit" : l, scope: MEMBER_DEFAULT } : null;
   }
   if ((input.type === "page" || input.type === "client") && input.pageLevel) return { level: "view", scope: CONTEXT_VIEW };
@@ -113,6 +122,7 @@ export function deleteAfterDate(endedAt: Date, days: number, timeZone: string): 
 /**
  * The daily reminder pass (spec Audio retention logic 2-3): a kept or due recording on or past its date becomes due;
  * it is reminded when never reminded or last reminded `reminderDays` or more ago. Audio is never deleted here.
+ * `ready`: the recording is finished, or failed and waiting with its audio.
  */
 export function reminderAction(r: { deleteAfter: string | null; deleteStatus: string; lastRemindedAt: Date | null; ready: boolean }, today: string, reminderDays: number, now: Date) {
   if (!r.ready || !r.deleteAfter || r.deleteStatus === "deleted" || r.deleteAfter > today) return { due: false, remind: false, first: false };

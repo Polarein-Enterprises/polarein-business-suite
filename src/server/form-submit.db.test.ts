@@ -114,7 +114,9 @@ test("against the database: forms per the PRD", { skip }, async () => {
     // Alert to "Tell these people", without the answers.
     const alerts = await db.select().from(notifications).where(eq(notifications.userId, tell.id));
     assert.equal(alerts.length, 1);
-    assert.ok(!JSON.stringify(alerts[0].detail).includes("Asha") && !JSON.stringify(alerts[0].detail).includes("Hello"));
+    assert.ok(!JSON.stringify(alerts[0]).includes("Asha") && !JSON.stringify(alerts[0]).includes("Hello"));
+    // SN-14: a "form" item on the table, not on the row, and unread ones for one form fold.
+    assert.deepEqual([alerts[0].kind, alerts[0].pageId, alerts[0].groupKey], ["form", form.databasePageId, `form:${form.id}`]);
     // Required question left empty; more than 5 files; a disguised type.
     assert.equal((await post(form.token, { [note.id]: "x" }, { ip: "198.51.100.2" })).status, 400);
     const six = Array.from({ length: 6 }, (_, i) => new File([PNG], `p${i}.png`, { type: "image/png" }));

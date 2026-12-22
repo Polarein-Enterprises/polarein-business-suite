@@ -71,6 +71,7 @@
     "sharedJoinLink": "shared the join link for {title}",
     "audioDue": "Audio from {title} is due for deletion",
     "audioDueHint": "Open the meeting to delete it or keep it longer.",
+    "audioFailedHint": "Not transcribed, so the audio is still kept: {days, plural, one {# day} other {# days}} old, {size} MB. Try again, or delete the audio.",
     "stopsSoon": "Your meeting will stop in 10 minutes",
     "stopsAt": "Meetings stop at {minutes} minutes. Stop and start again to keep recording.",
     "pausedStopped": "Your paused meeting was stopped after 30 minutes",

@@ -205,9 +205,22 @@ fetch_speech_models() (
   say "Speech models are in place in $dir."
 )
 
+# The Hinglish model (docker/stt-faster-whisper/hinglish-model.json) is converted from its original weights, in a
+# container that is removed again. Without it Hinglish meetings use large-v3-turbo, so a failure stops nothing.
+add_hinglish_model() (
+  umask 022
+  dir="$(speech_dir)/faster-whisper" src="$ROOT/docker/stt-faster-whisper"
+  [ -f "$src/hinglish-model.json" ] || exit 0
+  [ ! -f "$dir/hinglish/model.bin" ] || [ "$(sed -n 's/.*"revision": *"\([0-9a-f]*\)".*/\1/p' "$dir/hinglish/pbs-model.json" 2>/dev/null)" != "$(sed -n 's/.*"revision": *"\([0-9a-f]*\)".*/\1/p' "$src/hinglish-model.json")" ] || exit 0
+  image=$(sed -n 's/.*"image": *"\([^"]*\)".*/\1/p' "$src/hinglish-model.json")
+  say "Adding the Hinglish speech model: about 1.6 GB to download, 5 GB of free disk while it is converted, 1.6 GB kept."
+  mkdir -p "$dir" && docker run --rm -v "$src:/src:ro" -v "$dir:/out" "$image" python -I /src/install_hinglish.py /out </dev/null ||
+    say "The Hinglish model was not added: Hinglish meetings use large-v3-turbo. Try again: sudo deploy/polarein speech-models"
+)
+
 # Never fails the install or update that calls it.
 add_speech_models() {
-  fetch_speech_models || say "The speech models are not complete, so meetings cannot be transcribed yet. Everything else works. Try again: sudo deploy/polarein speech-models"
+  if fetch_speech_models; then add_hinglish_model; else say "The speech models are not complete, so meetings cannot be transcribed yet. Everything else works. Try again: sudo deploy/polarein speech-models"; fi
 }
 
 migrate() { dc run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts "$@" </dev/null; }
@@ -394,7 +407,7 @@ Nothing was restored or deleted."
   if dc up -d --no-build --force-recreate web collab caddy </dev/null && healthy; then
     say "Updated and healthy. $database"
     say "Backup from before the update: $DUMP"
-    speech_present || add_speech_models
+    if speech_present; then add_hinglish_model; else add_speech_models; fi
     return 0
   fi
 
@@ -472,7 +485,7 @@ main() {
       say ".env looks right."
       speech_present || say "Note: speech model files are missing in $(speech_dir), so meetings cannot be transcribed. Run: sudo deploy/polarein speech-models"
       ;;
-    speech-models) require_root; require_docker; env_check; fetch_speech_models || die "The speech models are not complete. Run the command again to continue." ;;
+    speech-models) require_root; require_docker; env_check; fetch_speech_models || die "The speech models are not complete. Run the command again to continue."; add_hinglish_model ;;
     setup-token) require_root; env_check; db_up; app_run pnpm exec tsx scripts/setup-token.ts "$@" ;;
     emergency-admin) require_root; env_check; db_up; app_run pnpm exec tsx scripts/emergency-admin.ts "$@" ;;
     backup) cmd_backup ;;

@@ -8,7 +8,7 @@ Marks: **Present** (built as the PRD says), **Built now** (was missing, built in
 | ID | PRD item | Mark | Where / note |
 |---|---|---|---|
 | MT-1 | Meetings section, Start at top, newest first, filters, Trash, Load more | Present | `list/MeetingsHome.tsx`. View simplified (Upcoming / Past tabs, 2 visible filters, the rest under More filters). Every PRD filter is still there: Type, Person, Project or client, Status, Mine / All. Trash link sits at the bottom of the list, as the PRD says. |
-| MT-2 | Live transcript and notepad side by side | Present | `live/LiveMeeting.tsx` |
+| MT-2 | Live transcript and notepad side by side | Different | Notepad while recording; the transcript is made after Stop (live text only with `MEETINGS_LIVE_TRANSCRIPT=1`). `live/LiveMeeting.tsx` |
 | MT-3 | Enhance merges notes with transcript, AI marked | Present | `meeting/Notes.tsx`; needs the Anthropic key to run |
 | MT-4 | Summary: key points, decisions, action items (plus title, TL;DR, open questions, follow-ups) | Present | `meeting/Summary.tsx` |
 | MT-5 | Templates per meeting type | Present | Settings, Organisation, Meetings |
@@ -106,3 +106,8 @@ Scheduling before a meeting is held, guests and clients as invitees, context mod
 - **Restart needed:** the max-length warning and the gateway gap live in the collab process.
 - **Not browser-tested yet.**
 - **Still open (consent wording, share to groups and the dead wrappers were closed on 21 Dec, see above):** "More filters" and "Link options" folds against the keep-all-visible rule; chunking for 2-hour meetings. 
+
+## 7.9: transcriber
+
+- faster-whisper with word times, temperature fallback, names as hints, overlap at cuts, a filter for invented lines, a clean-up pass before the notes with guards, optional Groq (off), nothing lost when a step fails (`src/server/meetings/pipeline.db.test.ts`, `audio-kept.db.test.ts`). See `ADMIN.md`, "Speech to text".
+- Tests use a fake engine, a fake voice separator and a fake Claude. Not done against a real meeting, a real Claude key or Groq.

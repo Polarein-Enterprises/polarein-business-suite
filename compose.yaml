@@ -72,6 +72,9 @@ services:
   collab:
     <<: *app
     command: ["pnpm", "exec", "tsx", "server/collab.ts"]
+    # The speech model runs in this container, one at a time: room for it, the voice separation and the collab server,
+    # and a ceiling so that it can never take the database down with it.
+    mem_limit: ${PBS_COLLAB_MEMORY:-6g}
     ports:
       - "${PBS_BIND:-127.0.0.1}:${PBS_COLLAB_PORT:-1234}:1234"
       - "${PBS_BIND:-127.0.0.1}:${PBS_REALTIME_PORT:-1235}:1235"

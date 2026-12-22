@@ -148,7 +148,7 @@ export async function previewTargets(previewer: CurrentUser, pageId: string) {
   if (!(await mayPreviewPage(previewer, pageId))) return { clients: [], companies: [] };
   const shares = await db.select({ userId: pageShares.userId, teamId: pageShares.teamId }).from(pageShares).where(and(eq(pageShares.pageId, pageId), or(isNull(pageShares.expiresAt), gt(pageShares.expiresAt, new Date()))));
   const teamIds = shares.map((x) => x.teamId).filter((x): x is string => Boolean(x));
-  const viaTeam = teamIds.length ? await db.select({ userId: teamMembers.userId }).from(teamMembers).where(inArray(teamMembers.teamId, teamIds)) : [];
+  const viaTeam = teamIds.length ? await db.select({ userId: teamMembers.userId }).from(teamMembers).innerJoin(schema.teams, eq(schema.teams.id, teamMembers.teamId)).where(and(inArray(teamMembers.teamId, teamIds), eq(schema.teams.kind, "clients"))) : [];
   const ids = [...new Set([...shares.map((x) => x.userId).filter((x): x is string => Boolean(x)), ...viaTeam.map((x) => x.userId)])];
   const [clients, companies] = await Promise.all([
     ids.length

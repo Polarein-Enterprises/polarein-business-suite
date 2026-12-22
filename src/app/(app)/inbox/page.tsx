@@ -1,6 +1,7 @@
 import { getTranslations } from "next-intl/server";
 import { InboxList } from "@/components/editor/InboxList";
 import { listInbox } from "@/server/inbox-actions";
+import { getCurrentUser } from "@/server/session";
 
 export async function generateMetadata() {
   const t = await getTranslations("workspace.inboxPage");
@@ -9,10 +10,10 @@ export async function generateMetadata() {
 
 /** 7.7 Inbox (docs/inbox-design.md): mentions, comments, things sent to me, reminders and meeting alerts. */
 export default async function InboxPage() {
-  const items = await listInbox();
+  const user = await getCurrentUser();
   return (
     <div className="max-w-3xl">
-      <InboxList items={items.map((i) => ({ ...i, createdAt: i.createdAt.toISOString(), readAt: i.readAt?.toISOString() ?? null, archivedAt: i.archivedAt?.toISOString() ?? null }))} />
+      <InboxList initial={await listInbox()} userId={user.id} />
     </div>
   );
 }

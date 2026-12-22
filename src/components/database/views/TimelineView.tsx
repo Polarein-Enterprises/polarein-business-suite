@@ -73,14 +73,15 @@ export function TimelineView(v: ViewProps) {
   const writable = Boolean(!ro && startProp?.type === "date");
   const { link, peek } = useRowOpen(v);
   const rows = allRows(state);
-  const today = useMemo(() => todayIn(), []);
+  const tz = state.data.timeZone;
+  const today = useMemo(() => todayIn(tz), [tz]);
   const scroller = useRef<HTMLDivElement>(null);
 
   const spans = useMemo(() => {
     const m = new Map<string, { start: string; end: string }>();
     if (!startProp) return m;
     for (const r of rows) {
-      const s = timelineSpan(r, startProp, endProp);
+      const s = timelineSpan(r, startProp, endProp, tz);
       if (s) m.set(r.id, s);
     }
     return m;

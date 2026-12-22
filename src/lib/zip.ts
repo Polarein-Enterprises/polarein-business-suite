@@ -8,19 +8,20 @@ export type ZipEntry = { name: string; data: Uint8Array };
 const MAX_ENTRIES = 5000;
 const MAX_TOTAL = 200 * 1024 * 1024;
 
-export function makeZip(entries: ZipEntry[]): Uint8Array {
+/** `store`: no compression, for bytes that are read again at once. */
+export function makeZip(entries: ZipEntry[], { store = false } = {}): Uint8Array {
   const local: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
   for (const e of entries) {
     const name = Buffer.from(e.name, "utf8");
-    const packed = deflateRawSync(e.data);
+    const packed = store ? Buffer.from(e.data) : deflateRawSync(e.data);
     const crc = crc32(e.data);
     const head = Buffer.alloc(30);
     head.writeUInt32LE(0x04034b50, 0);
     head.writeUInt16LE(20, 4);
     head.writeUInt16LE(0x0800, 6); // UTF-8 names
-    head.writeUInt16LE(8, 8); // deflate
+    head.writeUInt16LE(store ? 0 : 8, 8); // stored or deflate
     head.writeUInt32LE(0x00210000, 10); // 1980-01-01 00:00
     head.writeUInt32LE(crc, 14);
     head.writeUInt32LE(packed.length, 18);
@@ -58,6 +59,8 @@ export function readZip(bytes: Uint8Array, limits: { maxEntries?: number; maxTot
     }
   if (end < 0) throw new Error("This isn't a .zip file.");
   const count = buf.readUInt16LE(end + 10);
+  // Zip64 has a second end record that other unpackers would follow and this reader doesn't.
+  if (count === 0xffff || buf.readUInt32LE(end + 12) === 0xffffffff || buf.readUInt32LE(end + 16) === 0xffffffff || (end >= 20 && buf.readUInt32LE(end - 20) === 0x07064b50)) throw new Error("This .zip is damaged or uses zip64, which can't be imported.");
   if (count > maxEntries) throw new Error("This .zip has too many files.");
   // Central directory first: sizes and ratio are checked before anything is unpacked.
   let p = buf.readUInt32LE(end + 16);
@@ -84,6 +87,8 @@ export function readZip(bytes: Uint8Array, limits: { maxEntries?: number; maxTot
     if (total > maxTotal) throw new Error("This .zip is too large once unpacked.");
     heads.push({ name, method, packedSize, size, at });
   }
+  // The directory must end where the end record starts: other unpackers read every entry there, whatever the count says.
+  if (p !== end) throw new Error("This .zip is damaged.");
   if (total > maxRatio * Math.max(packed, 1)) throw new Error("This .zip unpacks to far more than its size, so it can't be imported.");
   // Each entry may unpack only to its declared size, so a lying directory can't get past the limits above.
   return heads.map(({ name, method, packedSize, size, at }) => {

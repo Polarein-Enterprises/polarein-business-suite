@@ -9,10 +9,11 @@ import * as Y from "yjs";
 import { isClient } from "@/lib/access";
 import { deriveClientState, needsOf } from "@/lib/client-doc";
 import { db, schema } from "./db";
+import { teamIdsOf } from "./meetings/core";
 import type { CurrentUser } from "./session";
 
 const NIL = "00000000-0000-0000-0000-000000000000";
-const { pageShares, pages, users, teamMembers, viewShares, clientViewScopes, databaseViews } = schema;
+const { pageShares, pages, users, viewShares, clientViewScopes, databaseViews } = schema;
 
 export type ClientNav = {
   pages: { id: string; title: string; iconEmoji: string | null; sharedBy: string | null; sharedAt: string }[];
@@ -23,7 +24,7 @@ export type ClientNav = {
 /** The client's shares as a plain list. For anyone who is not a client: nothing. */
 export async function listClientNav(user: CurrentUser): Promise<ClientNav> {
   if (!isClient(user)) return { pages: [], views: [] };
-  const teamIds = (await db.select({ id: teamMembers.teamId }).from(teamMembers).where(eq(teamMembers.userId, user.id))).map((t) => t.id);
+  const teamIds = await teamIdsOf(user.id); // clients groups only, for a guest
   const live = (col: typeof pageShares.expiresAt | typeof viewShares.expiresAt) => or(isNull(col), gt(col, new Date()));
   const [shares, vshares] = await Promise.all([
     db
@@ -71,7 +72,7 @@ export async function listClientNav(user: CurrentUser): Promise<ClientNav> {
  */
 export async function clientPeople(user: CurrentUser) {
   const nav = await listClientNav(user);
-  const teamIds = (await db.select({ id: teamMembers.teamId }).from(teamMembers).where(eq(teamMembers.userId, user.id))).map((t) => t.id);
+  const teamIds = await teamIdsOf(user.id); // clients groups only, for a guest
   const sharers = await db
     .select({ by: pageShares.createdBy })
     .from(pageShares)

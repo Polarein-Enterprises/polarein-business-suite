@@ -11,7 +11,7 @@ import { z } from "zod";
 import { fallbackContent, planErrors, planToContent, type NoteBlock } from "../../lib/meetings/enhance";
 import { NOTE_KINDS, pickNoteKind, type NoteKind } from "../../lib/meetings/notes";
 import { enhanceRetryDelay } from "../../lib/meetings/enhance";
-import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, PROMPT_VERSION, systemBlocks, transcriptLines, type MeetingFacts } from "../../lib/meetings/prompt";
+import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, PROMPT_VERSION, systemBlocks, transcriptLines, type MeetingFacts, markUntraced, UNCLEAR_BELOW } from "../../lib/meetings/prompt";
 import { mergeNotes, splitParts, withRetries } from "../../lib/meetings/parts";
 import { notesBlocks } from "../../lib/meetings/notes-page";
 import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
@@ -20,10 +20,12 @@ import type { Prop } from "../../lib/props/types";
 import { setChecks } from "../../lib/meetings/action-blocks";
 import { appendBlocks, withDoc, type AppendBlock } from "../collab-append";
 import { db, schema } from "../db";
-import { loadProps, nextRowNumbers, recompute } from "../table-engine";
+import { loadProps, nextRowNumbers, recompute, lockRows } from "../table-engine";
 import { aiConfigured, callTool, ClaudeError, type ClaudeUsage } from "./ai";
 import { hiddenPropIds } from "../hidden-props";
 import { adminIds, enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
+import { cleanTranscript } from "./cleanup";
+import { homeUnder } from "../page-tree";
 
 const { teamspaces, meetings, meetingAttendees, meetingNotes, meetingSummaries, meetingActionItems, meetingTaskTargets, meetingTemplates, transcripts, transcriptSegments, pages, users } = schema;
 const uuid = z.uuid();
@@ -55,13 +57,13 @@ async function contextFor(meetingId: string, kindOverride?: string | null) {
   ]);
   const segs = transcript
     ? await db
-        .select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, label: transcriptSegments.speakerLabel, text: transcriptSegments.text })
+        .select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, label: transcriptSegments.speakerLabel, text: transcriptSegments.text, confidence: transcriptSegments.confidence, edited: transcriptSegments.editedBy })
         .from(transcriptSegments)
         .where(and(eq(transcriptSegments.transcriptId, transcript.id), eq(transcriptSegments.isSuppressed, false)))
         .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id))
     : [];
   const owners = new Map(attendees.filter((a) => a.speakerLabel).map((a) => [a.speakerLabel!, a.displayName]));
-  const promptSegs = segs.map((s) => ({ id: s.id, startMs: s.startMs, endMs: s.endMs, speaker: speakerName(s.label, owners, m.mode, owner?.name), text: s.text }));
+  const promptSegs = segs.map((s) => ({ id: s.id, startMs: s.startMs, endMs: s.endMs, speaker: speakerName(s.label, owners, m.mode, owner?.name), text: s.text, unclear: !s.edited && s.confidence !== null && s.confidence < UNCLEAR_BELOW }));
   const lines = transcriptLines(promptSegs);
   // The linked page's title, unless it sits under a restricted page (salary tables) or the owner can't see it.
   const linked = m.linkedPageId && owner ? await pageLevel(owner, m.linkedPageId) : null;
@@ -145,6 +147,8 @@ export async function runSummary(summaryId: string, attempt: number) {
   const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, s.meetingId));
   // Wait for the transcript (transcription after Stop, gap repair) up to WAIT_FOR_REPAIRS_MS after the request, then go with what there is.
   if (t && t.status !== "ready" && Date.now() - s.createdAt.getTime() < WAIT_FOR_REPAIRS_MS) throw new RetryLater(5000, false);
+  // Tidy the engine's text first (fillers, punctuation, misheard names); the notes are written from the result.
+  await cleanTranscript(s.meetingId).catch((e) => console.warn("[meetings] clean-up failed:", (e as Error).message.slice(0, 160)));
   // The transcript is final here: no real speech and no typed notes means no AI call, just the quiet "too short" state.
   const pre = await contextFor(s.meetingId, s.noteKind);
   if (pre.speechMs < 30_000 && !pre.notes.some((x) => x.n.plainText.trim())) {
@@ -177,7 +181,8 @@ export async function runSummary(summaryId: string, attempt: number) {
         }),
       );
     }
-    const parsed = mergeNotes(results.map((r) => r.parsed));
+    const merged = mergeNotes(results.map((r) => r.parsed));
+    const parsed = ctx.segs.length && !ctx.noteTexts.some((n) => n.text?.trim()) ? markUntraced(merged) : merged;
     const usage: ClaudeUsage = { input_tokens: results.reduce((n, r) => n + (r.usage.input_tokens ?? 0), 0), output_tokens: results.reduce((n, r) => n + (r.usage.output_tokens ?? 0), 0), cache_read_input_tokens: results.reduce((n, r) => n + (r.usage.cache_read_input_tokens ?? 0), 0) };
     await saveSummary(s, ctx, parsed, usage);
     await writeNotesPage(s.meetingId, ctx, parsed);
@@ -623,6 +628,7 @@ export async function sendActionItems(user: User, meetingId: string, itemIds: st
   for (const itemId of z.array(z.uuid()).max(100).parse(itemIds)) {
     try {
       const out = await db.transaction(async (tx) => {
+        await lockRows(tx, user.workspaceId);
         const [item] = await tx.select().from(meetingActionItems).where(and(eq(meetingActionItems.id, itemId), eq(meetingActionItems.meetingId, meetingId))).for("update");
         if (!item) throw new MeetingError("NOT_FOUND", "This action item is gone.");
         if (item.status === "sent") return { rowId: item.taskRowId ?? undefined, item, fresh: false };
@@ -652,7 +658,7 @@ export async function sendActionItems(user: User, meetingId: string, itemIds: st
         const [rowNumber] = await nextRowNumbers(tx as never, target.tableId, 1);
         const [row] = await tx
           .insert(pages)
-          .values({ workspaceId: user.workspaceId, teamspaceId: table.teamspaceId, ownerId: table.ownerId, parentId: target.tableId, title: titleProp?.type === "title" ? titleText : "", props: cells, position: generateKeyBetween(last?.p ?? null, null), rowNumber, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
+          .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx as never, target.tableId)), parentId: target.tableId, title: titleProp?.type === "title" ? titleText : "", props: cells, position: generateKeyBetween(last?.p ?? null, null), rowNumber, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
           .returning({ id: pages.id });
         await recompute(tx as never, { id: target.tableId, workspaceId: user.workspaceId }, [row.id]);
         await tx.update(meetingActionItems).set({ status: "sent", taskRowId: row.id, taskTargetId: target.id, sentBy: user.id, sentAt: new Date(), sendError: null, updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));

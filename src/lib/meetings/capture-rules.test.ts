@@ -37,3 +37,46 @@ test("a refused piece stays on the device, and the recovery message says so", ()
   assert.equal(mayDeleteLocal(sendVerdict(200, true)), true);
   assert.match(meetingsText.recover.late, /still saved on this device/);
 });
+
+test("M5: refused pieces become one file per recording and channel, in order", async () => {
+  const { pieceFiles } = await import("./capture-rules");
+  const p = (channel: string, seq: number, text: string) => ({ recordingId: "abcdefgh-1", channel, seq, startMs: seq * 1000, durationMs: 1000, blob: new Blob([text], { type: "audio/webm" }) });
+  const files = pieceFiles([p("tab", 0, "t"), p("mic", 1, "B"), p("mic", 0, "A")]);
+  assert.deepEqual(files.map((f) => f.name).sort(), ["recording-abcdefgh-mic-0.webm", "recording-abcdefgh-tab-0.webm"]);
+  assert.equal(await files.find((f) => f.name.includes("mic"))!.blob.text(), "AB");
+});
+
+// The fixtures are MediaRecorder output of Chromium (fake microphone, 10 s pieces): the first piece and a later one.
+for (const type of ["webm", "mp4"]) {
+  test(`N4: refused ${type} pieces download as a file that opens, with the recorder's first piece in front`, async () => {
+    const { readFileSync, mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+    const { execFileSync } = await import("node:child_process");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const { pieceFiles } = await import("./capture-rules");
+    const blob = (name: string) => new Blob([new Uint8Array(readFileSync(path.join(import.meta.dirname, "fixtures", name)))], { type: `audio/${type}` });
+    const base = { recordingId: "abcdefgh-1", channel: "mic", durationMs: 10_000, session: 0 };
+    // The first piece reached the server long ago; only the late one did not.
+    const files = pieceFiles([{ ...base, seq: 0, startMs: 0, sent: true, blob: blob(`recorder-first.${type}`) }, { ...base, seq: 6, startMs: 60_000, blob: blob(`recorder-late.${type}`) }]);
+    assert.equal(files.length, 1);
+    const dir = mkdtempSync(path.join(tmpdir(), "pbs-n4-"));
+    try {
+      const file = path.join(dir, files[0].name);
+      writeFileSync(file, new Uint8Array(await files[0].blob.arrayBuffer()));
+      const wav = path.join(dir, "out.wav");
+      execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-xerror", "-i", file, "-ac", "1", "-ar", "16000", wav]);
+      assert.ok(readFileSync(wav).length > 4 * 32_000, "seconds of audio");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("N4: nothing unsent, nothing to download; each recorder start is its own file", async () => {
+  const { pieceFiles } = await import("./capture-rules");
+  const p = (seq: number, session: number, sent: boolean, text: string) => ({ recordingId: "abcdefgh-1", channel: "mic", seq, session, sent, startMs: seq * 1000, durationMs: 1000, blob: new Blob([text], { type: "audio/webm" }) });
+  assert.deepEqual(pieceFiles([p(0, 0, true, "A"), p(3, 3, true, "B")]), []);
+  const files = pieceFiles([p(0, 0, true, "H"), p(2, 0, false, "a"), p(3, 3, true, "J"), p(4, 3, false, "b")]);
+  assert.deepEqual(await Promise.all(files.map((f) => f.blob.text())), ["Ha", "Jb"]);
+  assert.equal(new Set(files.map((f) => f.name)).size, 2);
+});

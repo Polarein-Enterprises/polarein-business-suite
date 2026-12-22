@@ -40,7 +40,8 @@ export function WorkloadView(v: ViewProps) {
   const stored: WSpec = spec.workload ?? { unit: "day", weeks: 2, capacity: {} };
   const setW = (patch: Partial<WSpec>) => setSpec({ workload: { ...stored, ...patch } });
 
-  const today = useMemo(() => todayIn(), []);
+  const tz = v.state.data.timeZone;
+  const today = useMemo(() => todayIn(tz), [tz]);
   const [page, setPage] = useState(0);
   const start = addDays(w.unit === "day" ? today : weekStartDay(today, "monday"), page * w.weeks * 7);
   const cols = useMemo(() => workloadColumns(start, w.unit, w.weeks, w.weekends), [start, w.unit, w.weeks, w.weekends]);
@@ -71,10 +72,10 @@ export function WorkloadView(v: ViewProps) {
   const lanes = useMemo(() => {
     const names = new Map(people.map((p) => [p.id, p.name]));
     const label = (k: string) => (k === UNASSIGNED ? t("workload.unassigned") : (names.get(k) ?? t("workload.former")));
-    return bucketWorkload(rows ?? [], w, cols)
+    return bucketWorkload(rows ?? [], w, cols, tz)
       .map((l) => ({ ...l, label: label(l.key) }))
       .sort((a, b) => (a.key === UNASSIGNED ? 1 : b.key === UNASSIGNED ? -1 : a.label.localeCompare(b.label)));
-  }, [rows, w, cols, people, t]);
+  }, [rows, w, cols, people, t, tz]);
 
   const { link, peek } = useRowOpen(v);
   const [openCell, setOpenCell] = useState<string | null>(null);

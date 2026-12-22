@@ -284,7 +284,7 @@ export function Transcript(p: Props) {
                   )}
                   {s.edited && !isEditing && prefs.edits ? (
                     <span className="mt-0.5 flex items-center gap-2 text-xs text-ink-3">
-                      {t("edited")}
+                      <span title={s.original ?? undefined}>{t("edited")}</span>
                       {p.canEdit ? <button type="button" onClick={() => void undo(s)} className="rounded-xs hover:text-ink hover:underline">{t("undo")}</button> : null}
                     </span>
                   ) : null}

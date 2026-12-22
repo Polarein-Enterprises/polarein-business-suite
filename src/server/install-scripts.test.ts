@@ -16,6 +16,7 @@ echo "$*" >> "$S/log"
 get() { cat "$S/$1" 2>/dev/null || echo "$2"; }
 case "$*" in
   "compose version") ;;
+  run*"/src/install_hinglish.py /out") [ -z "$FAIL_CONVERT" ] || exit 1 ;;
   "tag pbs-dedicated:prev pbs-dedicated:latest") echo old > "$S/latest" ;;
   tag*) ;;
   inspect*|"image inspect"*) echo sha256:old ;;
@@ -381,4 +382,27 @@ test("speech models: wrong content is not kept; no space downloads nothing; a fa
   const u = s.run("polarein", ["update"], { FAIL_DOWNLOAD: "1" });
   assert.equal(u.code, 0, u.out);
   assert.match(u.out, /Try again/);
+});
+
+test("speech models: the Hinglish model is converted in a throw-away container from a pinned revision; a failure stops nothing", () => {
+  const cfg = JSON.parse(readFileSync("docker/stt-faster-whisper/hinglish-model.json", "utf8"));
+  assert.match(cfg.revision, /^[0-9a-f]{40}$/);
+  for (const [name, digest] of Object.entries(cfg.files)) assert.match(digest as string, /^[0-9a-f]{64}$/, name);
+  for (const p of [...cfg.packages, cfg.torch.package]) assert.match(p, /==/);
+
+  const s = installed();
+  fakeSpeech(s);
+  cpSync(join(process.cwd(), "docker/stt-faster-whisper"), s.at("docker/stt-faster-whisper"), { recursive: true });
+  assert.equal(s.run("polarein", ["speech-models"]).code, 0);
+  assert.match(s.log(), new RegExp(`^run --rm -v .*stt-faster-whisper:/src:ro -v .*/faster-whisper:/out ${cfg.image} python -I /src/install_hinglish.py /out$`, "m"));
+  const failed = s.run("polarein", ["speech-models"], { FAIL_CONVERT: "1" });
+  assert.equal(failed.code, 0, failed.out);
+  assert.match(failed.out, /Hinglish meetings use large-v3-turbo/);
+
+  mkdirSync(s.at("zz models/faster-whisper/hinglish"), { recursive: true });
+  writeFileSync(s.at("zz models/faster-whisper/hinglish/model.bin"), "x");
+  writeFileSync(s.at("zz models/faster-whisper/hinglish/pbs-model.json"), JSON.stringify({ revision: cfg.revision }));
+  s.clear();
+  assert.equal(s.run("polarein", ["speech-models"]).code, 0);
+  assert.doesNotMatch(s.log(), /install_hinglish/);
 });

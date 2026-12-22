@@ -11,13 +11,19 @@ import { pauseToken } from "./api/auth";
 import { db, schema } from "./db";
 import { revokeGoogleConnection } from "./google/connection";
 import { revokeGrantsWhere } from "./mcp/grants";
+import { tellTokenPaused } from "./notify/events";
 
 export async function handleUserRemoved(workspaceId: string, userId: string, f: typeof fetch = fetch): Promise<void> {
   await revokeGoogleConnection(workspaceId, userId, f).catch((e) => console.error("[user-removed] google", e instanceof Error ? e.message : e));
   await revokeGrantsWhere(workspaceId, "user_removed", userId).catch((e) => console.error("[user-removed] mcp", e instanceof Error ? e.message : e));
   await (async () => {
     const tokens = await db.select({ id: schema.apiTokens.id, name: schema.apiTokens.name }).from(schema.apiTokens).where(and(eq(schema.apiTokens.workspaceId, workspaceId), eq(schema.apiTokens.ownerId, userId), eq(schema.apiTokens.status, "active")));
-    for (const t of tokens) await pauseToken(t.id, workspaceId, t.name, "The owner is no longer an active member.");
+    if (!tokens.length) return;
+    const [person] = await db.select({ name: schema.users.name }).from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.workspaceId, workspaceId)));
+    for (const t of tokens) {
+      await pauseToken(t.id, workspaceId, t.name, "The owner is no longer an active member.");
+      await tellTokenPaused(workspaceId, { id: userId, name: person?.name ?? "" }, t);
+    }
   })().catch((e) => console.error("[user-removed] api tokens", e instanceof Error ? e.message : e));
   await db.execute(sql`select pg_notify('pbs_access_changed', ${userId})`).catch((e) => console.error("[user-removed] notify", e instanceof Error ? e.message : e));
 }

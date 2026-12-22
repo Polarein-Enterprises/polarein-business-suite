@@ -68,7 +68,7 @@ export function FilterEditor({ props, people, filter, onChange, disabled }: { pr
     >
       <RP.Trigger asChild>
         <Button size="sm" variant="ghost" icon={<IconFilter size={14} />} disabled={disabled} className={cx(n && activeTrigger)}>
-          {t("filter.button")}{n ? <span className="num opacity-75">{n}</span> : null}
+          <span className="max-sm:sr-only">{t("filter.button")}</span>{n ? <span className="num opacity-75">{n}</span> : null}
         </Button>
       </RP.Trigger>
       <RP.Portal>

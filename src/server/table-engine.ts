@@ -22,12 +22,12 @@ import type { Prop, PropConfig, Row } from "@/lib/props/types";
 import { deriveTitle, isDerived, parseTemplate, primaryOf } from "@/lib/title";
 import { calculate, compileFilter, type ViewCtx } from "@/lib/views/apply";
 import type { FilterGroup } from "@/lib/views/spec";
-import type { db as Db } from "./db";
+import { AppError } from "./app-error";
 import { autoSnapshot } from "./table-versions";
-import { schema } from "./db";
+import { db, schema } from "./db";
 
-const { pages, databaseProps, users, rowLinks, objectLinks, teamspaces, pageShares } = schema;
-type Tx = Parameters<Parameters<typeof Db.transaction>[0]>[0] | typeof Db;
+const { pages, databaseProps, users, rowLinks, objectLinks, teamspaces, pageShares, workspaces } = schema;
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
 export type Computed = Record<string, unknown>;
 /**
  * Rows a relation links to from a row, and the columns of the table it points at (3C). `hidden`: how many linked
@@ -35,7 +35,7 @@ export type Computed = Record<string, unknown>;
  */
 export type RelCtx = { rows(relPropId: string, rowId: string): Row[]; props(relPropId: string): Prop[]; hidden?(relPropId: string, rowId: string): number };
 /** `deferred`: the columns evaluated on read, never stored (see onReadIds); default: the volatile formulas. */
-export type EngineCtx = { people: Map<string, { name: string; email: string }>; now: Date; rel?: RelCtx; deferred?: Set<string> };
+export type EngineCtx = { people: Map<string, { name: string; email: string }>; now: Date; rel?: RelCtx; deferred?: Set<string>; /** The workspace's zone, for formulas and rollup filters. */ timeZone?: string };
 
 const isFormula = (p: Prop) => p.type === "formula" && Boolean(p.config?.formula?.ast) && !p.config.formula!.error;
 const isRollup = (p: Prop) => p.type === "rollup" && Boolean(p.config?.rollup?.relationPropId && p.config.rollup.targetPropId);
@@ -139,7 +139,7 @@ export function computeRow(row: Row, props: Prop[], ctx: EngineCtx, only?: Set<s
     }
     let v: unknown;
     try {
-      v = evaluate(p.config.formula!.ast, { row: live, props, people: ctx.people, now: ctx.now, ...(rel ? { related: (id: string) => rel.rows(id, row.id), relatedProps: (id: string) => rel.props(id) } : {}) });
+      v = evaluate(p.config.formula!.ast, { row: live, props, people: ctx.people, now: ctx.now, tz: ctx.timeZone, ...(rel ? { related: (id: string) => rel.rows(id, row.id), relatedProps: (id: string) => rel.props(id) } : {}) });
     } catch (e) {
       v = { error: (e as Error).message };
     }
@@ -206,7 +206,8 @@ export async function withRelated<P extends Pick<Prop, "type" | "config">>(tx: T
 
 export async function engineCtx(tx: Tx, workspaceId: string): Promise<EngineCtx> {
   const people = await tx.select({ id: users.id, name: users.name, email: users.email }).from(users).where(eq(users.workspaceId, workspaceId));
-  return { people: new Map(people.map((p) => [p.id, { name: p.name, email: p.email }])), now: new Date() };
+  const [ws] = await tx.select({ tz: sql<string | null>`${workspaces.settings} ->> 'workspace.timezone'` }).from(workspaces).where(eq(workspaces.id, workspaceId));
+  return { people: new Map(people.map((p) => [p.id, { name: p.name, email: p.email }])), now: new Date(), timeZone: ws?.tz || undefined };
 }
 
 const CHUNK = 1000;
@@ -221,6 +222,71 @@ const toRow = (r: RowRec): Row => ({
   meta: { createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, editedAt: r.editedAt?.toISOString() ?? null, editedBy: r.editedBy, number: r.number },
 });
 
+/** PRD TB-1: a table holds at most this many rows. */
+export const MAX_ROWS = 50_000;
+
+/**
+ * Writers of one organisation's table rows take turns, so a stored total is never computed from values another
+ * transaction is about to change (TB-15) and two new rows never take the same number. Call it first in a
+ * transaction that writes rows, before any row is locked: then no two writers can wait for each other. Held until
+ * commit; taking it again is free.
+ *
+ * THE RULE (src/server/lock-order.test.ts reads the source for it): a transaction that writes rows — page rows, their
+ * props/computed, row_links, row numbers — takes this lock before it writes or locks any row. Order of locks:
+ * page-tree (lockAndFindLoop), then this one, then the workspaces row (`for key share` / the purge's `for update`),
+ * then rows. So writeRow (7.9) must call lockRows first and only then `select ... from workspaces ... for key share`:
+ * the trash purge holds this lock while it asks for that row `for update`.
+ */
+export async function lockRows(tx: Tx, workspaceId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`table-rows:${workspaceId}`}, 0))`);
+}
+
+/**
+ * Values are cleaned before the lock. Call this after lockRows: if one of their columns was retyped or deleted meanwhile,
+ * the write is refused, so a Number column never gets text.
+ */
+export async function sameTypes(tx: Tx, props: { id: string; name: string; type: string }[]) {
+  if (!props.length) return;
+  const now = new Map((await tx.select({ id: databaseProps.id, type: databaseProps.type }).from(databaseProps).where(inArray(databaseProps.id, props.map((p) => p.id)))).map((p) => [p.id, p.type as string]));
+  const changed = props.find((p) => now.get(p.id) !== p.type);
+  if (changed) throw new AppError("CONFLICT", `The column ${changed.name} just changed. Try again.`);
+}
+
+/**
+ * A column change, a recalculation it causes, or a version restore rewrites rows without anybody editing them: no alerts,
+ * webhooks or workflows for that (7.9). Call at the end of such a transaction: it takes back the "row updated" events the
+ * outbox trigger made in it (`at` is the transaction's own time). Rows that leave or come back still have their events.
+ */
+export async function quietRows(tx: Tx, workspaceId: string) {
+  await tx.execute(sql`delete from outbox_events where done_at is null and at = now() and batch_id is null and kind = 'row.updated' and workspace_id = ${workspaceId}`);
+}
+
+/** Events held back while a table was being worked on were read with these columns half done: they are not judged on them. */
+export async function forgetColumns(tx: Tx, tableId: string, columns: string[], cells: boolean) {
+  for (const c of columns) {
+    const cell = cells ? sql` #- array['props', ${c}::text]` : sql``;
+    await tx.execute(sql`update outbox_events set before = before #- array['computed', ${c}::text]${cell}, after = after #- array['computed', ${c}::text]${cell} where done_at is null and table_id = ${tableId}`);
+  }
+}
+
+/** Above this many rows, a change to a whole column runs in pieces so that others can write in between. */
+export const BIG_TABLE_ROWS = 2000;
+const PIECE = 500;
+
+export async function isBigTable(tx: Tx, tableId: string) {
+  return (await tx.select({ id: pages.id }).from(pages).where(eq(pages.parentId, tableId)).limit(1).offset(BIG_TABLE_ROWS)).length > 0;
+}
+
+/** Runs `fn` over a table's rows, PIECE at a time, each piece a transaction of its own under the row lock. */
+export async function inRowPieces(database: { id: string; workspaceId: string }, fn: (tx: Tx, rowIds: string[]) => Promise<unknown>) {
+  const ids = (await db.select({ id: pages.id }).from(pages).where(eq(pages.parentId, database.id)).orderBy(pages.id)).map((r) => r.id);
+  for (let i = 0; i < ids.length; i += PIECE)
+    await db.transaction(async (tx) => {
+      await lockRows(tx, database.workspaceId);
+      await fn(tx, ids.slice(i, i + PIECE));
+    });
+}
+
 /**
  * Recomputes stored formula and rollup results. `rowIds` null: every live row (backfill). `changed`: the columns
  * that changed (only what is downstream of them is evaluated); null: everything. Writes only rows whose computed
@@ -229,6 +295,8 @@ const toRow = (r: RowRec): Row => ({
  */
 export async function recompute(tx: Tx, database: { id: string; workspaceId: string }, rowIds: string[] | null, changed: string[] | null = null, hops = 0): Promise<{ id: string; computed: Computed }[]> {
   if (rowIds && !rowIds.length) return [];
+  // Backstop for callers that didn't take it first. Read committed: what follows sees every finished write.
+  if (!hops) await lockRows(tx, database.workspaceId);
   const props = await loadProps(tx, database.id);
   const dirty = changed ? downstream(props, changed) : null;
   const todo = props.filter((p) => (isFormula(p) || isRollup(p)) && (!dirty || dirty.has(p.id)));
@@ -426,14 +494,14 @@ export async function narrowerAccess(tx: Tx, hostId: string, targetId: string): 
   if (host[0].teamspace_id !== target[0].teamspace_id || (!host[0].teamspace_id && host[0].owner_id !== target[0].owner_id)) return true;
   const [shares, [restrictedRow]] = await Promise.all([
     tx
-      .select({ pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level, workspaceWide: pageShares.workspaceWide, parentId: pages.parentId })
+      .select({ pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, teamId: pageShares.teamId, level: pageShares.level, workspaceWide: pageShares.workspaceWide, parentId: pages.parentId })
       .from(pageShares)
       .innerJoin(pages, eq(pages.id, pageShares.pageId))
       .where(or(inArray(pageShares.pageId, chain.map((c) => c.id)), and(eq(pages.parentId, hostId), isNull(pages.deletedAt)))),
     tx.select({ id: pages.id }).from(pages).where(and(eq(pages.parentId, targetId), eq(pages.accessRestricted, true), isNull(pages.deletedAt))).limit(1),
   ]);
   if (restrictedRow) return true;
-  const principal = (s: { userId: string | null; teamspaceId: string | null; workspaceWide?: boolean }) => (s.workspaceWide ? "ws" : s.userId ? `user:${s.userId}` : `ts:${s.teamspaceId}`);
+  const principal = (s: { userId: string | null; teamspaceId: string | null; teamId: string | null; workspaceWide?: boolean }) => (s.workspaceWide ? "ws" : s.userId ? `user:${s.userId}` : s.teamId ? `team:${s.teamId}` : `ts:${s.teamspaceId}`);
   const levels = (nodes: Node[]) =>
     principalLevels(nodes.map((c, i) => ({ id: c.id, restricted: c.access_restricted, isRow: nodes[i + 1]?.kind === "database", shares: shares.filter((s) => s.pageId === c.id).map((s) => ({ principal: principal(s), level: s.level as Level })) })));
   const h = levels(host);
@@ -466,7 +534,8 @@ export async function withOnRead<R extends Row>(tx: Tx, tableId: string, rows: R
   const deferred = await onReadIds(tx, tableId, props);
   if (!deferred.size) return rows;
   const relIds = [...new Set(props.filter((p) => deferred.has(p.id)).flatMap((p) => crossRels(p, props)))];
-  const full: EngineCtx = { ...ctx, deferred, ...(relIds.length ? { rel: await loadRelCtx(tx, await withRelated(tx, props), relIds, rows.map((r) => r.id), allowed) } : {}) };
+  const zone = ctx.timeZone ?? (await tx.select({ tz: sql<string | null>`${workspaces.settings} ->> 'workspace.timezone'` }).from(pages).innerJoin(workspaces, eq(workspaces.id, pages.workspaceId)).where(eq(pages.id, tableId)))[0]?.tz ?? undefined;
+  const full: EngineCtx = { ...ctx, timeZone: zone, deferred, ...(relIds.length ? { rel: await loadRelCtx(tx, await withRelated(tx, props), relIds, rows.map((r) => r.id), allowed) } : {}) };
   const order = formulaOrder(props);
   return rows.map((r) => ({ ...r, computed: computeRow(r, props, full, undefined, order, "volatile") }));
 }
@@ -488,7 +557,7 @@ function counted(p: Prop, linked: Row[], targetProps: Prop[], ctx: EngineCtx) {
   const r = p.config.rollup!;
   let names = peopleNames.get(ctx.people);
   if (!names) peopleNames.set(ctx.people, (names = new Map([...ctx.people].map(([id, u]) => [id, u.name]))));
-  const vctx: ViewCtx = { me: "", timeZone: "Asia/Kolkata", weekStart: "monday", now: ctx.now, people: names };
+  const vctx: ViewCtx = { me: "", timeZone: ctx.timeZone ?? "Asia/Kolkata", weekStart: "monday", now: ctx.now, people: names };
   let rows = linked;
   if (r.filter && (r.filter as FilterGroup).children?.length) {
     let f = filters.get(r);
@@ -640,14 +709,18 @@ export function crossCycleMessage(tables: TableProps, path: string[], names: Map
  * created under a table, a title change): gives a new row its number and recomputes its formulas. A page that
  * isn't a table row is left alone, so callers can call it for any page.
  */
-export async function rowWritten(tx: Tx, pageId: string) {
-  const [row] = await tx
-    .select({ id: pages.id, number: pages.rowNumber, parentId: pages.parentId, workspaceId: pages.workspaceId, parentKind: sql<string | null>`(select kind from pages p where p.id = "pages"."parent_id")` })
-    .from(pages)
-    .where(eq(pages.id, pageId));
-  if (!row?.parentId || row.parentKind !== "database") return;
-  if (row.number === null) await tx.update(pages).set({ rowNumber: (await nextRowNumbers(tx, row.parentId, 1))[0] }).where(eq(pages.id, row.id));
-  await recompute(tx, { id: row.parentId, workspaceId: row.workspaceId }, [row.id]);
+export async function rowWritten(db: Tx, pageId: string) {
+  // Its own transaction (a savepoint inside one), so the lock holds over the number and the recompute.
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ id: pages.id, number: pages.rowNumber, parentId: pages.parentId, workspaceId: pages.workspaceId, parentKind: sql<string | null>`(select kind from pages p where p.id = "pages"."parent_id")` })
+      .from(pages)
+      .where(eq(pages.id, pageId));
+    if (!row?.parentId || row.parentKind !== "database") return;
+    await lockRows(tx, row.workspaceId);
+    if (row.number === null) await tx.update(pages).set({ rowNumber: (await nextRowNumbers(tx, row.parentId, 1))[0] }).where(eq(pages.id, row.id));
+    await recompute(tx, { id: row.parentId, workspaceId: row.workspaceId }, [row.id]);
+  });
 }
 
 /** The ids among `pageIds` that are tables. */
@@ -713,11 +786,21 @@ export async function rowsChanged(tx: Tx, rowIds: string[]) {
   for (const [id, t] of byTable) await recompute(tx, { id, workspaceId: t.workspaceId }, t.ids);
 }
 
-/** Next free row numbers in a table (unique ID property), `n` of them. Call inside the inserting transaction. */
+/**
+ * `n` new row numbers in a table (unique ID property). Call inside the inserting transaction. pages.row_counter keeps
+ * the last one handed out, so a number is never used twice, even after its row is deleted for good. Every new row
+ * comes through here, so this is also where a full table refuses.
+ */
 export async function nextRowNumbers(tx: Tx, databaseId: string, n: number): Promise<number[]> {
-  const [r] = await tx.select({ max: sql<number | null>`max(${pages.rowNumber})` }).from(pages).where(eq(pages.parentId, databaseId));
-  const start = (r?.max ?? 0) + 1;
-  return Array.from({ length: n }, (_, i) => start + i);
+  const [table] = await tx.select({ workspaceId: pages.workspaceId }).from(pages).where(eq(pages.id, databaseId));
+  if (table) await lockRows(tx, table.workspaceId);
+  const [live] = await tx.select({ n: sql<number>`count(*)::int` }).from(pages).where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt)));
+  if (live.n + n > MAX_ROWS) throw new AppError("LIMIT", "This table is full.");
+  // Raw SQL so the table page isn't marked as edited. greatest(): rows that came with numbers of their own (copy, restore).
+  const [r] = await tx.execute<{ last: number }>(sql`
+    update pages set row_counter = greatest(coalesce(row_counter, 0), (select coalesce(max(row_number), 0) from pages where parent_id = ${databaseId})) + ${n}
+    where id = ${databaseId} returning row_counter as last`);
+  return Array.from({ length: n }, (_, i) => Number(r.last) - n + 1 + i);
 }
 
 /* ---------- bulk add rows from people (workspace-plan §2.2) ---------- */
@@ -796,6 +879,6 @@ export async function previewFormula(tx: Tx, rowId: string, selfId: string, text
   if (!c.ast) return { error: c.errors[0]?.message ?? "Type a formula." };
   const relIds = [...new Set([...c.deps.filter((d) => props.find((x) => x.id === d)?.type === "relation"), ...crossReads(c.ast).map(([r]) => r)])];
   const rel = relIds.length ? await loadRelCtx(tx, props, relIds, [rowId], allowed) : undefined;
-  const v = evaluate(c.ast, { row: toRow(rec), props, people: ctx.people, now: ctx.now, ...(rel ? { related: (id: string) => rel.rows(id, rowId), relatedProps: (id: string) => rel.props(id) } : {}) });
+  const v = evaluate(c.ast, { row: toRow(rec), props, people: ctx.people, now: ctx.now, tz: ctx.timeZone, ...(rel ? { related: (id: string) => rel.rows(id, rowId), relatedProps: (id: string) => rel.props(id) } : {}) });
   return typeof v === "object" && v !== null && !Array.isArray(v) && "error" in v ? { error: (v as { error: string }).error } : { value: storable(v) };
 }

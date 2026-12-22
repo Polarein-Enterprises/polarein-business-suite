@@ -12,7 +12,7 @@ import { db, schema } from "./db";
 import { insertInlineDatabase } from "./inline-table";
 import { AppError, requirePage } from "./pages";
 import { getCurrentUser } from "./session";
-import { tableNotify } from "./table-engine";
+import { tableNotify, lockRows } from "./table-engine";
 import { inlineChildren } from "./subtable";
 
 const { pages, databaseProps, databaseViews } = schema;
@@ -48,6 +48,7 @@ export async function ensureRowTable(input: { rowId: string; propId?: string }):
     }
     const blockId = crypto.randomUUID();
     const made = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
       const r = await insertInlineDatabase(tx, {
         host: row,
         userId: user.id,

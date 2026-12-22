@@ -208,7 +208,7 @@ export function FormsDialog({
               {f.name || t("untitled")}
             </button>
           ))}
-          {!readOnly ? (
+          {!readOnly && active ? (
             <Button size="sm" variant="ghost" icon={<IconPlus size={13} />} disabled={pending} onClick={createNew} className="mb-1">
               {t("new")}
             </Button>

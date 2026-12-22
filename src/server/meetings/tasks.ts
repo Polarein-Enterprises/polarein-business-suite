@@ -13,9 +13,10 @@ import { cleanValue } from "../../lib/props/registry";
 import type { Prop } from "../../lib/props/types";
 import { appendBlocks } from "../collab-append";
 import { db, schema } from "../db";
-import { loadProps, nextRowNumbers, recompute } from "../table-engine";
+import { loadProps, nextRowNumbers, recompute, lockRows } from "../table-engine";
 import { aiConfigured, callTool } from "./ai";
 import { MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type Tx, type User } from "./core";
+import { homeUnder } from "../page-tree";
 
 const { meetings, meetingActionItems, pages, users, teamspaces, teamspaceMembers, teamspaceTaskTables, pageOrigins, databaseProps, transcriptSegments } = schema;
 const uuid = z.uuid();
@@ -235,7 +236,7 @@ async function insertRow(tx: Tx, p: { item: ItemRow; table: TaskTable; tableRow:
   const [rowNumber] = await nextRowNumbers(tx as never, table.tableId, 1);
   const [row] = await tx
     .insert(pages)
-    .values({ workspaceId: meeting.workspaceId, teamspaceId: p.tableRow.teamspaceId, ownerId: p.tableRow.ownerId, parentId: table.tableId, title: titleProp?.type === "title" ? text : "", props: cells, position: generateKeyBetween(last?.p ?? null, null), rowNumber, createdBy: p.creatorId, lastEditedBy: p.creatorId, lastEditedAt: new Date() })
+    .values({ workspaceId: meeting.workspaceId, ...(await homeUnder(tx as never, table.tableId)), parentId: table.tableId, title: titleProp?.type === "title" ? text : "", props: cells, position: generateKeyBetween(last?.p ?? null, null), rowNumber, createdBy: p.creatorId, lastEditedBy: p.creatorId, lastEditedAt: new Date() })
     .returning({ id: pages.id });
   await recompute(tx as never, { id: table.tableId, workspaceId: meeting.workspaceId }, [row.id]);
   await tx.insert(pageOrigins).values({ pageId: row.id, source: "meeting", sourceId: meeting.id, sourceItemId: item.id, createdOn: dayIn(new Date(), meeting.timeZone) });
@@ -304,6 +305,7 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
       const [tableRow] = await db.select({ id: pages.id, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId }).from(pages).where(eq(pages.id, table.tableId));
       const props = await loadProps(db as never, table.tableId);
       const out = await db.transaction(async (tx) => {
+        await lockRows(tx, user.workspaceId);
         const [item] = await tx.select().from(meetingActionItems).where(and(eq(meetingActionItems.id, req.id), eq(meetingActionItems.meetingId, meetingId))).for("update");
         if (!item) throw new MeetingError("NOT_FOUND", "This action item is gone.");
         if (item.status === "sent") return { rowId: item.taskRowId ?? undefined, fresh: false as const, item };
@@ -381,6 +383,7 @@ export async function acceptSuggestion(user: User, itemId: string) {
   const props = await loadProps(db as never, table.tableId);
   const meeting = await factsOf(i.meetingId);
   const out = await db.transaction(async (tx) => {
+    await lockRows(tx, user.workspaceId);
     const [item] = await tx.select().from(meetingActionItems).where(eq(meetingActionItems.id, i.id)).for("update");
     if (item.status === "sent") return { rowId: item.taskRowId ?? undefined, fresh: false as const, item };
     if (item.status !== "suggested") throw new MeetingError("NOT_FOUND", "This suggestion was already handled.");

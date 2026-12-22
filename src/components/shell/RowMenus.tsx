@@ -120,7 +120,7 @@ export function TeamspaceMenuItems({ P, ts, isAdmin, href, showProgress, onRenam
         <IconLink size={15} /> {t("copyLink")}
       </P.Item>
       {ts.canManagePeople ? (
-        <P.Item className={itemClass} onSelect={() => router.push(`/t/${ts.id}`)}>
+        <P.Item className={itemClass} onSelect={() => router.push(`/t/${ts.id}?add=members`)}>
           <IconUserPlus size={15} /> {t("addMembers")}
         </P.Item>
       ) : null}

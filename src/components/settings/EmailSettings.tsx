@@ -155,7 +155,7 @@ function SentMail({ rows }: { rows: OutboxRow[] }) {
                 onClick={() => setOpen(open === r.id ? null : r.id)}
                 className="-mx-2 flex h-(--row-list) items-center gap-3 rounded-sm px-2 text-left transition-colors hover:bg-hover aria-expanded:bg-active min-[768px]:h-9"
               >
-                <span className={cx("w-14 shrink-0 text-xs font-medium", r.status === "failed" ? "text-danger-ink" : "text-ink-3")}>{r.status === "sent" ? t("sent") : r.status === "logged" ? t("logged") : t("failed")}</span>
+                <span className={cx("w-14 shrink-0 text-xs font-medium", r.status === "failed" ? "text-danger-ink" : "text-ink-3")}>{r.status === "sent" ? t("sent") : r.status === "logged" ? t("logged") : r.status === "sending" ? t("sending") : t("failed")}</span>
                 <span className="min-w-0 flex-1 truncate text-sm text-ink">{r.subject}</span>
                 <span className="max-w-56 truncate text-sm text-ink-2 max-[639px]:hidden">{r.to}</span>
                 <span className="num shrink-0 text-sm text-ink-3" suppressHydrationWarning>

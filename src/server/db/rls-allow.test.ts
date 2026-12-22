@@ -13,6 +13,7 @@ const ALLOWED: Record<string, [calls: number, why: string]> = {
   "src/server/api/auth.ts": [1, "whose API token is this"],
   "src/server/auth-actions.ts": [2, "using a sign-in link; creating an organisation"],
   "src/server/auth.ts": [7, "sessions (they belong to an email); the switcher's names and member counts"],
+  "src/server/connectors/webhooks-in.ts": [1, "whose incoming webhook address is this"],
   "src/server/dashboard-actions.ts": [2, "refuses another organisation's table or view, so it must see them"],
   "src/server/database-actions.ts": [1, "refuses a rollup target that is some other table's column, so it must see them all"],
   "src/server/files.ts": [1, "the switcher shows the logos of my other organisations"],

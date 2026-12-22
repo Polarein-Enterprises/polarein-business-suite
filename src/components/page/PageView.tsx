@@ -303,9 +303,16 @@ function PageViewInner({
       <div className="mx-auto flex max-w-[720px] flex-col gap-4">
         <h1 className="text-page-title font-bold">{page.title || t("untitled")}</h1>
         <p className="text-base text-ink-2">{t("inTrash")}</p>
-        <Button variant="primary" className="w-fit" onClick={() => start(async () => void (await restorePage(page.id), router.refresh()))}>
+        <Button variant="primary" className="w-fit" onClick={() =>
+            start(async () => {
+              const r = await restorePage(page.id);
+              if (!r.ok) show(r.error);
+              router.refresh();
+            })
+          }>
           {t("restore")}
         </Button>
+        <UndoStatus status={status} toast />
       </div>
     );
 

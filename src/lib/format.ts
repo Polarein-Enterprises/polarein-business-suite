@@ -12,6 +12,8 @@ type Choice<K extends keyof typeof CHOICES> = (typeof CHOICES)[K][number][0];
 export type UserLocale = {
   language: string;
   timeZone?: string;
+  /** The workspace's own zone, for "today" as the firm counts it (set for signed-in screens). */
+  firmTimeZone?: string;
   dateFormat?: Choice<"tables.dateFormat">;
   timeFormat?: Choice<"tables.timeFormat">;
   weekStart?: Choice<"tables.weekStart">;

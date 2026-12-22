@@ -82,6 +82,13 @@ async function markAccepted(q: Q, inv: Invitation) {
   await auditInvitation(q, inv, "accepted", inv.userId);
 }
 
+/** Opening an organisation from the switcher accepts its invitation (only its own, and only while it is still good). */
+export const acceptInvitationHere = (email: string, workspaceId: string) =>
+  asSystem(() => db.transaction(async (tx) => {
+    const rows = await tx.select().from(invitations).where(and(eq(invitations.email, email), eq(invitations.workspaceId, workspaceId), eq(invitations.status, "pending"))).for("update");
+    for (const inv of rows) if (effectiveStatus(inv, new Date()) !== "expired") await markAccepted(tx, inv);
+  }));
+
 /**
  * Has this person used THIS organisation since the invitation (a page viewed or edited, or a welcome step)? Only
  * what happened here counts, so a refusal built on it says nothing about an account elsewhere.

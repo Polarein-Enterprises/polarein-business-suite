@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { areaMessages } from "@/i18n/request";
 import { validateAuthorizeParams } from "@/lib/mcp/oauth-params";
@@ -29,18 +28,13 @@ async function authorizeCard({ searchParams }: Props) {
   const sp = await searchParams;
   const origin = oauthOrigin((await headers()).get("host"));
   if (!origin) return <Notice kind="bad" />;
-  // Never redirect until the client and the exact redirect_uri are known to match what was registered.
+  // The client and the exact redirect_uri must match what was registered.
   const rawClient = typeof sp.client_id === "string" ? sp.client_id : "", rawRedirect = typeof sp.redirect_uri === "string" ? sp.redirect_uri : "";
   const client = await getClient(rawClient);
   if (!client || !redirectMatches(client.redirectUris, rawRedirect)) return <Notice kind="bad" />;
   const v = validateAuthorizeParams(sp, mcpResource(origin));
-  if (!v.ok) {
-    const u = new URL(rawRedirect);
-    u.searchParams.set("error", v.error);
-    u.searchParams.set("iss", origin);
-    if (typeof sp.state === "string" && sp.state.length <= 512 && !/[\x00-\x1f\x7f]/.test(sp.state)) u.searchParams.set("state", sp.state);
-    redirect(u.toString());
-  }
+  // Never a redirect for a bad request: anyone can register an app, so it would send people anywhere with no screen in between.
+  if (!v.ok) return <Notice kind="bad" />;
   const user = await getSignedInUser();
   if (!user) {
     // After sign-in, /login sends the person back to this exact request.

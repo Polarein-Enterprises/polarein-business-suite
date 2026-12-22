@@ -191,6 +191,7 @@ function ShareRow({ r, cap, busy, onLevel, onScope, onEnds, onRemove, onPreview 
             </label>
             {r.guest ? <Button size="sm" variant="ghost" onClick={onPreview}>{t("viewAs", { name: r.name })}</Button> : null}
           </span>
+          {r.shareAgain ? <p className="text-xs text-warning-ink">{t("shareAgain")}</p> : null}
           {r.guest && r.scope.audio ? <p className="text-xs text-warning-ink">{t("audioNote")}</p> : null}
         </fieldset>
       ) : null}

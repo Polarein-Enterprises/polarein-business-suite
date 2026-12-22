@@ -7,11 +7,36 @@
   "next": "Next",
   "cancel": "Cancel",
   "openRowsIn": "Open rows in",
-  "openIn": { "side": "Side peek", "center": "Centre peek", "full": "Full page" },
+  "openIn": {
+    "side": "Side peek",
+    "center": "Centre peek",
+    "full": "Full page"
+  },
   "loadMore": "Load more",
   "moreCount": "({count} more)",
-  "month": { "1": "Jan", "2": "Feb", "3": "Mar", "4": "Apr", "5": "May", "6": "Jun", "7": "Jul", "8": "Aug", "9": "Sep", "10": "Oct", "11": "Nov", "12": "Dec" },
-  "weekday": { "0": "Sun", "1": "Mon", "2": "Tue", "3": "Wed", "4": "Thu", "5": "Fri", "6": "Sat" },
+  "month": {
+    "1": "Jan",
+    "2": "Feb",
+    "3": "Mar",
+    "4": "Apr",
+    "5": "May",
+    "6": "Jun",
+    "7": "Jul",
+    "8": "Aug",
+    "9": "Sep",
+    "10": "Oct",
+    "11": "Nov",
+    "12": "Dec"
+  },
+  "weekday": {
+    "0": "Sun",
+    "1": "Mon",
+    "2": "Tue",
+    "3": "Wed",
+    "4": "Thu",
+    "5": "Fri",
+    "6": "Sat"
+  },
   "date": {
     "day": "{day} {month} {year}",
     "dayMonth": "{day} {month}",
@@ -19,7 +44,14 @@
     "quarterYear": "Q{quarter} {year}",
     "weekOf": "Week of {day}"
   },
-  "bucket": { "relative": "Relative", "day": "Day", "week": "Week", "month": "Month", "quarter": "Quarter", "year": "Year" },
+  "bucket": {
+    "relative": "Relative",
+    "day": "Day",
+    "week": "Week",
+    "month": "Month",
+    "quarter": "Quarter",
+    "year": "Year"
+  },
   "group": {
     "today": "Today",
     "tomorrow": "Tomorrow",
@@ -131,7 +163,11 @@
     "exactDate": "Exact date",
     "dateValue": "Date value",
     "days": "Number of days",
-    "statusGroup": { "todo": "To-do", "in_progress": "In progress", "complete": "Complete" },
+    "statusGroup": {
+      "todo": "To-do",
+      "in_progress": "In progress",
+      "complete": "Complete"
+    },
     "relative": {
       "today": "Today",
       "tomorrow": "Tomorrow",
@@ -258,7 +294,9 @@
     "grouping": "Grouping this board…",
     "needsGroup": "A board needs a status, select, multi-select, person or checkbox property to make its columns. Add one, then group by it.",
     "draggable": "draggable card",
-    "move": "Move {name}"
+    "move": "Move {name}",
+    "columnTotal": "Column total",
+    "columnMenu": "Column total: {name}"
   },
   "calendar": {
     "span": "Calendar span",
@@ -313,7 +351,10 @@
     "field": "Field",
     "chooseColumn": "Choose a column…"
   },
-  "actionBar": { "label": "Table actions", "more": "More table actions" },
+  "actionBar": {
+    "label": "Table actions",
+    "more": "More table actions"
+  },
   "bulk": {
     "rows": "{count, plural, one {{count} row} other {{count} rows}}",
     "cellsFailed": "{count, plural, one {{count} cell couldn't be changed: {error}} other {{count} cells couldn't be changed: {error}}}",
@@ -334,7 +375,8 @@
     "addsOne": "Adds to what the row already has.",
     "setsOne": "Sets the value on the row.",
     "addsMany": "Adds to what each of the {count} rows already has.",
-    "setsMany": "Sets the value on all {count} rows."
+    "setsMany": "Sets the value on all {count} rows.",
+    "move": "Move to table"
   },
   "table": {
     "changeFailed": "Couldn't change {name}: {error}",
@@ -398,7 +440,11 @@
     "wrapAll": "Wrap all",
     "gridLines": "Grid lines",
     "rowHeight": "Row height: {height}",
-    "height": { "compact": "compact", "default": "default", "tall": "tall" },
+    "height": {
+      "compact": "compact",
+      "default": "default",
+      "tall": "tall"
+    },
     "exportCsv": "Export CSV",
     "sortableColumn": "sortable column",
     "resize": "Resize {name}",
@@ -467,7 +513,11 @@
     "capacityDay": "Capacity per day ({unit}; default {count})"
   },
   "dashboard": {
-    "kind": { "view": "Linked view", "chart": "Chart", "kpi": "Number" },
+    "kind": {
+      "view": "Linked view",
+      "chart": "Chart",
+      "kpi": "Number"
+    },
     "noAccess": "No access",
     "breadcrumb": "Breadcrumb",
     "untitled": "Untitled dashboard",
@@ -501,9 +551,21 @@
     "movedTo": "Moved to {place}"
   },
   "templates": {
-    "section": { "page": "Page templates", "table": "Table templates", "component": "Components" },
-    "filter": { "all": "All", "page": "Pages", "table": "Tables", "component": "Components" },
-    "kind": { "page": "page", "table": "table" },
+    "section": {
+      "page": "Page templates",
+      "table": "Table templates",
+      "component": "Components"
+    },
+    "filter": {
+      "all": "All",
+      "page": "Pages",
+      "table": "Tables",
+      "component": "Components"
+    },
+    "kind": {
+      "page": "page",
+      "table": "table"
+    },
     "noneSaved": "No saved templates yet. Save a page or table as a template from its ⋯ menu.",
     "search": "Search templates",
     "show": "Show",
@@ -541,5 +603,25 @@
     "description": "Description",
     "deleteTitle": "Delete template?",
     "deleteDescription": "“{name}” will be deleted for everyone. Pages and tables made from it stay. This can't be undone."
+  },
+  "trashRows": {
+    "title": "{count, plural, one {Move {count} row to Trash?} other {Move {count} rows to Trash?}}",
+    "subItems": "{count, plural, one {Also delete {count} sub-item?} other {Also delete {count} sub-items?}}",
+    "cancel": "Cancel",
+    "confirm": "Move to Trash",
+    "keep": "Keep sub-items",
+    "also": "{count, plural, one {Delete sub-item too} other {Delete sub-items too}}"
+  },
+  "moveRows": {
+    "title": "{count, plural, one {Move {count} row to another table} other {Move {count} rows to another table}}",
+    "table": "Table",
+    "choose": "Choose a table…",
+    "untitled": "Untitled",
+    "cancel": "Cancel",
+    "move": "Move",
+    "lost": "These values will be lost. Links are removed too.",
+    "lostField": "{count, plural, one {{name}: {count} row} other {{name}: {count} rows}}",
+    "kept": "Kept: {names}",
+    "subItems": "{count, plural, one {{count} sub-item moves too.} other {{count} sub-items move too.}}"
   }
 }

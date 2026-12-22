@@ -10,12 +10,12 @@
 import { z } from "zod";
 import { capStream, TooLargeError } from "@/lib/forms";
 import { MAX_IMPORT_BYTES } from "@/lib/import-types";
-import { checkImportDuplicates, importIntoNewTables, importIntoTable, previewSheets } from "@/server/import-actions";
+import { checkImportDuplicates, importIntoNewTables, importIntoTable, previewSheets, type ImportOptions } from "@/server/import-actions";
 import { resolveHome } from "@/server/page-data";
 import { AppError, requirePage } from "@/server/pages";
 import { assertSameOrigin } from "@/server/assert-origin";
 import { getCurrentUser } from "@/server/session";
-import { parseSpreadsheetBuffer, SpreadsheetError } from "@/server/spreadsheet";
+import { parseSpreadsheetBuffer, SpreadsheetBusy, SpreadsheetError } from "@/server/spreadsheet";
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION: 400, CONFLICT: 409, LIMIT: 413 } as const;
@@ -82,7 +82,8 @@ export async function POST(request: Request) {
       return fail(400, "The import settings couldn't be read.");
     }
 
-    const sheets = await parseSpreadsheetBuffer(file.name, new Uint8Array(await file.arrayBuffer()));
+    const header = (config as { header?: unknown } | null)?.header !== false; // "First line is headers"
+    const sheets = await parseSpreadsheetBuffer(file.name, new Uint8Array(await file.arrayBuffer()), { header, who: { org: user.workspaceId } });
     if (!sheets.length) return fail(400, "No sheets or rows found in that file.");
 
     if (op === "parse") {
@@ -90,10 +91,34 @@ export async function POST(request: Request) {
       return Response.json({ sheets: previewSheets(sheets, order) });
     }
     if (op === "check") return Response.json(await checkImportDuplicates(user, table!, sheets, config));
-    const result = table ? await importIntoTable(user, table, sheets, config) : await importIntoNewTables(user, home!, parentId, sheets, config);
-    return Response.json(result, { status: 201 });
+    const run = (o: ImportOptions) => (table ? importIntoTable(user, table, sheets, config, o) : importIntoNewTables(user, home!, parentId, sheets, config, o));
+    if (url.searchParams.get("progress") !== "1") return Response.json(await run({ cancelled: () => request.signal.aborted }), { status: 201 });
+    // TB-12: a progress bar. One JSON object a line: { done, total } per batch, then { result } or { error }.
+    let gone = false;
+    const stream = new ReadableStream({
+      async start(c) {
+        const send = (line: object) => {
+          try {
+            c.enqueue(new TextEncoder().encode(`${JSON.stringify(line)}\n`));
+          } catch {
+            gone = true; // the person closed the dialog
+          }
+        };
+        try {
+          send({ result: await run({ onProgress: (done, total) => send({ done, total }), cancelled: () => gone || request.signal.aborted }) });
+        } catch (e) {
+          if (!(e instanceof AppError || e instanceof z.ZodError)) console.error(e);
+          send({ error: e instanceof AppError ? e.message : e instanceof z.ZodError ? (e.issues[0]?.message ?? "Check the import settings and try again.") : "The import failed. Try again." });
+        }
+        if (!gone) c.close();
+      },
+      cancel() {
+        gone = true;
+      },
+    });
+    return new Response(stream, { status: 201, headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
   } catch (e) {
-    if (e instanceof SpreadsheetError) return fail(400, e.message);
+    if (e instanceof SpreadsheetError) return fail(e instanceof SpreadsheetBusy ? 503 : 400, e.message);
     if (e instanceof AppError) return fail(STATUS[e.code], e.message);
     if (e instanceof z.ZodError) return fail(400, e.issues[0]?.message ?? "Check the import settings and try again.");
     throw e;

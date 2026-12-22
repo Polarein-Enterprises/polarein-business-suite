@@ -20,10 +20,12 @@ const readable = (p?: string) => {
 export const diarizationAvailable = (env = process.env) => readable(env.SHERPA_SEGMENTATION_MODEL) && readable(env.SHERPA_EMBEDDING_MODEL);
 
 /** Speaker turns for a 16 kHz mono WAV. `numSpeakers` -1 (default): the clustering threshold decides. */
-export async function diarize(wav: string, durationMs: number, numSpeakers = -1, threshold = process.env.SHERPA_CLUSTER_THRESHOLD ?? '0.5'): Promise<Turn[]> {
+export async function diarize(wav: string, durationMs: number, numSpeakers = -1, threshold = process.env.SHERPA_CLUSTER_THRESHOLD ?? '0.5', signal?: AbortSignal): Promise<Turn[]> {
   const script = process.env.PBS_DIARIZE_CLI ?? path.join(process.cwd(), 'server/stt/diarize-cli.cjs');
   const { stdout } = await exec(process.execPath, [script, wav, process.env.SHERPA_SEGMENTATION_MODEL!, process.env.SHERPA_EMBEDDING_MODEL!, String(numSpeakers), String(threshold)], {
     timeout: 120_000 + durationMs * 2,
+    killSignal: 'SIGKILL',
+    signal,
     maxBuffer: 16 * 1024 * 1024,
   });
   return JSON.parse(stdout);

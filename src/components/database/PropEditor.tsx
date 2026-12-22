@@ -15,6 +15,7 @@ import { IconClose, IconPencil, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { CELL_REGISTRY, control, Row, useColorOptions } from "./cell-registry";
 import { FormulaEditor } from "./FormulaEditor";
+import { ApiTokenNotice } from "./ApiTokenNotice";
 import { HideFromRow } from "./HideFromRow";
 import { useCreatedText, useLibrary } from "./option-library";
 
@@ -201,6 +202,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
             {renameNoticeLines(impactWarn.impact).map((l) => (
               <li key={l}>{l}</li>
             ))}
+            <ApiTokenNotice impact={impactWarn.impact} />
           </ul>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={() => setImpactWarn(null)}>

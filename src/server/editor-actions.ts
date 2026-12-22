@@ -3,12 +3,13 @@
  * Data the page editor needs from the server: who I am, who can be @mentioned, which pages, and
  * the inbox's read/unread switches (WS-7).
  */
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { isClient } from "@/lib/access";
+import { clientPeople } from "./client-shell";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "./db";
-import { isClient } from "@/lib/access";
-import { getPage, getSidebar, pageLevels } from "./pages";
+import { getPage, getSidebar } from "./pages";
 import { getCurrentUser } from "./session";
 
 /**
@@ -17,6 +18,8 @@ import { getCurrentUser } from "./session";
  */
 export async function getEditorDirectory() {
   const user = await getCurrentUser();
+  // 7.6 AC-14: a client gets only the people they already meet (who shared with them, comment authors), never the staff list.
+  if (isClient(user)) return { me: { id: user.id, name: user.name }, people: (await clientPeople(user)).map((p) => ({ ...p, email: "" })), pages: [] };
   const { people, pages } = await getSidebar(user);
   return {
     me: { id: user.id, name: user.name },
@@ -33,26 +36,6 @@ export async function getPageTitles(ids: string[]) {
   const { pages } = await getSidebar(await getCurrentUser());
   const want = new Set(v);
   return Object.fromEntries(pages.filter((p) => want.has(p.id)).map((p) => [p.id, { title: p.title, iconEmoji: p.iconEmoji }]));
-}
-
-/** My Inbox, newest first, archived ones included (the Archived tab); notifications on deleted pages drop out. */
-export async function listNotifications() {
-  const user = await getCurrentUser();
-  const n = schema.notifications;
-  const rows = await db
-    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${schema.pages.title}, '')`, pageIcon: schema.pages.iconEmoji, actorId: n.actorId, actorName: schema.users.name, detail: n.detail })
-    .from(n)
-    .leftJoin(schema.pages, eq(schema.pages.id, n.pageId))
-    .leftJoin(schema.users, eq(schema.users.id, n.actorId))
-    .where(and(eq(n.userId, user.id), isNull(schema.pages.deletedAt)))
-    .orderBy(desc(n.createdAt))
-    .limit(200);
-  if (!isClient(user)) return rows;
-  // 7.6: a client keeps only the items whose page they can still open (a share may have ended since). One batched check.
-  const ids = [...new Set(rows.map((r) => r.pageId).filter(Boolean))]; // a notice with no page (a teamspace request) never reaches a client
-  const pg = ids.length ? await db.select({ id: schema.pages.id, parentId: schema.pages.parentId, teamspaceId: schema.pages.teamspaceId, ownerId: schema.pages.ownerId, kind: schema.pages.kind, accessRestricted: schema.pages.accessRestricted }).from(schema.pages).where(inArray(schema.pages.id, ids)) : [];
-  const levels = await pageLevels(user, pg);
-  return rows.filter((r) => r.pageId && levels.get(r.pageId));
 }
 
 const ids = z.array(z.uuid()).max(500);

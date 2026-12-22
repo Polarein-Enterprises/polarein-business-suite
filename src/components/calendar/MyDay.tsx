@@ -46,7 +46,7 @@ export function MyDay({ data }: Props) {
       <AgendaList groups={groups} timeZone={data.timeZone} nowMs={nowMs} onOpen={onOpen} />
       {empty ? (
         <p className="mt-2 flex flex-wrap gap-x-4 text-sm">
-          {data.hasGoogle ? null : <a className="text-accent hover:underline" href="/api/connections/google?return=/my-day">{t("connect")}</a>}
+          {data.hasGoogle ? null : <a data-google-dup className="text-accent hover:underline" href="/api/connections/google?return=/my-day">{t("connect")}</a>}
           <Link className="text-accent hover:underline" href="/calendar">{t("addTable")}</Link>
         </p>
       ) : null}

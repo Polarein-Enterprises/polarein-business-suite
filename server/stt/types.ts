@@ -12,6 +12,12 @@ export interface SttSegment {
   speaker?: string; // 'speaker_1', 'speaker_2', ... when the provider separates voices
   language?: string; // 'en' | 'hi' as reported
   confidence?: number; // 0 to 1
+  /** What the engine said about this line (the filter for invented text reads these). */
+  noSpeechProb?: number;
+  compressionRatio?: number;
+  words?: { startMs: number; endMs: number; text: string }[];
+  /** Words the engine itself was unsure of (word probability under 0.5); only these may be corrected to a name. */
+  unsure?: string[];
 }
 
 export class SttError extends Error {
@@ -42,7 +48,8 @@ export interface Capabilities {
 }
 
 export type FileResult =
-  | { state: 'pending' }
+  /** `queued`: not started yet (another recording has the engine); no time limit runs. */
+  | { state: 'pending'; queued?: boolean; startedAt?: number; durationMs?: number }
   | { state: 'failed'; error: SttError }
   | { state: 'done'; segments: SttSegment[] };
 
@@ -50,8 +57,12 @@ export interface SpeechProvider {
   readonly id: ProviderId;
   capabilities(): Capabilities;
   openLiveSession(o: { language: Language; channel: Channel; keywords?: string[]; /** Label voices live (speaker_1, speaker_2...). */ speakers?: boolean; /** Enrolled voices to name speakers with. */ profiles?: { id: string; vec: number[] }[] }): Promise<LiveSession>;
-  transcribeFile(o: { filePath: string; language: Language; diarize: boolean }): Promise<{ jobId: string }>;
+  /** `vocabulary`: names and terms likely to be said, the most important first. */
+  transcribeFile(o: { filePath: string; language: Language; diarize: boolean; vocabulary?: string[] }): Promise<{ jobId: string }>;
+  /** A finished result is handed out once. */
   getFileResult(jobId: string): Promise<FileResult>;
+  /** Stops a job's work (it took too long). */
+  cancel?(jobId: string): void;
 }
 
 /** 16 kHz * 2 bytes per sample. */

@@ -1,4 +1,5 @@
 /* 7.8 GP-14: next-intl's request configuration, without locale in the URL (next.config.ts: createNextIntlPlugin()). */
+import { DEFAULTS, readWorkspaceSettings } from "@/lib/appearance";
 import { cache } from "react";
 import { getRequestConfig } from "next-intl/server";
 import { getSignedInUser, getWorkspace } from "@/server/session";
@@ -37,7 +38,9 @@ export async function appMessages() {
 /** What the signed-in person, then the workspace, chose for dates and numbers. Nobody signed in: nothing chosen. */
 export const getUserLocale = cache(async (): Promise<UserLocale> => {
   const user = await getSignedInUser();
-  return user ? resolveUserLocale(user.settings, (await getWorkspace(user.workspaceId))?.settings) : { language: DEFAULT_LOCALE };
+  if (!user) return { language: DEFAULT_LOCALE };
+  const settings = (await getWorkspace(user.workspaceId))?.settings;
+  return { ...resolveUserLocale(user.settings, settings), firmTimeZone: readWorkspaceSettings(settings)["workspace.timezone"] ?? DEFAULTS["workspace.timezone"] };
 });
 
 export default getRequestConfig(async () => {

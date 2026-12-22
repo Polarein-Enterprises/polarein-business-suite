@@ -25,7 +25,7 @@ export { liveLink };
  * address is hashed with the daily salt, as forms do; without TRUST_PROXY it is unknown and only the per-link cap
  * holds. False = over the cap (the caller shows the same failure page, and the view is not counted).
  */
-export const PUBLIC_RATE = { perIp: 120, perLink: 1200, windowMs: 60_000, fileFactor: 5 };
+export const PUBLIC_RATE = { perIp: 60, perLink: 1200, windowMs: 60_000, fileFactor: 5 };
 const windowStart = () => new Date(Math.floor(Date.now() / PUBLIC_RATE.windowMs) * PUBLIC_RATE.windowMs);
 /** First, before any lookup, so guessing tokens is capped too. */
 export async function ipAllowed(kind: "page" | "file") {

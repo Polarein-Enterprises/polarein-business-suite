@@ -18,3 +18,8 @@ test("checkFetchUrl: http(s), standard ports, no credentials, no private literal
   for (const u of ["file:///etc/passwd", "gopher://x", "ftp://example.com", "https://u:p@example.com", "http://example.com:8080", "http://localhost/", "http://foo.localhost/", "http://127.0.0.1/", "http://127.1/", "http://2130706433/", "http://0x7f000001/", "http://[::1]/", "http://[::ffff:127.0.0.1]/", "http://169.254.169.254/latest/meta-data", "nonsense"])
     assert.ok(!checkFetchUrl(u).ok, u);
 });
+
+test("W4: local NAT64 and IPv4-translated forms are private", () => {
+  for (const ip of ["64:ff9b:1::7f00:1", "64:ff9b:1:ffff::808:808", "::ffff:0:127.0.0.1", "::ffff:0:808:808"]) assert.equal(isPrivateAddress(ip), true, ip);
+  for (const ip of ["64:ff9b::808:808", "::ffff:8.8.8.8", "64:ff9b:2::1"]) assert.equal(isPrivateAddress(ip), false, ip);
+});

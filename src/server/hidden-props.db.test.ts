@@ -125,9 +125,8 @@ test("against the database: every reader drops the hidden column for a member an
     const token = `zzhidden${tag}abcdefghij`;
     await db.insert(shareLinks).values({ token, pageId: table.id, level: "view", createdBy: admin.id });
     const pub = await loadPublicPage(token);
-    // Aman 22 Dec (PRD AC-12): a public page shows no table rows at all, so no column can leak.
-    assert.equal(pub?.table, null);
-    assert.ok(!JSON.stringify(pub).includes(SECRET));
+    // 7.6 AC-12: no public link opens a table or a row (one made before the rule stops working), so no column can leak.
+    assert.equal(pub, null);
   } finally {
     const ids = (await db.select({ id: pages.id }).from(pages).where(eq(pages.workspaceId, ws.id))).map((r) => r.id);
     if (ids.length) {

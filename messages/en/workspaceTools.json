@@ -44,7 +44,15 @@
     "indexed": "{documents} indexed · {pages} pages",
     "rebuildFailed": "Last rebuild failed",
     "rebuilt": "Rebuilt {date}",
-    "rebuild": "Rebuild search"
+    "rebuild": "Rebuild search",
+    "rebuildConfirm": "Rebuild search?",
+    "rebuildConfirmHint": "Search keeps working on the old results while it runs.",
+    "rebuildGo": "Rebuild",
+    "cancel": "Cancel",
+    "custom": "Custom range",
+    "from": "Edited from",
+    "to": "Edited to",
+    "teamspaces": "{count, plural, one {{name}} other {# teamspaces}}"
   },
   "people": {
     "label": "People",

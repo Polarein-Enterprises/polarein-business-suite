@@ -10,7 +10,7 @@ import { DEFAULT_EMAIL_DELAY_MINUTES, planEmail, planPush } from "../lib/notify/
 import { canFold, foldInto, shouldFold } from "../lib/notify/folding";
 import { mayReceive, ROUTES } from "../lib/notify/routing";
 import type { NotifyEvent } from "../lib/notify/sentences";
-import { canOpenLivePage } from "./access-sql";
+import { canOpenNow } from "./notify/can-open";
 
 export type Sql = ReturnType<typeof postgres>;
 type Tx = postgres.TransactionSql;
@@ -34,7 +34,7 @@ const KIND: Record<NotifyEvent, string> = {
 /* ---------------------------------------------------------------- access */
 
 /** Can this person open this page right now (live page, their organisation)? The one shared rule: src/server/access-sql.ts, the same as pageAccess. */
-export const canOpenPage = canOpenLivePage;
+export const canOpenPage = (sql: Sql, userId: string, pageId: string) => canOpenNow(sql, userId, pageId);
 
 /* --------------------------------------------------------------- following */
 

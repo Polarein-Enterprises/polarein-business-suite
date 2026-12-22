@@ -1,1 +1,65 @@
-{}
+{
+  "purpose": {
+    "slack": "Send alerts to people and channels in Slack.",
+    "tally": "Bring ledgers, outstanding bills and receipts into a table.",
+    "github": "Link pull requests to rows and move them when merged.",
+    "exotel": "Turn recorded calls into meetings.",
+    "knowlarity": "Turn recorded calls into meetings.",
+    "whatsapp": "Add messages from clients who agreed to their pages."
+  },
+  "slack": { "open": "Open in Polarein" },
+  "log": {
+    "sentDirect": "Sent a direct message.",
+    "sentChannel": "Posted to a channel.",
+    "noSlackUser": "No Slack account matches that person's email.",
+    "revokeFailed": "Could not remove access at {name}. Remove the app there too.",
+    "sent": "Sent {event}.",
+    "notSent": "Not delivered ({event}): {problem}",
+    "tooLarge": "Refused: the call is larger than 64 KB.",
+    "badSignature": "Refused: the signature did not match or is too old.",
+    "paused": "Refused: this webhook is paused.",
+    "notJson": "Refused: the body is not a JSON object.",
+    "noTable": "Refused: the table no longer exists.",
+    "noKey": "Refused: the call has no value for the field that identifies a row.",
+    "badTitle": "Refused: the title must be text.",
+    "badEventId": "Refused: the event id is too long.",
+    "nothingMapped": "Refused: the call has none of the mapped fields.",
+    "rowAdded": "Added a row.",
+    "rowUpdated": "Updated a row.",
+    "failed": "Something went wrong. Send it again."
+  },
+  "error": {
+    "adminsOnly": "Only owners and admins can manage connectors.",
+    "notFound": "That was not found.",
+    "invalid": "Some of that is missing or not valid.",
+    "noTable": "You need full access to each table.",
+    "badUrl": "Use a public https address.",
+    "noFields": "Choose which fields to fill.",
+    "fieldTwice": "Each column can be filled once.",
+    "badField": "One of those columns can't be written.",
+    "keyNotMapped": "The identifying column must be one of the filled fields.",
+    "tooManyEndpoints": "An organisation can have at most {max} webhooks.",
+    "resumeFirst": "Resume this webhook first.",
+    "secretsUnreadable": "The saved keys can't be read. Connect again.",
+    "slackRevoked": "Slack no longer accepts this connection. Connect again. ({code})",
+    "slackFailed": "Slack did not accept the call ({code}).",
+    "slackTaken": "That Slack workspace is connected to another organisation.",
+    "creatorNoAccess": "The person who saved this can no longer open the table. Save it again.",
+    "tableRemoved": "The table is no longer covered.",
+    "droppedPaused": "Dropped: the webhook stayed paused for a day.",
+    "gaveUp": "Gave up after too many tries.",
+    "answered": "The address answered {status}.",
+    "timeout": "The address did not answer in time.",
+    "blocked": "The address is not a public https address.",
+    "redirect": "The address redirects, which is not followed.",
+    "unreachable": "The address could not be reached.",
+    "notAccepted": "The call was not accepted.",
+    "unreadable": "The body could not be read.",
+    "tooMany": "Too many calls. Try again in a minute."
+  },
+  "notice": {
+    "label": "Webhooks",
+    "pausedSubject": "Webhook “{name}” is paused",
+    "pausedMessage": "Nothing has been delivered for a day. Check the address, then resume it."
+  }
+}

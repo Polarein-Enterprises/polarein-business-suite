@@ -16,6 +16,7 @@ import { updatePageOptions } from "@/server/page-tools";
 import { Popover as RP } from "radix-ui";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { addRowFrom } from "@/server/template-actions";
+import { filterDefaults } from "@/lib/row-templates";
 import { CHANGED_EVENT, tableChanged, useTableStream } from "@/components/editor/components/data";
 import { IconButton } from "@/components/ui/Button";
 import { IconArrowUpRight, IconMore, IconTable } from "@/components/ui/icons";
@@ -23,10 +24,14 @@ import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
 import { atLeast } from "@/lib/access";
 import { usePageMode } from "@/components/page/PageMode";
-import { type ViewSpec, type ViewType } from "@/lib/views/spec";
+import { readViewSpec, type ViewSpec, type ViewType } from "@/lib/views/spec";
+import { sharedChanged, splitViewPatch } from "@/lib/views/draft";
 import { mergeComputed, ViewTabs, type ViewProps, type ViewState } from "./DatabaseView";
 import { popClass } from "./toolbar/styles";
 import { FilterEditor } from "./toolbar/FilterEditor";
+import { PhoneLayout } from "./toolbar/PhoneLayout";
+import { ViewNotices } from "./toolbar/ViewNotices";
+import { usePhoneList } from "./views/usePhoneList";
 import { ViewSettings } from "./toolbar/ViewSettings";
 import { NewRowButton } from "./BulkAddDialog";
 import { FormsDialog } from "./FormBuilderDialog";
@@ -106,6 +111,9 @@ export function EmbeddedDatabaseView({
   const [error, setError] = useState<string | null>(null);
   const [viewState, setViewState] = useState<ViewState | null>(null);
   const [spec, setSpecState] = useState<ViewSpec | null>(null);
+  /** Set only when this person changed something on the tab shown: only then is the screen's view sent with a reload.
+   * `base`: the saved view the change started from, so Save can tell that someone else saved meanwhile. */
+  const [mine, setMine] = useState<{ viewId: string; base?: ViewSpec } | null>(null);
   const [shown, setShown] = useState<Record<string, number>>({});
   const [search, setSearch] = useState("");
   const [descDraft, setDescDraft] = useState<string | null>(null);
@@ -129,6 +137,8 @@ export function EmbeddedDatabaseView({
     ro.observe(el);
     return () => ro.disconnect();
   }, [payload === null]);
+
+  const phoneList = usePhoneList(viewId || databaseId || "");
 
   const reload = useCallback(
     async (specOverride?: Partial<ViewSpec>, nextShown = shown, q = search) => {
@@ -158,7 +168,7 @@ export function EmbeddedDatabaseView({
           onSwitch?.(res.data.viewId);
         }
         setPayload(res.data);
-        setSpecState(specOverride ? ({ ...res.data.spec, ...specOverride } as ViewSpec) : res.data.spec);
+        setSpecState(specOverride ? readViewSpec({ ...res.data.spec, ...specOverride }, res.data.props) : res.data.spec);
         setViewState({ props: res.data.props, data: res.data.data });
         setStatus("ready");
       } catch {
@@ -205,22 +215,42 @@ export function EmbeddedDatabaseView({
   const lvlRo = !atLeast(payload.tableLevel, "edit");
   const ro = lvlRo || !editing; // Present: read-only, and Filter/Sort stay temporary (PageMode.tsx)
   const specReadOnly = !editing || !payload.canSaveView || payload.database.dbLocked;
-  const Active = VIEW_COMPONENTS[spec.type] ?? TableView;
-  refresh.current = () => void reload(specReadOnly ? spec : undefined, shown, search);
+  const asList = spec.type === "table" && phoneList.list;
+  const Active = asList ? ListView : (VIEW_COMPONENTS[spec.type] ?? TableView);
+  const active = payload.tabs.find((tab) => tab.id === viewId) ?? payload.tabs[0];
+  // TB-3 logic 11: what is on screen but not saved (or, for someone who can't save, never will be).
+  const changedHere = mine?.viewId === viewId;
+  const unsaved = changedHere && sharedChanged(active.spec, spec);
+  const override = changedHere ? spec : undefined;
+  refresh.current = () => void reload(override, shown, search);
 
   const applySpecPatch = (patch: Partial<ViewSpec>) => {
     if (payload.viewId !== viewId) return; // the tab just changed and `spec` is still the old tab's: never save it into the new one
-    const next = { ...spec, ...patch };
+    const { next, save } = specReadOnly ? { next: { ...spec, ...patch }, save: null } : splitViewPatch(active.spec, spec, patch);
     setSpecState(next);
-    if (!specReadOnly) {
-      void updateLinkedView(viewId, { spec: next }).then((r) => {
-        if (!r.ok) fail(r.error);
-        void reload(undefined, shown, search);
-      });
-    } else {
-      void reload(next, shown, search);
-    }
+    const dirty = sharedChanged(save ?? active.spec, next);
+    setMine(specReadOnly || dirty ? { viewId, base: changedHere ? mine.base : active.spec } : null);
+    if (!save) return void reload(specReadOnly || dirty ? next : undefined, shown, search);
+    void updateLinkedView(viewId, { spec: save, base: active.spec }).then((r) => {
+      if (!r.ok) fail(r.error);
+      void reload(dirty ? next : undefined, shown, search);
+    });
   };
+  const maySave = !specReadOnly && payload.canSaveShared;
+  const saveDraft = () =>
+    // Cleaned first: a column deleted since the draft began must not block the save (stored conditions on it stay).
+    void updateLinkedView(viewId, { spec: readViewSpec(spec, viewState.props), base: mine?.base ?? active.spec }).then(async (r) => {
+      if (r.ok) {
+        setMine(null);
+        return reload(undefined, shown, search);
+      }
+      fail(r.error);
+      // Someone else saved meanwhile: keep the draft over their version, so Save again is a choice made knowing it.
+      setMine({ viewId });
+      await reload(spec, shown, search);
+    });
+  const removeBroken = () =>
+    void updateLinkedView(viewId, { spec: active.spec, base: active.spec, dropBroken: true }).then((r) => (r.ok ? reload(override, shown, search) : fail(r.error)));
 
   const act: ViewProps["act"] = async (f, call) => {
     setViewState((prev) => (prev ? f(prev) : prev));
@@ -228,7 +258,7 @@ export function EmbeddedDatabaseView({
     if (!res.ok) fail(res.error);
     else setViewState((prev) => (prev ? mergeComputed(res)(prev) : prev));
     tableChanged(payload.database.id);
-    await reload(specReadOnly ? spec : undefined, shown, search);
+    await reload(override, shown, search);
   };
 
   const mapRow: ViewProps["mapRow"] = (id, f) => (s) => {
@@ -250,26 +280,27 @@ export function EmbeddedDatabaseView({
     props: s.props.map((p) => (p.id === id ? f(p) : p)),
   });
 
-  const newRow = (templateId?: string | null) => {
+  const newRow = (templateId?: string | null, values?: Record<string, unknown>) => {
     if (ro) return;
     startAdd(async () => {
-      const res = await addRowFrom(payload.database.id, templateId ? { templateId } : undefined);
+      const res = await addRowFrom(payload.database.id, { templateId: templateId || undefined, values: { ...filterDefaults(spec.filter, payload.props), ...values } });
       if (!res.ok) fail(res.error);
       tableChanged(payload.database.id);
-      await reload(specReadOnly ? spec : undefined, shown, search);
+      await reload(override, shown, search);
     });
   };
 
   const loadMore = (path: string, have: number) => {
     const nextShown = { ...shown, [path]: have + spec.loadLimit };
     setShown(nextShown);
-    void reload(specReadOnly ? spec : undefined, nextShown, search);
+    void reload(override, nextShown, search);
   };
 
   const switchTo = (id: string | null) => {
     if (!id || id === viewId) return;
     setShown({});
     setSearch("");
+    setMine(null);
     setViewId(id);
     onSwitch?.(id);
   };
@@ -293,7 +324,7 @@ export function EmbeddedDatabaseView({
         onChange={(e) => {
           const q = e.target.value;
           setSearch(q);
-          void reload(specReadOnly ? spec : undefined, shown, q);
+          void reload(override, shown, q);
         }}
         placeholder={t("filterPlaceholder")}
         aria-label={t("filter")}
@@ -335,7 +366,7 @@ export function EmbeddedDatabaseView({
       onNew={newRow}
       disabled={adding}
       canManageTemplates={!payload.database.dbLocked}
-      onAdded={() => void reload(specReadOnly ? spec : undefined, shown, search)}
+      onAdded={() => void reload(override, shown, search)}
     />
     </span>
   ) : null;
@@ -364,7 +395,6 @@ export function EmbeddedDatabaseView({
     ) : null;
   const narrow = width < FOLD;
   const tabs = payload.tabs;
-  const activeTab = tabs.find((tab) => tab.id === viewId) ?? tabs[0];
 
   return (
     <div ref={box} className={cx("@container flex min-w-0 flex-col gap-1", compact ? "" : "py-1")}>
@@ -389,13 +419,14 @@ export function EmbeddedDatabaseView({
         </Link>
       </div>
       {descriptionLine}
+      {payload.updating ? <p role="status" className="text-sm text-ink-3">{t("updating")}</p> : null}
 
       {/* 1100px or wider: one header row, like the full page (view tabs left, tools right). Narrower: tabs on top, tools in their own strip that scrolls sideways if it must, the rarer tools in ⋯. */}
       <div className="flex min-w-0 flex-col border-b border-line @min-[1100px]:flex-row @min-[1100px]:items-center @min-[1100px]:gap-x-2">
-        <div className="min-w-0 @min-[1100px]:flex-1 [&>div]:flex-nowrap [&>div]:overflow-x-auto">
+        <div className="min-w-0 @min-[1100px]:flex-1 [&_[role=tablist]]:flex-nowrap [&_[role=tablist]]:overflow-x-auto">
           <ViewTabs
             views={tabs}
-            active={activeTab}
+            active={active}
             canEdit={canEditViews}
             allowPersonal={false}
             onPick={switchTo}
@@ -428,7 +459,18 @@ export function EmbeddedDatabaseView({
         </div>
       </div>
 
+      <ViewNotices
+        blocked={active.clientsSeeNothing}
+        unsaved={unsaved}
+        onReset={() => (setMine(null), setSpecState(active.spec), void reload(undefined, shown, search))}
+        onSave={maySave ? saveDraft : undefined}
+        broken={active.broken}
+        onRemoveBroken={maySave ? removeBroken : undefined}
+      />
+      {spec.type === "table" && phoneList.phone ? <PhoneLayout list={asList} onGrid={phoneList.setGrid} /> : null}
+
       <Active
+        {...(asList ? { phoneTable: true } : null)}
         databaseId={payload.database.id}
         spec={spec}
         setSpec={applySpecPatch}
@@ -448,7 +490,7 @@ export function EmbeddedDatabaseView({
         search={search}
         setWindow={(w) => {
           win.current = w;
-          void reload(specReadOnly ? spec : undefined, shown, search);
+          void reload(override, shown, search);
         }}
       />
     </div>

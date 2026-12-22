@@ -1,0 +1,44 @@
+/*
+ * 7.7 SN-5 logic 2: "an item for a page the person can't open is never listed". Every place that shows Inbox items or counts
+ * them goes through here. Access is read now, not when the item was written.
+ */
+import { sql } from "drizzle-orm";
+import { isClient } from "@/lib/access";
+import { db } from "../db";
+import { viewableRowIds } from "../relations";
+import type { CurrentUser } from "../session";
+import { canOpenNow } from "./can-open";
+
+type Notice = { pageId: string | null; pageTitle?: string; pageIcon?: string | null; detail?: unknown };
+
+/** The page ids of `ids` this person can open. */
+async function openable(user: CurrentUser, ids: string[]) {
+  const ok = await viewableRowIds(user, ids.map((id) => ({ id, parentId: null, accessRestricted: false })));
+  if (isClient(user)) return ok;
+  // Left over, only two things can still open one: a public link they opened, or a meeting they attend without a share on its page.
+  // One query finds those, so pages they simply lost cost nothing each.
+  const rest = ids.filter((id) => !ok.has(id));
+  if (!rest.length) return ok;
+  const list = sql.join(rest.map((id) => sql`${id}::uuid`), sql`, `);
+  const maybe = await db.execute<{ id: string }>(sql`
+    select id from meetings where id in (${list})
+    union
+    select p.id from pages p join share_links l on l.page_id = p.id or l.page_id = p.parent_id
+      join share_link_redemptions r on r.link_id = l.id and r.user_id = ${user.id}
+    where p.id in (${list}) and l.revoked_at is null and (l.expires_at is null or l.expires_at > now())`);
+  for (const { id } of maybe) if (await canOpenNow(db.$client, user.id, id, { trashed: true })) ok.add(id);
+  return ok;
+}
+
+export async function visibleNotices<T extends Notice>(user: CurrentUser, rows: T[]): Promise<T[]> {
+  const ok = await openable(user, [...new Set(rows.map((r) => r.pageId).filter((id): id is string => Boolean(id)))]);
+  const client = isClient(user);
+  return rows.flatMap((r) => {
+    // A notice with no page (a teamspace request) never reaches a client.
+    if (!r.pageId) return client ? [] : [r];
+    if (ok.has(r.pageId)) return [r];
+    // A form opened for chosen people: they reach it by its link, not through the table, so the item stays without the table's name.
+    const href = (r.detail as { href?: unknown } | null)?.href;
+    return !client && typeof href === "string" && href.startsWith("/f/") ? [{ ...r, pageId: "", pageTitle: "", pageIcon: null }] : [];
+  });
+}

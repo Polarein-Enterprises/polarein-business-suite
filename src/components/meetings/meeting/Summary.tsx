@@ -82,7 +82,13 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
           </Button>
         </div>
       ) : null}
-      {s ? <Editor key={s.id} pageId={view.id} userName={userName} level={level} /> : null}
+      {s && view.bodyOpen ? <Editor key={s.id} pageId={view.id} userName={userName} level={level} /> : null}
+      {s && !view.bodyOpen ? (
+        <div className="flex flex-col gap-3 text-ink">
+          {s.overview ? <p>{s.overview}</p> : null}
+          {s.keyPoints.length ? <ul className="list-disc pl-5">{s.keyPoints.map((k, i) => <li key={i}>{k.text}</li>)}</ul> : null}
+        </div>
+      ) : null}
       <Dialog
         open={confirmRegen}
         onOpenChange={setConfirmRegen}

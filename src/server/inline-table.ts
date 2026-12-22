@@ -14,7 +14,8 @@ import { defaultSpec, readViewSpec } from "@/lib/views/spec";
 import type { db as Db } from "./db";
 import { schema } from "./db";
 import { coerceImportedCell } from "./spreadsheet";
-import { compileAll } from "./table-engine";
+import { compileAll, lockRows } from "./table-engine";
+import { homeUnder } from "./page-tree";
 
 const { pages, databaseProps, databaseViews } = schema;
 type Tx = Parameters<Parameters<typeof Db.transaction>[0]>[0];
@@ -36,12 +37,13 @@ export async function insertInlineDatabase(
   const tplView = inst?.views.length ? inst.views : undefined;
   const title = o.title || tpl?.name || "Inline table";
   const stamp = { lastEditedBy: userId, lastEditedAt: new Date(), updatedAt: new Date() };
+  await lockRows(tx, host.workspaceId);
+  const home = await homeUnder(tx, host.id, host);
   const [table] = await tx
     .insert(pages)
     .values({
       workspaceId: host.workspaceId,
-      teamspaceId: host.teamspaceId,
-      ownerId: host.ownerId,
+      ...home,
       parentId: host.id,
       kind: "database",
       title,
@@ -97,8 +99,7 @@ export async function insertInlineDatabase(
     await tx.insert(pages).values(
       seedRows.map((r, i) => ({
         workspaceId: host.workspaceId,
-        teamspaceId: host.teamspaceId,
-        ownerId: host.ownerId,
+        ...home,
         parentId: table.id,
         title: (r[0] ?? "").trim().slice(0, 2000),
         props: typed.cells[i] ?? {},

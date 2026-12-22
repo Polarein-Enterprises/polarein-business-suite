@@ -104,7 +104,7 @@ function mergeFilter(stored: Group, next: Group, hidden: Set<string>): Group {
 }
 
 /** `next` (validated, from a client that never saw the hidden columns) with every rule `stored` holds on a hidden column put back. Same object when nothing is hidden. */
-export function mergeHiddenRules<S extends { filter: unknown; sorts: { propId: string }[]; group: { propId: string } | null; subGroup: { propId: string } | null; calcs: Record<string, unknown>; colorRules: { filter: unknown; target: string }[]; props: { id: string }[] }>(stored: S, next: S, hidden: Set<string>): S {
+export function mergeHiddenRules<S extends { filter: unknown; sorts: { propId: string }[]; group: { propId: string } | null; subGroup: { propId: string } | null; calcs: Record<string, unknown>; columnTotal?: { propId: string }; colorRules: { filter: unknown; target: string }[]; props: { id: string }[] }>(stored: S, next: S, hidden: Set<string>): S {
   if (!hidden.size) return next;
   const colorRules = [...next.colorRules];
   for (const c of stored.colorRules) {
@@ -122,6 +122,7 @@ export function mergeHiddenRules<S extends { filter: unknown; sorts: { propId: s
     sorts: [...next.sorts, ...stored.sorts.filter((s) => hidden.has(s.propId))],
     group: next.group ?? (stored.group && hidden.has(stored.group.propId) ? stored.group : null),
     subGroup: next.subGroup ?? (stored.subGroup && hidden.has(stored.subGroup.propId) ? stored.subGroup : null),
+    columnTotal: next.columnTotal ?? (stored.columnTotal && hidden.has(stored.columnTotal.propId) ? stored.columnTotal : undefined),
     calcs: { ...next.calcs, ...Object.fromEntries(Object.entries(stored.calcs).filter(([id]) => hidden.has(id))) },
     colorRules,
     props: [...next.props, ...stored.props.filter((p) => hidden.has(p.id) && !order.has(p.id))],

@@ -220,7 +220,7 @@ function DashboardPageViewInner({
                       <IconArrowUpRight size={15} /> {t("dashboard.moveTo")}
                     </DM.Item>
                     <DM.Separator className="my-1 h-px bg-line" />
-                    <DM.Item className={itemClass} onSelect={actions.trash}>
+                    <DM.Item className={itemClass} onSelect={() => actions.trash()}>
                       <IconTrash size={15} /> {t("dashboard.trash")}
                     </DM.Item>
                   </>

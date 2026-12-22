@@ -6,7 +6,7 @@
 import type { CalcFn, Prop, Row } from "@/lib/props/types";
 import { groupOf, STATUS_GROUPS } from "@/lib/props/registry";
 import { currencyConfig, isMore, moreValue, sumByCurrency } from "@/lib/props/more";
-import { isGroup, kindOf, NO_VALUE, type Bucket, type Condition, type FilterGroup, type GroupBy, type Kind, type RelativeDate, type ViewSpec } from "./spec";
+import { isGroup, kindOf, NO_VALUE, type Bucket, type Condition, type FilterGroup, type GroupBy, type Kind, type RelativeDate, type ViewSpec, MAX_DAYS } from "./spec";
 
 export type ViewCtx = {
   /** Viewer id, for "me". */
@@ -24,7 +24,7 @@ export type ViewCtx = {
   rowTitles?: Map<string, string>;
 };
 export type CalcValue = number | string | null;
-export type ViewGroup = { key: string; label: string; count: number; calcs: Record<string, CalcValue>; rows: Row[]; sub?: ViewGroup[] };
+export type ViewGroup = { key: string; label: string; count: number; calcs: Record<string, CalcValue>; rows: Row[]; sub?: ViewGroup[]; /** TB-8 board column total. */ total?: CalcValue };
 export type ViewResult = { total: number; calcs: Record<string, CalcValue>; groups: ViewGroup[] };
 
 /** Key of the single group when a view isn't grouped, and of the "No value" group. */
@@ -57,7 +57,8 @@ const monthStart = (d: string, delta = 0) => {
 };
 
 /** The inclusive date range a relative token covers, in the context's time zone. */
-export function relativeRange(rel: RelativeDate, ctx: ViewCtx, n = 7): [string, string] {
+export function relativeRange(rel: RelativeDate, ctx: ViewCtx, days = 7): [string, string] {
+  const n = Math.min(MAX_DAYS, Math.max(1, Math.trunc(days) || 7)); // stored before this was checked
   const today = dateIn(ctx.now, ctx.timeZone);
   const week = weekStartOf(today, ctx.weekStart);
   switch (rel) {
@@ -71,8 +72,8 @@ export function relativeRange(rel: RelativeDate, ctx: ViewCtx, n = 7): [string, 
     case "last_month": return [monthStart(today, -1), addDays(monthStart(today), -1)];
     case "next_month": return [monthStart(today, 1), addDays(monthStart(today, 2), -1)];
     case "this_year": return [`${today.slice(0, 4)}-01-01`, `${today.slice(0, 4)}-12-31`];
-    case "past_days": return [addDays(today, -n), today];
-    case "next_days": return [today, addDays(today, n)];
+    case "past_days": return [addDays(today, 1 - n), today]; // TB-4 logic 3: "Past 7 days" is today and the 6 before
+    case "next_days": return [today, addDays(today, n - 1)];
   }
 }
 
@@ -244,22 +245,20 @@ function sortKey(p: P, kind: Kind, v: unknown, ctx: ViewCtx): string | number | 
   }
 }
 
-/** Sorts in place order: each sort in turn, empties last, ties keep position order. */
-export function sortRows<T extends R>(rows: T[], props: P[], sorts: ViewSpec["sorts"], ctx: ViewCtx): T[] {
+export type SortKey = string | number | null;
+
+/** The order the sorts give: each row's key per sort, and how two sets of keys compare (0: a tie). */
+export function sortOrder(props: P[], sorts: ViewSpec["sorts"], ctx: ViewCtx) {
   const byId = new Map(props.map((p) => [p.id, p]));
   const active = sorts.map((s) => ({ s, p: byId.get(s.propId) })).filter((x): x is { s: ViewSpec["sorts"][number]; p: P } => Boolean(x.p));
-  if (!active.length) return rows;
-  const keyed = rows.map((r, i) => ({
-    r,
-    i,
-    k: active.map(({ p }) => {
+  const keys = (r: R): SortKey[] =>
+    active.map(({ p }) => {
       const kind = kindOf({ type: p.type, config: p.config ?? {} });
       return sortKey(p, kind, valueOf(r, p, kind, ctx.timeZone), ctx);
-    }),
-  }));
-  keyed.sort((a, b) => {
+    });
+  const compare = (a: SortKey[], b: SortKey[]) => {
     for (let j = 0; j < active.length; j++) {
-      const x = a.k[j], y = b.k[j];
+      const x = a[j], y = b[j];
       if (x === null || y === null) {
         if (x === y) continue;
         return x === null ? 1 : -1;
@@ -267,8 +266,17 @@ export function sortRows<T extends R>(rows: T[], props: P[], sorts: ViewSpec["so
       const c = typeof x === "number" && typeof y === "number" ? x - y : typeof x === "string" && typeof y === "string" && active[j].p.type !== "date" ? collator.compare(x, y) : x < y ? -1 : x > y ? 1 : 0;
       if (c) return active[j].s.dir === "asc" ? c : -c;
     }
-    return a.i - b.i;
-  });
+    return 0;
+  };
+  return { keys, compare, sorted: active.length > 0 };
+}
+
+/** Sorts in place order: each sort in turn, empties last, ties keep position order. */
+export function sortRows<T extends R>(rows: T[], props: P[], sorts: ViewSpec["sorts"], ctx: ViewCtx): T[] {
+  const order = sortOrder(props, sorts, ctx);
+  if (!order.sorted) return rows;
+  const keyed = rows.map((r, i) => ({ r, i, k: order.keys(r) }));
+  keyed.sort((a, b) => order.compare(a.k, b.k) || a.i - b.i);
   return keyed.map((x) => x.r);
 }
 
@@ -425,7 +433,8 @@ function groupRows(rows: R[], g: GroupBy, byId: Map<string, P>, spec: ViewSpec, 
     .map((key): ViewGroup => {
       const rs = buckets.get(key)!;
       const s = sub ? groupRows(rs, sub, byId, spec, ctx, null) : null;
-      return { key, label: labelOf(key, p, kind, g, ctx), count: rs.length, calcs: calcsOf(rs, spec, byId, ctx), rows: rs as Row[], ...(s ? { sub: s } : {}) };
+      const total = spec.type === "board" && spec.columnTotal ? byId.get(spec.columnTotal.propId) : undefined;
+      return { key, label: labelOf(key, p, kind, g, ctx), count: rs.length, calcs: calcsOf(rs, spec, byId, ctx), rows: rs as Row[], ...(total ? { total: calculate(spec.columnTotal!.fn, rs, total, ctx) } : {}), ...(s ? { sub: s } : {}) };
     })
     .filter((x) => !g.hideEmpty || x.count > 0);
 }

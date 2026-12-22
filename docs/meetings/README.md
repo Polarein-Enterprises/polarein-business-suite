@@ -5,7 +5,7 @@ Status as of 16 Dec 2026 (phases A to F built). Several features need keys that 
 ## What Meetings does
 
 - Plans, starts, records and writes up meetings in one place.
-- Shows a live transcript beside your notes.
+- Records while you take notes, and writes the transcript after you stop.
 - Writes AI notes: summary, key points, decisions, action items and open questions.
 - Turns action items into rows in each teamspace's task table, after you review them.
 - Creates a video link on Jitsi, Google Meet, Zoom or Teams.

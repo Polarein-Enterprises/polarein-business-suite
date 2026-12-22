@@ -79,7 +79,6 @@
     "meetings": {
       "all": "All meetings",
       "empty": "Nothing on today. Record or schedule one and it shows here with its join link.",
-      "open": "Open Meetings",
       "untitled": "Untitled meeting",
       "live": "Live",
       "upcoming": "Upcoming",

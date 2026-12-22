@@ -4,7 +4,7 @@
  * Never logs audio or transcript text.
  */
 import { execFile } from "node:child_process";
-import { appendFile, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
@@ -17,36 +17,49 @@ import { enqueue, notify, recordingDir, storageKey, storagePath, workspaceMeta }
 import { getSpeechProvider, knownProvider, SttError, type ProviderId, type SttSegment } from "./providers";
 import { appendTranscriptSegments, extFor, finalizeTranscript, queueAfterTranscript, reportCaptureGap, stopMeeting } from "./service";
 import { RetryLater } from "./summary";
+import { meetingVocabulary } from "./vocabulary";
 import { alignLabels, assignProfiles, meanEmbedding, type Profile } from "../../../server/stt/cluster";
 import { embedFile, embedPcm, embeddingAvailable } from "../../../server/stt/sherpa";
-import { wavPcm } from "../../../server/stt/whisper";
+import { fileLimitMs, wavPcm } from "../../../server/stt/whisper";
 
 const { meetings, recordings, meetingSummaries, recordingChunks, recordingGaps, transcripts, pages, voiceProfiles, meetingAttendees } = schema;
 const run = promisify(execFile);
 // Uploaded audio is untrusted: -protocol_whitelist (an input option, so it comes before every -i) stops a crafted
 // file's playlist/concat entries from making ffmpeg read other URLs or local protocols.
 const SAFE_INPUT = ["-protocol_whitelist", "file,pipe"];
-const ffmpeg = (args: string[]) => run(process.env.FFMPEG_PATH ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...SAFE_INPUT, ...args], { maxBuffer: 16 * 1024 * 1024 });
+// A hung ffmpeg or ffprobe must not hold the job queue.
+const LIMIT = () => ({ timeout: Number(process.env.PBS_FFMPEG_TIMEOUT_MS) || 15 * 60_000, killSignal: "SIGKILL" as const });
+const ffmpeg = (args: string[]) => run(process.env.FFMPEG_PATH ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...SAFE_INPUT, ...args], { maxBuffer: 16 * 1024 * 1024, ...LIMIT() });
 
 export async function probe(file: string): Promise<{ durationMs: number; hasVideo: boolean }> {
-  const { stdout } = await run(process.env.FFPROBE_PATH ?? "ffprobe", ["-v", "error", ...SAFE_INPUT, "-show_entries", "format=duration:stream=codec_type", "-of", "json", file]);
+  const { stdout } = await run(process.env.FFPROBE_PATH ?? "ffprobe", ["-v", "error", ...SAFE_INPUT, "-show_entries", "format=duration:stream=codec_type", "-of", "json", file], LIMIT());
   const j = JSON.parse(stdout) as { format?: { duration?: string }; streams?: { codec_type?: string }[] };
-  return { durationMs: Math.round(Number(j.format?.duration ?? 0) * 1000), hasVideo: Boolean(j.streams?.some((s) => s.codec_type === "video")) };
+  let seconds = Number(j.format?.duration ?? 0);
+  // A browser's recording (MediaRecorder webm) has no length in its header: the last audio packet tells it.
+  if (!(seconds > 0) && j.streams?.some((s) => s.codec_type === "audio")) {
+    const { stdout: packets } = await run(process.env.FFPROBE_PATH ?? "ffprobe", ["-v", "error", ...SAFE_INPUT, "-select_streams", "a:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], { maxBuffer: 64 * 1024 * 1024, ...LIMIT() });
+    seconds = packets.split("\n").reduce((max, l) => Math.max(max, parseFloat(l) || 0), 0);
+  }
+  return { durationMs: Math.round(seconds * 1000), hasVideo: Boolean(j.streams?.some((s) => s.codec_type === "video")) };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Sends a file to the provider's batch API and polls every 5 s, up to `maxMs`. */
-async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000, diarize = true): Promise<SttSegment[]> {
+async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000, diarize = true, vocabulary: string[] = []): Promise<SttSegment[]> {
   const p = await getSpeechProvider(workspaceId, knownProvider(provider));
-  const { jobId } = await p.transcribeFile({ filePath, language, diarize });
-  const until = Date.now() + maxMs;
-  while (Date.now() < until) {
+  const { jobId } = await p.transcribeFile({ filePath, language, diarize, vocabulary });
+  const asked = Date.now();
+  for (;;) {
     const r = await p.getFileResult(jobId);
     if (r.state === "done") return r.segments;
     if (r.state === "failed") throw r.error;
+    // The clock runs once the work has started, and a long recording gets longer (whisper says both).
+    const until = r.queued ? Infinity : r.startedAt ? r.startedAt + fileLimitMs(r.durationMs ?? 0) : asked + maxMs;
+    if (Date.now() >= until) break;
     await sleep(process.env.PBS_STT_POLL_MS ? Number(process.env.PBS_STT_POLL_MS) : 5000);
   }
+  p.cancel?.(jobId); // or it would hold the engine while the retry queues behind it
   throw new SttError("timeout", "The speech service took too long.", true);
 }
 
@@ -55,11 +68,19 @@ async function transcribeFileWith(workspaceId: string, provider: ProviderId, fil
 /**
  * Joins each channel's safety-copy pieces into one file (ffmpeg remux so the player can seek), records holes as
  * gaps (reason unknown), deletes the pieces, then queues gap repair (spec Stop logic 3, Recording logic 10).
+ * The pieces' rows and files stay until the recording is ready: a piece sent again is known as a duplicate, a retry
+ * joins the whole channel again, and one that arrives while joining makes the join run again.
  */
 export async function finalizeRecording(recordingId: string) {
+  while (!(await joinPieces(recordingId)));
+}
+
+/** One joining pass; false when more pieces arrived meanwhile. */
+async function joinPieces(recordingId: string): Promise<boolean> {
   const [row] = await db.select({ rec: recordings, m: meetings }).from(recordings).innerJoin(meetings, eq(meetings.id, recordings.meetingId)).where(eq(recordings.id, recordingId));
-  if (!row || row.rec.status === "ready") return;
+  if (!row || row.rec.status === "ready") return true;
   const { rec, m } = row;
+  const read: { id: string; storageKey: string }[] = [];
   const files: Partial<Record<RecordingChannel, FinalFile>> = { ...rec.finalFiles };
   // Pieces that arrived after an automatic stop can run past the length noted then.
   const [{ end }] = await db.select({ end: sql<number>`coalesce(max(${recordingChunks.startMs} + ${recordingChunks.durationMs}), 0)::bigint` }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
@@ -72,6 +93,7 @@ export async function finalizeRecording(recordingId: string) {
     const chunks = await db.select().from(recordingChunks).where(and(eq(recordingChunks.recordingId, rec.id), eq(recordingChunks.channel, channel))).orderBy(asc(recordingChunks.seq));
     // Already joined by an earlier try (its pieces are gone): keep that file, don't call the whole channel a hole.
     if (!chunks.length && files[channel]) continue;
+    read.push(...chunks);
     const existing = await db.select().from(recordingGaps).where(and(eq(recordingGaps.recordingId, rec.id), eq(recordingGaps.channel, channel)));
     // Holes in the pieces' coverage that no reported gap explains.
     for (const h of coverageHoles(chunks, length)) {
@@ -81,6 +103,7 @@ export async function finalizeRecording(recordingId: string) {
     if (!chunks.length) continue;
     const dir = path.join(recordingDir(m.workspaceId, rec.id), channel);
     const ext = extFor(chunks[0].mime, "webm");
+    await mkdir(dir, { recursive: true });
     const joined = path.join(dir, `joined.${ext}`);
     const out = path.join(recordingDir(m.workspaceId, rec.id), `${channel}.${ext}`);
     await writeFile(joined, new Uint8Array());
@@ -102,12 +125,21 @@ export async function finalizeRecording(recordingId: string) {
     if (!liveTranscriptOn() && length > 0) await reportCaptureGap(null, rec.id, { channel, startMs: 0, endMs: length, reason: "unknown" });
     // Noted before the pieces go, so a failure in the next channel can't lose this one.
     await db.update(recordings).set({ finalFiles: files }).where(eq(recordings.id, rec.id));
-    await db.delete(recordingChunks).where(and(eq(recordingChunks.recordingId, rec.id), eq(recordingChunks.channel, channel)));
-    await rm(dir, { recursive: true, force: true });
   }
   const total = Object.values(files).reduce((n, f) => n + (f?.size_bytes ?? 0), 0);
-  await db.update(recordings).set({ status: "ready", finalFiles: files, totalBytes: total, updatedAt: new Date() }).where(eq(recordings.id, rec.id));
-  await enqueue(db, "repair_gaps", { recordingId: rec.id }, { dedupe: `repair:${rec.id}` });
+  // The upload takes the same row lock, so no piece can slip in between this look and "ready".
+  const done = await db.transaction(async (tx) => {
+    await tx.select({ id: recordings.id }).from(recordings).where(eq(recordings.id, rec.id)).for("update");
+    const now = await tx.select({ id: recordingChunks.id }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
+    const seen = new Set(read.map((c) => c.id));
+    if (now.some((c) => !seen.has(c.id))) return false;
+    await tx.update(recordings).set({ status: "ready", finalFiles: files, totalBytes: total, updatedAt: new Date() }).where(eq(recordings.id, rec.id));
+    if (read.length) await tx.delete(recordingChunks).where(inArray(recordingChunks.id, read.map((c) => c.id)));
+    await enqueue(tx, "repair_gaps", { recordingId: rec.id }, { dedupe: `repair:${rec.id}` });
+    return true;
+  });
+  if (done) for (const c of read) await rm(storagePath(c.storageKey), { force: true });
+  return done;
 }
 
 /**
@@ -130,6 +162,7 @@ export async function repairGaps(recordingId: string, attempt: number) {
   if (!row) return;
   const { rec, m, t } = row;
   const gaps = await db.select().from(recordingGaps).where(and(eq(recordingGaps.recordingId, rec.id), inArray(recordingGaps.status, ["open", "repairing"])));
+  const vocabulary = await meetingVocabulary(m.id);
   let added = 0;
   let failure: string | null = null;
   for (const g of gaps) {
@@ -144,7 +177,7 @@ export async function repairGaps(recordingId: string, attempt: number) {
     try {
       await ffmpeg(["-ss", String(g.startMs / 1000), "-to", String(g.endMs / 1000), "-i", storagePath(f.storage_key), "-ac", "1", "-ar", "16000", cut]);
       // Without a live transcript relabelSpeakers below separates the voices over the whole file once: no second pass here.
-      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, REPAIR_MAX_MS, liveTranscriptOn());
+      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, REPAIR_MAX_MS, liveTranscriptOn(), vocabulary);
       const saved = await appendTranscriptSegments(m.id, rec.id, g.channel, segs, "repair", { mode: m.mode, offsetMs: g.startMs });
       added += saved.length;
       await db.update(recordingGaps).set({ status: "repaired", repairedAt: new Date(), updatedAt: new Date() }).where(eq(recordingGaps.id, g.id));
@@ -321,7 +354,7 @@ export async function transcribeUploadedRecording(recordingId: string, attempt: 
   const flac = path.join(dir, "speech.flac");
   try {
     await ffmpeg(["-i", kept, "-vn", "-ac", "1", "-ar", "16000", flac]);
-    const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, flac, m.language);
+    const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, flac, m.language, undefined, undefined, await meetingVocabulary(m.id));
     if (!segs.some((s) => s.text.trim())) return failMeeting(m.id, rec.id, "No speech was found in this file.");
     await db.delete(schema.transcriptSegments).where(eq(schema.transcriptSegments.transcriptId, t.id)); // a retry starts clean
     await db.update(transcripts).set({ segmentCount: 0, wordCount: 0 }).where(eq(transcripts.id, t.id));

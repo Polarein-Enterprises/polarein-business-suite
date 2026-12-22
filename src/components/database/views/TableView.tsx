@@ -22,6 +22,7 @@ import { DragCard, noNativeDrag, type DragData } from "@/components/dnd/DndProvi
 import { restorePage, trashPage, updatePageMeta } from "@/server/actions";
 import { addProp, changePropType, deleteProp, duplicateProp, inspectPropImpact, restoreTitleColumn, setCell, setTitleColumn, updateProp } from "@/server/database-actions";
 import { Dialog } from "@/components/ui/Dialog";
+import { ApiTokenNotice } from "../ApiTokenNotice";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { pasteRelationLinks, setRelationLinks } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
@@ -34,7 +35,7 @@ import { normalizeLinks } from "../RelationCell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSend, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate } from "@/lib/format";
 import { convertColumn } from "@/lib/db-props";
@@ -222,9 +223,9 @@ export function TableView(view: ViewProps) {
   // Conditional colour rules.
   const compiledRules = useMemo(() => {
     if (!spec.colorRules.length) return [];
-    const ctx: ViewCtx = { me: "", timeZone: "Asia/Kolkata", weekStart: "monday", now: new Date(), people: new Map(people.map((p) => [p.id, p.name])) };
+    const ctx: ViewCtx = { me: "", timeZone: state.data.timeZone, weekStart: "monday", now: new Date(), people: new Map(people.map((p) => [p.id, p.name])) };
     return spec.colorRules.map((rule) => ({ ...rule, match: compileFilter(rule.filter, state.props, ctx) }));
-  }, [spec.colorRules, state.props, people]);
+  }, [spec.colorRules, state.props, people, state.data.timeZone]);
 
   const rowColor = (r: TableRow) => {
     for (const rule of compiledRules) if (rule.target === "row" && rule.match(r)) return COLOR_VAR[rule.color];
@@ -475,7 +476,7 @@ export function TableView(view: ViewProps) {
       const line: string[] = [];
       for (let c = sel.c0; c <= sel.c1; c++) {
         const p = cols[c];
-        line.push(p ? textOf(p, valueOf(row, p), { people: peopleMap }) : "");
+        line.push(p ? textOf(p, valueOf(row, p), { people: peopleMap, timeZone: loc.timeZone }) : "");
       }
       rows.push(line);
     }
@@ -729,7 +730,7 @@ export function TableView(view: ViewProps) {
                 )}
               >
                 {p.type === "title" || isOpenCol ? (
-                  <span className="relative flex items-center" style={depth && isOpenCol ? { paddingLeft: depth * 18 } : undefined}>
+                  <span className="relative flex items-center max-sm:flex-wrap max-sm:[&>span:has(input)]:basis-[calc(100%-2rem)]" style={depth && isOpenCol ? { paddingLeft: depth * 18 } : undefined}>
                     {!isOpenCol ? null : hasChildren ? (
                       <button type="button" aria-label={collapsedSubs.has(r.id) ? t("table.expandSub") : t("table.collapseSub")} onClick={() => toggleSub(r.id)} className="ml-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
                         {collapsedSubs.has(r.id) ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}
@@ -771,8 +772,9 @@ export function TableView(view: ViewProps) {
                         <IconRefresh size={13} />
                       </span>
                     ) : null}
-                    {/* Hover actions overlay the cell (they used to sit in the flex row, invisible but reserving ~140px of the title). */}
-                    <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center group-hover:pointer-events-auto focus-within:pointer-events-auto pointer-coarse:pointer-events-auto">
+                    {/* Hover actions overlay the cell (they used to sit in the flex row, invisible but reserving ~140px of the title).
+                        On a phone there is no hover, so they would cover the title for good: there they sit on their own line, 44px each. */}
+                    <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center group-hover:pointer-events-auto focus-within:pointer-events-auto max-sm:static max-sm:ml-auto max-sm:shrink-0 pointer-coarse:pointer-events-auto">
                     {parentProp && !ro ? (
                       <button
                         type="button"
@@ -787,17 +789,18 @@ export function TableView(view: ViewProps) {
                     <a
                       {...link(r)}
                       onClick={(e) => L.current.nav(e, `/p/${r.id}`, r)}
-                      className="mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs border border-line bg-surface-raised px-1.5 text-xs font-medium text-ink-2 opacity-0 shadow-xs group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
+                      className="mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs border border-line bg-surface-raised px-1.5 text-xs font-medium text-ink-2 opacity-0 shadow-xs group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 max-sm:mr-0 max-sm:size-11 max-sm:justify-center max-sm:border-0 max-sm:bg-transparent max-sm:shadow-none pointer-coarse:opacity-100"
                     >
-                      <IconArrowUpRight size={12} /> {t("table.open")}
+                      <IconArrowUpRight size={12} /> <span className="max-sm:sr-only">{t("table.open")}</span>
                     </a>
                     <button
                       type="button"
                       onClick={() => openSend({ pageId: r.id })}
                       aria-label={t("table.sendRow", { name: r.title || t("untitled") })}
-                      className="mr-1 flex h-6 shrink-0 items-center rounded-xs border border-line bg-surface-raised px-1.5 text-xs font-medium text-ink-2 opacity-0 shadow-xs group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
+                      className="mr-1 flex h-6 shrink-0 items-center rounded-xs border border-line bg-surface-raised px-1.5 text-xs font-medium text-ink-2 opacity-0 shadow-xs group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 max-sm:mr-0 max-sm:size-11 max-sm:justify-center max-sm:border-0 max-sm:bg-transparent max-sm:shadow-none pointer-coarse:opacity-100"
                     >
-                      {t("table.send")}
+                      <IconSend size={16} className="sm:hidden" />
+                      <span className="max-sm:sr-only">{t("table.send")}</span>
                     </button>
                     {commentCounts[r.id] ? null : COMMENT}
                     </span>
@@ -1014,6 +1017,7 @@ export function TableView(view: ViewProps) {
           ...(bulk.rows.length === 1 ? [A("open", t("table.open"), <IconArrowUpRight size={14} />, () => openRow(one), { shortcut: "Space" })] : []),
           A("dup", t("table.duplicate"), <IconCopy size={14} />, () => void bulk.duplicate()),
           ...(bulk.rows.length === 1 ? [A("link", t("table.copyLink"), <IconLink size={14} />, () => (void navigator.clipboard?.writeText(`${window.location.origin}/p/${one.id}`), say(t("table.linkCopied"))))] : []),
+          A("move", t("bulk.move"), <IconArrowUpRight size={14} />, bulk.move),
           A("del", t("table.delete"), <IconTrash size={14} />, bulk.trash, { danger: true }),
           A("clear", t("table.clearSelection"), <IconClose size={14} />, rowSel.clear, { shortcut: "Esc" }),
         ],
@@ -1276,6 +1280,7 @@ export function TableView(view: ViewProps) {
       {peek}
       {titleDialog && primary ? <TitleSettings databaseId={databaseId} props={state.props} rows={allRowsOf(state)} people={people} spec={spec} setSpec={setSpec} specReadOnly={specReadOnly} onSetTitle={setTitleCol} onClose={() => setTitleDialog(false)} say={(t) => say(t)} /> : null}
       <BulkBar v={view} sel={rowSel} onStep={record} onTrashed={onTrashed} />
+      {bulk.dialogs}
       {view.toast ? null : <UndoStatus status={localToast.status} toast />}
     </div>
     </CellCommandsContext.Provider>
@@ -1641,6 +1646,7 @@ function ColumnMenu({
               {(impactPrompt.action === "renameColumn" ? renameNoticeLines : impactSummaryLines)(impactPrompt.impact).map((line) => (
                 <li key={line}>{line}</li>
               ))}
+              <ApiTokenNotice impact={impactPrompt.impact} />
             </ul>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={() => setImpactPrompt(null)}>

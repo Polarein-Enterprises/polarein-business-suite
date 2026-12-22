@@ -18,7 +18,8 @@ import { AppError, lastSiblingPosition, requirePage } from "./pages";
 import { touch } from "./page-data";
 import { setRowLinks } from "./relations";
 import { getCurrentUser } from "./session";
-import { rowWritten } from "./table-engine";
+import { lockRows, rowWritten, sameTypes } from "./table-engine";
+import { homeUnder } from "./page-tree";
 
 const { pages } = schema;
 const uuid = z.uuid();
@@ -117,12 +118,13 @@ export async function runButtonActions(input: {
 
         const position = generateKeyBetween(await lastSiblingPosition(table, table.id), null);
         const rowId = await db.transaction(async (tx) => {
+          await lockRows(tx, user.workspaceId);
+          await sameTypes(tx, (props as Prop[]).filter((p) => p.id in cells));
           const [row] = await tx
             .insert(pages)
             .values({
               workspaceId: table.workspaceId,
-              teamspaceId: table.teamspaceId,
-              ownerId: table.ownerId,
+              ...(await homeUnder(tx, table.id, table)),
               parentId: table.id,
               title: action.title ?? "",
               props: cells,
@@ -189,6 +191,8 @@ export async function runButtonActions(input: {
             }
           }
           await db.transaction(async (tx) => {
+            await lockRows(tx, user.workspaceId);
+            await sameTypes(tx, (props as Prop[]).filter((p) => p.id in action.values && p.type !== "title" && p.type !== "relation"));
             await tx
               .update(pages)
               .set({

@@ -136,6 +136,7 @@ export function remapViewSpec<S extends Partial<ViewSpec>>(spec: S, ids: Map<str
   if (s.calcs) s.calcs = Object.fromEntries(Object.entries(s.calcs).map(([k, v]) => [m(k), v]));
   if (s.colorRules) s.colorRules = s.colorRules.map((r) => ({ ...r, filter: filter(r.filter) as ViewSpec["filter"], target: r.target === "row" ? "row" : m(r.target) }));
   if (s.card) s.card = { ...s.card, filesPropId: mo(s.card.filesPropId) };
+  if (s.columnTotal) s.columnTotal = { ...s.columnTotal, propId: m(s.columnTotal.propId) };
   if (s.calendar) s.calendar = { ...s.calendar, datePropId: m(s.calendar.datePropId) };
   if (s.timeline) s.timeline = { ...s.timeline, startPropId: m(s.timeline.startPropId), endPropId: mo(s.timeline.endPropId), depPropId: mo(s.timeline.depPropId) };
   if (s.chart) s.chart = { ...s.chart, x: s.chart.x && { ...s.chart.x, propId: m(s.chart.x.propId) }, y: { ...s.chart.y, propId: mo(s.chart.y.propId) }, split: mo(s.chart.split) };

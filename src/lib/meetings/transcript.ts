@@ -1,6 +1,6 @@
 /* 7.3 transcript helpers: splitting long passages, word counts, echo lines, speaker names, times. Pure. */
 
-export type Seg = { startMs: number; endMs: number; text: string; speaker?: string; language?: string; confidence?: number };
+export type Seg = { startMs: number; endMs: number; text: string; speaker?: string; language?: string; confidence?: number; unsure?: string[] };
 
 export const words = (t: string) => t.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean);
 export const wordCount = (t: string) => words(t).length;

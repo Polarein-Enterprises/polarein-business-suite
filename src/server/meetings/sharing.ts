@@ -14,7 +14,7 @@ import { db, schema } from "../db";
 import { MeetingError, meetingAudit, notify, requireMeeting, workspaceMeta, type User } from "./core";
 import { CLIENT_SHARE_DEFAULTS } from "./people";
 
-const { meetingAttendees, meetingShareScopes, meetingSummaries, meetingActionItems, pageShares, teams, teamspaces, users } = schema;
+const { meetingAttendees, meetingShareScopes, meetingSummaries, meetingActionItems, pageShares, teamMembers, teams, teamspaces, users } = schema;
 const uuid = z.uuid();
 const SHARE_LEVELS = ["view", "comment", "edit"] as const;
 const MEMBER_SHARE_DEFAULTS = { includeActionItems: true, includeNotes: false, includeTranscript: true, includeAudio: false, includeAgenda: true, includeJoinLink: true, includeAttendees: true } as const;
@@ -40,14 +40,14 @@ export const defaultShareScope = (guest: boolean): ShareScope => fromRow(null, g
 
 const limitsOf = (sec: Security, user: User) => ({ allowGuests: sec.allowGuests, canShareWithClients: canShareWithClients(sec, user.role), clientMaxLevel: sec.clientMaxLevel });
 
-export type ShareRow = { shareId: string; kind: "user" | "team" | "teamspace"; id: string; name: string; email: string | null; guest: boolean; members: number | null; level: Level; scope: ShareScope; expiresOn: string | null };
+export type ShareRow = { shareId: string; kind: "user" | "team" | "teamspace"; id: string; name: string; email: string | null; guest: boolean; /** Made before the person or group counted as guests: they see nothing until it is shared again. */ shareAgain: boolean; members: number | null; level: Level; scope: ShareScope; expiresOn: string | null };
 
 /** People who actually receive a group share: active, not removed, not guests. */
 const receives = sql`u.active and u.removed_at is null and u.role <> 'guest'`;
 async function memberCounts(workspaceId: string) {
   const rows = await db.execute<{ kind: "team" | "teamspace"; id: string; n: number }>(sql`
-    select 'team' as kind, tm.team_id as id, count(*)::int as n from team_members tm join users u on u.id = tm.user_id
-      where u.workspace_id = ${workspaceId} and ${receives} group by tm.team_id
+    select 'team' as kind, tm.team_id as id, count(*)::int as n from team_members tm join users u on u.id = tm.user_id join teams t on t.id = tm.team_id
+      where u.workspace_id = ${workspaceId} and u.active and u.removed_at is null and (t.kind = 'clients' or u.role <> 'guest') group by tm.team_id
     union all
     select 'teamspace', m.teamspace_id, count(*)::int from teamspace_members m join users u on u.id = m.user_id
       where u.workspace_id = ${workspaceId} and ${receives} and m.role <> 'guest' group by m.teamspace_id`);
@@ -71,7 +71,7 @@ export async function getSharing(user: User, meetingId: string) {
   await requireMeeting(user, meetingId, "full");
   const sec = readSecurity((await workspaceMeta(user.workspaceId)).raw);
   const rows = await db
-    .select({ shareId: pageShares.id, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, teamId: pageShares.teamId, level: pageShares.level, userName: users.name, email: users.email, role: users.role, tsName: teamspaces.name, teamName: teams.name, scope: meetingShareScopes })
+    .select({ shareId: pageShares.id, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, teamId: pageShares.teamId, level: pageShares.level, userName: users.name, email: users.email, role: users.role, tsName: teamspaces.name, teamName: teams.name, teamKind: teams.kind, scope: meetingShareScopes })
     .from(pageShares)
     .leftJoin(users, eq(users.id, pageShares.userId))
     .leftJoin(teamspaces, eq(teamspaces.id, pageShares.teamspaceId))
@@ -81,10 +81,10 @@ export async function getSharing(user: User, meetingId: string) {
     .orderBy(asc(pageShares.createdAt));
   const counts = await memberCounts(user.workspaceId);
   const shares: ShareRow[] = rows.map((r) => {
-    const guest = r.role === "guest";
+    const guest = r.role === "guest" || r.teamKind === "clients";
     const kind = r.userId ? "user" : r.teamId ? "team" : "teamspace";
     const id = (r.userId ?? r.teamId ?? r.teamspaceId)!;
-    return { shareId: r.shareId, kind, id, name: r.userName ?? r.teamName ?? r.tsName ?? "Someone", email: r.email, guest, members: kind === "user" ? null : (counts[kind].get(id) ?? 0), level: r.level, scope: fromRow(r.scope, guest), expiresOn: r.scope?.expiresAt?.toISOString().slice(0, 10) ?? null };
+    return { shareId: r.shareId, kind, id, name: r.userName ?? r.teamName ?? r.tsName ?? "Someone", email: r.email, guest, shareAgain: guest && !r.scope?.isGuest, members: kind === "user" ? null : (counts[kind].get(id) ?? 0), level: r.level, scope: fromRow(r.scope, guest), expiresOn: r.scope?.expiresAt?.toISOString().slice(0, 10) ?? null };
   });
   return { shares, limits: limitsOf(sec, user), path: `/meetings/${meetingId}` };
 }
@@ -120,11 +120,12 @@ export async function shareMeeting(user: User, meetingId: string, raw: unknown) 
   const [people, spaces, groups] = await Promise.all([
     userIds.length ? db.select({ id: users.id, role: users.role }).from(users).where(and(inArray(users.id, userIds), eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt))) : [],
     tsIds.length ? db.select({ id: teamspaces.id }).from(teamspaces).where(and(inArray(teamspaces.id, tsIds), eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt))) : [],
-    teamIds.length ? db.select({ id: teams.id }).from(teams).where(and(inArray(teams.id, teamIds), eq(teams.workspaceId, user.workspaceId))) : [],
+    teamIds.length ? db.select({ id: teams.id, kind: teams.kind }).from(teams).where(and(inArray(teams.id, teamIds), eq(teams.workspaceId, user.workspaceId))) : [],
   ]);
   if (people.length !== userIds.length || spaces.length !== tsIds.length || groups.length !== teamIds.length) throw new MeetingError("VALIDATION", "Someone you picked isn't in this organisation.");
   const expiresAt = endOf(v.expiresOn);
-  if (people.some((p) => p.role === "guest")) checkClient(sec, user, v.level);
+  // A clients group is its guests: the same rules and the same default scope as sharing with a guest (7.6).
+  if (people.some((p) => p.role === "guest") || groups.some((g) => g.kind === "clients")) checkClient(sec, user, v.level);
   const created: string[] = [];
   await db.transaction(async (tx) => {
     const put = async (target: { userId: string } | { teamspaceId: string } | { teamId: string }, guest: boolean) => {
@@ -132,19 +133,21 @@ export async function shareMeeting(user: User, meetingId: string, raw: unknown) 
       const where = and(eq(pageShares.pageId, meetingId), eq(col, Object.values(target)[0]));
       const [ex] = await tx.select({ id: pageShares.id }).from(pageShares).where(where);
       let shareId = ex?.id;
-      if (shareId) await tx.update(pageShares).set({ level: v.level }).where(eq(pageShares.id, shareId));
+      if (shareId) await tx.update(pageShares).set({ level: v.level, expiresAt }).where(eq(pageShares.id, shareId));
       else {
-        [{ id: shareId }] = await tx.insert(pageShares).values({ pageId: meetingId, ...target, level: v.level, createdBy: user.id }).returning({ id: pageShares.id });
+        [{ id: shareId }] = await tx.insert(pageShares).values({ pageId: meetingId, ...target, level: v.level, expiresAt, createdBy: user.id }).returning({ id: pageShares.id });
         if ("userId" in target) created.push(target.userId);
+        else if ("teamId" in target && guest) created.push(...(await tx.select({ id: teamMembers.userId }).from(teamMembers).innerJoin(users, eq(users.id, teamMembers.userId)).where(and(eq(teamMembers.teamId, target.teamId), eq(users.active, true), isNull(users.removedAt)))).map((m) => m.id));
       }
       const [cur] = await tx.select().from(meetingShareScopes).where(eq(meetingShareScopes.shareId, shareId));
-      const next = { ...fromRow(cur ?? null, guest), ...(v.scope ?? {}) };
+      // A row made before they were a guest is not carried over: sharing again starts from the client defaults.
+      const next = { ...fromRow(cur && (!guest || cur.isGuest) ? cur : null, guest), ...(v.scope ?? {}) };
       const row = { ...toRow(next), isGuest: guest, expiresAt, updatedAt: new Date() };
       await tx.insert(meetingShareScopes).values({ meetingId, shareId, createdBy: user.id, ...row }).onConflictDoUpdate({ target: meetingShareScopes.shareId, set: row });
     };
     for (const p of people) await put({ userId: p.id }, p.role === "guest");
     for (const t of spaces) await put({ teamspaceId: t.id }, false);
-    for (const t of groups) await put({ teamId: t.id }, false);
+    for (const t of groups) await put({ teamId: t.id }, t.kind === "clients");
     await notify(tx, { workspaceId: user.workspaceId, userIds: created, actorId: user.id, meetingId, sourceId: `meeting-share:${meetingId}`, subject: (t) => t("sharedWithYou", { title: a.title || t("untitled") }) });
     await meetingAudit(tx, user, meetingId, "shared", { users: userIds, teamspaces: tsIds, teams: teamIds, level: v.level, guests: people.filter((p) => p.role === "guest").length });
   });
@@ -158,19 +161,20 @@ export async function updateShare(user: User, meetingId: string, shareId: string
   await requireMeeting(user, meetingId, "full");
   const v = patchInput.parse(raw);
   const [row] = await db
-    .select({ share: pageShares, role: users.role, scope: meetingShareScopes })
+    .select({ share: pageShares, role: users.role, teamKind: teams.kind, scope: meetingShareScopes })
     .from(pageShares)
     .leftJoin(users, eq(users.id, pageShares.userId))
+    .leftJoin(teams, eq(teams.id, pageShares.teamId))
     .leftJoin(meetingShareScopes, eq(meetingShareScopes.shareId, pageShares.id))
     .where(and(eq(pageShares.id, uuid.parse(shareId)), eq(pageShares.pageId, meetingId)));
   if (!row) throw new MeetingError("NOT_FOUND", "This share was removed.");
-  const guest = row.role === "guest";
+  const guest = row.role === "guest" || row.teamKind === "clients";
   const level = v.level ?? row.share.level;
   if (guest && v.level) checkClient(readSecurity((await workspaceMeta(user.workspaceId)).raw), user, level);
-  const next = { ...fromRow(row.scope, guest), ...(v.scope ?? {}) };
+  const next = { ...fromRow(row.scope && (!guest || row.scope.isGuest) ? row.scope : null, guest), ...(v.scope ?? {}) };
   const values = { ...toRow(next), isGuest: guest, ...(v.expiresOn !== undefined ? { expiresAt: endOf(v.expiresOn) } : {}), updatedAt: new Date() };
   await db.transaction(async (tx) => {
-    if (v.level) await tx.update(pageShares).set({ level }).where(eq(pageShares.id, row.share.id));
+    if (v.level || v.expiresOn !== undefined) await tx.update(pageShares).set({ level, ...(v.expiresOn !== undefined ? { expiresAt: values.expiresAt } : {}) }).where(eq(pageShares.id, row.share.id));
     await tx.insert(meetingShareScopes).values({ meetingId, shareId: row.share.id, createdBy: user.id, ...values }).onConflictDoUpdate({ target: meetingShareScopes.shareId, set: values });
     await meetingAudit(tx, user, meetingId, "share_changed", { shareId, level, guest });
   });

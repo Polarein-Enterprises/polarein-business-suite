@@ -36,7 +36,7 @@ export type FDate = { start: string; end?: string; time: boolean };
 export type FPerson = { id: string; name: string; email?: string };
 /** What a formula sees for a cell (1B's FType): number, text, boolean, date, person, list, or null for empty. */
 export type FValue = number | string | boolean | FDate | FPerson | FValue[] | null;
-export type PropCtx = { people?: Map<string, { name: string; email?: string }>; now?: Date };
+export type PropCtx = { people?: Map<string, { name: string; email?: string }>; now?: Date; /** Created and edited times show in this zone: the viewer's own, else the workspace's. */ timeZone?: string };
 /** A file in a Files cell: one in the app (`url` is our file route or https) or one in Google Drive (`type: "drive"`, resolved per viewer through 7.5 resolveDriveLinks; no URL is stored). */
 export type AppFileValue = { name: string; url: string };
 export type DriveFileValue = { name: string; type: "drive"; linkId: string };
@@ -184,15 +184,15 @@ export function formatDate(v: unknown, cfg: Partial<NonNullable<PropConfig["date
   const c = { ...DATE_DEFAULT, ...cfg };
   return p.end ? `${formatPoint(p.start, c, now)} → ${formatPoint(p.end, c, now)}` : formatPoint(p.start, c, now);
 }
-/** created_time and edited_time: an ISO timestamp shown in the workspace time zone. */
-export function formatTimestamp(v: unknown, cfg: Partial<NonNullable<PropConfig["date"]>> = {}): string {
+/** created_time and edited_time: an ISO timestamp (a real instant) shown in `timeZone`. */
+export function formatTimestamp(v: unknown, cfg: Partial<NonNullable<PropConfig["date"]>> = {}, timeZone = TIME_ZONE): string {
   if (typeof v !== "string" || Number.isNaN(Date.parse(v))) return "";
   const d = new Date(v);
   const c = { ...DATE_DEFAULT, ...cfg, time: cfg.time && cfg.time !== "none" ? cfg.time : "12h" };
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
   return formatPoint(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`, c, new Date());
 }
-/** ponytail: one workspace time zone (PRD default); per-person zones come with settings (2B). */
+/** The default zone when a caller has none (the workspace default, 7.8). */
 export const TIME_ZONE = "Asia/Kolkata";
 
 /* ---------- registry ---------- */
@@ -750,7 +750,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     configSchema: z.object({ date: dateSchema.optional() }) as z.ZodType<PropConfig>,
     valueSchema: z.string(),
     read: meta("createdAt"),
-    text: (p, v) => formatTimestamp(v, p.config?.date),
+    text: (p, v, ctx) => formatTimestamp(v, p.config?.date, ctx?.timeZone),
     ops: DATE_OPS,
     calcs: DATE_CALCS,
     toFormula: (_, v) => tsDate(v),
@@ -764,7 +764,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     configSchema: z.object({ date: dateSchema.optional() }) as z.ZodType<PropConfig>,
     valueSchema: z.string(),
     read: meta("editedAt"),
-    text: (p, v) => formatTimestamp(v, p.config?.date),
+    text: (p, v, ctx) => formatTimestamp(v, p.config?.date, ctx?.timeZone),
     ops: DATE_OPS,
     calcs: DATE_CALCS,
     toFormula: (_, v) => tsDate(v),

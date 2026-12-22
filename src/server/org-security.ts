@@ -32,6 +32,9 @@ export const live = () => and(isNull(shareLinks.revokedAt), or(isNull(shareLinks
  * The live link of a page, or the live link with this token (and a live page). By token is the public path, so
  * it also needs "Allow public share links" on.
  */
+/** 7.6 AC-12: a link opens a page only, never a table or a row (one made before the rule stops working). */
+const linkable = () => and(sql`${pages.kind} <> 'database'`, sql`not exists (select 1 from pages up where up.id = ${pages.parentId} and up.kind = 'database')`);
+
 export async function liveLink(pageId: string | null, token?: string, q: Q = db) {
   // A token says nothing about its organisation until it is looked up.
   const [row] = await crossOrg(q, (q) => q
@@ -39,7 +42,7 @@ export async function liveLink(pageId: string | null, token?: string, q: Q = db)
     .from(shareLinks)
     .innerJoin(pages, eq(pages.id, shareLinks.pageId))
     .innerJoin(workspaces, eq(workspaces.id, pages.workspaceId))
-    .where(and(pageId ? eq(shareLinks.pageId, pageId) : eq(shareLinks.token, token ?? ""), live(), isNull(pages.deletedAt)))
+    .where(and(pageId ? eq(shareLinks.pageId, pageId) : eq(shareLinks.token, token ?? ""), live(), isNull(pages.deletedAt), token ? linkable() : undefined))
     .limit(1));
   if (!row || (!pageId && !readSecurity(row.settings).publicLinks)) return null;
   const { settings, ...link } = row;

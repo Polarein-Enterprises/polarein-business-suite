@@ -181,4 +181,5 @@ start("heartbeat", async () => (await import("./heartbeat")).startHeartbeat(sql)
 start("invitation-expiry", async () => (await import("./invitation-expiry")).startInvitationExpiry());
 start("export-jobs", async () => (await import("./export-jobs")).startExportJobs(sql));
 start("workspace-purge", async () => (await import("./export-jobs")).startWorkspacePurge(sql));
+start("table-work", async () => (await import("./table-work")).startTableWork()); // 7.2: finishes cut-off work on big tables (server/table-work.ts)
 start("trash-retention", async () => (await import("./trash-retention")).startTrashRetention());

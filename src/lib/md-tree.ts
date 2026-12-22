@@ -44,8 +44,15 @@ export const pageMarkdown = (title: string, body: string) => `# ${title.replace(
 /** "Title" from "# Title" on the first line (then dropped from the body), else from the file name. */
 export function splitTitle(fileBase: string, text: string): { title: string; markdown: string } {
   const src = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
-  const m = /^\s*# +(.+?)\s*#*\s*(?:\n|$)/.exec(src);
-  if (m) return { title: m[1].trim().slice(0, 500), markdown: src.slice(m[0].length).trim() };
+  // Not one regex for the whole title line: `(.+?)\s*#*\s*$` backtracks cubically over a long run of spaces.
+  const m = /^\s*# +([^\n]*)(?:\n|$)/.exec(src);
+  if (m) {
+    const line = m[1].trim();
+    let end = line.length;
+    while (end > 1 && line[end - 1] === "#") end--;
+    const title = line.slice(0, end).trim();
+    if (title) return { title: title.slice(0, 500), markdown: src.slice(m[0].length).trim() };
+  }
   return { title: fileBase.replace(/\s+[0-9a-f]{32}$/i, "").trim().slice(0, 500), markdown: src.trim() };
 }
 

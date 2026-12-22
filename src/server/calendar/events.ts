@@ -325,7 +325,7 @@ export async function updateEvent(u: CalendarUser, ref: { calendarId: string; ev
     if (!same) body.sequence = (now?.sequence ?? 0) + 1;
   }
   // A series patch changes the master; its own start/end are not the occurrence's, so a time change on "All events" is moved by the difference.
-  const { g, mailed } = await sendPatch(u, cal, ev, t.id, t.master && (body.start || body.end) ? withRule(seriesTime(body, ev, t.master, cal), body, t.master, cal) : body, t.etag ?? etag ?? ev.etag, scope, deps);
+  const { g, mailed } = await sendPatch(u, cal, ev, t.id, t.master && (body.start || body.end) ? withRule(seriesTime(body, ev, t.master, cal), body, ev, t.master, cal) : body, t.etag ?? etag ?? ev.etag, scope, deps);
   const row = await upsert(u, cal, g);
   const timeOrText = "summary" in body || "start" in body || "location" in body || "attendees" in body;
   // `mailed` is the series for "All events" and the occurrence for "This event".
@@ -368,7 +368,7 @@ function seriesTime(body: Record<string, unknown>, ev: EvRow, master: GEvent, ca
 }
 
 /** The series' days (BYDAY, BYMONTHDAY), EXDATE and UNTIL follow its new start, in the same PATCH. */
-function withRule(out: Record<string, unknown>, asked: Record<string, unknown>, master: GEvent, cal: CalRow): Record<string, unknown> {
+function withRule(out: Record<string, unknown>, asked: Record<string, unknown>, ev: EvRow, master: GEvent, cal: CalRow): Record<string, unknown> {
   type T = { date?: string; dateTime?: string; timeZone?: string };
   const start = out.start as T | undefined;
   const end = out.end as T | undefined;
@@ -380,7 +380,8 @@ function withRule(out: Record<string, unknown>, asked: Record<string, unknown>, 
   if (now === was) return out;
   const to = asked.start as T;
   const moved = to.date ?? wallTime(zonedToUtc(to.dateTime!.slice(0, 16), to.timeZone ?? zone)!, zone);
-  const rule = moveSeries(master.recurrence, was, now, moved.slice(0, 10), zone);
+  const from = ev.isAllDay ? ev.startDate! : wallTime(ev.startsAt, zone);
+  const rule = moveSeries(master.recurrence, was, now, from.slice(0, 10), moved.slice(0, 10), zone);
   if (!rule) throw new MeetingError("VALIDATION", "This series repeats on several days, so its day can't be changed here. Change it in Google Calendar.");
   const by = Date.parse(rule.start) - Date.parse(now.slice(0, 10));
   const on = (t: T): T => {

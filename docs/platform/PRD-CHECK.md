@@ -26,6 +26,19 @@ Status 22 Dec 2026: phases 0 to 12 built on branch `7.7`; the close-out is `7e94
 
 Done means built and tested against the dev database; nothing is on the live database until Aman says so.
 
+## Audit gaps closed (22 Dec, F10 to F12; not committed when written)
+
+| Id | What was added | Test |
+|---|---|---|
+| SN-4 | Teamspace filter takes several; "Custom range" for Edited; meetings follow the date filter and the sort; "Rebuild search" moved to Settings, Search and alerts, with a confirm dialog | `src/server/search-filters.db.test.ts` |
+| SN-5 | 30 items a page; a folded item rises with its last alert and its chevron lists the targets; "Mark all as read" covers the open tab; the bell opens a menu of the latest 10; the "Unread" tab hides read items and the open tab is kept in this browser per person (no separate "Unread only" toggle: the tab does the same, DECISIONS-LOG); items of trashed pages show "In Trash"; Reviews shows the open count | `src/server/inbox-pages.db.test.ts` |
+| SN-10 | Token description, expiry 30 days / 90 days / 1 year / Never, calls a minute 10 to 600 | `src/server/api/api-gaps.db.test.ts` |
+| SN-11 | `/api/v1/openapi.json`; row writes by field name or id; row query `filter`, `sort`, `search` (200 rows at most); `GET /pages/{id}` returns JSON `blocks` (type, text, level, checked, children; a page chip shows a title only if the person can open that page); `PUT /pages/{id}/blocks` with `baseVersion`, refused (422, names them) when the body holds anything the API can't write; the field rename and delete dialog names the API tokens | `src/server/api/api-gaps.db.test.ts` |
+
+- A page's `version` is a hash of its body (no new column). A replace checks it on the live document; typing still in flight from an open editor merges in beside the new blocks.
+- Browser-checked 22 Dec at 1440x900 and 375x812 on a dev server and a database clone, with no collab server (so no page body was read or written there). On phones the Inbox is under More; there is no bell.
+- The unread badge does not count items of trashed pages, which the list now shows (`src/server/notify/stream.ts`).
+
 ## Search performance (`764bf7b`, `scripts/perf-search.ts`)
 
 The run used 100,000 documents, half Hindi and half English, with 200 timed queries per path and language. Worst p95:

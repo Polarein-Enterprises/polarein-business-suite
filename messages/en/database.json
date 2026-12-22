@@ -641,7 +641,6 @@
     "openRowsIn": "Open rows in",
     "side": "Side peek",
     "centre": "Centre",
-    "fullPage": "Full page",
     "rowTitle": "Row title",
     "titleFrom": "{title} (comes from the table's title column or template)"
   },
@@ -772,7 +771,7 @@
     "save": "Save form"
   },
   "import": {
-    "cellErrors": "{count, plural, one {{count} cell} other {{count} cells}} couldn’t be read and {count, plural, one {is} other {are}} left empty",
+    "cellErrors": "{count, plural, one {{count} cell} other {{count} cells}} couldn’t be read, so {count, plural, one {that line is} other {those lines are}} skipped",
     "cellError": "{sheet} row {row} · {column} · “{value}”: {error}",
     "andMore": "and {count} more",
     "failed": "The import failed. Try again.",
@@ -786,7 +785,7 @@
     "newTables": "Create new table(s)",
     "reading": "Reading file…",
     "choose": "Choose a .csv or .xlsx file",
-    "limits": "Up to 10 MB, 5,000 rows per sheet. For .xls, save as .xlsx or CSV first.",
+    "limits": "Up to 10 MB, 50,000 rows and 100 columns. For .xls, save as .xlsx or CSV first.",
     "importSheet": "Import {name}",
     "datesMean": "Dates like 01/02/2026 mean",
     "dmy": "1 February (dd/mm/yyyy)",
@@ -824,7 +823,14 @@
     "unmatched": "Left empty because no person or row matched: {list}.",
     "unmatchedItem": "{column} ({count, plural, one {{count} value} other {{count} values}})",
     "openTable": "Open table",
-    "done": "Done"
+    "done": "Done",
+    "firstLine": "First line is headers",
+    "stopped": "Stopped early: {reason} The rows already added stay.",
+    "downloadSkipped": "Download skipped rows",
+    "sheet": "Sheet",
+    "line": "Line",
+    "reason": "Reason",
+    "progress": "{done} of {total} rows"
   },
   "titleSettings": {
     "ownFormat": "Column's own",
@@ -923,6 +929,7 @@
   },
   "embedded": {
     "loadError": "Couldn't load this linked view.",
+    "updating": "Still updating this table. Some values are not final yet.",
     "loading": "Loading view…",
     "noAccess": "No access",
     "gone": "This linked view no longer exists.",
@@ -954,12 +961,18 @@
   },
   "page": {
     "addDescription": "Add description",
+    "updating": "Still updating this table. Some values are not final yet.",
     "descriptionPlaceholder": "Add a description…",
     "locked": "Locked",
     "canComment": "Can comment",
     "viewOnly": "View only",
-    "resetTitle": "Clear temporary view filters and sorts",
-    "reset": "Temporary · Reset",
+    "resetTitle": "Go back to the saved view",
+    "reset": "Reset",
+    "save": "Save",
+    "saveTitle": "Save this view for everyone",
+    "unsaved": "Unsaved changes",
+    "brokenFilters": "{count, plural, one {# broken filter} other {# broken filters}}",
+    "removeBroken": "Remove",
     "rowsAll": "{count, plural, one {{count} row} other {{count} rows}}",
     "rowsSome": "{total} of {all} rows",
     "notBuilt": "{type} views aren't built yet, so this view shows as a table.",
@@ -1008,6 +1021,18 @@
     "optional": "Optional",
     "descriptionExample": "One line on what it's for",
     "includeRows": "Include rows",
-    "includeRowsNote": "(titles and values, not page bodies)"
+    "includeRowsNote": "(titles and values, not page bodies)",
+    "clientsSeeNothing": {
+      "column_deleted": "Clients see no rows in this view: its filter uses a deleted column. Restore the column or change the filter.",
+      "column_changed": "Clients see no rows in this view: the column “{column}” no longer works with its filter. Change the filter.",
+      "value_gone": "Clients see no rows in this view: the filter on “{column}” has no value, or uses a deleted option, person or row.",
+      "column_type": "Clients see no rows in this view: the column “{column}” can't be used to filter what clients see.",
+      "working": "Clients see no rows in this view yet: the table is still being worked out.",
+      "broken": "Clients see no rows in this view: its filter can't be read. Change the filter."
+    }
+  },
+  "apiTokens": {
+    "tokens": "API tokens that use this table: {names}",
+    "connectors": "{count, plural, one {# Claude connection} other {# Claude connections}} can also make changes"
   }
 }

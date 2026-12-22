@@ -50,6 +50,7 @@ test("access-sql agrees with pageAccess across the matrix", { skip, timeout: 120
       other: await person(B.id, "other"),
       guestExpired: await person(A.id, "guestexpired", "guest"),
       guestTeamed: await person(A.id, "guestteamed", "guest"),
+      guestGrouped: await person(A.id, "guestgrouped", "guest"),
       archivedMember: await person(A.id, "archivedmember"),
       noLinks: await person(C.id, "nolinks"),
     };
@@ -61,6 +62,8 @@ test("access-sql agrees with pageAccess across the matrix", { skip, timeout: 120
     await join(elsewhere.id, who.spaced.id, "member");
     const [team] = await db.insert(teams).values({ workspaceId: A.id, name: `ZZ team ${tag}` }).returning();
     await db.insert(teamMembers).values([{ teamId: team.id, userId: who.teamed.id }, { teamId: team.id, userId: who.guestTeamed.id }]);
+    const [group] = await db.insert(teams).values({ workspaceId: A.id, name: `ZZ clients ${tag}`, kind: "clients" }).returning();
+    await db.insert(teamMembers).values({ teamId: group.id, userId: who.guestGrouped.id });
     const archived = await db.insert(teamspaces).values({ workspaceId: A.id, name: `ZZ archived ${tag}`, visibility: "private", createdBy: root.id, archivedAt: new Date() }).returning().then((r) => r[0]);
     await join(archived.id, who.archivedMember.id, "member");
     const [teamspaceC] = await db.insert(teamspaces).values({ workspaceId: C.id, name: `ZZ c ${tag}`, visibility: "private", createdBy: who.noLinks.id }).returning();
@@ -101,6 +104,7 @@ test("access-sql agrees with pageAccess across the matrix", { skip, timeout: 120
     await share({ pageId: guestExpiredPage.id, userId: who.guestExpired.id, expiresAt: new Date(Date.now() - 60_000) });
     await share({ pageId: guestExpiredPage.id, userId: who.guest.id });
     await share({ pageId: guestTeamPage.id, teamId: team.id });
+    await share({ pageId: guestTeamPage.id, teamId: group.id });
     await share({ pageId: guestTable.id, userId: who.guest.id });
     await share({ pageId: guestRow.id, userId: who.guest.id });
     await share({ pageId: sharedTable.id, userId: who.outsider.id, level: "view" });
@@ -127,7 +131,8 @@ test("access-sql agrees with pageAccess across the matrix", { skip, timeout: 120
     assert.ok(["full", "edit", "comment", "view"].every((l) => seen.has(l)), `matrix reached every level: ${[...seen]}`);
     // the new cells are not all "nothing": a guest through a team opens, an expired share doesn't, a restricted row stays closed, links off lifts nobody
     const opens = async (un: string, p: { id: string }) => (await accessNow(sql, (who as Record<string, typeof root>)[un].id, p.id)).level !== null;
-    assert.equal(await opens("guestTeamed", guestTeamPage), true);
+    assert.equal(await opens("guestGrouped", guestTeamPage), true, "a guest opens through a clients group");
+    assert.equal(await opens("guestTeamed", guestTeamPage), false, "not through a members team");
     assert.equal(await opens("guestExpired", guestExpiredPage), false);
     assert.equal(await opens("guest", guestExpiredPage), true);
     assert.equal(await opens("guest", guestTable), false, "a guest never opens a table");

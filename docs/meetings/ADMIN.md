@@ -84,53 +84,43 @@ Each person can set their own default platform (it is saved on their account); u
 
 ## Setting up each provider
 
-### Local speech to text (Whisper + sherpa-onnx, the only engine)
+### Speech to text (faster-whisper + sherpa-onnx)
 
-Free, on this server, no key, nothing leaves the machine. whisper.cpp (MIT) transcribes; sherpa-onnx (Apache-2.0) cuts the live stream at pauses (Silero VAD, MIT), tells voices apart and makes voice profiles. Decision of 16 Dec 2026: the paid services are gone (`DECISIONS.md`).
+Free and on this server: nothing leaves the machine unless you switch Groq on. faster-whisper runs Whisper large-v3-turbo (int8, CPU); sherpa-onnx tells voices apart and makes voice profiles.
 
-**Install (once per server)**
+**Install.** Docker installs: `sudo deploy/polarein speech-models` downloads every model into `PBS_MODELS_DIR`, each pinned by size and SHA-256 (it continues a broken download). The image already holds the engine. Outside Docker, `scripts/setup-transcription.sh` still installs the older whisper.cpp engine.
 
-1. Run `scripts/setup-transcription.sh`. On a Mac it uses Homebrew (`whisper-cpp`, `ffmpeg`). On Ubuntu/Debian (x86_64 or arm64, also in Docker) it builds whisper.cpp tag v1.9.6 (`whisper-cli` and `whisper-server`, static, CPU only) and installs `ffmpeg`. Every model is checked against a pinned SHA-256. Safe to run again.
-2. Put the lines it prints into the server's `.env` and restart the web and worker processes (`pnpm dev` runs both):
+**When it runs.** A meeting is recorded first and transcribed after Stop; there is no live text unless `MEETINGS_LIVE_TRANSCRIPT=1`. The collab process starts the engine for the job and stops it two minutes after the last request (`WHISPER_IDLE_MS`). One model is in memory at a time. The collab container is limited to `PBS_COLLAB_MEMORY` (default 6 GB).
+
+**What happens to a recording**
+
+1. A long one is cut in pauses, with a few seconds of overlap; the two readings are joined on the words they share.
+2. Whisper writes it, with hints from this meeting only: attendees, title, template sections, the invited clients' companies, and a linked page's title when every attendee can open that page.
+3. Invented lines (a "Thank you" over silence, a phrase stuck on repeat, the name list read back) are removed. A removal needs the engine itself to doubt there was speech; a smaller doubt keeps the line and marks it unclear.
+4. The voices are separated and matched to voice profiles.
+5. The audio is deleted.
+6. Just before the notes, if the organisation has an AI key, each line is tidied. Only these changes are accepted, checked word by word: punctuation, capitals and spacing; "um", "uh" and the like; the second copy of a doubled small word ("the the"); and a name from the meeting's list in place of a word the engine itself was unsure of that sounds like it, is no ordinary English word or common first name, and is not the name of anyone in the organisation. A line in Devanagari keeps the engine's words and gets punctuation only. Anything else keeps the engine's line. The engine's words are kept and shown under "edited", with Undo. Without a key this step is skipped. It costs roughly the transcript's length again in output tokens; the counts are stored with the transcript.
+
+**Settings (server `.env`, all optional)**
 
 | Variable | What |
 |---|---|
-| `WHISPER_BIN` | `whisper-cli` (fallback and tests; optional if on PATH) |
-| `WHISPER_SERVER_BIN` | `whisper-server`, keeps the model loaded (optional if on PATH or next to `WHISPER_BIN`) |
-| `WHISPER_MODEL` | `ggml-large-v3-turbo-q5_0.bin`, 574 MB |
-| `SHERPA_VAD_MODEL` | Silero VAD, 1 MB: live text is cut at pauses. Missing: cut every 6 s |
-| `SHERPA_EMBEDDING_MODEL` | 3D-Speaker ERes2Net, 40 MB: live speaker labels and voice profiles. Missing: neither |
-| `SHERPA_SEGMENTATION_MODEL` | pyannote segmentation-3.0, 6 MB: whole-file speaker clean-up at Stop and for uploads |
-| `WHISPER_SERVER_URL` | Optional. Use a Whisper server on another machine (then nothing is started here) |
-| `WHISPER_SERVER_PORT`, `WHISPER_THREADS`, `WHISPER_AUDIO_CTX` | Optional: port (8178), threads (4), window (640 = up to 12 s per piece, fast; 1500 = 30 s, slower) |
-| `SPEAKER_LIVE_THRESHOLD` | Optional, 0.5: cosine similarity above which a live voice joins an existing speaker. Raise for fewer merges, lower for fewer splits |
-| `VOICE_MATCH_THRESHOLD` | Optional, 0.55: similarity needed to name a speaker after a voice profile |
-| `LIVE_PARTIAL_MS` | Optional, 2500: how often the draft of the sentence in progress is refreshed |
+| `WHISPER_MODEL` | Model folder. Compose sets `/models/faster-whisper/large-v3-turbo` |
+| `WHISPER_MODEL_EN`, `_HI`, `_HINGLISH` | Another model folder (a name beside `WHISPER_MODEL`) for that language |
+| `WHISPER_DECODE_EN`, `_HI`, `_HINGLISH` | JSON that overrides the decode settings in `server/stt/settings.ts` |
+| `STT_AUDIO_FILTER` | ffmpeg audio filter applied before recognition |
+| `GROQ_API_KEY` | Off by default. With a key, audio goes to Groq (`whisper-large-v3`) and our own engine takes over at its limits or errors. The audio leaves this server: tell people before switching it on |
+| `SHERPA_SEGMENTATION_MODEL`, `SHERPA_EMBEDDING_MODEL`, `SHERPA_VAD_MODEL` | Voice separation, voice profiles, pause detection |
+| `SPEAKER_LIVE_THRESHOLD`, `VOICE_MATCH_THRESHOLD` | 0.5 and 0.55 |
+| `PBS_COLLAB_MEMORY` | Memory limit of the collab container |
 
-**Check and test.** Settings, Organisation, Meetings, Speech service lists each part (program, model, server, voice-activity model, speaker models) with sizes and versions; anything missing says what is wrong and to run `scripts/setup-transcription.sh`. **Test** starts the server if needed and runs 2 seconds of sound through Whisper and the sherpa models (about 1-3 s once loaded).
+**If it fails** the meeting shows as failed with the reason, the audio is kept, and Try again transcribes it. Kept audio is in the owner's and admins' reminder with its age and size. PBS never deletes it by itself.
 
-**How it runs.** The worker process (`pnpm collab`, started with `pnpm dev`) starts `whisper-server` at boot and keeps it loaded; one instance per machine on port 8178 (anyone who needs it first starts it, everyone else finds it). If it dies, the next request starts it again; if it cannot start, `whisper-cli` is used (much slower: the model loads every time). A sherpa helper process holds the VAD and speaker models.
+**Languages.** English, Hindi and Hinglish. Hinglish is recognised as Hindi (detecting the language stretch by stretch lost speech in our test). When the Hinglish model is installed (Oriserve Whisper-Hindi2Hinglish-Apex, Apache-2.0; writes Roman Hinglish), Hinglish meetings use it; without it they use large-v3-turbo. Settings ▸ Meetings says which one is in use. `deploy/polarein speech-models` and `scripts/setup-transcription.sh` install it from a pinned revision and convert it to CTranslate2: about 1.6 GB to download (plus the converter, removed afterwards), 5 GB of free disk while converting, 1.6 GB kept. To install another model, change `docker/stt-faster-whisper/hinglish-model.json` and run the step again.
 
-**Live meetings.** First words appear about 3.5-4 s after someone starts talking (a draft of the sentence so far, refreshed every 2.5 s while a sentence runs longer), and the settled line replaces the draft 1-3 s after the pause. Voices are labelled Speaker 1, 2, ... as they appear (the room microphone in person, the meeting tab online; the recorder stays "us"). If an invited person has a voice profile, their name replaces their label as soon as the voice is recognised (about 3 s of speech). At Stop the whole recording is separated again (pyannote) and the labels are tidied; each person keeps the number they had live.
+**Voice profiles (MT-21).** A person records about 20-30 s in Settings, Account, Voice profile. It is stored as an encrypted vector; the recording is deleted.
 
-**Uploads.** Same engine: speech is cut at pauses, packed into windows of up to 12 s and transcribed; then the whole file is separated into speakers and matched against the invited people's voice profiles. About 20-35 s of processing per minute of audio on an Apple M2 (Whisper 12-14 s per minute is the floor; speaker separation adds the rest).
-
-**Languages.** English, Hindi, and Hinglish (automatic: Whisper detects the language for each piece). Hindi is written in Devanagari and English words in Hinglish speech usually come out in Devanagari too (Whisper's default; there is no script setting).
-
-**Voice profiles (MT-21).** A person records about 20-30 s in Settings, Account, Voice profile. The sherpa speaker model turns it into a 512-number vector, stored encrypted; the recording is deleted. Profiles only name speakers on meetings the person is invited to. Matching uses cosine similarity (`VOICE_MATCH_THRESHOLD`).
-
-**Production on a Linux server.** Run `scripts/setup-transcription.sh` (needs `sudo` for apt, build tools, cmake, about 10 minutes to build). Everything runs from one account; models live in `$PBS_MODELS` (default `~/.local/share/pbs`, 1 GB). Resources, CPU only with the default model (`large-v3-turbo` q5_0):
-
-| Per server | RAM | CPU |
-|---|---|---|
-| Whisper server (loaded once, shared by all meetings) | about 0.7 GB | 4 threads while transcribing; a piece of speech costs about 4-8 CPU-seconds on x86 without a GPU |
-| Sherpa helper (VAD, speaker model) | about 0.4 GB | about 1 core while a meeting streams |
-| Whole-file speaker separation (Stop, uploads) | about 0.25 GB for the minute it runs | 4 cores for roughly the length of the file divided by 10 |
-| Per concurrent live meeting | a few MB of audio buffers | the work is shared by one Whisper queue |
-
-Whisper transcribes one piece at a time (one queue per server). On a 4-core CPU-only box a piece takes longer than the speech lasts, so live text would fall behind in more than one meeting at once; plan about 1 live meeting per 8 cores with `large-v3-turbo`, or use the `small` model (`ggml-small-q5_1.bin`, about 3 times faster, less accurate in Hindi) for 3-4 meetings, or run `whisper-server` on a GPU machine and point `WHISPER_SERVER_URL` at it. On Apple Silicon the server uses the GPU (Metal): this Mac measured 1.3-1.5 s per piece of speech, 691 MB for the server, about 380 MB for the sherpa helper and 4 cores for 8 s at Stop.
-
-Limits: no word-level speaker split (a line two people share goes to the louder one), more than about 6 speakers or similar voices can merge, short interjections under about 1 s inherit the previous speaker, and the first 0.3-0.5 s of a sentence can be missed by the VAD (the engine adds a margin).
+Limits: a line two people share goes to the louder one, and similar voices can merge.
 
 ### Polarein Notetaker (bot service)
 

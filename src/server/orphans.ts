@@ -49,7 +49,7 @@ export async function sweepOrphans(workspaceId: string, conn: Pick<typeof db, "t
       limit ${BATCH}`);
     for (const t of tables)
       await tx.execute(sql`
-        with recursive sub as (select id from pages where id = ${t.id} union all select p.id from pages p join sub on p.parent_id = sub.id where p.deleted_at is null)
+        with recursive sub as (select id from pages where id = ${t.id} union select p.id from pages p join sub on p.parent_id = sub.id where p.deleted_at is null)
         update pages set deleted_at = now(), trash_root_id = ${t.id}, props = case when id = ${t.id} then props - 'inline' else props end
         where id in (select id from sub)`);
     const synced = await tx.execute<{ id: string }>(sql`

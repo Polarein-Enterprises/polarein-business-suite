@@ -4,7 +4,7 @@
  * who is asking, zod, requirePage, one transaction, refresh. Import and export are route handlers
  * (src/app/api/pages/*) because they move files.
  */
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import * as Y from "yjs";
 import { z } from "zod";
@@ -13,11 +13,13 @@ import { isCoverValue, patchPageOptions, pageOptionsSchema, type PageOptionKey, 
 import { BUILTIN_PAGE_TEMPLATES, instantiatePages, type TemplatePage } from "@/lib/page-templates";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl } from "@/lib/teamspace-icon";
 import { blocksToState, stateToHTML } from "./blocknote";
+import { followAsCreator } from "./notify/events";
 import { db, schema } from "./db";
 import { changeLiveDoc, replaceBody } from "./live-doc";
 import { insertPages, moveTargets, pageSubtree, resolveHome, touch } from "./page-data";
 import { AppError, requirePage, requireTemplateEditor } from "./pages";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
+import { pruneToViewable } from "./relations";
 import { getCurrentUser } from "./session";
 
 const { pages, pageTemplates, pageVersions, users, files } = schema;
@@ -54,8 +56,17 @@ export async function updatePageOptions(pageId: string, patch: Record<string, un
   return run(async () => {
     const { user, page } = await editablePage(pageId);
     const v = optionPatch.parse(patch);
-    await db.update(pages).set({ pageOptions: patchPageOptions(page.pageOptions, v), ...touch(user) }).where(eq(pages.id, page.id));
+    await db.update(pages).set({
+      // `pending` (a big table's unfinished work, table-work.ts) is the server's own: kept as it is now, never as read.
+      pageOptions: sql`${JSON.stringify(patchPageOptions(page.pageOptions, v))}::jsonb || jsonb_strip_nulls(jsonb_build_object('pending', ${pages.pageOptions}->'pending'))`,
+      ...touch(user),
+    }).where(eq(pages.id, page.id));
   });
+}
+
+/** Whether a page's body is locked, for a place that opens it outside the page itself (row peek). */
+export async function getPageLock(pageId: string) {
+  return run(async () => !!(await requirePage(await getCurrentUser(), uuid.parse(pageId), "view")).pageOptions?.locked, false);
 }
 
 /** Cover: an uploaded image (images only) or a gallery gradient; null removes it. Position 0 to 100. */
@@ -87,6 +98,7 @@ export async function listMoveTargets() {
 /** Saved page templates for the "Page ▸" menu. A read. */
 export async function listPageTemplates() {
   const user = await getCurrentUser();
+  if (isClient(user)) return []; // 7.6: a guest is shown no organisation lists
   const rows = [...(await workspaceTemplates(user.workspaceId)).pages].sort((a, b) => a.name.localeCompare(b.name));
   return rows.map((t) => ({ id: t.id, name: t.name, icon: t.content[0]?.iconEmoji ?? null, subpages: t.content.length - 1, mine: t.createdBy === user.id }));
 }
@@ -101,7 +113,10 @@ export async function savePageTemplate(pageId: string, input: { name: string; in
     const v = z.object({ name: z.string().trim().min(1, "Give the template a name.").max(100), includeSubpages: z.boolean().default(false), replaceId: uuid.nullish() }).parse(input);
     if (page.kind === "database") throw new AppError("VALIDATION", "Save tables from the table's own menu.");
     // ponytail: bodies come from page_docs, which trails live typing by the collab debounce (2 to 10 s).
-    const tree = await pageSubtree(page.id, v.includeSubpages);
+    const all = await pageSubtree(page.id, v.includeSubpages);
+    // The template is the whole organisation's, so it carries only what the person saving it can open (as export and Make a copy do).
+    const kept = await pruneToViewable(user, all.map((p) => ({ id: p.id, parentId: p.parentId })), page.id);
+    const tree = all.filter((p) => kept.has(p.id));
     const content: TemplatePage[] = tree.map((p) => ({
       key: p.id,
       parent: p.id === page.id ? null : p.parentId,
@@ -167,7 +182,9 @@ export async function createPageFromTemplate(input: { teamspaceId?: string | nul
     }
     const home = await resolveHome(user, v);
     const list = instantiatePages(content).map((p) => ({ ...p, coverUrl: p.coverUrl && isCoverValue(p.coverUrl) ? p.coverUrl : null, state: p.state ? new Uint8Array(Buffer.from(p.state, "base64")) : null }));
-    return db.transaction((tx) => insertPages(tx, user, home, v.parentId ?? null, list));
+    const id = await db.transaction((tx) => insertPages(tx, user, home, v.parentId ?? null, list));
+    await followAsCreator(user, id);
+    return id;
   });
 }
 

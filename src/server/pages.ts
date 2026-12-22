@@ -1,3 +1,4 @@
+import { AppError } from "./app-error";
 import { generateKeyBetween } from "fractional-indexing";
 import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -15,11 +16,7 @@ import type { CurrentUser } from "./session";
 
 const { pages, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
 
-export class AppError extends Error {
-  constructor(public code: "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "CONFLICT" | "LIMIT", message: string) {
-    super(message);
-  }
-}
+export { AppError };
 
 /** Database lock (pageOptions.dbLocked): columns, options and shared views can't change; rows still can. */
 export function requireUnlockedSchema(database: { pageOptions?: { dbLocked?: boolean } | null }) {
@@ -39,7 +36,8 @@ const teamspaceIdsOf = cache(async (userId: string): Promise<string[]> => {
     .where(and(eq(teamspaceMembers.userId, userId), isNull(teamspaces.archivedAt)));
   return rows.map((r) => r.id);
 });
-export const myTeamspaceIds = (user: CurrentUser): Promise<string[]> => teamspaceIdsOf(user.id);
+// 7.6, one role: a teamspace gives a guest nothing, whatever member rows exist, so every list built on this is empty for them.
+export const myTeamspaceIds = async (user: CurrentUser): Promise<string[]> => (isClient(user) ? [] : teamspaceIdsOf(user.id));
 
 /** SQL condition: the page is in one of my teamspaces or in my own My pages. */
 function visibleTo(user: CurrentUser, tsIds: string[]) {
@@ -89,7 +87,7 @@ export const shareLive = () => or(isNull(schema.pageShares.expiresAt), sql`${sch
 function sharesFor(user: CurrentUser, tsIds: string[], pageIds?: string[], workspace = user.role !== "guest") {
   const s = schema.pageShares;
   // Live team membership, only teams of the person's own workspace: leaving or deleting a team ends the share at once.
-  const myTeams = sql`${s.teamId} in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id where tm.user_id = ${user.id} and t.workspace_id = ${user.workspaceId})`;
+  const myTeams = sql`${s.teamId} in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id where tm.user_id = ${user.id} and t.workspace_id = ${user.workspaceId}${isClient(user) ? sql` and t.kind = 'clients'` : sql``})`;
   const mine = or(eq(s.userId, user.id), tsIds.length ? inArray(s.teamspaceId, tsIds) : undefined, myTeams, workspace ? eq(s.workspaceWide, true) : undefined)!;
   return db
     .select({ pageId: s.pageId, userId: s.userId, teamspaceId: s.teamspaceId, teamId: s.teamId, level: s.level, workspaceWide: s.workspaceWide, clientActions: s.clientActions })
@@ -151,6 +149,31 @@ async function clientClamp(user: CurrentUser, shared: { level: Level; clientActi
 
 /** The person's level on a page in their workspace (live or in Trash) and where it comes from; null level = no access. Once per render per page (cache). */
 export const pageAccess = cache(async function pageAccess(user: CurrentUser, pageId: string) {
+  const a = await pageRuleAccess(user, pageId);
+  if (a?.page.kind !== "meeting") return a;
+  // 7.3: reading a meeting's page follows the meeting's own access (ended and partial shares open nothing).
+  const level = await (await import("./meetings/core")).meetingPageLevel(user.id, pageId);
+  if (level === undefined) return a;
+  const source: "owner" | "direct" | null = level ? (a.isOwner ? "owner" : "direct") : null;
+  return { ...a, role: null, level, source, fromPageId: level ? pageId : undefined, canShare: level ? a.canShare : false, canDownload: canDownload(level, a.viewersCanDownload) };
+});
+
+/**
+ * Moving, trashing and restoring. For a meeting's page these follow the ordinary page rule, as they always have (who may
+ * read the notes doesn't decide who files them), except for someone whose share of the meeting has ended.
+ */
+export async function requireFiledPage(user: CurrentUser, pageId: string) {
+  const a = await pageRuleAccess(user, pageId);
+  if (a?.page.kind !== "meeting") return requirePage(user, pageId);
+  const core = await import("./meetings/core");
+  const ended = (await core.meetingPageLevel(user.id, pageId)) === null && !(await core.meetingAccess(user as never, pageId, { trashed: true }));
+  if (!a.level || ended) throw new AppError("NOT_FOUND", NEED.view);
+  if (!atLeast(a.level, "edit")) throw new AppError("FORBIDDEN", NEED.edit);
+  return a.page;
+}
+
+/** The ordinary page rule alone. Read through pageAccess; only requireFiledPage asks this one. */
+const pageRuleAccess = cache(async function pageRuleAccess(user: CurrentUser, pageId: string) {
   const [page] = await db.select().from(pages).where(and(eq(pages.id, pageId), eq(pages.workspaceId, user.workspaceId)));
   if (!page) return null;
   if (isClient(user)) {
@@ -194,7 +217,7 @@ export async function pageLevels(user: CurrentUser, rows: { id: string; parentId
       const none = r.deletedAt || r.kind === "database" || (r.parentId && kinds.get(r.parentId) === "database");
       out.set(r.id, none ? null : await clientClamp(user, given.filter((g) => g.pageId === r.id)));
     }
-    return out;
+    return meetingLevels(user, rows, out);
   }
   const tsIds = await myTeamspaceIds(user);
   const [shares, roles] = await Promise.all([
@@ -212,6 +235,21 @@ export async function pageLevels(user: CurrentUser, rows: { id: string; parentId
     const ts = (r.teamspaceId ? bases.get(r.teamspaceId) : undefined) ?? { level: null, keeps: false };
     const own = !r.teamspaceId && r.ownerId === user.id;
     out.set(r.id, effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : ts.level, keepsBase: own || ts.keeps }).level);
+  }
+  return meetingLevels(user, rows, out);
+}
+
+/** Meeting pages in `rows` get the meeting's rule. Only those the person could open either way are looked at one by one. */
+async function meetingLevels(user: CurrentUser, rows: { id: string; kind: string }[], out: Map<string, Level | null>) {
+  const ids = rows.filter((r) => r.kind === "meeting").map((r) => r.id);
+  if (!ids.length) return out;
+  const M = await import("./meetings/core");
+  const [me] = await db.select().from(users).where(eq(users.id, user.id));
+  const listed = new Set(me ? await M.filterVisibleMeetings(me, ids) : []);
+  for (const id of ids) {
+    if (!listed.has(id) && !out.get(id)) continue;
+    const level = await M.meetingPageLevel(user.id, id);
+    if (level !== undefined) out.set(id, level);
   }
   return out;
 }
@@ -261,6 +299,8 @@ export async function requirePage(user: CurrentUser, pageId: string, need: Level
 }
 
 export async function requireTeamspace(user: CurrentUser, teamspaceId: string, need: "view" | "edit" = "edit") {
+  // The shared gate: no guest or client reads or writes through a teamspace, at any "Clients can at most" level.
+  if (isClient(user) && need === "edit") throw new AppError("FORBIDDEN", READ_ONLY);
   if (!(await myTeamspaceIds(user)).includes(teamspaceId)) throw new AppError("FORBIDDEN", "You're not in this teamspace.");
   const role = need === "edit" ? await myRole(user, teamspaceId) : null;
   if (need === "edit" && !canEdit(role)) throw new AppError("FORBIDDEN", READ_ONLY);
@@ -269,8 +309,6 @@ export async function requireTeamspace(user: CurrentUser, teamspaceId: string, n
     const [t] = await db.select({ l: teamspaces.memberLevel }).from(teamspaces).where(eq(teamspaces.id, teamspaceId));
     if (t?.l && !atLeast(t.l, "edit")) throw new AppError("FORBIDDEN", READ_ONLY);
   }
-  // A client (guest) edits teamspace content only where the organisation lets clients edit.
-  if (need === "edit" && user.role === "guest" && !atLeast((await teamspaceBase(user, "member")).level, "edit")) throw new AppError("FORBIDDEN", READ_ONLY);
 }
 
 /** Settings and people of a teamspace: its owners and organisation owners/admins only (src/server/teamspace-access.ts). */
@@ -295,7 +333,7 @@ const notHiddenKind = sql`${pages.kind} not in ('synced', 'meeting') and not (${
  * Of these pages, the ids the person can open (live or in Trash). Shares and restricted pages count, so a title never
  * reaches someone who couldn't open the page. ponytail: like getSidebar, loads the workspace's pages to walk chains.
  */
-async function openPageIds(user: CurrentUser, ids: string[]) {
+export async function openPageIds(user: CurrentUser, ids: string[]) {
   if (!ids.length) return new Set<string>();
   const rows = await db
     .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId, kind: pages.kind, accessRestricted: pages.accessRestricted, deletedAt: pages.deletedAt })

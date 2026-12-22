@@ -10,10 +10,10 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast } from "@/lib/access";
 import { describeRule, madeThrough, nextOccurrence, resumeFrom, scheduleSchema, STOPPED, todayIn, type ScheduleInput } from "@/lib/recurrence";
-import { TIME_ZONE } from "@/lib/props/registry";
 import { db, schema } from "./db";
 import { AppError, pageAccess, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
+import { workspaceTimeZone } from "./views";
 
 const { databaseProps, recurrences, recurrenceRuns, rowTemplates } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -109,7 +109,7 @@ export async function setRepeat(rowId: string, input: ScheduleInput) {
     const series = { rule: s.rule, start: s.start, end: s.end, count: s.count };
     // A stopped schedule kept its lastMade and runs, so starting again never repeats a day already made.
     const lastMade = madeThrough(series, existing?.lastMade ?? null, typeof own === "string" ? own.slice(0, 10) : null);
-    const nextDate = resumeFrom(series, todayIn(TIME_ZONE), lastMade);
+    const nextDate = resumeFrom(series, todayIn(await workspaceTimeZone(user.workspaceId)), lastMade);
     const values = { schedule: s as Record<string, unknown>, ownerId: user.id, nextDate, lastMade, pausedReason: null, updatedAt: new Date() };
     await db
       .insert(recurrences)

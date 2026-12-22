@@ -10,7 +10,7 @@
 import { sql } from "drizzle-orm";
 import { readGeneralSettings } from "../src/lib/general-settings";
 import { db, schema } from "../src/server/db";
-import { rowsChanged } from "../src/server/table-engine";
+import { lockRows, rowsChanged } from "../src/server/table-engine";
 import { withWorkspace } from "../src/server/db/tenant";
 
 export const TRASH_GRACE_DAYS = 7;
@@ -20,6 +20,7 @@ const DAY = 86_400_000;
 /** One organisation. The settings are read under a row lock, so a switch back to Never that saved first wins. */
 function purgeWorkspace(workspaceId: string, now: Date) {
   return db.transaction(async (tx) => {
+    await lockRows(tx, workspaceId);
     const [ws] = await tx.execute<{ settings: Record<string, unknown> | null }>(sql`select settings from workspaces where id = ${workspaceId} and deleted_at is null for update`);
     const days = readGeneralSettings(ws?.settings)["workspace.trashDays"];
     const from = Date.parse(String(ws?.settings?.["workspace.trashFrom"] ?? ""));
@@ -33,14 +34,14 @@ function purgeWorkspace(workspaceId: string, now: Date) {
         and not exists (
           with recursive sub as (
             select id, deleted_at from pages where parent_id = r.id
-            union all select p.id, p.deleted_at from pages p join sub on p.parent_id = sub.id)
+            union select p.id, p.deleted_at from pages p join sub on p.parent_id = sub.id)
           select 1 from sub where deleted_at is null or deleted_at >= ${cutoff})
       order by r.deleted_at limit ${BATCH}
       for update of r`);
     let pages = 0;
     for (const root of roots) {
       const gone = await tx.execute<{ id: string }>(sql`
-        with recursive sub as (select id from pages where id = ${root.id} union all select p.id from pages p join sub on p.parent_id = sub.id) select id from sub`);
+        with recursive sub as (select id from pages where id = ${root.id} union select p.id from pages p join sub on p.parent_id = sub.id) select id from sub`);
       if (!gone.length) continue; // already cascaded away with an earlier entry
       await rowsChanged(tx, [...gone].map((r) => r.id));
       await tx.execute(sql`delete from pages where id = ${root.id}`);

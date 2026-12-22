@@ -135,7 +135,8 @@
     "saved": "Saved",
     "summary": "{rows} {rows, plural, one {row} other {rows}}{trashed, plural, =0 {} other {, {trashed} in Trash}}, {columns} {columns, plural, one {column} other {columns}}, {views} {views, plural, one {view} other {views}}",
     "noColumns": "No columns",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "restoreField": "Restore only “{name}”"
   },
   "stats": {
     "lastEdited": "Last edited by {name}, {ago} ({at})",

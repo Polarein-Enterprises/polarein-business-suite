@@ -1,6 +1,8 @@
 /*
  * PBS-7.3 meetings worker: runs meeting_jobs inside the collab process (started from server/collab.ts), like
- * server/recurrence.ts. Claims due jobs with FOR UPDATE SKIP LOCKED (safe with two processes), runs up to 4 at once,
+ * server/recurrence.ts. Claims due jobs with FOR UPDATE SKIP LOCKED (safe with two processes), runs up to 4 at once
+ * (of which one transcription: the engine holds one model and takes one recording at a time), a lane taking the next
+ * job as soon as it is free, so a long transcription holds up nothing else,
  * and schedules the periodic ones: the stale check every minute, audio reminders hourly (they only act on dates
  * that are due and repeat per the reminder interval), the Trash purge daily, the Polarein Notetaker scheduler every 15 s (MT-23).
  * A handler throws RetryLater to run again later; any other error counts a try (1, 5, 15 minutes; failed after 3).
@@ -70,12 +72,26 @@ function scopeFilter() {
     (select r.meeting_id::text from recordings r where r.id::text = j.payload->>'recordingId')))`;
 }
 
-async function claim(): Promise<Job | null> {
-  const rows = await db.execute<Job>(sql`
-    update meeting_jobs set status = 'running', locked_at = now(), updated_at = now()
-    where id = (select j.id from meeting_jobs j where j.status = 'queued' and j.run_at <= now()${scopeFilter()} order by j.run_at limit 1 for update skip locked)
-    returning id, kind, payload, attempts`);
-  return [...rows][0] ?? null;
+const TRANSCRIPTIONS = new Set(["repair_gaps", "transcribe_upload"]);
+/** The jobs this process is running (id -> kind), across every pass. */
+const running = new Map<string, string>();
+let claiming: Promise<unknown> = Promise.resolve();
+
+/** The next due job this process has room for. One claim at a time, so two lanes can't both take a transcription. */
+function claim(): Promise<Job | null> {
+  const next = claiming.then(async () => {
+    if (running.size >= CONCURRENCY) return null;
+    const transcribing = [...running.values()].some((k) => TRANSCRIPTIONS.has(k));
+    const rows = await db.execute<Job>(sql`
+      update meeting_jobs set status = 'running', locked_at = now(), updated_at = now()
+      where id = (select j.id from meeting_jobs j where j.status = 'queued' and j.run_at <= now()${transcribing ? sql` and j.kind not in ('repair_gaps', 'transcribe_upload')` : sql``}${scopeFilter()} order by j.run_at limit 1 for update skip locked)
+      returning id, kind, payload, attempts`);
+    const job = [...rows][0] ?? null;
+    if (job) running.set(job.id, job.kind);
+    return job;
+  });
+  claiming = next.catch(() => undefined);
+  return next;
 }
 
 const AUDIO_JOBS = new Set(["finalize", "repair_gaps", "transcribe_upload"]);
@@ -100,9 +116,11 @@ async function finish(job: Job, error?: unknown) {
   }
 }
 
-/** One pass: requeue stuck jobs, then run what's due (up to CONCURRENCY at once). Returns the jobs run. Exported for tests. */
+/** One pass: requeue stuck jobs, then fill the free lanes with what's due. Resolves when the jobs it took are done, and returns how many. Exported for tests. */
 export async function drain(max = 50) {
-  await db.execute(sql`update meeting_jobs set status = 'queued', updated_at = now() where status = 'running' and locked_at < now() - make_interval(mins => case when kind in ('repair_gaps', 'transcribe_upload') then ${STUCK_MINUTES.long}::int else ${STUCK_MINUTES.other}::int end)`);
+  // Never a job this process is still running, however long it takes.
+  const mine = running.size ? sql` and id not in (${sql.join([...running.keys()].map((id) => sql`${id}::uuid`), sql`, `)})` : sql``;
+  await db.execute(sql`update meeting_jobs set status = 'queued', updated_at = now() where status = 'running'${mine} and locked_at < now() - make_interval(mins => case when kind in ('repair_gaps', 'transcribe_upload') then ${STUCK_MINUTES.long}::int else ${STUCK_MINUTES.other}::int end)`);
   let ran = 0;
   const lane = async () => {
     while (ran < max) {
@@ -115,6 +133,8 @@ export async function drain(max = 50) {
         await finish(job);
       } catch (e) {
         await finish(job, e).catch((x) => console.error("[meetings] job bookkeeping", x));
+      } finally {
+        running.delete(job.id);
       }
     }
   };
@@ -122,7 +142,7 @@ export async function drain(max = 50) {
   return ran;
 }
 
-export function startMeetingsWorker(every = 2000) {
+export function startMeetingsWorker(every = 2000, notetaker?: () => Promise<void>) {
   let busy = false;
   let lastStale = 0;
   let lastHourly = 0;
@@ -136,8 +156,9 @@ export function startMeetingsWorker(every = 2000) {
       if (now - lastStale >= 60_000) (lastStale = now), await enqueue(db, "stale_check", {}, { dedupe: "stale_check" });
       if (now - lastHourly >= 3600_000) (lastHourly = now), await enqueue(db, "audio_reminders", {}, { dedupe: "audio_reminders" });
       if (now - lastDaily >= 86_400_000) (lastDaily = now), await enqueue(db, "purge", {}, { dedupe: "purge" });
-      if (now - lastNotetaker >= 15_000) (lastNotetaker = now), await (await import("../src/server/meetings/notetaker")).notetakerTick().catch((e) => console.error("[notetaker]", e instanceof Error ? e.message : e));
-      await drain();
+      if (now - lastNotetaker >= 15_000) (lastNotetaker = now), await (notetaker ?? (await import("../src/server/meetings/notetaker")).notetakerTick)().catch((e) => console.error("[notetaker]", e instanceof Error ? e.message : e));
+      // Not awaited: the next tick fills the lanes that are free by then.
+      void drain().catch((e) => console.error("[meetings]", e));
     } catch (e) {
       console.error("[meetings]", e);
     } finally {

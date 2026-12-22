@@ -41,7 +41,7 @@ import { exportAllowed, EXPORT_OFF } from "./org-security";
 import { AppError, emailFor, NOT_ALLOWED_DOWNLOAD, pageAccess } from "./pages";
 import { liveLink } from "./public-share";
 import { seal } from "./secret-box";
-import { smtpTargetError } from "./smtp-host";
+import { smtpSaveError } from "./smtp-host";
 import { appOrigin } from "./app-url";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { invite, setGeneralAccess } from "./share-actions";
@@ -356,7 +356,7 @@ export async function saveEmailSettings(input: z.input<typeof emailForm>) {
     const v = emailForm.parse(input);
     const prev = await emailConfig(user.workspaceId);
     if (v.mode === "smtp") {
-      const refused = smtpTargetError(v.smtp.host, v.smtp.port);
+      const refused = await smtpSaveError(v.smtp.host, v.smtp.port);
       if (refused) throw new AppError("VALIDATION", refused);
       if (!/^[A-Za-z0-9.:-]+$/.test(v.smtp.host)) throw new AppError("VALIDATION", "Enter the SMTP server's host name, e.g. smtp.example.com.");
       if (!isEmail(v.smtp.fromAddress)) throw new AppError("VALIDATION", "Enter the From address, e.g. pbs@example.com.");

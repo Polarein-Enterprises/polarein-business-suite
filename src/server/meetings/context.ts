@@ -4,10 +4,11 @@
  * core.ts (meetingAccess, visibleSql); this file validates a context, picks its default access and reports who
  * gains or loses access on a move. No "server-only": the collab process and tests load it.
  */
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, or, ne } from "drizzle-orm";
 import { z } from "zod";
 import { defaultContextAccess } from "../../lib/meetings/access";
 import { db, schema } from "../db";
+import { rehome } from "../page-tree";
 import type { ContextAccess, MeetingContextType } from "../db/schema";
 import { MeetingError, meetingAudit, pageLevel, requireMeeting, type User } from "./core";
 
@@ -101,7 +102,7 @@ async function alwaysHave(meetingId: string, ownerId: string): Promise<Set<strin
   const tsIds = shares.flatMap((s) => (s.teamspaceId ? [s.teamspaceId] : []));
   if (tsIds.length) for (const r of await db.select({ id: teamspaceMembers.userId }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds))) set.add(r.id);
   const teamIds = shares.flatMap((s) => (s.teamId ? [s.teamId] : [])); // a share to a team (group) reaches its members too
-  if (teamIds.length) for (const r of await db.select({ id: teamMembers.userId }).from(teamMembers).where(inArray(teamMembers.teamId, teamIds))) set.add(r.id);
+  if (teamIds.length) for (const r of await db.select({ id: teamMembers.userId }).from(teamMembers).innerJoin(schema.teams, eq(schema.teams.id, teamMembers.teamId)).innerJoin(schema.users, eq(schema.users.id, teamMembers.userId)).where(and(inArray(teamMembers.teamId, teamIds), or(eq(schema.teams.kind, "clients"), ne(schema.users.role, "guest"))))) set.add(r.id);
   return set;
 }
 
@@ -133,8 +134,8 @@ export async function moveMeetingContext(user: User, meetingId: string, raw: unk
   const { a, target, gain, lose } = await diff(user, meetingId, raw);
   const m = a.meeting;
   await db.transaction(async (tx) => {
+    await rehome(tx, { workspaceId: user.workspaceId, pageId: meetingId, home: { teamspaceId: target.pageTeamspaceId } });
     await tx.update(meetings).set({ contextType: target.contextType, contextId: target.contextId, contextAccess: target.contextAccess, teamspaceId: target.teamspaceId, linkedPageId: target.linkedPageId, updatedAt: new Date() }).where(eq(meetings.id, meetingId));
-    await tx.update(pages).set({ teamspaceId: target.pageTeamspaceId, updatedAt: new Date() }).where(eq(pages.id, meetingId));
     await meetingAudit(tx, user, meetingId, "context_changed", {
       from: { type: m.contextType, id: m.contextId, access: m.contextAccess },
       to: { type: target.contextType, id: target.contextId, access: target.contextAccess },

@@ -11,7 +11,6 @@ import {
   mergePreview,
   newOptionNames,
   normalizeMatchKey,
-  parseCsvText,
   parseImportDate,
   parseSpreadsheetBuffer,
   planMerge,
@@ -21,10 +20,10 @@ import {
 
 const mk = (part: Pick<Prop, "id" | "name" | "type"> & Partial<Prop>): Prop => ({ options: [], config: {}, description: null, ...part });
 
-test("PBS-7.2.12 CSV parsing handles BOM, quotes, commas and newlines", () => {
-  const rows = parseCsvText('﻿Name,Email,Notes\n"Jane, Doe",jane@example.com,"Line 1\nLine 2"\nBob,bob@example.com,Plain');
-  assert.equal(rows.length, 3);
-  assert.deepEqual(rows[1], ["Jane, Doe", "jane@example.com", "Line 1\nLine 2"]);
+test("PBS-7.2.12 CSV parsing handles BOM, quotes, commas and newlines", async () => {
+  const [sheet] = await parseSpreadsheetBuffer("a.csv", new TextEncoder().encode('\uFEFFName,Email,Notes\n"Jane, Doe",jane@example.com,"Line 1\nLine 2"\nBob,bob@example.com,Plain'));
+  assert.equal(sheet.rows.length, 2);
+  assert.deepEqual(Object.values(sheet.rows[0]), ["Jane, Doe", "jane@example.com", "Line 1\nLine 2"]);
 });
 
 test("PBS-7.2.12 .xlsx round-trip keeps numbers, dates and booleans typed; strings aren't apostrophe-prefixed", async () => {

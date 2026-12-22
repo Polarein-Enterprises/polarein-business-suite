@@ -133,12 +133,20 @@ function messages(dir: string): string[] {
 
 /** Strings whose sentence was rebuilt as whole messages; a test pins the wording of each. */
 const REWORDED = new Set([
+  "src/components/meetings/meeting/MeetingShare.tsx: Clients are guests of the organisation: at most {}; they see the summary and action items, agenda, join link and attendee names until you change it. Groups and teamspaces reach members only, never clients.", // 7.6: clients groups do reach guests
   "src/components/share/AudienceBanner.tsx: Public link on.", // share/audience.test.ts
+  "src/components/database/DatabaseView.tsx: Temporary · Reset", // 7.2 TB-3 logic 11: the "Unsaved changes" bar (Save, Reset); server/view-save.db.test.ts
+  "src/components/database/DatabaseView.tsx: Clear temporary view filters and sorts",
   "src/components/share/AudienceBanner.tsx: {} A file in Drive keeps your Drive sharing, not PBS's.", // share/audience.test.ts
   "src/components/settings/api/ApiScreen.tsx: Expires in (days)", // PRD 7.7: an "Expires" list now (30 days, 90 days, 1 year, Never)
   "src/server/api/openapi.ts: A table's rows", // now says how to filter and sort
   "src/server/api/services.ts: That field doesn't exist in this table.", // same words, now in api/row-input.ts (api/api-gaps.db.test.ts)
+  "src/components/database/ImportSpreadsheetDialog.tsx: Up to 10 MB, 5,000 rows per sheet. For .xls, save as .xlsx or CSV first.", // PRD 7.2 TB-12: 50,000 rows
+  "src/components/database/ImportSpreadsheetDialog.tsx: couldn’t be read and", // TB-12 logic 6: the line is skipped now; server/table-writes.db.test.ts
+  "src/components/database/ImportSpreadsheetDialog.tsx: left empty",
   "src/components/meetings/live/RecoverRecording.tsx: {} arrived after the recording was finished and were not kept.", // no longer true: lib/meetings/capture-rules.test.ts
+  "src/components/meetings/meeting/MeetingPage.tsx: Reschedule…", // the ••• item is gone: the pencil beside the time is the one Reschedule
+  "src/components/workspace/hub.tsx: Open Meetings", // the empty meetings widget's link is gone: its "All meetings" header link is always there
 ]);
 
 /** "file: string" for every inventory string that is in neither its file today nor the English messages. */

@@ -5,7 +5,7 @@
  * takes a transaction, so src/server/org*.db.test.ts can run them. Refusals throw OrgRefusal; the server actions
  * (org-actions.ts) turn them into { ok: false, error }.
  */
-import { and, asc, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { canManageOrg, readBilling, readOrg, type OrgRole } from "@/lib/org";
 import { isInviteEmail, MAX_INVITES, type InviteResult } from "@/lib/org-invite";
@@ -16,7 +16,7 @@ import { recordInvitations } from "./general/invitations";
 import type { CurrentUser } from "./session";
 
 type Q = Pick<typeof db, "select">;
-type W = Pick<typeof db, "select" | "insert" | "update">;
+type W = Pick<typeof db, "select" | "insert" | "update" | "delete">;
 type Who = Pick<CurrentUser, "id" | "workspaceId" | "role">;
 
 const { users, teams, teamMembers, teamspaces, teamspaceMembers, workspaces, auditLog } = schema;
@@ -66,7 +66,14 @@ export async function getOrgPeople(user: Who, q: Q = db) {
     security(user.workspaceId, q),
   ]);
   const admin = canManageOrg(user.role);
-  const teamList = teamRows.map((t) => ({ id: t.id, name: t.name, description: t.description, leadUserId: t.leadUserId, color: t.color, emoji: t.emoji, memberIds: links.filter((l) => l.teamId === t.id).map((l) => l.userId) }));
+  // 7.6 AC-1: what an admin needs to restore someone or move a leaver's pages.
+  const [removed, spaces] = admin
+    ? await Promise.all([
+        q.select({ id: users.id, name: users.name, email: users.email, role: users.role }).from(users).where(and(eq(users.workspaceId, user.workspaceId), isNotNull(users.removedAt))).orderBy(asc(users.name)),
+        q.select({ id: teamspaces.id, name: teamspaces.name }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt))).orderBy(asc(teamspaces.name)),
+      ])
+    : [[], []];
+  const teamList = teamRows.map((t) => ({ id: t.id, name: t.name, kind: t.kind as "members" | "clients", description: t.description, leadUserId: t.leadUserId, color: t.color, emoji: t.emoji, memberIds: links.filter((l) => l.teamId === t.id).map((l) => l.userId) }));
   const chips = (userId: string) => teamList.filter((t) => t.memberIds.includes(userId)).map((t) => ({ id: t.id, name: t.name, color: t.color, emoji: t.emoji }));
   return {
     people: people.map((p) => ({
@@ -77,6 +84,8 @@ export async function getOrgPeople(user: Who, q: Q = db) {
       teamspaces: guestIn.filter((g) => g.userId === p.id).map((g) => ({ id: g.id, name: g.name })),
     })),
     teams: teamList,
+    removed: removed.map((r) => ({ ...r, role: r.role as OrgRole })),
+    liveTeamspaces: spaces,
     canManage: admin,
     /** Teams tab: owners and admins, or a Member whose custom role adds manage_teams (saveTeam/deleteTeam gate). */
     canManageTeams: await hasCapability(user, "manage_teams", q),
@@ -184,7 +193,7 @@ export async function inviteOptions(user: Who, q: Q = db) {
   const member = sql`exists (select 1 from teamspace_members m where m.teamspace_id = ${teamspaces.id} and m.user_id = ${user.id})`;
   const [teamRows, spaces] = await Promise.all([
     admin ? q.select({ id: teams.id, name: teams.name, color: teams.color, emoji: teams.emoji, kind: teams.kind }).from(teams).where(eq(teams.workspaceId, user.workspaceId)).orderBy(asc(teams.name)) : [],
-    q
+    user.role === "guest" ? [] : q // guests are told no teamspace names
       .select({ id: teamspaces.id, name: teamspaces.name, iconEmoji: teamspaces.iconEmoji, iconUrl: teamspaces.iconUrl, isDefault: teamspaces.isDefault })
       .from(teamspaces)
       .where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), admin ? undefined : or(eq(teamspaces.visibility, "open"), member)))
@@ -199,6 +208,15 @@ export type InviteOptions = Awaited<ReturnType<typeof inviteOptions>>;
 export const GUEST_IN_MEMBERS_TEAM = "Guests and clients can only be added to a clients group.";
 
 export type InviteInput = { emails: string[]; role: OrgRole; teamIds: string[]; teamspaceIds: string[] };
+
+/**
+ * Guests belong in clients groups only and everyone else in members groups only (7.6): drops the memberships of the
+ * wrong kind when a person's role is on the other side of that line. Returns how many.
+ */
+export async function leaveTeamsAcrossGuestLine(q: W, workspaceId: string, userId: string, guest: boolean) {
+  const wrong = q.select({ id: teams.id }).from(teams).where(and(eq(teams.workspaceId, workspaceId), eq(teams.kind, guest ? "members" : "clients")));
+  return (await q.delete(teamMembers).where(and(eq(teamMembers.userId, userId), inArray(teamMembers.teamId, wrong))).returning({ teamId: teamMembers.teamId })).length;
+}
 
 /**
  * Invites people (docs/org-settings-spec.md §2.4): a users row each (a removed one comes back), the chosen teams and
@@ -249,6 +267,7 @@ export async function inviteInto(user: Who, input: InviteInput, q: W): Promise<I
       await q.update(users).set({ active: true, removedAt: null, role: input.role, customRoleId: null }).where(eq(users.id, id));
     }
     joined.push(id);
+    await leaveTeamsAcrossGuestLine(q, user.workspaceId, id, input.role === "guest"); // someone coming back in another role
     if (teamIds.length) await q.insert(teamMembers).values(teamIds.map((teamId) => ({ teamId, userId: id }))).onConflictDoNothing();
     await q.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "org.invite", detail: { email, role: input.role, teamIds, teamspaceIds: chosen } });
     results.push({ email, status: "invited" });

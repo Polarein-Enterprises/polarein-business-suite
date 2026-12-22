@@ -30,6 +30,7 @@ import { AppError } from "../pages";
 import { hit, sweep } from "../rate-limit";
 import { getCurrentUser, getSignedInUser, type CurrentUser } from "../session";
 import { issueSignInLink } from "../sign-in-link";
+import { retryMail } from "./invitation-retry";
 import { acceptInvitations, auditInvitation, endInvitation, expireFor, openedHere, type Invitation, type Q } from "./invitations";
 import { translator } from "@/i18n/translator";
 import { resolveUserLocale } from "@/lib/format";
@@ -95,26 +96,37 @@ async function holdMails(tx: Q, user: CurrentUser, emails: string[]) {
 /** Sends the invitation mail with the organisation's mail settings and records how it went. Never throws for mail. */
 async function send(cfg: EmailConfig, user: CurrentUser, ws: { name: string; language: string }, inv: { id: string; email: string; message: string | null }, token: string, url: string, held?: string): Promise<EmailStatus> {
   let status: EmailStatus = "disabled";
+  let again: (() => Promise<boolean>) | null = null;
   if (emailReady(cfg)) {
     const t = translator(ws.language, "mail.invitation");
     const names = { name: oneLine(user.name), organisation: oneLine(ws.name) };
     const lead = t("lead", names);
-    const [r] = await deliver(
-      cfg,
-      [
+    const mail =
         {
           to: inv.email,
           subject: t("subject", names),
           text: `${lead}\n\n${inv.message ? `${inv.message}\n\n` : ""}${t("openAt", { url })}\n\n${t("signIn")}`,
           html: `<p>${escapeHtml(lead)}</p>${inv.message ? `<p>${escapeHtml(inv.message).replace(/\n/g, "<br>")}</p>` : ""}<p><a href="${escapeHtml(url)}">${escapeHtml(t("open"))}</a></p><p style="color:#666">${escapeHtml(t("signIn"))}</p>`,
-        },
-      ],
-      { workspaceId: user.workspaceId, senderId: user.id, itemRef: "invitation", redact: token },
-    );
+        };
+    const meta = { workspaceId: user.workspaceId, senderId: user.id, itemRef: "invitation", redact: token };
+    const [r] = await deliver(cfg, [mail], meta);
     status = r?.status === "failed" ? "failed" : "sent";
+    // The retries write "invitation-retry" rows, so they don't use up the hourly and daily invitation limits.
+    if (r?.retry) again = async () => {
+      // Only while this very link is still the invitation's and can still be opened.
+      const [live] = await db.select({ id: invitations.id }).from(invitations).where(and(eq(invitations.id, inv.id), eq(invitations.tokenHash, hashToken(token)), eq(invitations.status, "pending"), gt(invitations.expiresAt, new Date())));
+      if (!live) return false;
+      // The settings as they are now: the server or password may have been fixed or changed, or Email switched off.
+      const current = await emailConfig(user.workspaceId);
+      if (!emailReady(current)) return false;
+      const [next] = await deliver(current, [mail], { ...meta, itemRef: "invitation-retry" });
+      if (next.status !== "failed") await db.update(invitations).set({ emailStatus: "sent", updatedAt: new Date() }).where(eq(invitations.id, inv.id));
+      return Boolean(next.retry);
+    };
     if (held) await db.delete(outbox).where(eq(outbox.id, held));
   }
   await db.update(invitations).set({ emailStatus: status, updatedAt: new Date() }).where(eq(invitations.id, inv.id));
+  if (again) retryMail(again);
   return status;
 }
 

@@ -3,9 +3,25 @@
  * no "server-only" import, so write audit lines with src/server/audit-write.ts, not audit.ts.
  * Callers have already checked who is asking; every query is scoped to the organisation.
  */
+import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { translator } from "../../i18n/translator";
 import type { Tx } from "../automations/rows";
+import { writeAudit } from "../audit-write";
+import { db, schema } from "../db";
 import type { connections } from "../db/schema";
-import type { ConnectorKey } from "./registry";
+import { open, seal } from "../secret-box";
+import { CONNECTORS, type ConnectorKey } from "./registry";
+
+const { connections: c, connectionSecrets, connectorEvents, webhookEndpoints, users } = schema;
+
+const say = translator(undefined, "connectors");
+/** A refusal whose message is a plain sentence that may be shown: no values, no secrets. */
+export class ConnectorError extends Error {
+  override name = "ConnectorError";
+}
+/** At most `max` characters (the columns count characters, not UTF-16 units). */
+export const cut = (s: string, max = 300) => Array.from(s).slice(0, max).join("");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type Connection = typeof connections.$inferSelect;
 
@@ -25,58 +41,120 @@ export type NewConnection = {
 
 /** Inserts the connection and its secrets together, and writes the audit line. */
 export async function createConnection(input: NewConnection): Promise<Connection> {
-  void input;
-  throw new Error("not built");
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(c)
+      .values({
+        workspaceId: input.workspaceId, connectorKey: input.key, name: cut(input.name, 200), createdBy: input.createdBy, externalId: input.externalId ?? null,
+        tokenHash: input.tokenHash ?? null, scopes: input.scopes ?? [], reach: input.reach ?? {}, config: input.config ?? {},
+      })
+      .returning();
+    if (input.secrets) await writeSecrets(tx, row!, input.secrets);
+    await auditConnection(tx, row!, "connector.connected", input.createdBy);
+    return row!;
+  });
+}
+
+/** Sealed as one JSON object; replaces what was there. */
+export async function writeSecrets(tx: Tx, connection: { id: string; workspaceId: string }, secrets: Record<string, string>): Promise<void> {
+  const sealed = seal(JSON.stringify(secrets));
+  await tx
+    .insert(connectionSecrets)
+    .values({ connectionId: connection.id, workspaceId: connection.workspaceId, sealed })
+    .onConflictDoUpdate({ target: connectionSecrets.connectionId, set: { sealed, updatedAt: new Date() } });
+}
+
+export async function auditConnection(tx: Tx, row: Connection, action: string, actorId: string): Promise<void> {
+  const [who] = await tx.select({ name: users.name }).from(users).where(eq(users.id, actorId));
+  await writeAudit(tx, { workspaceId: row.workspaceId, actorId, actorLabel: who?.name ?? null, action, targetType: "connection", targetId: row.id, targetLabel: row.name, detail: { connector: row.connectorKey } });
 }
 
 /** The opened secrets, or null when there are none (disconnected). Never put the result in a response, log or error. */
 export async function readSecrets<T extends Record<string, string> = Record<string, string>>(connectionId: string): Promise<T | null> {
-  void connectionId;
-  throw new Error("not built");
+  const [row] = await db
+    .select({ sealed: connectionSecrets.sealed })
+    .from(connectionSecrets)
+    .innerJoin(c, eq(c.id, connectionSecrets.connectionId))
+    .where(and(eq(c.id, connectionId), ne(c.status, "disconnected")));
+  if (!row) return null;
+  try {
+    return JSON.parse(open(row.sealed)) as T;
+  } catch {
+    // APP_SECRET changed, or the stored value is damaged: the admin must connect again.
+    await markFailed(connectionId, say("error.secretsUnreadable"), { revoked: true });
+    return null;
+  }
 }
 
-/** A call worked: last_ok_at, and needs_attention goes back to active. Does nothing to a disconnected one. */
+/** A call worked: last_ok_at now, and needs_attention goes back to active. Nothing for a disconnected one. */
 export async function markOk(connectionId: string): Promise<void> {
-  void connectionId;
-  throw new Error("not built");
+  await db.update(c).set({ status: "active", lastOkAt: new Date(), lastError: null, updatedAt: new Date() }).where(and(eq(c.id, connectionId), ne(c.status, "disconnected")));
 }
 
-/** A call failed: last_error (a plain sentence, no content or secrets). `revoked`: the service refused the token, so needs_attention at once. */
-export async function markFailed(connectionId: string, sentence: string, options?: { revoked?: boolean }): Promise<void> {
-  void [connectionId, sentence, options];
-  throw new Error("not built");
+/** A call failed. `sentence` is plain words for the admin. `revoked` (the service refuses the token): needs_attention at once. */
+export async function markFailed(connectionId: string, sentence: string, opts: { revoked?: boolean } = {}): Promise<void> {
+  await db
+    .update(c)
+    .set({ lastErrorAt: new Date(), lastError: cut(sentence), updatedAt: new Date(), ...(opts.revoked ? { status: "needs_attention" as const } : {}) })
+    .where(and(eq(c.id, connectionId), ne(c.status, "disconnected")));
 }
 
-export type LogEvent = ({ connectionId: string; endpointId?: never } | { endpointId: string; connectionId?: never }) & {
+export type LogEvent = ({ connectionId: string } | { endpointId: string }) & {
   direction: "in" | "out";
   status: "ok" | "refused" | "failed";
-  /** Cut to 300 characters. Never content or secrets. */
+  /** Cut to 300 characters. Never message content or secrets. */
   summary: string;
   rowIds?: string[];
-  externalEventId?: string;
+  /** The other side's id for this call. Only an "ok" line counts as seen. */
+  externalEventId?: string | null;
 };
 
 /**
- * One line in connector_events (workspace_id read from the parent). Pass the transaction of the write (writeRow's `also`) so an
- * "ok" line commits with its row. Only "ok" lines count as seen: "duplicate" means this externalEventId has one, and nothing was
- * written; a refused or failed call can be sent again.
+ * One line of the connector's log; workspace_id is read from the connection or endpoint. "duplicate": an ok line with this
+ * externalEventId is there already (a replay); nothing is written. Pass the transaction to commit it with what it records.
  */
 export async function logEvent(event: LogEvent, tx?: Tx): Promise<"new" | "duplicate"> {
-  void [event, tx];
-  throw new Error("not built");
+  const q = tx ?? db;
+  const ofConnection = "connectionId" in event;
+  const table = ofConnection ? c : webhookEndpoints;
+  const parentId = ofConnection ? event.connectionId : event.endpointId;
+  const [parent] = await q.select({ workspaceId: table.workspaceId }).from(table).where(eq(table.id, parentId));
+  if (!parent) throw new ConnectorError(say("error.notFound"));
+  const added = await q
+    .insert(connectorEvents)
+    .values({
+      workspaceId: parent.workspaceId,
+      ...(ofConnection ? { connectionId: parentId } : { endpointId: parentId }),
+      direction: event.direction, status: event.status, summary: cut(event.summary), rowIds: event.rowIds ?? [], externalEventId: event.externalEventId ?? null,
+    })
+    .onConflictDoNothing()
+    .returning({ id: connectorEvents.id });
+  return added.length ? "new" : "duplicate";
 }
 
-/**
- * Calls CONNECTORS[key].revoke (a failure is logged, not fatal), then deletes the secrets and sets "disconnected" in one
- * transaction with the audit line. Another organisation's id is refused like a missing one.
- */
+/** Revokes the token at the service where it can, then deletes the secrets and marks it disconnected. */
 export async function disconnect(user: { id: string; workspaceId: string }, connectionId: string): Promise<void> {
-  void [user, connectionId];
-  throw new Error("not built");
+  const mine = UUID.test(connectionId) ? and(eq(c.id, connectionId), eq(c.workspaceId, user.workspaceId)) : sql`false`;
+  const [row] = await db.select().from(c).where(mine);
+  if (!row) throw new ConnectorError(say("error.notFound"));
+  if (row.status === "disconnected") return;
+  const info = CONNECTORS[row.connectorKey];
+  try {
+    await info.revoke?.(row.id);
+  } catch (e) {
+    // The service is down or refuses: PBS still forgets the token, and the log says what is left to do.
+    console.warn("[connectors] revoke failed", row.connectorKey, (e as Error).name);
+    await logEvent({ connectionId: row.id, direction: "out", status: "failed", summary: say("log.revokeFailed", { name: info.name }) });
+  }
+  await db.transaction(async (tx) => {
+    await tx.delete(connectionSecrets).where(eq(connectionSecrets.connectionId, row.id));
+    await tx.update(c).set({ status: "disconnected", tokenHash: null, lastError: null, updatedAt: new Date() }).where(eq(c.id, row.id));
+    await auditConnection(tx, row, "connector.disconnected", user.id);
+  });
 }
 
-/** The organisation's connection of this kind that is not disconnected (the newest), or null. */
+/** The organisation's connection of one kind that is not disconnected (newest), or null. */
 export async function activeConnection(workspaceId: string, key: ConnectorKey): Promise<Connection | null> {
-  void [workspaceId, key];
-  throw new Error("not built");
+  const [row] = await db.select().from(c).where(and(eq(c.workspaceId, workspaceId), eq(c.connectorKey, key), ne(c.status, "disconnected"))).orderBy(desc(c.createdAt), desc(c.id)).limit(1);
+  return row ?? null;
 }

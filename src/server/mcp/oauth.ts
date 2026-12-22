@@ -23,6 +23,8 @@ import { asSystem, setWorkspace } from "../db/tenant";
 export const CODE_TTL_MS = 60_000;
 export const ACCESS_TTL_S = 3600;
 export const REFRESH_TTL_S = 30 * 86_400;
+/** However often it is refreshed, a grant ends this long after the person signed in; then they connect again. */
+export const GRANT_MAX_TTL_S = 180 * 86_400;
 export const TOKEN_PER_MINUTE = 60;
 /** Failed exchanges per minute: per client and address (TOKEN_PER_MINUTE) and per address (below); ten times as many when no address is known. */
 export const TOKEN_FAIL_PER_MINUTE = 30;
@@ -144,6 +146,9 @@ async function issue(g: typeof schema.mcpGrants.$inferSelect, from: { status: "p
   const scopes = g.scopes.filter((s) => s === "read" || settings.mcpAllowWrite);
   const access = generateToken(MCP_TOKEN_PREFIX), refresh = generateToken(MCP_TOKEN_PREFIX);
   const now = Date.now();
+  const end = g.createdAt.getTime() + GRANT_MAX_TTL_S * 1000;
+  if (now >= end) return fail("invalid_grant");
+  const expiresIn = Math.ceil(Math.min(ACCESS_TTL_S, (end - now) / 1000));
   const t = schema.mcpGrants;
   const where = from.status === "pending" ? and(eq(t.id, g.id), eq(t.status, "pending")) : and(eq(t.id, g.id), eq(t.status, "active"), eq(t.refreshHash, from.refreshHash!));
   const rows = await db
@@ -153,9 +158,9 @@ async function issue(g: typeof schema.mcpGrants.$inferSelect, from: { status: "p
       scopes,
       codeExpiresAt: null,
       accessHash: access.hash,
-      accessExpiresAt: new Date(now + ACCESS_TTL_S * 1000),
+      accessExpiresAt: new Date(now + expiresIn * 1000),
       refreshHash: refresh.hash,
-      refreshExpiresAt: new Date(now + REFRESH_TTL_S * 1000),
+      refreshExpiresAt: new Date(Math.min(now + REFRESH_TTL_S * 1000, end)),
       prevRefreshHash: from.status === "active" ? from.refreshHash! : null,
       updatedAt: new Date(),
     })
@@ -166,7 +171,7 @@ async function issue(g: typeof schema.mcpGrants.$inferSelect, from: { status: "p
     await revokeFor(g, "token_reuse");
     return fail("invalid_grant");
   }
-  return { status: 200, body: { access_token: access.token, token_type: "Bearer", expires_in: ACCESS_TTL_S, refresh_token: refresh.token, scope: scopes.join(" ") } };
+  return { status: 200, body: { access_token: access.token, token_type: "Bearer", expires_in: expiresIn, refresh_token: refresh.token, scope: scopes.join(" ") } };
 }
 
 export async function exchangeToken(form: URLSearchParams, ip: string | null): Promise<TokenResult> {

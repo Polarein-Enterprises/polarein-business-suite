@@ -67,6 +67,17 @@ if [ ! -f "$MODELS/diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
   tar -xjf "$MODELS/diarization/seg.tar.bz2" -C "$MODELS/diarization" && rm "$MODELS/diarization/seg.tar.bz2"
 fi
 
+# Hinglish model for the faster-whisper engine (Docker: set PBS_MODELS_DIR to "$MODELS"). whisper.cpp cannot use it.
+# About 1.6 GB to download, 5 GB free while converting, 1.6 GB kept. PBS_SKIP_HINGLISH=1 leaves it out.
+if [ -z "${PBS_SKIP_HINGLISH:-}" ]; then
+  mkdir -p "$MODELS/faster-whisper"
+  VENV="$(mktemp -d)"
+  if python3 -m venv "$VENV" && "$VENV/bin/python" -I "$(cd "$(dirname "$0")/.." && pwd)/docker/stt-faster-whisper/install_hinglish.py" "$(cd "$MODELS/faster-whisper" && pwd)"; then :; else
+    echo "The Hinglish model was not added (it needs Python 3.12 or newer). Hinglish meetings use large-v3-turbo. Run this script again to retry." >&2
+  fi
+  rm -rf "$VENV"
+fi
+
 cat <<OUT
 
 Done. Add to the server environment (.env), then restart the web and worker processes:

@@ -567,7 +567,7 @@ function ConnectGoogle({ mode }: { mode: "connect" | "reconnect" }) {
   const label = mode === "reconnect" ? t("reconnectGoogle") : t("connectGoogle");
   return (
     <Tooltip content={label} side="right">
-      <a href="/api/connections/google" onClick={(e) => { e.preventDefault(); window.location.href = googleConnectUrl({ returnTo: window.location.pathname + window.location.search }); }} className="sb-row max-[767px]:min-h-11">
+      <a href="/api/connections/google" onClick={(e) => { e.preventDefault(); window.location.href = googleConnectUrl({ returnTo: window.location.pathname + window.location.search }); }} className="sb-row max-[767px]:min-h-11" data-google-connect>
         <span className="sb-ico"><ServiceLogo id="google" size={20} decorative /></span>
         <span className="sb-label">{label}</span>
       </a>

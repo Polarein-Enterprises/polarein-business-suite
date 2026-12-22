@@ -1,5 +1,6 @@
 import { newFromMeetingsToday, rowOrigin, rowOrigins } from "@/server/meetings/tasks";
 import Link from "next/link";
+import { tableUpdating } from "@/server/table-work";
 import { and, eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, schema } from "@/server/db";
@@ -112,6 +113,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         views={views}
         activeId={active.id}
         data={data}
+        updating={await tableUpdating(page.id)}
         search={search}
         note={typeof page.props?.note === "string" ? page.props.note : null}
         level={level}

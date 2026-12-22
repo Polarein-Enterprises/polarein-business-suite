@@ -2,7 +2,9 @@
 // A missing piece says what to do (scripts/setup-transcription.sh). `speechTest` runs the whole path once.
 import { execFile } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
+import { modelInfo, sttSettings } from './settings';
 import { cliFound, wavBytes, whisperBin, whisperAvailable, transcribePcm } from './whisper';
 import { embeddingAvailable, sherpaHealth, vadAvailable } from './sherpa';
 import { diarizationAvailable } from './diarize';
@@ -50,6 +52,10 @@ export async function speechHealth(env = process.env): Promise<SpeechHealth> {
   if (fw && !remote) {
     const m = size(`${env.WHISPER_MODEL}/model.bin`);
     add('model', 'Speech model', Boolean(m), m ? `${env.WHISPER_MODEL!.split('/').pop()}, ${m}` : 'not found (WHISPER_MODEL)');
+    const h = sttSettings('hinglish', env).model;
+    const main = env.WHISPER_MODEL?.split('/').pop() ?? '';
+    const used = h ? size(`${path.join(path.dirname(env.WHISPER_MODEL ?? ''), h)}/model.bin`) : null;
+    add('hinglish', 'Hinglish meetings use', Boolean(used), used ? `${modelInfo(h!, env)?.name ?? h}, ${used}` : h ? `${h} (WHISPER_MODEL_HINGLISH), which is not installed; they fail until it is` : `${main}: the Hinglish model is not installed (${process.env.DEPLOYMENT === 'dedicated' ? 'sudo deploy/polarein speech-models' : 'scripts/setup-transcription.sh'} adds it)`);
     add('server_bin', 'Speech engine (faster-whisper)', Boolean(serverBin(env)), serverBin(env) ?? 'not found (WHISPER_SERVER_BIN)');
   } else if (!remote) {
     const v = cliFound(env) ? await cliVersion() : '';

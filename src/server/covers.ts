@@ -18,6 +18,7 @@ import { saveFile } from "./files";
 import { uploadLimit } from "./general/upload-limit";
 import { normalizeImage } from "./heic";
 import { AppError, requireTeamspace } from "./pages";
+import { ParseBusy } from "./parse-worker";
 import { getCurrentUser } from "./session";
 import { safeLookup } from "./unfurl";
 
@@ -74,12 +75,15 @@ export async function coverFromLink(link: string, pageId?: string | null): Promi
     const mime = sniffMime(bytes);
     if (!mime || !COVER_TYPES.includes(mime)) return fail("That link isn't a PNG, JPEG, WebP or GIF image.");
     const name = cleanName(decodeURIComponent(url.pathname.split("/").pop() || "") || "cover");
-    const upload = await normalizeImage({ bytes, name, mime }).catch(() => null);
+    const upload = await normalizeImage({ bytes, name, mime }, { org: user.workspaceId }).catch((e) => {
+      if (e instanceof ParseBusy) throw e;
+      return null;
+    });
     if (!upload) return fail("Couldn't read that image.");
     const row = await saveFile(user, { ...upload, pageId: v.pageId ?? null });
     return { ok: true, data: `/api/files/${row.id}` };
   } catch (e) {
-    if (e instanceof AppError) return fail(e.message);
+    if (e instanceof AppError || e instanceof ParseBusy) return fail(e.message);
     if (e instanceof z.ZodError) return fail("Paste an image link.");
     throw e;
   }

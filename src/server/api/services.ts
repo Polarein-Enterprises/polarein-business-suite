@@ -4,6 +4,7 @@
  * hidden fields), then the call log. No access rule lives here: pageAccess/requirePage and the actions decide, narrower wins.
  * Answers are apiError bodies only, always Cache-Control: no-store. Structure changes (rename, delete, move, share...) have no route.
  */
+import { settleTable } from "../table-work";
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
@@ -15,12 +16,16 @@ import { cleanName, contentDisposition, resolveMime } from "@/lib/files";
 import { threadsOf } from "@/lib/threads";
 import { uploadLimit } from "../general/upload-limit";
 import { addProp, addRow, setCell, updateProp } from "../database-actions";
+import { sortOrder } from "@/lib/views/apply";
+import { pageAfter } from "./cursor";
+import { runView, type TableRow } from "../views";
 import { createPage, trashPage, updatePageMeta } from "../actions";
 import { appendBlocks, type AppendBlock } from "../collab-append";
-import { getDatabase, getRowContext, getVisibleProps } from "../databases";
+import { getRowContext, getVisibleProps } from "../databases";
 import { db, schema } from "../db";
 import { openFile, requireFile, saveFile } from "../files";
 import { normalizeImage } from "../heic";
+import { ParseBusy } from "../parse-worker";
 import { AppError, requirePage } from "../pages";
 import { liveRowOf } from "./live";
 import { viewableRowIds } from "../relations";
@@ -31,6 +36,8 @@ import { withActor } from "./actor";
 import type { ApiAuth } from "./auth";
 import { logApiCall } from "./call-log";
 import { abandonIdempotent, finishIdempotent, startIdempotent } from "./idempotency";
+import { readBody, replaceBlocks } from "./page-body";
+import { InputError, querySpec, rowValues } from "./row-input";
 import { checkScope, targetOf } from "./scope-check";
 
 type Authed = Extract<ApiAuth, { ok: true }>;
@@ -42,7 +49,7 @@ const uuid = z.uuid();
 
 /** Thrown by handlers; becomes the one error body. */
 export class ApiFail extends Error {
-  constructor(public code: ApiErrorCode, message: string, public field: string | null = null) {
+  constructor(public code: ApiErrorCode, message: string, public field: string | null = null, public extra?: Record<string, unknown>) {
     super(message);
   }
 }
@@ -83,9 +90,9 @@ type Spec = {
 };
 
 const reply = (status: number, body: unknown, headers: Record<string, string> = {}) => Response.json(body, { status, headers: { ...NO_STORE, ...headers } });
-const errReply = (code: ApiErrorCode, message: string, field?: string | null, headers: Record<string, string> = {}) => {
+const errReply = (code: ApiErrorCode, message: string, field?: string | null, headers: Record<string, string> = {}, extra?: Record<string, unknown>) => {
   const e = apiError(code, message, field);
-  return reply(e.status, e.body, headers);
+  return reply(e.status, { error: { ...e.body.error, ...extra } }, headers);
 };
 
 async function log(a: Authed, request: Request, s: { op?: string; pattern: string; ids: string[]; started: number; status: number; code?: string; write: boolean; kind?: string; bytesIn?: number; bytesOut?: number; key?: string; ref?: Record<string, unknown> }) {
@@ -199,7 +206,8 @@ export async function serve(request: Request, auth: ApiAuth, spec: Spec, params:
       out = await withActor(auth.actor, () => spec.run(ctx));
     } catch (e) {
       if (idemStarted) await abandonIdempotent(auth.token.id, key!).catch(() => {});
-      if (e instanceof ApiFail) return await failWith(e.code, e.message, e.field);
+      if (e instanceof ApiFail) return await done(errReply(e.code, e.message, e.field, {}, e.extra), e.code);
+      if (e instanceof InputError) return await failWith("VALIDATION", e.message, e.field);
       if (e instanceof AppError) {
         const f = fail(e.code === "NOT_FOUND" ? "NOT_FOUND" : e.code === "FORBIDDEN" ? "FORBIDDEN" : e.code === "LIMIT" ? "LIMIT" : e.code === "CONFLICT" ? "CONFLICT" : "VALIDATION", e.message);
         return await failWith(f.code, f.message);
@@ -267,15 +275,13 @@ const rowOut = (r: { id: string; title: string; props: Record<string, unknown>; 
   id: r.id, title: r.title, properties: r.props, computed: r.computed ?? {}, createdAt: r.meta.createdAt, editedAt: r.meta.editedAt, number: r.meta.number ?? null,
 });
 
-/** A table's fields the token owner may write (visible to the Member view). */
-async function writableProps(a: Authed, tableId: string, values: Record<string, unknown>) {
-  const visible = new Set((await getVisibleProps(a.actor, tableId)).map((p) => p.id));
-  for (const id of Object.keys(values)) if (!visible.has(id)) throw fail("VALIDATION", "That field doesn't exist in this table.", `properties.${id}`);
-}
+/** The write's values by field id, resolved against the fields the token owner may see (the Member view). */
+const resolveValues = async (a: Authed, tableId: string, body: { title?: string; properties: Record<string, unknown> }) => rowValues(await getVisibleProps(a.actor, tableId), body.properties, body.title);
 
 /* ----------------------------- schemas ----------------------------- */
 
-const cells = z.record(z.uuid(), z.unknown());
+/** Keys are a field id or its exact name (server/api/row-input.ts). */
+const cells = z.record(z.string().max(200), z.unknown());
 export const schemas = {
   createRow: z.object({ title: z.string().max(500).optional(), properties: cells.default({}) }).strict(),
   updateRow: z.object({ title: z.string().max(500).optional(), properties: cells.default({}) }).strict().refine((b) => b.title !== undefined || Object.keys(b.properties).length > 0, "Send a title or at least one property."),
@@ -287,24 +293,32 @@ export const schemas = {
   addOption: z.object({ name: z.string().trim().min(1).max(100), color: z.enum(["gray", "blue", "pink", "olive", "teal", "green", "amber", "red", "purple", "orange"]).optional(), group: z.enum(["todo", "in_progress", "complete"]).optional() }).strict(),
   createPage: z.object({ title: z.string().max(500).default(""), teamspaceId: uuid.optional(), parentId: uuid.optional() }).strict().refine((b) => b.teamspaceId || b.parentId, "Say where: teamspaceId or parentId."),
   blocks: z.object({ blocks: z.array(blockSchema()).min(1).max(200) }).strict(),
+  replaceBlocks: z.object({ blocks: z.array(blockSchema({ id: z.uuid().optional() })).min(1).max(200).refine(uniqueIds, "Block ids must be different."), baseVersion: z.string().min(1).max(64) }).strict(),
   thread: z.object({ text: z.string().trim().min(1).max(5000), blockId: z.string().max(64).optional() }).strict(),
   comment: z.object({ pageId: uuid, text: z.string().trim().min(1).max(5000) }).strict(),
 };
 
 /** Plain text blocks only: no links, media or embeds can be planted through the API. */
-function blockSchema(): z.ZodType<AppendBlock> {
+function blockSchema(extra: { id?: z.ZodType<string | undefined> } = {}): z.ZodType<AppendBlock> {
   const text = z.string().max(10_000);
   const kid: z.ZodType<AppendBlock> = z.lazy(() => item);
   const item: z.ZodType<AppendBlock> = z.union([
-    z.object({ type: z.enum(["paragraph", "bulletListItem", "quote", "toggleListItem"]), text, children: z.array(kid).max(50).optional() }).strict(),
-    z.object({ type: z.literal("checkListItem"), text, checked: z.boolean().optional(), children: z.array(kid).max(50).optional() }).strict(),
-    z.object({ type: z.literal("heading"), text, level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(), children: z.array(kid).max(50).optional() }).strict(),
-    z.object({ type: z.literal("divider") }).strict(),
+    z.object({ ...extra, type: z.enum(["paragraph", "bulletListItem", "quote", "toggleListItem"]), text, children: z.array(kid).max(50).optional() }).strict(),
+    z.object({ ...extra, type: z.literal("checkListItem"), text, checked: z.boolean().optional(), children: z.array(kid).max(50).optional() }).strict(),
+    z.object({ ...extra, type: z.literal("heading"), text, level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(), children: z.array(kid).max(50).optional() }).strict(),
+    z.object({ ...extra, type: z.literal("divider") }).strict(),
   ]) as never;
   return item;
 }
 
-const paged = (q: URLSearchParams) => ({ limit: Math.min(Math.max(Number(q.get("limit")) || 100, 1), 500), cursor: q.get("cursor") });
+function uniqueIds(blocks: AppendBlock[]): boolean {
+  const ids: string[] = [];
+  const walk = (list: AppendBlock[]) => list.forEach((b) => ((b as { id?: string }).id && ids.push((b as { id?: string }).id!), "children" in b && b.children && walk(b.children)));
+  walk(blocks);
+  return new Set(ids).size === ids.length;
+}
+
+const paged = (q: URLSearchParams) => ({ limit: Math.min(Math.max(Number(q.get("limit")) || 100, 1), 200), cursor: q.get("cursor") });
 
 /* ----------------------------- the routes ----------------------------- */
 
@@ -357,11 +371,23 @@ export const R = {
     run: async (c) => {
       const t = await liveTable(c.auth, c.params.id);
       const { limit, cursor } = paged(c.query);
-      const d = await getDatabase(c.auth.actor, t);
-      const at = cursor ? d.rows.findIndex((r) => r.id === cursor) + 1 : 0;
-      if (cursor && at === 0) throw fail("VALIDATION", "That cursor isn't valid.", "cursor");
-      const slice = d.rows.slice(at, at + limit);
-      return { body: { fields: d.props.map(fieldOut), items: slice.map((r) => rowOut(r as never)), nextCursor: at + limit < d.rows.length ? slice[slice.length - 1].id : null } };
+      const search = c.query.get("search") ?? "";
+      if (search.length > 200) throw fail("VALIDATION", "That search is too long.", "search");
+      // The views engine, over only the fields this person sees: a hidden value is never filtered, sorted or searched.
+      const props = await getVisibleProps(c.auth.actor, t.id);
+      const spec = querySpec(props, c.query.get("filter"), c.query.get("sort"));
+      const positions = new Map((await db.select({ id: schema.pages.id, position: schema.pages.position }).from(schema.pages).where(and(eq(schema.pages.parentId, t.id), isNull(schema.pages.deletedAt)))).map((r) => [r.id, r.position]));
+      let found = null as ReturnType<typeof pageAfter<TableRow>>;
+      await settleTable(t.id); // no half-converted values
+      await runView(c.auth.actor, t.id, spec, {
+        search,
+        ordered: (rows, ctx, all) => {
+          const order = sortOrder(props, spec.sorts, ctx);
+          found = pageAfter<TableRow>({ rows: rows as TableRow[], all: all as TableRow[], keys: order.keys, compare: order.compare, position: (id) => positions.get(id) ?? "", sorts: spec.sorts, cursor, limit });
+        },
+      });
+      if (!found) throw fail("VALIDATION", "That cursor isn't valid.", "cursor");
+      return { body: { fields: props.map(fieldOut), items: found.rows.map((r) => rowOut(r as never)), nextCursor: found.nextCursor } };
     },
   },
 
@@ -369,11 +395,11 @@ export const R = {
     op: "createRow", pattern: "/api/v1/tables/{id}/rows", schema: schemas.createRow, target: pageTarget,
     run: async (c) => {
       const t = await liveTable(c.auth, c.params.id, "edit");
-      await writableProps(c.auth, t.id, c.body.properties);
+      const values = await resolveValues(c.auth, t.id, c.body);
       const rowId = must(await addRow(t.id));
       try {
-        if (c.body.title) must(await updatePageMeta(rowId, { title: c.body.title }));
-        for (const [pid, v] of Object.entries(c.body.properties)) must(await setCell(rowId, pid, v));
+        if (values.title) must(await updatePageMeta(rowId, { title: values.title }));
+        for (const [pid, v] of Object.entries(values.cells)) must(await setCell(rowId, pid, v));
       } catch (e) {
         await trashPage(rowId).catch(() => {}); // no half-filled row is left behind
         throw e;
@@ -388,6 +414,7 @@ export const R = {
     op: "getRow", pattern: "/api/v1/rows/{id}", target: pageTarget,
     run: async (c) => {
       const p = await liveRow(c.auth, c.params.id);
+      if (p.parentId) await settleTable(p.parentId);
       const ctx = await getRowContext(c.auth.actor, { id: p.id, parentId: p.parentId, props: p.props });
       if (!ctx) throw fail("NOT_FOUND", "Not found.");
       return { body: { id: p.id, tableId: ctx.database.id, title: p.title, properties: ctx.values, computed: ctx.computed, createdAt: ctx.meta?.createdAt ?? null, editedAt: ctx.meta?.editedAt ?? null } };
@@ -398,9 +425,9 @@ export const R = {
     op: "updateRowCells", pattern: "/api/v1/rows/{id}", schema: schemas.updateRow, target: pageTarget,
     run: async (c) => {
       const p = await liveRow(c.auth, c.params.id, "edit");
-      await writableProps(c.auth, p.parentId!, c.body.properties);
-      if (c.body.title !== undefined) must(await updatePageMeta(p.id, { title: c.body.title }));
-      for (const [pid, v] of Object.entries(c.body.properties)) must(await setCell(p.id, pid, v));
+      const values = await resolveValues(c.auth, p.parentId!, c.body);
+      if (values.title !== undefined) must(await updatePageMeta(p.id, { title: values.title }));
+      for (const [pid, v] of Object.entries(values.cells)) must(await setCell(p.id, pid, v));
       await reindex("row", p.id);
       return { body: { id: p.id } };
     },
@@ -442,7 +469,7 @@ export const R = {
     op: "getPage", pattern: "/api/v1/pages/{id}", target: pageTarget,
     run: async (c) => {
       const p = await livePage(c.auth, c.params.id);
-      return { body: { id: p.id, title: p.title, kind: p.kind, iconEmoji: p.iconEmoji, parentId: p.parentId, teamspaceId: p.teamspaceId, createdAt: p.createdAt, updatedAt: p.updatedAt } };
+      return { body: { id: p.id, title: p.title, kind: p.kind, iconEmoji: p.iconEmoji, parentId: p.parentId, teamspaceId: p.teamspaceId, createdAt: p.createdAt, updatedAt: p.updatedAt, ...(p.kind === "database" ? {} : await readBody(c.auth.actor, p.id)) } };
     },
   },
 
@@ -474,10 +501,29 @@ export const R = {
       try {
         await appendBlocks(p.id, c.body.blocks); // appends; the body is never replaced through the API
       } catch (e) {
+        if (e instanceof AppError) throw e; // locked
         throw fail("CONFLICT", (e as Error).message || "The page couldn't be reached for saving. Try again.");
       }
       await reindex(p.parentId ? "row" : "page", p.id);
       return { status: 201, body: { id: p.id, appended: c.body.blocks.length } };
+    },
+  },
+
+  replaceBlocks: {
+    op: "saveBlocks", pattern: "/api/v1/pages/{id}/blocks", schema: schemas.replaceBlocks, target: pageTarget,
+    run: async (c) => {
+      const p = await livePage(c.auth, c.params.id, "edit");
+      if (p.kind === "database") throw fail("VALIDATION", "That page is a table. Add rows instead.");
+      const r = await replaceBlocks(p.id, c.body.blocks, c.body.baseVersion).catch((e) => {
+        if (e instanceof AppError) throw e; // locked
+        throw fail("CONFLICT", (e as Error).message || "The page couldn't be reached for saving. Try again.");
+      });
+      if (!r.ok) {
+        if (r.unsupported.length) throw new ApiFail("VALIDATION", `This page holds content the API can't write, so replacing it would lose it: ${r.unsupported.join(", ")}. Add blocks with POST instead.`, "blocks", { unsupported: r.unsupported });
+        throw new ApiFail("CONFLICT", "The page changed since that version. Read it again.", "baseVersion", { currentVersion: r.version });
+      }
+      await reindex(p.parentId ? "row" : "page", p.id);
+      return { body: { id: p.id, version: r.version } };
     },
   },
 
@@ -524,7 +570,10 @@ export const R = {
       if (file.size > limit.bytes) throw fail("LIMIT", `Files can be up to ${limit.mb} MB.`, "file");
       await livePage(c.auth, pid.data, "edit");
       const raw = new Uint8Array(await file.arrayBuffer());
-      const upload = await normalizeImage({ bytes: raw, name: cleanName(file.name), mime: resolveMime(raw, file.type) }).catch(() => null);
+      const upload = await normalizeImage({ bytes: raw, name: cleanName(file.name), mime: resolveMime(raw, file.type) }, { org: c.auth.token.workspaceId }).catch((e) => {
+        if (e instanceof ParseBusy) throw fail("RATE_LIMITED", e.message, "file");
+        return null;
+      });
       if (!upload) throw fail("VALIDATION", "Couldn't read this photo.", "file");
       const row = await guard(() => saveFile(c.auth.actor, { ...upload, pageId: pid.data }));
       await reindex("file", row.id);

@@ -25,6 +25,24 @@ The live database is the one in the `pbs-db-1` container. **Don't run `pnpm migr
    ```
 6. **Only then** restart `web` and `collab` from the new image (`docs/HANDOFF.md` §8, step 5).
 
+### Pages left in the wrong home
+
+Older builds could move a table or page without its rows or subpages (and hand one over without them), so they stayed readable in the old place. After the update, run this once. It only reads: it changes nothing and prints ids, never titles.
+
+```bash
+docker exec -i pbs-db-1 psql -U pbs -d pbs <<'SQL'
+select c.workspace_id, c.id as page_id, c.kind, c.parent_id, p.kind as parent_kind,
+       c.teamspace_id, c.owner_id, p.teamspace_id as parent_teamspace, p.owner_id as parent_owner,
+       (c.deleted_at is not null) as in_trash
+from pages c join pages p on p.id = c.parent_id
+where c.teamspace_id is distinct from p.teamspace_id
+   or (c.teamspace_id is null and c.owner_id is distinct from p.owner_id)
+order by c.workspace_id, c.parent_id;
+SQL
+```
+
+No rows means nothing to do. For a hit, open the parent (`/p/<parent_id>`, for a table: the table itself) as someone who can, and use **Move** on it once: everything under it takes the home of the place it lands in, so move it to where it belongs. Then run the query again. A row with `kind` or `parent_kind` of `meeting` can be a meeting that was moved under a page and keeps its own home on purpose: leave it unless the wrong people can read it.
+
 Apply with nobody using the app: `7.8-rls.sql` briefly locks every table. It changes nothing for the app until `PBS_RLS=1` is set. Turning that on is a separate step with its own check first: `docs/general/DATABASE-SEPARATION.md`, "Turning it on".
 
 ## 2. A new dedicated server
@@ -39,7 +57,7 @@ The server needs Ubuntu, a domain name whose A record points at the server, and 
    It installs Docker, curl and bzip2 if they are missing, writes `.env` (readable only by its owner), builds the image, applies the migrations, waits for `/api/health`, and prints a one-time setup link. Running it again keeps `.env` and refuses if the server is already set up.
 3. Open the setup link and finish the wizard.
 
-After the link, the installer downloads the speech models for meeting transcription (about 1.7 GB, from Hugging Face and GitHub) into `/var/lib/pbs-models` (or `PBS_MODELS_DIR` in `.env`). PBS can be used meanwhile. If the download fails the install still succeeds; run `sudo deploy/polarein speech-models` to continue it.
+After the link, the installer downloads the speech models for meeting transcription (about 3.3 GB, from Hugging Face, GitHub and, for the converter it throws away, PyPI and pytorch.org; 5 GB of extra free disk while the Hinglish model is converted) into `/var/lib/pbs-models` (or `PBS_MODELS_DIR` in `.env`). PBS can be used meanwhile. If the download fails the install still succeeds; run `sudo deploy/polarein speech-models` to continue it.
 
 On 22 Dec the whole path (install, speech models, backup, restore, update, falling back from a broken update, import, restart) passed in an Ubuntu 24.04 container (arm64) with a local certificate. A rented server with a public domain, a firewall and an x86_64 processor has not been tried.
 

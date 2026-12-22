@@ -2,6 +2,7 @@
  * Copy of a page tree (PBS-7.2.1). Lives outside actions.ts ("use server") so it can take a transaction and be
  * tested against Postgres; duplicatePage checks access and calls it.
  */
+import { randomBytes } from "node:crypto";
 import type { PropConfig } from "@/lib/props/types";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
@@ -11,7 +12,9 @@ import { remapIds } from "@/lib/props/registry";
 import { hiddenPropIds } from "./hidden-props";
 import type { db as Db } from "./db";
 import { schema } from "./db";
-import { nextRowNumbers, tableNotify } from "./table-engine";
+import { lockRows, nextRowNumbers, rowsChanged, tableNotify } from "./table-engine";
+import { homeUnder } from "./page-tree";
+import { AppError } from "./app-error";
 
 const { pages, pageDocs } = schema;
 type Tx = Parameters<Parameters<typeof Db.transaction>[0]>[0];
@@ -25,6 +28,8 @@ type Tx = Parameters<Parameters<typeof Db.transaction>[0]>[0];
 export type CopyOptions = {
   title?: string;
   dest?: { teamspaceId: string | null; parentId: string | null };
+  /** With `dest`: a restricted original stays restricted, as it does beside the original. */
+  keepRestricted?: boolean;
   subpages?: boolean;
   comments?: boolean;
   sharing?: boolean;
@@ -37,21 +42,30 @@ export type CopyOptions = {
 /** Copies the page and its live subpages (titles, icons, covers, options, bodies, tables with their columns and rows) right after the original. Returns the copy's id. */
 export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$inferSelect, opts: CopyOptions = {}): Promise<string> {
   const subpages = opts.subpages !== false;
+  await lockRows(tx, root.workspaceId); // row numbers, links and totals are written below
+  // Read again under the lock: the original, or the page the copy goes under, may have moved or gone to Trash meanwhile.
+  const [fresh] = await tx.select({ parentId: pages.parentId, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId, deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, root.id));
+  if (!fresh || (fresh.deletedAt && !root.deletedAt)) throw new AppError("CONFLICT", "That page is in Trash.");
+  const under = opts.dest?.parentId ? await homeUnder(tx, opts.dest.parentId) : null;
+  const moved = opts.dest ? under && under.teamspaceId !== opts.dest.teamspaceId : fresh.teamspaceId !== root.teamspaceId || fresh.ownerId !== root.ownerId;
+  if (moved) throw new AppError("CONFLICT", "That page just moved. Try again.");
+  root = { ...root, parentId: fresh.parentId };
   // Without subpages only the page itself is copied (a table's rows, child tables and synced blocks stay behind).
   const tree = await tx.execute<{ id: string; parent_id: string | null }>(sql`
     with recursive sub as (select id, parent_id, 0 as d from pages where id = ${root.id}
-      union all select p.id, p.parent_id, sub.d + 1 from pages p join sub on p.parent_id = sub.id where ${subpages} and p.deleted_at is null)
-    select id, parent_id from sub order by d`);
+      union all select p.id, p.parent_id, sub.d + 1 from pages p join sub on p.parent_id = sub.id where ${subpages} and p.deleted_at is null) cycle id set is_cycle using path
+    select id, parent_id from sub where not is_cycle order by d`);
   const all = [...tree];
   const keep = opts.viewer ? await (await import("./relations")).pruneToViewable(opts.viewer, all.map((r) => ({ id: r.id, parentId: r.parent_id })), root.id) : null;
   const ids = all.map((r) => r.id).filter((id) => !keep || keep.has(id));
   const src = await tx.select().from(pages).where(inArray(pages.id, ids));
+  if (src.some((p) => p.kind === "database" && "pending" in (p.pageOptions ?? {}))) throw new AppError("CONFLICT", "A table in here is still being updated. Try again in a moment.");
   const docs = await tx.select().from(pageDocs).where(inArray(pageDocs.pageId, ids));
   const newId = new Map(ids.map((id) => [id, crypto.randomUUID()]));
   // Elsewhere the copy takes its new home's access, unless "share with the same people" keeps the page's own settings.
-  const home = opts.dest ? { teamspaceId: opts.dest.teamspaceId, ownerId: opts.dest.teamspaceId ? null : userId } : { teamspaceId: root.teamspaceId, ownerId: root.ownerId };
+  const home = under ?? (opts.dest ? { teamspaceId: opts.dest.teamspaceId, ownerId: opts.dest.teamspaceId ? null : userId } : { teamspaceId: root.teamspaceId, ownerId: root.ownerId });
   const parentId = opts.dest ? opts.dest.parentId : root.parentId;
-  const restricted = (p: typeof pages.$inferSelect) => p.accessRestricted && (p.id !== root.id || !opts.dest || Boolean(opts.sharing));
+  const restricted = (p: typeof pages.$inferSelect) => p.accessRestricted && (p.id !== root.id || !opts.dest || Boolean(opts.sharing || opts.keepRestricted));
   // Tables in the copy get their own columns; their rows' values move onto the new column ids.
   const dbIds = src.filter((p) => p.kind === "database").map((p) => p.id);
   // 7.6 AC-25: a copy made by someone leaves out the columns hidden from them, with their values.
@@ -76,7 +90,7 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
     // TB-5: a relation whose other end isn't in the copy turns into a text field (its links aren't copied); a pair copied together points at the copies.
     const inCopy = (c: (typeof cols)[number]) => {
       const rel = c.type === "relation" ? (c.config as PropConfig).relation : undefined;
-      return rel ? newId.has(rel.databaseId) && Boolean(rel.pairedPropId && newCol.has(rel.pairedPropId)) : true;
+      return rel?.databaseId ? newId.has(rel.databaseId) && (!rel.pairedPropId || newCol.has(rel.pairedPropId)) : true;
     };
     await tx.insert(schema.databaseProps).values(
       cols.map((c) => {
@@ -135,6 +149,8 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
   const held = await tx.select().from(schema.driveLinkPages).where(inArray(schema.driveLinkPages.pageId, ids));
   if (held.length) await tx.insert(schema.driveLinkPages).values(held.map((h) => ({ linkId: h.linkId, pageId: newId.get(h.pageId)!, workspaceId: h.workspaceId }))).onConflictDoNothing();
   await copyTables();
+  await copyLinks(tx, { userId, ids, newId, cols, newCol, src, viewer: opts.viewer });
+  if (dbIds.length) await copyForms(tx, userId, dbIds, newId, newCol, await copyRowTemplates(tx, userId, dbIds, newId, newCol));
   if (opts.sharing) {
     // The same people at the same roles (ended shares stay behind); the copier owns the copy, so no share for them.
     const shares = await tx.select().from(schema.pageShares).where(and(inArray(schema.pageShares.pageId, ids), sql`(${schema.pageShares.expiresAt} is null or ${schema.pageShares.expiresAt} > now())`));
@@ -147,7 +163,7 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
         (opts.grant?.full || x.level !== "full") &&
         !(x.userId && guests.has(x.userId) && (!opts.grant?.guestMax || order.indexOf(x.level) > order.indexOf(opts.grant.guestMax))),
     );
-    if (rows.length) await tx.insert(schema.pageShares).values(rows.map((x) => ({ pageId: newId.get(x.pageId)!, userId: x.userId, teamspaceId: x.teamspaceId, workspaceWide: x.workspaceWide, level: x.level, expiresAt: x.expiresAt, createdBy: userId }))).onConflictDoNothing();
+    if (rows.length) await tx.insert(schema.pageShares).values(rows.map((x) => ({ pageId: newId.get(x.pageId)!, userId: x.userId, teamspaceId: x.teamspaceId, teamId: x.teamId, workspaceWide: x.workspaceWide, level: x.level, expiresAt: x.expiresAt, createdBy: userId }))).onConflictDoNothing();
   }
   if (hosted.length)
     await tx.insert(schema.databaseViews).values(
@@ -158,4 +174,139 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
     );
   if (parentId) await tableNotify(tx, parentId); // 7.2.15: a duplicated row shows on every open screen
   return newId.get(root.id)!;
+}
+
+type Copy = {
+  userId: string;
+  ids: string[];
+  newId: Map<string, string>;
+  cols: (typeof schema.databaseProps.$inferSelect)[];
+  newCol: Map<string, string>;
+  src: (typeof pages.$inferSelect)[];
+  viewer?: CopyOptions["viewer"];
+};
+
+/**
+ * TB-1 logic 15: the copied rows keep their links. Both ends copied: the copy links the copies. A table copied without the
+ * other end: the column became Text above and holds the linked titles. A row copied on its own (same table, same columns):
+ * it links the same rows, and they link it back, unless their side holds one link only and already points at the original.
+ */
+async function copyLinks(tx: Tx, c: Copy) {
+  const { rowLinks, objectLinks, databaseProps } = schema;
+  const links = await tx.select().from(rowLinks).where(inArray(rowLinks.fromRowId, c.ids)).orderBy(sql`${rowLinks.position} collate "C"`);
+  const objects = await tx.select().from(objectLinks).where(inArray(objectLinks.fromRowId, c.ids));
+  const tableCopied = new Set(c.cols.map((x) => x.id));
+  const copied = (propId: string) => c.newCol.get(propId);
+  const props = links.length ? await tx.select().from(databaseProps).where(inArray(databaseProps.id, [...new Set(links.map((l) => l.propId))])) : [];
+  const relationOf = new Map(props.map((p) => [p.id, (p.config as PropConfig).relation]));
+  const paired = [...relationOf.values()].flatMap((r) => (r?.pairedPropId ? [r.pairedPropId] : []));
+  const pairOf = new Map((paired.length ? await tx.select().from(databaseProps).where(inArray(databaseProps.id, paired)) : []).map((p) => [p.id, (p.config as PropConfig).relation]));
+
+  const add: (typeof rowLinks.$inferInsert)[] = [];
+  const titled = new Map<string, string[]>(); // "row column" whose links turned into text
+  for (const l of links) {
+    const from = c.newId.get(l.fromRowId)!;
+    const rel = relationOf.get(l.propId);
+    if (tableCopied.has(l.propId)) {
+      const prop = copied(l.propId)!;
+      // Its other end is in the copy too: point at the copy (a pair's two sides are both walked, so no mirror here).
+      if (c.newId.has(l.toRowId) && rel?.databaseId && c.newId.has(rel.databaseId)) add.push({ propId: prop, fromRowId: from, toRowId: c.newId.get(l.toRowId)!, position: l.position, createdBy: c.userId });
+      else if (!rel?.databaseId || !c.newId.has(rel.databaseId)) {
+        const k = `${from} ${prop}`;
+        titled.set(k, [...(titled.get(k) ?? []), l.toRowId]);
+      }
+      continue;
+    }
+    // A column of a table that isn't being copied: only a row (or page) copy reaches here.
+    const other = rel?.pairedPropId ? pairOf.get(rel.pairedPropId) : undefined;
+    const toCopy = c.newId.get(l.toRowId);
+    if (toCopy) add.push({ propId: l.propId, fromRowId: from, toRowId: toCopy, position: l.position, createdBy: c.userId });
+    else if (other?.limit !== 1) {
+      add.push({ propId: l.propId, fromRowId: from, toRowId: l.toRowId, position: l.position, createdBy: c.userId });
+      if (rel?.pairedPropId && other) add.push({ propId: rel.pairedPropId, fromRowId: l.toRowId, toRowId: from, position: l.position, createdBy: c.userId });
+    }
+  }
+  if (add.length) await tx.insert(rowLinks).values(add).onConflictDoNothing();
+  const keptObjects = objects.filter((o) => !tableCopied.has(o.propId) || copied(o.propId));
+  if (keptObjects.length) await tx.insert(objectLinks).values(keptObjects.map((o) => ({ ...o, id: undefined, createdAt: undefined, propId: copied(o.propId) ?? o.propId, fromRowId: c.newId.get(o.fromRowId)!, createdBy: c.userId }))).onConflictDoNothing();
+
+  if (titled.size) {
+    const targets = await tx.select().from(pages).where(and(inArray(pages.id, [...new Set([...titled.values()].flat())]), isNull(pages.deletedAt)));
+    const seen = c.viewer ? await (await import("./relations")).viewableRowIds(c.viewer, targets.map((t) => ({ id: t.id, parentId: t.parentId, accessRestricted: t.accessRestricted }))) : null;
+    const title = new Map(targets.filter((t) => !seen || seen.has(t.id)).map((t) => [t.id, t.title || "Untitled"]));
+    for (const [k, to] of titled) {
+      const [row, prop] = k.split(" ");
+      const text = to.flatMap((id) => title.get(id) ?? []).join(", ");
+      if (text) await tx.update(pages).set({ props: sql`coalesce(${pages.props}, '{}'::jsonb) || jsonb_build_object(${prop}::text, ${text}::text)` }).where(eq(pages.id, row));
+    }
+  }
+
+  // TB-1 logic 15: a rollup over a relation that became Text keeps its last values as a plain column.
+  const gone = new Set(c.cols.filter((x) => x.type === "relation" && (x.config as PropConfig).relation?.databaseId && !c.newId.has((x.config as PropConfig).relation!.databaseId!)).map((x) => x.id));
+  for (const x of c.cols.filter((x) => x.type === "rollup" && gone.has((x.config as PropConfig).rollup?.relationPropId ?? ""))) {
+    const rows = c.src.filter((p) => p.parentId === x.databasePageId);
+    const values = rows.map((r) => r.computed?.[x.id]);
+    const number = values.every((v) => v === undefined || v === null || typeof v === "number");
+    const id = c.newCol.get(x.id)!;
+    await tx.update(databaseProps).set({ type: number ? "number" : "text", config: {}, options: [] }).where(eq(databaseProps.id, id));
+    for (const [i, r] of rows.entries()) {
+      const v = values[i];
+      if (v === undefined || v === null || !c.newId.has(r.id)) continue;
+      const plain = number || typeof v === "string" ? v : Array.isArray(v) ? v.join(", ") : JSON.stringify(v);
+      await tx.update(pages).set({ props: sql`coalesce(${pages.props}, '{}'::jsonb) || jsonb_build_object(${id}::text, ${JSON.stringify(plain)}::jsonb)`, computed: sql`computed - ${id}::text` }).where(eq(pages.id, c.newId.get(r.id)!));
+    }
+  }
+
+  // Totals: the copies' own, and those of the rows that now have one more link.
+  if (links.length) await rowsChanged(tx, c.ids.map((id) => c.newId.get(id)!));
+}
+
+/** A copied table keeps its row templates. ponytail: a default tied to one view becomes no default (the views get new ids). */
+async function copyRowTemplates(tx: Tx, userId: string, dbIds: string[], newId: Map<string, string>, newCol: Map<string, string>) {
+  const { rowTemplates } = schema;
+  const list = await tx.select().from(rowTemplates).where(inArray(rowTemplates.databasePageId, dbIds));
+  const ids = new Map(list.map((t) => [t.id, crypto.randomUUID()]));
+  if (!list.length) return ids;
+  await tx.insert(rowTemplates).values(
+    list.map((t) => ({
+      ...t,
+      id: ids.get(t.id)!,
+      databasePageId: newId.get(t.databasePageId)!,
+      defaults: Object.fromEntries(Object.entries(t.defaults).map(([k, v]) => [newCol.get(k) ?? k, v])),
+      contentPageId: t.contentPageId ? (newId.get(t.contentPageId) ?? t.contentPageId) : null,
+      isDefault: t.viewId ? false : t.isDefault,
+      viewId: null,
+      createdBy: userId,
+      createdAt: undefined,
+    })),
+  );
+  return ids;
+}
+
+/** TB-1 (15): forms come along as drafts, each with its own link and no answers yet. */
+async function copyForms(tx: Tx, userId: string, dbIds: string[], newId: Map<string, string>, newCol: Map<string, string>, newTemplate: Map<string, string>) {
+  const { databaseForms: f } = schema;
+  const list = await tx.select().from(f).where(and(inArray(f.databasePageId, dbIds), isNull(f.deletedAt)));
+  if (!list.length) return;
+  await tx.insert(f).values(
+    list.map((form) => ({
+      ...form,
+      id: undefined,
+      databasePageId: newId.get(form.databasePageId)!,
+      token: randomBytes(24).toString("base64url"),
+      // A column that didn't come along (hidden from the copier) is left out of the form too.
+      fields: form.fields.flatMap((x) => {
+        const propId = newCol.get(String(x.propId));
+        return propId ? [{ ...x, propId }] : [];
+      }),
+      rowTemplateId: form.rowTemplateId ? (newTemplate.get(form.rowTemplateId) ?? null) : null,
+      status: "draft" as const,
+      enabled: false,
+      submissionsCount: 0,
+      opensAt: null,
+      createdBy: userId,
+      createdAt: undefined,
+      updatedAt: undefined,
+    })),
+  );
 }

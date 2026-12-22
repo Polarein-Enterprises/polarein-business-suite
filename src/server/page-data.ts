@@ -6,9 +6,12 @@ import "server-only";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { pageDefaultsFromSettings, readPageOptions, type PageOptions } from "@/lib/page-options";
+import { isClient } from "@/lib/access";
 import { db, schema } from "./db";
-import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace } from "./pages";
+import { AppError, lastSiblingPosition, myTeamspaceIds, openPageIds, requirePage, requireTeamspace } from "./pages";
 import type { CurrentUser } from "./session";
+import { homeUnder } from "./page-tree";
+import { lockRows } from "./table-engine";
 
 const { pages, pageDocs, users } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -90,6 +93,10 @@ export type NewPage = { id: string; parentId: string | null; title: string; icon
  * after its last child; the rest keep their order under their new parent. Returns the first page's id.
  */
 export async function insertPages(tx: Tx, user: CurrentUser, home: Home, parentId: string | null, list: NewPage[]) {
+  if (parentId) {
+    await lockRows(tx, user.workspaceId);
+    home = await homeUnder(tx, parentId, home);
+  }
   const tops = list.filter((p) => !p.parentId);
   const topKeys = generateNKeysBetween(await lastSiblingPosition(home, parentId), null, tops.length);
   const lastKey = new Map<string, string | null>();
@@ -125,6 +132,7 @@ export async function insertPages(tx: Tx, user: CurrentUser, home: Home, parentI
 
 /** Live teamspaces and pages I can move or import into (no tables, no rows). */
 export async function moveTargets(user: CurrentUser) {
+  if (isClient(user)) return { teamspaces: [], pages: [] }; // 7.6: a guest moves nothing
   const tsIds = await myTeamspaceIds(user);
   const [teamspaces, list] = await Promise.all([
     tsIds.length
@@ -137,7 +145,9 @@ export async function moveTargets(user: CurrentUser) {
         and not exists (select 1 from pages db where db.id = p.parent_id and db.kind = 'database')
       order by p.position collate "C"`),
   ]);
-  return { teamspaces, pages: [...list].map((p) => ({ id: p.id, parentId: p.parent_id, teamspaceId: p.teamspace_id, title: p.title, iconEmoji: p.icon_emoji })) };
+  // Titles only of pages they can open: a restricted page in their teamspace is not theirs to see.
+  const open = await openPageIds(user, [...list].map((p) => p.id));
+  return { teamspaces, pages: [...list].filter((p) => open.has(p.id)).map((p) => ({ id: p.id, parentId: p.parent_id, teamspaceId: p.teamspace_id, title: p.title, iconEmoji: p.icon_emoji })) };
 }
 export type MoveTargets = Awaited<ReturnType<typeof moveTargets>>;
 

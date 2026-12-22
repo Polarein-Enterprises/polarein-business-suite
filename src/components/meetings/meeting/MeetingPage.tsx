@@ -134,7 +134,6 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
               {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>{t("addIcs")}</a> : null}
               {planned && view.level === "full" ? (
                 <>
-                  <button type="button" onClick={() => setDialog("reschedule")} className={menuItem}>{t("rescheduleMenu")}</button>
                   {m.platform === "google_meet" && m.platformStatus === "ready" ? <button type="button" onClick={() => void act(sendInvitation(view.id), fail).then((r) => (r ? notify(t("invitationSent", { count: r.sent, who: t("person", { count: r.sent }) })) : onChanged()))} className={menuItem}>{t("sendInvitation")}</button> : null}
                 </>
               ) : null}

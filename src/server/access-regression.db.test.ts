@@ -179,7 +179,7 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     await security({});
     await assert.rejects(P.requireTeamspace(who["guest/member"], ts.id, "edit"), /view this teamspace but not edit/);
     cases++;
-    eq_(await P.requireTeamspace(who["guest/member"], ts.id, "view").then(() => "ok"), "ok", "guest may view its teamspace");
+    await assert.rejects(P.requireTeamspace(who["guest/member"], ts.id, "view"), /not in this teamspace/, "one role: a member row gives a guest nothing, reading included");
 
     // ---- 6. share links and their redemption ----------------------------------------------------------------------
     const link = async (pageId: string, lv: "view" | "comment" | "edit", extra: Partial<typeof shareLinks.$inferInsert> = {}) =>

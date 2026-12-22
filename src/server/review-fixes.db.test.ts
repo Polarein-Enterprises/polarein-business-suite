@@ -40,7 +40,7 @@ test("security review fixes", { skip, timeout: 120_000 }, async () => {
   const { listAllTemplates, previewTemplate } = load<typeof import("./templates")>("templates");
   const { shareViewWithClient } = load<typeof import("./client-views")>("client-views");
   const { deleteClientCompany } = load<typeof import("./client-company-actions")>("client-company-actions");
-  const { listNotifications } = load<typeof import("./editor-actions")>("editor-actions");
+  const { listInbox } = load<typeof import("./inbox-actions")>("inbox-actions");
   const { clientPeople } = load<typeof import("./client-shell")>("client-shell");
   const { recheck } = await import("../../server/access-recheck");
   const { GET: exportPage } = req(`${process.cwd()}/src/app/api/pages/[id]/export/route.ts`) as typeof import("@/app/api/pages/[id]/export/route");
@@ -127,7 +127,7 @@ test("security review fixes", { skip, timeout: 120_000 }, async () => {
     await db.insert(pageShares).values({ pageId: shared.id, userId: client.id, level: "view", createdBy: admin.id } as never);
     await db.insert(notifications).values([page, shared].map((p) => ({ workspaceId: ws.id, userId: client.id, pageId: p.id, kind: "mention" as const, sourceId: p.id })));
     me = client;
-    assert.deepEqual((await listNotifications()).map((n) => n.pageId), [shared.id]);
+    assert.deepEqual((await listInbox()).items.map((n) => n.pageId), [shared.id]);
 
     // 12. A client's people list: themselves and whoever shared with them, not the staff.
     const names = (await clientPeople(client)).map((p) => p.name).sort();

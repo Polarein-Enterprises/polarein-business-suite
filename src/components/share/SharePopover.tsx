@@ -261,7 +261,8 @@ function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
         <select aria-label={t("title")} disabled={disabled} className={cx(selectClass, "min-w-0 flex-1")} value={mode} onChange={(e) => pick(e.target.value, level, null)}>
           <option value="restricted">{t("restricted")}</option>
           <option value="workspace">{t("workspace")}</option>
-          <option value="link">{t("link")}</option>
+          {/* 7.6 AC-12: tables and rows get no public link (one made earlier can still be turned off). */}
+          {link || (state.kind !== "database" && !state.isRow) ? <option value="link">{t("link")}</option> : null}
         </select>
         {mode !== "restricted" ? (
           <select aria-label={t("role")} disabled={disabled} className={cx(selectClass, "w-auto")} value={level} onChange={(e) => pick(mode, e.target.value as LinkLevel, link?.expiresAt?.slice(0, 10) ?? null)}>

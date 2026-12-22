@@ -19,11 +19,11 @@ const { apiTokens, apiTokenScopes, pages, teamspaces, users } = schema;
 const scopeSchema = z.strictObject({ type: z.enum(["table", "teamspace"]), id: z.string().uuid() });
 const fields = {
   name: z.string().trim().min(1, "Give the token a name.").max(80),
-  description: z.string().trim().max(500).nullable().optional(),
+  description: z.string().trim().max(280, "Keep the description under 280 characters.").nullable().optional(),
   mode: z.enum(["read", "write"]),
   scopes: z.array(scopeSchema).min(1, "Pick at least one table or teamspace.").max(50, "A token reaches at most 50 tables or teamspaces."),
   rateLimitPerMin: z.number().int().min(10).max(600),
-  expiresInDays: z.number().int().min(1).max(365),
+  expiresInDays: z.number().int().min(1).max(365).nullable(), // null = never expires
   ownerId: z.string().uuid(),
 };
 const createSchema = z.strictObject({ ...fields, rateLimitPerMin: fields.rateLimitPerMin.default(120), expiresInDays: fields.expiresInDays.optional(), ownerId: fields.ownerId.optional() });
@@ -102,11 +102,11 @@ export async function createApiToken(input: z.input<typeof createSchema>): Promi
   const scopes = await checkScopes(me.workspaceId, v.scopes);
   await requireCanOpen(me, scopes);
   await nameTaken(me.workspaceId, v.name);
-  const days = v.expiresInDays ?? (await getPlatformSettings(me.workspaceId)).defaultTokenExpiryDays;
+  const days = v.expiresInDays !== undefined ? v.expiresInDays : (await getPlatformSettings(me.workspaceId)).defaultTokenExpiryDays;
   const { token, hash, prefix8 } = generateToken();
   try {
     const id = await db.transaction(async (tx) => {
-      const [row] = await tx.insert(apiTokens).values({ workspaceId: me.workspaceId, name: v.name, description: v.description ?? null, tokenPrefix: prefix8, tokenHash: hash, mode: v.mode, createdBy: me.id, ownerId: owner.id, expiresAt: addDays(days), rateLimitPerMin: v.rateLimitPerMin }).returning({ id: apiTokens.id });
+      const [row] = await tx.insert(apiTokens).values({ workspaceId: me.workspaceId, name: v.name, description: v.description ?? null, tokenPrefix: prefix8, tokenHash: hash, mode: v.mode, createdBy: me.id, ownerId: owner.id, expiresAt: days === null ? null : addDays(days), rateLimitPerMin: v.rateLimitPerMin }).returning({ id: apiTokens.id });
       await tx.insert(apiTokenScopes).values(scopeRows(row.id, scopes));
       await writeAudit(tx, { workspaceId: me.workspaceId, actorId: me.id, actorLabel: me.name, action: "api_token.created", targetType: "api_token", targetId: row.id, targetLabel: v.name, detail: { mode: v.mode, scopes: scopes.length, owner: owner.name, expiresInDays: days } });
       return row.id;
@@ -155,7 +155,7 @@ export async function updateApiToken(id: string, patch: z.input<typeof patchSche
       if (v.description !== undefined) set.description = v.description;
       if (v.mode !== undefined) set.mode = v.mode;
       if (v.rateLimitPerMin !== undefined) set.rateLimitPerMin = v.rateLimitPerMin;
-      if (v.expiresInDays !== undefined) set.expiresAt = addDays(v.expiresInDays);
+      if (v.expiresInDays !== undefined) set.expiresAt = v.expiresInDays === null ? null : addDays(v.expiresInDays);
       await tx.update(apiTokens).set(set).where(eq(apiTokens.id, t.id));
       if (scopes) {
         await tx.delete(apiTokenScopes).where(eq(apiTokenScopes.tokenId, t.id));

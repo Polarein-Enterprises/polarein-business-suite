@@ -8,6 +8,7 @@
  *   anchored to `(hostPageId, hostBlockId)`. Editing them never changes the source database's views.
  * The tab actions below work on either kind of view (`scope`).
  */
+import { tableUpdating } from "./table-work";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
@@ -18,14 +19,16 @@ import { defaultSpec, kindOf, LOAD_LIMITS, readViewSpec, validateViewSpec, VIEW_
 import { ME, parseConfig, TODAY, type Config } from "@/lib/components";
 import { db, schema } from "./db";
 import { getProps, getVisibleProps, workspacePeople } from "./databases";
-import { hiddenPropIds, mergeHiddenRules } from "./hidden-props";
 import { AppError, lastSiblingPosition, pageAccess, pageLevels, requireDownload, requirePage, requireUnlockedSchema } from "./pages";
 import { copyPageTree } from "./duplicate";
+import { reparent } from "./page-tree";
 import { insertInlineDatabase, startTemplate, type InlineSeed } from "./inline-table";
 import { blankOutsiders } from "./outsiders";
+import { blockedClientViews } from "./client-limit";
 import { getCurrentUser } from "./session";
 import { parseSpreadsheetBuffer, SpreadsheetError } from "./spreadsheet";
-import { runView, type QueryOpts, type TableRow } from "./views";
+import { SAVE_VIEW_LEVEL } from "@/lib/views/draft";
+import { brokenCounter, CANT_SAVE_VIEW, runView, takeTab, viewSave, type QueryOpts, type TableRow } from "./views";
 
 const { pages, databaseViews } = schema;
 const uuid = z.uuid();
@@ -79,15 +82,16 @@ export async function importInlineTable(form: FormData) {
     if (host.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash first.");
     let sheets;
     try {
-      sheets = await parseSpreadsheetBuffer(file.name, new Uint8Array(await file.arrayBuffer()));
+      sheets = await parseSpreadsheetBuffer(file.name, new Uint8Array(await file.arrayBuffer()), { who: { org: user.workspaceId } });
     } catch (e) {
       if (e instanceof SpreadsheetError) throw new AppError("VALIDATION", e.message);
       throw e;
     }
     const sheet = sheets[0];
     if (!sheet) throw new AppError("VALIDATION", "No rows found in that file.");
-    const columns = sheet.headers.slice(0, 50);
-    const seed = { columns, rows: sheet.rows.slice(0, 500).map((r) => columns.map((h) => r[h] ?? "")) };
+    if (sheet.headers.length > 50 || sheet.rows.length > 500) throw new AppError("VALIDATION", "A table made here holds up to 500 rows and 50 columns. For a bigger file use + ▸ Import CSV / Excel in the sidebar.");
+    const columns = sheet.headers;
+    const seed = { columns, rows: sheet.rows.map((r) => columns.map((h) => r[h] ?? "")) };
     return db.transaction((tx) => insertInlineDatabase(tx, { host, userId: user.id, blockId: hostBlockId, title: sheet.name.slice(0, 120) || undefined, seed }));
   });
 }
@@ -114,14 +118,20 @@ export async function claimInlineDatabase(input: { databaseId: string; hostPageI
       // Copying is "copy" in the Make a copy sense (src/server/copy-actions.ts): a viewer whose owner turned off download can't.
       await requireDownload(user, src.id);
       const copy = await db.transaction(async (tx) => {
-        const id = await copyPageTree(tx, user.id, src, { viewer: user });
+        // An inline table's page is a child of the page it is in (7.2), so the copy goes under this one and takes its home.
+        const to = src.parentId === host.id ? {} : { dest: { parentId: host.id, teamspaceId: host.teamspaceId }, keepRestricted: true };
+        const id = await copyPageTree(tx, user.id, src, { viewer: user, ...to });
         await tx.update(pages).set({ props: { ...props, inline: true, block: v.blockId } }).where(eq(pages.id, id));
         return id;
       });
       const [row] = await db.select({ title: pages.title }).from(pages).where(eq(pages.id, copy));
       return { databaseId: copy, viewId: await firstViewId(copy), copied: true, title: row?.title ?? "" };
     }
-    await db.update(pages).set({ parentId: host.id, teamspaceId: host.teamspaceId, ownerId: host.ownerId, props: { ...props, inline: true, block: v.blockId } }).where(eq(pages.id, src.id));
+    // A table block pasted into one of the table's own rows must not put the table inside itself.
+    await db.transaction(async (tx) => {
+      // The table and its rows take the host's home, or the old teamspace would still read the rows.
+      await reparent(tx, { workspaceId: user.workspaceId, pageId: src.id, parentId: host.id, home: host, set: { props: { ...props, inline: true, block: v.blockId } } });
+    });
     return { databaseId: src.id, viewId: await firstViewId(src.id), copied: false, title: src.title };
   });
 }
@@ -200,25 +210,33 @@ export async function createLinkedView(input: { hostPageId: string; hostBlockId:
 }
 
 /** Updates a view's saved spec or name: a linked view's own, or one of a database's views (shown inline and on its full page). */
-export async function updateLinkedView(viewId: string, patch: { name?: string; spec?: unknown }) {
+export async function updateLinkedView(viewId: string, patch: { name?: string; spec?: unknown; base?: unknown; dropBroken?: boolean }) {
   return run(async () => {
     const user = await getCurrentUser();
-    const v = z.object({ name: z.string().trim().min(1).max(120).optional(), spec: z.unknown().optional() }).parse(patch);
+    const v = z.object({ name: z.string().trim().min(1).max(120).optional(), spec: z.unknown().optional(), base: z.unknown().optional(), dropBroken: z.boolean().optional() }).parse(patch);
     const [view] = await db.select().from(databaseViews).where(eq(databaseViews.id, uuid.parse(viewId)));
     if (!view || view.ownerId) throw new AppError("NOT_FOUND", "View not found.");
     const tableAccess = await viewEditAccess(user, view);
     requireUnlockedSchema(tableAccess.page);
     const props = v.spec !== undefined ? await getProps(view.databasePageId) : [];
-    const hidden = v.spec !== undefined ? await hiddenPropIds(user, view.databasePageId) : new Set<string>();
-    const nextSpec = v.spec !== undefined ? await blankOutsiders(user.workspaceId, mergeHiddenRules(readViewSpec(view.spec, props), validateViewSpec(v.spec, props), hidden)) : undefined;
-    await db
-      .update(databaseViews)
-      .set({
-        ...(v.name ? { name: v.name } : {}),
-        ...(nextSpec ? { spec: nextSpec } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(databaseViews.id, view.id));
+    const next = v.spec !== undefined ? validateViewSpec(v.spec, props) : undefined;
+    await db.transaction(async (tx) => {
+      // Locked until written, so two people's saves are merged one after the other.
+      const [row] = await tx.select({ spec: databaseViews.spec }).from(databaseViews).where(eq(databaseViews.id, view.id)).for("update");
+      if (!row) throw new AppError("NOT_FOUND", "View not found.");
+      const save = next && (await viewSave(user, view.databasePageId, row.spec, next, props, { dropBroken: v.dropBroken, base: v.base }));
+      // TB-3 logic 11: a linked view saves with Can edit on its host page (above); a table's own tab needs SAVE_VIEW_LEVEL.
+      if (save?.held && !view.hostPageId && !atLeast(tableAccess.level, SAVE_VIEW_LEVEL)) throw new AppError("FORBIDDEN", CANT_SAVE_VIEW);
+      const nextSpec = save && (await blankOutsiders(user.workspaceId, save.spec));
+      await tx
+        .update(databaseViews)
+        .set({
+          ...(v.name ? { name: v.name } : {}),
+          ...(nextSpec ? { spec: nextSpec } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(databaseViews.id, view.id));
+    });
     return view.id;
   });
 }
@@ -305,7 +323,7 @@ export async function deleteBlockView(viewId: string) {
       .orderBy(sql`${databaseViews.position} collate "C"`);
     const rest = sib.filter((x) => x.id !== view.id);
     if (!rest.length) throw new AppError("CONFLICT", "A table needs at least one view.");
-    await db.delete(databaseViews).where(eq(databaseViews.id, view.id));
+    await takeTab(view, (tx) => tx.delete(databaseViews).where(eq(databaseViews.id, view.id)));
     return rest[Math.max(0, sib.findIndex((x) => x.id === view.id) - 1)].id;
   });
 }
@@ -339,7 +357,8 @@ export async function loadLinkedView(input: { viewId?: string; databaseId?: stri
     const hostLevel = view.hostPageId ? (await pageAccess(user, view.hostPageId))?.level ?? null : null;
     const [props, people] = await Promise.all([getVisibleProps(user, view.databasePageId) as Promise<Prop[]>, workspacePeople(user)]);
     const savedSpec = readViewSpec(view.spec, props);
-    const effectiveSpec = v.specOverride ? validateViewSpec({ ...savedSpec, ...v.specOverride }, props) : savedSpec;
+    // A temporary view may name a column deleted since: drop that part rather than refuse the whole view.
+    const effectiveSpec = v.specOverride ? readViewSpec({ ...savedSpec, ...v.specOverride }, props) : savedSpec;
     const data = await runView(user, view.databasePageId, effectiveSpec, v.opts ?? {}, { props, people });
     // The tabs: a database's own views (the same as on its full page), or for a linked view the ones on its block.
     const siblings = await db
@@ -347,7 +366,10 @@ export async function loadLinkedView(input: { viewId?: string; databaseId?: stri
       .from(databaseViews)
       .where(view.ownerId ? eq(databaseViews.id, view.id) : tabScope(view))
       .orderBy(sql`${databaseViews.position} collate "C"`);
-    const tabs = (siblings.length ? siblings : [{ id: view.id, name: view.name, spec: view.spec }]).map((t) => ({ id: t.id as string | null, name: t.name, personal: false, spec: readViewSpec(t.spec, props) }));
+    const broken = await brokenCounter(view.databasePageId, props);
+    const listed = siblings.length ? siblings : [{ id: view.id, name: view.name, spec: view.spec }];
+    const blocked = await blockedClientViews(user, view.databasePageId, listed.map((t) => t.id));
+    const tabs = listed.map((t) => ({ id: t.id as string | null, name: t.name, personal: false, spec: readViewSpec(t.spec, props), broken: broken(t.spec), ...(blocked.has(t.id) ? { clientsSeeNothing: blocked.get(t.id) } : {}) }));
     const canSaveView = view.hostPageId ? Boolean(hostLevel && atLeast(hostLevel, "edit")) || atLeast(tableAccess.level, "edit") : atLeast(tableAccess.level, "edit");
     return {
       status: "ready" as const,
@@ -368,7 +390,10 @@ export async function loadLinkedView(input: { viewId?: string; databaseId?: stri
       /** A linked view of the database (its own views); false for the database's own views. */
       linked: Boolean(view.hostPageId),
       tableLevel: tableAccess.level as Level,
+      updating: await tableUpdating(view.databasePageId),
       canSaveView,
+      /** May press "Save" (TB-3 logic 11): a linked view with Can edit, the table's own tabs with SAVE_VIEW_LEVEL. */
+      canSaveShared: view.hostPageId ? canSaveView : atLeast(tableAccess.level, SAVE_VIEW_LEVEL),
       props,
       people,
       spec: effectiveSpec,

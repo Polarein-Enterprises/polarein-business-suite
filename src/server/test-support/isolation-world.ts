@@ -274,6 +274,16 @@ export async function seedWorld(db: typeof Db, code: Code, dualEmail: string, up
   Object.assign(o, { apiToken: apiToken.id, pushSub: push1.id, client: client.id, grant: grant.id, invitation: invitation.id, export: exportJob.id });
   await db.insert(s.platformSettings).values({ workspaceId: W.id, apiEnabled: true, mcpEnabled: true, mcpAllowWrite: true });
 
+  // 7.9 AU-5, AU-9. The connection has no saved secret, so nothing here can call an outside service.
+  const connection = await one(db.insert(s.connections).values({ workspaceId: W.id, connectorKey: "slack", name: `${n} slack`, createdBy: owner.id, externalId: `T${code}${tag}` }).returning());
+  await db.insert(s.connectorEvents).values({ workspaceId: W.id, connectionId: connection.id, direction: "out", status: "ok", summary: `${n} line` });
+  const hookOut = await one(db.insert(s.webhookEndpoints).values({ workspaceId: W.id, direction: "out", name: `${n} out`, url: `https://hooks.example.com/${n}`, tableIds: [dbp.id], events: ["row.updated"], sealedSecret: seal(`whsec-${code}`), createdBy: owner.id }).returning());
+  await db.insert(s.webhookDeliveries).values({ workspaceId: W.id, endpointId: hookOut.id, eventId: randomUUID(), event: "row.updated", payload: { id: `${n} payload` }, status: "ok", error: `${n} error` });
+  o.webhookToken = `zzhook${code}${tag}`.padEnd(43, "x");
+  const hookIn = await one(db.insert(s.webhookEndpoints).values({ workspaceId: W.id, direction: "in", name: `${n} in`, targetTableId: dbp.id, fieldMap: { note: pText.id }, tokenHash: hash(o.webhookToken), sealedSecret: seal(`whsec-in-${code}`), createdBy: owner.id }).returning());
+  await db.insert(s.connectorEvents).values({ workspaceId: W.id, endpointId: hookIn.id, direction: "in", status: "ok", summary: `${n} in line` });
+  Object.assign(o, { connection: connection.id, hookOut: hookOut.id, hookIn: hookIn.id });
+
   const sessionId = hash(`s-${tag}-${code}`);
   await db.insert(s.sessions).values({ id: sessionId, email: member.email, expiresAt: new Date(Date.now() + 86_400_000) });
   o.session = sessionId;

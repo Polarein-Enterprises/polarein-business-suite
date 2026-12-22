@@ -10,21 +10,25 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import type { Worker } from "node:worker_threads";
 import { cleanHtml } from "@/lib/html-export";
+import { AppError } from "@/server/app-error";
 
 type Pending = Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>;
-const g = globalThis as unknown as { pbsBlocknote?: { worker: Worker; pending: Pending; next: number; mtime: number } };
+type State = { worker: Worker; pending: Pending; next: number; mtime: number };
+// Imports get a worker of their own, so a slow file never holds up exports, print or public pages.
+type Slot = "pbsBlocknote" | "pbsBlocknoteImport";
+const g = globalThis as unknown as Partial<Record<Slot, State>>;
 const FILE = path.join(process.cwd(), "server", "blocknote-worker.mjs");
 
-function worker() {
+function worker(slot: Slot) {
   const mtime = statSync(FILE).mtimeMs; // an edited worker file gets a fresh worker (dev keeps globalThis)
-  if (g.pbsBlocknote?.mtime === mtime) return g.pbsBlocknote;
-  void g.pbsBlocknote?.worker.terminate();
+  const old = g[slot];
+  if (old?.mtime === mtime) return old;
+  void old?.worker.terminate();
   // Through getBuiltinModule so the bundler leaves the worker alone: Node loads the plain .mjs file itself.
   const { Worker: NodeWorker } = process.getBuiltinModule("node:worker_threads") as typeof import("node:worker_threads");
   const w = new NodeWorker(FILE);
   const pending: Pending = new Map();
   const state = { worker: w, pending, next: 1, mtime };
-  w.unref();
   w.on("message", ({ id, result, error }: { id: number; result?: unknown; error?: string }) => {
     const p = pending.get(id);
     pending.delete(id);
@@ -34,15 +38,16 @@ function worker() {
   const fail = (e: unknown) => {
     for (const p of pending.values()) p.reject(e instanceof Error ? e : new Error("The page converter stopped."));
     pending.clear();
-    if (g.pbsBlocknote === state) g.pbsBlocknote = undefined;
+    if (g[slot] === state) g[slot] = undefined;
   };
   w.on("error", fail);
   w.on("exit", fail);
-  return (g.pbsBlocknote = state);
+  w.unref(); // after the listeners: adding a "message" listener refs the port again
+  return (g[slot] = state);
 }
 
-function call<T>(op: string, arg: unknown): Promise<T> {
-  const s = worker();
+function call<T>(op: string, arg: unknown, slot: Slot = "pbsBlocknote"): Promise<T> {
+  const s = worker(slot);
   const id = s.next++;
   return new Promise<T>((resolve, reject) => {
     s.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
@@ -59,4 +64,25 @@ export const stateToHTML = async (state: Uint8Array | null | undefined) => clean
 export const stateToBlocksHTML = async (state: Uint8Array | null | undefined) =>
   (await call<{ id: string; type: string; html: string }[]>("stateToBlocksHTML", state ?? null)).map((b) => ({ ...b, html: cleanHtml(b.html) }));
 export const markdownToState = async (md: string) => bytes(await call<Uint8Array | null>("markdownToState", md));
+const IMPORT_MS = 15_000;
+/**
+ * markdownToState for a file a person imports. The caller checks src/lib/md-limits.ts first; this stops a shape
+ * the limits missed: the import worker is ended after 15 s and the file refused.
+ */
+export async function importMarkdownState(md: string, ms = IMPORT_MS) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const done = call<Uint8Array | null>("markdownToState", md, "pbsBlocknoteImport");
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new AppError("LIMIT", "This file took too long to read. Split it and import the parts."));
+      void g.pbsBlocknoteImport?.worker.terminate();
+      g.pbsBlocknoteImport = undefined;
+    }, ms);
+  });
+  try {
+    return bytes(await Promise.race([done, late]));
+  } finally {
+    clearTimeout(timer);
+  }
+}
 export const blocksToState = async (blocks: PartialBlock[]) => bytes(await call<Uint8Array | null>("blocksToState", blocks));

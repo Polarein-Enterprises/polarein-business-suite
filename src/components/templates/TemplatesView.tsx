@@ -124,9 +124,7 @@ function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpe
         <span className="flex h-6 w-5 shrink-0 items-center justify-center text-base">{r.icon ?? <Fallback size={16} className="text-ink-3" />}</span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex min-w-0 items-center gap-2">
-            <button type="button" onClick={() => onOpen("preview")} className="truncate rounded-xs text-left text-base font-medium text-ink hover:underline hover:decoration-ink-3 hover:underline-offset-4">
-              {r.name}
-            </button>
+            <span className="truncate text-base font-medium text-ink">{r.name}</span>
             {r.builtin ? <span className="shrink-0 rounded-xs bg-hover px-1.5 text-xs leading-5 font-medium text-ink-3">{t("templates.builtIn")}</span> : null}
           </div>
           {r.description ? <p className="truncate text-sm text-ink-2">{r.description}</p> : null}

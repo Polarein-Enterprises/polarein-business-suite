@@ -12,21 +12,24 @@ import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { isClient } from "@/lib/access";
 import { canShareWithClients } from "@/lib/org-security";
 import { csvCell, BOM } from "@/lib/csv";
-import { approvalState } from "@/lib/props/more";
+import { approvalState, STATE_OPTIONS } from "@/lib/props/more";
 import type { Prop, PropOption } from "@/lib/props/types";
 import { applyView, type ViewCtx } from "@/lib/views/apply";
+import { computedColumns, filterColumns, stampFilter, workedOut } from "@/lib/views/exact";
 import { defaultSpec, isGroup, kindOf, NO_VALUE, opsFor, readViewSpec, validateViewSpec, type Condition, type FilterGroup } from "@/lib/views/spec";
 import { writeAudit } from "./audit";
 import { db, schema } from "./db";
+import { teamIdsOf } from "./meetings/core";
 import { getProps } from "./databases";
 import { orgSecurity } from "./org-security";
 import { hiddenPropIds } from "./hidden-props";
 import { AppError, requirePage } from "./pages";
-import { recompute } from "./table-engine";
+import { recompute, lockRows } from "./table-engine";
+import { limitProblem } from "./limit-problem";
 import type { CurrentUser } from "./session";
-import { loadRows, TIME_ZONE, WEEK_START } from "./views";
+import { loadRows, WEEK_START, workspaceTimeZone } from "./views";
 
-const { viewShares, clientViewScopes, databaseViews, pages, teams, teamMembers, users, clientCompanies, rowLinks } = schema;
+const { viewShares, clientViewScopes, databaseViews, pages, teams, users, clientCompanies, rowLinks } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
@@ -66,7 +69,7 @@ export function cleanExtraFilter(raw: unknown, props: Prop[]): FilterGroup {
   return f;
 }
 
-function cleanScope(input: ScopeInput, props: Prop[]): ScopeInput {
+function cleanScope(input: ScopeInput, props: Prop[], stored?: unknown): ScopeInput {
   const byId = new Map(props.map((p) => [p.id, p]));
   const fieldIds = [...new Set(input.fieldIds)];
   if (!fieldIds.length) throw new AppError("VALIDATION", "Pick at least one field to show.");
@@ -82,7 +85,7 @@ function cleanScope(input: ScopeInput, props: Prop[]): ScopeInput {
     if (!p || p.type !== "approval") throw new AppError("VALIDATION", "Approval needs an Approval column.");
     if (!fieldIds.includes(approve)) throw new AppError("VALIDATION", "Show the Approval column to let clients approve.");
   }
-  return { extraFilter: cleanExtraFilter(input.extraFilter, props), fieldIds, companyMode: Boolean(input.companyMode), allowRowPeek: Boolean(input.allowRowPeek), allowExport: Boolean(input.allowExport), allowApproveProp: approve ?? null };
+  return { extraFilter: stampFilter(cleanExtraFilter(input.extraFilter, props), stored, props), fieldIds, companyMode: Boolean(input.companyMode), allowRowPeek: Boolean(input.allowRowPeek), allowExport: Boolean(input.allowExport), allowApproveProp: approve ?? null };
 }
 
 /* ---------- sharing (members) ---------- */
@@ -142,12 +145,13 @@ export async function shareViewWithClient(user: CurrentUser, viewId: string, who
 export async function updateClientViewScope(user: CurrentUser, viewShareId: string, patch: Partial<ScopeInput> & { expiresAt?: Date | null }) {
   const { share, view, database } = await requireManagedShare(user, viewShareId);
   await requireClientSharing(user);
-  const [cur] = await db.select().from(clientViewScopes).where(eq(clientViewScopes.viewShareId, share.id));
-  if (!cur) throw new AppError("NOT_FOUND", "That share has no scope.");
-  const props = await getProps(database.id);
-  const clean = cleanScope({ extraFilter: patch.extraFilter ?? (cur.extraFilter as FilterGroup), fieldIds: patch.fieldIds ?? cur.fieldIds, companyMode: patch.companyMode ?? cur.companyMode, allowRowPeek: patch.allowRowPeek ?? cur.allowRowPeek, allowExport: patch.allowExport ?? cur.allowExport, allowApproveProp: patch.allowApproveProp === undefined ? cur.allowApproveProp : patch.allowApproveProp }, props);
   if (patch.expiresAt && patch.expiresAt.getTime() <= Date.now()) throw new AppError("VALIDATION", "Pick an end date in the future.");
   await db.transaction(async (tx) => {
+    // Locked, and the columns read after it: a retype stamps this row too, and neither may undo the other.
+    const [cur] = await tx.select().from(clientViewScopes).where(eq(clientViewScopes.viewShareId, share.id)).for("update");
+    if (!cur) throw new AppError("NOT_FOUND", "That share has no scope.");
+    const props = await getProps(database.id);
+    const clean = cleanScope({ extraFilter: patch.extraFilter ?? (cur.extraFilter as FilterGroup), fieldIds: patch.fieldIds ?? cur.fieldIds, companyMode: patch.companyMode ?? cur.companyMode, allowRowPeek: patch.allowRowPeek ?? cur.allowRowPeek, allowExport: patch.allowExport ?? cur.allowExport, allowApproveProp: patch.allowApproveProp === undefined ? cur.allowApproveProp : patch.allowApproveProp }, props, cur.extraFilter);
     await tx.update(clientViewScopes).set({ ...clean, updatedAt: new Date() }).where(eq(clientViewScopes.id, cur.id));
     if (patch.expiresAt !== undefined) await tx.update(viewShares).set({ expiresAt: patch.expiresAt }).where(eq(viewShares.id, share.id));
     await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: "view.scope_changed", pageId: database.id, targetType: "view", targetId: view.id, targetLabel: view.name, detail: { fields: clean.fieldIds.length, companyMode: clean.companyMode, export: clean.allowExport, peek: clean.allowRowPeek, approve: Boolean(clean.allowApproveProp) } });
@@ -196,8 +200,7 @@ const GONE = () => new AppError("NOT_FOUND", "This view isn't shared with you.")
  */
 export async function resolveClientViewScope(user: CurrentUser, viewShareId: string) {
   if (!isClient(user)) throw GONE();
-  const mine = await db.select({ teamId: teamMembers.teamId }).from(teamMembers).where(eq(teamMembers.userId, user.id));
-  const teamIds = mine.map((t) => t.teamId);
+  const teamIds = await teamIdsOf(user.id); // clients groups only, for a guest
   const [row] = await db
     .select({ share: viewShares, scope: clientViewScopes, view: databaseViews, database: { id: pages.id, title: pages.title, workspaceId: pages.workspaceId, deletedAt: pages.deletedAt, kind: pages.kind } })
     .from(viewShares)
@@ -238,8 +241,19 @@ async function companyRowIds(user: CurrentUser, databaseId: string, props: Prop[
   return new Set(links.map((l) => l.from));
 }
 
-/** What a client may see of one cell: approvals show the state only (no approver, no comment). */
-const cellOut = (p: Prop, v: unknown) => (p.type === "approval" ? { state: approvalState(v) } : (v ?? null));
+/**
+ * What a client may see of one cell. Only the parts listed here leave the server: approvals show the state only (no
+ * approver, no comment), and anything that isn't the column's own shape (a leftover of another type) is nothing.
+ */
+function cellOut(p: Prop, v: unknown): unknown {
+  if (p.type === "approval") return { state: approvalState(v) };
+  const isOption = (x: unknown) => p.options.some((o) => o.id === x);
+  if (p.type === "select" || p.type === "status") return isOption(v) ? v : null;
+  if (p.type === "multi_select") return Array.isArray(v) ? v.filter(isOption) : null;
+  if (typeof v !== "object" || v === null) return v ?? null;
+  const keys = p.type === "place" ? ["address", "lat", "lng"] : p.type === "currency" ? ["a", "c"] : null;
+  return keys && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => keys.includes(k))) : null;
+}
 
 /**
  * Every row the client may see, in the view's order, with only the shown fields. The same set backs the list, the totals,
@@ -251,24 +265,63 @@ async function scopedRows(user: CurrentUser, r: Resolved) {
   const hidden = await hiddenPropIds(user, r.database.id);
   const fields = props.filter((p) => r.scope.fieldIds.includes(p.id) && ALLOWED_TYPES.has(p.type) && !hidden.has(p.id));
   const none = { props, fields, rows: [] as { id: string; cells: Record<string, unknown> }[], total: 0 };
-  // A broken scope (a deleted column, a condition the engine would skip) shows nothing instead of everything.
+  // A broken limit (the scope's or the view's own) shows nothing instead of everything.
   const extra = r.scope.extraFilter as FilterGroup;
   if (!fields.length || !strictConditions(extra, props)) return none;
+  if (await limitProblem(r.database, r.view.spec, extra, props)) return none;
   const company = r.scope.companyMode ? await companyRowIds(user, r.database.id, props) : null;
   if (company && !company.size) return none;
   let stored = await loadRows(r.database.id, { covers: false });
   if (company) stored = stored.filter((row) => company.has(row.id));
+  // The same for values: a row whose filtered column failed or isn't worked out yet isn't shown.
+  const computed = computedColumns(props, filterColumns((r.view.spec as { filter?: unknown } | null)?.filter, extra));
+  if (computed.length) stored = stored.filter((row) => workedOut(row.computed, computed));
+  await readRelations(stored, props);
   const base = readViewSpec(r.view.spec, props);
   // A sort on a column the client can't see would show its order, so only sorts on shown fields stay.
   const shown = new Set(fields.map((f) => f.id));
-  const spec = { ...base, sorts: base.sorts.filter((x) => shown.has(x.propId)), filter: { op: "and" as const, children: [base.filter, extra] }, group: null, subGroup: null, calcs: {}, subItems: "flat" as const, search: "" };
-  const ctx: ViewCtx = { me: user.id, databaseId: r.database.id, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(), rowTitles: new Map() };
-  const result = applyView(stored, props, spec, ctx, "");
+  const spec = { ...base, sorts: base.sorts.filter((x) => shown.has(x.propId)), filter: { op: "and" as const, children: [base.filter, extra] }, group: null, subGroup: null, calcs: {}, subItems: "flat" as const };
+  const ctx: ViewCtx = { me: user.id, databaseId: r.database.id, timeZone: await workspaceTimeZone(user.workspaceId), weekStart: WEEK_START, now: new Date(), people: new Map(), rowTitles: new Map() };
+  if (base.search.trim()) Object.assign(ctx, await searchNames(user.workspaceId, stored, props));
+  const result = applyView(stored, props, spec, ctx); // the view's saved search narrows their rows too
   const rows = result.groups.flatMap((g) => g.rows).map((row) => ({ id: row.id, cells: Object.fromEntries(fields.map((p) => [p.id, cellOut(p, p.type === "title" ? row.title : row.props[p.id])])) }));
   return { props, fields, rows, total: rows.length };
 }
 
-const fieldOut = (p: Prop) => ({ id: p.id, name: p.name, type: p.type, options: (["select", "multi_select", "status", "approval"].includes(p.type) ? p.options : []) as PropOption[] });
+/** The names a saved search matches on, so it finds for a client the rows it finds for staff. Never sent. */
+async function searchNames(workspaceId: string, rows: { props: Record<string, unknown> }[], props: Prop[]) {
+  const rels = props.filter((p) => p.type === "relation").map((p) => p.id);
+  const linked = [...new Set(rows.flatMap((r) => rels.flatMap((id) => (r.props[id] as string[] | undefined) ?? [])))];
+  const [people, titles] = await Promise.all([
+    db.select({ id: users.id, name: users.name }).from(users).where(eq(users.workspaceId, workspaceId)),
+    linked.length ? db.select({ id: pages.id, title: pages.title }).from(pages).where(and(eq(pages.workspaceId, workspaceId), inArray(pages.id, linked))) : [],
+  ]);
+  return { people: new Map(people.map((u) => [u.id, u.name])), rowTitles: new Map(titles.map((t) => [t.id, t.title])) };
+}
+
+/** Relation cells as the linked row ids (all live ones: the filter reads them on the server, the client never gets them). */
+async function readRelations(rows: { id: string; props: Record<string, unknown> }[], props: Prop[]) {
+  const ids = props.filter((p) => p.type === "relation").map((p) => p.id);
+  if (!ids.length || !rows.length) return;
+  const links = await db
+    .select({ propId: rowLinks.propId, from: rowLinks.fromRowId, to: rowLinks.toRowId })
+    .from(rowLinks)
+    .innerJoin(pages, eq(pages.id, rowLinks.toRowId))
+    .where(and(inArray(rowLinks.propId, ids), inArray(rowLinks.fromRowId, rows.map((r) => r.id)), isNull(pages.deletedAt)));
+  const cells = new Map<string, string[]>();
+  for (const l of links) (cells.get(`${l.from}:${l.propId}`) ?? cells.set(`${l.from}:${l.propId}`, []).get(`${l.from}:${l.propId}`)!).push(l.to);
+  for (const row of rows) for (const id of ids) row.props = { ...row.props, [id]: cells.get(`${row.id}:${id}`) ?? [] };
+}
+
+/**
+ * One column as the client gets it. Options: only those their own rows use (the rest can name other clients), and only
+ * id and name (the stored option also says who made it).
+ */
+function fieldOut(p: Prop, rows: { cells: Record<string, unknown> }[]) {
+  const all = p.type === "approval" ? STATE_OPTIONS.approval! : ["select", "multi_select", "status"].includes(p.type) ? p.options : [];
+  const used = new Set(all.length ? rows.flatMap((r) => [r.cells[p.id]].flat()).map((v) => (p.type === "approval" ? (v as { state: string }).state : v)) : []);
+  return { id: p.id, name: p.name, type: p.type, options: all.filter((o) => used.has(o.id)).map((o): Pick<PropOption, "id" | "name"> => ({ id: o.id, name: o.name })) };
+}
 
 export async function readClientView(user: CurrentUser, viewShareId: string, offset = 0) {
   const r = await resolveClientViewScope(user, viewShareId);
@@ -277,10 +330,9 @@ export async function readClientView(user: CurrentUser, viewShareId: string, off
   return {
     name: r.view.name,
     table: r.database.title,
-    fields: s.fields.map(fieldOut),
+    fields: s.fields.map((p) => fieldOut(p, s.rows)),
     rows: s.rows.slice(start, start + PAGE_SIZE),
     total: s.total,
-    pageSize: PAGE_SIZE,
     can: { peek: r.scope.allowRowPeek, export: r.scope.allowExport, approveProp: r.scope.allowApproveProp && s.fields.some((f) => f.id === r.scope.allowApproveProp) ? r.scope.allowApproveProp : null },
   };
 }
@@ -301,7 +353,7 @@ export async function exportClientView(user: CurrentUser, viewShareId: string) {
   const s = await scopedRows(user, r);
   if (s.total > EXPORT_MAX) throw new AppError("LIMIT", `This view has more than ${EXPORT_MAX} rows.`);
   const text = (p: Prop, v: unknown) => {
-    const name = (id: unknown) => p.options.find((o) => o.id === id)?.name ?? "";
+    const name = (id: unknown) => (p.type === "approval" ? STATE_OPTIONS.approval! : p.options).find((o) => o.id === id)?.name ?? "";
     if (p.type === "approval") return name((v as { state: string }).state);
     if (p.type === "select" || p.type === "status") return name(v);
     if (p.type === "multi_select") return Array.isArray(v) ? v.map(name).join(", ") : "";
@@ -328,6 +380,7 @@ export async function approveClientRow(user: CurrentUser, viewShareId: string, r
   const state = DECISIONS[decision];
   const note = comment.trim().slice(0, 1000);
   await db.transaction(async (tx: Tx) => {
+    await lockRows(tx, r.database.workspaceId); // before the row is locked (the rule at lockRows)
     const [row] = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.id, rowId), eq(pages.parentId, r.database.id), eq(pages.workspaceId, user.workspaceId), isNull(pages.deletedAt))).for("update");
     if (!row) throw new AppError("NOT_FOUND", "That row isn't in this view.");
     const before = approvalState((row.props as Record<string, unknown> | null)?.[propId]);

@@ -5,6 +5,7 @@ export type Op = { mode: "read" | "write"; kind: "table" | "row" | "page" | "thr
 
 export const OPERATIONS = {
   me: { mode: "read", kind: "workspace" },
+  openapi: { mode: "read", kind: "workspace" },
   searchWorkspace: { mode: "read", kind: "workspace" },
   listTables: { mode: "read", kind: "workspace" },
   getTable: { mode: "read", kind: "table" },

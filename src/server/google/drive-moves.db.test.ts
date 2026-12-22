@@ -447,3 +447,25 @@ test("an export lands under its card; a cancelled try's row is used again", { sk
     await w.cleanup();
   }
 });
+
+test("a person who loses access during the upload leaves no Drive link on the page", { skip, timeout: 60_000 }, async () => {
+  const w = await world();
+  try {
+    const { moveFileToDrive, claimNextMove, runFileMove } = await import("./drive-moves");
+    const f = await w.makeFile();
+    const { moveId } = await moveFileToDrive(w.U, { fileId: f.id, folder: FOLDER }, w.deps);
+    // Deactivated once the bytes are up: the next call to Drive reads the new file's details for the link.
+    const fetch: typeof w.deps.fetch = async (url, init) => {
+      if (w.d.uploads() > 0 && /webViewLink/.test(decodeURIComponent(String(url)))) await w.db.update(w.schema.users).set({ active: false }).where(eq(w.schema.users.id, w.U.id));
+      return w.deps.fetch(url, init);
+    };
+    assert.equal(await claimNextMove(), moveId);
+    await runFileMove(moveId, { ...w.deps, fetch });
+    const [m] = await w.db.select().from(w.schema.fileMoves).where(eq(w.schema.fileMoves.id, moveId));
+    assert.deepEqual([m.status, m.errorCode], ["failed", "NO_ACCESS"]);
+    assert.deepEqual(await w.db.select().from(w.schema.driveLinkPages).where(eq(w.schema.driveLinkPages.pageId, w.page.id)), []);
+    assert.equal((await w.row(f.id)).storage, "app");
+  } finally {
+    await w.cleanup();
+  }
+});

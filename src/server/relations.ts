@@ -6,6 +6,7 @@ import "server-only";
  *   across teamspaces (inaccessible linked rows render as "Restricted row").
  * - Writes write both sides of a two-way relation in one transaction and cascade recompute to both tables.
  */
+import { sourceLabel } from "../lib/automations/source-label";
 import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { atLeast } from "@/lib/access";
@@ -14,11 +15,13 @@ import type { Prop, PropConfig, Row } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels } from "./pages";
 import type { CurrentUser } from "./session";
+import { chainLength, SUB_ITEM_LEVELS } from "./sub-items";
 import { attachSubtables } from "./subtable";
 import { hiddenPropIds } from "./hidden-props";
 import { attachStatusHistory } from "./more-types";
 import { nextRowNumbers, recompute, withOnRead, type EngineCtx } from "./table-engine";
 import { getApiAttribution } from "./api/consumers";
+import { homeUnder } from "./page-tree";
 
 const { pages, databaseProps, rowLinks, objectLinks, teamspaces, users, pageShares, pageOrigins, databaseForms } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
@@ -105,6 +108,10 @@ async function attachFormOrigins<R extends Row>(rows: R[], props: Prop[]): Promi
     .where(and(eq(pageOrigins.source, "form"), inArray(pageOrigins.pageId, rows.map((r) => r.id))));
   const via = new Map(found.map((f) => [f.id, `Form: ${f.name}`]));
   for (const [id, label] of await getApiAttribution(rows.map((r) => r.id))) via.set(id, label); // 7.7: rows an API token made
+  // 7.9: rows a connector, webhook or workflow made.
+  const { rowChangeLog } = schema;
+  for (const c of await db.select({ id: rowChangeLog.pageId, kind: rowChangeLog.kind, label: rowChangeLog.label }).from(rowChangeLog).where(and(eq(rowChangeLog.created, true), inArray(rowChangeLog.pageId, rows.map((r) => r.id)))))
+    via.set(c.id, sourceLabel(c.kind, c.label));
   if (!via.size) return rows;
   return rows.map((r) => (via.has(r.id) ? { ...r, meta: { ...r.meta, createdVia: via.get(r.id)! } } : r));
 }
@@ -188,6 +195,14 @@ export async function attachLinks<R extends Pick<Row, "id" | "props">>(
   return rowTitles;
 }
 
+export type LaterTotals = Map<string, { rows: Set<string>; columns: Set<string> }>;
+
+export async function recomputeLater(tx: Tx, workspaceId: string, later: LaterTotals) {
+  const out: Awaited<ReturnType<typeof recompute>> = [];
+  for (const [id, x] of later) out.push(...(await recompute(tx, { id, workspaceId }, [...x.rows], [...x.columns])));
+  return out;
+}
+
 /**
  * Replaces the linked row ids of `(row.id, prop.id)` in `row_links`, mirroring onto `pairedPropId`
  * when two-way, and recomputes downstream rollups/formulas on both tables in the same transaction.
@@ -200,6 +215,8 @@ export async function setRowLinks(
   targetRowIds: string[],
   /** Rows made a moment ago in this same transaction by the person (not yet visible to the access check). */
   justMade: string[] = [],
+  /** Many cells at once (paste): collect what to recompute here instead, for one recompute at the end (recomputeLater). */
+  later?: LaterTotals,
 ) {
   const rel = prop.config?.relation;
   if (!rel?.databaseId) throw new AppError("VALIDATION", "Configure this relation's target table first.");
@@ -253,6 +270,9 @@ export async function setRowLinks(
             select l.to_row_id, up.d + 1 from row_links l join up on l.from_row_id = up.id where l.prop_id = ${parentProp.id} and up.d < 100
           ) select id from up`);
         if ([...up].some((r) => r.id === child)) throw new AppError("VALIDATION", "That would put a row inside its own sub-items.");
+        // TB-17 logic 1: at most 5 levels, counting what is already above the parent and below the child.
+        if (parentProp.config.relation?.parentItem && (await chainLength(tx, parentProp.id, parent, "up")) + (await chainLength(tx, parentProp.id, child, "down")) > SUB_ITEM_LEVELS)
+          throw new AppError("LIMIT", `Sub-items go at most ${SUB_ITEM_LEVELS} levels deep.`);
       }
     }
   }
@@ -321,8 +341,19 @@ export async function setRowLinks(
   }
 
   if (toAdd.length || toRemove.length) await tx.update(pages).set({ lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, row.id));
-  const touchedHere = await recompute(tx, { id: row.parentId, workspaceId: user.workspaceId }, [...new Set([row.id, ...displacedFrom])], [prop.id]);
   const touchedTargets = [...new Set([...toRemove, ...toAdd])];
+  if (later) {
+    const note = (table: string, ids: string[], column: string) => {
+      const x = later.get(table) ?? { rows: new Set<string>(), columns: new Set<string>() };
+      for (const id of ids) x.rows.add(id);
+      x.columns.add(column);
+      later.set(table, x);
+    };
+    note(row.parentId, [row.id, ...displacedFrom], prop.id);
+    if (paired && touchedTargets.length) note(rel.databaseId, touchedTargets, paired.id);
+    return [];
+  }
+  const touchedHere = await recompute(tx, { id: row.parentId, workspaceId: user.workspaceId }, [...new Set([row.id, ...displacedFrom])], [prop.id]);
   const touchedThere =
     paired && touchedTargets.length
       ? await recompute(tx, { id: rel.databaseId, workspaceId: user.workspaceId }, touchedTargets, [paired.id])
@@ -435,13 +466,13 @@ export async function linkPayrollMonthRows(
   if (toCreate.length) {
     const keys = generateNKeysBetween(await lastSiblingPosition(targetDb, targetDb.id), null, toCreate.length);
     const numbers = await nextRowNumbers(tx, targetDb.id, toCreate.length);
+    const home = await homeUnder(tx, targetDb.id);
     const inserted = await tx
       .insert(pages)
       .values(
         toCreate.map((m, i) => ({
           workspaceId: user.workspaceId,
-          teamspaceId: targetDb.teamspaceId,
-          ownerId: targetDb.ownerId,
+          ...home,
           parentId: targetDb.id,
           title: m.title,
           props: {},

@@ -4,20 +4,21 @@
  * Shared views need Can edit on the table; a personal view (owner_id = me) is mine to change at any level.
  * Specs are checked strictly on write (validateViewSpec); reads are lenient (readViewSpec).
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { stampFilter } from "@/lib/views/exact";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast } from "@/lib/access";
 import { defaultSpec, readViewSpec, validateViewSpec, VIEW_TYPES, type ViewSpec } from "@/lib/views/spec";
+import { SAVE_VIEW_LEVEL, sharedChanged } from "@/lib/views/draft";
 import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
-import { hiddenPropIds, mergeHiddenRules } from "./hidden-props";
 import { blankOutsiders } from "./outsiders";
 import { AppError, pageAccess, requireUnlockedSchema } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
-import { requireView, runView, type QueryOpts } from "./views";
+import { CANT_SAVE_VIEW, requireView, runView, takeTab, viewSave, type QueryOpts } from "./views";
 
 const { databaseViews } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -44,6 +45,10 @@ async function requireTable(user: CurrentUser, databaseId: string, need: "view" 
   if (a.page.deletedAt) throw new AppError("CONFLICT", "Restore this table from Trash to change its views.");
   if (!atLeast(a.level, need)) throw new AppError("FORBIDDEN", "You need Can edit on this table to change its shared views.");
   return a.page;
+}
+
+async function requireSave(user: CurrentUser, databaseId: string) {
+  if (!atLeast((await pageAccess(user, databaseId))?.level, SAVE_VIEW_LEVEL)) throw new AppError("FORBIDDEN", CANT_SAVE_VIEW);
 }
 
 /** H2: a locked table's shared views can't change; personal views still can. */
@@ -73,6 +78,7 @@ export async function createView(databaseId: string, input: { name: string; type
     const props = await getProps(table.id);
     // Date views keep the date columns they open with (pinViewDates), so a column added later doesn't move them.
     const spec = await blankOutsiders(user.workspaceId, pinViewDates(validateViewSpec(v.spec ?? readViewSpec(defaultSpec(v.type), props), props), props));
+    spec.filter = stampFilter(spec.filter, null, props);
     // A table with no saved views shows an unsaved "Table" tab: keep it as a shared view so it doesn't vanish.
     const [any] = await db.select({ id: databaseViews.id }).from(databaseViews).where(eq(databaseViews.databasePageId, table.id)).limit(1);
     if (!any && atLeast((await pageAccess(user, table.id))?.level, "edit"))
@@ -86,18 +92,21 @@ export async function createView(databaseId: string, input: { name: string; type
 }
 
 /**
- * Renames a view or replaces its spec. `viewId` null is the unsaved default tab of a table with no views:
+ * Renames a view or replaces its spec. On a shared view, changing filter, sort, group, visible fields or layout needs
+ * SAVE_VIEW_LEVEL (TB-3 logic 11). `dropBroken` removes conditions on deleted fields. `viewId` null is the unsaved default tab of a table with no views:
  * the first change stores it as a shared view named "Table". Returns the view id.
  */
-export async function updateView(databaseId: string, viewId: string | null, patch: { name?: string; spec?: unknown }) {
+export async function updateView(databaseId: string, viewId: string | null, patch: { name?: string; spec?: unknown; base?: unknown; dropBroken?: boolean }) {
   return run(async () => {
     const user = await getCurrentUser();
-    const v = z.object({ name: viewName.optional(), spec: z.unknown().optional() }).parse(patch);
+    const v = z.object({ name: viewName.optional(), spec: z.unknown().optional(), base: z.unknown().optional(), dropBroken: z.boolean().optional() }).parse(patch);
     if (viewId === null) {
       const table = await requireTable(user, databaseId, "edit");
       requireUnlockedSchema(table);
       const props = await getProps(table.id);
       const spec = await blankOutsiders(user.workspaceId, validateViewSpec(v.spec ?? readViewSpec(defaultSpec(), props), props));
+      spec.filter = stampFilter(spec.filter, null, props);
+      if (sharedChanged(readViewSpec(defaultSpec(), props), spec)) await requireSave(user, table.id);
       const [row] = await db
         .insert(databaseViews)
         .values({ databasePageId: table.id, name: v.name ?? "Table", spec, position: await lastPosition(table.id), createdBy: user.id })
@@ -108,13 +117,19 @@ export async function updateView(databaseId: string, viewId: string | null, patc
     if (view.databasePageId !== databaseId) throw new AppError("NOT_FOUND", "That view no longer exists.");
     await requireUnlockedView(view);
     const props = v.spec === undefined ? [] : await getProps(view.databasePageId);
-    // AC-25: the saver never saw rules on columns hidden from them; keep what is stored for those.
-    const hidden = v.spec === undefined ? new Set<string>() : await hiddenPropIds(user, view.databasePageId);
-    const spec = v.spec === undefined ? undefined : await blankOutsiders(user.workspaceId, mergeHiddenRules(readViewSpec(view.spec, props), validateViewSpec(v.spec, props), hidden));
-    await db
-      .update(databaseViews)
-      .set({ ...(v.name ? { name: v.name } : {}), ...(spec ? { spec } : {}), updatedAt: new Date() })
-      .where(eq(databaseViews.id, view.id));
+    const next = v.spec === undefined ? undefined : validateViewSpec(v.spec, props);
+    await db.transaction(async (tx) => {
+      // Locked until written, so two people's saves are merged one after the other.
+      const [row] = await tx.select({ spec: databaseViews.spec }).from(databaseViews).where(eq(databaseViews.id, view.id)).for("update");
+      if (!row) throw new AppError("NOT_FOUND", "That view no longer exists.");
+      const save = next && (await viewSave(user, view.databasePageId, row.spec, next, props, { dropBroken: v.dropBroken, base: v.base }));
+      if (save?.held && !view.ownerId) await requireSave(user, view.databasePageId);
+      const spec = save && (await blankOutsiders(user.workspaceId, save.spec));
+      await tx
+        .update(databaseViews)
+        .set({ ...(v.name ? { name: v.name } : {}), ...(spec ? { spec } : {}), updatedAt: new Date() })
+        .where(eq(databaseViews.id, view.id));
+    });
     return view.id;
   });
 }
@@ -169,7 +184,7 @@ export async function deleteView(viewId: string) {
     const user = await getCurrentUser();
     const view = await requireView(user, uuid.parse(viewId), "edit");
     await requireUnlockedView(view);
-    await db.delete(databaseViews).where(eq(databaseViews.id, view.id));
+    await takeTab(view, (tx) => tx.delete(databaseViews).where(eq(databaseViews.id, view.id)));
   });
 }
 
@@ -179,7 +194,10 @@ export async function setViewPersonal(viewId: string, personal: boolean) {
     const user = await getCurrentUser();
     const view = await requireView(user, uuid.parse(viewId), "view");
     requireUnlockedSchema(await requireTable(user, view.databasePageId, "edit"));
-    await db.update(databaseViews).set({ ownerId: personal ? user.id : null, updatedAt: new Date() }).where(eq(databaseViews.id, view.id));
+    const write = (tx: Parameters<Parameters<typeof takeTab>[1]>[0]) => tx.update(databaseViews).set({ ownerId: personal ? user.id : null, updatedAt: new Date() }).where(eq(databaseViews.id, view.id));
+    // Making a shared tab personal takes it from everyone else.
+    if (personal) await takeTab(view, write);
+    else await db.transaction(write);
   });
 }
 
@@ -189,7 +207,8 @@ export async function previewView(databaseId: string, specInput: unknown, opts: 
     const user = await getCurrentUser();
     const table = await requireTable(user, databaseId, "view");
     const props = await getProps(table.id);
-    const spec = validateViewSpec(specInput, props);
+    // A temporary view may name a column deleted since: drop that part rather than refuse the whole view.
+    const spec = readViewSpec(z.record(z.string().max(40), z.unknown()).parse(specInput), props);
     return runView(user, table.id, spec, opts, { props });
   }, false);
 }

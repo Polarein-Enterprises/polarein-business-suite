@@ -1,4 +1,5 @@
 import { getTranslations } from "next-intl/server";
+import { groqEnabled } from "../../../../../../server/stt/groq";
 import { MeetingSettingsPage } from "@/components/settings/meetings/MeetingSettings";
 import { canManageOrg } from "@/lib/org";
 import { aiConfigured } from "@/server/meetings/ai";
@@ -24,7 +25,7 @@ export default async function OrgMeetingsPage() {
       key={user.workspaceId}
       canManage={canManage}
       settings={settings}
-      server={{ configured: await configuredProviders(user.workspaceId), fake: fakeAllowed(), ai: await aiConfigured(user.workspaceId), speech: await speechHealth() }}
+      server={{ configured: await configuredProviders(user.workspaceId), fake: fakeAllowed(), ai: await aiConfigured(user.workspaceId), groq: groqEnabled(), speech: await speechHealth() }}
       templates={templates.map((t) => ({ id: t.id, name: t.name, description: t.description, iconEmoji: t.iconEmoji, sections: t.sections, summaryInstructions: t.summaryInstructions, titlePattern: t.titlePattern, defaultMode: t.defaultMode, defaultLanguage: t.defaultLanguage, defaultTaskTargetId: t.defaultTaskTargetId, defaultAttendeeIds: t.defaultAttendeeIds, useCount: t.useCount }))}
       people={org.people.filter((p) => p.active && p.role !== "guest").map((p) => ({ id: p.id, name: p.name, email: p.email }))}
       targets={targets.map((t) => ({ id: t.id, name: t.name, tableId: t.tableId, tableTitle: t.tableTitle, fieldMap: t.fieldMap, isDefault: t.isDefault, canAdd: t.canAdd, canManage: t.canManage, canSetDefault: t.canSetDefault, problems: t.problems }))}

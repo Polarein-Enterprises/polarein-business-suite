@@ -1,4 +1,5 @@
 import { Shell } from "@/components/shell/Shell";
+import { DeviceAudio } from "@/components/meetings/live/DeviceAudio";
 import { getSidebar } from "@/server/pages";
 import { isClient } from "@/lib/access";
 import { clientPeople, listClientNav } from "@/server/client-shell";
@@ -78,6 +79,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* Appearance settings (workspace defaults, then the person's own) as :root variables, server-rendered before the shell so the first paint already uses them. Values are sanitised in appearance.ts. */}
       <style id="pbs-appearance" dangerouslySetInnerHTML={{ __html: toCssText(toCssVars(resolveSettings(DEFAULTS, ws?.settings, user.settings))) }} />
       <SettingsShortcut />
+      <DeviceAudio userId={me?.id ?? user.id} />
       {canInvite ? <InviteDialogHost key={account.currentId} /> : null}
       <LiveToasts key={user.id} enabled={readSettings(user.settings)["notifications.toasts"] !== false} />
       <RecordPrompt key={`rp${user.id}`} enabled={user.role !== "guest"} />

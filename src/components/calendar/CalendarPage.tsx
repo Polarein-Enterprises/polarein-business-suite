@@ -321,14 +321,14 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
       {connection === "reconnect" ? (
         <div role="status" className="flex items-center gap-3 rounded-md bg-warning-soft px-3 py-2 text-sm text-ink">
           <span className="flex-1">{t("reconnectBanner")}</span>
-          <Button size="sm" asChild><a href={CONNECT}>{t("reconnect")}</a></Button>
+          <Button size="sm" asChild><a href={CONNECT} data-google-dup>{t("reconnect")}</a></Button>
         </div>
       ) : null}
       {connection === "none" ? (
         <div className="flex items-center gap-3 rounded-md bg-surface px-3 py-2.5 text-sm text-ink">
           <ServiceLogo id="google_calendar" size={20} decorative />
           <span className="flex-1">{t("connectBanner")}</span>
-          <Button size="sm" variant="primary" asChild><a href={CONNECT}>{t("connect")}</a></Button>
+          <Button size="sm" variant="primary" asChild><a href={CONNECT} data-google-dup>{t("connect")}</a></Button>
         </div>
       ) : null}
       {data?.truncated ? <p role="status" className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{t("truncated", { count: 2000 })}</p> : null}

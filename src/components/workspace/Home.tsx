@@ -196,7 +196,7 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
           <div className="grid grid-cols-12 gap-4">
             {shown.map((w, i) => (
               <Frame key={w.id} w={w} editing={editing} data={data} onChange={(patch, animate) => update(w.id, patch, animate)} onRemove={() => change({ widgets: layout.widgets.filter((x) => x.id !== w.id) })}>
-                <WidgetBody w={w} data={data} toolbar={i === 0 && !editing ? customize : undefined} />
+                <WidgetBody w={w} data={data} toolbar={i === 0 && !editing ? customize : undefined} quickNote={layout.widgets.some((x) => x.type === "capture" && !x.hidden)} />
               </Frame>
             ))}
           </div>

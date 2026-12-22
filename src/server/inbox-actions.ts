@@ -1,38 +1,109 @@
 "use server";
 /*
  * 7.7 SN-5 and SN-14: the Inbox actions. Every export opens with getCurrentUser (the gate platform-gate.test.ts looks for) and only
- * ever touches my own rows: another person's id is silently ignored, as in editor-actions. The old actions keep working; these add
- * the category, folded count and review state, and wrap the review answer of phase 5.
+ * ever touches my own rows: another person's id is silently ignored, as in editor-actions. Items are listed newest first (a folded
+ * item by its last alert), 30 per cursor page, filtered by the access I have now; items on a trashed page stay, marked "In Trash".
  */
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { inTab, type InboxDetail, type InboxTab } from "@/lib/inbox";
 import { categoryOf, type NotifyCategory } from "@/lib/notify/categories";
 import { db, schema } from "./db";
-import { listNotifications, setNotificationsArchived, setNotificationsRead } from "./editor-actions";
+import { setNotificationsArchived, setNotificationsRead } from "./editor-actions";
 import { completeReview as complete } from "./follow-actions";
 import { unreadCount } from "./notify/stream";
-import { getCurrentUser } from "./session";
+import { visibleNotices } from "./notify/visible";
+import { getCurrentUser, type CurrentUser } from "./session";
 
 /** The few `params` the Inbox reads to word a row: the event, the page title and a review outcome. Nothing else leaves the server. */
 type RowParams = { event?: string; title?: string | null; outcome?: "approved" | "changes_requested" };
 
-/** My Inbox: exactly what listNotifications returns (same rows, same order, same access rules) plus category, count and review state. */
-export async function listInbox() {
-  await getCurrentUser();
-  const rows = await listNotifications();
+const PAGE = 30;
+const listInput = z
+  .object({
+    tab: z.enum(["all", "unread", "mentions", "sent", "archived", "assignment", "review", "comment", "other"]).default("all"),
+    cursor: z.string().max(80).nullish(),
+    /** The bell menu's 10, or the number already on screen when the list is read again. */
+    limit: z.number().int().min(1).max(500).default(PAGE),
+  })
+  .strict();
+export type InboxQuery = z.input<typeof listInput>;
+
+/** Every item of mine I may see now, in list order. */
+async function mine(user: CurrentUser) {
   const n = schema.notifications;
-  const extra = rows.length
-    ? await db.select({ id: n.id, category: n.category, groupCount: n.groupCount, reviewState: n.reviewState, params: n.params, actorLabel: n.actorLabel }).from(n).where(inArray(n.id, rows.map((r) => r.id)))
-    : [];
-  const by = new Map(extra.map((e) => [e.id, e]));
-  return rows.map((r) => {
-    const e = by.get(r.id);
-    const p = (e?.params ?? {}) as Record<string, unknown>;
-    const params: RowParams = {};
-    if (typeof p.event === "string") params.event = p.event;
-    if (typeof p.title === "string") params.title = p.title;
-    if (p.outcome === "approved" || p.outcome === "changes_requested") params.outcome = p.outcome;
-    // A row made by a form or the system has a label ("Website enquiry form") instead of a person; old rows have none.
-    return { ...r, actorName: r.actorName ?? e?.actorLabel ?? null, category: (e?.category ?? categoryOf(r.kind)) as NotifyCategory, groupCount: e?.groupCount ?? 1, reviewState: e?.reviewState ?? null, params };
+  // ponytail: reads all my rows (purged after 90 and 30 days) so today's access applies before the page is cut; page in SQL if inboxes reach thousands.
+  const rows = await db
+    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, updatedAt: n.updatedAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${schema.pages.title}, '')`, pageIcon: schema.pages.iconEmoji, deletedAt: schema.pages.deletedAt, actorId: n.actorId, actorName: schema.users.name, actorLabel: n.actorLabel, detail: n.detail, category: n.category, groupCount: n.groupCount, reviewState: n.reviewState, params: n.params })
+    .from(n)
+    .leftJoin(schema.pages, eq(schema.pages.id, n.pageId))
+    .leftJoin(schema.users, eq(schema.users.id, n.actorId))
+    .where(eq(n.userId, user.id));
+  return (await visibleNotices(user, rows))
+    .map(({ updatedAt, deletedAt, actorLabel, params: stored, ...r }) => {
+      const p = (stored ?? {}) as Record<string, unknown>;
+      const params: RowParams = {};
+      if (typeof p.event === "string") params.event = p.event;
+      if (typeof p.title === "string") params.title = p.title;
+      if (p.outcome === "approved" || p.outcome === "changes_requested") params.outcome = p.outcome;
+      return {
+        ...r,
+        detail: r.detail as InboxDetail,
+        createdAt: r.createdAt.toISOString(),
+        // Where the item sits: a folded one rises with its last alert.
+        at: (r.groupCount > 1 ? updatedAt : r.createdAt).toISOString(),
+        readAt: r.readAt?.toISOString() ?? null,
+        archivedAt: r.archivedAt?.toISOString() ?? null,
+        // A row made by a form or the system has a label ("Website enquiry form") instead of a person; old rows have none.
+        actorName: r.actorName ?? actorLabel ?? null,
+        category: (r.category ?? categoryOf(r.kind)) as NotifyCategory,
+        trashed: Boolean(deletedAt),
+        expandable: r.groupCount > 1 && Array.isArray(p.target_ids) && p.target_ids.length > 0,
+        params,
+      };
+    })
+    .sort((a, b) => (key(a) < key(b) ? 1 : -1));
+}
+const key = (i: { at: string; id: string }) => `${i.at}|${i.id}`;
+
+/** One page of a tab, with the numbers the header and tabs show. */
+export async function listInbox(query: InboxQuery = {}) {
+  const user = await getCurrentUser();
+  const { tab, cursor, limit } = listInput.parse(query);
+  const all = await mine(user);
+  const list = all.filter((i) => inTab(i, tab));
+  const rest = cursor ? list.filter((i) => key(i) < cursor) : list;
+  const items = rest.slice(0, limit);
+  const live = all.filter((i) => !i.archivedAt);
+  return {
+    tab,
+    items,
+    nextCursor: rest.length > items.length ? key(items[items.length - 1]) : null,
+    total: live.length,
+    unread: live.filter((i) => !i.readAt).length,
+    tabUnread: list.filter((i) => !i.readAt).length,
+    reviews: live.filter((i) => i.reviewState === "open").length,
+  };
+}
+export type InboxPage = Awaited<ReturnType<typeof listInbox>>;
+export type InboxItem = InboxPage["items"][number];
+
+/** The chevron on a folded item (SN-5 logic 6): up to 50 targets, titles read now, the ones I can't reach left out. */
+export async function expandInboxItem(notificationId: string) {
+  const user = await getCurrentUser();
+  const id = z.uuid().parse(notificationId);
+  const n = schema.notifications;
+  const [row] = await db.select({ params: n.params }).from(n).where(and(eq(n.userId, user.id), eq(n.id, id)));
+  const raw = (row?.params as { target_ids?: unknown } | undefined)?.target_ids;
+  const ids = (Array.isArray(raw) ? raw : []).filter((x): x is string => z.uuid().safeParse(x).success).slice(0, 50);
+  if (!ids.length) return [];
+  const p = schema.pages;
+  const found = await db.select({ pageId: p.id, pageTitle: p.title, pageIcon: p.iconEmoji, deletedAt: p.deletedAt }).from(p).where(and(eq(p.workspaceId, user.workspaceId), inArray(p.id, ids)));
+  const seen = new Map((await visibleNotices(user, found)).map((r) => [r.pageId, r]));
+  return ids.flatMap((t) => {
+    const r = seen.get(t);
+    return r ? [{ id: t, title: r.pageTitle, icon: r.pageIcon, trashed: Boolean(r.deletedAt), href: `/p/${t}` }] : [];
   });
 }
 
@@ -42,10 +113,15 @@ export async function getUnreadCount() {
   return unreadCount(user);
 }
 
-/** Marks some of my notifications read; no ids means all of them. */
-export async function markNotificationsRead(ids: string[] | null) {
-  await getCurrentUser();
-  await setNotificationsRead(ids, true);
+/** Marks some of my notifications read; no ids means all of them. With `all`, every item of that tab (SN-5 "Mark all read"). */
+export async function markNotificationsRead(ids: string[] | null, options?: { all: boolean; category: InboxTab }) {
+  const user = await getCurrentUser();
+  if (!options?.all) return void (await setNotificationsRead(ids, true));
+  const tab = listInput.shape.tab.parse(options.category);
+  const unread = (await mine(user)).filter((i) => !i.readAt && inTab(i, tab)).map((i) => i.id);
+  const n = schema.notifications;
+  if (unread.length) await db.update(n).set({ readAt: new Date() }).where(and(eq(n.userId, user.id), inArray(n.id, unread), isNull(n.readAt)));
+  revalidatePath("/inbox");
 }
 
 export async function markNotificationUnread(ids: string[]) {

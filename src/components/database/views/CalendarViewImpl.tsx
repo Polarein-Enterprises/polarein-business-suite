@@ -10,7 +10,7 @@ import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCalendarController } from "@fullcalendar/react";
-import { addRow, setCell } from "@/server/database-actions";
+import { setCell } from "@/server/database-actions";
 import type { Prop } from "@/lib/props/types";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate } from "@/lib/format";
@@ -30,7 +30,7 @@ import { allRows, CardFields, RowLink, useRowOpen, ViewBar } from "./cards";
 type CalSpec = NonNullable<ViewSpec["calendar"]>;
 
 export default function CalendarViewImpl(v: ViewProps) {
-  const { databaseId, spec, setSpec, state, act, mapRow, people, readOnly: ro, specReadOnly, setWindow } = v;
+  const { databaseId, spec, setSpec, state, act, mapRow, people, readOnly: ro, specReadOnly, setWindow, newRow } = v;
   const t = useTranslations("databaseViews");
   const loc = useUserLocale();
   const dateProps = useMemo(() => state.props.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time"), [state.props]);
@@ -46,7 +46,8 @@ export default function CalendarViewImpl(v: ViewProps) {
   const dateProp = dateProps.find((p) => p.id === cal.datePropId);
   const writable = Boolean(!ro && dateProp?.type === "date");
 
-  const today = useMemo(() => todayIn(), []);
+  const tz = state.data.timeZone;
+  const today = useMemo(() => todayIn(tz), [tz]);
   const [mode, setMode] = useState<"month" | "week">("month");
   const [title, setTitle] = useState("");
   const controller = useCalendarController();
@@ -76,18 +77,18 @@ export default function CalendarViewImpl(v: ViewProps) {
   const items = useMemo<CalendarItemData[]>(() => {
     if (!dateProp) return [];
     return rows.flatMap((r) => {
-      const span = rowDateSpan(r, dateProp);
+      const span = rowDateSpan(r, dateProp, tz);
       if (!span) return [];
       return [{ id: r.id, kind: "table" as const, title: r.title || t("untitled"), start: span.start, end: span.end > span.start ? addDays(span.end, 1) : undefined, allDay: true, colour: "blue" as const, editable: writable }];
     });
-  }, [rows, dateProp, writable, t]);
+  }, [rows, dateProp, writable, t, tz]);
   // Phones: the agenda always shows today, even with no rows (the list view only lists days that have items).
   const TODAY_EMPTY = "today-empty";
   const shown = useMemo<CalendarItemData[]>(() => {
     if (!phone || items.some((i) => i.start <= today && (i.end ? today < i.end : i.start === today))) return items;
     return [...items, { id: TODAY_EMPTY, kind: "event", title: t("calendar.noRowsToday"), start: today, allDay: true, colour: "gray", editable: false }];
   }, [phone, items, today, t]);
-  const unscheduled = dateProp ? rows.filter((r) => !rowDateSpan(r, dateProp)) : rows;
+  const unscheduled = dateProp ? rows.filter((r) => !rowDateSpan(r, dateProp, tz)) : rows;
 
   // M4: the server sends the rows of the range on screen; ask for another when it moves.
   const have = state.data.window;
@@ -104,7 +105,7 @@ export default function CalendarViewImpl(v: ViewProps) {
     (m: MovedItem) => {
       const row = rowById.get(m.id);
       if (!row || !writable || !dateProp) return m.revert();
-      const span = rowDateSpan(row, dateProp);
+      const span = rowDateSpan(row, dateProp, tz);
       const prev = row.props[dateProp.id] ?? null;
       const next = dropDate(prev, m.start.slice(0, 10), span?.start);
       if (next === prev) return;
@@ -114,19 +115,11 @@ export default function CalendarViewImpl(v: ViewProps) {
         undo.show(t("calendar.movedBack"));
       });
     },
-    [rowById, writable, dateProp, act, mapRow, undo, t, loc],
+    [rowById, writable, dateProp, act, mapRow, undo, t, loc, tz],
   );
 
   const newOn = (day: string) => {
-    if (!writable || !dateProp) return;
-    void act(
-      (s) => s,
-      async () => {
-        const r = await addRow(databaseId);
-        if (!r.ok) return r;
-        return setCell(r.data, dateProp.id, day);
-      },
-    );
+    if (writable && dateProp) newRow(undefined, { [dateProp.id]: day });
   };
 
   const setCal = (patch: Partial<CalSpec>) => setSpec({ calendar: { ...cal, ...patch } });

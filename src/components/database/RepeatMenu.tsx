@@ -25,13 +25,13 @@ const NTH = [[1, "first"], [2, "second"], [3, "third"], [4, "fourth"], [-1, "las
 
 const numClass = cx(fieldClass, "num h-8 w-16 border-line-input px-2 text-base");
 const label = "text-sm text-ink-3";
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+const today = (timeZone = "Asia/Kolkata") => new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date());
 
 type Ends = "never" | "on" | "after";
 
-function initial(s: RepeatState): ScheduleInput & { leadDays: number } {
+function initial(s: RepeatState, zone?: string): ScheduleInput & { leadDays: number } {
   if (s.schedule) return { ...s.schedule };
-  return { rule: { freq: "week", interval: 1 }, start: s.rowDate ?? today(), datePropId: s.dateProps[0]?.id ?? null, templateId: null, leadDays: 0 };
+  return { rule: { freq: "week", interval: 1 }, start: s.rowDate ?? today(zone), datePropId: s.dateProps[0]?.id ?? null, templateId: null, leadDays: 0 };
 }
 
 export function RepeatMenu({ rowId }: { rowId: string }) {
@@ -78,7 +78,7 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
     <Popover
       open={open}
       onOpenChange={(o) => {
-        if (o) setDraft(initial(state));
+        if (o) setDraft(initial(state, userLocale.firmTimeZone));
         setError(null);
         setOpen(o);
       }}

@@ -9,11 +9,12 @@
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
 import { clientIp } from "@/lib/forms";
 import { escapeHtml } from "@/lib/html-export";
 import { hashToken, isToken, MAGIC_LINK_MINUTES, newToken, normalizeEmail, WORKSPACE_COOKIE } from "@/lib/auth";
-import { cookieOptions, endSession, memberships, startSession } from "./auth";
+import { acceptInvitationHere, cookieOptions, endSession, memberships, startSession } from "./auth";
 import { db, schema } from "./db";
 import { asSystem } from "./db/tenant";
 import { organisationCreation } from "./org-security";
@@ -32,7 +33,7 @@ const SLOW_DOWN = "Too many sign-in attempts. Wait a minute and try again.";
 export async function requestEmailLink(input: string): Promise<AuthReply> {
   const parsed = z.email().max(254).safeParse(normalizeEmail(String(input ?? "")));
   if (!parsed.success) return { ok: false, error: "Enter a valid email address." };
-  const r = await issueSignInLink(parsed.data);
+  const r = await issueSignInLink(parsed.data, after); // after the reply: the send must not show who has an account
   if (r.status === "slow_down") return { ok: false, error: SLOW_DOWN };
   if (r.status === "no_origin") return { ok: false, error: NO_ORIGIN };
   if (r.status === "dev_log") return { ok: true, message: DEV_LOG };
@@ -64,6 +65,7 @@ export async function switchWorkspace(workspaceId: string): Promise<AuthReply> {
   const jar = await cookies();
   jar.set(WORKSPACE_COOKIE, workspaceId, cookieOptions(365 * 86400));
   jar.delete(VIEW_AS_COOKIE);
+  await acceptInvitationHere(email, workspaceId);
   return { ok: true };
 }
 

@@ -19,11 +19,12 @@ import { withReadValues } from "../relations";
 import type { TableRow } from "../views";
 import { workspaceMeta, MeetingError } from "../meetings/core";
 import { lastSiblingPosition, pageAccess } from "../pages";
-import { lockRows, nextRowNumbers, recompute } from "../table-engine";
+import { lockRows, nextRowNumbers, recompute, sameTypes } from "../table-engine";
 import type { CalendarUser } from "./action";
 import { calendarZone } from "./page-gate";
 import { getTaskTable } from "./sources";
 import { diagnose, fieldShape, spanOfRow, syncStatus } from "./rows";
+import { homeUnder } from "../page-tree";
 
 const { pages, calendarSources, users } = schema;
 const uuid = z.uuid();
@@ -71,6 +72,7 @@ export async function moveRowDate(user: CalendarUser, ref: { sourceId: string; r
 
   const saved = await db.transaction(async (tx) => {
     await lockRows(tx, user.workspaceId); // before the row is locked (the rule at lockRows)
+    await sameTypes(tx, [date, ...(endField ? [endField] : [])]);
     const [row] = await tx.select({ props: pages.props, computed: pages.computed, deletedAt: pages.deletedAt, editedBy: pages.lastEditedBy }).from(pages).where(eq(pages.id, rowId)).for("update");
     if (!row || row.deletedAt) return fail("NOT_FOUND", "This row was deleted.");
     const current = spanOfRow({ props: row.props ?? {}, computed: row.computed ?? {} }, date, endField);
@@ -156,7 +158,7 @@ export async function addTaskRow(user: CalendarUser, titleRaw: string, dateRaw: 
     const [rowNumber] = await nextRowNumbers(tx, database.id, 1);
     const [row] = await tx
       .insert(pages)
-      .values({ workspaceId: user.workspaceId, teamspaceId: database.teamspaceId, ownerId: database.ownerId, parentId: database.id, title: v.title, props: { [date.id]: v.date }, position, rowNumber, createdBy: user.id, ...touch(user) })
+      .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx, database.id, database)), parentId: database.id, title: v.title, props: { [date.id]: v.date }, position, rowNumber, createdBy: user.id, ...touch(user) })
       .returning({ id: pages.id });
     await recompute(tx, database, [row.id]);
     return row.id;

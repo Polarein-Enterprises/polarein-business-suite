@@ -10,10 +10,10 @@
  */
 import { recordedMs } from "@/lib/meetings/transcript";
 import { reportGap, streamToken } from "@/server/meeting-actions";
-import { fitsLocalCap, mayDeleteLocal } from "@/lib/meetings/capture-rules";
+import { fitsLocalCap, keepAfterAck, mayDeleteLocal } from "@/lib/meetings/capture-rules";
 import { realtimeBase, type CaptureHandle } from "./capture";
 import { sendPiece } from "./chunk-upload";
-import { deletePiece, listPieces, putPiece, usedBytes } from "./safety-store";
+import { deletePiece, dropIfAllSent, listPieces, putPiece, recordingLock, usedBytes } from "./safety-store";
 
 export type Channel = "mic" | "tab";
 export type SocketState = "connecting" | "live" | "reconnecting" | "refused";
@@ -119,7 +119,8 @@ registerProcessor("pbs-pcm16", Pcm16);`;
 const RECORDER_TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"];
 const pieceType = () => RECORDER_TYPES.find((t) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(t)) ?? "";
 
-type Piece = { channel: Channel; seq: number; startMs: number; durationMs: number; blob: Blob; stored: boolean };
+/** `session`: the number of the first piece of this recorder start. */
+type Piece = { channel: Channel; seq: number; session: number; startMs: number; durationMs: number; blob: Blob; stored: boolean };
 type Pipe = { stream: MediaStream; source: MediaStreamAudioSourceNode; node: AudioWorkletNode; rec: MediaRecorder | null; pieceStart: number; lostAt: number | null };
 
 export type RecorderEvents = {
@@ -148,6 +149,9 @@ export class LiveRecorder {
   private socketLostAt: number | null = null;
   private paused = false;
   private stopped = false;
+  /** Held while recording, so another tab keeps this recording's first pieces (safety-store). */
+  private unlock?: () => void;
+  private locked?: Promise<unknown>;
   private wake: { release(): Promise<void> } | null = null;
 
   constructor(
@@ -165,6 +169,7 @@ export class LiveRecorder {
 
   async start(paused: boolean) {
     this.paused = paused;
+    this.locked = navigator.locks?.request(recordingLock(this.recordingId), () => new Promise<void>((done) => (this.unlock = done))).catch(() => undefined);
     // Continue the safety copy's numbering after a reload on this device.
     try {
       const r = await fetch(`/api/meetings/recordings/${this.recordingId}/chunks`);
@@ -229,10 +234,13 @@ export class LiveRecorder {
     }
     const pipe: Pipe = { stream, source, node, rec, pieceStart: this.now(), lostAt: null };
     if (rec) {
+      let session: number | undefined;
       rec.ondataavailable = (e) => {
         if (!e.data.size) return;
         const end = this.now();
-        void this.enqueue({ channel, seq: this.seq[channel]++, startMs: pipe.pieceStart, durationMs: Math.max(0, end - pipe.pieceStart), blob: e.data, stored: false });
+        const seq = this.seq[channel]++;
+        session ??= seq;
+        void this.enqueue({ channel, seq, session, startMs: pipe.pieceStart, durationMs: Math.max(0, end - pipe.pieceStart), blob: e.data, stored: false });
         pipe.pieceStart = end;
       };
       rec.start(10_000);
@@ -297,13 +305,14 @@ export class LiveRecorder {
     const allSent = new Promise<void>((done) => {
       const check = () => (this.queue.length || this.uploading ? setTimeout(check, 1000) : done());
       check();
-    });
+    }).then(async () => { await this.locked; await dropIfAllSent(this.recordingId); }); // the recording is finished: its first pieces can go too
     return { unsent: this.queue.length, allSent };
   }
 
   /** Leaves without stopping the meeting (navigating away); the server's stale check ends it if nobody resumes. */
   dispose() {
     this.stopped = true;
+    this.unlock?.();
     clearInterval(this.ping);
     for (const ch of this.channels()) this.detach(ch);
     this.sock?.close();
@@ -348,8 +357,12 @@ export class LiveRecorder {
         this.queue.shift(); // stored on the server, or refused (recording closed): retrying can't help
         // Refused pieces stay on this device: the only copy of that audio is never thrown away.
         if (p.stored && mayDeleteLocal(verdict)) {
-          await deletePiece({ recordingId: this.recordingId, channel: p.channel, seq: p.seq });
-          this.localBytes -= p.blob.size;
+          const { stored: _, ...piece } = p;
+          if (keepAfterAck(p)) await putPiece({ recordingId: this.recordingId, ...piece, sent: true });
+          else {
+            await deletePiece({ recordingId: this.recordingId, channel: p.channel, seq: p.seq });
+            this.localBytes -= p.blob.size;
+          }
         }
         this.ev.onBacklog(this.queue.length);
         wait = 1000;

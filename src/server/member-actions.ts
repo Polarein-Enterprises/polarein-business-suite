@@ -3,6 +3,8 @@
  * Teamspace member roles and project titles, and the person card. Same shape as actions.ts.
  * Role changes: teamspace owners and organisation owners/admins. Project titles: editors (viewers only their own).
  */
+import { clientPeople } from "./client-shell";
+import { isClient } from "@/lib/access";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -32,6 +34,8 @@ export async function setTeamspaceMember(teamspaceId: string, userId: string, pa
     await requireTeamspace(user, v.teamspaceId, "view");
     // Roles are the teamspace's people settings: its owners and organisation owners/admins (passed on as "owner").
     if (v.patch.role !== undefined) await requireTeamspaceManager(user, v.teamspaceId, true);
+    // Someone else's project title is content: it takes Can edit in the teamspace (organisation owners/admins aside).
+    if (v.patch.title !== undefined && v.userId !== user.id && !canManageOrg(user.role)) await requireTeamspace(user, v.teamspaceId, "edit");
     await db.transaction(async (tx) => {
       // Lock the teamspace's rows so two demotions at once can't leave it without an owner.
       const rows = await tx.select({ userId: teamspaceMembers.userId, role: teamspaceMembers.role }).from(teamspaceMembers).where(eq(teamspaceMembers.teamspaceId, v.teamspaceId)).for("update");
@@ -64,5 +68,8 @@ export async function setTeamspaceMember(teamspaceId: string, userId: string, pa
 
 /** The person card for PersonPanel; null if they're not in this workspace. */
 export async function getPerson(userId: string) {
-  return getPersonProfile(await getCurrentUser(), z.uuid().parse(userId));
+  const user = await getCurrentUser();
+  const id = z.uuid().parse(userId);
+  if (isClient(user) && !(await clientPeople(user)).some((p) => p.id === id)) return null; // 7.6 AC-14
+  return getPersonProfile(user, id);
 }

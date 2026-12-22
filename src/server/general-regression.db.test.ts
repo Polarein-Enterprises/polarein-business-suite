@@ -48,7 +48,7 @@ test("general regression (pure): invite parsing, Google claims, settings visibil
   // 7.8 GP-10 added three pages; the ones from before keep their order and who sees them.
   const added = ["invitations", "data", "about"];
   const seen = (role: "owner" | "admin" | "member" | "guest") => ORG_SECTIONS.map((s) => s[0]).filter((s) => !added.includes(s) && canSeeOrgSection(role, s));
-  const all = ["general", "company", "billing", "people", "teamspaces", "meetings", "calendar", "security", "defaults", "email", "keys", "api", "audit", "roles"];
+  const all = ["general", "company", "billing", "people", "teamspaces", "meetings", "calendar", "security", "defaults", "email", "search", "keys", "api", "audit", "roles"];
   eq_(ORG_SECTIONS.map((s) => s[0]).filter((s) => !added.includes(s)), all, "organisation pages, in order");
   eq_((["owner", "admin", "member", "guest"] as const).map((r) => added.filter((s) => canSeeOrgSection(r, s))), [added, ["invitations", "about"], [], []], "who sees the 7.8 pages");
   eq_(seen("owner"), all, "owner");
@@ -85,7 +85,7 @@ test("general regression (pure): invite parsing, Google claims, settings visibil
   eq_(readWorkspaceSettings({ "general.language": "hi" }), {}, "unknown keys are dropped");
   eq_([resolveTimezone("Europe/London", "Asia/Kolkata"), resolveTimezone("", "Asia/Kolkata"), resolveTimezone("Mars/Base", "Asia/Kolkata"), resolveTimezone(undefined, "UTC")], ["Europe/London", "Asia/Kolkata", "Asia/Kolkata", "UTC"], "a person's zone, else the workspace's");
   const sec = readSecurity(null);
-  eq_(sec, { invite: "admins", createTeamspaces: "members", createOrganisations: "admins", allowGuests: true, publicLinks: true, publicForms: true, pageExport: true, clientMaxLevel: "comment", membersShareWithClients: true }, "Security defaults");
+  eq_(sec, { invite: "admins", createTeamspaces: "members", createOrganisations: "admins", allowGuests: true, publicLinks: true, publicForms: true, pageExport: true, clientMaxLevel: "comment", membersShareWithClients: true, memberIdleDays: 14, memberMaxDays: 90, clientIdleDays: 7, clientMaxDays: 30 }, "Security defaults");
 
   eq_(MAX_UPLOAD_BYTES, 25 * 1024 * 1024, "upload limit");
 
@@ -156,6 +156,9 @@ test("general regression (database): invitations, sign-in, organisations, export
     },
   });
   stub("./blocknote", { stateToMarkdown: async () => "" });
+  // The sign-in form sends its link after the reply (next/server `after`): run it here, and wait for it below.
+  const queued: Promise<unknown>[] = [];
+  stub("next/server", { ...(req("next/server") as object), after: (task: () => Promise<unknown>) => void queued.push(task()) });
 
   const { db } = load<typeof import("./db")>("db/index");
   stub("./session", {
@@ -287,7 +290,8 @@ test("general regression (database): invitations, sign-in, organisations, export
     await security({});
 
     // ---- email-link sign-in -----------------------------------------------------------------------------------------
-    const Au = load<typeof import("./auth-actions")>("auth-actions");
+    const auth = load<typeof import("./auth-actions")>("auth-actions");
+    const Au = { ...auth, requestEmailLink: async (email: string) => { const reply = await auth.requestEmailLink(email); await Promise.all(queued.splice(0)); return reply; } };
     const LINK_SENT = { ok: true, message: "If that address can sign in, we sent a sign-in link. Check your email." };
     const tokens = (name: string) => db.select().from(loginTokens).where(eq(loginTokens.email, mail(name)));
     const lastToken = () => /\?t=([\w-]{43})/.exec(mails.at(-1)!.text)![1];

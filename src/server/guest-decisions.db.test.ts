@@ -35,7 +35,7 @@ test("guest decisions (Aman 22 Dec)", { skip, timeout: 120_000 }, async () => {
   const { grantableUsers } = load<typeof import("./share-policy")>("share-policy");
   const ps = load<typeof import("./public-share")>("public-share");
   const J = load<typeof import("./teamspace-join-actions")>("teamspace-join-actions");
-  const E = load<typeof import("./editor-actions")>("editor-actions");
+  const E = load<typeof import("./inbox-actions")>("inbox-actions");
   const [ws] = await db.insert(workspaces).values({ name: "ZZ guest-decisions" }).returning();
   try {
     const tag = Date.now();
@@ -71,7 +71,7 @@ test("guest decisions (Aman 22 Dec)", { skip, timeout: 120_000 }, async () => {
     await assert.rejects(grantableUsers(root, [guest.id], "edit"), /at most/);
     assert.equal((await grantableUsers(root, [guest.id], "comment")).length, 1);
 
-    // 3. Public link: client-marked threads only, view only, no table rows.
+    // 3. Public link: client-marked threads only, view only, never a table.
     const doc = new Y.Doc();
     const threads = doc.getMap<unknown>("threads");
     const addThread = (id: string, text: string, client: boolean) => {
@@ -101,8 +101,8 @@ test("guest decisions (Aman 22 Dec)", { skip, timeout: 120_000 }, async () => {
     await mk("ZZ row", { parentId: tbl.id });
     const [tl] = await db.insert(shareLinks).values({ token: `zzgt${tag}${"y".repeat(20)}`, pageId: tbl.id, level: "view", createdBy: root.id }).returning();
     const td = await ps.loadPublicPage(tl.token);
-    assert.equal(td?.table, null);
-    assert.match(td?.blocks[0].html ?? "", /isn't available in public links/);
+    // Decisions log, "Public links: none on tables or rows": a table link made some other way opens nothing.
+    assert.equal(td, null);
 
     // 5. A join request to a closed teamspace with no pages reaches the owner.
     const owner = await person("tsowner", "member");
@@ -111,12 +111,12 @@ test("guest decisions (Aman 22 Dec)", { skip, timeout: 120_000 }, async () => {
     me = member;
     assert.deepEqual(await J.requestTeamspaceAccess(closed.id, "hi"), { ok: true, data: { asked: 1 } });
     me = owner;
-    const inbox = await E.listNotifications();
+    const inbox = (await E.listInbox()).items;
     assert.equal(inbox.length, 1);
     assert.equal(inbox[0].kind, "teamspace_request");
     assert.equal(inbox[0].pageId, "");
     me = guest;
-    assert.deepEqual(await E.listNotifications(), []);
+    assert.deepEqual((await E.listInbox()).items, []);
 
     // 6. The teamspace flags: a teamspace owner manages settings and people.
     me = owner;

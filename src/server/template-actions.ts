@@ -11,15 +11,18 @@ import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { cleanValue, REGISTRY, TIME_ZONE } from "@/lib/props/registry";
+import { cleanValue, REGISTRY } from "@/lib/props/registry";
 import { isToken, resolveDefaults } from "@/lib/row-templates";
+import { followAsCreator } from "./notify/events";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { onlyViewable } from "./relations";
 import { hiddenPropIds } from "./hidden-props";
 import { withoutOutsiders } from "./outsiders";
-import { loadProps, nextRowNumbers, recompute } from "./table-engine";
+import { loadProps, lockRows, nextRowNumbers, recompute, sameTypes } from "./table-engine";
+import { homeUnder } from "./page-tree";
+import { workspaceTimeZone } from "./views";
 
 const { pages, pageDocs, rowTemplates, databaseViews } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -169,26 +172,38 @@ export async function addRowFrom(databaseId: string, input: { templateId?: strin
         template = defaults.find((t) => v.viewId && t.viewId === v.viewId) ?? defaults.find((t) => !t.viewId);
       }
     }
+    const timeZone = await workspaceTimeZone(user.workspaceId); // "today" tokens
     const cells = {
-      ...(template ? resolveDefaults(template.defaults, props, { me: user.id, now: new Date(), timeZone: TIME_ZONE }) : {}),
-      ...resolveDefaults(v.values, props, { me: user.id, now: new Date(), timeZone: TIME_ZONE }),
+      ...(template ? resolveDefaults(template.defaults, props, { me: user.id, now: new Date(), timeZone }) : {}),
+      ...resolveDefaults(v.values, props, { me: user.id, now: new Date(), timeZone }),
     };
+    for (const p of props) {
+      // TB-1 logic 7: a status nobody set starts at the first to-do option. A null in `values` asks for empty.
+      if (v.values[p.id] === null) delete cells[p.id];
+      else if (p.type === "status" && cells[p.id] === undefined && !hidden.has(p.id)) {
+        const first = p.options.find((o) => o.group === "todo");
+        if (first) cells[p.id] = first.id;
+      }
+    }
     let body: Uint8Array | null = null;
     if (template?.contentPageId) {
       const ok = await requirePage(user, template.contentPageId, "view").catch(() => null);
       if (ok) body = (await db.select({ state: pageDocs.state }).from(pageDocs).where(eq(pageDocs.pageId, template.contentPageId)))[0]?.state ?? null;
     }
     const position = generateKeyBetween(await lastSiblingPosition(database, database.id), null);
-    return db.transaction(async (tx) => {
+    const id = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
       const [rowNumber] = await nextRowNumbers(tx, database.id, 1);
       const [row] = await tx
         .insert(pages)
-        .values({ workspaceId: user.workspaceId, teamspaceId: database.teamspaceId, ownerId: database.ownerId, parentId: database.id, title: "", props: cells, position, rowNumber, createdBy: user.id, ...touch(user) })
+        .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx, database.id, database)), parentId: database.id, title: "", props: cells, position, rowNumber, createdBy: user.id, ...touch(user) })
         .returning({ id: pages.id });
       if (body) await tx.insert(pageDocs).values({ pageId: row.id, state: body });
       await recompute(tx, database, [row.id]);
       return row.id;
     });
+    await followAsCreator(user, id);
+    return id;
   });
 }
 
@@ -231,6 +246,8 @@ export async function setCells(databaseId: string, input: z.input<typeof cellsIn
     }
     // recompute() also returns rows of dependent tables; send back only rows this user can open.
     const out = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      await sameTypes(tx, [...new Set([...patch.values()].flatMap((e) => Object.keys(e.set)))].map((id) => props.get(id)!));
       for (const [id, e] of patch)
         await tx
           .update(pages)

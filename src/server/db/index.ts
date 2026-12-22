@@ -1,12 +1,13 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "./schema";
-import { asSystem, rlsOn, tenant } from "./tenant";
+import { asSystem, orgHint, rlsOn, tenant } from "./tenant";
 
 const url = process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs";
 const globalForDb = globalThis as unknown as { sql?: ReturnType<typeof postgres>; __pbsPools?: Map<string, Pool> };
 // One pool per process, reused across dev hot reloads.
-const client = (globalForDb.sql ??= postgres(url, { max: 10 }));
+const client = (globalForDb.sql ??= reserve(postgres(url, { max: 10 }), 7));
 const owner = drizzle(client, { schema });
 
 /*
@@ -17,10 +18,43 @@ const owner = drizzle(client, { schema });
  * once exceed the cap (5 connections each). PgBouncer or a higher max_connections if that ever happens.
  */
 const POOLS = 8;
-// Some transactions also ask `db` for a query while they hold their connection. Two of the five stay free for those, so
-// transactions can't all wait for each other.
-const TRANSACTIONS = 3;
 type Pool = { client: ReturnType<typeof postgres>; db: typeof owner; used: number; busy: number };
+
+/*
+ * At most `limit` transactions run at once, so plain queries always find a connection, and at most PER_ORG of them for one
+ * organisation: its writers wait for each other's lock, and must not fill the pool while they do. Further ones wait.
+ */
+const PER_ORG = 4;
+function reserve(c: ReturnType<typeof postgres>, limit: number, count: (n: 1 | -1) => void = () => {}) {
+  const begin = c.begin.bind(c) as (...args: unknown[]) => Promise<unknown>;
+  let running = 0;
+  const perOrg = new Map<string, number>();
+  let waiting: { org: string | null; go: () => void }[] = [];
+  const free = (org: string | null) => running < limit && (!org || (perOrg.get(org) ?? 0) < PER_ORG);
+  const take = (org: string | null, n: 1 | -1) => {
+    running += n;
+    if (org) perOrg.set(org, (perOrg.get(org) ?? 0) + n);
+  };
+  c.begin = (async (...args: unknown[]) => {
+    const org = orgHint();
+    count(1);
+    if (free(org)) take(org, 1);
+    else await new Promise<void>((go) => waiting.push({ org, go })); // whoever ends takes the place for it
+    try {
+      return await begin(...args);
+    } finally {
+      count(-1);
+      take(org, -1);
+      waiting = waiting.filter((w) => {
+        if (!free(w.org)) return true;
+        take(w.org, 1);
+        w.go();
+        return false;
+      });
+    }
+  }) as typeof c.begin;
+  return c;
+}
 
 function pool(workspaceId: string): Pool {
   const pools = (globalForDb.__pbsPools ??= new Map<string, Pool>());
@@ -29,22 +63,7 @@ function pool(workspaceId: string): Pool {
   else {
     const c = postgres(url, { max: 5, idle_timeout: 20, connection: { role: "pbs_app", ...(workspaceId ? { "app.workspace_id": workspaceId } : {}) } });
     const made: Pool = { client: c, db: drizzle(c, { schema }), used: 0, busy: 0 };
-    const begin = c.begin.bind(c) as (...args: unknown[]) => Promise<unknown>;
-    let running = 0;
-    const waiting: (() => void)[] = [];
-    c.begin = (async (...args: unknown[]) => {
-      made.busy++;
-      if (running < TRANSACTIONS) running++;
-      else await new Promise<void>((go) => waiting.push(go)); // the one that ends hands its place over
-      try {
-        return await begin(...args);
-      } finally {
-        made.busy--;
-        const next = waiting.shift();
-        if (next) next();
-        else running--;
-      }
-    }) as typeof c.begin;
+    reserve(c, 3, (n) => (made.busy += n)); // of 5; `busy` keeps a pool with a transaction from being closed
     p = made;
   }
   p.used = Date.now();
@@ -75,7 +94,77 @@ function separated(): typeof owner {
   return new Proxy(owner, { get: (_, key) => (key === "$client" ? sql : pick(current().db, key)) });
 }
 
-export const db = rlsOn() ? separated() : owner;
+const base = rlsOn() ? separated() : owner;
+
+/*
+ * Inside `db.transaction` everything that asks `db` for something, however deep (access checks, hidden columns), gets the
+ * transaction: one that holds its connection never asks the pool for a second one, where it could wait for writers that are
+ * waiting for it. `afterCommit` runs work once the transaction has committed and its locks are gone.
+ */
+type Scope = { tx: unknown; tenant: string | null; done: boolean; after: (() => Promise<unknown>)[]; nested?: Promise<unknown> };
+const scope = new AsyncLocalStorage<Scope>();
+/** The transaction in hand, unless it ended or the work has moved to another connection (asSystem, crossOrg). */
+const current = () => {
+  const s = scope.getStore();
+  return s && !s.done && s.tenant === tenant() ? s : undefined;
+};
+
+export function afterCommit(fn: () => Promise<unknown>): Promise<unknown> | void {
+  const s = current();
+  if (s) return void s.after.push(fn);
+  return fn();
+}
+
+/** Runs `fn` with `tx` as the transaction every `db` call inside it gets. */
+async function inScope(tx: unknown, after: Scope["after"], fn: (tx: never) => Promise<unknown>) {
+  const s: Scope = { tx, tenant: tenant(), done: false, after };
+  try {
+    return await scope.run(s, () => fn(tx as never));
+  } finally {
+    s.done = true;
+  }
+}
+
+/*
+ * A transaction inside a transaction is a savepoint with a scope of its own: what `db` does in it rolls back with it
+ * alone, and its afterCommit work is kept only if it succeeds. Savepoints share one connection, so sibling blocks
+ * (Promise.all) take turns.
+ */
+function nested(outer: Scope, fn: (tx: never) => Promise<unknown>) {
+  const run = async () => {
+    const after: Scope["after"] = [];
+    const out = await (outer.tx as typeof base).transaction((tx) => inScope(tx, after, fn));
+    outer.after.push(...after);
+    return out;
+  };
+  const turn = (outer.nested ?? Promise.resolve()).then(run);
+  outer.nested = turn.catch(() => {});
+  return turn;
+}
+
+const transaction = async (fn: (tx: never) => Promise<unknown>, config?: unknown) => {
+  const outer = current();
+  if (outer) {
+    if (config) throw new Error("A nested transaction can't choose its own isolation level.");
+    return nested(outer, fn);
+  }
+  const after: Scope["after"] = [];
+  const out = await base.transaction((tx) => inScope(tx, after, fn), config as never);
+  for (const run of after) await run();
+  return out;
+};
+
+export const db = new Proxy(base, {
+  get(target, key) {
+    if (key === "transaction") return transaction;
+    const s = current();
+    // `db.$client` too: inside a transaction, raw SQL runs on the transaction's own connection.
+    if (key === "$client") return s ? (s.tx as { session: { client: unknown } }).session.client : target.$client;
+    const from = (s ? s.tx : target) as object;
+    const v = Reflect.get(from, key, from) as unknown;
+    return typeof v === "function" ? v.bind(from) : v;
+  },
+}) as typeof base;
 export { schema };
 
 /**

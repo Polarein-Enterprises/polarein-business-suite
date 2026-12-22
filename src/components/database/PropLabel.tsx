@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/Input";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { cx } from "@/components/ui/cx";
 import { IconChevronRight, IconCopy, IconEyeOff, IconPencil, IconTrash } from "@/components/ui/icons";
+import { ApiTokenNotice } from "./ApiTokenNotice";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { NAME_SUGGESTIONS } from "@/lib/props/names";
 import type { AnyProp } from "@/lib/props/registry";
@@ -118,6 +119,7 @@ export function ImpactDialog({ prompt, onClose }: { prompt: ImpactPrompt | null;
             {(prompt.actionLabel.startsWith("Rename") ? renameNoticeLines : impactSummaryLines)(prompt.impact).map((l) => (
               <li key={l}>{l}</li>
             ))}
+            <ApiTokenNotice impact={prompt.impact} />
           </ul>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={onClose}>{t("cancel")}</Button>

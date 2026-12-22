@@ -19,14 +19,18 @@ export type AccessNow = { personOk: boolean; pageKnown: boolean; trashed: boolea
 export async function openPagesOf(sql: Sql, userId: string, ids: string[]): Promise<Set<string>> {
   const list = ids.filter((i) => UUID.test(i));
   if (!list.length) return new Set();
+  // A meeting's page follows the meeting's own rule (ended and partial shares open nothing).
+  const meetingIds = (await sql<{ id: string }[]>`select id from pages where id = any(${list}::uuid[]) and kind = 'meeting' and deleted_at is null`).map((r) => r.id);
+  const open: string[] = [];
+  for (const id of meetingIds) if (await (await import("./meetings/core")).meetingPageLevel(userId, id)) open.push(id);
   const rows = await sql<{ id: string }[]>`
     select p.id from pages p
     left join pages par on par.id = p.parent_id
-    where p.id = any(${list}::uuid[]) and p.deleted_at is null and p.kind <> 'database' and (par.kind is null or par.kind <> 'database')
+    where p.id = any(${list}::uuid[]) and p.deleted_at is null and p.kind not in ('database', 'meeting') and (par.kind is null or par.kind <> 'database')
       and p.workspace_id = (select workspace_id from users where id = ${userId})
       and exists (select 1 from page_shares s where s.page_id = p.id and (s.expires_at is null or s.expires_at > now())
-        and (s.user_id = ${userId} or s.team_id in (select tm.team_id from team_members tm where tm.user_id = ${userId})))`;
-  return new Set(rows.map((r) => r.id));
+        and (s.user_id = ${userId} or s.team_id in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id and t.kind = 'clients' where tm.user_id = ${userId})))`;
+  return new Set([...open, ...rows.map((r) => r.id)]);
 }
 
 /**
@@ -40,11 +44,15 @@ export async function accessNow(sql: Sql, userId: string, pageId: string): Promi
   const [u] = await sql<{ workspace_id: string; role: string; active: boolean; removed_at: Date | null }[]>`select workspace_id, role, active, removed_at from users where id = ${userId}`;
   if (!u?.active || u.removed_at) return { personOk: false, pageKnown: false, ...none };
   if (!UUID.test(pageId)) return { personOk: true, pageKnown: false, ...none };
-  const [pg] = await sql<{ workspace_id: string; teamspace_id: string | null; owner_id: string | null; deleted_at: Date | null }[]>`
-    select workspace_id, teamspace_id, owner_id, deleted_at from pages where id = ${pageId}`;
+  const [pg] = await sql<{ workspace_id: string; teamspace_id: string | null; owner_id: string | null; deleted_at: Date | null; kind: string }[]>`
+    select workspace_id, teamspace_id, owner_id, deleted_at, kind from pages where id = ${pageId}`;
   if (!pg) return { personOk: true, pageKnown: false, ...none };
   const trashed = Boolean(pg.deleted_at);
   if (pg.workspace_id !== u.workspace_id) return { personOk: true, pageKnown: true, trashed, level: null };
+  if (pg.kind === "meeting") {
+    const level = await (await import("./meetings/core")).meetingPageLevel(userId, pageId);
+    if (level !== undefined) return { personOk: true, pageKnown: true, trashed, level };
+  }
   if (u.role === "guest") return { personOk: true, pageKnown: true, trashed, level: (await openPagesOf(sql, userId, [pageId])).has(pageId) ? "view" : null };
 
   const chain = await sql<{ id: string; kind: string; access_restricted: boolean }[]>`

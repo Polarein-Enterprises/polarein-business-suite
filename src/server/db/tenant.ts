@@ -1,6 +1,6 @@
 /*
  * 7.8 GP-1: which organisation the database work in hand is for (docs/general/DATABASE-SEPARATION.md). No "server-only":
- * collab loads it. Everything here does nothing unless PBS_RLS=1. The holder is kept on globalThis because Next bundles
+ * collab loads it. Nothing here limits a query unless PBS_RLS=1. The holder is kept on globalThis because Next bundles
  * instrumentation and the app separately and both must see the same one.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -20,16 +20,16 @@ function checked(id: string) {
 }
 
 /** A holder for one web request: no organisation (every table reads empty) until setWorkspace(). */
-export const inRequest = <T>(fn: () => T): T => (rlsOn() ? store.run({ box: { id: null }, system: false }, fn) : fn());
+export const inRequest = <T>(fn: () => T): T => store.run({ box: { id: null }, system: false }, fn);
 
 /** The request in hand is for this organisation. Outside a holder (collab, scripts, tests) it does nothing. */
 export function setWorkspace(id: string) {
-  const holder = rlsOn() ? store.getStore() : undefined;
+  const holder = store.getStore();
   if (holder) holder.box.id = checked(id);
 }
 
 /** Runs `fn` for one organisation, whatever the surrounding request is for. A later setWorkspace() outside doesn't reach it. */
-export const withWorkspace = <T>(id: string, fn: () => T): T => (rlsOn() ? store.run({ box: { id: checked(id) }, system: false }, fn) : fn());
+export const withWorkspace = <T>(id: string, fn: () => T): T => store.run({ box: { id: checked(id) }, system: false }, fn);
 
 /**
  * Runs `fn` with no separation: for lookups that are across organisations by nature. Every file that calls it is listed,
@@ -39,11 +39,15 @@ export const asSystem = <T>(fn: () => T): T => (rlsOn() ? store.run({ box: store
 
 /** null: the owner's connection (no limit). "": limited, no organisation yet. Otherwise the organisation's id. */
 export function tenant(): string | null {
+  if (!rlsOn()) return null;
   const holder = store.getStore();
   if (holder) return holder.system ? null : (holder.box.id ?? "");
   // In the web server work that lost its request gets nothing, never everything.
   return g.__pbsServesRequests ? "" : null;
 }
+
+/** Whose work this is, with or without separation: the transaction queue keeps one organisation from filling the pool. */
+export const orgHint = (): string | null => store.getStore()?.box.id ?? null;
 
 /** instrumentation.ts: every request the Node HTTP server receives gets its own holder. */
 export async function holdRequests() {

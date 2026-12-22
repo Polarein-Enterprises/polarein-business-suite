@@ -6,7 +6,8 @@ import type { PropType } from "./props/types";
 
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 export const MAX_IMPORT_SHEETS = 20;
-export const MAX_IMPORT_ROWS = 5000;
+export const MAX_IMPORT_ROWS = 50_000;
+export const MAX_IMPORT_COLUMNS = 100;
 /** New select / multi-select / status options one import may add to a column; past this a new column becomes text. */
 export const MAX_NEW_OPTIONS = 200;
 
@@ -43,3 +44,6 @@ export type SheetPreview = {
   columns: { header: string; type: PropType; samples: string[] }[];
   rowCount: number;
 };
+
+/** A line of the file that didn't become (or change) a row, with why. `values` are the file's own, by header. */
+export type SkippedRow = { sheet: string; line: number; reason: string; values: Record<string, string> };

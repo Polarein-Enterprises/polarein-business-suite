@@ -61,6 +61,10 @@ export type PropImpact = {
   /** Dependents that show the column's name (forms without their own label), the only ones a rename touches. */
   renames: string[];
   total: number;
+  /** 7.7: live API tokens that reach the table (tools that use field names break on a rename). Added for the field-change dialog only. */
+  apiTokens?: string[];
+  /** 7.7: connector grants that may write. Shown beside the tokens. */
+  mcpWriters?: number;
 };
 
 /** Column ids a page component's settings read, when it reads this table. */

@@ -3,6 +3,7 @@
  * Every function takes the acting person and checks access first (core.ts requireMeeting). No "server-only",
  * so the collab process (gateway, worker) and the db tests load it. Never logs audio or transcript text.
  */
+import { bodyShown } from "../../lib/meetings/access";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { createHash, randomUUID } from "node:crypto";
@@ -16,6 +17,7 @@ import { BLANK_SNAPSHOT, titleFromPattern } from "../../lib/meetings/templates";
 import { delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, splitLong, wordCount, type Seg } from "../../lib/meetings/transcript";
 import { db, schema } from "../db";
 import { withoutOutsideMentions } from "../outsiders";
+import { rehome } from "../page-tree";
 import { MEETING_CONTEXT_TYPES, MEETING_STATUSES, type RecordingChannel, type TemplateSnapshot } from "../db/schema";
 import { PLATFORM_IDS } from "../../lib/integrations";
 import { notetakerView } from "../../lib/meetings/notetaker";
@@ -32,7 +34,7 @@ import {
   pageLevel,
   recordingDir,
   requireMeeting,
-  shareHolderSql,
+  guestRowSql, shareHolderSql,
   storageKey,
   storagePath,
   visibilityOf,
@@ -458,6 +460,9 @@ export async function beginScheduledMeeting(user: User, meetingId: string, raw: 
       .where(and(eq(meetings.id, meetingId), eq(meetings.status, from)))
       .returning({ id: meetings.id });
     if (!moved.length) throw new MeetingError("CONFLICT", "This meeting can't be started any more.");
+    // A silent device's recording that never received a piece is closed: its late pieces are refused (the device keeps
+    // them and offers them as a file) instead of landing in a recording nothing will ever read.
+    if (from === "not_recorded") await tx.update(recordings).set({ status: "failed", updatedAt: now }).where(and(eq(recordings.meetingId, meetingId), eq(recordings.status, "open")));
     const recordingId = notesOnly ? null : await openRecording(tx, meetingId, { mode: input.mode, language, provider: provider!, now, clientInfo: input.clientInfo });
     await meetingAudit(tx, user, meetingId, "began", { mode: input.mode });
     return { meetingId, recordingId };
@@ -587,14 +592,20 @@ export async function uploadRecordingChunk(user: User, recordingId: string, inpu
     const [{ total }] = await db.select({ total: sql<number>`coalesce(sum(${recordingChunks.sizeBytes}), 0)::bigint` }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
     if (Number(total) + input.bytes.byteLength > rec.declaredBytes + 1024) throw new MeetingError("LIMIT", "The upload is larger than the file you picked.");
   }
-  const dir = await ensureDir(path.join(recordingDir(a.meeting.workspaceId, rec.id), channel));
-  const file = path.join(dir, String(seq).padStart(6, "0"));
-  await writeFile(file, input.bytes);
-  const inserted = await db
-    .insert(recordingChunks)
-    .values({ recordingId: rec.id, channel, seq, startMs: Math.max(0, Math.round(input.startMs)), durationMs: Math.max(0, Math.round(input.durationMs)), mime: input.mime.slice(0, 100), sizeBytes: input.bytes.byteLength, sha256: hash, storageKey: storageKey(file) })
-    .onConflictDoNothing()
-    .returning({ id: recordingChunks.id });
+  // Under the recording's row lock (finalize takes it too): either the piece is there before "ready", or it is refused
+  // and the device keeps it.
+  const inserted = await db.transaction(async (tx) => {
+    const [now] = await tx.select({ status: recordings.status }).from(recordings).where(eq(recordings.id, rec.id)).for("update");
+    if (now?.status !== "open" && !(now?.status === "finalizing" && rec.kind !== "upload")) throw new MeetingError("CONFLICT", "This recording is closed.");
+    const dir = await ensureDir(path.join(recordingDir(a.meeting.workspaceId, rec.id), channel));
+    const file = path.join(dir, String(seq).padStart(6, "0"));
+    await writeFile(file, input.bytes);
+    return tx
+      .insert(recordingChunks)
+      .values({ recordingId: rec.id, channel, seq, startMs: Math.max(0, Math.round(input.startMs)), durationMs: Math.max(0, Math.round(input.durationMs)), mime: input.mime.slice(0, 100), sizeBytes: input.bytes.byteLength, sha256: hash, storageKey: storageKey(file) })
+      .onConflictDoNothing()
+      .returning({ id: recordingChunks.id });
+  });
   if (!inserted.length) return { ok: true, sha256: hash, duplicate: true };
   if (rec.kind !== "upload" && rec.status === "open" && a.meeting.status === "not_recorded") await reviveRecording(rec.id, rec.meetingId, a.meeting.workspaceId);
   await db.update(meetings).set({ lastHeartbeatAt: new Date() }).where(and(eq(meetings.id, rec.meetingId), inArray(meetings.status, ["recording", "paused"])));
@@ -707,6 +718,7 @@ export async function completeRecordingUpload(user: User, recordingId: string) {
 async function retryRecording(user: User, rec: typeof recordings.$inferSelect) {
   const now = new Date();
   const [{ pieces }] = await db.select({ pieces: sql<number>`count(*)::int` }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
+  if (!pieces && !Object.keys(rec.finalFiles).length) return; // nothing was ever received: nothing to try again
   await db.transaction(async (tx) => {
     await tx.update(meetings).set({ status: "processing", failureReason: null, updatedAt: now }).where(eq(meetings.id, rec.meetingId));
     await tx.update(transcripts).set({ status: "finalizing", error: null, updatedAt: now }).where(eq(transcripts.meetingId, rec.meetingId));
@@ -726,9 +738,11 @@ async function retryRecording(user: User, rec: typeof recordings.$inferSelect) {
 export async function appendTranscriptSegments(meetingId: string, recordingId: string, channel: RecordingChannel, segs: Seg[], source: "live" | "repair" | "upload", opts: { mode: string; offsetMs?: number; delays?: number[] }) {
   const [t] = await db.select().from(transcripts).where(eq(transcripts.meetingId, meetingId));
   if (!t) return [];
-  const rows = segs
+  const pieces = segs
     .filter((s) => s.text?.trim())
-    .flatMap((s) => splitLong({ ...s, startMs: s.startMs + (opts.offsetMs ?? 0), endMs: s.endMs + (opts.offsetMs ?? 0) }))
+    .flatMap((s) => splitLong({ ...s, startMs: s.startMs + (opts.offsetMs ?? 0), endMs: s.endMs + (opts.offsetMs ?? 0) }));
+  const unsure = pieces.map((s) => (s.unsure ?? []).filter((w) => s.text.includes(w)));
+  const rows = pieces
     .map((s) => ({
       transcriptId: t.id,
       recordingId,
@@ -744,7 +758,10 @@ export async function appendTranscriptSegments(meetingId: string, recordingId: s
   if (!rows.length) return [];
   return db.transaction(async (tx) => {
     const saved = await tx.insert(transcriptSegments).values(rows).onConflictDoNothing().returning();
-    const metrics = opts.delays?.length ? { ...t.metrics, ...delayMetrics([...(t.metrics.samples ?? []), ...opts.delays]) } : t.metrics;
+    let metrics = opts.delays?.length ? { ...t.metrics, ...delayMetrics([...(t.metrics.samples ?? []), ...opts.delays]) } : t.metrics;
+    // The words the engine doubted, per stored line: the clean-up may correct only these to a name.
+    const doubted = Object.fromEntries(rows.flatMap((r, i) => (unsure[i].length ? [[`${r.recordingId}:${r.channel}:${r.startMs}`, unsure[i]]] : [])));
+    if (Object.keys(doubted).length) metrics = { ...metrics, unsure: { ...(metrics as { unsure?: object }).unsure, ...doubted } } as typeof metrics;
     await tx
       .update(transcripts)
       .set({ segmentCount: sql`${transcripts.segmentCount} + ${saved.length}`, wordCount: sql`${transcripts.wordCount} + ${saved.reduce((n, s) => n + wordCount(s.text), 0)}`, metrics, updatedAt: new Date() })
@@ -783,7 +800,7 @@ export async function getTranscript(user: User, meetingId: string, opts: { after
   const [t] = await db.select().from(transcripts).where(eq(transcripts.meetingId, meetingId));
   if (!t) return { transcript: null, segments: [], gaps: [], pauses: [] };
   const segments = await db
-    .select({ id: transcriptSegments.id, channel: transcriptSegments.channel, speakerLabel: transcriptSegments.speakerLabel, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text, edited: sql<boolean>`${transcriptSegments.originalText} is not null`, isSuppressed: transcriptSegments.isSuppressed, source: transcriptSegments.source })
+    .select({ id: transcriptSegments.id, channel: transcriptSegments.channel, speakerLabel: transcriptSegments.speakerLabel, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text, edited: sql<boolean>`${transcriptSegments.originalText} is not null`, original: transcriptSegments.originalText, isSuppressed: transcriptSegments.isSuppressed, source: transcriptSegments.source })
     .from(transcriptSegments)
     .where(and(eq(transcriptSegments.transcriptId, t.id), opts.hidden ? undefined : eq(transcriptSegments.isSuppressed, false), opts.afterMs !== undefined ? sql`${transcriptSegments.startMs} > ${opts.afterMs}` : undefined))
     .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id));
@@ -820,7 +837,7 @@ export async function editTranscriptSegment(user: User, segmentId: string, text:
   if (clean === row.seg.text) return;
   await db.transaction(async (tx) => {
     await tx.update(transcriptSegments).set({ text: clean, originalText: row.seg.originalText ?? row.seg.text, editedBy: user.id, editedAt: new Date(), updatedAt: new Date() }).where(eq(transcriptSegments.id, row.seg.id));
-    if (row.seg.originalText === null) await tx.update(transcripts).set({ editedSegmentCount: sql`${transcripts.editedSegmentCount} + 1` }).where(eq(transcripts.id, row.seg.transcriptId));
+    if (row.seg.editedBy === null) await tx.update(transcripts).set({ editedSegmentCount: sql`${transcripts.editedSegmentCount} + 1` }).where(eq(transcripts.id, row.seg.transcriptId));
     await tx.update(meetings).set({ transcriptEditedSinceSummary: true, updatedAt: new Date() }).where(eq(meetings.id, row.meetingId));
   });
 }
@@ -829,8 +846,8 @@ export async function revertTranscriptSegment(user: User, segmentId: string) {
   const row = await segmentWithAccess(user, segmentId);
   if (row.seg.originalText === null) return;
   await db.transaction(async (tx) => {
-    await tx.update(transcriptSegments).set({ text: row.seg.originalText!, originalText: null, editedBy: null, editedAt: null, updatedAt: new Date() }).where(eq(transcriptSegments.id, row.seg.id));
-    await tx.update(transcripts).set({ editedSegmentCount: sql`greatest(${transcripts.editedSegmentCount} - 1, 0)` }).where(eq(transcripts.id, row.seg.transcriptId));
+    await tx.update(transcriptSegments).set({ text: row.seg.originalText!, originalText: null, editedBy: null, editedAt: new Date(), updatedAt: new Date() }).where(eq(transcriptSegments.id, row.seg.id));
+    if (row.seg.editedBy !== null) await tx.update(transcripts).set({ editedSegmentCount: sql`greatest(${transcripts.editedSegmentCount} - 1, 0)` }).where(eq(transcripts.id, row.seg.transcriptId));
     await tx.update(meetings).set({ transcriptEditedSinceSummary: true, updatedAt: new Date() }).where(eq(meetings.id, row.meetingId));
   });
 }
@@ -918,7 +935,7 @@ export async function deleteMeeting(user: User, meetingId: string) {
 export async function restoreMeeting(user: User, meetingId: string) {
   await requireMeeting(user, meetingId, "full", undefined, { trashed: true });
   await db.transaction(async (tx) => {
-    await tx.update(pages).set({ deletedAt: null, deletedBy: null, trashRootId: null }).where(eq(pages.id, meetingId));
+    await tx.update(pages).set({ deletedAt: null, deletedBy: null, trashRootId: null, updatedAt: new Date() }).where(eq(pages.id, meetingId));
     await meetingAudit(tx, user, meetingId, "restored");
   });
 }
@@ -951,8 +968,9 @@ export async function takeOverMeeting(user: User, meetingId: string) {
   if (!m) throw new MeetingError("NOT_FOUND", "This meeting doesn't exist.");
   if (m.ownerUserId === user.id) return;
   await db.transaction(async (tx) => {
+    // The meeting's page and its subpages change owner; meetings nested under it keep their own. First: it takes the lock.
+    await rehome(tx, { workspaceId: user.workspaceId, pageId: m.id, home: { ownerId: user.id } });
     await tx.update(meetings).set({ ownerUserId: user.id, updatedAt: new Date() }).where(eq(meetings.id, m.id));
-    await tx.update(pages).set({ ownerId: user.id }).where(eq(pages.id, m.id));
     await tx.insert(meetingAttendees).values({ meetingId: m.id, userId: user.id, displayName: user.name.slice(0, 80) || "Admin", addedBy: user.id }).onConflictDoNothing();
     await tx.insert(meetingNotes).values({ meetingId: m.id, userId: user.id, content: [] }).onConflictDoNothing();
     await tx.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: m.id, action: "meeting.take_over", detail: { previousOwner: m.ownerUserId } });
@@ -1037,15 +1055,15 @@ export async function listMeetings(user: User, raw: unknown = {}) {
       (select json_build_object('yes', count(*) filter (where a.rsvp = 'accepted'), 'maybe', count(*) filter (where a.rsvp = 'tentative'), 'no', count(*) filter (where a.rsvp = 'declined'), 'awaiting', count(*) filter (where a.rsvp = 'pending')) from meeting_attendees a where a.meeting_id = m.id) as rsvp,
       (m.owner_user_id = ${user.id}
         ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
-        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${shareHolderSql(user, vis)}) and coalesce(sc.include_attendees, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now()))) as show_attendees,
+        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${shareHolderSql(user, vis)}) and coalesce(sc.include_attendees, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now()) ${guestRowSql(user)})) as show_attendees,
       (select s.overview from meeting_summaries s where s.meeting_id = m.id and s.is_current) as overview,
       m.platform, m.join_url,
       ((${user.role === "guest" ? sql`m.status in ('scheduled', 'recording', 'paused')` : sql`true`}) and m.platform_status = 'ready' and m.join_url is not null and (m.owner_user_id = ${user.id}
         ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
-        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${shareHolderSql(user, vis)}) and coalesce(sc.include_join_link, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now())))) as show_link,
+        or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${shareHolderSql(user, vis)}) and coalesce(sc.include_join_link, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now()) ${guestRowSql(user)}))) as show_link,
       (select t.name from teamspaces t join teamspace_members tm on tm.teamspace_id = t.id and tm.user_id = ${user.id} where t.id = m.teamspace_id) as ts_name
     from meetings m join pages p on p.id = m.id
-    where m.workspace_id = ${user.workspaceId} and ${f.trash ? sql`p.deleted_at is not null and m.owner_user_id = ${user.id}` : sql`p.deleted_at is null`}
+    where m.workspace_id = ${user.workspaceId} and ${f.trash ? sql`p.deleted_at is not null and m.owner_user_id = ${user.role === "guest" ? null : user.id}` : sql`p.deleted_at is null`}
       and ${visibleSql(user, vis)}
       ${f.templateId ? sql`and m.template_id = ${f.templateId}` : sql``}
       ${f.personId ? sql`and exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${f.personId})` : sql``}
@@ -1214,6 +1232,8 @@ export async function getMeeting(user: User, meetingId: string) {
     title: a.title,
     level: a.level,
     scope,
+    /** Whether the notes page itself may be opened (collabToken refuses it otherwise). */
+    bodyOpen: bodyShown(scope, reveal, guest),
     isOwner: a.isOwner,
     isAttendee: a.isAttendee,
     timeZone,

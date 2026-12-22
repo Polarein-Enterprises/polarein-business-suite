@@ -16,15 +16,35 @@ import { serverTranscribe } from './whisper-server';
 
 const MAX_BYTES = 25 * 1024 * 1024;
 
+/** About 52 minutes of 16 kHz mono; the bot sends windows of seconds. A tiny file of silence must not unpack without end. */
+const MAX_WAV_BYTES = 100 * 1024 * 1024;
+const FFMPEG_MS = 60_000;
+
 /** Any audio the bot sends (FLAC by default) as a 16 kHz mono WAV, which is what whisper-server reads. */
-export function toWav(audio: Buffer): Promise<Buffer> {
+export function toWav(audio: Buffer, { maxBytes = MAX_WAV_BYTES, timeoutMs = FFMPEG_MS } = {}): Promise<Buffer> {
   if (audio.subarray(0, 4).toString() === 'RIFF') return Promise.resolve(audio); // the bot's own WAV is 16 kHz mono already
   return new Promise((resolve, reject) => {
-    const p = spawn(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-ar', '16000', '-ac', '1', '-f', 'wav', 'pipe:1']);
-    const out: Buffer[] = [];
-    p.stdout.on('data', (d) => out.push(d));
-    p.on('error', reject);
-    p.on('close', (code) => (code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(`ffmpeg exited ${code}`))));
+    const p = spawn(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-ar', '16000', '-ac', '1', '-f', 'wav', 'pipe:1'], { timeout: 120_000, killSignal: 'SIGKILL' });
+    let out: Buffer[] = [];
+    let size = 0;
+    const stop = (why: string) => {
+      out = [];
+      clearTimeout(timer);
+      p.kill('SIGKILL');
+      reject(new Error(why));
+    };
+    const timer = setTimeout(() => stop('ffmpeg took too long'), timeoutMs);
+    p.stdout.on('data', (d: Buffer) => {
+      size += d.length;
+      if (size > maxBytes) return stop('the decoded audio is too large');
+      out.push(d);
+    });
+    p.on('error', (e) => stop(e.message));
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(Buffer.concat(out));
+      else reject(new Error(`ffmpeg exited ${code}`));
+    });
     p.stdin.on('error', () => undefined);
     p.stdin.end(audio);
   });

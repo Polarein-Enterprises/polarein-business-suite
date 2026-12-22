@@ -10,7 +10,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
-import { SttError, normLang, type Language, type SttSegment } from './types';
+import { sttSettings } from './settings';
+import { SttError, isDevanagari, normLang, type Language, type SttSegment } from './types';
 
 const canRun = (p: string) => {
   try {
@@ -105,53 +106,85 @@ function used(delta: 1 | -1, env = process.env) {
 export const serverPid = () => proc?.pid ?? null;
 
 const LANG_CODE: Record<string, string> = { english: 'en', hindi: 'hi' };
-const LANG_ARG: Record<Language, string> = { en: 'en', hi: 'hi', hinglish: 'auto' };
 const NOISE = /^[\[(][^\])]*[\])]$/; // [BLANK_AUDIO], (music)
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
 /** whisper-server verbose_json -> segments (seconds -> ms, shifted by offsetMs). */
 export function parseServerJson(json: any, offsetMs = 0): SttSegment[] {
   const raw = String(json?.language ?? '').toLowerCase();
   const language = LANG_CODE[raw] ?? normLang(raw);
+  const at = (sec: unknown) => offsetMs + Math.round(Number(sec ?? 0) * 1000);
   const out: SttSegment[] = [];
   const segs: any[] = Array.isArray(json?.segments) && json.segments.length ? json.segments : json?.text ? [{ text: json.text, start: 0, end: json.duration ?? 0 }] : [];
   for (const s of segs) {
     const text = String(s.text ?? '').trim();
     if (!text || NOISE.test(text)) continue;
+    const words = Array.isArray(s.words) && s.words.length ? s.words.map((w: any) => ({ startMs: at(w.start), endMs: at(w.end), text: String(w.word ?? '') })) : undefined;
     // A piece Whisper started without a leading space continues the previous line (it split inside a word).
     const prev = out.at(-1);
     if (prev && !/^\s/.test(String(s.text))) {
       prev.text += text;
-      prev.endMs = offsetMs + Math.round(Number(s.end ?? 0) * 1000);
+      prev.endMs = at(s.end);
+      const more = (s.words ?? []).filter((w: any) => (num(w.probability) ?? 1) < 0.5).map((w: any) => String(w.word ?? '').trim());
+      if (more.length) prev.unsure = [...(prev.unsure ?? []), ...more];
+      prev.words = prev.words && words ? [...prev.words, ...words] : undefined;
       continue;
     }
-    out.push({ startMs: offsetMs + Math.round(Number(s.start ?? 0) * 1000), endMs: offsetMs + Math.round(Number(s.end ?? 0) * 1000), text, language });
+    const unsure: string[] = (Array.isArray(s.words) ? s.words : []).filter((w: any) => (num(w.probability) ?? 1) < 0.5).map((w: any) => String(w.word ?? '').trim());
+    const logprob = num(s.avg_logprob);
+    out.push({
+      startMs: at(s.start), endMs: at(s.end), text,
+      language: isDevanagari(text) ? 'hi' : language,
+      ...(logprob === undefined ? {} : { confidence: Math.min(1, Math.exp(logprob)) }),
+      ...(num(s.no_speech_prob) === undefined ? {} : { noSpeechProb: num(s.no_speech_prob) }),
+      ...(num(s.compression_ratio) === undefined ? {} : { compressionRatio: num(s.compression_ratio) }),
+      ...(words ? { words } : {}),
+      ...(unsure.length ? { unsure } : {}),
+    });
   }
   return out;
 }
 
+/** The fields one request sends: faster-whisper takes the whole configuration, whisper.cpp only what it knows. */
+export function requestFields(language: Language, vocabulary: string[] = [], env = process.env): Record<string, string> {
+  const { model, decode } = sttSettings(language, env);
+  if (!fasterWhisper(env)) return { response_format: 'verbose_json', temperature: '0.0', language: decode.language };
+  const { hint, temperature, vad_parameters, ...rest } = decode;
+  const fields: Record<string, string> = { response_format: 'verbose_json', temperature: temperature.join(',') };
+  for (const [k, v] of Object.entries(rest)) if (v !== undefined) fields[k] = String(v);
+  if (vad_parameters) fields.vad_parameters = JSON.stringify(vad_parameters);
+  if (model) fields.model = model;
+  if (hint !== 'none' && vocabulary.length) fields[hint] = vocabulary.map((t) => t.replace(/,/g, ' ')).join(', ');
+  return fields;
+}
+
 /** One 16 kHz mono WAV through the loaded model. Retries once if the server went away. */
-export async function serverTranscribe(wav: Buffer, language: Language, offsetMs = 0): Promise<SttSegment[]> {
+export async function serverTranscribe(wav: Buffer, language: Language, offsetMs = 0, vocabulary: string[] = [], signal?: AbortSignal): Promise<SttSegment[]> {
   used(1);
   try {
-    return await send(wav, language, offsetMs);
+    return await send(wav, language, offsetMs, vocabulary, signal);
   } finally {
     used(-1);
   }
 }
 
-async function send(wav: Buffer, language: Language, offsetMs: number): Promise<SttSegment[]> {
+async function send(wav: Buffer, language: Language, offsetMs: number, vocabulary: string[], signal?: AbortSignal): Promise<SttSegment[]> {
   for (let attempt = 0; ; attempt++) {
     await ensureServer();
     try {
       const form = new FormData();
       form.set('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'a.wav');
-      form.set('response_format', 'verbose_json');
-      form.set('temperature', '0.0');
-      form.set('language', LANG_ARG[language]);
-      const res = await fetch(`${serverUrl()}/inference`, { method: 'POST', body: form, signal: AbortSignal.timeout(180_000 + Math.round(wav.length / 16)) }); // 3 min + twice the audio's length
+      for (const [k, v] of Object.entries(requestFields(language, vocabulary))) form.set(k, v);
+      const res = await fetch(`${serverUrl()}/inference`, { method: 'POST', body: form, signal: AbortSignal.any([AbortSignal.timeout(300_000 + Math.round(wav.length / 4)), ...(signal ? [signal] : [])]) }); // 5 min + 8 times the audio's length
       if (!res.ok) throw new SttError('whisper_failed', `whisper-server answered ${res.status}`, res.status >= 500);
       return parseServerJson(await res.json(), offsetMs);
     } catch (e) {
+      if (signal?.aborted) {
+        // Our own server would go on working on a request nobody waits for: end it (the next call starts it again).
+        if (!serverIsRemote()) stopServer();
+        throw new SttError('timeout', 'The transcription was stopped.', true);
+      }
       if (e instanceof SttError) throw e;
       if (attempt >= 1) throw new SttError('whisper_server_failed', `whisper-server: ${(e as Error).message}`, true);
       // connection refused / reset: the process died; ensureServer() starts it again on the next loop

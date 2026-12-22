@@ -8,7 +8,7 @@ import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -172,4 +172,81 @@ test("a meeting that recorded nothing on a silent device can still be started ag
   await x.jobs.staleMeetingCheck(new Date(), ws.id);
   await x.svc.beginScheduledMeeting(third, sc.meetingId, { mode: "in_person", consent: true });
   assert.equal((await meeting(sc.meetingId)).status, "recording");
+});
+
+const pieces = async (rec: string) => (await x.db.select().from(x.schema.recordingChunks).where(eq(x.schema.recordingChunks.recordingId, rec))).map((c) => `${c.channel}${c.seq}`).sort();
+const size = (key: string) => statSync(x.core.storagePath(key)).size;
+
+test("M2: a piece sent again after a half-failed finalize is a duplicate, and the retry keeps the whole channel", { skip, timeout: 120_000 }, async () => {
+  const m = await start("ZZ half", "online");
+  await all(m.rec, "mic");
+  await all(m.rec, "tab");
+  await x.svc.stopMeeting(owner, m.id);
+  const [tab] = await x.db.select().from(x.schema.recordingChunks).where(and(eq(x.schema.recordingChunks.recordingId, m.rec), eq(x.schema.recordingChunks.channel, "tab"), eq(x.schema.recordingChunks.seq, 1)));
+  const file = x.core.storagePath(tab.storageKey);
+  renameSync(file, `${file}.x`);
+  await assert.rejects(x.jobs.finalizeRecording(m.rec));
+  renameSync(`${file}.x`, file);
+  const before = size((await recording(m.id)).finalFiles.mic!.storage_key);
+  assert.equal((await piece(m.rec, 1, "mic")).duplicate, true);
+  await x.jobs.finalizeRecording(m.rec);
+  assert.equal(size((await recording(m.id)).finalFiles.mic!.storage_key), before);
+  assert.deepEqual(await pieces(m.rec), [], "rows go once the recording is ready");
+});
+
+test("M1: a piece that arrives while the channels are being joined is joined too", { skip, timeout: 120_000 }, async () => {
+  const m = await start("ZZ during", "online");
+  await piece(m.rec, 0, "mic");
+  await piece(m.rec, 1, "mic");
+  await all(m.rec, "tab");
+  await x.svc.stopMeeting(owner, m.id);
+  const job = x.jobs.finalizeRecording(m.rec);
+  let ack: { ok: boolean } | null = null;
+  for (let i = 0; i < 2000 && !ack; i++) {
+    if ((await recording(m.id)).finalFiles.mic) ack = await piece(m.rec, 2, "mic");
+    else await new Promise((r) => setTimeout(r, 2));
+  }
+  await job;
+  assert.equal(ack?.ok, true);
+  const r = await recording(m.id);
+  assert.equal(r.status, "ready");
+  // the three pieces together are the whole tone again: nothing of the late one is missing
+  const whole = size(r.finalFiles.tab!.storage_key);
+  assert.ok(Math.abs(size(r.finalFiles.mic!.storage_key) - whole) < whole * 0.05, `mic ${size(r.finalFiles.mic!.storage_key)} tab ${whole}`);
+  assert.deepEqual(await pieces(m.rec), []);
+});
+
+test("M4: starting a silent 'not recorded' meeting again refuses the first recording's late pieces", { skip, timeout: 120_000 }, async () => {
+  const m = await start("ZZ restart");
+  await x.svc.stopMeeting(null, m.id, "auto_stale", { pending: true });
+  const second = (await x.svc.beginScheduledMeeting(owner, m.id, { mode: "in_person", language: "en", consent: true })) as { recordingId: string };
+  await assert.rejects(piece(m.rec, 0), /closed/);
+  await all(second.recordingId);
+  await x.svc.stopMeeting(owner, m.id);
+  await runAll();
+  assert.equal((await meeting(m.id)).status, "ready");
+  // asking again for the closed one does not disturb the finished meeting
+  await x.svc.completeRecordingUpload(owner, m.rec);
+  assert.equal((await meeting(m.id)).status, "ready");
+});
+
+test("M3: failed audio is in the reminder, with its age and size, and is not deleted", { skip, timeout: 120_000 }, async () => {
+  const [who] = await x.db.insert(x.schema.users).values({ workspaceId: ws.id, email: `fail-${ws.id.slice(0, 6)}@example.com`, name: "Fail", role: "member" }).returning();
+  const m = await start("ZZ failed reminder", "in_person", who);
+  await all(m.rec, "mic", who);
+  await x.svc.stopMeeting(who, m.id);
+  delete process.env.PBS_STT_FAKE;
+  await runAll();
+  process.env.PBS_STT_FAKE = "1";
+  assert.equal((await recording(m.id)).status, "failed");
+  await x.db.update(x.schema.recordings).set({ deleteAfter: "2020-01-01" }).where(eq(x.schema.recordings.id, m.rec));
+  const { queueAudioReminders } = await import("./admin");
+  await queueAudioReminders(new Date(Date.now() + 3 * 86_400_000));
+  const notes = await x.db.select().from(x.schema.notifications).where(and(eq(x.schema.notifications.workspaceId, ws.id), sql`source_id like ${`audio-due:${m.rec}:%`}`));
+  assert.ok(notes.length >= 1, "a reminder");
+  assert.match(JSON.stringify(notes), /3 days old/);
+  assert.match(JSON.stringify(notes), /[\d.]+ MB/);
+  const r = await recording(m.id);
+  assert.notEqual(r.deleteStatus, "deleted");
+  assert.ok(Object.keys(r.finalFiles).length || (await pieces(m.rec)).length, "the audio is still there");
 });

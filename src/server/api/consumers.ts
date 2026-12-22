@@ -16,6 +16,12 @@ export async function listApiConsumersForTable(workspaceId: string, tableId: str
   return rows.map((r) => ({ ...r, status: r.status as "active" | "paused" })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** 7.7 card logic 11: connector grants that may write, counted for the same warning. */
+export async function countMcpWriters(workspaceId: string): Promise<number> {
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(mcpGrants).where(and(eq(mcpGrants.workspaceId, workspaceId), eq(mcpGrants.status, "active"), sql`'write' = any(${mcpGrants.scopes})`));
+  return r.n;
+}
+
 /** "API token: <name>" for pages a token made (page_origins source 'api'), and "Created by Claude (for <person>)" for the connector (source 'mcp'), keyed by page id. Other pages are absent. */
 export async function getApiAttribution(pageIds: string[]): Promise<Map<string, string>> {
   if (!pageIds.length) return new Map();

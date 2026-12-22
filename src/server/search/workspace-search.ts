@@ -41,6 +41,8 @@ export type SearchItem = {
 export type SearchOpts = {
   types?: SearchType[];
   teamspaceId?: string;
+  /** The /search page's multi-select: results from any of these. */
+  teamspaceIds?: string[];
   editedFrom?: Date;
   editedTo?: Date;
   editedBy?: string;
@@ -108,7 +110,8 @@ function toItem(c: Cand, words: string[], seeHidden: boolean): SearchItem {
 export async function runSearch(user: CurrentUser, parsed: ParsedQuery, mode: "fts" | "similar", o: SearchOpts = {}): Promise<{ items: SearchItem[]; next: string | null }> {
   if (!parsed.tsquery) return { items: [], next: null };
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if ((o.teamspaceId && !UUID.test(o.teamspaceId)) || (o.editedBy && !UUID.test(o.editedBy))) return { items: [], next: null }; // a filter that can't name anyone matches nothing
+  const spaces = teamspacesOf(o);
+  if (spaces.some((t) => !UUID.test(t)) || (o.editedBy && !UUID.test(o.editedBy))) return { items: [], next: null }; // a filter that can't name anyone matches nothing
   const limit = Math.min(Math.max(Math.floor(o.limit ?? DEFAULT_LIMIT), 1), MAX_LIMIT);
   const seeHidden = audienceOf(user.role) === null;
   const q = sql`to_tsquery('simple', ${parsed.tsquery})`;
@@ -120,7 +123,7 @@ export async function runSearch(user: CurrentUser, parsed: ParsedQuery, mode: "f
   ];
   const types = (o.types ?? []).filter((t): t is "page" | "row" | "file" => t === "page" || t === "row" || t === "file");
   if (o.types?.length) where.push(types.length ? sql`s.entity_type = any(string_to_array(${types.join(",")}, ','))` : sql`false`);
-  if (o.teamspaceId) where.push(sql`s.teamspace_id = ${o.teamspaceId}::uuid`);
+  if (spaces.length) where.push(sql`s.teamspace_id = any(${uuids(spaces)})`);
   if (o.editedFrom) where.push(sql`s.source_updated_at >= ${o.editedFrom.toISOString()}::timestamptz`);
   if (o.editedTo) where.push(sql`s.source_updated_at <= ${o.editedTo.toISOString()}::timestamptz`);
   if (o.editedBy) where.push(sql`s.source_editor_id = ${o.editedBy}::uuid`);
@@ -173,6 +176,8 @@ export async function runSearch(user: CurrentUser, parsed: ParsedQuery, mode: "f
   return { items, next };
 }
 
+const teamspacesOf = (o: SearchOpts) => [...(o.teamspaceIds ?? []), ...(o.teamspaceId ? [o.teamspaceId] : [])];
+
 export async function searchWorkspace(user: CurrentUser, query: string, o: SearchOpts = {}): Promise<SearchResult> {
   const parsed = parseSearchQuery(typeof query === "string" ? query : "");
   const empty: SearchResult = { items: [], similar: [], nextCursor: null, words: parsed.words, truncated: parsed.truncated };
@@ -180,8 +185,10 @@ export async function searchWorkspace(user: CurrentUser, query: string, o: Searc
   const main = await runSearch(user, parsed, "fts", o);
   const first = !o.cursor;
   let items = main.items;
-  if (first && o.meetings !== false && (!o.types?.length || o.types.includes("meeting")) && !o.teamspaceId && !o.editedBy) {
-    items = [...items, ...(await meetingItems(user, query))];
+  if (first && o.meetings !== false && (!o.types?.length || o.types.includes("meeting")) && !teamspacesOf(o).length && !o.editedBy) {
+    items = [...items, ...(await meetingItems(user, query, o))];
+    // Meetings come from their own search: put them in date order with the rest (the page re-sorts as more arrive).
+    if (o.sort === "edited") items.sort((a, b) => (b.editedAt ?? "").localeCompare(a.editedAt ?? ""));
   }
   let similar: SearchItem[] = [];
   const typo = parsed.terms.length === 1 && !parsed.terms[0].phrase && parsed.words.some((w) => /^[a-z]{4,}$/.test(w));
@@ -192,13 +199,23 @@ export async function searchWorkspace(user: CurrentUser, query: string, o: Searc
   return { items, similar, nextCursor: main.next, words: parsed.words, truncated: parsed.truncated };
 }
 
-/** Meetings are not indexed twice (Q9): the existing 7.3 search, with its own access rules. */
-async function meetingItems(user: CurrentUser, query: string): Promise<SearchItem[]> {
+/** Meetings are not indexed twice (Q9): the existing 7.3 search, with its own access rules. "Edited" is the meeting page's. */
+async function meetingItems(user: CurrentUser, query: string, o: SearchOpts): Promise<SearchItem[]> {
   try {
     const { searchMeetings } = await import("../meetings/service");
-    const hits = await searchMeetings(user as never, query.slice(0, 200), 5);
-    return hits.map((m) => ({
-      type: "meeting" as const, id: m.id, pageId: null, title: m.title, iconEmoji: "🎙️", teamspaceId: null, tableId: null, editedAt: null, editedBy: null,
+    const dated = Boolean(o.editedFrom || o.editedTo || o.sort === "edited");
+    // A date filter or sort has to see every match before the best 5 are kept (400 is that search's own ceiling).
+    const hits = await searchMeetings(user as never, query.slice(0, 200), dated ? 400 : 5);
+    if (!hits.length) return [];
+    const rows = await db.execute<{ id: string; at: string | Date | null }>(sql`select id, coalesce(last_edited_at, updated_at) as at from pages where id = any(${uuids(hits.map((h) => h.id))}) and workspace_id = ${user.workspaceId}`);
+    const at = new Map([...rows].map((r) => [r.id, r.at ? new Date(r.at) : null]));
+    const kept = hits.filter((h) => {
+      const d = at.get(h.id);
+      return (!o.editedFrom || (d != null && d >= o.editedFrom)) && (!o.editedTo || (d != null && d <= o.editedTo));
+    });
+    if (o.sort === "edited") kept.sort((a, b) => (at.get(b.id)?.getTime() ?? 0) - (at.get(a.id)?.getTime() ?? 0));
+    return kept.slice(0, 5).map((m) => ({
+      type: "meeting" as const, id: m.id, pageId: null, title: m.title, iconEmoji: "🎙️", teamspaceId: null, tableId: null, editedAt: at.get(m.id)?.toISOString() ?? null, editedBy: null,
       snippet: { text: m.where, bold: [] }, href: m.segmentId ? `/meetings/${m.id}?seg=${m.segmentId}` : `/meetings/${m.id}`, where: m.where,
     }));
   } catch {

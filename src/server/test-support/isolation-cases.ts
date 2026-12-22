@@ -94,6 +94,11 @@ export const ACTION_CASES: Record<string, Case> = {
     switchWorkspace: c((o) => [o.ws], { dualOk: "switching to my other organisation is what it does", noControl: "redirects" }),
     createWorkspace: c(() => [`ZZ made ${Math.random()}`], { noControl: "creates an organisation the manifest purge does not know about" }),
   }),
+  ...server("row-actions", {
+    countSubItems: c((o) => [[o.row]]),
+    previewMoveRows: c((o) => [[o.row], o.db], { noControl: "needs a second table; covered by table-writes.db.test.ts" }),
+    moveRowsToTable: c((o) => [[o.row], o.db], { noControl: "needs a second table; covered by table-writes.db.test.ts" }),
+  }),
   ...server("button-actions", {
     runButtonActions: c((o) => [{ actions: [{ type: "edit_rows", rowIds: [o.row], values: { [o.pText]: "by button", [o.pPerson]: [o.member] } }, { type: "add_row", databaseId: o.db, title: "ZZ button row", values: { [o.pPerson]: [o.member] } }], rowId: o.row, databaseId: o.db, today: day }]),
   }),
@@ -177,6 +182,7 @@ export const ACTION_CASES: Record<string, Case> = {
     renameClientCompany: c((o) => [o.company, "ZZ co renamed"]),
     deleteClientCompany: c((o) => [o.company], { noControl: "a company with clients is kept" }),
     moveClient: c((o) => [o.guest, o.company]),
+    getClientAccessReport: c((o) => [o.guest]),
   }),
   ...server("client-invite-actions", {
     addClient: c((o) => [{ email: `zz-client-${Math.random().toString(36).slice(2)}@example.com`, name: "ZZ client", companyId: o.company, pageId: o.page }]),
@@ -276,7 +282,6 @@ export const ACTION_CASES: Record<string, Case> = {
   ...server("editor-actions", {
     getEditorDirectory: none,
     getPageTitles: c((o) => [[o.page, o.db, o.myPage]]),
-    listNotifications: none,
     setNotificationsRead: c((o) => [[o.notification], true]),
     setNotificationsArchived: c((o) => [[o.notification], true]),
     getPageCrumbs: id("child"),
@@ -314,6 +319,7 @@ export const ACTION_CASES: Record<string, Case> = {
   }),
   ...server("inbox-actions", {
     listInbox: none,
+    expandInboxItem: c((o) => [o.notification]),
     getUnreadCount: none,
     markNotificationsRead: c((o) => [[o.notification]]),
     markNotificationUnread: c((o) => [[o.notification]]),
@@ -354,6 +360,25 @@ export const ACTION_CASES: Record<string, Case> = {
     disconnectMcpGrant: id("grant"),
     getConnectorState: none,
     setConnectorSwitch: c(() => [{ mcpEnabled: true }]),
+  }),
+  ...server("connector-actions", {
+    listConnectors: none,
+    connectorLog: id("connection"),
+    disconnectConnector: id("connection"),
+    connectorSlackChannels: c(() => [], { noControl: "calls Slack" }),
+  }),
+  ...server("webhook-actions", {
+    listWebhooks: none,
+    createOutgoingWebhook: c((o) => [{ name: "ZZ hook", url: "https://hooks.example.com/zz", tableIds: [o.db], events: ["row.updated"] }]),
+    createIncomingWebhook: c((o) => [{ name: "ZZ hook in", tableId: o.db, keyPropId: o.pText, fieldMap: { a: o.pText } }]),
+    updateOutgoingWebhook: c((o) => [o.hookOut, { name: "ZZ renamed", url: "https://hooks.example.com/zz2", tableIds: [o.db], events: ["row.created"] }]),
+    updateIncomingWebhook: c((o) => [o.hookIn, { name: "ZZ renamed in", tableId: o.db, keyPropId: null, fieldMap: { a: o.pText } }]),
+    setWebhookPaused: c((o) => [o.hookOut, true]),
+    rotateWebhookSecret: id("hookOut"),
+    deleteWebhook: id("hookIn"),
+    sendTestWebhook: id("hookOut"),
+    webhookDeliveries: id("hookOut"),
+    webhookLog: id("hookIn"),
   }),
   ...server("meeting-actions", {
     streamToken: c((o) => [o.meeting, "watch"]),
@@ -473,7 +498,8 @@ export const ACTION_CASES: Record<string, Case> = {
     inviteMembers: c((o) => [{ emails: [`zz-new-${Math.random().toString(36).slice(2)}@example.com`], role: "member", teamIds: [o.team], teamspaceIds: [o.ts] }]),
     setMemberRole: c((o) => [o.member, "admin"]),
     setMemberActive: c((o) => [o.member, false]),
-    removeMember: id("member"),
+    removeMember: c((o) => [o.member, o.ts]),
+    restoreMember: id("member"),
     saveTeam: c((o) => [{ id: o.team, name: "ZZ team renamed", memberIds: [o.member], leadUserId: o.member }]),
     deleteTeam: id("team"),
     updateOrgTeamspace: c((o) => [o.ts, { name: `ZZ org renamed ${Math.random()}` }]),
@@ -492,6 +518,7 @@ export const ACTION_CASES: Record<string, Case> = {
   }),
   ...server("page-tools", {
     updatePageOptions: c((o) => [o.page, { smallText: true }]),
+    getPageLock: id("page"),
     setPageCover: c((o) => [o.page, { coverUrl: o.fileUrl }]),
     listMoveTargets: none,
     listPageTemplates: none,
@@ -611,6 +638,7 @@ export const ACTION_CASES: Record<string, Case> = {
   ...server("table-version-actions", {
     listTableVersions: id("db"),
     previewTableVersion: id("tableVersion"),
+    restoreDeletedField: c((o) => [o.tableVersion], { noControl: "needs a version taken for one field; covered by table-writes.db.test.ts" }),
     saveTableVersion: c((o) => [o.db, "ZZ v"]),
     restoreTableVersion: id("tableVersion"),
   }),
@@ -707,6 +735,8 @@ const txt: [string, string, string] = ["zz.txt", "zz", "text/plain"];
 
 export const ROUTE_CASES: Record<string, Case> = {
   ...route("api/connections/google", "GET", get(() => "/api/connections/google"), undefined, { noControl: "redirects to Google" }),
+  ...route("api/connectors/slack", "GET", get(() => "/api/connectors/slack"), undefined, { noControl: "redirects to Slack; covered by connectors-slack.db.test.ts" }),
+  ...route("api/connectors/webhook/[token]", "POST", (o) => ({ path: `/api/connectors/webhook/${o.webhookToken}`, json: { note: "zz" }, headers: { "polarein-signature": "t=0,v1=0" } }), (o) => ({ token: o.webhookToken }), { link: true, noControl: "needs a signed body; covered by connectors-webhooks.db.test.ts" }),
   ...route("api/databases/[id]/export", "GET", get((o) => `/api/databases/${o.db}/export?view=${o.view}`), pid("db")),
   ...route("api/databases/[id]/stream", "GET", get((o) => `/api/databases/${o.db}/stream`), pid("db")),
   ...route("api/databases/import", "POST", (o) => ({ path: `/api/databases/import?op=import&mode=existing&databaseId=${o.db}`, form: { file: ["zz.csv", "Name\nzz\n", "text/csv"], config: JSON.stringify({ mappings: [{ header: "Name", targetPropId: o.pTitle }] }) } })),
@@ -753,6 +783,8 @@ export const V1_CASES: Record<string, Case> = {
   ...v1("pages", "POST", () => "/api/v1/pages", (o) => ({ title: "ZZ api page", parentId: o.page, teamspaceId: o.ts })),
   ...v1("pages/[id]", "GET", (o) => `/api/v1/pages/${o.page}`, undefined, "page"),
   ...v1("pages/[id]/blocks", "POST", (o) => `/api/v1/pages/${o.page}/blocks`, () => ({ blocks: [{ type: "paragraph", text: "zz" }] }), "page"),
+  ...v1("pages/[id]/blocks", "PUT", (o) => `/api/v1/pages/${o.page}/blocks`, () => ({ blocks: [{ type: "paragraph", text: "zz" }], baseVersion: "0000000000000000" }), "page", { noControl: "the body is saved through the collab server" }),
+  ...v1("openapi.json", "GET", () => "/api/v1/openapi.json"),
   ...v1("pages/[id]/threads", "GET", (o) => `/api/v1/pages/${o.page}/threads`, undefined, "page"),
   ...v1("pages/[id]/threads", "POST", (o) => `/api/v1/pages/${o.page}/threads`, () => ({ text: "zz" }), "page"),
   ...v1("threads/[id]/comments", "POST", (o) => `/api/v1/threads/${o.thread}/comments?pageId=${o.page}`, (o) => ({ pageId: o.page, text: "zz" }), "thread"),
@@ -817,6 +849,7 @@ export const EXCEPTIONS: Record<string, string> = {
   "src/app/api/auth/google/route#GET": SIGN_IN,
   "src/app/api/auth/google/callback/route#GET": SIGN_IN,
   "src/app/api/connections/google/callback/route#GET": SIGN_IN,
+  "src/app/api/connectors/slack/callback/route#GET": SIGN_IN,
   "src/app/api/connections/microsoft/route#GET": SIGN_IN,
   "src/app/api/connections/microsoft/callback/route#GET": SIGN_IN,
   "src/app/api/connections/webex/route#GET": SIGN_IN,
