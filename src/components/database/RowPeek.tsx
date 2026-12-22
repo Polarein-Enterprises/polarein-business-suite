@@ -6,6 +6,7 @@
  * ↑/↓ (or j/k) step to the previous/next row of the view; the bar switches side peek / centre; "Open as page" goes to the full page. Property edits go through RowProps (setCell), whose refresh re-runs the
  * view behind; the title goes through `onTitle`, the view's optimistic edit.
  */
+import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
@@ -72,6 +73,7 @@ export function RowPeek({
   /** 7.4 Calendar: the one "Change date" button, the keyboard and phone path for a drag. Only passed when the person may change the row's date. */
   onChangeDate?: () => void;
 }) {
+  const t = useTranslations("database.rowPeek");
   const name = useMyName();
   const Shell = mode === "center" ? Dialog : Sheet;
   const at = rows?.findIndex((r) => r.id === row.id) ?? -1;
@@ -81,9 +83,9 @@ export function RowPeek({
     if (!onNav) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-      const t = e.target as HTMLElement | null;
+      const target = e.target as HTMLElement | null;
       // Typing in the title, a cell editor or the page body keeps its own arrow keys.
-      if (t?.closest("input, textarea, select, [contenteditable='true'], [role='listbox'], [role='menu']")) return;
+      if (target?.closest("input, textarea, select, [contenteditable='true'], [role='listbox'], [role='menu']")) return;
       const to = e.key === "ArrowUp" || e.key === "k" ? prev : e.key === "ArrowDown" || e.key === "j" ? next : null;
       if (!to) return;
       e.preventDefault();
@@ -101,27 +103,27 @@ export function RowPeek({
         <span className="flex items-center gap-1 pr-8 text-sm font-normal">
           {onNav && rows ? (
             <>
-              <button type="button" className={bar} disabled={!prev} onClick={() => prev && onNav(prev)} aria-label="Previous row" title="Previous row (↑)">
+              <button type="button" className={bar} disabled={!prev} onClick={() => prev && onNav(prev)} aria-label={t("previousRow")} title={t("previousRowKey")}>
                 <IconChevronUp size={15} />
               </button>
-              <button type="button" className={bar} disabled={!next} onClick={() => next && onNav(next)} aria-label="Next row" title="Next row (↓)">
+              <button type="button" className={bar} disabled={!next} onClick={() => next && onNav(next)} aria-label={t("nextRow")} title={t("nextRowKey")}>
                 <IconChevronDown size={15} />
               </button>
               <span className="mr-1 text-xs text-ink-4 tabular-nums">
-                {at + 1} of {Math.max(total ?? 0, rows.length)}
+                {t("position", { at: String(at + 1), total: String(Math.max(total ?? 0, rows.length)) })}
               </span>
             </>
           ) : null}
           <Link href={`/p/${row.id}`} className="flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-            <IconArrowUpRight size={14} /> Open as page
+            <IconArrowUpRight size={14} /> {t("openAsPage")}
           </Link>
           {onChangeDate ? (
             <button type="button" onClick={onChangeDate} className="flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-              <IconCalendar size={14} /> Change date
+              <IconCalendar size={14} /> {t("changeDate")}
             </button>
           ) : null}
           {onMode ? (
-            <span role="radiogroup" aria-label="Open rows in" className="ml-auto flex items-center rounded-sm border border-line p-0.5 max-sm:hidden">
+            <span role="radiogroup" aria-label={t("openRowsIn")} className="ml-auto flex items-center rounded-sm border border-line p-0.5 max-sm:hidden">
               {(["side", "center"] as const).map((m) => (
                 <button
                   key={m}
@@ -131,12 +133,12 @@ export function RowPeek({
                   onClick={() => onMode(m)}
                   className={cx("h-6 rounded-xs px-2 text-xs transition-colors", mode === m ? "bg-hover font-medium text-ink" : "text-ink-3 hover:text-ink")}
                 >
-                  {m === "side" ? "Side peek" : "Centre"}
+                  {m === "side" ? t("side") : t("centre")}
                 </button>
               ))}
               {/* Not a saved mode: it leaves the peek for the row's own page. */}
               <Link href={`/p/${row.id}`} className="grid h-6 place-items-center rounded-xs px-2 text-xs text-ink-3 transition-colors hover:text-ink">
-                Full page
+                {t("fullPage")}
               </Link>
             </span>
           ) : null}
@@ -153,9 +155,9 @@ export function RowPeek({
             readOnly={readOnly || !titleEditable(props)}
             onCommit={onTitle}
             mentionRow={row.id}
-            aria-label="Row title"
+            aria-label={t("rowTitle")}
             // A long title ends in an ellipsis; hovering shows all of it.
-            title={titleEditable(props) ? row.title || undefined : `${row.title} (comes from the table's title column or template)`}
+            title={titleEditable(props) ? row.title || undefined : t("titleFrom", { title: row.title })}
             className="h-11 w-full min-w-0 truncate bg-transparent text-2xl font-bold text-ink outline-none placeholder:text-ink-4 min-[640px]:text-3xl"
           />
           <RepeatMenu key={row.id} rowId={row.id} />

@@ -7,20 +7,21 @@
  * (on day N or the "2nd Tuesday") / quarters / years, a start, an optional end date or count, the due-date column,
  * what each copy is made from, and how many days ahead. Writes go through src/server/recurrence-actions.ts.
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useState, useTransition } from "react";
 import { getRepeat, setRepeat, skipNextRepeat, stopRepeat, type RepeatState } from "@/server/recurrence-actions";
-import { describeRule, FREQS, formatDay, nthOf, weekdayOf, type Freq, type Monthly, type ScheduleInput } from "@/lib/recurrence";
+import { describeRule, FREQS, nthOf, weekdayOf, type Freq, type Monthly, type ScheduleInput } from "@/lib/recurrence";
 import { Button, IconButton } from "@/components/ui/Button";
 import { DateField } from "@/components/ui/DatePicker";
 import { fieldClass, selectClass } from "@/components/ui/Input";
 import { Popover } from "@/components/ui/Popover";
 import { IconRefresh } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
 
-const UNITS: Record<Freq, [string, string]> = { day: ["day", "days"], week: ["week", "weeks"], month: ["month", "months"], quarter: ["quarter", "quarters"], year: ["year", "years"] };
-const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const WD_LONG = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const NTH = [[1, "1st"], [2, "2nd"], [3, "3rd"], [4, "4th"], [-1, "last"]] as const;
+const WD = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+const NTH = [[1, "first"], [2, "second"], [3, "third"], [4, "fourth"], [-1, "last"]] as const;
 
 const numClass = cx(fieldClass, "num h-8 w-16 border-line-input px-2 text-base");
 const label = "text-sm text-ink-3";
@@ -39,6 +40,9 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
   const [draft, setDraft] = useState<(ScheduleInput & { leadDays: number }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const tr = useTranslations("database.repeat");
+  const userLocale = useUserLocale();
+  const formatDay = (day: string) => formatDate(day, userLocale, { locale: "en-GB", timeZone: "UTC" });
 
   useEffect(() => {
     let live = true;
@@ -51,13 +55,13 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
   const tip = state.pausedReason
     ? state.pausedReason
     : repeating
-      ? `${state.summary}. ${state.next ? `Next: ${formatDay(state.next)}` : "No more copies"}`
-      : "Repeat…";
+      ? tr("tip", { summary: String(state.summary), next: state.next ? tr("next", { date: formatDay(state.next) }) : tr("noMore") })
+      : tr("repeatEllipsis");
 
   const act = (fn: () => Promise<{ ok: boolean; error?: string }>, close = false) =>
     start(async () => {
       const r = await fn();
-      if (!r.ok) return setError(r.error ?? "Something went wrong.");
+      if (!r.ok) return setError(r.error ?? tr("error"));
       setError(null);
       setState(await getRepeat(rowId));
       if (close) setOpen(false);
@@ -91,21 +95,21 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
     >
       {d && rule ? (
         <fieldset disabled={!state.canEdit || pending} className="flex flex-col gap-3">
-          <p className="text-md font-semibold text-ink">Repeat</p>
+          <p className="text-md font-semibold text-ink">{tr("repeat")}</p>
           {state.pausedReason ? <p className="text-sm text-danger-ink">{state.pausedReason}</p> : null}
           <div className="flex flex-wrap items-center gap-2">
-            <span className={label}>Every</span>
-            <input aria-label="Interval" type="number" min={1} max={366} value={rule.interval} onChange={(e) => setRule({ interval: Math.max(1, Math.floor(Number(e.target.value) || 1)) })} className={numClass} />
-            <select aria-label="Frequency" value={rule.freq} onChange={(e) => setRule({ freq: e.target.value as Freq, weekdays: undefined, monthly: undefined })} className={cx(selectClass, "w-auto")}>
+            <span className={label}>{tr("every")}</span>
+            <input aria-label={tr("interval")} type="number" min={1} max={366} value={rule.interval} onChange={(e) => setRule({ interval: Math.max(1, Math.floor(Number(e.target.value) || 1)) })} className={numClass} />
+            <select aria-label={tr("frequency")} value={rule.freq} onChange={(e) => setRule({ freq: e.target.value as Freq, weekdays: undefined, monthly: undefined })} className={cx(selectClass, "w-auto")}>
               {FREQS.map((f) => (
                 <option key={f} value={f}>
-                  {UNITS[f][rule.interval === 1 ? 0 : 1]}
+                  {tr(`unit.${f}`, { count: rule.interval })}
                 </option>
               ))}
             </select>
           </div>
           {rule.freq === "week" ? (
-            <div className="flex flex-wrap gap-1" role="group" aria-label="On weekdays">
+            <div className="flex flex-wrap gap-1" role="group" aria-label={tr("onWeekdays")}>
               {WD.map((w, i) => {
                 const days = rule.weekdays?.length ? rule.weekdays : [weekdayOf(d.start)];
                 const on = days.includes(i);
@@ -117,7 +121,7 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
                     onClick={() => setRule({ weekdays: on ? days.filter((x) => x !== i) : [...days, i].sort() })}
                     className={cx("h-7 rounded-sm px-2 text-sm font-medium transition-colors", on ? "bg-accent-soft text-accent-text" : "text-ink-3 hover:bg-hover hover:text-ink")}
                   >
-                    {w}
+                    {tr(`short.${w}`)}
                   </button>
                 );
               })}
@@ -127,9 +131,9 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
             <div className="flex flex-col gap-2">
               <label className="flex items-center gap-2">
                 <input type="radio" name="monthly" checked={monthly.by === "day"} onChange={() => setRule({ monthly: { by: "day", day: Number(d.start.slice(8, 10)) } })} />
-                <span className={label}>On day</span>
+                <span className={label}>{tr("onDay")}</span>
                 <input
-                  aria-label="Day of month"
+                  aria-label={tr("dayOfMonth")}
                   type="number"
                   min={1}
                   max={31}
@@ -141,18 +145,18 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
               </label>
               <label className="flex items-center gap-2">
                 <input type="radio" name="monthly" checked={monthly.by === "nth"} onChange={() => setRule({ monthly: { by: "nth", ...nthOf(d.start) } })} />
-                <span className={label}>On the</span>
-                <select aria-label="Which week" disabled={monthly.by !== "nth"} value={monthly.by === "nth" ? monthly.nth : nthOf(d.start).nth} onChange={(e) => monthly.by === "nth" && setRule({ monthly: { ...monthly, nth: Number(e.target.value) as 1 } })} className={cx(selectClass, "w-auto")}>
-                  {NTH.map(([n, t]) => (
+                <span className={label}>{tr("onThe")}</span>
+                <select aria-label={tr("whichWeek")} disabled={monthly.by !== "nth"} value={monthly.by === "nth" ? monthly.nth : nthOf(d.start).nth} onChange={(e) => monthly.by === "nth" && setRule({ monthly: { ...monthly, nth: Number(e.target.value) as 1 } })} className={cx(selectClass, "w-auto")}>
+                  {NTH.map(([n, key]) => (
                     <option key={n} value={n}>
-                      {t}
+                      {tr(`nth.${key}`)}
                     </option>
                   ))}
                 </select>
-                <select aria-label="Weekday" disabled={monthly.by !== "nth"} value={monthly.by === "nth" ? monthly.weekday : nthOf(d.start).weekday} onChange={(e) => monthly.by === "nth" && setRule({ monthly: { ...monthly, weekday: Number(e.target.value) } })} className={cx(selectClass, "w-auto")}>
-                  {WD_LONG.map((w, i) => (
+                <select aria-label={tr("weekday")} disabled={monthly.by !== "nth"} value={monthly.by === "nth" ? monthly.weekday : nthOf(d.start).weekday} onChange={(e) => monthly.by === "nth" && setRule({ monthly: { ...monthly, weekday: Number(e.target.value) } })} className={cx(selectClass, "w-auto")}>
+                  {WD.map((w, i) => (
                     <option key={w} value={i}>
-                      {w}
+                      {tr(`long.${w}`)}
                     </option>
                   ))}
                 </select>
@@ -160,72 +164,71 @@ export function RepeatMenu({ rowId }: { rowId: string }) {
             </div>
           ) : null}
           <div className="grid grid-cols-[7rem_1fr] items-center gap-x-3 gap-y-2">
-            <span className={label}>Starts</span>
-            <DateField label="Start date" value={d.start} onChange={(v) => v && set({ start: v.slice(0, 10) })} className={cx(selectClass, "w-full text-left")}>
+            <span className={label}>{tr("starts")}</span>
+            <DateField label={tr("startDate")} value={d.start} onChange={(v) => v && set({ start: v.slice(0, 10) })} className={cx(selectClass, "w-full text-left")}>
               {formatDay(d.start)}
             </DateField>
-            <span className={label}>Ends</span>
+            <span className={label}>{tr("ends")}</span>
             <div className="flex items-center gap-2">
-              <select aria-label="Ends" value={ends} onChange={(e) => set(e.target.value === "on" ? { end: d.start, count: null } : e.target.value === "after" ? { end: null, count: 10 } : { end: null, count: null })} className={cx(selectClass, "w-auto")}>
-                <option value="never">Never</option>
-                <option value="on">On date</option>
-                <option value="after">After</option>
+              <select aria-label={tr("ends")} value={ends} onChange={(e) => set(e.target.value === "on" ? { end: d.start, count: null } : e.target.value === "after" ? { end: null, count: 10 } : { end: null, count: null })} className={cx(selectClass, "w-auto")}>
+                <option value="never">{tr("never")}</option>
+                <option value="on">{tr("onDate")}</option>
+                <option value="after">{tr("after")}</option>
               </select>
               {ends === "on" ? (
-                <DateField label="End date" value={d.end ?? null} onChange={(v) => set({ end: v ? v.slice(0, 10) : null })} className={cx(selectClass, "w-auto text-left")}>
+                <DateField label={tr("endDate")} value={d.end ?? null} onChange={(v) => set({ end: v ? v.slice(0, 10) : null })} className={cx(selectClass, "w-auto text-left")}>
                   {formatDay(d.end!)}
                 </DateField>
               ) : null}
               {ends === "after" ? (
                 <>
-                  <input aria-label="Number of copies" type="number" min={1} max={1000} value={d.count ?? 1} onChange={(e) => set({ count: Math.max(1, Math.floor(Number(e.target.value) || 1)) })} className={numClass} />
-                  <span className={label}>times</span>
+                  <input aria-label={tr("copies")} type="number" min={1} max={1000} value={d.count ?? 1} onChange={(e) => set({ count: Math.max(1, Math.floor(Number(e.target.value) || 1)) })} className={numClass} />
+                  <span className={label}>{tr("times")}</span>
                 </>
               ) : null}
             </div>
-            <span className={label}>Due date</span>
-            <select aria-label="Due date column" value={d.datePropId ?? ""} onChange={(e) => set({ datePropId: e.target.value || null })} className={selectClass}>
-              <option value="">None</option>
+            <span className={label}>{tr("dueDate")}</span>
+            <select aria-label={tr("dueDateColumn")} value={d.datePropId ?? ""} onChange={(e) => set({ datePropId: e.target.value || null })} className={selectClass}>
+              <option value="">{tr("none")}</option>
               {state.dateProps.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
               ))}
             </select>
-            <span className={label}>Copy from</span>
-            <select aria-label="Copy from" value={d.templateId ?? ""} onChange={(e) => set({ templateId: e.target.value || null })} className={selectClass}>
-              <option value="">This row</option>
+            <span className={label}>{tr("copyFrom")}</span>
+            <select aria-label={tr("copyFrom")} value={d.templateId ?? ""} onChange={(e) => set({ templateId: e.target.value || null })} className={selectClass}>
+              <option value="">{tr("thisRow")}</option>
               {state.templates.map((t) => (
                 <option key={t.id} value={t.id}>
-                  Template: {t.name}
+                  {tr("template", { name: t.name })}
                 </option>
               ))}
             </select>
-            <span className={label}>Create</span>
+            <span className={label}>{tr("create")}</span>
             <div className="flex items-center gap-2">
-              <input aria-label="Days before the due date" type="number" min={0} max={365} value={d.leadDays} onChange={(e) => set({ leadDays: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} className={numClass} />
-              <span className={label}>days before it&apos;s due</span>
+              <input aria-label={tr("daysBefore")} type="number" min={0} max={365} value={d.leadDays} onChange={(e) => set({ leadDays: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} className={numClass} />
+              <span className={label}>{tr("daysBeforeDue")}</span>
             </div>
           </div>
           <p className="text-sm text-ink-2">
-            {describeRule(rule, d.start)}
-            {state.next ? `. Next copy: ${formatDay(state.next)}` : ""}
+            {state.next ? tr("summaryNext", { summary: describeRule(rule, d.start), date: formatDay(state.next) }) : describeRule(rule, d.start)}
           </p>
-          <p className="text-xs text-ink-3">Copies keep the owner and sub-items. Changes apply to future copies only.</p>
+          <p className="text-xs text-ink-3">{tr("keeps")}</p>
           {error ? <p className="text-sm text-danger-ink">{error}</p> : null}
           {state.canEdit ? (
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="primary" size="sm" onClick={() => act(() => setRepeat(rowId, d), true)}>
-                {repeating ? "Save" : "Start repeating"}
+                {repeating ? tr("save") : tr("start")}
               </Button>
               {repeating && state.next ? (
                 <Button variant="secondary" size="sm" onClick={() => act(() => skipNextRepeat(rowId))}>
-                  Skip next
+                  {tr("skip")}
                 </Button>
               ) : null}
               {repeating ? (
                 <Button variant="ghost" size="sm" className="ml-auto" onClick={() => act(() => stopRepeat(rowId), true)}>
-                  Stop repeating
+                  {tr("stop")}
                 </Button>
               ) : null}
             </div>
