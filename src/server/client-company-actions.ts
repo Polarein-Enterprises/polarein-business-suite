@@ -82,8 +82,8 @@ export async function deleteClientCompany(companyId: string) {
     await db.transaction(async (tx) => {
       const [c] = await tx.select({ name: clientCompanies.name }).from(clientCompanies).where(and(eq(clientCompanies.id, id), eq(clientCompanies.workspaceId, user.workspaceId))).for("update");
       if (!c) throw new AppError("NOT_FOUND", GONE);
-      const [still] = await tx.select({ id: users.id }).from(users).where(and(eq(users.clientCompanyId, id), isNull(users.removedAt))).limit(1);
-      if (still) throw new AppError("VALIDATION", "This company still has clients. Move or remove them first.");
+      const [still] = await tx.select({ id: users.id }).from(users).where(eq(users.clientCompanyId, id)).limit(1); // removed clients count too: the company link would drop them to plain guests
+      if (still) throw new AppError("VALIDATION", "This company still has clients, including removed ones. Move them first.");
       await tx.delete(clientCompanies).where(eq(clientCompanies.id, id));
       await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: label(user), action: "client.company.delete", targetType: "client_company", targetId: id, targetLabel: c.name });
     });

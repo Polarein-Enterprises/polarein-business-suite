@@ -62,9 +62,19 @@ export async function accessNow(sql: Sql, userId: string, pageId: string): Promi
 export async function recheck(sql: Sql, conns: Conn[], cap = 500): Promise<Map<Conn, Decision>> {
   const out = new Map<Conn, Decision>();
   const cache = new Map<string, Awaited<ReturnType<typeof accessNow>> | null>();
+  const clientOf = new Map<string, boolean>();
   let lookups = 0;
   for (const c of conns) {
     if (c.service || !UUID.test(c.userId) || !UUID.test(c.pageId)) continue;
+    // A member document (its name is the bare page id) is never open to a client: someone made a client since they connected.
+    if (!clientOf.has(c.userId)) {
+      const [u] = await sql<{ role: string; client_company_id: string | null }[]>`select role, client_company_id from users where id = ${c.userId}`.catch(() => []);
+      clientOf.set(c.userId, u?.role === "guest" && u.client_company_id !== null);
+    }
+    if (clientOf.get(c.userId)) {
+      out.set(c, "close");
+      continue;
+    }
     const key = `${c.userId}:${c.pageId}`;
     if (!cache.has(key)) {
       if (lookups++ >= cap) continue; // the next tick takes the rest

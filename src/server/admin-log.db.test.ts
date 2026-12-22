@@ -87,7 +87,7 @@ test("admin log: same-transaction writes, append-only, labels, filters, paging, 
     assert.match(res.headers.get("content-disposition") ?? "", /^attachment; filename="admin-log-/);
     const text = await res.text();
     const lines = text.trim().split("\r\n");
-    assert.equal(lines.length, 57); // header + 56 rows
+    assert.equal(lines.length, 58); // header + 56 rows + the export's own line (written before the stream starts)
     assert.ok(text.includes(`"'=HYPERLINK(""x"")"`));
     assert.ok(!text.includes("sekret") && !text.includes("Theirs"));
     const exported = await db.select().from(auditLog).where(eq(auditLog.action, "log.exported"));

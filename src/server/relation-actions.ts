@@ -16,6 +16,8 @@ import { nextRowNumbers, recompute } from "./table-engine";
 import { getVisibleProps } from "./databases";
 import { AppError, lastSiblingPosition, requirePage, requireUnlockedSchema } from "./pages";
 import { OBJECT_KINDS } from "@/lib/object-links";
+import { hiddenPropIds } from "./hidden-props";
+import { refuseHidden } from "./prop-access";
 import { kindsOf, searchObjects, setObjectLinks } from "./object-links";
 import { listViewableDatabases, onlyViewable, searchLinkableRows, setRowLinks, viewableRowIds } from "./relations";
 import { getCurrentUser } from "./session";
@@ -49,6 +51,7 @@ export async function setRelationLinks(rowId: string, propId: string, targetRowI
     const targets = z.array(uuid).max(500).parse(targetRowIds);
     const [prop] = await db.select().from(databaseProps).where(eq(databaseProps.id, pId));
     if (!prop || prop.type !== "relation") throw new AppError("NOT_FOUND", "That relation column no longer exists.");
+    await refuseHidden(user, prop); // 7.6 AC-25
     const database = await requirePage(user, prop.databasePageId, "edit");
     if (database.deletedAt) throw new AppError("CONFLICT", "Restore this table from Trash to edit it.");
     const [row] = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, rId), eq(pages.parentId, database.id)));
@@ -109,6 +112,7 @@ export async function pasteRelationLinks(databaseId: string, input: z.input<type
       const allowed = await viewableRowIds(user, table ? [table, ...found] : found);
       targets.set(t, { name: table && allowed.has(table.id) ? table.title || "Untitled" : "the related table", rows: found.filter((r) => allowed.has(r.id)) });
     }
+    for (const id of await hiddenPropIds(user, database.id)) props.delete(id); // 7.6 AC-25: a hidden column answers as gone
     const rejected: { rowId: string; propId: string; error: string }[] = [];
     const ok: { rowId: string; prop: Prop; ids: string[] }[] = [];
     for (const c of cells) {
@@ -151,6 +155,7 @@ export async function createLinkedRow(rowId: string, propId: string, title: stri
     const name = z.string().trim().min(1, "Type a title for the new row.").max(500).parse(title);
     const [prop] = await db.select().from(databaseProps).where(eq(databaseProps.id, pId));
     if (!prop || prop.type !== "relation") throw new AppError("NOT_FOUND", "That relation column no longer exists.");
+    await refuseHidden(user, prop); // 7.6 AC-25
     const database = await requirePage(user, prop.databasePageId, "edit");
     if (database.deletedAt) throw new AppError("CONFLICT", "Restore this table from Trash to edit it.");
     const targetId = (prop.config as PropConfig)?.relation?.databaseId;

@@ -7,7 +7,8 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "./db";
-import { getPage, getSidebar } from "./pages";
+import { isClient } from "@/lib/access";
+import { getPage, getSidebar, pageLevels } from "./pages";
 import { getCurrentUser } from "./session";
 
 /**
@@ -38,7 +39,7 @@ export async function getPageTitles(ids: string[]) {
 export async function listNotifications() {
   const user = await getCurrentUser();
   const n = schema.notifications;
-  return db
+  const rows = await db
     .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: n.pageId, pageTitle: schema.pages.title, pageIcon: schema.pages.iconEmoji, actorId: n.actorId, actorName: schema.users.name, detail: n.detail })
     .from(n)
     .innerJoin(schema.pages, eq(schema.pages.id, n.pageId))
@@ -46,6 +47,12 @@ export async function listNotifications() {
     .where(and(eq(n.userId, user.id), isNull(schema.pages.deletedAt)))
     .orderBy(desc(n.createdAt))
     .limit(200);
+  if (!isClient(user)) return rows;
+  // 7.6: a client keeps only the items whose page they can still open (a share may have ended since). One batched check.
+  const ids = [...new Set(rows.map((r) => r.pageId))];
+  const pg = ids.length ? await db.select({ id: schema.pages.id, parentId: schema.pages.parentId, teamspaceId: schema.pages.teamspaceId, ownerId: schema.pages.ownerId, kind: schema.pages.kind, accessRestricted: schema.pages.accessRestricted }).from(schema.pages).where(inArray(schema.pages.id, ids)) : [];
+  const levels = await pageLevels(user, pg);
+  return rows.filter((r) => levels.get(r.pageId));
 }
 
 const ids = z.array(z.uuid()).max(500);

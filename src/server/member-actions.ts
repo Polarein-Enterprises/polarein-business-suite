@@ -31,7 +31,7 @@ export async function setTeamspaceMember(teamspaceId: string, userId: string, pa
     const v = input.parse({ teamspaceId, userId, patch });
     await requireTeamspace(user, v.teamspaceId, "view");
     // Roles are the teamspace's people settings: its owners and organisation owners/admins (passed on as "owner").
-    if (v.patch.role !== undefined) await requireTeamspaceManager(user, v.teamspaceId);
+    if (v.patch.role !== undefined) await requireTeamspaceManager(user, v.teamspaceId, true);
     await db.transaction(async (tx) => {
       // Lock the teamspace's rows so two demotions at once can't leave it without an owner.
       const rows = await tx.select({ userId: teamspaceMembers.userId, role: teamspaceMembers.role }).from(teamspaceMembers).where(eq(teamspaceMembers.teamspaceId, v.teamspaceId)).for("update");

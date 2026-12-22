@@ -146,7 +146,7 @@ export async function resolveTeamspaceRequest(requestId: string, grant: boolean)
         .innerJoin(teamspaces, eq(teamspaces.id, teamspaceJoinRequests.teamspaceId))
         .where(and(eq(teamspaceJoinRequests.id, rid), eq(teamspaces.workspaceId, user.workspaceId)))
         .for("update", { of: teamspaceJoinRequests });
-      if (!req || (await manageTeamspaceError(user, req.teamspaceId, tx))) throw new AppError("NOT_FOUND", "That request is gone.");
+      if (!req || (await manageTeamspaceError(user, req.teamspaceId, tx, true))) throw new AppError("NOT_FOUND", "That request is gone.");
       if (req.status !== "pending") throw new AppError("CONFLICT", "That request was already answered.");
       if (g) {
         const [p] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, req.userId), eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt), sql`${users.role} <> 'guest'`));

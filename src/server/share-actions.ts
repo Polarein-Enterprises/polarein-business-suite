@@ -4,6 +4,7 @@
  * writes for people at Can comment, and comments from public-link visitors. Only Full access can share.
  * Every sharing change writes an audit_log row.
  */
+import { hasUnsafeLink } from "@/lib/safe-url";
 import { DefaultThreadStoreAuth } from "@blocknote/core/comments";
 import { YjsThreadStore } from "@blocknote/core/yjs";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -516,7 +517,7 @@ export async function collabToken(pageId: string): Promise<TokenReply> {
  * Block comments from comment-level people anchor by block id in thread metadata (no text mark, since a mark
  * is a body edit).
  */
-const body = z.array(z.any()).min(1).max(100).refine((b) => JSON.stringify(b).length <= 20_000, "That comment is too long.");
+const body = z.array(z.any()).min(1).max(100).refine((b) => JSON.stringify(b).length <= 20_000, "That comment is too long.").refine((b) => !hasUnsafeLink(b), "That comment has a link that isn't allowed.");
 const meta = z.object({ page: z.literal(true).optional(), blockId: z.string().max(64).optional(), quote: z.string().max(200).optional() }).strict().optional();
 const ids = { threadId: z.string().max(64), commentId: z.string().max(64) };
 const op = z.discriminatedUnion("op", [

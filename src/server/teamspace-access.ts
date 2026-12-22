@@ -31,8 +31,12 @@ export async function createTeamspaceError(user: Who, q: Q = db) {
   return (await hasCapability(user, "create_teamspaces", q)) ? null : "Only organisation owners and admins can create teamspaces here.";
 }
 
-/** Why this person can't change the teamspace's settings and people, or null (teamspace owners and organisation owners/admins can). */
-export async function manageTeamspaceError(user: Who, teamspaceId: string, q: Q = db) {
+/**
+ * Why this person can't change the teamspace, or null. Teamspace owners and organisation owners/admins can. A Member's
+ * custom role (manage_teamspace_settings) counts for SETTINGS only; `people` (adding, removing or re-roling people,
+ * answering join requests) keeps the old gate, so a role can't be used to join a private teamspace.
+ */
+export async function manageTeamspaceError(user: Who, teamspaceId: string, q: Q = db, people = false) {
   const [t] = await q
     .select({ role: teamspaceMembers.role })
     .from(teamspaces)
@@ -40,6 +44,7 @@ export async function manageTeamspaceError(user: Who, teamspaceId: string, q: Q 
     .where(and(eq(teamspaces.id, teamspaceId), eq(teamspaces.workspaceId, user.workspaceId)));
   if (!t) return "That teamspace doesn't exist.";
   if (canManageTeamspace(user.role, t.role)) return null;
+  if (people) return MANAGE_TEAMSPACE_ONLY;
   return (await hasCapability(user, "manage_teamspace_settings", q)) ? null : MANAGE_TEAMSPACE_ONLY; // 7.6 AC-20: a Member's custom role adds this
 }
 

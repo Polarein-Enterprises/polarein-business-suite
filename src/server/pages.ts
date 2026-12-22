@@ -271,8 +271,8 @@ export async function requireTeamspace(user: CurrentUser, teamspaceId: string, n
 }
 
 /** Settings and people of a teamspace: its owners and organisation owners/admins only (src/server/teamspace-access.ts). */
-export async function requireTeamspaceManager(user: CurrentUser, teamspaceId: string) {
-  const err = await manageTeamspaceError(user, teamspaceId);
+export async function requireTeamspaceManager(user: CurrentUser, teamspaceId: string, people = false) {
+  const err = await manageTeamspaceError(user, teamspaceId, undefined, people);
   if (err) throw new AppError("FORBIDDEN", err);
 }
 
@@ -450,6 +450,8 @@ export async function getPersonProfile(user: CurrentUser, personId: string) {
     .from(users)
     .where(and(eq(users.id, personId), eq(users.workspaceId, user.workspaceId)));
   if (!person) return null;
+  // 7.6: a guest or client sees a name only: no job title, employee id, shared teamspaces or recent pages.
+  if (user.role === "guest") return { person: { ...person, email: null, jobTitle: null, employeeId: null }, teamspaces: [], recent: [] };
   const tsIds = await myTeamspaceIds(user);
   const [memberships, recent] = await Promise.all([
     tsIds.length

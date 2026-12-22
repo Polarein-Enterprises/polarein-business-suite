@@ -33,3 +33,10 @@ export function safeMediaUrl(url: unknown): string | undefined {
 
 /** Only our own file route may go in a frame: same origin, content-checked by the file route (see src/app/api/files/[id]/route.ts). */
 export const isOwnFileUrl = (url: unknown): url is string => typeof url === "string" && OWN_FILE.test(url.trim());
+
+/** True if any `href` anywhere in this JSON (a comment body's inline content) fails safeHref. Comment bodies are refused when it is. */
+export function hasUnsafeLink(node: unknown, depth = 0): boolean {
+  if (depth > 20 || node === null || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some((n) => hasUnsafeLink(n, depth + 1));
+  return Object.entries(node).some(([k, v]) => (k === "href" ? safeHref(v) === undefined : hasUnsafeLink(v, depth + 1)));
+}

@@ -5,7 +5,7 @@
  */
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
-import { ORG_ROLES, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org";
+import { canManageOrg, ORG_ROLES, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org";
 import { MAX_INVITES, type InviteResult } from "@/lib/org-invite";
 import { readSecurity } from "@/lib/org-security";
 import { isIconEmojiValue } from "@/lib/teamspace-icon";
@@ -19,7 +19,7 @@ import { AppError } from "./pages";
 import { getCurrentUser } from "./session";
 import { handleUserRemoved } from "./user-removed";
 
-const { users, workspaces, teams, teamMembers, teamspaces, auditLog } = schema;
+const { users, workspaces, teams, teamMembers, teamspaces, auditLog, pageShares } = schema;
 export type { OrgResult } from "./org-run";
 
 /* Members ------------------------------------------------------------------------------------------------------ */
@@ -99,6 +99,11 @@ async function changeMember(userId: string, change: Change) {
       await tx.delete(teamMembers).where(eq(teamMembers.userId, id));
       await tx.execute(sql`delete from teamspace_members m where m.user_id = ${id} and not (m.role = 'owner' and (select count(*) from teamspace_members o where o.teamspace_id = m.teamspace_id and o.role = 'owner') = 1)`);
     } else await tx.update(users).set({ role: change, customRoleId: null }).where(eq(users.id, id)); // a custom role is for Members only
+    // A new guest leaves every members team: a team share would otherwise keep reaching them at the team's level, not the guest cap.
+    if (change === "guest" && target.role !== "guest") {
+      const left = await tx.delete(teamMembers).where(and(eq(teamMembers.userId, id), inArray(teamMembers.teamId, tx.select({ id: teams.id }).from(teams).where(and(eq(teams.workspaceId, user.workspaceId), eq(teams.kind, "members")))))).returning({ teamId: teamMembers.teamId });
+      if (left.length) await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: "org.member.teams_left", targetType: "user", targetId: id, targetLabel: target.name, detail: { teams: left.length } });
+    }
     // Reactivated, or a guest made a member: into every default teamspace (joinDefaultTeamspaces skips guests).
     if (change === "activate" || (target.role === "guest" && change !== "guest")) await joinDefaultTeamspaces(user.workspaceId, [id], tx);
     await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "org.member", detail: { userId: id, change } });
@@ -158,6 +163,12 @@ export async function saveTeam(input: z.input<typeof teamSchema>) {
       if (teamId) {
         const [t] = await tx.update(teams).set(values).where(and(eq(teams.id, teamId), eq(teams.workspaceId, user.workspaceId))).returning({ id: teams.id });
         if (!t) throw new AppError("NOT_FOUND", "This team doesn't exist any more.");
+        // A team that holds an Edit or Full page share carries that access to its members: only an owner or admin changes who is in it (else manage_teams could add oneself).
+        const cur = (await tx.select({ id: teamMembers.userId }).from(teamMembers).where(eq(teamMembers.teamId, teamId))).map((r) => r.id);
+        if (!canManageOrg(user.role) && (cur.length !== ids.length || ids.some((i) => !cur.includes(i)))) {
+          const [grant] = await tx.select({ id: pageShares.id }).from(pageShares).where(and(eq(pageShares.teamId, teamId), inArray(pageShares.level, ["edit", "full"]))).limit(1);
+          if (grant) throw new AppError("FORBIDDEN", "This team has access to pages. Only organisation owners and admins can change who is in it.");
+        }
         await tx.delete(teamMembers).where(eq(teamMembers.teamId, teamId));
       } else [{ id: teamId }] = await tx.insert(teams).values({ ...values, workspaceId: user.workspaceId }).returning({ id: teams.id });
       if (ids.length) await tx.insert(teamMembers).values(ids.map((userId) => ({ teamId: teamId!, userId })));

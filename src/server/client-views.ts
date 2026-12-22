@@ -10,6 +10,7 @@ import "server-only";
  */
 import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { isClient } from "@/lib/access";
+import { canShareWithClients } from "@/lib/org-security";
 import { csvCell, BOM } from "@/lib/csv";
 import { approvalState } from "@/lib/props/more";
 import type { Prop, PropOption } from "@/lib/props/types";
@@ -18,6 +19,7 @@ import { defaultSpec, isGroup, kindOf, NO_VALUE, opsFor, readViewSpec, validateV
 import { writeAudit } from "./audit";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
+import { orgSecurity } from "./org-security";
 import { hiddenPropIds } from "./hidden-props";
 import { AppError, requirePage } from "./pages";
 import { recompute } from "./table-engine";
@@ -115,8 +117,14 @@ async function assertClientPrincipal(user: CurrentUser, p: { userId?: string | n
   }
 }
 
+/** Sharing a view with clients follows the same policy as sharing a page (Settings ▸ Security). */
+async function requireClientSharing(user: CurrentUser) {
+  if (!canShareWithClients(await orgSecurity(user.workspaceId), user.role)) throw new AppError("FORBIDDEN", "Your organisation doesn't let you share with guests (Settings ▸ Security).");
+}
+
 export async function shareViewWithClient(user: CurrentUser, viewId: string, who: { userId?: string | null; teamId?: string | null }, scope: ScopeInput, expiresAt?: Date | null) {
   const { view, database } = await requireShareableView(user, viewId);
+  await requireClientSharing(user);
   await assertClientPrincipal(user, who);
   if (expiresAt && expiresAt.getTime() <= Date.now()) throw new AppError("VALIDATION", "Pick an end date in the future.");
   const props = await getProps(database.id);
@@ -133,6 +141,7 @@ export async function shareViewWithClient(user: CurrentUser, viewId: string, who
 
 export async function updateClientViewScope(user: CurrentUser, viewShareId: string, patch: Partial<ScopeInput> & { expiresAt?: Date | null }) {
   const { share, view, database } = await requireManagedShare(user, viewShareId);
+  await requireClientSharing(user);
   const [cur] = await db.select().from(clientViewScopes).where(eq(clientViewScopes.viewShareId, share.id));
   if (!cur) throw new AppError("NOT_FOUND", "That share has no scope.");
   const props = await getProps(database.id);

@@ -7,6 +7,7 @@ import "server-only";
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { generateNKeysBetween } from "fractional-indexing";
+import { isClient } from "@/lib/access";
 import { OBJECT_KINDS, pageObjectKind, parseKinds, type ObjectKind } from "@/lib/object-links";
 import type { Prop } from "@/lib/props/types";
 import { db, schema } from "./db";
@@ -34,7 +35,10 @@ export async function searchObjects(
   cursor = 0,
   exclude?: { rowId: string; propId: string },
 ): Promise<{ items: ObjectHit[]; next: number | null }> {
-  const want = kinds.length ? kinds : [...OBJECT_KINDS];
+  // 7.6: a client never lists people or teamspaces.
+  const allowed: readonly ObjectKind[] = isClient(user) ? OBJECT_KINDS.filter((k) => k !== "person" && k !== "teamspace") : OBJECT_KINDS;
+  const want = (kinds.length ? kinds : [...OBJECT_KINDS]).filter((k) => allowed.includes(k));
+  if (!want.length) return { items: [], next: null };
   const q = query.trim();
   const pattern = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const ts = await myTeamspaceIds(user);
@@ -56,8 +60,8 @@ export async function searchObjects(
         ${exclude ? sql`and not exists (select 1 from object_links o where o.prop_id = ${exclude.propId} and o.from_row_id = ${exclude.rowId} and o.teamspace_id = t.id)` : sql``}`);
   if (want.includes("person"))
     parts.push(sql`
-      select 'person' as kind, u.id::text as id, u.name as title, null as icon, null as icon_url, u.email as hint, u.created_at as at
-      from users u where u.workspace_id = ${user.workspaceId} and u.active and (${q === ""} or u.name ilike ${pattern} or u.email ilike ${pattern})
+      select 'person' as kind, u.id::text as id, u.name as title, null as icon, null as icon_url, ${user.role === "guest" ? sql`null` : sql`u.email`} as hint, u.created_at as at
+      from users u where u.workspace_id = ${user.workspaceId} and u.active and (${q === ""} or u.name ilike ${pattern} ${user.role === "guest" ? sql`` : sql`or u.email ilike ${pattern}`})
         ${exclude ? sql`and not exists (select 1 from object_links o where o.prop_id = ${exclude.propId} and o.from_row_id = ${exclude.rowId} and o.user_id = u.id)` : sql``}`);
   if (!parts.length) return { items: [], next: null };
   const raw = [

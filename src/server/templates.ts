@@ -6,6 +6,7 @@
  */
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
+import { isClient } from "@/lib/access";
 import { BUILTIN_TEMPLATES } from "@/lib/db-templates";
 import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { describeBlocks } from "@/lib/components";
@@ -49,6 +50,7 @@ async function previewOf(state: Uint8Array | null) {
 
 export async function listAllTemplates(): Promise<TemplateRow[]> {
   const user = await getCurrentUser();
+  if (isClient(user)) return []; // 7.6: workspace templates are staff content
   const { pages: pageRows, tables: tableRows, components: componentRows } = await workspaceTemplates(user.workspaceId);
   const base = { builtin: false, subpages: 0 } as const;
   const savedPages = await Promise.all(
@@ -127,6 +129,7 @@ export type TemplatePreview = { html: string } | { columns: { name: string; type
 /** Read-only preview for the side sheet: a page body as HTML, or a table's columns and saved row titles. */
 export async function previewTemplate(kind: TemplateRow["kind"], id: string): Promise<TemplatePreview | null> {
   const user = await getCurrentUser();
+  if (isClient(user)) return null;
   if (kind === "component") {
     if (!z.uuid().safeParse(id).success) return null;
     const t = (await workspaceTemplates(user.workspaceId)).components.find((c) => c.id === id);

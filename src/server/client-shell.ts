@@ -11,6 +11,7 @@ import { deriveClientState, needsOf } from "@/lib/client-doc";
 import { db, schema } from "./db";
 import type { CurrentUser } from "./session";
 
+const NIL = "00000000-0000-0000-0000-000000000000";
 const { pageShares, pages, users, teamMembers, viewShares, clientViewScopes, databaseViews } = schema;
 
 export type ClientNav = {
@@ -64,9 +65,21 @@ export async function listClientNav(user: CurrentUser): Promise<ClientNav> {
   return { pages: out, views: vshares.map((v) => ({ id: v.id, label: `${v.table || "Untitled"} · ${v.view}`, sharedAt: v.at.toISOString() })) };
 }
 
-/** The sidebar a client gets: nothing from the member sidebar except a names-only list of colleagues for comment authors. */
+/**
+ * The names a client's comment panel can resolve: themselves, whoever shared with them, and the authors of the comment threads on the
+ * pages they can open (read from each page's document, as clientMayOpenFile does). Never the whole staff list.
+ */
 export async function clientPeople(user: CurrentUser) {
-  const rows = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), or(eq(users.id, user.id), isNull(users.clientCompanyId))));
+  const nav = await listClientNav(user);
+  const teamIds = (await db.select({ id: teamMembers.teamId }).from(teamMembers).where(eq(teamMembers.userId, user.id))).map((t) => t.id);
+  const sharers = await db
+    .select({ by: pageShares.createdBy })
+    .from(pageShares)
+    .where(and(or(eq(pageShares.userId, user.id), teamIds.length ? inArray(pageShares.teamId, teamIds) : undefined), inArray(pageShares.pageId, nav.pages.map((p) => p.id).concat(NIL))));
+  const docs = nav.pages.length ? await db.select({ state: schema.pageDocs.state }).from(schema.pageDocs).where(inArray(schema.pageDocs.pageId, nav.pages.map((p) => p.id))) : [];
+  const ids = new Set<string>([user.id, ...sharers.map((s) => s.by)]);
+  for (const d of docs) if (d.state?.length) for (const a of needsOf(d.state).authors) if (/^[0-9a-f-]{36}$/.test(a)) ids.add(a);
+  const rows = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), inArray(users.id, [...ids])));
   return rows.map((r) => ({ id: r.id, name: r.name }));
 }
 
