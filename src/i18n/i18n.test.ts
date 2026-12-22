@@ -105,7 +105,10 @@ test("english forms match the inventory's way of writing", () => {
   const forms = englishForms("Read <link>the guide</link> for {name}");
   for (const s of ["Read the guide for {}", "Read", "the guide", "for"]) assert.ok(forms.has(s), s);
   const plural = englishForms("{n, plural, one {{n} row} other {{n} rows}}");
-  for (const s of ["{} row", "{} rows", "rows"]) assert.ok(plural.has(s), s);
+  for (const s of ["{} row", "{} rows", "rows", "{} row{}"]) assert.ok(plural.has(s), s);
+  const moved = englishForms("Moved {n, plural, one {{n} row} other {{n} rows}} to Trash");
+  for (const s of ["Moved {} {} to Trash", "Moved {} row{} to Trash"]) assert.ok(moved.has(s), s);
+  assert.equal(moved.has("Removed {} {} to Trash"), false);
 });
 
 test("i18n-add starts a language from English and never overwrites", () => {

@@ -119,6 +119,19 @@ function placeholders(list: Node[], into = new Map<string, string>()) {
 
 const tidy = (s: string) => s.replace(/\s+/g, " ").trim();
 
+/** How code wrote a plural before it was a message: `row${n === 1 ? "" : "s"}` and `${n === 1 ? "row" : "rows"}`. */
+function pluralHoles(forms: string[]): string[] {
+  const [a, ...rest] = forms;
+  return rest.flatMap((b) => {
+    let from = 0;
+    while (from < a.length && a[from] === b[from]) from++;
+    let end = 0;
+    while (end < Math.min(a.length, b.length) - from && a.at(-1 - end) === b.at(-1 - end)) end++;
+    const [head, tail] = [a.slice(0, from), end ? a.slice(-end) : ""];
+    return [`${head}{}${tail}`, `${head.replace(/\S+$/, "")}{}${tail.replace(/^\S+/, "")}`];
+  });
+}
+
 /** Every literal form of a message, as messages/inventory.json writes strings: {} for a value, plus the pieces around values and tags. */
 export function englishForms(message: string): Set<string> {
   const pieces = new Set<string>();
@@ -138,6 +151,7 @@ export function englishForms(message: string): Set<string> {
       } else {
         cut();
         part = "tag" in n ? whole(n.children) : n.branches ? n.branches.flatMap(whole) : ["{}"];
+        if (!("tag" in n) && n.branches) part.push(...pluralHoles(part));
       }
       out = out.flatMap((o) => part.map((p) => o + p));
     }

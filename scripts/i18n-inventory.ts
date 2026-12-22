@@ -80,7 +80,9 @@ export function inventory(root = process.cwd()): Record<string, string[]> {
   return out;
 }
 
-const holes = (s: string) => tidy(s).replace(/\{[^{}]*\}/g, "{}");
+/** JSX entities the inventory holds as written. */
+const ENTITY: Record<string, string> = { amp: "&", apos: "'", ldquo: "“", rdquo: "”", rsquo: "’" };
+const holes = (s: string) => tidy(s.replace(/&(amp|apos|ldquo|rdquo|rsquo);/g, (_, e: string) => ENTITY[e])).replace(/\{[^{}]*\}/g, "{}");
 function messages(dir: string): string[] {
   if (!existsSync(dir)) return [];
   const leaves = (v: unknown): string[] => (typeof v === "string" ? [...englishForms(v)].map(holes) : v && typeof v === "object" ? Object.values(v).flatMap(leaves) : []);
