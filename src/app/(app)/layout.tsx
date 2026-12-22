@@ -1,5 +1,7 @@
 import { Shell } from "@/components/shell/Shell";
 import { getSidebar } from "@/server/pages";
+import { recentItems } from "@/server/workspace";
+import { readSections, SECTIONS_KEY } from "@/lib/sidebar-prefs";
 import { connection } from "next/server";
 import { getBaseUser, getCurrentUser, getSignedInEmail, getViewAs, getWorkspace } from "@/server/session";
 import { organisationCreation } from "@/server/org-security";
@@ -35,7 +37,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   await connection();
   const user = await getCurrentUser();
   const email = (await getSignedInEmail()) ?? user.email;
-  const [sidebar, ws, workspaces, me, links, mayCreateOrg] = await Promise.all([getSidebar(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId), organisationCreation(email)]);
+  const [sidebar, recent, ws, workspaces, me, links, mayCreateOrg] = await Promise.all([getSidebar(user), recentItems(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId), organisationCreation(email)]);
   // The switcher lists the signed-in email's workspaces; under "View as" the current one is still mine.
   // role and canInvite are the effective person's (View as included), so the menus hide what they can't do.
   const role = user.role as OrgRole;
@@ -54,7 +56,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {(await getViewAs()) ? <ViewingAsPill name={user.name} /> : null}
       <OfflineUser id={user.id}>
         {/* key: switching organisation remounts the shell, so no client state (tree, drafts, open menus) carries over. */}
-        <Shell key={account.currentId} sidebar={sidebar} workspaceName={ws?.name ?? ""} userName={user.name} account={account}>
+        <Shell key={account.currentId} sidebar={sidebar} recent={recent} sections={readSections(user.settings?.[SECTIONS_KEY])} workspaceName={ws?.name ?? ""} userName={user.name} account={account}>
           <RouteEnter>{children}</RouteEnter>
         </Shell>
       </OfflineUser>

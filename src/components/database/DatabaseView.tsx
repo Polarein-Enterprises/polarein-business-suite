@@ -29,13 +29,15 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { Field, Input } from "@/components/ui/Input";
+import { MenuAt, useMenuAt } from "@/components/ui/MenuAt";
 import { cx } from "@/components/ui/cx";
 import type { GalleryEditor } from "@/components/editor/components/Gallery";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { RepeatMenu } from "./RepeatMenu";
 import { AddSourceDialog } from "@/components/calendar/AddSourceDialog";
 import { TableHistoryPanel } from "@/components/page-tools/TableHistoryPanel";
-import { IconCalendar, IconClock, IconClose, IconLock, IconMore, IconPlus, IconSearch, IconStar, IconStarFilled, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import { IconCalendar, IconClock, IconClose, IconLock, IconMore, IconPlus, IconSearch, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import { FavStar } from "@/components/page/FavStar";
 import { useMotionTokens } from "@/lib/motion";
 import type { Prop } from "@/lib/props/types";
 import { parentItemProp } from "@/lib/views/apply";
@@ -322,8 +324,10 @@ function DatabaseViewInner({
 
   const View = VIEW_COMPONENTS[spec.type] ?? TableView;
 
+  // data-db-page: the table grid runs to the window's bottom (TableView). For tables the negative margin takes back main's bottom padding
+  // (Shell.tsx: 48px; phones 96px less the 57px bottom bar), so the page doesn't scroll past the grid.
   return (
-    <article data-page-width={wide ? "full" : undefined} className="flex flex-col gap-4 max-sm:gap-3">
+    <article data-db-page data-page-width={wide ? "full" : undefined} className={cx("flex flex-col gap-4 max-sm:gap-3", View === TableView && "min-[768px]:-mb-12 max-[767px]:-mb-[39px]")}>
       <Header
         page={page}
         home={home}
@@ -420,9 +424,9 @@ function DatabaseViewInner({
                 setParams((q) => (q.delete("more"), q.delete("v")));
               })
             }
-            onCreate={(type, personal) =>
+            onCreate={(type, personal, name) =>
               start(async () => {
-                const r = await createView(page.id, { name: TYPE_NAME[type], type, personal });
+                const r = await createView(page.id, { name: name || TYPE_NAME[type], type, personal });
                 if (!r.ok) return toast.show(r.error);
                 setParams((q) => (q.delete("more"), q.set("v", r.data)));
               })
@@ -559,7 +563,8 @@ export function ViewTabs({
   canEdit: boolean;
   onPick: (id: string | null) => void;
   onMove: (list: ViewTab[], id: string | null, to: number) => void;
-  onCreate: (type: ViewType, personal: boolean) => void;
+  /** name: what the person typed in the Add a view popover, else empty. */
+  onCreate: (type: ViewType, personal: boolean, name: string) => void;
   /** With these, the picked tab gets a ⋯ menu (rename, duplicate, delete); double-click renames too. */
   onRename?: (id: string, name: string) => void;
   onDuplicate?: (id: string) => void;
@@ -572,6 +577,27 @@ export function ViewTabs({
   const menu = Boolean(onRename || onDuplicate || onDelete) && canEdit;
   useEffect(() => setList(views), [views]);
   const [personal, setPersonal] = useState(false); // view-only people always make personal views (below)
+  const [newName, setNewName] = useState(""); // Notion-style: name the view while adding it; blank uses the layout's name
+  const rc = useMenuAt<ViewTab>(); // right-click on any tab opens the ⋯ menu's items for that tab
+  const tabItems = (v: ViewTab) => (
+    <>
+      {onRename ? (
+        <DM.Item className={itemClass} onSelect={() => setRenaming(v.id)}>
+          Rename
+        </DM.Item>
+      ) : null}
+      {onDuplicate ? (
+        <DM.Item className={itemClass} onSelect={() => v.id && onDuplicate(v.id)}>
+          Duplicate
+        </DM.Item>
+      ) : null}
+      {onDelete && list.length > 1 ? (
+        <DM.Item className={cx(itemClass, "text-danger-ink")} onSelect={() => v.id && onDelete(v.id)}>
+          <IconTrash size={14} /> Delete
+        </DM.Item>
+      ) : null}
+    </>
+  );
   const group = useId();
   const { move } = useMotionTokens();
   return (
@@ -627,6 +653,7 @@ export function ViewTabs({
             aria-selected={on}
             data-drag-row
             onClick={() => onPick(v.id)}
+            onContextMenu={menu && v.id && !editing ? (e) => rc.open(e, v) : undefined}
             {...(v.id && !editing && (canEdit || v.personal) ? { ...d.row, draggable: true, onDragStart: d.grip.onDragStart } : {})}
             className={cx(
               "group/tab relative -mb-px flex h-10 shrink-0 items-center border-b-2 border-transparent text-sm outline-none max-sm:h-11 focus-visible:[&>span:first-child]:outline-1 focus-visible:[&>span:first-child]:outline-(--accent-mark)",
@@ -646,21 +673,7 @@ export function ViewTabs({
               </DM.Trigger>
               <DM.Portal>
                 <DM.Content align="start" sideOffset={4} className={menuClass}>
-                  {onRename ? (
-                    <DM.Item className={itemClass} onSelect={() => setRenaming(v.id)}>
-                      Rename
-                    </DM.Item>
-                  ) : null}
-                  {onDuplicate ? (
-                    <DM.Item className={itemClass} onSelect={() => v.id && onDuplicate(v.id)}>
-                      Duplicate
-                    </DM.Item>
-                  ) : null}
-                  {onDelete && list.length > 1 ? (
-                    <DM.Item className={cx(itemClass, "text-danger-ink")} onSelect={() => v.id && onDelete(v.id)}>
-                      <IconTrash size={14} /> Delete
-                    </DM.Item>
-                  ) : null}
+                  {tabItems(v)}
                 </DM.Content>
               </DM.Portal>
             </DM.Root>
@@ -668,7 +681,10 @@ export function ViewTabs({
           </span>
         );
       })}
-      <RP.Root>
+      <MenuAt at={rc.at} close={rc.close}>
+        {rc.at ? tabItems(rc.at.data) : null}
+      </MenuAt>
+      <RP.Root onOpenChange={(o) => o && setNewName("")}>
         <span data-edit-only className="inline-flex">
         <RP.Trigger asChild>
           <IconButton label="Add a view" icon={<IconPlus size={14} />} size="sm" />
@@ -676,10 +692,11 @@ export function ViewTabs({
         </span>
         <RP.Portal>
           <RP.Content align="start" sideOffset={4} collisionPadding={12} className={popClass}>
+            <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="View name" aria-label="View name" maxLength={100} autoFocus />
             <div className="grid grid-cols-2">
               {(Object.keys(TYPE_NAME) as ViewType[]).map((t) => (
                 <RP.Close key={t} asChild>
-                  <button type="button" className={typeItem} onClick={() => onCreate(t, personal || !canEdit)}>
+                  <button type="button" className={typeItem} onClick={() => onCreate(t, personal || !canEdit, newName.trim())}>
                     <IconTable size={14} className="text-ink-4" /> {TYPE_NAME[t]}
                   </button>
                 </RP.Close>
@@ -815,7 +832,7 @@ function Header({
           {actions}
           <IconButton
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
-            icon={fav ? <IconStarFilled size={16} /> : <IconStar size={16} />}
+            icon={<FavStar on={fav} />}
             onClick={() => {
               setFav(!fav);
               start(async () => void (await setFavorite(page.id, !fav)));

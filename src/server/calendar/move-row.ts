@@ -21,6 +21,7 @@ import { lastSiblingPosition, pageAccess } from "../pages";
 import { nextRowNumbers, recompute } from "../table-engine";
 import type { CalendarUser } from "./action";
 import { calendarZone } from "./page-gate";
+import { getTaskTable } from "./sources";
 import { diagnose, fieldShape, spanOfRow, syncStatus } from "./rows";
 
 const { pages, calendarSources, users } = schema;
@@ -28,7 +29,7 @@ const uuid = z.uuid();
 
 const iso = z.string().min(10).max(40);
 const point = z.object({ start: iso.or(z.literal("")), end: iso.nullable(), allDay: z.boolean() });
-const moveSchema = z.object({ start: iso, end: iso.nullable(), allDay: z.boolean(), previous: point });
+const moveSchema = z.object({ start: iso.or(z.literal("")), end: iso.nullable(), allDay: z.boolean(), previous: point });
 
 const touch = (user: CalendarUser) => ({ lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() });
 const fail = (code: MeetingError["code"], message: string): never => {
@@ -75,6 +76,20 @@ export async function moveRowDate(user: CalendarUser, ref: { sourceId: string; r
       return fail("CONFLICT", `${who?.name ?? "Someone"} moved this to ${dayLabel(t.start)} just now.`);
     }
     if (!current && !noPrevious) return fail("CONFLICT", "Someone cleared this date just now.");
+    if (current && noPrevious) {
+      const [who] = row.editedBy ? await tx.select({ name: users.name }).from(users).where(eq(users.id, row.editedBy)) : [];
+      return fail("CONFLICT", `${who?.name ?? "Someone"} dated this to ${dayLabel(spanToItem(current, wsTz, viewTz).start)} just now.`);
+    }
+    // CA-12 Undo of a drop from the Undated panel: an empty start clears the date again (previous must still match).
+    if (move.start === "") {
+      if (!current) return fail("CONFLICT", "Someone cleared this date just now.");
+      const wipe: [Prop, unknown][] = endField ? [[date, null], [endField, null]] : [[date, null]];
+      let expr = sql`coalesce(${pages.props}, '{}'::jsonb)`;
+      for (const [p] of wipe) expr = sql`(${expr}) - ${p.id}::text`;
+      await tx.update(pages).set({ props: expr, ...touch(user) }).where(eq(pages.id, rowId));
+      await recompute(tx, table, [rowId], wipe.map(([p]) => p.id));
+      return { start: "", end: undefined, allDay: true };
+    }
     let next;
     try {
       next = current ? planMove(current, move, { wsTz, canTime: shape.canTime, hasEnd }) : firstDate(move, wsTz, shape.canTime);
@@ -114,13 +129,13 @@ function firstDate(move: MoveInput, wsTz: string, canTime: boolean): Span {
   return { start: wallOf(move.start, wsTz), end: null };
 }
 
-const LAST_KEY = "calendar.lastTaskSource";
-
-/** Quick-create Task tab: a new row in the chosen source's table, title and date only. Needs Edit on the table. */
-export async function addTaskRow(user: CalendarUser, sourceIdRaw: string, titleRaw: string, dateRaw: string) {
-  const v = z.object({ sourceId: uuid, title: z.string().trim().min(1, "Give the task a title.").max(500), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date.") }).parse({ sourceId: sourceIdRaw, title: titleRaw, date: dateRaw });
+/** Quick-create Task tab: a new row in the person's own Task table (decision 21), title and date only. Needs Edit on the table. */
+export async function addTaskRow(user: CalendarUser, titleRaw: string, dateRaw: string) {
+  const v = z.object({ title: z.string().trim().min(1, "Give the task a title.").max(500), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date.") }).parse({ title: titleRaw, date: dateRaw });
   if (Number.isNaN(Date.parse(`${v.date}T00:00:00Z`)) || new Date(`${v.date}T00:00:00Z`).toISOString().slice(0, 10) !== v.date) return fail("VALIDATION", "Pick a valid date.");
-  const s = await liveSource(user, v.sourceId);
+  const sourceId = (await getTaskTable(user)).sourceId;
+  if (!sourceId) return fail("VALIDATION", "Choose your Task table in the calendar settings.");
+  const s = await liveSource(user, sourceId);
   const a = await pageAccess(user, s.tableId);
   if (!a?.level) return fail("NOT_FOUND", "That table doesn't exist or you can't open it.");
   if (!atLeast(a.level, "edit")) return fail("FORBIDDEN", "You can't add rows to this table.");
@@ -136,7 +151,6 @@ export async function addTaskRow(user: CalendarUser, sourceIdRaw: string, titleR
       .values({ workspaceId: user.workspaceId, teamspaceId: database.teamspaceId, ownerId: database.ownerId, parentId: database.id, title: v.title, props: { [date.id]: v.date }, position, rowNumber, createdBy: user.id, ...touch(user) })
       .returning({ id: pages.id });
     await recompute(tx, database, [row.id]);
-    await tx.update(users).set({ settings: sql`coalesce(${users.settings}, '{}'::jsonb) || ${JSON.stringify({ [LAST_KEY]: s.id })}::jsonb` }).where(eq(users.id, user.id));
     return row.id;
   });
   return { rowId, ref: { type: "row" as const, sourceId: s.id, tableId: s.tableId, rowId, hasEnd: fieldShape(date).range || Boolean(s.endDateFieldId) } };

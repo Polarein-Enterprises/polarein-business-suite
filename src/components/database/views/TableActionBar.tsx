@@ -52,16 +52,21 @@ export function TableActionBar({ scope, actions }: { scope: string; actions: Bar
           </DM.Trigger>
           <DM.Portal>
             <DM.Content align="end" sideOffset={4} collisionPadding={12} className={cx(menuClass, "max-h-80 overflow-auto")}>
-              {folded.map((a) => (
-                <DM.Item key={a.id} className={cx(itemClass, a.danger && "text-danger-ink")} onSelect={a.onClick}>
-                  {a.icon} <span className="flex-1">{a.label}</span>
-                  {a.shortcut ? <span className="text-xs text-ink-3">{a.shortcut}</span> : null}
-                </DM.Item>
-              ))}
+              <BarItems actions={folded} />
             </DM.Content>
           </DM.Portal>
         </DM.Root>
       ) : null}
     </div>
   );
+}
+
+/** The actions as menu items: the bar's ⋯ fold and the table's right-click menu. */
+export function BarItems({ actions }: { actions: BarAction[] }) {
+  return actions.map((a) => (
+    <DM.Item key={a.id} className={cx(itemClass, a.danger && "text-danger-ink")} onSelect={a.onClick}>
+      {a.icon} <span className="flex-1">{a.label}</span>
+      {a.shortcut ? <span className="text-xs text-ink-3">{a.shortcut}</span> : null}
+    </DM.Item>
+  ));
 }

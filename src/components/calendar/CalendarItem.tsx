@@ -4,7 +4,7 @@ import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import type { OptionColor } from "@/lib/props/types";
 
 /**
- * One calendar item (docs/calendar/DESIGN-7.4.md §2): tinted fill, 3px bar in the item's colour, title, time, and a glyph slot
+ * One calendar item (docs/calendar/DESIGN-7.4.md §2): a solid fill in the item's colour (a dot in month rows), title, time, and a glyph slot
  * so colour is never the only signal. Every grid view draws its events through this one component; the box itself
  * (fill, bar, dashed or struck) comes from calendar.css via the classes `itemClass` returns.
  */
@@ -19,7 +19,7 @@ export type CalendarItemData = {
   start: string;
   end?: string;
   allDay: boolean;
-  /** One of the ten tag colours (src/lib/props/registry.ts OPTION_COLORS). Meetings are always teal. */
+  /** One of the ten tag colours (src/lib/props/registry.ts OPTION_COLORS). Fixed per kind where nothing was picked: src/lib/calendar/colour.ts KIND_COLOUR. */
   colour: OptionColor;
   meet?: boolean;
   tentative?: boolean;
@@ -28,6 +28,8 @@ export type CalendarItemData = {
   editable?: boolean;
   /** The call link (already through safeHref) and the "where from" line, for Join on the phone agenda and My day. */
   joinUrl?: string;
+  /** A held meeting's one line from its notes (read from the stored notes; owner and attendees only). */
+  summary?: string;
   sourceLine?: string;
   /** Where the item comes from, so the page knows which drawer opens and which action a drag calls (src/lib/calendar/contracts.ts). */
   ref?: ItemRef;
@@ -52,6 +54,7 @@ export function CalendarItem({ item, timeText, timeClass, titleClass }: { item: 
         <div className={titleClass}>{item.title || (item.id ? "(No title)" : "New event")}</div>
       </div>
       {timeText ? <div className={timeClass}>{timeText}</div> : null}
+      {item.summary && item.end && Date.parse(item.end) < Date.now() ? <div className="pbs-cal-sum" title={item.summary}>{item.summary}</div> : null}
     </>
   );
 }

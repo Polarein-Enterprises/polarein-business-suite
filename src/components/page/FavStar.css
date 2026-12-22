@@ -1,0 +1,55 @@
+.fav-star {
+  position: relative;
+  display: inline-flex;
+}
+.fav-star-fill {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(100% 0 0 0);
+  transition: clip-path 140ms ease-in;
+}
+.fav-star[data-on] .fav-star-fill {
+  clip-path: inset(0);
+  transition: clip-path 420ms cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+.fav-star[data-burst] {
+  animation: fav-star-squash 520ms cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+/* Five droplets, drawn as the shadows of one 2px dot at the star's centre. */
+.fav-star[data-burst]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 2px;
+  margin: -1px;
+  border-radius: 50%;
+  color: inherit;
+  box-shadow:
+    0 -13px 0 0 currentColor,
+    12px -5px 0 0 currentColor,
+    8px 11px 0 0 currentColor,
+    -8px 11px 0 0 currentColor,
+    -12px -5px 0 0 currentColor;
+  opacity: 0;
+  pointer-events: none;
+  animation: fav-star-drops 520ms ease-out 120ms;
+}
+@keyframes fav-star-squash {
+  0% { transform: scale(1); }
+  25% { transform: scale(1.18, 0.78); }
+  55% { transform: scale(0.9, 1.15); }
+  100% { transform: scale(1); }
+}
+@keyframes fav-star-drops {
+  0% { opacity: 0.9; transform: scale(0.3); }
+  70% { opacity: 0.7; }
+  100% { opacity: 0; transform: scale(1.1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fav-star-fill,
+  .fav-star[data-on] .fav-star-fill { transition: none; }
+  .fav-star[data-burst] { animation: none; }
+  .fav-star[data-burst]::after { display: none; }
+}

@@ -4,6 +4,7 @@ import "server-only";
  * grouping dropped) and are then cut to what the viewer may open, row by row (row shares included). A source never widens access.
  */
 import { and, eq, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { CalendarItemData } from "@/components/calendar/CalendarItem";
 import { atLeast, type Level } from "@/lib/access";
 import { MAX_ITEMS_PER_SOURCE, SOURCE_TIMEOUT_MS } from "@/lib/calendar/config";
@@ -264,4 +265,24 @@ export async function undatedRowsForMe(user: CalendarUser, since: Date): Promise
     }
   }
   return out;
+}
+
+export const UNDATED_PAGE = 50;
+export type UndatedPage = { rows: { rowId: string; title: string; canEdit: boolean; createdAt: string }[]; next: number | null; canTime: boolean };
+
+/**
+ * CA-12 (PRD name listRowsWithoutDate): one source's rows with an empty date field, newest first, 50 from `offset`, title filter `query`.
+ * Same access path as the grid (readSourceRows): only rows the viewer may open, and `canEdit` says whether the row may be dragged.
+ */
+export async function listUndatedRows(user: CalendarUser, input: unknown): Promise<UndatedPage> {
+  const v = z.object({ sourceId: z.uuid(), offset: z.number().int().min(0).max(100_000).default(0), query: z.string().trim().max(200).default("") }).parse(input);
+  const [s] = await db.select().from(calendarSources).where(and(eq(calendarSources.id, v.sourceId), eq(calendarSources.workspaceId, user.workspaceId), sql`${calendarSources.deletedAt} is null`, eq(calendarSources.showOnCalendar, true)));
+  const empty: UndatedPage = { rows: [], next: null, canTime: false };
+  if (!s || (await diagnose(s))) return empty;
+  const read = await readSourceRows(user, s);
+  if (!atLeast(read.tableLevel, "view") && !read.undatedRows.length) return empty;
+  const q = v.query.toLowerCase();
+  const all = read.undatedRows.filter(({ row }) => !q || row.title.toLowerCase().includes(q)).sort((a, b) => (a.row.meta.createdAt < b.row.meta.createdAt ? 1 : a.row.meta.createdAt > b.row.meta.createdAt ? -1 : 0));
+  const rows = all.slice(v.offset, v.offset + UNDATED_PAGE).map(({ row, canEdit }) => ({ rowId: row.id, title: row.title, canEdit, createdAt: row.meta.createdAt }));
+  return { rows, next: v.offset + UNDATED_PAGE < all.length ? v.offset + UNDATED_PAGE : null, canTime: fieldShape(read.date).canTime };
 }

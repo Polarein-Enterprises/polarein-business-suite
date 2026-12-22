@@ -294,7 +294,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     }
 
     // Fix the transcript → banner → regenerate keeps sent items.
-    const [seg] = await db.select().from(transcriptSegments).where(inArray(transcriptSegments.id, [...segIds])).limit(1);
+    const [seg] = await db.select().from(transcriptSegments).where(inArray(transcriptSegments.id, [...segIds])).orderBy(transcriptSegments.startMs).limit(1); // the 0 ms login-bug line, never the Monday one searched below
     await assert.rejects(svc.editTranscriptSegment(outsider, seg.id, "x"));
     await svc.editTranscriptSegment(member, seg.id, "Priya, please fix the login bug by tomorrow.");
     assert.equal((await svc.getMeeting(owner, meetingId)).meeting.transcriptEditedSinceSummary, true);

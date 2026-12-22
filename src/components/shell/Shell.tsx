@@ -9,11 +9,15 @@ import Link from "next/link";
 import { motion } from "motion/react";
 import { springs } from "@/lib/motion";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useOptimistic, useState, useTransition, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useOptimistic, useState, useTransition, type ReactNode } from "react";
 import { useDndMonitor } from "@dnd-kit/core";
-import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { createTeamspace, moveTeamspace } from "@/server/actions";
-import { DndProvider, type DragData } from "@/components/dnd/DndProvider";
+import { DndProvider, DragCard, type DragData } from "@/components/dnd/DndProvider";
+import { openedPage, saveSidebarSections } from "@/server/sidebar-actions";
+import type { RecentItem } from "@/server/workspace";
+import { CUSTOMIZE_SIDEBAR_EVENT, openedId, RECENT_SHOWN, SECTIONS, type SectionId, type SectionPrefs } from "@/lib/sidebar-prefs";
+import { Switch } from "@/components/ui/Switch";
 import { sortDrop } from "@/lib/dnd";
 import type { Sidebar } from "@/server/pages";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -42,15 +46,21 @@ import {
   IconTemplate,
   IconTrash,
   IconGear,
+  IconGrip,
   IconHome,
 } from "@/components/ui/icons";
 import { byPosition } from "@/lib/tree";
 import { startScrollFadeFallback } from "@/lib/scroll-fade";
-import { ExpansionProvider, HomeSection, SectionLabel, SidebarPill, TreeProvider } from "./PageTree";
+import { ExpansionProvider, HomeSection, SectionLabel, SidebarPill, TreeProvider, useTree } from "./PageTree";
+import { PageMenuItems, type Prim } from "./RowMenus";
+import { ContextMenu as CM } from "radix-ui";
+import { menuClass } from "@/components/database/AddMenu";
 import { TrashDrop } from "./TrashDrop";
 import { AccountMenu } from "./AccountMenu";
 import { InboxButton, MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
 import { PALETTE_EVENT } from "@/lib/shortcuts";
+
+const noop = () => {};
 // Loaded right after hydration instead of in the first-load JS: nothing of it shows until Cmd+K, and it pulled in
 // the settings schema (zod), Send and Share. Shortcuts start working a moment after the page does.
 const CommandPalette = dynamic(() => import("./CommandPalette").then((m) => m.CommandPalette), { ssr: false });
@@ -327,55 +337,164 @@ function NewTeamspaceDialog({ trigger }: { trigger?: ReactNode }) {
 
 /** A page outside the tree (Favorites, Shared with me): a row on the grid. Its fill doesn't glide; the tree row's does. */
 function PageLinkRow({ page }: { page: { id: string; title: string; iconEmoji?: string | null; kind?: string } }) {
-  const active = usePathname() === `/p/${page.id}`;
+  const href = page.kind === "meeting" ? `/meetings/${page.id}` : `/p/${page.id}`;
+  const active = usePathname() === href;
   const title = page.title || "Untitled";
-  return (
-    <Link href={`/p/${page.id}`} title={title} aria-current={active ? "page" : undefined} className="sb-row">
+  const { favIds } = useTree();
+  const row = (
+    <Link href={href} title={title} aria-current={active ? "page" : undefined} className="sb-row">
       {active ? <span aria-hidden className="sb-pill" /> : null}
       <span className="sb-ico">
-        {page.iconEmoji ?? (page.kind === "database" ? <IconTable size={16} /> : page.kind === "dashboard" ? <IconDashboard size={16} /> : <IconPage size={16} />)}
+        {page.iconEmoji ?? (page.kind === "database" ? <IconTable size={16} /> : page.kind === "dashboard" ? <IconDashboard size={16} /> : page.kind === "meeting" ? <IconMeetings size={16} /> : <IconPage size={16} />)}
       </span>
       <span className="sb-label">{title}</span>
     </Link>
   );
+  if (page.kind === "meeting") return row;
+  // Right-click (Notion): the tree row's own page menu. Rename, Change icon, Move to and Trash stay on the tree row, where they edit in place.
+  return (
+    <CM.Root>
+      <CM.Trigger asChild>{row}</CM.Trigger>
+      <CM.Portal>
+        <CM.Content className={menuClass}>
+          <PageMenuItems P={CM as unknown as Prim} node={{ id: page.id, title, canEdit: false }} fav={favIds.has(page.id)} onRename={noop} onIcon={noop} onMove={noop} />
+        </CM.Content>
+      </CM.Portal>
+    </CM.Root>
+  );
 }
 
-/** The page trees: Favorites, every teamspace, then My pages (the sidebar). */
-export function WorkspaceTree({
-  sidebar,
-  workspaceId,
-  inSidebar = false,
-}: {
-  sidebar: Sidebar;
-  workspaceId: string;
-  inSidebar?: boolean;
-}) {
-  // Per organisation: open rows and closed sections are remembered for each workspace on its own.
-  const storageKey = `${inSidebar ? "pbs.sidebar.expanded" : "pbs.workspace.expanded"}:${workspaceId}`;
+/**
+ * Recent (Aman, 21 Dec 2026, like Notion): what I opened, newest first. Each page or meeting I open goes to the top
+ * (openedPage, which also returns the fresh list); the layout's copy takes over again whenever it re-renders.
+ * Runs even while Recent is hidden, so the list is current when it's shown again.
+ */
+function useRecent(initial: RecentItem[]) {
+  const pathname = usePathname();
+  const [items, setItems] = useState(initial);
+  useEffect(() => setItems(initial), [initial]);
+  const first = items[0]?.id;
+  useEffect(() => {
+    const id = openedId(pathname);
+    if (!id || id === first) return;
+    let live = true;
+    openedPage(id).then((r) => live && setItems(r), () => {});
+    return () => void (live = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new path records a visit
+  }, [pathname]);
+  return items;
+}
+
+function RecentSection({ items }: { items: RecentItem[] }) {
+  const [more, setMore] = useState(false);
+  if (!items.length) return null;
   return (
-    <ExpansionProvider storageKey={storageKey} followActive={inSidebar}>
+    <SectionLabel id="recent" label="Recent">
+      {(more ? items : items.slice(0, RECENT_SHOWN)).map((p) => (
+        <PageLinkRow key={p.id} page={p} />
+      ))}
+      {items.length > RECENT_SHOWN ? (
+        <button type="button" onClick={() => setMore(!more)} className="sb-row w-full text-left text-ink-3 hover:bg-hover hover:text-ink">
+          <span className="sb-ico">
+            <IconMore size={16} />
+          </span>
+          <span className="sb-label">{more ? "Less" : "More"}</span>
+        </button>
+      ) : null}
+    </SectionLabel>
+  );
+}
+
+/** The sidebar's lists in my order (Customize sidebar): by default Recent, Favorites, Teamspaces, Shared with me, My pages. */
+export function WorkspaceTree({ sidebar, workspaceId, recent, sections }: { sidebar: Sidebar; workspaceId: string; recent: RecentItem[]; sections: SectionPrefs }) {
+  // Per organisation: open rows and closed sections are remembered for each workspace on its own.
+  const storageKey = `pbs.sidebar.expanded:${workspaceId}`;
+  const recentItems = useRecent(recent);
+  const blocks: Record<SectionId, ReactNode> = {
+    recent: <RecentSection items={recentItems} />,
+    favorites: sidebar.favorites.length ? (
+      <SectionLabel id="favorites" label="Favorites">
+        {[...sidebar.favorites].sort(byPosition).map((f) => (
+          <PageLinkRow key={f.id} page={f} />
+        ))}
+      </SectionLabel>
+    ) : null,
+    teamspaces: (
+      <SectionLabel id="teamspaces" label="Teamspaces" actions={sidebar.guest ? null : <NewTeamspace cant={sidebar.cantCreateTeamspace} />}>
+        <TeamspaceSections teamspaces={sidebar.teamspaces} scope={storageKey} sortable />
+      </SectionLabel>
+    ),
+    /* 7.6: pages shared with me from teamspaces I'm not in, or from someone's My pages. */
+    shared: sidebar.shared.length ? (
+      <SectionLabel id="shared" label="Shared with me">
+        {[...sidebar.shared].sort((a, b) => a.title.localeCompare(b.title)).map((p) => (
+          <PageLinkRow key={p.id} page={p} />
+        ))}
+      </SectionLabel>
+    ) : null,
+    private: <HomeSection label="My pages" teamspaceId={null} />,
+  };
+  return (
+    <ExpansionProvider storageKey={storageKey} followActive>
       <div className="flex flex-col gap-3">
-        {sidebar.favorites.length ? (
-          <SectionLabel id="favorites" label="Favorites">
-            {[...sidebar.favorites].sort(byPosition).map((f) => (
-              <PageLinkRow key={f.id} page={f} />
-            ))}
-          </SectionLabel>
-        ) : null}
-        <SectionLabel id="teamspaces" label="Teamspaces" actions={sidebar.guest ? null : <NewTeamspace cant={sidebar.cantCreateTeamspace} />}>
-          <TeamspaceSections teamspaces={sidebar.teamspaces} scope={storageKey} sortable={inSidebar} />
-        </SectionLabel>
-        <HomeSection label="My pages" teamspaceId={null} />
-        {/* 7.6: pages shared with me from teamspaces I'm not in, or from someone's My pages. */}
-        {sidebar.shared.length ? (
-          <SectionLabel id="shared" label="Shared with me">
-            {[...sidebar.shared].sort((a, b) => a.title.localeCompare(b.title)).map((p) => (
-              <PageLinkRow key={p.id} page={p} />
-            ))}
-          </SectionLabel>
-        ) : null}
+        {sections.order.filter((id) => !sections.hidden.includes(id)).map((id) => (
+          <Fragment key={id}>{blocks[id]}</Fragment>
+        ))}
       </div>
     </ExpansionProvider>
+  );
+}
+
+const LIST_SPRING = { duration: 400, easing: "var(--ease-spring-list)" }; /* as the home widgets (Home.tsx) */
+
+/** One section in Customize sidebar: drag by the grip to reorder, the switch shows or hides it. */
+function SectionRow({ id, label, shown, onToggle }: { id: SectionId; label: string; shown: boolean; onToggle: (shown: boolean) => void }) {
+  const s = useSortable({
+    id: `sidebar-section:${id}`,
+    transition: LIST_SPRING,
+    data: { kind: "widget", id, label, scope: "sidebar-sections", accepts: ["widget"], overlay: () => <DragCard className="h-10 items-center rounded-sm px-3 text-base">{label}</DragCard> } satisfies DragData & { accepts: DragData["kind"][] },
+  });
+  return (
+    <li ref={s.setNodeRef} style={{ transform: s.transform ? `translate3d(0, ${s.transform.y}px, 0)` : undefined, transition: s.transition }} className={cx("flex h-11 items-center gap-2 rounded-sm", s.isDragging && "opacity-0")}>
+      <button type="button" ref={s.setActivatorNodeRef} {...s.attributes} {...s.listeners} aria-label={`Move ${label}`} className="grid size-7 shrink-0 cursor-grab touch-none place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink active:cursor-grabbing">
+        <IconGrip size={14} />
+      </button>
+      <label className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 text-base text-ink">
+        <span className="truncate">{label}</span>
+        <Switch checked={shown} onChange={(e) => onToggle(e.target.checked)} />
+      </label>
+    </li>
+  );
+}
+
+/** Customize sidebar (Account menu): my sections' order and which show. Each change applies and saves at once. */
+function CustomizeSidebar({ sections, onChange }: { sections: SectionPrefs; onChange: (next: SectionPrefs) => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener(CUSTOMIZE_SIDEBAR_EVENT, show);
+    return () => window.removeEventListener(CUSTOMIZE_SIDEBAR_EVENT, show);
+  }, []);
+  const label = Object.fromEntries(SECTIONS) as Record<SectionId, string>;
+  useDndMonitor({
+    onDragEnd: ({ active, over }) => {
+      const a = active.data.current as DragData | undefined;
+      const o = over?.data.current as DragData | undefined;
+      if (a?.scope !== "sidebar-sections" || !o?.id || a.id === o.id) return;
+      const order = sections.order;
+      onChange({ ...sections, order: arrayMove(order, order.indexOf(a.id as SectionId), order.indexOf(o.id as SectionId)) });
+    },
+  });
+  return (
+    <Dialog open={open} onOpenChange={setOpen} title="Customize sidebar">
+      <SortableContext items={sections.order.map((id) => `sidebar-section:${id}`)} strategy={verticalListSortingStrategy}>
+        <ul className="-mx-1 flex flex-col">
+          {sections.order.map((id) => (
+            <SectionRow key={id} id={id} label={label[id]} shown={!sections.hidden.includes(id)} onToggle={(shown) => onChange({ ...sections, hidden: shown ? sections.hidden.filter((h) => h !== id) : [...sections.hidden, id] })} />
+          ))}
+        </ul>
+      </SortableContext>
+    </Dialog>
   );
 }
 
@@ -425,11 +544,15 @@ function TeamspaceSections({ teamspaces, scope, sortable }: { teamspaces: Sideba
 
 function SidebarPanel({
   sidebar,
+  recent,
+  sections,
   workspaceName,
   userName,
   account,
 }: {
   sidebar: Sidebar;
+  recent: RecentItem[];
+  sections: SectionPrefs;
   workspaceName: string;
   userName: string;
   account: Account;
@@ -464,7 +587,7 @@ function SidebarPanel({
       </nav>
       {/* layoutScroll: the gliding current-page fill measures rows correctly while the tree is scrolled. */}
       <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-(--sb-x) sb-full:block">
-        <WorkspaceTree sidebar={sidebar} workspaceId={account.currentId} inSidebar />
+        <WorkspaceTree sidebar={sidebar} workspaceId={account.currentId} recent={recent} sections={sections} />
       </motion.div>
       <div className="mt-auto flex flex-col gap-px sb-full:mt-0">
         <div aria-hidden className="sb-rule mb-2 hidden sb-full:block" />
@@ -590,12 +713,16 @@ function BottomBar({ guest }: { guest: boolean }) {
 
 export function Shell({
   sidebar,
+  recent,
+  sections: savedSections,
   workspaceName,
   userName,
   account,
   children,
 }: {
   sidebar: Sidebar;
+  recent: RecentItem[];
+  sections: SectionPrefs;
   workspaceName: string;
   userName: string;
   account: Account;
@@ -603,6 +730,11 @@ export function Shell({
 }) {
   useEffect(startScrollFadeFallback, []);
   const { drawer } = useSidebarState();
+  const [sections, setSections] = useState(savedSections);
+  const changeSections = (next: SectionPrefs) => {
+    setSections(next);
+    void saveSidebarSections(next).catch(() => alert("Your sidebar couldn't be saved. Try again."));
+  };
   return (
     <TreeProvider sidebar={sidebar}>
       <DndProvider>
@@ -615,6 +747,8 @@ export function Shell({
       <div className="app-frame min-h-dvh min-[768px]:grid min-[768px]:grid-cols-[64px_minmax(0,1fr)] min-[1180px]:grid-cols-[240px_minmax(0,1fr)]">
         <SidebarPanel
           sidebar={sidebar}
+          recent={recent}
+          sections={sections}
           workspaceName={workspaceName}
           userName={userName}
           account={account}
@@ -633,6 +767,7 @@ export function Shell({
         <BottomBar guest={sidebar.guest} />
       </div>
       <SidebarControls />
+      <CustomizeSidebar sections={sections} onChange={changeSections} />
       <CommandPalette />
       </DndProvider>
     </TreeProvider>

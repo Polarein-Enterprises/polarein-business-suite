@@ -3,7 +3,7 @@
  * (src/server/integrations.ts) and the tests share it. Secret fields are sealed at rest and never sent to the browser.
  */
 export type FieldDef = { key: string; label: string; secret: boolean; env?: string; hint?: string; placeholder?: string; /** Not needed for the provider to count as set up. */ optional?: boolean };
-export type ProviderDef = { id: string; label: string; group: "ai" | "video" | "other"; blurb: string; usedBy: string; fields: FieldDef[]; connectable?: boolean; testable: boolean };
+export type ProviderDef = { id: string; label: string; group: "ai" | "video" | "other"; blurb: string; usedBy: string; fields: FieldDef[]; connectable?: boolean; testable: boolean; /** Keys are set in the server's environment, not in the settings panel. A value saved earlier is the fallback. */ envFirst?: boolean };
 
 export const PROVIDERS: ProviderDef[] = [
   { id: "anthropic", label: "AI notes (Anthropic)", group: "ai", blurb: "Writes summaries, enhanced notes and action items.", usedBy: "Summaries, enhanced notes", fields: [{ key: "apiKey", label: "API key", secret: true, env: "ANTHROPIC_API_KEY", placeholder: "sk-ant-…" }], testable: true },
@@ -11,7 +11,7 @@ export const PROVIDERS: ProviderDef[] = [
     id: "google",
     label: "Google Meet and Calendar",
     group: "video",
-    blurb: "An OAuth client from Google Cloud Console. Each person then connects their own Google account.",
+    blurb: "Each person connects their own Google account and creates Meet links as themselves.",
     usedBy: "Google Meet links",
     fields: [
       { key: "clientId", label: "OAuth client ID", secret: false, env: "GOOGLE_CLIENT_ID" },
@@ -19,12 +19,13 @@ export const PROVIDERS: ProviderDef[] = [
     ],
     connectable: true,
     testable: true,
+    envFirst: true,
   },
   {
     id: "zoom",
     label: "Zoom",
     group: "video",
-    blurb: "A Server-to-Server OAuth app from the Zoom Marketplace. Creates meetings for people whose email is a user in your Zoom account.",
+    blurb: "Creates meetings for people whose email is a user in your Zoom account.",
     usedBy: "Zoom links",
     fields: [
       { key: "accountId", label: "Account ID", secret: false, env: "ZOOM_ACCOUNT_ID" },
@@ -32,6 +33,7 @@ export const PROVIDERS: ProviderDef[] = [
       { key: "clientSecret", label: "Client secret", secret: true, env: "ZOOM_CLIENT_SECRET" },
     ],
     testable: true,
+    envFirst: true,
   },
   {
     id: "microsoft",

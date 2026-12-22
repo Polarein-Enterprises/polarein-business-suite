@@ -22,7 +22,7 @@ import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import type { PlatformId } from "@/lib/integrations";
 import { dateParts, displayTitle } from "@/lib/meetings/templates";
 import type { MeetingListItem } from "@/server/meetings/service";
-import { canJoin, rowChip, startsIn, statusChip, timeText, type Tone } from "./sections";
+import { canJoin, startsIn, statusChip, timeText, type Tone } from "./sections";
 
 const TONE: Record<Tone, string> = {
   live: "bg-danger-soft text-danger-ink",
@@ -33,9 +33,8 @@ const TONE: Record<Tone, string> = {
   neutral: "bg-hover text-ink-2",
 };
 
-export function StatusChip({ m, now, className, hideImplied = false }: { m: MeetingListItem; now: Date; className?: string; hideImplied?: boolean }) {
-  const c = hideImplied ? rowChip(m, now) : statusChip(m, now);
-  if (!c) return null;
+export function StatusChip({ m, now, className }: { m: MeetingListItem; now: Date; className?: string }) {
+  const c = statusChip(m, now);
   return (
     <span
       title={m.status === "failed" ? (m.failureReason ?? undefined) : undefined}
@@ -194,7 +193,7 @@ export function MeetingRow({
               ) : null}
               {showContext ? <ContextChip type={m.contextType} name={m.contextName} className="bg-transparent px-0 text-sm text-ink-2" /> : null}
               {soon ? <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-info-soft px-2 text-xs font-medium text-info-ink">{soon}</span> : null}
-              <StatusChip m={m} now={now} hideImplied />
+              <StatusChip m={m} now={now} />
               {tasks ? <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-success-soft px-2 text-xs font-medium text-success-ink">{tasks}</span> : null}
             </span>
           </span>

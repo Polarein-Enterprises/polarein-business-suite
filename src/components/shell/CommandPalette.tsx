@@ -85,6 +85,7 @@ export function CommandPalette() {
   /** Typed quick-add (decision 6): creates the event through T8's action and says what happened. */
   const quickCreate = async (draft: NewItemDraft) => {
     const r = await createQuickEvent(draft);
+    if (r.ok) window.dispatchEvent(new Event("pbs-calendar-changed")); // an open Calendar page reads its range again
     toast.show(r.ok ? `Event created: ${draft.title}` : r.error);
   };
 

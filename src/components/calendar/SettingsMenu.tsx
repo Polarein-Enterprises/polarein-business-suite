@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/Switch";
 import type { CalendarPrefs } from "@/server/calendar/range";
 import type { ReactNode } from "react";
 import { SecondZone } from "./SecondZone";
+import { TaskTableSelect } from "./TaskTableSelect";
 import { EventDefaultsForm, WorkingHours } from "./WorkingHours";
 
 const Row = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -34,6 +35,9 @@ export function SettingsMenu({ prefs, onChange }: { prefs: CalendarPrefs; onChan
           <span className="text-sm text-ink">Second time zone</span>
           <SecondZone value={prefs.secondaryTimezone} onChange={(z) => onChange({ secondaryTimezone: z })} />
         </div>
+        <Row label="Task table">
+          <span className="flex flex-col items-end gap-1"><TaskTableSelect className="max-w-56" /></span>
+        </Row>
         <div className="py-2"><WorkingHours /></div>
         <div className="py-2"><EventDefaultsForm /></div>
       </div>

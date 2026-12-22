@@ -3,10 +3,11 @@
 /*
  * 7.3 Meetings home (spec "Meetings list, details and search", MT-1, MT-10, MT-12; plan 8.1): header with the
  * New meeting split button, Schedule and Upload; search (300 ms after typing stops, hits say where they matched);
- * filters kept in the URL (browser only, not saved); then Live now, Today, Upcoming and Recent (grouped by day,
- * 30 at a time) beside a rail with the person's action items and what waits for them.
+ * filters kept in the URL (browser only, not saved); then one list: Live now, Today, Upcoming and Past (grouped by day,
+ * past 30 at a time) beside a rail with the person's action items and what waits for them.
  * Keys: / search, N new meeting, S schedule, U upload, arrows or J and K move between rows.
  */
+import "./search-expand.css";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
@@ -103,7 +104,6 @@ export function MeetingsHome({
   // router.refresh() (after Schedule, Cancel, ...) hands down a new first page: show it.
   useEffect(() => setPage(initial), [initial]);
   const [more, setMore] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
-  const [tabPick, setTabPick] = useState<"upcoming" | "past" | null>(null);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<MeetingSearchHit[] | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -187,32 +187,7 @@ export function MeetingsHome({
   const empty = !sections.live.length && !sections.today.length && !sections.upcoming.length && !sections.past.length && !error;
 
   const hasRail = rails.items.length > 0 || rails.attention.length > 0;
-  const planned = sections.today.length + sections.upcoming.length;
-  const upcomingCount = sections.live.length + planned;
-  const tab = tabPick ?? (upcomingCount || !sections.past.length ? "upcoming" : "past");
   const plannedDays = groupByDay([...sections.today, ...sections.upcoming], ctx.timeZone, now);
-  const tabButton = (id: "upcoming" | "past", label: string) => (
-    <button
-      key={id}
-      id={`tab-${id}`}
-      role="tab"
-      type="button"
-      aria-selected={tab === id}
-      aria-controls="meetings-panel"
-      tabIndex={tab === id ? 0 : -1}
-      onClick={() => setTabPick(id)}
-      className={cx("relative h-10 px-3 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)", tab === id ? "text-ink after:absolute after:inset-x-2 after:bottom-[-1px] after:h-0.5 after:bg-accent" : "text-ink-3 hover:text-ink")}
-    >
-      {label}
-    </button>
-  );
-  const onTabKey = (e: React.KeyboardEvent) => {
-    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    e.preventDefault();
-    const next = tab === "upcoming" ? "past" : "upcoming";
-    setTabPick(next);
-    document.getElementById(`tab-${next}`)?.focus();
-  };
 
   const tzAt = (m: { heldAt: string }) => new Date(m.heldAt);
   const day = (g: { label: string; items: MeetingListItem[] }, start: number) => (
@@ -221,6 +196,26 @@ export function MeetingsHome({
     </AgendaDay>
   );
   const showMain = hits === null && !filter.trash;
+  const dayFmt = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: ctx.timeZone });
+  let n = 0;
+  const strip = (title: string, items: MeetingListItem[], dated: boolean, tail?: React.ReactNode) =>
+    items.length || tail || title === "Today" ? (
+      <section key={title} aria-label={title} className="flex min-w-0 flex-col gap-2">
+        <h2 className="text-sm font-medium text-ink-3">{title}</h2>
+        <div className="pbs-scroll-fade -mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-2">
+          {items.map((m) => (
+            <div key={m.id} className="flex w-[360px] max-w-[85vw] shrink-0 snap-start flex-col gap-1">
+              {dated ? <p className="num px-1 text-xs font-medium text-ink-3">{dayFmt.format(tzAt(m))}</p> : null}
+              <ul className="flex flex-col">
+                <MeetingRow m={m} i={n++} timeZone={ctx.timeZone} now={now} showContext />
+              </ul>
+            </div>
+          ))}
+          {!items.length && !tail ? <p className="px-1 py-3 text-sm text-ink-3">Nothing today.</p> : null}
+          {tail}
+        </div>
+      </section>
+    ) : null;
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-6">
@@ -248,9 +243,9 @@ export function MeetingsHome({
 
       <div className={cx("grid grid-cols-[minmax(0,1fr)] items-start gap-x-12 gap-y-6", showMain && (hasRail || ask) && "min-[1024px]:grid-cols-[minmax(0,1fr)_300px] min-[1024px]:grid-rows-[auto_auto_auto_1fr]")}>
         {filter.trash ? null : (
-          <label className="relative block min-[1024px]:col-span-full">
+          <label className="mtg-search relative block min-[1024px]:col-span-full">
             <span className="sr-only">Search meetings</span>
-            <IconSearch size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
+            <IconSearch size={14} className="mtg-search-icon pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
             <input
               ref={searchRef}
               type="search"
@@ -272,12 +267,6 @@ export function MeetingsHome({
         ) : null}
         {showMain ? (
           <div className="flex min-w-0 flex-col gap-3 min-[1024px]:col-span-full">
-            <div className="flex items-center border-b border-line">
-              <div role="tablist" aria-label="Meetings" onKeyDown={onTabKey} className="flex gap-1">
-                {tabButton("upcoming", "Upcoming")}
-                {tabButton("past", "Past")}
-              </div>
-            </div>
             <FilterBar filter={filter} setFilter={setFilter} clear={clearFilters} filtered={filtered} ctx={ctx} meId={meId} pageTitle={pageTitle} pending={pending} />
           </div>
         ) : null}
@@ -292,7 +281,7 @@ export function MeetingsHome({
           </div>
         ) : (
           <>
-            <div ref={listRef} onKeyDown={moveRow} id="meetings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className={cx("flex min-w-0 flex-col gap-6 transition-opacity", pending && "opacity-60", (hasRail || ask) && "min-[1024px]:row-span-2 min-[1024px]:row-start-3")} aria-busy={pending || undefined}>
+            <div ref={listRef} onKeyDown={moveRow} className={cx("flex min-w-0 flex-col gap-6 transition-opacity", pending && "opacity-60", (hasRail || ask) && "min-[1024px]:row-span-2 min-[1024px]:row-start-3")} aria-busy={pending || undefined}>
               {error ? (
                 <p role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger-ink">
                   <IconAtRisk size={16} className="mt-px shrink-0" />
@@ -306,29 +295,24 @@ export function MeetingsHome({
                 ) : (
                   <EmptyState canStart={canStart} />
                 )
-              ) : tab === "upcoming" ? (
-                <>
-                  {sections.live.length ? (
-                    <section aria-label="Live now">
-                      <h2 className="sr-only">Live now</h2>
-                      <ul className="flex flex-col gap-2">{sections.live.map((m, i) => <MeetingRow key={m.id} m={m} i={i} timeZone={ctx.timeZone} now={now} showContext />)}</ul>
-                    </section>
-                  ) : null}
-                  {plannedDays.map((g, i) => day(g, i * 3))}
-                  {!upcomingCount ? <p className="py-6 text-base text-ink-3">Nothing planned.</p> : null}
-                </>
               ) : (
                 <>
-                  {sections.past.map((g, i) => day(g, i * 3))}
-                  {!sections.past.length ? <p className="py-6 text-base text-ink-3">No past meetings yet.</p> : null}
-                  {page.nextCursor ? (
-                    <div className="flex flex-col items-center gap-2">
-                      <Button onClick={() => void loadMore()} disabled={more.busy}>
-                        {more.busy ? "Loading…" : "Load more"}
-                      </Button>
-                      {more.error ? <p className="text-sm text-danger-ink">{more.error}</p> : null}
-                    </div>
-                  ) : null}
+                  {/* Rohit's review (21 Dec): Today on top, then Upcoming, then Past, each a row that scrolls sideways. */}
+                  {strip("Today", [...sections.live, ...sections.today], false)}
+                  {strip("Upcoming", sections.upcoming, true)}
+                  {strip(
+                    "Past",
+                    sections.past.flatMap((g) => g.items),
+                    true,
+                    page.nextCursor ? (
+                      <div className="flex w-40 shrink-0 snap-start flex-col items-center justify-center gap-2">
+                        <Button onClick={() => void loadMore()} disabled={more.busy}>
+                          {more.busy ? "Loading…" : "Load more"}
+                        </Button>
+                        {more.error ? <p className="text-sm text-danger-ink">{more.error}</p> : null}
+                      </div>
+                    ) : null,
+                  )}
                 </>
               )}
               <Link href="/meetings?trash=1" className="w-fit rounded-xs px-1 text-sm text-ink-3 underline-offset-4 hover:text-ink hover:underline">

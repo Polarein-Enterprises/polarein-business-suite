@@ -285,15 +285,40 @@ export async function listCalendarSyncsForField(fieldId: string): Promise<string
   return rows.map((r) => r.name);
 }
 
-export type TaskSource = { sourceId: string; name: string; colour: string; tableName: string; last: boolean };
+export type TaskSource = { sourceId: string; name: string; colour: string; tableName: string };
 
-/** Switched-on sources the person can add rows to (Edit on the table), last used first (quick-create Task tab, decision 4). */
+/** Switched-on sources the person can add rows to (Edit on the table): the choices for their Task table. */
 export async function listTaskSources(user: CalendarUser): Promise<TaskSource[]> {
   const all = (await listCalendarSources(user)).filter((s) => s.state === "ok" && !s.hidden);
   if (!all.length) return [];
   const levels = await levelsOf(user, [...new Set(all.map((s) => s.tableId))]);
-  const [prefs] = await db.select({ settings: schema.users.settings }).from(schema.users).where(eq(schema.users.id, user.id));
-  const last = (prefs?.settings as Record<string, unknown> | undefined)?.["calendar.lastTaskSource"];
-  const out = all.filter((s) => atLeast(levels.get(s.tableId), "edit")).map((s) => ({ sourceId: s.id, name: s.name, colour: s.colour, tableName: s.tableName, last: s.id === last }));
-  return out.sort((a, b) => Number(b.last) - Number(a.last));
+  return all.filter((s) => atLeast(levels.get(s.tableId), "edit")).map((s) => ({ sourceId: s.id, name: s.name, colour: s.colour, tableName: s.tableName }));
+}
+
+/** The person's Task table (decision 21) and what they can pick from. `sourceId` is null when none is set or it is no longer allowed. */
+export async function getTaskTable(user: CalendarUser): Promise<{ sourceId: string | null; choices: TaskSource[]; tables: TaskTableChoice[] }> {
+  const [choices, [p], dated] = await Promise.all([listTaskSources(user), db.select({ id: calendarPrefs.taskSourceId }).from(calendarPrefs).where(eq(calendarPrefs.userId, user.id)), listDateTables(user)]);
+  // Dated tables not on the calendar yet can be picked too: choosing one switches it on with its first plain date field.
+  const on = new Set(choices.map((c) => c.tableName));
+  const tables = dated.flatMap((t) => {
+    const f = t.fields.find((x) => !x.formula && !x.range) ?? t.fields.find((x) => !x.formula);
+    return f && !on.has(t.name) ? [{ tableId: t.tableId, dateFieldId: f.id, name: t.name, teamspace: t.teamspace }] : [];
+  }).sort((a, b) => Number(a.name === "Untitled") - Number(b.name === "Untitled")); // named tables first
+  return { sourceId: choices.some((c) => c.sourceId === p?.id) ? p!.id : null, choices, tables };
+}
+
+export type TaskTableChoice = { tableId: string; dateFieldId: string; name: string; teamspace: string | null };
+
+/** Saves the person's Task table. Re-checks it is still a source they can add rows to. */
+export async function setTaskTable(user: CalendarUser, input: unknown) {
+  let sourceId: string | null;
+  const pick = z.object({ tableId: z.uuid(), dateFieldId: z.uuid() }).safeParse(input);
+  if (pick.success) {
+    // A table not on the calendar yet: switch it on (Full access, checked there), or reuse it if it already is with that field.
+    const [had] = await db.select({ id: calendarSources.id }).from(calendarSources).where(and(eq(calendarSources.workspaceId, user.workspaceId), eq(calendarSources.tableId, pick.data.tableId), eq(calendarSources.dateFieldId, pick.data.dateFieldId), isNull(calendarSources.viewId), isNull(calendarSources.deletedAt)));
+    sourceId = had?.id ?? (await createCalendarSource(user, { kind: "table", tableId: pick.data.tableId, dateFieldId: pick.data.dateFieldId } as CreateSourceInput)).id;
+  } else sourceId = z.uuid().nullable().parse(input);
+  if (sourceId && !(await listTaskSources(user)).some((c) => c.sourceId === sourceId)) throw new MeetingError("FORBIDDEN", "Pick a table you can add rows to.");
+  await db.insert(calendarPrefs).values({ workspaceId: user.workspaceId, userId: user.id, taskSourceId: sourceId }).onConflictDoUpdate({ target: calendarPrefs.userId, set: { taskSourceId: sourceId, updatedAt: new Date() } });
+  return getTaskTable(user);
 }

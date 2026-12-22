@@ -43,13 +43,14 @@ function savedValues(row: Row | null): Record<string, string> | "unreadable" | n
 const complete = (def: ProviderDef, v: Record<string, string>) => def.fields.every((f) => f.optional || Boolean(v[f.key]));
 const envValues = (def: ProviderDef, env: Record<string, string | undefined>) => Object.fromEntries(def.fields.flatMap((f) => (f.env && env[f.env] ? [[f.key, env[f.env]!]] : [])));
 
-/** What the app should use for this provider right now: saved credential, else environment, else null. */
+/** What the app should use for this provider right now: saved credential, else environment, else null. envFirst providers (Google, Zoom) turn the order round: environment, else the value saved earlier. */
 export async function getCredential(workspaceId: string, provider: string, env: Record<string, string | undefined> = process.env): Promise<Credential | null> {
   const def = providerDef(provider);
   if (!def) return null;
+  const e = envValues(def, env);
+  if (def.envFirst && complete(def, e)) return { values: e, source: "env" };
   const saved = savedValues(await rowOf(workspaceId, provider));
   if (saved && saved !== "unreadable" && complete(def, saved)) return { values: saved, source: "saved" };
-  const e = envValues(def, env);
   return complete(def, e) ? { values: e, source: "env" } : null;
 }
 
@@ -101,8 +102,10 @@ export async function listIntegrations(workspaceId: string, env: Record<string, 
     const hasSaved = Boolean(row && (row.secretSealed || Object.keys(row.publicConfig).some((k) => !k.startsWith("_"))));
     const e = envValues(def, env);
     const fromEnv = !hasSaved && Object.keys(e).length > 0;
-    const state: IntegrationView["state"] = saved === "unreadable" ? "unreadable" : hasSaved ? "saved" : fromEnv ? "env" : "empty";
+    let state: IntegrationView["state"] = saved === "unreadable" ? "unreadable" : hasSaved ? "saved" : fromEnv ? "env" : "empty";
     const vals = saved === "unreadable" || !saved ? {} : saved;
+    // envFirst: the browser gets no fields at all, only whether the server has a complete set (environment, else saved earlier).
+    if (def.envFirst) state = complete(def, e) ? "env" : complete(def, vals) ? "saved" : "empty";
     return {
       id: def.id,
       label: def.label,
@@ -113,7 +116,7 @@ export async function listIntegrations(workspaceId: string, env: Record<string, 
       testable: def.testable,
       enabled: row?.publicConfig._disabled !== true,
       state,
-      fields: def.fields.map((f) => {
+      fields: (def.envFirst ? [] : def.fields).map((f) => {
         // A secret's value is never put in the view, only whether it is set and its last 4 characters.
         const set = f.secret ? Boolean(row?.secretSealed && (hints[f.key] !== undefined || vals[f.key])) || (fromEnv && Boolean(e[f.key])) : Boolean(vals[f.key] || (fromEnv && e[f.key]));
         return { key: f.key, label: f.label, secret: f.secret, placeholder: f.placeholder, env: f.env, value: f.secret ? "" : (vals[f.key] ?? (fromEnv ? (e[f.key] ?? "") : "")), set, hint: f.secret ? (fromEnv && !hasSaved ? hintOf(e[f.key] ?? "") : (hints[f.key] ?? "")) : "" };

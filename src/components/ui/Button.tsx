@@ -1,7 +1,7 @@
 "use client";
 
 import { Slot } from "radix-ui";
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, type ButtonHTMLAttributes, type PointerEvent, type ReactNode } from "react";
 import { Kbd } from "./Kbd";
 import { Tooltip } from "./Tooltip";
 import { cx } from "./cx";
@@ -45,13 +45,32 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   shortcut?: string;
   /** Render as the child element (e.g. a Next <Link>). */
   asChild?: boolean;
+  /** Button to progress: the label fades to a spinner, the width stays, clicks are ignored and aria-busy is set. */
+  loading?: boolean;
+  /** With a mouse, the button drifts up to 4 px toward the cursor and springs back on leave. */
+  magnetic?: boolean;
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = "secondary", size = "md", icon, shortcut, asChild, className, children, type, ...rest },
+  { variant = "secondary", size = "md", icon, shortcut, asChild, loading, magnetic, className, children, type, ...rest },
   ref,
 ) {
-  const classes = cx(base, variants[variant], sizes[size], className);
+  const classes = cx(base, variants[variant], sizes[size], loading !== undefined && "pbs-btn-progress relative", magnetic && "pbs-magnetic", className);
+  if (magnetic) {
+    const { onPointerMove, onPointerLeave } = rest;
+    rest.onPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
+      onPointerMove?.(e);
+      if (e.pointerType !== "mouse" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const el = e.currentTarget;
+      const b = el.getBoundingClientRect();
+      const pull = (d: number, half: number) => Math.max(-4, Math.min(4, (d / half) * 4));
+      el.style.translate = `${pull(e.clientX - b.left - b.width / 2, b.width / 2)}px ${pull(e.clientY - b.top - b.height / 2, b.height / 2)}px`;
+    };
+    rest.onPointerLeave = (e: PointerEvent<HTMLButtonElement>) => {
+      onPointerLeave?.(e);
+      e.currentTarget.style.translate = "";
+    };
+  }
   if (asChild) {
     return (
       <Slot.Root ref={ref} data-variant={variant} className={classes} {...rest}>
@@ -59,8 +78,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       </Slot.Root>
     );
   }
-  return (
-    <button ref={ref} type={type ?? "button"} data-variant={variant} className={classes} {...rest}>
+  const inner = (
+    <>
       {icon}
       {children}
       {shortcut ? (
@@ -69,6 +88,12 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
           {shortcut}
         </Kbd>
       ) : null}
+    </>
+  );
+  return (
+    <button ref={ref} type={type ?? "button"} data-variant={variant} className={classes} {...rest} {...(loading ? { "aria-busy": true, "data-loading": "" } : null)}>
+      {loading === undefined ? inner : <span className="pbs-btn-label inline-flex items-center [gap:inherit]">{inner}</span>}
+      {loading === undefined ? null : <span aria-hidden className="pbs-btn-spinner" />}
     </button>
   );
 });

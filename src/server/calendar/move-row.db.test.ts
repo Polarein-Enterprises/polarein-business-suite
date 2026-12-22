@@ -76,20 +76,22 @@ test("moveRowDate: access, shapes, length, conflicts, atomic two-field writes, h
     await mv.moveRowDate(f.editor, { sourceId: dueSrc, rowId: blank.id }, { start: "2026-12-20", end: null, allDay: true, previous: prev("", null, true) });
     assert.equal(((await read(blank.id)).props as Record<string, unknown>)[f.due.id], "2026-12-20");
 
-    // Task tab: Edit needed, title and date only, the row lands in the table, last used comes first.
-    await assert.rejects(mv.addTaskRow(f.viewer, dueSrc, "Nope", "2026-12-24"), (e) => code(e) === "FORBIDDEN");
-    await assert.rejects(mv.addTaskRow(f.editor, dueSrc, "   ", "2026-12-24"));
-    const made = await mv.addTaskRow(f.editor, dueSrc, "Call Rhea", "2026-12-24");
+    // Task tab (decision 21): the person's own Task table. Not set -> clear error; a table they can't add rows to is refused; Edit needed; title and date only.
+    await assert.rejects(mv.addTaskRow(f.editor, "Call Rhea", "2026-12-24"), (e) => code(e) === "VALIDATION" && /Task table/.test((e as Error).message));
+    await assert.rejects(src.setTaskTable(f.viewer, dueSrc), (e) => code(e) === "FORBIDDEN");
+    assert.deepEqual((await src.getTaskTable(f.viewer)).choices, []);
+    assert.equal((await src.setTaskTable(f.editor, dueSrc)).sourceId, dueSrc);
+    assert.equal((await src.getTaskTable(f.editor)).choices.length, 2);
+    await assert.rejects(mv.addTaskRow(f.editor, "   ", "2026-12-24"));
+    const made = await mv.addTaskRow(f.editor, "Call Rhea", "2026-12-24");
     const row = await read(made.rowId);
     assert.equal(row.title, "Call Rhea");
     assert.equal(row.parentId, f.table.id);
     assert.equal((row.props as Record<string, unknown>)[f.due.id], "2026-12-24");
     assert.equal(made.ref.sourceId, dueSrc);
-    assert.deepEqual((await src.listTaskSources(f.viewer)), []);
-    const choices = await src.listTaskSources(f.editor);
-    assert.equal(choices[0].sourceId, dueSrc);
-    assert.equal(choices[0].last, true);
-    assert.equal(choices.length, 2);
+    // A saved table the person can no longer add rows to counts as not set.
+    await f.db.insert(f.schema.calendarPrefs).values({ workspaceId: f.viewer.workspaceId, userId: f.viewer.id, taskSourceId: dueSrc });
+    await assert.rejects(mv.addTaskRow(f.viewer, "Nope", "2026-12-24"), (e) => code(e) === "VALIDATION");
   } finally {
     await f.cleanup();
   }
@@ -103,6 +105,49 @@ test("moveRowDate refuses a calculated date", { skip, timeout: 60_000 }, async (
     const { id } = await src.createCalendarSource(f.lead, { kind: "table", tableId: f.table.id, dateFieldId: f.calc.id });
     const r = await f.row("Calc row", {});
     await assert.rejects(mv.moveRowDate(f.lead, { sourceId: id, rowId: r.id }, { start: "2026-12-08", end: null, allDay: true, previous: prev("", null, true) }), (e) => code(e) === "FORBIDDEN" && /calculated/.test((e as Error).message));
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("CA-12 listUndatedRows: only empty-date rows, access, filter, paging; a drop gives the date and Undo clears it", { skip, timeout: 120_000 }, async () => {
+  const f = await fixture();
+  try {
+    const { eq } = await import("drizzle-orm");
+    const src = await import("./sources");
+    const mv = await import("./move-row");
+    const rows = await import("./rows");
+    const { pages } = f.schema;
+    const { id } = await src.createCalendarSource(f.lead, { kind: "table", tableId: f.table.id, dateFieldId: f.due.id });
+    await f.row("Dated", { [f.due.id]: "2026-12-05" });
+    const names = Array.from({ length: 53 }, (_, i) => `Open ${String(i).padStart(2, "0")}`);
+    for (const n of names) await f.row(n, {});
+    const find = await f.row("Needle", {});
+
+    const first = await rows.listUndatedRows(f.editor, { sourceId: id });
+    assert.equal(first.rows.length, 50);
+    assert.equal(first.next, 50);
+    assert.ok(first.rows.every((r) => r.canEdit) && !first.rows.some((r) => r.title === "Dated"));
+    assert.equal(first.canTime, false);
+    const second = await rows.listUndatedRows(f.editor, { sourceId: id, offset: 50 });
+    assert.equal(second.rows.length, 4); // 54 undated in all
+    assert.equal(second.next, null);
+    assert.deepEqual((await rows.listUndatedRows(f.editor, { sourceId: id, query: "needle" })).rows.map((r) => r.title), ["Needle"]);
+    // A viewer sees the rows but can't drag them; someone who can't open the table sees nothing.
+    assert.equal((await rows.listUndatedRows(f.viewer, { sourceId: id, query: "needle" })).rows[0].canEdit, false);
+    assert.equal((await rows.listUndatedRows(f.outsider, { sourceId: id })).rows.length, 0);
+    await assert.rejects(rows.listUndatedRows(f.editor, { sourceId: "nope" }));
+
+    const prop = async () => ((await f.db.select().from(pages).where(eq(pages.id, find.id)))[0].props as Record<string, unknown>)[f.due.id];
+    const saved = await mv.moveRowDate(f.editor, { sourceId: id, rowId: find.id }, { start: "2026-12-22", end: null, allDay: true, previous: prev("", null, true) });
+    assert.equal(await prop(), "2026-12-22");
+    // Dropped by someone else a moment ago: the second drop with an empty `previous` is CONFLICT.
+    await assert.rejects(mv.moveRowDate(f.lead, { sourceId: id, rowId: find.id }, { start: "2026-12-23", end: null, allDay: true, previous: prev("", null, true) }), (e) => code(e) === "CONFLICT");
+    assert.equal((await rows.listUndatedRows(f.editor, { sourceId: id, query: "needle" })).rows.length, 0);
+    // Undo clears it, and it is back in the list.
+    await mv.moveRowDate(f.editor, { sourceId: id, rowId: find.id }, { start: "", end: null, allDay: true, previous: prev(saved.start, null, true) });
+    assert.equal(await prop(), undefined);
+    assert.equal((await rows.listUndatedRows(f.editor, { sourceId: id, query: "needle" })).rows.length, 1);
   } finally {
     await f.cleanup();
   }

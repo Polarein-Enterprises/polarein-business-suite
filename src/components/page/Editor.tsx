@@ -166,7 +166,20 @@ const LABEL: Record<Status, string> = {
  * through the server (ServerThreadStore). `commentsOnly` hosts just the comments panel (a table's comments).
  * `description` is a database page's body under its title: no status line, and no way to insert another database.
  */
-const PbsSideMenu = (props: React.ComponentProps<typeof SideMenu>) => <SideMenu {...props} dragHandleMenu={PbsDragHandleMenu} />;
+// Right-click on a block's drag handle opens its block menu, as a click does (Notion); the rest of the editor keeps the browser's menu.
+const PbsSideMenu = (props: React.ComponentProps<typeof SideMenu>) => (
+  <div
+    className="contents"
+    onContextMenu={(e) => {
+      const handle = (e.target as HTMLElement).closest<HTMLElement>('[draggable="true"]');
+      if (!handle) return;
+      e.preventDefault();
+      handle.click();
+    }}
+  >
+    <SideMenu {...props} dragHandleMenu={PbsDragHandleMenu} />
+  </div>
+);
 
 export type InlineComments = { onClose: () => void; onCount?: (open: number) => void };
 export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly: commentsOnlyProp = false, embedded: embeddedProp = false, description = false, onEditor, inline }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean; embedded?: boolean; description?: boolean; onEditor?: (editor: GalleryEditor | null) => void; /** A table row's comment popup: only the comments panel, open, inside the host's popover. */ inline?: InlineComments }) {

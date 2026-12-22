@@ -23,7 +23,7 @@ import { cx } from "@/components/ui/cx";
 import { OptionChip } from "../cells";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { CardFields, CardPreview, cardOf, LayoutMenu, RowLink, useRowOpen, ViewBar, type Card } from "./cards";
-import { BulkBar, selectOnClick, useRowSelection } from "./BulkBar";
+import { BulkBar, selectOnClick, useCardMenu, useRowSelection } from "./BulkBar";
 
 type Group = ViewState["data"]["groups"][number];
 const COL_W = { s: "w-56", m: "w-64", l: "w-80" } as const;
@@ -48,8 +48,9 @@ export function BoardView(v: ViewProps) {
   const writable = Boolean(groupProp && boardGroupable(groupProp) && !ro);
   const [dragging, setDragging] = useState<string | null>(null);
   // Handlers a card reads when it renders or is clicked: a ref keeps the card's props stable (link and selection are new closures every render).
-  const latest = useRef({ link, rowSel, selectable: !ro });
-  latest.current = { link, rowSel, selectable: !ro };
+  const cardMenu = useCardMenu(rowSel, !ro);
+  const latest = useRef({ link, rowSel, selectable: !ro, menu: cardMenu.onMenu });
+  latest.current = { link, rowSel, selectable: !ro, menu: cardMenu.onMenu };
 
   /** Moves a row between columns in the shown result, so the card lands before the server confirms. */
   const moveCard = (row: TableRow, from: string, to: string, value: unknown) => (s: ViewState): ViewState => {
@@ -130,7 +131,7 @@ export function BoardView(v: ViewProps) {
         ))}
       </div>
       {peek}
-      <BulkBar v={v} sel={rowSel} />
+      <BulkBar v={v} sel={rowSel} menu={cardMenu} />
     </div>
   );
 }
@@ -181,7 +182,7 @@ function Column({
   );
 }
 
-type Latest = { current: { link: ReturnType<typeof useRowOpen>["link"]; rowSel: ReturnType<typeof useRowSelection>; selectable: boolean } };
+type Latest = { current: { link: ReturnType<typeof useRowOpen>["link"]; rowSel: ReturnType<typeof useRowSelection>; selectable: boolean; menu: ReturnType<typeof useCardMenu>["onMenu"] } };
 
 const BoardCard = memo(function BoardCard({
   row,
@@ -253,6 +254,7 @@ function DragShell({ row, i, from, scope, label, body, draggable, dimmed, select
       {...(draggable ? h.pointer : {})}
       {...noNativeDrag}
       onClickCapture={(e) => latest.current.rowSel && selectOnClick(latest.current.rowSel, row.id, latest.current.selectable).onClickCapture?.(e)}
+      onContextMenu={(e) => latest.current.menu(e, row.id)}
       className={cx(
         "enter group relative flex touch-manipulation flex-col overflow-hidden rounded-md border border-line bg-surface-raised lift",
         dimmed && "opacity-40",

@@ -17,3 +17,6 @@ docs/.claude-run-*.log
 # 7.3 meeting audio (data/meetings/ws/{workspace_id}/{recording_id}/)
 /data/
 .next-*/
+
+# Pre-downloaded faster-whisper wheels for an offline image build (see Dockerfile); never committed.
+docker/stt-faster-whisper/wheels/*.whl

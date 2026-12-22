@@ -10,7 +10,6 @@ export const CALENDAR_VIEWS = [
   ["day", "Day"],
   ["week", "Week"],
   ["month", "Month"],
-  ["agenda", "Agenda"],
 ] as const;
 
 export const calendarDateHref = (ymd: string) => `/calendar?date=${ymd}`;

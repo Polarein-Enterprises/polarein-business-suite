@@ -3202,3 +3202,121 @@ body:has(.pbs-mobile-toolbar) .pbs-editor .bn-editor {
 [data-mode="present"] [data-cell-ro] a {
   pointer-events: auto;
 }
+
+/* ================================================================== */
+/* Micro-interactions for src/components/ui (Aman, 21 Dec): Segmented   */
+/* pill glide, Switch squash, Button progress and magnetic, hold to     */
+/* confirm, skeleton handoff, origin-aware menu fallback. All motion    */
+/* here is off under prefers-reduced-motion and ui.motion reduced/off.  */
+/* ================================================================== */
+
+/* Button to progress: the label fades out, a spinner fades in, the width stays. */
+.pbs-btn-label,
+.pbs-btn-spinner {
+  transition: opacity 0.15s ease-out;
+}
+.pbs-btn-spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0;
+}
+.pbs-btn-progress[data-loading] {
+  pointer-events: none;
+  & > .pbs-btn-label {
+    opacity: 0;
+  }
+  & > .pbs-btn-spinner {
+    opacity: 1;
+  }
+}
+
+/* Hold to confirm: the fill is always there for feedback; it sweeps only when motion is allowed. */
+.pbs-hold-fill {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.28);
+  transform-origin: left center;
+  opacity: 0;
+}
+.pbs-hold[data-holding] > .pbs-hold-fill {
+  opacity: 1;
+}
+
+@keyframes pbs-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Segmented pill: the leading edge goes first, the trailing edge follows (delays set by Segmented.tsx). */
+  html:not([data-motion="reduced"], [data-motion="off"]) .pbs-seg-pill[data-anim] {
+    transition:
+      left 0.22s cubic-bezier(0.22, 1, 0.36, 1) var(--seg-l-delay, 0ms),
+      right 0.22s cubic-bezier(0.22, 1, 0.36, 1) var(--seg-r-delay, 0ms);
+  }
+
+  html:not([data-motion="reduced"], [data-motion="off"]) {
+    /* Switch squash: pressed, the knob stretches toward the side it is going to, then settles. */
+    & .pbs-switch::before {
+      transition:
+        translate 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+        width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    & .pbs-switch:active:not(:disabled)::before {
+      width: 1.25rem;
+    }
+    & .pbs-switch:checked:active:not(:disabled)::before {
+      translate: 0.5rem 0;
+    }
+
+    & .pbs-btn-progress[data-loading] > .pbs-btn-spinner {
+      animation: pbs-spin 0.7s linear infinite;
+    }
+
+    /* Magnetic: `translate` (set by Button.tsx) is apart from the press scale on `transform`. */
+    & .pbs-magnetic {
+      transition-property: color, background-color, border-color, box-shadow, opacity, transform, translate;
+      transition-duration: 140ms, 140ms, 140ms, 140ms, 120ms, var(--duration-spring-micro, 200ms), 320ms;
+      transition-timing-function: ease-out, ease-out, ease-out, ease-out, ease-out, var(--ease-spring-micro, ease-out), cubic-bezier(0.3, 1.5, 0.5, 1);
+    }
+
+    & .pbs-hold > .pbs-hold-fill {
+      transform: scaleX(0);
+      transition:
+        transform 0.18s ease-out,
+        opacity 0.18s ease-out;
+    }
+    & .pbs-hold[data-holding] > .pbs-hold-fill {
+      transform: scaleX(1);
+      transition: transform var(--hold-ms, 900ms) linear;
+    }
+
+    /* Skeleton handoff: the real content fades in where the skeleton stood. */
+    & .pbs-skel-handoff {
+      animation: reckon-fade-in 0.16s ease-out backwards;
+    }
+  }
+}
+
+/*
+ * Origin-aware menus, the fallback: a Radix menu, popover or listbox that doesn't carry `pop-in` opens the same
+ * way (scale and fade from the trigger's side). In the components layer, so any utility animation on it wins and
+ * nothing animates twice. From 640 px only: below that they are bottom sheets.
+ */
+@layer components {
+  @media (width >= 640px) and (prefers-reduced-motion: no-preference) {
+    [data-radix-popper-content-wrapper] > :is([role="menu"], [role="dialog"], [role="listbox"])[data-state]:not(.pop-in, [data-state="closed"]) {
+      transform-origin: var(--radix-popper-transform-origin, center);
+      animation:
+        reckon-pop var(--duration-spring-popover) var(--ease-spring-popover) backwards,
+        reckon-fade-in var(--duration-fade) ease-out backwards;
+    }
+  }
+}

@@ -48,6 +48,16 @@ export function TeamCalendar({ timeZone, today, initialDate, initialIds, me, peo
     });
   }, [date, ids, nonce, today]);
 
+  // Live updates in place of a Refresh button: every 30 s while visible, and fresh from Google when the tab is looked at again.
+  useEffect(() => {
+    const tick = (again: boolean) => document.visibilityState === "visible" && ((fresh.current = again), setNonce((n) => n + 1));
+    const timer = setInterval(() => tick(false), 30_000);
+    const look = () => tick(true);
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => (clearInterval(timer), window.removeEventListener("focus", look), document.removeEventListener("visibilitychange", look));
+  }, []);
+
   const add = useCallback(
     (picked: string[]) => {
       const room = MAX_TEAM_PEOPLE - 1 - ids.length;
@@ -76,7 +86,6 @@ export function TeamCalendar({ timeZone, today, initialDate, initialIds, me, peo
           onChange={(v) => v === "mine" && (window.location.href = "/calendar")}
           options={[{ value: "mine", label: "My calendar" }, { value: "team", label: "Team" }]}
         />
-        <Button size="sm" onClick={() => ((fresh.current = true), setNonce((n) => n + 1))}>Refresh</Button>
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-3 min-[1100px]:flex-row min-[1100px]:gap-4">
         <aside className="flex shrink-0 flex-col gap-2 min-[1100px]:w-[248px]">

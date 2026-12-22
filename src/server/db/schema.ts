@@ -1642,6 +1642,7 @@ export const calendarPrefs = pgTable(
     defaultEventCalendarId: uuid("default_event_calendar_id").references(() => googleCalendars.id, { onDelete: "set null" }),
     defaultAddMeet: boolean("default_add_meet").notNull().default(true),
     defaultDurationMin: smallint("default_duration_min").notNull().default(30),
+    taskSourceId: uuid("task_source_id").references(() => calendarSources.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

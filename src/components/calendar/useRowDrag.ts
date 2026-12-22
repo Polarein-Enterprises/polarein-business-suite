@@ -14,7 +14,7 @@ const label = (iso: string, allDay: boolean, timeZone: string) =>
  * item in its new place, so this saves it, springs it back with the reason on failure and offers Undo for 8 seconds. Render
  * <UndoStatus toast status={status} /> once on the page. `onChanged` refetches the range (the saved times replace the guess).
  */
-export function useRowDrag({ items, timeZone, onChanged, say }: { items: CalendarItemData[]; timeZone: string; onChanged: () => void; say?: (text: string, undo?: () => void) => void }) {
+export function useRowDrag({ items, timeZone, onChanged, say, onUndatedChanged }: { items: CalendarItemData[]; timeZone: string; onChanged: () => void; say?: (text: string, undo?: () => void) => void; onUndatedChanged?: () => void }) {
   // A page that also drags events passes its own `say`, so rows and events share one toast.
   const own = useUndo(UNDO_MS);
   const { status } = own;
@@ -42,5 +42,26 @@ export function useRowDrag({ items, timeZone, onChanged, say }: { items: Calenda
     },
     [items, timeZone, onChanged, show],
   );
-  return { drag, status };
+  /** CA-12: a row from the Undated panel dropped on the grid. `previous` is empty; Undo clears the date again. */
+  const dropUndated = useCallback(
+    async (ref: { sourceId: string; rowId: string }, at: { start: string; allDay: boolean }) => {
+      const none = { start: "", end: null, allDay: true };
+      const r = await moveRowDate(ref, { start: at.start, end: null, allDay: at.allDay, previous: none });
+      onUndatedChanged?.();
+      if (!r.ok) {
+        show(r.error);
+        return;
+      }
+      onChanged();
+      const saved = { start: r.data.start, end: r.data.end ?? null, allDay: r.data.allDay };
+      show(`Dated ${label(saved.start, saved.allDay, timeZone)}`, async () => {
+        const back = await moveRowDate(ref, { start: "", end: null, allDay: true, previous: saved });
+        show(back.ok ? "Date removed" : back.error);
+        onChanged();
+        onUndatedChanged?.();
+      });
+    },
+    [timeZone, onChanged, onUndatedChanged, show],
+  );
+  return { drag, dropUndated, status };
 }

@@ -14,6 +14,7 @@ import type { SourceListItem } from "@/server/calendar/sources";
 import { AddSourceDialog } from "./AddSourceDialog";
 import { PushDialog } from "./PushDialog";
 import { PushStatus } from "./PushStatus";
+import { ItemMenu } from "@/components/ui/MenuAt";
 
 type Colour = keyof typeof COLOR_VAR;
 
@@ -95,14 +96,9 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
                 </button>
               ) : null}
               {s.canManage ? (
-                <DM.Root modal={false}>
-                  <DM.Trigger asChild>
-                    <button type="button" aria-label={`${s.name} options`} className="grid size-6 shrink-0 place-items-center rounded-sm text-ink-3 opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 max-md:opacity-100">
+                <ItemMenu item="li" modal={false} trigger={<button type="button" aria-label={`${s.name} options`} className="grid size-6 shrink-0 place-items-center rounded-sm text-ink-3 opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 max-md:opacity-100">
                       <IconMore size={15} />
-                    </button>
-                  </DM.Trigger>
-                  <DM.Portal>
-                    <DM.Content align="end" sideOffset={4} className={menuClass}>
+                    </button>} className={menuClass}>
                       <DM.Item className={itemClass} onSelect={() => setEditing(s)}>
                         <IconPencil size={15} /> Edit
                       </DM.Item>
@@ -126,9 +122,7 @@ export function SourceList({ statuses, onChanged }: { statuses: SourceStatus[]; 
                       <DM.Item className={cx(itemClass, "text-danger-ink")} onSelect={() => setConfirm({ source: s, kind: "remove" })}>
                         <IconTrash size={15} /> Remove
                       </DM.Item>
-                    </DM.Content>
-                  </DM.Portal>
-                </DM.Root>
+                    </ItemMenu>
               ) : null}
             </li>
           );

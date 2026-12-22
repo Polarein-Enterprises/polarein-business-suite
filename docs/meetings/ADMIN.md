@@ -23,11 +23,26 @@ Status as of 16 Dec 2026. Meeting providers: see also `PROVIDERS.md`.
 - After save, the screen shows only the last four characters (for example `••••abcd`). The value is never shown again.
 - Keys are never sent to the browser, written to logs, or put in an AI prompt.
 - **Keep `APP_SECRET` stable and backed up.** If it changes, saved keys cannot be read. Users see an "enter again" state. Re-enter the keys to fix it.
-- Lookup order: the saved key first, then the environment variable. An environment variable works without saving anything in the app.
+- Lookup order: the saved key first, then the environment variable. An environment variable works without saving anything in the app. Google and Zoom are the exception, see below.
+
+## Google Meet and Zoom keys live in `.env` (21 Dec 2026)
+
+The settings panel no longer has key fields for Google Meet and Zoom. It shows only "Set up on the server" or "Not set up on the server", the on/off switch, Test connection and each person's own Connect my Google account button.
+
+Set these in the server's `.env` and restart `web` and `collab` (`compose.yaml` passes the whole `.env` to both):
+
+| Variable | What |
+|---|---|
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Google Cloud OAuth client. The same pair serves "Continue with Google". Register both redirect addresses on it: `APP_URL/api/auth/google/callback` and `APP_URL/api/connections/google/callback`. |
+| `ZOOM_ACCOUNT_ID`, `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET` | The Zoom Server-to-Server OAuth app. |
+
+- Lookup order for these two: the environment first, when every variable of the provider is set; otherwise the value saved in the panel earlier. So an installation that saved its keys before this change keeps working until the values are moved.
+- **Use the same Google client that was saved before.** People's Google connections are tied to the client that issued them. A different client in `.env` means everyone has to connect Google again.
+- Each person still connects their own Google account, and Meet links are created as that person.
 
 ## Keys and connections: every field
 
-| Card | Field | Used for | Environment fallback |
+| Card | Field | Used for | Environment variable |
 |---|---|---|---|
 | AI notes (Anthropic) | API key | AI notes, Ask across meetings, routing help | `ANTHROPIC_API_KEY` |
 | Google Meet and Calendar | OAuth client ID | Google Meet links | `GOOGLE_CLIENT_ID` |

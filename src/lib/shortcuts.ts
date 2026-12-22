@@ -27,7 +27,6 @@ export const SHORTCUTS = [
   { id: "calDay", keys: "D", label: "Calendar: Day view", group: "Calendar" },
   { id: "calWeek", keys: "W", label: "Calendar: Week view", group: "Calendar" },
   { id: "calMonth", keys: "M", label: "Calendar: Month view", group: "Calendar" },
-  { id: "calAgenda", keys: "A", label: "Calendar: Agenda view", group: "Calendar" },
   { id: "calToday", keys: "T", label: "Calendar: Today", group: "Calendar" },
   { id: "calNew", keys: "N", alt: "C", label: "Calendar: New event", group: "Calendar" },
   { id: "calNext", keys: "ArrowRight", alt: "J", label: "Calendar: Next range", group: "Calendar" },
@@ -88,7 +87,7 @@ export function matches(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctr
 /* Per-person overrides (users.settings["keys.shortcuts"], src/server/shortcut-actions.ts). Only the ones PBS handles itself can change; the editor's are BlockNote's. */
 export const SHORTCUTS_KEY = "keys.shortcuts";
 export const SHORTCUTS_CHANGED = "pbs:shortcuts-changed";
-export const EDITABLE: readonly ShortcutId[] = ["calDay", "calWeek", "calMonth", "calAgenda", "calToday", "calNew", "calNext", "calPrev", "palette", "newPage", "back", "forward", "sidebar", "settings", "theme", "shortcuts", "parent", "copyLink", "present"];
+export const EDITABLE: readonly ShortcutId[] = ["calDay", "calWeek", "calMonth", "calToday", "calNew", "calNext", "calPrev", "palette", "newPage", "back", "forward", "sidebar", "settings", "theme", "shortcuts", "parent", "copyLink", "present"];
 const BINDING = /^(?:(?:Mod|Alt|Shift)\+){0,3}(?:[A-Z0-9\[\]\\,\/.;'=-]|Arrow(?:Up|Down|Left|Right)|F(?:[1-9]|1[0-2]))$/;
 let overrides: Record<string, string> = {};
 export const setShortcutOverrides = (o: Record<string, string>) => void (overrides = o);

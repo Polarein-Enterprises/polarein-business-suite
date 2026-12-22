@@ -5,7 +5,7 @@
  */
 .pbs-cal {
   --cal-line: var(--line);
-  --cal-radius: 8px;
+  --cal-radius: 4px;
   --item: var(--tag-blue);
   --item-bg: var(--tag-blue-bg);
   font-size: 13px;
@@ -25,72 +25,96 @@
 .pbs-cal-c-purple { --item: var(--tag-purple); --item-bg: var(--tag-purple-bg); }
 .pbs-cal-c-orange { --item: var(--tag-orange); --item-bg: var(--tag-orange-bg); }
 
-/* The grid: hairlines, no outer frame. */
-.pbs-cal-dayhead { border-inline-start: 1px solid var(--cal-line); padding-block: 8px 6px; color: var(--ink-3); }
-.pbs-cal-dayhead-in { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.pbs-cal-wd { font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
-.pbs-cal-wd.is-plain { font-size: 13px; letter-spacing: 0; text-transform: none; font-weight: 400; }
-.pbs-cal-num { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 40px; border-radius: 999px; font-size: 24px; font-weight: 500; color: var(--ink); }
+/* The grid, as Google Calendar lays it out: 1px low-contrast lines, no frame, no tints, no boxes round the headers. */
+.pbs-cal-wrap { overflow-x: clip; }
+.pbs-cal-dayhead { padding-block: 8px 6px; color: var(--ink-3); }
+.pbs-cal-dayhead-in { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; text-align: center; }
+.pbs-cal-wd { font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; }
+.pbs-cal-num { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 40px; border-radius: 999px; font-size: 24px; font-weight: 400; line-height: 1; color: var(--ink); }
 .pbs-cal-num.is-today { background: var(--accent); color: var(--accent-ink); }
 .pbs-cal-dayhead:has(.is-today) .pbs-cal-wd { color: var(--accent-text, var(--accent)); }
 .pbs-cal-divider { border-bottom: 1px solid var(--cal-line); }
 .pbs-cal-slotdiv { border-inline-end: 1px solid var(--cal-line); }
 .pbs-cal-cell, .pbs-cal-lane { border-inline-start: 1px solid var(--cal-line); }
-.pbs-cal-cell { border-bottom: 1px solid var(--cal-line); }
-.pbs-cal-cell.is-other { background: var(--surface); color: var(--ink-4); }
-.pbs-cal-slot { border-top: 1px solid var(--line-faint); }
-.pbs-cal-slothead { color: var(--ink-3); font-size: 11px; justify-content: flex-end; padding-inline-end: 8px; }
+/* Week rows in Month view: FullCalendar zeroes cell bottom borders, so the row line is an inset shadow. */
+.pbs-cal-cell { box-shadow: inset 0 -1px 0 var(--cal-line); }
+/* Time axis: hour lines only; the label sits centred on its line, and the first one (12 AM) is hidden. */
+.pbs-cal-slot { border-top: 1px solid var(--cal-line); }
+.pbs-cal-slothead { color: var(--ink-3); font-size: 11px; justify-content: flex-end; align-items: flex-start; padding-inline-end: 8px; overflow: visible; }
+.pbs-cal-slothead-in { position: relative; line-height: 1; transform: translateY(-50%); white-space: nowrap; }
+/* 12 AM at the top sits just under the line (it would be cut off if centred on it); 12 AM at the bottom sits just above the last line. */
+.pbs-cal-slothead-in.is-first { transform: none; }
+.pbs-cal-slothead-end { position: absolute; inset-inline-end: 0; top: calc(48px + 50%); transform: translateY(-100%); }
 .pbs-cal-allday-head { color: var(--ink-3); font-size: 11px; justify-content: flex-end; padding-inline-end: 8px; }
-.pbs-cal-nonbiz { background: var(--surface); }
 .pbs-cal-highlight { background: color-mix(in oklch, var(--accent) 10%, transparent); }
 
-/* Month: day numbers in the cell, today as the accent circle. */
-.pbs-cal-daynum { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; margin: 4px; padding-inline: 4px; border-radius: 999px; font-size: 13px; color: var(--ink); }
-.pbs-cal-daynum.is-today { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+/* Month: the day number centred at the top of the cell, today in the accent circle; other months only dim the number. */
+.pbs-cal-daytop { display: flex; justify-content: center; }
+.pbs-cal-daynum { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; margin: 4px 0 2px; padding-inline: 6px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 1; color: var(--ink-2); }
+.pbs-cal-daynum.is-today { background: var(--accent); color: var(--accent-ink); }
 .pbs-cal-cell.is-other .pbs-cal-daynum { color: var(--ink-4); }
-.pbs-cal-more { color: var(--ink-3); font-size: 12px; padding-inline: 8px; }
-.pbs-cal-more:hover { color: var(--ink); }
+.pbs-cal-more { color: var(--ink-3); font-size: 11px; font-weight: 500; margin-inline: 4px; padding: 1px 6px; border-radius: 4px; }
+.pbs-cal-more:hover { color: var(--ink); background: var(--hover); }
 .pbs-cal-popover { background: var(--surface-overlay); border-radius: 12px; box-shadow: var(--shadow-md); padding: 6px; }
 
-/* Now line. */
-.pbs-cal-now { border-top: 2px solid var(--danger); }
-.pbs-cal-now-dot { width: 10px; height: 10px; border-radius: 999px; background: var(--danger); }
+/* Now line: 2px, with a 12px circle at its start (zero-size box, so it centres on the line). */
+.pbs-cal-now { margin: -1px 0; border-top: 2px solid var(--danger); }
+.pbs-cal-now-dot { width: 0; height: 0; margin: -6px; border: 6px solid var(--danger); border-radius: 999px; }
 
-/* One item: tinted fill, 3px bar, title and time. */
-.pbs-cal-item { color: var(--ink); cursor: pointer; }
-.pbs-cal-block { background: var(--item-bg); border-inline-start: 3px solid var(--item); border-radius: var(--cal-radius); margin: 1px 2px; }
-.pbs-cal-row { margin-block-end: 2px; }
-.pbs-cal-inner { display: flex; min-width: 0; padding: 3px 8px; line-height: 1.25; }
-.pbs-cal-col .pbs-cal-inner { flex-direction: column; padding-block: 5px; gap: 1px; }
-.pbs-cal-row .pbs-cal-inner { flex-direction: row; align-items: center; gap: 6px; }
+/* One item. A block (timed in Week/Day, all-day and multi-day everywhere) is a solid fill in the item's colour with white text:
+   the tag dot tone mixed darker, so white reads on it in both themes. */
+.pbs-cal-item { --item-fill: color-mix(in oklch, var(--item) 70%, black); color: var(--ink); cursor: pointer; }
+.pbs-cal-block { position: relative; background: var(--item-fill); color: oklch(1 0 0); border-radius: var(--cal-radius); font-size: 12px; }
+/* Timed: starts on its hour line; the gap at the end edge keeps neighbours apart. */
+.pbs-cal-col { margin: 0 6px 1px 1px; box-shadow: 0 0 0 1px var(--canvas); }
+/* All-day and multi-day bars: about 20px, the same inset as the timed lines under them, 2px apart. */
+.pbs-cal-row { margin: 0 4px 2px; }
+.pbs-cal-inner { display: flex; min-width: 0; padding: 3px 6px; line-height: 1.3; }
+.pbs-cal-col .pbs-cal-inner { flex-direction: column; padding: 3px 6px; gap: 0; }
+.pbs-cal-row .pbs-cal-inner { flex-direction: row; align-items: center; gap: 6px; padding: 1px 6px; line-height: 18px; }
 .pbs-cal-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .pbs-cal-glyph { flex: none; color: var(--ink-3); }
 .pbs-cal-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pbs-cal-time { color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; }
 .pbs-cal-col .pbs-cal-time { font-weight: 400; }
-.pbs-cal-tentative { border-style: dashed; border-width: 1px; border-inline-start-style: solid; border-inline-start-width: 3px; border-color: var(--item); }
+.pbs-cal-sum { color: var(--ink-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pbs-cal-block .pbs-cal-time, .pbs-cal-block .pbs-cal-sum, .pbs-cal-block .pbs-cal-glyph { color: inherit; opacity: 0.9; }
+.pbs-cal-li .pbs-cal-sum, .pbs-cal-row .pbs-cal-sum { display: none; }
+/* A timed block of an ended meeting shows its notes' first line in place of the time (the grid already says when). */
+.pbs-cal-col:has(.pbs-cal-sum) .pbs-cal-time { display: none; }
+/* A short block (about half an hour): title and time on one line. */
+.pbs-cal-col.is-short .pbs-cal-inner { flex-direction: row; align-items: center; gap: 6px; padding-block: 0; height: 100%; }
+.pbs-cal-col.is-short .pbs-cal-head { flex: 0 1 auto; min-width: min(60%, max-content); }
+/* One line: the title keeps its room first; the time or summary takes what is left and truncates. */
+.pbs-cal-col.is-short .pbs-cal-time, .pbs-cal-col.is-short .pbs-cal-sum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The next meeting today: an accent ring, set off from the fill by a canvas gap. */
+.pbs-cal-next { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--cal-radius); }
+/* Tentative: tint and dashed edge. Declined: outline only, title struck. Busy: stripes. All three take ink text. */
+.pbs-cal-block.pbs-cal-tentative { background: var(--item-bg); color: var(--ink); border: 1px dashed var(--item); }
+.pbs-cal-block.pbs-cal-declined { background: var(--canvas); color: var(--ink-3); border: 1px solid var(--item); }
 .pbs-cal-declined .pbs-cal-title { text-decoration: line-through; color: var(--ink-3); }
-.pbs-cal-k-busy { background: repeating-linear-gradient(135deg, var(--surface) 0 6px, var(--line-faint) 6px 12px); }
+.pbs-cal-block.pbs-cal-k-busy { background: repeating-linear-gradient(135deg, var(--surface) 0 6px, var(--line-faint) 6px 12px); color: var(--ink-2); }
+/* The table calendar view draws its own cards in the blocks (ink text, tag chips): those keep the tint and bar. */
+.pbs-cal-cards .pbs-cal-block { background: var(--item-bg); color: var(--ink); border-inline-start: 3px solid var(--item); border-radius: 8px; box-shadow: none; }
 
-/* Month and popover list items: dot, title, time at the end. */
-.pbs-cal-li { display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; }
+/* Month and popover timed items, one line: dot, time (muted), title; no fill, a light hover. */
+.pbs-cal-li { display: flex; align-items: center; gap: 6px; margin: 0 4px 2px; padding: 1px 6px; border-radius: 4px; font-size: 12px; line-height: 18px; }
 .pbs-cal-li:hover { background: var(--hover); }
-.pbs-cal-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--item); }
-.pbs-cal-li .pbs-cal-inner { flex: 1; padding: 0; gap: 6px; }
+.pbs-cal-dot { flex: none; width: 8px; height: 8px; border-radius: 999px; background: var(--item); }
+.pbs-cal-li .pbs-cal-inner { flex: 1; padding: 0; gap: 6px; line-height: inherit; }
 .pbs-cal-li .pbs-cal-head { flex: 1; }
 .pbs-cal-li .pbs-cal-glyph { display: none; }
 .pbs-cal-li .pbs-cal-title { font-weight: 500; }
-.pbs-cal-li .pbs-cal-time { color: var(--ink-3); }
+.pbs-cal-li .pbs-cal-time { order: -1; flex: none; color: var(--ink-3); }
 
 /* Agenda (list) view. */
 .pbs-cal-listhead { padding: 10px 12px 6px; font-weight: 600; color: var(--ink); background: var(--canvas); }
 .pbs-cal-listday { border-bottom: 1px solid var(--cal-line); }
 
 /* Resize handles: an invisible strip on the end edge, drawn on hover; FullCalendar supplies the cursor. */
-.pbs-cal-block { position: relative; }
 .pbs-cal-resize-y { position: absolute; inset-inline: 0; bottom: -2px; height: 8px; }
 .pbs-cal-resize-x { position: absolute; inset-block: 0; inset-inline-end: -2px; width: 8px; }
-.pbs-cal-resize-y::after { content: ""; position: absolute; inset-inline: 30%; bottom: 3px; height: 3px; border-radius: 2px; background: var(--item); opacity: 0; }
+.pbs-cal-resize-y::after { content: ""; position: absolute; inset-inline: 30%; bottom: 3px; height: 3px; border-radius: 2px; background: currentColor; opacity: 0; }
 .pbs-cal-item:hover .pbs-cal-resize-y::after { opacity: 0.6; }
 .pbs-cal-draft { outline: 2px solid var(--accent); outline-offset: -2px; }
 
@@ -99,3 +123,25 @@
 .pbs-cal-2zone { display: inline-flex; gap: 10px; align-items: baseline; }
 .pbs-cal-2zone-b { color: var(--ink-4); }
 .pbs-cal-stale .pbs-cal-k-event { opacity: 0.55; filter: grayscale(0.6); }
+
+/* The "+" on a day (Calendar page month view and the table calendar view), on hover, focus or touch (PBS-7.4 T14). */
+.pbs-cal-cell { position: relative; }
+.pbs-cal-add { position: absolute; inset-inline-end: 4px; top: 4px; z-index: 2; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; font-size: 16px; line-height: 1; color: var(--ink-3); opacity: 0; }
+.pbs-cal-add:hover { background: var(--hover); color: var(--ink); }
+.pbs-cal-cell:hover .pbs-cal-add, .pbs-cal-add:focus-visible { opacity: 1; }
+@media (pointer: coarse) { .pbs-cal-add { opacity: 1; width: 44px; height: 44px; } }
+
+/* Motion (Aman, 21 Dec). First load: items fade in under the skeleton. Drag: the mirror leans with the pointer's speed (--cal-tilt, set in CalendarGrid). */
+@keyframes pbs-cal-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .pbs-cal-first .pbs-cal-item { animation: pbs-cal-in 240ms ease-out both; }
+  .pbs-cal-dragging { rotate: var(--cal-tilt, 0deg); transition: rotate 140ms ease-out; box-shadow: var(--shadow-md); }
+}
+
+/* Changing the range (Next, Previous, Today, the mini month, keys, a swipe): the grid comes in from the side it is going to. */
+@keyframes pbs-cal-slide-next { from { opacity: 0; translate: 48px 0; } }
+@keyframes pbs-cal-slide-prev { from { opacity: 0; translate: -48px 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .pbs-cal-wrap[data-slide="next"] .pbs-cal-view { animation: pbs-cal-slide-next 220ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .pbs-cal-wrap[data-slide="prev"] .pbs-cal-view { animation: pbs-cal-slide-prev 220ms cubic-bezier(0.2, 0, 0, 1) both; }
+}

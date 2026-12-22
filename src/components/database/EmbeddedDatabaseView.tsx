@@ -400,7 +400,7 @@ export function EmbeddedDatabaseView({
             onMove={(list, id, to) => {
               if (id) void moveView(id, list[to - 1]?.id ?? null, list[to + 1]?.id ?? null).then(() => reload(undefined, shown, search));
             }}
-            onCreate={(type) => viewCall(addBlockView(viewId, { type, name: TYPE_LABEL[type] }), switchTo)}
+            onCreate={(type, _personal, name) => viewCall(addBlockView(viewId, { type, name: name || TYPE_LABEL[type] }), switchTo)}
             onRename={(id, name) => void updateLinkedView(id, { name }).then((r) => (r.ok ? reload(undefined, shown, search) : fail(r.error)))}
             onDuplicate={(id) => viewCall(duplicateBlockView(id), switchTo)}
             onDelete={(id) => viewCall(deleteBlockView(id), (next) => (id === viewId ? switchTo(next) : void reload(undefined, shown, search)))}
