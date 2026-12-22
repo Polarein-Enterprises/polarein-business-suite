@@ -87,7 +87,8 @@
     "stopped": "Pushing to \"{calendar}\" stopped",
     "errors": "Pushing \"{source}\" has errors",
     "errorsHint": "More than 20 rows could not be pushed. Open Push status to see why.",
-    "sourceBroken": "‘{source}’ stopped showing on the calendar"
+    "sourceBroken": "‘{source}’ stopped showing on the calendar",
+    "meetingLine": "Meeting"
   },
   "google": {
     "renew": "Your Google connection needs to be renewed",

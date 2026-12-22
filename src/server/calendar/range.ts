@@ -13,6 +13,8 @@ import { KIND_COLOUR, firstLine } from "../../lib/calendar/colour";
 import { MAX_EVENTS_PER_RANGE, MAX_RANGE_DAYS } from "../../lib/calendar/config";
 import type { ItemRef, Range, SourceStatus } from "../../lib/calendar/contracts";
 import { resolveTimezone } from "../../lib/calendar/tz";
+import { translator } from "../../i18n/translator";
+import { localesFor } from "../recipient-words";
 import { db, schema } from "../db";
 import { visibilityOf, visibleSql, workspaceMeta, type User } from "../meetings/core";
 import { requireCalendarUser } from "./core";
@@ -115,6 +117,7 @@ export async function getCalendarRange(user: User, raw: unknown, deps: { tableIt
   const meetings = [...meetingRows];
   const meetingEventIds = new Set(meetings.map((m) => m.external_event_id).filter((x): x is string => !!x));
 
+  const meetingLine = translator((await localesFor(db, [user.id]))(user.id).language, "server.calendar")("meetingLine");
   const items: CalendarItemData[] = [];
   for (const e of shownEvents) {
     if (meetingEventIds.has(e.googleEventId)) continue;
@@ -150,7 +153,7 @@ export async function getCalendarRange(user: User, raw: unknown, deps: { tableIt
       colour: KIND_COLOUR.meeting,
       summary: firstLine(m.summary),
       joinUrl: safeHref(m.join_url),
-      sourceLine: "Meeting",
+      sourceLine: meetingLine,
       ref: { type: "meeting", meetingId: m.id },
     });
   }

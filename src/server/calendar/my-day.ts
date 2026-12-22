@@ -11,6 +11,8 @@ import type { Range, SourceStatus } from "../../lib/calendar/contracts";
 import { buildMyDay, overdueRange, undatedSince, type MyDay } from "../../lib/calendar/my-day";
 import { resolveTimezone } from "../../lib/calendar/tz";
 import { safeHref } from "../../lib/safe-url";
+import { translator } from "../../i18n/translator";
+import { localesFor } from "../recipient-words";
 import { db } from "../db";
 import { visibilityOf, visibleSql, workspaceMeta, type User } from "../meetings/core";
 import { requireCalendarUser } from "./core";
@@ -71,6 +73,7 @@ export async function getMyDay(rawUser: User, deps: MyDayDeps, now = new Date())
   const hasGoogle = [...events].length > 0 || (await hasShownCalendar(user));
 
   const sourceName = new Map(rows.sources.map((s) => [s.sourceId, s.name]));
+  const meetingLine = translator((await localesFor(db, [user.id]))(user.id).language, "server.calendar")("meetingLine");
   const items: AgendaItem[] = [];
   for (const e of events) {
     const joinUrl = safeHref(e.conference_url ?? undefined);
@@ -88,7 +91,7 @@ export async function getMyDay(rawUser: User, deps: MyDayDeps, now = new Date())
     items.push({
       id: `meeting:${m.id}`, kind: "meeting", title: m.title, allDay: false, start: iso(m.held_at),
       end: m.end_at ? iso(m.end_at) : new Date(Date.parse(iso(m.held_at)) + 3600_000).toISOString(), colour: "teal",
-      meet: m.platform === "google_meet", joinUrl, sourceLine: "Meeting", ref: { type: "meeting", meetingId: m.id },
+      meet: m.platform === "google_meet", joinUrl, sourceLine: meetingLine, ref: { type: "meeting", meetingId: m.id },
     });
   }
   for (const r of rows.items) {
