@@ -21,6 +21,10 @@ x-stt: &stt
   WHISPER_ENGINE: faster-whisper
   WHISPER_SERVER_BIN: /usr/local/bin/faster-whisper-server
   WHISPER_MODEL: /models/faster-whisper/large-v3-turbo
+  # Speaker separation, voice profiles and pause detection: .env holds the Mac's own paths, which don't exist in the container.
+  SHERPA_SEGMENTATION_MODEL: /models/diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx
+  SHERPA_EMBEDDING_MODEL: /models/diarization/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx
+  SHERPA_VAD_MODEL: /models/vad/silero_vad.onnx
   WHISPER_BIN: ""
   WHISPER_SERVER_URL: ""
   PBS_STT_FAKE: "0"
