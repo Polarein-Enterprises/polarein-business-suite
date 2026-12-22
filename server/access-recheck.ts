@@ -2,12 +2,12 @@
  * 7.6 AC-15: open collab connections are re-checked every 60 seconds and the moment someone is removed (the app sends
  * pg_notify 'pbs_access_changed' with the person's id, see src/server/user-removed.ts). The token is checked only at connect, so
  * without this a removed person's open tab would keep editing. Lives in the collab process: no "server-only" imports (pages.ts can't
- * load here), so the page level is worked out in SQL. It is deliberately the permissive reading (it ignores "restricted" cuts and the
- * client maximum): it never closes someone who still has access, and misses only a cut that lowers them from one non-empty level
- * to another. Opening a page in the app stays exact (pageAccess). A database error keeps connections as they are.
+ * load here), so the page level is worked out in SQL by the one shared rule (src/server/access-sql.ts, the same rule as pageAccess).
+ * A database error keeps connections as they are.
  */
 import type postgres from "postgres";
-import { atLeast, maxLevel, roleLevel, type Level } from "../src/lib/access";
+import { atLeast, type Level } from "../src/lib/access";
+import { accessNow } from "../src/server/access-sql";
 
 type Sql = ReturnType<typeof postgres>;
 export type Decision = "keep" | "close" | "readonly";
@@ -21,41 +21,6 @@ export function decide(claim: Level, now: { personOk: boolean; level: Level | nu
   if (!now.pageKnown) return "keep"; // a meeting id or something else that is not a page: only the person check applies
   if (!now.level) return "close";
   return atLeast(claim, "edit") && !atLeast(now.level, "edit") ? "readonly" : "keep";
-}
-
-/** One person on one document: is the person still in, and the best level they have on the page right now. */
-export async function accessNow(sql: Sql, userId: string, pageId: string): Promise<{ personOk: boolean; level: Level | null; pageKnown: boolean }> {
-  const [u] = await sql<{ id: string; workspace_id: string; role: string; active: boolean; removed_at: Date | null }[]>`select id, workspace_id, role, active, removed_at from users where id = ${userId}`;
-  if (!u || !u.active || u.removed_at) return { personOk: false, level: null, pageKnown: false };
-  const [page] = await sql<{ workspace_id: string; teamspace_id: string | null; owner_id: string | null }[]>`select workspace_id, teamspace_id, owner_id from pages where id = ${pageId}`;
-  if (!page) return { personOk: true, level: null, pageKnown: false };
-  if (page.workspace_id !== u.workspace_id) return { personOk: true, level: null, pageKnown: true };
-  let level: Level | null = !page.teamspace_id && page.owner_id === userId ? "full" : null;
-  if (page.teamspace_id) {
-    const [m] = await sql<{ role: string; member_level: Level | null }[]>`
-      select m.role, t.member_level from teamspace_members m join teamspaces t on t.id = m.teamspace_id
-      where m.user_id = ${userId} and m.teamspace_id = ${page.teamspace_id} and t.archived_at is null`;
-    let l = roleLevel(m?.role as never);
-    if (l && m.member_level && m.role !== "owner" && !atLeast(m.member_level, l)) l = m.member_level;
-    level = maxLevel(level, l);
-  }
-  const shares = await sql<{ level: Level }[]>`
-    with recursive up as (
-      select id, parent_id, 0 as depth from pages where id = ${pageId}
-      union all select p.id, p.parent_id, up.depth + 1 from pages p join up on p.id = up.parent_id where up.depth < 100
-    )
-    select s.level from page_shares s
-    where s.page_id in (select id from up)
-      and (s.expires_at is null or s.expires_at > now())
-      and (s.user_id = ${userId}
-        or s.team_id in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id where tm.user_id = ${userId} and t.workspace_id = ${u.workspace_id})
-        or s.teamspace_id in (select m.teamspace_id from teamspace_members m join teamspaces t on t.id = m.teamspace_id where m.user_id = ${userId} and t.archived_at is null)
-        or (s.workspace_wide and ${u.role} <> 'guest'))
-    union all
-    select l.level from share_links l join share_link_redemptions r on r.link_id = l.id and r.user_id = ${userId}
-    where l.page_id in (select id from up) and l.revoked_at is null and (l.expires_at is null or l.expires_at > now())`;
-  for (const s of shares) level = maxLevel(level, s.level);
-  return { personOk: true, level, pageKnown: true };
 }
 
 /** Decisions for a list of connections, one lookup per distinct person and page. Service clients are skipped. Errors keep the connection. */

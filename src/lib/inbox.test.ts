@@ -36,3 +36,14 @@ test("7.6 notices: teamspace requests and client invitations carry their own sen
   assert.equal(inboxHref({ ...base, kind: "client_invited", detail: { href: "//evil.example" } }), "/p/p");
   assert.equal(inboxHref({ ...base, kind: "mention", detail: { href: "/t/abc" } }), "/p/p");
 });
+
+test("7.7 rows: a stored event gives the fixed sentence (folded counts too); old rows and category tabs", () => {
+  const base = { kind: "assignment", pageId: "p", pageTitle: "Plan", actorName: "Ann" };
+  assert.deepEqual(inboxSentence({ ...base, params: { event: "row.person_added", title: "Plan" }, groupCount: 12 }), { actor: "Ann", verb: "assigned you 12 tasks", page: false });
+  assert.deepEqual(inboxSentence({ ...base, kind: "review", params: { event: "review.requested", title: "Plan" } }), { actor: "Ann", verb: "asked you to review Plan", page: false });
+  assert.deepEqual(inboxSentence({ ...base, kind: "mention" }), { actor: "Ann", verb: "mentioned you in", page: true }, "no event: the old sentence");
+  const row = { readAt: null, archivedAt: null };
+  assert.ok(inTab({ kind: "assignment", ...row }, "assignment") && !inTab({ kind: "assignment", ...row }, "review"));
+  assert.ok(inTab({ kind: "reminder", ...row }, "other") && inTab({ kind: "sent_to_you", ...row }, "other") && !inTab({ kind: "mention", ...row }, "other"));
+  assert.ok(!inTab({ kind: "comment", readAt: null, archivedAt: "x" }, "comment"));
+});

@@ -7,6 +7,7 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { checkGoogleClaims, googleConfig, googleRedirectUri, safeEqual } from "@/lib/auth";
+import { safeNext } from "@/lib/safe-next";
 import { memberships, startSession } from "@/server/auth";
 import { db, schema } from "@/server/db";
 
@@ -49,6 +50,9 @@ export async function GET(request: Request) {
   if (email === "removed") redirect("/login?e=removed");
   if (email === "no-workspace") redirect("/login?e=no-workspace");
   if (!email) redirect("/login?e=google");
+  const jar = await cookies();
+  const next = safeNext(jar.get("pbs_oauth_next")?.value);
+  jar.delete({ name: "pbs_oauth_next", path: "/api/auth/google/callback" });
   await startSession(email);
-  redirect("/");
+  redirect(next ?? "/");
 }

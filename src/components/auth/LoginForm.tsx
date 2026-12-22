@@ -17,7 +17,7 @@ function GoogleMark() {
   );
 }
 
-export function LoginForm({ google, linkToken, initialError }: { google: boolean; linkToken: string | null; initialError: string | null }) {
+export function LoginForm({ google, linkToken, initialError, next }: { next?: string | null; google: boolean; linkToken: string | null; initialError: string | null }) {
   const [error, setError] = useState(initialError);
   const [sent, setSent] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -61,7 +61,7 @@ export function LoginForm({ google, linkToken, initialError }: { google: boolean
         <>
           <Button asChild size="lg">
             {/* A plain link: the Google round trip is a full-page navigation, never a fetch. */}
-            <a href="/api/auth/google">
+            <a href={next ? `/api/auth/google?next=${encodeURIComponent(next)}` : "/api/auth/google"}>
               <GoogleMark /> Continue with Google
             </a>
           </Button>

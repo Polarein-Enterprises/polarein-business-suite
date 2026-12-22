@@ -18,6 +18,7 @@ import { attachSubtables } from "./subtable";
 import { hiddenPropIds } from "./hidden-props";
 import { attachStatusHistory } from "./more-types";
 import { nextRowNumbers, recompute, withOnRead, type EngineCtx } from "./table-engine";
+import { getApiAttribution } from "./api/consumers";
 
 const { pages, databaseProps, rowLinks, objectLinks, teamspaces, users, pageShares, pageOrigins, databaseForms } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
@@ -102,8 +103,9 @@ async function attachFormOrigins<R extends Row>(rows: R[], props: Prop[]): Promi
     .from(pageOrigins)
     .innerJoin(databaseForms, eq(databaseForms.id, pageOrigins.sourceId))
     .where(and(eq(pageOrigins.source, "form"), inArray(pageOrigins.pageId, rows.map((r) => r.id))));
-  if (!found.length) return rows;
   const via = new Map(found.map((f) => [f.id, `Form: ${f.name}`]));
+  for (const [id, label] of await getApiAttribution(rows.map((r) => r.id))) via.set(id, label); // 7.7: rows an API token made
+  if (!via.size) return rows;
   return rows.map((r) => (via.has(r.id) ? { ...r, meta: { ...r.meta, createdVia: via.get(r.id)! } } : r));
 }
 

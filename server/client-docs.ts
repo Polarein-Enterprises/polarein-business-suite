@@ -7,7 +7,9 @@
 import type postgres from "postgres";
 import * as Y from "yjs";
 import { deriveClientState, needsOf, parseClientDocName, type DeriveInput } from "../src/lib/client-doc";
-import { accessNow } from "./access-recheck";
+import { canOpenLivePage, openPagesOf } from "../src/server/access-sql";
+
+export { openPagesOf };
 
 type Sql = ReturnType<typeof postgres>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -17,20 +19,6 @@ export async function isClientUser(sql: Sql, userId: string): Promise<boolean> {
   if (!UUID.test(userId)) return true;
   const [u] = await sql<{ role: string; client_company_id: string | null }[]>`select role, client_company_id from users where id = ${userId}`;
   return !u || u.role === "guest";
-}
-
-/** The pages (of `ids`) this client may open: a live share on exactly that page, for them or a group of theirs; never a table or a row. */
-export async function openPagesOf(sql: Sql, userId: string, ids: string[]): Promise<Set<string>> {
-  const list = ids.filter((i) => UUID.test(i));
-  if (!list.length) return new Set();
-  const rows = await sql<{ id: string }[]>`
-    select p.id from pages p
-    left join pages par on par.id = p.parent_id
-    where p.id = any(${list}::uuid[]) and p.deleted_at is null and p.kind <> 'database' and (par.kind is null or par.kind <> 'database')
-      and p.workspace_id = (select workspace_id from users where id = ${userId})
-      and exists (select 1 from page_shares s where s.page_id = p.id and (s.expires_at is null or s.expires_at > now())
-        and (s.user_id = ${userId} or s.team_id in (select tm.team_id from team_members tm where tm.user_id = ${userId})))`;
-  return new Set(rows.map((r) => r.id));
 }
 
 async function inputFor(sql: Sql, state: Uint8Array | null, userId: string): Promise<DeriveInput> {
@@ -56,8 +44,7 @@ export async function loadClientDoc(sql: Sql, name: string, document: Y.Doc): Pr
 
 /** True while the person still holds a live share on exactly this page and is still an active member of the organisation. */
 export async function clientStillAllowed(sql: Sql, userId: string, pageId: string): Promise<boolean> {
-  const now = await accessNow(sql, userId, pageId);
-  return now.personOk && (await openPagesOf(sql, userId, [pageId])).has(pageId);
+  return canOpenLivePage(sql, userId, pageId); // a guest's level is the exact-share rule (access-sql.ts)
 }
 
 type Hp = { documents: Map<string, Y.Doc & { connections?: Map<unknown, unknown>; getConnectionsCount?: () => number }> };

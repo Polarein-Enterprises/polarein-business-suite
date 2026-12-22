@@ -7,10 +7,12 @@
  */
 import { Dialog as RD } from "radix-ui";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPage } from "@/server/actions";
 import { createDatabase } from "@/server/database-actions";
 import { searchPages } from "@/server/search";
+import { searchQuick } from "@/server/search-actions"; // 7.7 SN-3: body matches below the title results
+import type { SearchItem } from "@/server/search/workspace-search";
 import { updateSettings } from "@/server/settings-actions";
 import { createQuickEvent } from "@/server/calendar-event-actions";
 import { calendarPaletteContext } from "@/server/calendar-palette-actions";
@@ -32,7 +34,8 @@ import { cx } from "@/components/ui/cx";
 import { IconCommand, IconDashboard, IconGear, IconInbox, IconLink, IconPage, IconPlay, IconPlus, IconShare, IconSliders, IconSun, IconTable, IconTemplate, IconTrash, IconArrowUpRight, IconCalendar, IconQuestion, IconSearch, IconStar, IconStarFilled } from "@/components/ui/icons";
 
 type Command = { id: string; label: string; icon: ReactNode; shortcut?: ShortcutId; run: () => void; keepOpen?: boolean };
-type Item = { kind: "page"; hit: SearchHit } | { kind: "command"; cmd: Command } | { kind: "quick"; draft: NewItemDraft; when: string };
+type Item = { kind: "page"; hit: SearchHit } | { kind: "command"; cmd: Command } | { kind: "quick"; draft: NewItemDraft; when: string }
+  | { kind: "body"; hit: SearchItem; first: boolean } | { kind: "all" };
 
 const PAGE_RE = /^\/p\/([0-9a-f-]{36})(?:\/|$)/;
 const html = () => document.documentElement;
@@ -44,6 +47,8 @@ export function CommandPalette() {
   const [q, setQ] = useState("");
   const [res, setRes] = useState<{ q: string; hits: SearchHit[] }>({ q: "\u0000", hits: [] });
   const [fav, setFav] = useState(false);
+  const [body, setBody] = useState<{ q: string; items: SearchItem[]; slow?: boolean }>({ q: "\u0000", items: [] });
+  const bodyCache = useRef(new Map<string, { at: number; items: SearchItem[] }>()); // 7.7: answers kept 30 s per query
   const [active, setActive] = useState(0);
   const [queued, setQueued] = useState<{ newTab: boolean } | null>(null);
   const toast = useUndo(2500);
@@ -127,9 +132,13 @@ export function CommandPalette() {
     const draft = !commandMode && cal && q.trim() ? parseQuickAdd(q, cal.zone, new Date()) : null;
     return draft && cal ? ({ kind: "quick", draft, when: describeWhen(draft, cal.zone) } satisfies Item) : null;
   }, [q, commandMode, cal]);
+  // Body matches (7.7): only for the query the title results are for, minus pages the titles already show.
+  const titleIds = new Set(res.hits.map((h) => h.id));
+  const extra = !fav && q.trim() && body.q === q && res.q === q ? body.items.filter((b) => !titleIds.has(b.pageId ?? b.id)) : [];
+  const bodyItems: Item[] = q.trim() && !fav && body.q === q && res.q === q && !body.slow ? [...extra.map((hit, i): Item => ({ kind: "body", hit, first: i === 0 })), { kind: "all" }] : [];
   const items: Item[] = commandMode
     ? [...(goTo ? [goTo] : []), ...commands.filter((c) => words.every((w) => c.label.toLowerCase().includes(w)))].map((cmd) => ({ kind: "command", cmd }))
-    : [...(quick ? [quick] : []), ...res.hits.map((hit): Item => ({ kind: "page", hit }))];
+    : [...(quick ? [quick] : []), ...res.hits.map((hit): Item => ({ kind: "page", hit })), ...bodyItems];
 
   // Who sees calendar commands is the server's call (guests have no Calendar); asked once, the first time the palette opens.
   useEffect(() => {
@@ -148,12 +157,30 @@ export function CommandPalette() {
     };
   }, [open, q, fav, commandMode]);
 
+  useEffect(() => {
+    const t = q.trim();
+    if (!open || commandMode || fav || !t) return;
+    const hit = bodyCache.current.get(t);
+    if (hit && Date.now() - hit.at < 30_000) return setBody({ q, items: hit.items });
+    let live = true;
+    const timer = setTimeout(() => void searchQuick(t).then((r) => {
+      if (!live) return;
+      if (!r.slow) bodyCache.current.set(t, { at: Date.now(), items: r.items });
+      setBody({ q, items: r.items, slow: r.slow });
+    }), 200);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [open, q, fav, commandMode]);
+
   const close = () => setOpen(false);
   const choose = (item: Item | undefined, newTab = false) => {
     if (!item) return;
     if (item.kind === "command" && item.cmd.keepOpen) return (item.cmd.run(), setActive(0));
     close();
     if (item.kind === "quick") return void quickCreate(item.draft);
+    if (item.kind === "all") return go(`/search?q=${encodeURIComponent(q.trim())}`);
     if (item.kind === "command") return setTimeout(item.cmd.run, 0); // after the palette lets go of focus
     const href = item.hit.href ?? `/p/${item.hit.id}`;
     if (newTab) window.open(href, "_blank", "noopener");
@@ -256,6 +283,7 @@ export function CommandPalette() {
                 else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   const newTab = e.metaKey || e.ctrlKey;
+                  if (e.shiftKey && !commandMode && q.trim()) return (close(), go(`/search?q=${encodeURIComponent(q.trim())}`));
                   if (!commandMode && res.q !== q) setQueued({ newTab });
                   else choose(items[active], newTab);
                 }
@@ -277,8 +305,11 @@ export function CommandPalette() {
               {items.map((item, i) => {
                 const shortcut = item.kind === "command" && item.cmd.shortcut ? formatKeys(keysOf(item.cmd.shortcut), mac) : null;
                 return (
+                  <Fragment key={item.kind === "page" ? item.hit.id : item.kind === "quick" ? "quick-add" : item.kind === "body" ? `body-${item.hit.type}-${item.hit.id}` : item.kind === "all" ? "show-all" : item.cmd.id}>
+                  {item.kind === "body" && item.first ? (
+                    <li role="presentation" aria-hidden className="flex h-7 shrink-0 items-center px-2.5 pt-1 text-xs font-medium text-ink-3">In page text</li>
+                  ) : null}
                   <li
-                    key={item.kind === "page" ? item.hit.id : item.kind === "quick" ? "quick-add" : item.cmd.id}
                     id={optionId(i)}
                     role="option"
                     aria-selected={i === active}
@@ -292,13 +323,15 @@ export function CommandPalette() {
                     )}
                   >
                     <span className="grid w-4 shrink-0 place-items-center text-sm text-ink-3">
-                      {item.kind === "quick" ? <IconCalendar size={16} /> : item.kind === "command" ? item.cmd.icon : item.hit.iconEmoji ?? (item.hit.kind === "database" ? <IconTable size={16} /> : item.hit.kind === "dashboard" ? <IconDashboard size={16} /> : <IconPage size={16} />)}
+                      {item.kind === "all" ? <IconSearch size={16} /> : item.kind === "body" ? item.hit.iconEmoji ?? (item.hit.type === "row" ? <IconTable size={16} /> : <IconPage size={16} />) : item.kind === "quick" ? <IconCalendar size={16} /> : item.kind === "command" ? item.cmd.icon : item.hit.iconEmoji ?? (item.hit.kind === "database" ? <IconTable size={16} /> : item.hit.kind === "dashboard" ? <IconDashboard size={16} /> : <IconPage size={16} />)}
                     </span>
-                    <span className="truncate">{item.kind === "page" ? item.hit.title || "Untitled" : item.kind === "quick" ? <><span className="max-[639px]:sr-only">Create event: </span>{item.draft.title}</> : item.cmd.label}</span>
+                    <span className={item.kind === "body" ? "max-w-[55%] shrink-0 truncate" : "truncate"}>{item.kind === "all" ? "Show all results" : item.kind === "body" ? item.hit.title || "Untitled" : item.kind === "page" ? item.hit.title || "Untitled" : item.kind === "quick" ? <><span className="max-[639px]:sr-only">Create event: </span>{item.draft.title}</> : item.cmd.label}</span>
                     {item.kind === "quick" ? <span className="shrink-0 text-sm text-ink-3">· {item.when}</span> : null}
                     {item.kind === "page" && item.hit.parent ? <span className="truncate text-sm text-ink-3">{item.hit.parent}</span> : null}
+                    {item.kind === "body" ? <span className="truncate text-sm text-ink-3">{item.hit.snippet.text}</span> : null}
                     {shortcut ? <Kbd className="ml-auto">{shortcut}</Kbd> : null}
                   </li>
+                  </Fragment>
                 );
               })}
             </ul>

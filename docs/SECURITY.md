@@ -38,3 +38,12 @@ Both are moderate and reported by `pnpm audit`; each entry says why it is not pa
 - **Public link tokens** are 256-bit random values, compared by unique-index lookup. Failures return one identical "no longer works" page. Responses carry `noindex` and `Cache-Control: private, no-store`. Reads are rate limited per address and per link when `TRUST_PROXY` is set (see above). Sentry masks `/s/<token>` paths.
 - **Guests and clients never receive internal comments.** Clients connect to a derived read-only collab document that holds the page body and client-visible threads only. Their comments go through the server comment path and are written as client-visible. The member document is never sent to a client.
 - **Removed people are rechecked every 60 seconds.** Open collab and realtime connections re-check the person and page level every 60 s and close on loss. Removal closes their sockets at once and disconnects their Google connection. Removal takes effect on the next request.
+
+## 7.7 search, notifications and API
+
+- **API tokens** are stored as SHA-256 hashes only, and compared in constant time. Every failure (unknown, revoked, expired, wrong scope) gets the same 401, so a caller cannot tell them apart.
+- **OAuth (Claude connector)** uses PKCE S256 only, exact redirect matching, single-use codes and rotating refresh tokens. Reusing a code or a refresh token revokes the whole grant. The issuer comes from `APP_URL`, never from the Host header.
+- **MCP output** is labelled as data and capped in size. There are no destructive tools: no delete, move, rename, share or restore.
+- **Outbound requests** (`src/server/net/pinned-request.ts`) are pinned to a public address checked by `src/lib/net/public-host.ts`. They follow no redirects, have a timeout and a size cap.
+- **Push payloads** carry no page content, only a short notice and a link.
+- **Unsubscribe tokens** are HMAC-signed and carry an epoch, so changing the epoch invalidates old links.

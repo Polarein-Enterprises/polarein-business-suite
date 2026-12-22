@@ -20,6 +20,7 @@ import { OrgDangerZone } from "@/components/settings/org/OrgDangerZone";
 import { VoiceProfile } from "@/components/settings/meetings/VoiceProfile";
 import { getVoiceProfile } from "@/server/meetings/admin";
 import { ConnectedApps } from "@/components/settings/ConnectedApps";
+import { NotificationSettings } from "@/components/settings/NotificationSettings";
 import { getMyGoogleStatus } from "@/server/google/connection";
 import { getCredential } from "@/server/integrations";
 
@@ -60,7 +61,13 @@ export default async function AccountSettingsPage({ params, searchParams }: { pa
     const editor = (
       <SettingsEditor key={user.id} scope="me" only={page} initial={readSettings(user.settings, resolveSettings(DEFAULTS, ws, null))} workspace={ws} />
     );
-    if (page === "notifications") return editor;
+    if (page === "notifications")
+      return (
+        <>
+          {editor}
+          <NotificationSettings />
+        </>
+      );
     return (
       <>
         <div className="flex flex-col gap-1.5">

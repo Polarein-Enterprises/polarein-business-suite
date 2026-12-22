@@ -1,13 +1,14 @@
 /*
  * /login (7.0/7.6): Continue with Google, or with an email link. Public. ?t=<token> is an email link: it shows a
  * button that spends it, so a mail scanner opening the link can't. ?e= carries an error from the Google callback.
- * ?m= is a plain note after leaving or deleting your last organisation ("You've left Acme."), shown as text.
+ * ?next= is a same-origin relative path to open after Google sign-in (safeNext). ?m= is a plain note after leaving or deleting your last organisation ("You've left Acme."), shown as text.
  */
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { LogoMark } from "@/components/ui/Logo";
 import { googleConfig } from "@/lib/auth";
+import { safeNext } from "@/lib/safe-next";
 import { sessionEmail } from "@/server/auth";
 
 export const metadata: Metadata = { title: "Sign in", robots: { index: false, follow: false }, referrer: "no-referrer" };
@@ -19,9 +20,10 @@ const ERRORS: Record<string, string> = {
   "google-off": "Google sign-in isn't set up on this server.",
 };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ t?: string; e?: string; m?: string }> }) {
-  const { t, e, m } = await searchParams;
-  if (!t && (await sessionEmail())) redirect("/");
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ t?: string; e?: string; m?: string; next?: string }> }) {
+  const { t, e, m, next } = await searchParams;
+  const back = safeNext(next); // ?next= is where to go after sign-in (a relative path only)
+  if (!t && (await sessionEmail())) redirect(back ?? "/");
   return (
     <main className="grid min-h-dvh place-items-center bg-sidebar px-4 py-12 text-ink">
       <div className="flex w-full max-w-[360px] flex-col items-center gap-8">
@@ -37,7 +39,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             {m.slice(0, 160)}
           </p>
         ) : null}
-        <LoginForm google={Boolean(googleConfig())} linkToken={typeof t === "string" ? t : null} initialError={e ? (ERRORS[e] ?? null) : null} />
+        <LoginForm next={back} google={Boolean(googleConfig())} linkToken={typeof t === "string" ? t : null} initialError={e ? (ERRORS[e] ?? null) : null} />
       </div>
     </main>
   );

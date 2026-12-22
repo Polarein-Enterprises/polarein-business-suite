@@ -35,6 +35,9 @@ const nextConfig: NextConfig = {
       { source: "/:path*", headers: [...baseHeaders, { key: "X-Frame-Options", value: "DENY" }, csp("'none'")] },
       ...FRAMED_BY_PBS.map((source) => ({ source, headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }, csp("'self'")] })),
       { source: "/s/:path*", headers: [{ key: "Cache-Control", value: "private, no-store" }, { key: "X-Content-Type-Options", value: "nosniff" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] },
+      // 7.7: API, MCP and OAuth answers are per person and per token; the digest unsubscribe page is public but never cached or indexed.
+      ...["/api/v1/:path*", "/mcp", "/oauth/:path*"].map((source) => ({ source, headers: [{ key: "Cache-Control", value: "no-store" }] })),
+      { source: "/unsubscribe/:path*", headers: [{ key: "Cache-Control", value: "private, no-store" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] },
     ];
   },
   // Fresh by default: every page is rendered per request, and the browser Router Cache keeps nothing for them (static 30 s is Next's minimum: loading shells only) (docs/CACHING.md).

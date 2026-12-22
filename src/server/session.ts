@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 import { pickWorkspace, WORKSPACE_COOKIE } from "@/lib/auth";
 import { memberships, sessionEmail } from "./auth";
+import { currentActor } from "./api/actor";
 import { db, schema } from "./db";
 
 export type CurrentUser = typeof schema.users.$inferSelect;
@@ -48,10 +49,12 @@ export const getViewAs = cache(async (): Promise<CurrentUser | null> => {
 });
 
 /** The person making the request, or null when nobody is signed in (public pages, /login). */
-export const getSignedInUser = cache(async (): Promise<CurrentUser | null> => (await getViewAs()) ?? (await getBaseUser()));
+const cookieSignedInUser = cache(async (): Promise<CurrentUser | null> => (await getViewAs()) ?? (await getBaseUser()));
+/** 7.7 SN-10: inside an authenticated API or MCP request (withActor) this is the token owner or grant person; everywhere else it is the cookie path above, unchanged. */
+export const getSignedInUser = async (): Promise<CurrentUser | null> => currentActor() ?? (await cookieSignedInUser());
 
 /** The person making the request; nobody signed in goes to /login. Every access check goes through here. */
-export const getCurrentUser = cache(async (): Promise<CurrentUser> => (await getSignedInUser()) ?? redirect("/login"));
+export const getCurrentUser = async (): Promise<CurrentUser> => (await getSignedInUser()) ?? redirect("/login");
 
 /** The workspace's name, settings and deletion mark, once per request (the root layout, the app layout and Home all read it). */
 export const getWorkspace = cache(async (workspaceId: string) => {
