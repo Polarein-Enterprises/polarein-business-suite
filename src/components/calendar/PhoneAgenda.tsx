@@ -102,7 +102,7 @@ export function PhoneAgenda({ items, timeZone, onOpen, onCreate, onRange, settin
       <header className="flex items-center justify-between gap-2 px-4 py-2">
         <h1 className="min-w-0 truncate text-title font-semibold">{month}</h1>
         <span className="flex items-center gap-1">
-          <Segmented label="Agenda range" value={mode} onChange={(m) => { setMode(m); if (m === "week") { const f = weekStart(selected); setList({ from: f, to: addDays(f, 6) }); } }} options={[{ value: "today", label: "Today" }, { value: "week", label: "Week" }, { value: "month", label: "Month" }]} />
+          <Segmented className="*:h-11" label="Agenda range" value={mode} onChange={(m) => { setMode(m); if (m === "week") { const f = weekStart(selected); setList({ from: f, to: addDays(f, 6) }); } }} options={[{ value: "today", label: "Today" }, { value: "week", label: "Week" }, { value: "month", label: "Month" }]} />
           {settings}
         </span>
       </header>
