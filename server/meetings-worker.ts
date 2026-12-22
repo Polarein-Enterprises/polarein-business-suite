@@ -11,6 +11,7 @@ import { sql } from "drizzle-orm";
 import { db } from "../src/server/db";
 import { enqueue } from "../src/server/meetings/core";
 import { RetryLater } from "../src/server/meetings/summary";
+import { rlsOn, withWorkspace } from "../src/server/db/tenant";
 
 type Job = { id: string; kind: string; payload: Record<string, unknown>; attempts: number };
 const CONCURRENCY = 4;
@@ -47,6 +48,16 @@ async function handle(job: Job) {
     default:
       throw new Error(`Unknown job kind ${job.kind}`);
   }
+}
+
+/** The organisation the job's meeting, summary, recording or voice profile belongs to; null for the housekeeping jobs. */
+async function workspaceOf({ payload: p }: Job): Promise<string | null> {
+  const [row] = await db.execute<{ id: string | null }>(sql`select coalesce(
+    (select workspace_id from meetings where id = ${p.meetingId ?? null}::uuid),
+    (select m.workspace_id from meeting_summaries s join meetings m on m.id = s.meeting_id where s.id = ${p.summaryId ?? null}::uuid),
+    (select m.workspace_id from recordings r join meetings m on m.id = r.meeting_id where r.id = ${p.recordingId ?? null}::uuid),
+    (select workspace_id from voice_profiles where id = ${p.profileId ?? null}::uuid)) as id`);
+  return row?.id ?? null;
 }
 
 /** Jobs of one workspace only (MEETINGS_JOBS_WORKSPACE). DB tests set it so they never run a real user's job against their fakes. */
@@ -90,7 +101,8 @@ export async function drain(max = 50) {
       if (!job) return;
       ran++;
       try {
-        await handle(job);
+        const workspaceId = rlsOn() ? await workspaceOf(job) : null; // 7.8 GP-1: a job of one organisation sees only that one
+        await (workspaceId ? withWorkspace(workspaceId, () => handle(job)) : handle(job));
         await finish(job);
       } catch (e) {
         await finish(job, e).catch((x) => console.error("[meetings] job bookkeeping", x));

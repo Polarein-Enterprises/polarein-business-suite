@@ -23,6 +23,7 @@ import { parseClientDocName } from "../src/lib/client-doc";
 import { verifyCollabToken } from "../src/lib/collab-token";
 import { assertStrongSecret } from "../src/lib/secret-check";
 import { assertProductionConfig } from "../src/lib/startup-check";
+import { assertRowSecurity } from "../src/server/db/rls-check";
 import { STAT_SQL, statParams } from "../src/lib/page-events";
 import { isClientUser, loadClientDoc, refreshClientDocs } from "./client-docs";
 import { syncActionDone } from "./meeting-actions-sync";
@@ -149,6 +150,7 @@ const server = new Server({
   },
 });
 
+await assertRowSecurity(sql); // 7.8 GP-1: only with PBS_RLS=1
 await server.listen();
 console.log(`collab listening on ws://${process.env.COLLAB_HOST ?? "127.0.0.1"}:${server.address.port}`);
 (await import("./reminders")).startReminders(sql); // 4C: @remind and date reminders, every 60 s (server/reminders.ts)

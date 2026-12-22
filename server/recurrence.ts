@@ -27,6 +27,7 @@ import { resolveDefaults } from "../src/lib/row-templates";
 import { parentItemProp } from "../src/lib/views/apply";
 import { db, schema } from "../src/server/db";
 import { loadProps, nextRowNumbers, recompute } from "../src/server/table-engine";
+import { withWorkspace } from "../src/server/db/tenant";
 
 const { pages, pageDocs, recurrences, recurrenceRuns, rowLinks, rowTemplates, users, workspaces, teamspaces, teamspaceMembers, pageShares } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -58,7 +59,7 @@ export async function recurrenceTick(now = new Date()) {
   const live = await db.select().from(recurrences).where(or(isNull(recurrences.pausedReason), ne(recurrences.pausedReason, STOPPED)));
   for (const r of live) {
     try {
-      made.push(...(await runOne(r, now)));
+      made.push(...(await withWorkspace(r.workspaceId, () => runOne(r, now))));
     } catch (e) {
       console.error("[recurrence]", r.id, e);
     }

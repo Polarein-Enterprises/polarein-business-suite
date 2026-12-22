@@ -11,6 +11,7 @@ import { sql } from "drizzle-orm";
 import { readGeneralSettings } from "../src/lib/general-settings";
 import { db, schema } from "../src/server/db";
 import { rowsChanged } from "../src/server/table-engine";
+import { withWorkspace } from "../src/server/db/tenant";
 
 export const TRASH_GRACE_DAYS = 7;
 const BATCH = 200;
@@ -57,7 +58,7 @@ export async function purgeTrash(now = new Date(), only?: string[]): Promise<Rec
   for (const { id } of rows) {
     if (only && !only.includes(id)) continue;
     try {
-      const n = await purgeWorkspace(id, now);
+      const n = await withWorkspace(id, () => purgeWorkspace(id, now));
       if (n) out[id] = n;
     } catch (e) {
       console.error("[trash-retention]", id, e instanceof Error ? e.message : e);
