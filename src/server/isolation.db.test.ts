@@ -26,20 +26,11 @@ after(async () => {
 });
 const skip = !process.env.DATABASE_URL;
 
-const STORED = /: stored B's [0-9a-f-]{36} in A's rows$/;
-const DOC = /: wrote a document with B's ids: /;
 /**
  * Leaks found by this suite and not yet fixed (each needs its own reviewed change). Only findings matching `is` are excused, so a
  * new kind of finding on the same entry point still fails; an entry that no longer reproduces fails until it is removed.
  */
-const KNOWN_LEAKS: Record<string, { why: string; is: RegExp }> = {
-  "src/server/component-actions#addComponentRow": { why: "low: a person cell accepts another organisation's user id (stored, never resolved)", is: STORED },
-  "src/server/dashboard-actions#addDashboardWidget": { why: "low: a widget keeps another organisation's view or table id (stored, masked when read)", is: STORED },
-  "src/server/database-actions#updateProp": { why: "low: a rollup keeps another organisation's column id as its target (stored, never resolved)", is: STORED },
-  "src/server/form-actions#updateDatabaseForm": { why: "low: a form keeps another organisation's column id as a field (stored, never asked)", is: STORED },
-  "src/server/meeting-actions#createMeetingTemplate": { why: "low: a meeting template keeps another organisation's task destination id (stored, filtered when used)", is: STORED },
-  "src/server/share-actions#commentOp": { why: "low: a comment keeps a mention of another organisation's user id (stored, no notification)", is: DOC },
-};
+const KNOWN_LEAKS: Record<string, { why: string; is: RegExp }> = {};
 
 const root = process.cwd();
 const req = createRequire(`${root}/src/server/x.ts`);

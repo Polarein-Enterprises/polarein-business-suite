@@ -3,7 +3,7 @@
 /*
  * 7.2.14 Dashboards (TB-14): create a `kind = 'dashboard'` page and update its multi-table widgets grid.
  */
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -90,10 +90,22 @@ async function changeWidgets<T>(pageId: string, fn: (list: Stored[]) => { list: 
 
 const widgetPatch = dashboardWidgetSchema.omit({ id: true, kind: true }).partial();
 
+/** A widget may not name another organisation's table or view. An id that is nobody's is kept (masked when read). */
+async function refuseForeignSources(w: { viewId?: string | null; databaseId?: string | null; config?: unknown }) {
+  const tableId = (w.config as { tableId?: unknown } | undefined)?.tableId;
+  const tables = [w.databaseId, tableId].filter((x): x is string => uuid.safeParse(x).success);
+  if (!tables.length && !w.viewId) return;
+  const { workspaceId } = await getCurrentUser();
+  const table = tables.length ? await db.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, tables), ne(pages.workspaceId, workspaceId))) : [];
+  const view = w.viewId ? await db.select({ id: databaseViews.id }).from(databaseViews).innerJoin(pages, eq(pages.id, databaseViews.databasePageId)).where(and(eq(databaseViews.id, w.viewId), ne(pages.workspaceId, workspaceId))) : [];
+  if (table.length || view.length) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
+}
+
 /** Appends a widget. */
 export async function addDashboardWidget(pageId: string, widget: unknown) {
   return run(async () => {
     const w = compactWidget(widget);
+    await refuseForeignSources(w);
     await changeWidgets(pageId, (list) => {
       if (list.some((x) => x.id === w.id)) throw new AppError("CONFLICT", "That widget already exists.");
       return { list: [...list, w], out: null };
@@ -105,6 +117,8 @@ export async function addDashboardWidget(pageId: string, widget: unknown) {
 export async function updateDashboardWidget(pageId: string, widgetId: string, patch: unknown) {
   return run(async () => {
     const p = widgetPatch.parse(patch);
+    // Only what the patch brings in; what the widget already holds is left alone.
+    await refuseForeignSources(p.config === undefined ? p : { ...p, config: compactWidget({ id: "x", kind: "chart", config: p.config }).config });
     await changeWidgets(pageId, (list) => {
       const i = list.findIndex((x) => x.id === widgetId);
       if (i < 0) throw new AppError("NOT_FOUND", "That widget was removed.");

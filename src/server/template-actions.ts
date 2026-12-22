@@ -18,6 +18,7 @@ import { AppError, lastSiblingPosition, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { onlyViewable } from "./relations";
 import { hiddenPropIds } from "./hidden-props";
+import { withoutOutsiders } from "./prop-access";
 import { loadProps, nextRowNumbers, recompute } from "./table-engine";
 
 const { pages, pageDocs, rowTemplates, databaseViews } = schema;
@@ -220,7 +221,7 @@ export async function setCells(databaseId: string, input: z.input<typeof cellsIn
         continue;
       }
       try {
-        const clean = cleanValue(p, c.value);
+        const clean = await withoutOutsiders(user.workspaceId, p.type, cleanValue(p, c.value));
         const e = patch.get(c.rowId) ?? patch.set(c.rowId, { set: {}, clear: [] }).get(c.rowId)!;
         if (clean === null) e.clear.push(p.id);
         else e.set[p.id] = clean;

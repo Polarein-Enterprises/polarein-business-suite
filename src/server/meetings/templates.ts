@@ -7,7 +7,7 @@ import { STARTER_TEMPLATES, templateInputSchema } from "../../lib/meetings/templ
 import { db, schema } from "../db";
 import { MeetingError, type User } from "./core";
 
-const { meetingTemplates, workspaces, users } = schema;
+const { meetingTemplates, meetingTaskTargets, workspaces, users } = schema;
 const SEEDED = "meetings.templatesSeeded";
 
 /** Inserts the starter templates the first time a workspace lists them (spec seedStarterMeetingTemplates). */
@@ -48,6 +48,11 @@ async function checkAttendees(user: User, ids: string[] | undefined) {
   const set = new Set(ok.map((o) => o.id));
   return [...new Set(ids)].filter((i) => set.has(i));
 }
+async function checkTarget(user: User, id: string | null | undefined) {
+  if (!id) return;
+  const [ok] = await db.select({ id: meetingTaskTargets.id }).from(meetingTaskTargets).where(and(eq(meetingTaskTargets.id, id), eq(meetingTaskTargets.workspaceId, user.workspaceId)));
+  if (!ok) throw new MeetingError("NOT_FOUND", "That task destination is gone.");
+}
 const dupName = (e: unknown) => {
   if ((e as { code?: string })?.code === "23505" || (e as { cause?: { code?: string } })?.cause?.code === "23505") throw new MeetingError("CONFLICT", "Another template already has this name.");
   throw e;
@@ -56,6 +61,7 @@ const dupName = (e: unknown) => {
 export async function createMeetingTemplate(user: User, raw: unknown) {
   canEdit(user);
   const input = templateInputSchema.parse(raw);
+  await checkTarget(user, input.defaultTaskTargetId);
   const [last] = await db.select({ p: meetingTemplates.position }).from(meetingTemplates).where(and(eq(meetingTemplates.workspaceId, user.workspaceId), isNull(meetingTemplates.deletedAt))).orderBy(sql`${meetingTemplates.position} collate "C" desc`).limit(1);
   const [t] = await db
     .insert(meetingTemplates)
@@ -70,6 +76,7 @@ export async function updateMeetingTemplate(user: User, id: string, raw: unknown
   const t = await mine(user, id);
   const patch = templateInputSchema.partial().parse(raw);
   const next = templateInputSchema.parse({ ...t, ...patch }); // re-validate the whole template (sections rules)
+  if (patch.defaultTaskTargetId !== t.defaultTaskTargetId) await checkTarget(user, patch.defaultTaskTargetId);
   await db
     .update(meetingTemplates)
     .set({ ...patch, sections: next.sections, defaultAttendeeIds: patch.defaultAttendeeIds ? await checkAttendees(user, patch.defaultAttendeeIds) : undefined, updatedBy: user.id, updatedAt: new Date() })

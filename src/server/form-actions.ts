@@ -160,6 +160,9 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
     }
     if (parsed.opensAt && parsed.opensAt !== form.opensAt?.toISOString() && new Date(parsed.opensAt) <= new Date()) throw new AppError("VALIDATION", "Pick an opening time in the future.");
     if (parsed.opensRepeat && !(parsed.opensAt ?? form.opensAt)) throw new AppError("VALIDATION", "Set an opening time to repeat.");
+    // A new field must be a column of this table. One already on the form (its column since deleted, say) is kept as before.
+    const known = new Set([...((form.fields as unknown as FormFieldConfig[]) ?? []).map((f) => f.propId), ...(await getProps(form.databasePageId)).map((p) => p.id)]);
+    const fields = parsed.fields.filter((f) => known.has(f.propId));
     await db
       .update(databaseForms)
       .set({
@@ -167,7 +170,7 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
         title: parsed.title,
         description: parsed.description ?? null,
         thankYou: parsed.thankYou,
-        fields: parsed.fields,
+        fields,
         status,
         enabled: status === "open",
         access,
@@ -187,7 +190,7 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
     await audit(user, form.databasePageId, "form.update", {
       formId: form.id,
       title: parsed.title,
-      fields: parsed.fields.length,
+      fields: fields.length,
       ...(status !== form.status ? { status } : {}),
       ...(parsed.notifyOwners !== undefined && parsed.notifyOwners !== form.notifyOwners ? { notifyOwners: parsed.notifyOwners } : {}),
     });

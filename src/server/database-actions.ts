@@ -27,7 +27,7 @@ import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
 import { getDatabase, getProps, listTemplates, workspacePeople } from "./databases";
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema } from "./pages";
-import { propForCell, propForSchema, refuseHiddenReads } from "./prop-access";
+import { propForCell, propForSchema, refuseHiddenReads, withoutOutsiders } from "./prop-access";
 import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
 import { hiddenPropIds } from "./hidden-props";
 import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink, viewableRowIds } from "./relations";
@@ -104,7 +104,14 @@ function compiledConfig(type: Prop["type"], config: PropConfig | undefined, prop
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** C1: a rollup, or a formula reading through a relation, needs Can view on every table it reads from. */
-async function requireCrossTargets(user: CurrentUser, candidate: Parameters<typeof findCrossCycle>[1]["prop"], props: Prop[]) {
+async function requireCrossTargets(user: CurrentUser, candidate: Parameters<typeof findCrossCycle>[1]["prop"], props: Prop[], storedTarget?: string) {
+  // A newly picked rollup target must be a column of the related table. One saved earlier, or since deleted, is left alone.
+  const rollup = candidate.type === "rollup" ? (candidate.config as PropConfig | undefined)?.rollup : undefined;
+  if (rollup && rollup.targetPropId !== storedTarget && z.uuid().safeParse(rollup.targetPropId).success) {
+    const related = (props as (Prop & { related?: Prop[] })[]).find((p) => p.id === rollup.relationPropId)?.related;
+    if (!related?.some((p) => p.id === rollup.targetPropId) && (await db.select({ id: databaseProps.id }).from(databaseProps).where(eq(databaseProps.id, rollup.targetPropId))).length)
+      throw new AppError("VALIDATION", "That column no longer exists.");
+  }
   for (const relId of crossRels(candidate as unknown as Parameters<typeof crossRels>[0], props)) {
     const rel = props.find((p) => p.id === relId);
     if (rel?.config?.links) continue; // 7.2.5: a relation that links any object reads no table's rows
@@ -365,6 +372,7 @@ export async function setCell(rowId: string, propId: string, value: unknown) {
     } catch (e) {
       throw new AppError("VALIDATION", (e as Error).message);
     }
+    clean = await withoutOutsiders(user.workspaceId, prop.type, clean);
     const rows = await db.transaction(async (tx) => {
       if (bound.audit) await tx.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: row.id, action: bound.audit.action, detail: { propId: prop.id, prop: prop.name, ...bound.audit.detail } });
       await tx
@@ -454,7 +462,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
         }
         if (prop.config?.title) nextCfg = { ...nextCfg, title: prop.config.title }; // the property editor doesn't carry the title settings
         const candidate = { ...prop, name: v.name ?? prop.name, config: nextCfg } as Parameters<typeof findCrossCycle>[1]["prop"];
-        await requireCrossTargets(user, candidate, all);
+        await requireCrossTargets(user, candidate, all, (prop.config as PropConfig)?.rollup?.targetPropId);
         await assertNoCrossCycle(tx, database.id, candidate);
         set.config = nextCfg;
       }
