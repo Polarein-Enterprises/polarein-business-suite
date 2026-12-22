@@ -121,3 +121,10 @@ A button went only where the other way to do the same thing is on screen at the 
 - **Row panel:** "Full page" beside "Side" and "Centre" went; "Open as page" stays.
 - **Forms box with no forms:** only the "New form" button in the middle shows; the one by the tabs appears once there is a form.
 - **Calendar, My day, Keys & connections:** their own "Connect Google" button is hidden where the sidebar's "Connect Google" row is on screen. It stays on phones and with the sidebar closed.
+
+## Imports and the API after the security review (23 Dec 2026)
+
+- **Excel files and iPhone photos are read in a separate process** with 512 MB of memory and 30 seconds, two at a time. A bad file stops only itself.
+- **A CSV with more than 1.5 million separators** is refused.
+- **A locked page** can't be changed through the API or a Claude connection either. Its properties, rows and comments stay open, as they are on screen.
+- **Reading rows through the API** uses a new kind of page marker. A marker saved from before the update is refused once; start the list again.
