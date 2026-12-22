@@ -93,3 +93,8 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Duplicating a table copies its forms** as drafts, with new links and no answers (PRD TB-1).
 - **On tables over 2,000 rows**, adding a formula or changing a column's type fills in step by step, so other people can keep working.
 - **Row changes in one organisation wait their turn** (one lock per organisation). Measured with 30 people each making one edit a second: 95 of 100 edits finish within 0.25 seconds. If all 30 edit without any pause, it is up to about 1 second.
+
+## Page moves and handovers (23 Dec 2026)
+
+- **Handing over a page or a meeting** takes its private subpages along, so the previous owner loses them too. A meeting nested under a handed-over page stays with its own owner.
+- **A pasted copy of an inline table** goes under the page it is pasted on (PRD, `is_inline`). A restricted table stays restricted.
