@@ -42,7 +42,25 @@ export function OrgRoles({ initial }: { initial: RolesData }) {
   return (
     <div className="flex flex-col gap-8">
       <Section title="Built-in roles">
-        <div className="-mx-2 overflow-x-auto">
+        <ul className="flex flex-col divide-y divide-line min-[768px]:hidden">
+          {ORG_CAPABILITIES.map((c) => (
+            <li key={c} className="py-2">
+              <p className="text-sm text-ink">{CAPABILITY_LABEL[c]}</p>
+              <dl className="mt-1 flex flex-col gap-0.5 text-sm">
+                {ORG_ROLES.map((r) => {
+                  const [text] = cellOf(ROLE_RULES[r][c]);
+                  return (
+                    <div key={r} className="flex justify-between gap-2">
+                      <dt className="text-ink-3">{ORG_ROLE_LABEL[r]}</dt>
+                      <dd className={text === "No" ? "text-ink-3" : "text-ink"}>{text}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </li>
+          ))}
+        </ul>
+        <div className="-mx-2 overflow-x-auto max-[767px]:hidden">
           <table className="w-full min-w-[520px] border-collapse">
             <thead>
               <tr>

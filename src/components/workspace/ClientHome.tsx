@@ -30,7 +30,7 @@ export function ClientHome({ name, nav }: { name: string; nav: ClientNav }) {
             <Link key={v.id} href={`/cv/${v.id}`} className={row}>
               <span aria-hidden className="text-xl">▦</span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-base text-ink">{v.label}</span>
+                <span className="block truncate text-base text-ink">{v.label.replace(/ · Table$/, "")}</span>
                 <span className="block truncate text-sm text-ink-3">{when(v.sharedAt)}</span>
               </span>
             </Link>

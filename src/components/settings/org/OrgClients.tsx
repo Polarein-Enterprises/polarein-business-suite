@@ -20,17 +20,17 @@ const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-
 function AddClient({ companies, onClose, onDone }: { companies: Company[]; onClose: () => void; onDone: () => void }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
-  const [companyId, setCompanyId] = useState(companies[0]?.id ?? "");
+  const [companyId, setCompanyId] = useState(companies[0]?.id ?? "none");
   const [newCompany, setNewCompany] = useState("");
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
   const [pending, start] = useTransition();
-  const fresh = companyId === "" || companyId === "new";
+  const fresh = companyId === "new";
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     start(async () => {
       setError(undefined);
-      const r = await addClient({ email, ...(name.trim() ? { name } : {}), company: fresh ? { name: newCompany } : { id: companyId } });
+      const r = await addClient({ email, ...(name.trim() ? { name } : {}), ...(fresh ? { company: { name: newCompany } } : companyId !== "none" ? { company: { id: companyId } } : {}) });
       if (!r.ok) return setError(r.error);
       const d = r.data;
       if (d.status === "invalid") return setError("Enter a valid email.");
@@ -42,13 +42,14 @@ function AddClient({ companies, onClose, onDone }: { companies: Company[]; onClo
     });
   };
   return (
-    <Dialog open onOpenChange={(o) => o || onClose()} title="Add client">
+    <Dialog open onOpenChange={(o) => o || onClose()} className="max-[767px]:[&_[aria-label=Close]]:size-11" title="Add guest">
       <form onSubmit={submit} className="flex flex-col gap-4">
         <Field label="Email">{(f) => <Input {...f} type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@client.com" />}</Field>
         <Field label="Name">{(f) => <Input {...f} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}</Field>
         <Field label="Company">
           {(f) => (
-            <select {...f} value={companyId || "new"} onChange={(e) => setCompanyId(e.target.value)} className={selectClass}>
+            <select {...f} value={companyId} onChange={(e) => setCompanyId(e.target.value)} className={selectClass}>
+              <option value="none">No company</option>
               {companies.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -66,11 +67,11 @@ function AddClient({ companies, onClose, onDone }: { companies: Company[]; onClo
         ) : null}
         {note ? <p role="status" className="text-sm text-warning-ink">{note}</p> : null}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" className="max-[767px]:h-11" onClick={onClose}>
             {note ? "Close" : "Cancel"}
           </Button>
           {note ? null : (
-            <Button type="submit" variant="primary" disabled={pending || !email.trim()}>
+            <Button type="submit" variant="primary" className="max-[767px]:h-11" disabled={pending || !email.trim()}>
               {pending ? "Inviting…" : "Invite"}
             </Button>
           )}
@@ -107,13 +108,13 @@ export function OrgClients({ query }: { query: string }) {
     <div className={cx("flex flex-col gap-6", pending && "opacity-70")} aria-busy={pending}>
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-medium text-ink-2">Clients</h2>
-          <Button variant="primary" icon={<IconPlus size={14} />} onClick={() => setAdding(true)}>
-            Add client
+          <h2 className="text-sm font-medium text-ink-2">Guests</h2>
+          <Button variant="primary" className="max-[767px]:h-11" icon={<IconPlus size={14} />} onClick={() => (void load(), setAdding(true))}>
+            Add guest
           </Button>
         </div>
         {clients === null ? <p className="text-sm text-ink-3">{error ?? "Loading…"}</p> : null}
-        {clients && !shown.length ? <p className="text-sm text-ink-3">No clients.</p> : null}
+        {clients && !shown.length ? <p className="text-sm text-ink-3">No guests.</p> : null}
         <ul className="flex flex-col divide-y divide-line-faint">
           {shown.map((c) => (
             <li key={c.id} className="flex flex-wrap items-center gap-2 py-2">
@@ -139,7 +140,7 @@ export function OrgClients({ query }: { query: string }) {
             <li key={c.id} className="flex items-center gap-2 py-2 text-sm">
               <span className="min-w-0 flex-1 truncate text-ink">{c.name}</span>
               <span className="num text-ink-3">{c.clients}</span>
-              <Button variant="ghost" size="sm" disabled={c.clients > 0} title={c.clients ? "Move its clients first" : undefined} onClick={() => act(() => deleteClientCompany(c.id))}>
+              <Button variant="ghost" size="sm" className="max-[767px]:h-11" disabled={c.clients > 0} title={c.clients ? "Move its clients first" : undefined} onClick={() => act(() => deleteClientCompany(c.id))}>
                 Delete
               </Button>
             </li>
@@ -157,7 +158,7 @@ export function OrgClients({ query }: { query: string }) {
           }}
         >
           <Input aria-label="New company" value={newName} maxLength={80} onChange={(e) => setNewName(e.target.value)} placeholder="New company" className="max-w-64" />
-          <Button type="submit" variant="secondary" disabled={!newName.trim()}>
+          <Button type="submit" variant="secondary" className="max-[767px]:h-11" disabled={!newName.trim()}>
             Add
           </Button>
         </form>
@@ -167,7 +168,7 @@ export function OrgClients({ query }: { query: string }) {
           {error}
         </p>
       ) : null}
-      {adding ? <AddClient companies={companies} onClose={() => setAdding(false)} onDone={() => void load()} /> : null}
+      {adding ? <AddClient key={companies.map((c) => c.id).join()} companies={companies} onClose={() => setAdding(false)} onDone={() => void load()} /> : null}
     </div>
   );
 }

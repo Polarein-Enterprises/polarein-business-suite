@@ -13,13 +13,13 @@ export function ViewAsClient({ pageId }: { pageId: string }) {
   const link = "block min-h-11 rounded-sm px-2 py-2.5 text-sm text-ink-2 hover:bg-hover hover:text-ink";
   if (!t)
     return (
-      <Button variant="secondary" size="sm" disabled={pending} onClick={() => start(async () => setT(await listPreviewTargets(pageId)))}>
+      <Button variant="secondary" size="sm" className="max-[767px]:h-11" disabled={pending} onClick={() => start(async () => setT(await listPreviewTargets(pageId)))}>
         View as client
       </Button>
     );
   if (!t.clients.length && !t.companies.length) return <span className="text-sm text-ink-3">No clients yet</span>;
   return (
-    <ul className="-mx-2 flex max-h-40 w-full flex-col overflow-y-auto" aria-label="View as client">
+    <ul className="flex max-h-40 basis-full flex-col overflow-y-auto" aria-label="View as client">
       {t.clients.map((c) => (
         <li key={c.id}>
           <a className={link} target="_blank" rel="noopener noreferrer" href={`/preview-client?as=${c.id}&page=${pageId}`}>{c.name} · {c.company}</a>

@@ -594,7 +594,7 @@ function SidebarPanel({
           <SidebarToggle />
         </span>
         {/* Phones: the drawer's own close button (the collapse toggle is a desktop control). */}
-        <IconButton id={`${SIDEBAR_ID}-close`} label="Close menu" noTooltip icon={<IconClose size={16} />} onClick={() => setDrawer(false)} className="text-ink-3 min-[768px]:hidden" />
+        <IconButton id={`${SIDEBAR_ID}-close`} label="Close menu" noTooltip icon={<IconClose size={16} />} onClick={() => setDrawer(false)} className="text-ink-3 min-[768px]:hidden max-[767px]:size-11" />
       </div>
       {sidebar.client ? <ClientNavList nav={sidebar.client} /> : null}
       {sidebar.client ? null : <AppTabs guest={sidebar.guest} />}

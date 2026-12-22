@@ -9,7 +9,8 @@
 import { useRouter } from "next/navigation";
 import { Popover as RP } from "radix-ui";
 import { ViewAsClient } from "./ViewAsClient";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
+import { ClientShellContext } from "@/components/shell/ClientContext";
+import { useCallback, useEffect, useContext, useId, useMemo, useRef, useState, useTransition } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { pick, step, type Selection } from "@/components/meetings/start/select";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -56,7 +57,7 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
   const input = useRef<HTMLInputElement>(null);
   const opts = useMemo<Opt[]>(
     () => [
-      ...state.people.map((p) => ({ kind: "user" as const, id: p.id, name: p.name, sub: [p.company, p.email].filter(Boolean).join(" · "), guest: p.guest, client: Boolean(p.company) })),
+      ...state.people.map((p) => ({ kind: "user" as const, id: p.id, name: p.name, sub: [p.company, p.email].filter(Boolean).join(" · "), guest: p.guest, client: p.guest })),
       ...state.teams.map((t) => ({ kind: "team" as const, id: t.id, name: t.name, sub: `${t.members} ${t.members === 1 ? "person" : "people"}`, client: t.clients })),
     ],
     [state.people, state.teams],
@@ -159,7 +160,7 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
                               <span className="truncate text-ink">{o.name}</span>
                               <span className="truncate text-xs text-ink-3">{o.sub}</span>
                             </span>
-                            {o.guest ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">{o.client ? "Client" : "Guest"}</span> : o.client ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">Clients</span> : null}
+                            {o.guest ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">Guest</span> : o.client ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">Clients</span> : null}
                             {access ? <span className="shrink-0 text-xs text-ink-3">Has access · {access}</span> : on ? <span aria-hidden className="shrink-0 text-xs text-accent-text">✓</span> : null}
                           </li>
                         );
@@ -319,7 +320,7 @@ function TransferOwner({ state, run }: { state: ShareState; run: Run }) {
   if (!state.canTransfer) return null;
   if (!open)
     return (
-      <button type="button" className="shrink-0 rounded-xs px-1 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink" onClick={() => setOpen(true)}>
+      <button type="button" className="shrink-0 rounded-xs px-1 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink max-[767px]:min-h-11" onClick={() => setOpen(true)}>
         Transfer ownership
       </button>
     );
@@ -407,6 +408,8 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
   const [ending, setEnding] = useState(false);
   const editable = state.canManage && (e.kind === "user" || e.kind === "teamspace" || e.kind === "team") && !(e.level === "full" && !state.isFull);
   const today = new Date().toISOString().slice(0, 10);
+  // A guest (or a clients team) never gets more than Commenter, as in the invite form.
+  const isClient = e.kind === "user" ? Boolean(state.people.find((p) => p.id === e.id)?.guest) : e.kind === "team" && Boolean(state.teams.find((t) => t.id === e.id)?.clients);
   const direct = Boolean(e.shareId && e.from.kind === "direct");
   const [why, setWhy] = useState<string | null>(null);
   const [whyOff, setWhyOff] = useState(false);
@@ -418,9 +421,9 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
   };
   return (
     <li className="flex flex-wrap items-center gap-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-hover">
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col max-[767px]:basis-full">
         <span className="truncate text-sm text-ink">{e.name}</span>
-        <span className="truncate text-xs text-ink-3">{[fromLabel(e), e.sub, e.expiresAt ? `Ends ${shortDay(e.expiresAt)}` : ""].filter(Boolean).join(" · ")}</span>
+        <span className="truncate text-xs text-ink-3 max-[767px]:whitespace-normal">{[fromLabel(e), e.sub, e.expiresAt ? `Ends ${shortDay(e.expiresAt)}` : ""].filter(Boolean).join(" · ")}</span>
       </div>
       {e.kind === "user" && (state.isFull || state.isOwner) && !whyOff ? (
         <button type="button" title="Why can they see this?" aria-label={`Why can ${e.name} see this?`} className="grid size-6 shrink-0 place-items-center rounded-xs text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink pointer-coarse:size-11" onClick={() => (why ? setWhy(null) : void askWhy())}>
@@ -429,7 +432,7 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
       ) : null}
       {why ? <p className="basis-full text-xs text-ink-2">{why}</p> : null}
       {editable && direct && canExpire(e.level) && !e.expiresAt && !ending ? (
-        <button type="button" className="shrink-0 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink" onClick={() => setEnding(true)}>
+        <button type="button" className="shrink-0 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink max-[767px]:min-h-11" onClick={() => setEnding(true)}>
           Set end date
         </button>
       ) : null}
@@ -460,7 +463,7 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
             else run(() => invite(state.pageId, { principals: [{ kind: e.kind as "user" | "teamspace" | "team", id: e.id }], level: v as Level }));
           }}
         >
-          {rolesFor(state, e.level).map((l) => (
+          {rolesFor(state, e.level).filter((l) => !isClient || l === "comment" || l === "view").map((l) => (
             <option key={l} value={l}>
               {ROLE_LABEL[l]}
             </option>
@@ -505,7 +508,7 @@ function SharePanel({ pageId }: { pageId: string }) {
       <div className="flex items-center gap-2">
         <h2 className="min-w-0 flex-1 truncate text-base font-semibold">Share “{state.title}”</h2>
         {state.canManage ? (
-          <button type="button" aria-label="Share settings" title="Share settings" className="grid size-7 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink" onClick={() => setView("settings")}>
+          <button type="button" aria-label="Share settings" title="Share settings" className="grid size-7 max-[767px]:size-11 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink" onClick={() => setView("settings")}>
             <IconSliders size={16} />
           </button>
         ) : null}
@@ -532,10 +535,11 @@ function SharePanel({ pageId }: { pageId: string }) {
         ) : null}
       </section>
       <GeneralAccess state={state} run={run} />
-      <div className="flex items-center gap-3 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3">
         <Button
           variant="secondary"
           size="sm"
+          className="max-[767px]:h-11"
           onClick={async () => {
             await navigator.clipboard.writeText(`${window.location.origin}/p/${state.pageId}`);
             setCopied(true);
@@ -575,17 +579,18 @@ export function ShareButton({ pageId, compact }: { pageId: string; compact?: boo
   }, []);
   // The summary: a globe when anyone with the link can open it, people in the workspace, or a lock; and how many people are listed.
   const where = sum?.general === "link" ? "Anyone with the link" : sum?.general === "workspace" ? "Anyone in the workspace" : "Restricted";
-  const who = sum ? `${sum.people} ${sum.people === 1 ? "person has" : "people have"} access` : "";
+  const client = useContext(ClientShellContext); // a client is never told how many people have access
+  const who = sum && !client ? `${sum.people} ${sum.people === 1 ? "person has" : "people have"} access` : "";
   return (
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), o || (load(), window.dispatchEvent(new Event("pbs:audience-changed"))))}>
       <RP.Trigger asChild>
         {compact ? (
-          <IconButton noTooltip label={sum ? `Share. ${where}. ${who}.` : "Share"} icon={<IconShare size={20} />} className="size-11" />
+          <IconButton noTooltip label={sum ? `Share. ${where}. ${who}`.trim() : "Share"} icon={<IconShare size={20} />} className="size-11" />
         ) : (
-          <Button variant="ghost" size="sm" title={sum ? `${where} · ${who}` : undefined} aria-label={sum ? `Share. ${where}. ${who}.` : "Share"}>
+          <Button variant="ghost" size="sm" title={sum ? [where, who].filter(Boolean).join(" · ") : undefined} aria-label={sum ? `Share. ${where}. ${who}`.trim() : "Share"}>
             {sum ? <span aria-hidden>{sum.general === "link" ? "🌐" : sum.general === "workspace" ? "🏢" : "🔒"}</span> : null}
             Share
-            {sum && sum.people > 1 ? <span className="num rounded-full bg-surface-sunken px-1.5 text-xs text-ink-2">{sum.people}</span> : null}
+            {sum && !client && sum.people > 1 ? <span className="num rounded-full bg-surface-sunken px-1.5 text-xs text-ink-2">{sum.people}</span> : null}
           </Button>
         )}
       </RP.Trigger>

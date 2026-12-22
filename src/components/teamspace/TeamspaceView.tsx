@@ -104,12 +104,13 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
       }}
       trigger={<Button size="sm">Edit details</Button>}
       title="Edit details"
+      className="max-[767px]:[&_[aria-label=Close]]:size-11"
       footer={
         <>
-          <Button variant="ghost" onClick={() => setOpen(false)}>
+          <Button variant="ghost" className="max-[767px]:h-11" onClick={() => setOpen(false)}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit" form={formId} disabled={pending}>
+          <Button variant="primary" className="max-[767px]:h-11" type="submit" form={formId} disabled={pending}>
             Save
           </Button>
         </>

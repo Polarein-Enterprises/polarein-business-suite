@@ -27,7 +27,7 @@ export function ClientNavList({ nav }: { nav: ClientNav }) {
       {nav.views.map((v) => (
         <Link key={v.id} href={`/cv/${v.id}`} className={row(pathname === `/cv/${v.id}`)} aria-current={pathname === `/cv/${v.id}` ? "page" : undefined}>
           <span aria-hidden>▦</span>
-          <span className="truncate">{v.label}</span>
+          <span className="truncate">{v.label.replace(/ · Table$/, "")}</span>
         </Link>
       ))}
     </nav>

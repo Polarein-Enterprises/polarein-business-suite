@@ -80,8 +80,8 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
           ))}
         </select>
         <input type="search" aria-label="Filter by target" placeholder="Target" maxLength={80} value={target} onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => e.key === "Enter" && filter(cur)} className={cx(selectClass, "w-40")} />
-        <input type="date" aria-label="From date" value={from} max={to || undefined} onChange={(e) => filter({ ...cur, from: e.target.value })} className={cx(selectClass, "w-auto")} />
-        <input type="date" aria-label="To date" value={to} min={from || undefined} onChange={(e) => filter({ ...cur, to: e.target.value })} className={cx(selectClass, "w-auto")} />
+        <label className="flex items-center gap-1.5 text-sm text-ink-3">From <input type="date" aria-label="From date" value={from} max={to || undefined} onChange={(e) => filter({ ...cur, from: e.target.value })} className={cx(selectClass, "w-auto")} /></label>
+        <label className="flex items-center gap-1.5 text-sm text-ink-3">To <input type="date" aria-label="To date" value={to} min={from || undefined} onChange={(e) => filter({ ...cur, to: e.target.value })} className={cx(selectClass, "w-auto")} /></label>
         {filtered ? (
           <Button variant="ghost" size="sm" onClick={() => filter({ actorId: "", action: "", target: "", from: "", to: "" })}>
             Clear filters
@@ -99,8 +99,8 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
 
       {rows.length ? (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] border-collapse text-sm" aria-busy={pending || undefined}>
-            <thead>
+          <table className="w-full min-w-[640px] border-collapse text-sm max-[767px]:block max-[767px]:min-w-0" aria-busy={pending || undefined}>
+            <thead className="max-[767px]:hidden">
               <tr className="border-b border-line">
                 <th scope="col" className={cx(th, "w-32")}>When</th>
                 <th scope="col" className={cx(th, "w-40")}>Who</th>
@@ -108,7 +108,7 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
                 <th scope="col" className={th}>Detail</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-[767px]:block">
               {rows.map((r) => (
                 <Row key={r.id} r={r} />
               ))}
@@ -120,7 +120,7 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
       )}
       {next ? (
         <div>
-          <Button size="sm" disabled={pending} onClick={() => load(cur, next, true)}>
+          <Button size="sm" className="max-[767px]:h-11" disabled={pending} onClick={() => load(cur, next, true)}>
             {pending ? "Loading…" : "Load more"}
           </Button>
         </div>
@@ -132,14 +132,14 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
 function Row({ r }: { r: AuditRow }) {
   const detail = Object.keys(r.detail).length ? JSON.stringify(r.detail, null, 2) : null;
   return (
-    <tr className="border-b border-line-faint align-top">
-      <td className="px-2 py-2 whitespace-nowrap text-ink-2">
+    <tr className="border-b border-line-faint align-top max-[767px]:block max-[767px]:py-2">
+      <td className="px-2 py-2 whitespace-nowrap text-ink-2 max-[767px]:block max-[767px]:py-0.5 max-[767px]:text-xs">
         <time dateTime={r.at} title={exact(r.at)} suppressHydrationWarning>
           {timeAgo(new Date(r.at))}
         </time>
       </td>
-      <td className="truncate px-2 py-2 text-ink">{r.actor ?? <span className="text-ink-3">{r.action === "visitor.comment" || r.action === "form.submit" ? "Visitor" : "Someone"}</span>}</td>
-      <td className="px-2 py-2 text-ink">
+      <td className="truncate px-2 py-2 text-ink max-[767px]:block max-[767px]:py-0.5">{r.actor ?? <span className="text-ink-3">{r.action === "visitor.comment" || r.action === "form.submit" ? "Visitor" : "Someone"}</span>}</td>
+      <td className="px-2 py-2 text-ink max-[767px]:block max-[767px]:py-0.5">
         {label(r.action)}
         {r.page ? (
           <>
@@ -152,7 +152,7 @@ function Row({ r }: { r: AuditRow }) {
           <> · <span className="text-ink-2">{r.targetLabel}</span></>
         ) : null}
       </td>
-      <td className="px-2 py-2">
+      <td className="px-2 py-2 max-[767px]:block max-[767px]:py-0.5">
         {detail ? (
           <details>
             <summary className="cursor-pointer text-ink-3 hover:text-ink">Show</summary>

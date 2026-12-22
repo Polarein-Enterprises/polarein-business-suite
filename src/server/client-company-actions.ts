@@ -25,7 +25,7 @@ export async function listClientCompanies() {
   return runClient(async () => {
     const user = await requireAdmin();
     return db
-      .select({ id: clientCompanies.id, name: clientCompanies.name, clients: sql<number>`(select count(*)::int from users u where u.client_company_id = ${clientCompanies.id} and u.removed_at is null)` })
+      .select({ id: clientCompanies.id, name: clientCompanies.name, clients: sql<number>`(select count(*)::int from users u where u.client_company_id = client_companies.id and u.removed_at is null)` })
       .from(clientCompanies)
       .where(eq(clientCompanies.workspaceId, user.workspaceId))
       .orderBy(asc(clientCompanies.name));

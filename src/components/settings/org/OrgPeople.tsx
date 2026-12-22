@@ -19,9 +19,9 @@ import { OrgTeams } from "./OrgTeams";
 
 export const PEOPLE_TABS = ["members", "guests", "clients", "teams"] as const;
 export type PeopleTab = (typeof PEOPLE_TABS)[number];
-const LABEL: Record<PeopleTab, string> = { members: "Members", guests: "Guests", clients: "Clients", teams: "Teams" };
+const LABEL: Record<PeopleTab, string> = { members: "Members", guests: "Guests", clients: "Guests", teams: "Teams" };
 const tabClass =
-  "-mb-px flex h-9 items-center gap-1.5 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=active]:border-accent data-[state=active]:text-ink";
+  "-mb-px flex h-9 max-[767px]:h-11 items-center gap-1.5 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=active]:border-accent data-[state=active]:text-ink";
 
 export function OrgPeople({
   data,
@@ -62,7 +62,7 @@ export function OrgPeople({
     <Tabs.Root value={tab} onValueChange={choose} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2 border-b border-line">
         <Tabs.List aria-label="People" className="flex gap-4">
-          {PEOPLE_TABS.filter((t) => t !== "clients" || data.canManage).map((t) => (
+          {PEOPLE_TABS.filter((t) => (t === "clients" ? data.canManage : t !== "guests" || !data.canManage)).map((t) => (
             <Tabs.Trigger key={t} value={t} className={tabClass}>
               {LABEL[t]} {count[t] === undefined ? null : <span className="num font-normal text-ink-3">{count[t]}</span>}
             </Tabs.Trigger>

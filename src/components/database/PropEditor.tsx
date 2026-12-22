@@ -36,7 +36,7 @@ export function PropEditor({ prop, className, open: openProp, onOpenChange }: { 
       </button>
     ) : undefined;
   return (
-    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} title="Edit property" description={`${REGISTRY[prop.type].label} property`}>
+    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} className="max-[767px]:[&_[aria-label=Close]]:size-11" title="Edit property" description={`${REGISTRY[prop.type].label} property`}>
       {open ? <Body prop={prop} close={() => setOpen(false)} /> : null}
     </Dialog>
   );
@@ -210,10 +210,10 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         </div>
       ) : null}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" onClick={close}>
+        <Button type="button" variant="ghost" className="max-[767px]:h-11" onClick={close}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={saving || !name.trim() || formulaError || needsAck}>
+        <Button type="submit" variant="primary" className="max-[767px]:h-11" disabled={saving || !name.trim() || formulaError || needsAck}>
           {saving ? "Saving…" : "Save"}
         </Button>
       </div>
