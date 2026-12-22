@@ -16,6 +16,8 @@ import { isGeneral } from "./test-support/general-paths";
 
 export const TOUCHPOINTS: Record<string, string> = {
   "src/app/api/files/route.ts": "GP-12: the organisation's upload limit, and GET answers it",
+  "src/server/db/rls-check.ts": "GP-1: the startup check reads which tables belong to an organisation",
+  "scripts/make-rls.ts": "GP-1: generates the policies from the manifest",
   "src/app/api/pages/import/route.ts": "GP-12: the upload limit",
   "src/app/api/drive/upload/route.ts": "GP-12: the upload limit",
   "src/server/google/drive-upload-dest.ts": "GP-12: the upload limit",
