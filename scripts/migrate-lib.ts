@@ -42,6 +42,7 @@ export const ORDER = [
   "7.7-page-origins-api.sql",
   "7.7-page-origins-mcp.sql",
   "7.8-general.sql",
+  "7.8-checks.sql",
 ];
 
 export type Options = {
