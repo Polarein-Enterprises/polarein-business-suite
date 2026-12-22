@@ -33,8 +33,6 @@ const DOC = /: wrote a document with B's ids: /;
  * new kind of finding on the same entry point still fails; an entry that no longer reproduces fails until it is removed.
  */
 const KNOWN_LEAKS: Record<string, { why: string; is: RegExp }> = {
-  "src/server/meeting-actions#sendActionItems": { why: "MEDIUM, writes B: the failure handler sets send_error on any organisation's action item by id (meetings/summary.ts, no meeting_id in the where)", is: /changed B's rows: -meeting_action_items\t/ },
-  "src/server/meeting-actions#confirmActionItems": { why: "MEDIUM, writes B and reads a name: same unscoped send_error update (meetings/tasks.ts), and an assignee of another organisation is named in the refusal", is: /changed B's rows: -meeting_action_items\t|: read B: ZZQB in |: stored B's ZZQB in A's rows$/ },
   "src/server/component-actions#addComponentRow": { why: "low: a person cell accepts another organisation's user id (stored, never resolved)", is: STORED },
   "src/server/dashboard-actions#addDashboardWidget": { why: "low: a widget keeps another organisation's view or table id (stored, masked when read)", is: STORED },
   "src/server/database-actions#updateProp": { why: "low: a rollup keeps another organisation's column id as its target (stored, never resolved)", is: STORED },

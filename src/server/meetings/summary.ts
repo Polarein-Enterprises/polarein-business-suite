@@ -659,7 +659,7 @@ export async function sendActionItems(user: User, meetingId: string, itemIds: st
       results.push({ itemId, ok: true, rowId: out.rowId });
     } catch (e) {
       const msg = e instanceof MeetingError ? e.message : "This task couldn't be created. Try again.";
-      await db.update(meetingActionItems).set({ sendError: msg }).where(and(eq(meetingActionItems.id, itemId), eq(meetingActionItems.status, "proposed")));
+      await db.update(meetingActionItems).set({ sendError: msg }).where(and(eq(meetingActionItems.id, itemId), eq(meetingActionItems.meetingId, meetingId), eq(meetingActionItems.status, "proposed")));
       results.push({ itemId, ok: false, error: msg });
     }
   }

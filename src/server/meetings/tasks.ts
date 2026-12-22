@@ -311,7 +311,7 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
         const ownerId = req.ownerUserId === undefined ? item.ownerUserId : req.ownerUserId;
         const assignee = ownerId ? await assigneeFits(ownerId, team.id, user.workspaceId) : null;
         if (ownerId && !assignee) {
-          const [u] = await tx.select({ name: users.name }).from(users).where(eq(users.id, ownerId));
+          const [u] = await tx.select({ name: users.name }).from(users).where(and(eq(users.id, ownerId), eq(users.workspaceId, user.workspaceId)));
           throw new MeetingError("VALIDATION", `${u?.name ?? "That person"} can't see ${team.name}. Pick someone in the team, or another team.`);
         }
         const patch = { text: req.text ?? item.text, ownerUserId: ownerId ?? null, ownerName: assignee?.name ?? item.ownerName, dueDate: req.dueDate === undefined ? item.dueDate : req.dueDate, priority: req.priority === undefined ? item.priority : req.priority, teamspaceId: team.id, confirmedBy: user.id, confirmedAt: new Date(), updatedAt: new Date() };
@@ -333,7 +333,7 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
     } catch (e) {
       const msg = e instanceof MeetingError ? e.message : "This task couldn't be created. Try again.";
       if (!(e instanceof MeetingError)) console.error("[meetings] confirm", e instanceof Error ? e.message : e);
-      await db.update(meetingActionItems).set({ sendError: msg }).where(and(eq(meetingActionItems.id, req.id), inArray(meetingActionItems.status, ["proposed", "suggested"])));
+      await db.update(meetingActionItems).set({ sendError: msg }).where(and(eq(meetingActionItems.id, req.id), eq(meetingActionItems.meetingId, meetingId), inArray(meetingActionItems.status, ["proposed", "suggested"])));
       results.push({ itemId: req.id, ok: false, error: msg });
     }
   }
