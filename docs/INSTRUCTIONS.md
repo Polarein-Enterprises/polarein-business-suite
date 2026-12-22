@@ -341,6 +341,17 @@ Claude chose each default below without asking. Aman should confirm or change ea
 
 ---
 
+## 17. Decisions on 22 Dec 2026 (7.6 Access and clients)
+
+- **22 Dec 2026, in chat (7.6, one role):** "guest and client are one role". Every guest gets the client rules; a client company is an optional label. Recorded in `docs/access/PRD-CHECK.md`.
+- **22 Dec 2026, in chat (7.6, guest share cap):** a guest's direct, team and link shares are capped at the organisation's guest maximum, and at Comment.
+- **22 Dec 2026, in chat (7.6, public links):** public links follow the PRD: only comments marked for clients show, visitors can't comment, and tables and inline views are hidden.
+- **22 Dec 2026, in chat (7.6):** "go with PRD" for the rest of the open questions in `docs/spec/7.6-build-plan.md` §9.
+- **22 Dec 2026, in chat (7.5, Google client):** the Google OAuth client moved from the app into `.env`.
+- **22 Dec 2026, in chat (agents):** use parallel agents to finish fast.
+- **22 Dec 2026, in chat (rule):** never change the behaviour of earlier modules (7.1 to 7.5). Every 7.6 change is additive.
+- **22 Dec 2026, in chat (order):** continue with 7.7 after 7.6, per `docs/spec/7.7-build-plan.md`.
+
 ## 14. What was not captured
 
 - **Source.** 333 user messages were extracted from the PBS session transcripts, 14 and 15 Dec 2026, with `jq`. The output is `/private/tmp/claude-501/s/212776632223/scratchpad/user-messages.tsv`.
