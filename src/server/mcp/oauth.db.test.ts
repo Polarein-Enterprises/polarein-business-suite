@@ -183,6 +183,34 @@ test("OAuth server: PKCE, code and refresh reuse, guests, switches, consent bind
     assert.equal((await listGrants(ann as never)).length, 0);
 
     // Turning the connector off stops refresh and revokes.
+    // A replayed code with a wrong verifier is refused and revokes nothing; only the holder of the verifier can burn the grant.
+    const v6 = verifier();
+    const code6 = await authorize(ann, v6);
+    const ok6 = (await o.exchangeToken(tokenForm({ grant_type: "authorization_code", code: code6, code_verifier: v6, redirect_uri: REDIRECT }), ip)).body as { access_token: string };
+    assert.equal((await o.exchangeToken(tokenForm({ grant_type: "authorization_code", code: code6, code_verifier: verifier(), redirect_uri: REDIRECT }), ip)).body.error, "invalid_grant");
+    const [g6] = await db.select().from(mcpGrants).where(eq(mcpGrants.accessHash, createHash("sha256").update(ok6.access_token).digest("hex")));
+    assert.equal(g6.status, "active", "a stranger's replay does not revoke the grant");
+    assert.equal((await o.exchangeToken(tokenForm({ grant_type: "authorization_code", code: code6, code_verifier: v6, redirect_uri: REDIRECT }), ip)).body.error, "invalid_grant");
+    assert.equal((await db.select().from(mcpGrants).where(eq(mcpGrants.id, g6.id)))[0].status, "revoked", "the real verifier replayed is reuse");
+
+    // Nobody can lock connectors out: with no known address (no trusted proxy) a flood of bad calls leaves a working client and new registrations alone.
+    for (let i = 0; i < 70; i++) await o.exchangeToken(new URLSearchParams({ grant_type: "refresh_token", client_id: `mcpc_unknown${i}`, refresh_token: "x" }), null);
+    for (let i = 0; i < 70; i++) await o.exchangeToken(tokenForm({ grant_type: "refresh_token", refresh_token: "nope" }), null);
+    const v7 = verifier();
+    assert.equal((await o.exchangeToken(tokenForm({ grant_type: "authorization_code", code: await authorize(ann, v7), code_verifier: v7, redirect_uri: REDIRECT }), null)).status, 200, "a valid exchange still works after the flood");
+    for (let i = 0; i < 25; i++) {
+      const r = await registerClient({ client_name: "ZZ anon", redirect_uris: [REDIRECT] }, null);
+      assert.equal(r.status, 201, `registration ${i} with no known address`);
+      clientIds.push((r.body as { client_id: string }).client_id);
+    }
+    // With a known address, failures are capped per address (and per client): the 31st failed call is 429.
+    const ipF = `ZZ-fail-${tag}`;
+    const statuses: number[] = [];
+    for (let i = 0; i < 32; i++) statuses.push((await o.exchangeToken(tokenForm({ grant_type: "refresh_token", refresh_token: "nope" }), ipF)).status);
+    assert.equal(statuses[0], 400);
+    assert.equal(statuses[31], 429);
+    assert.notEqual((await o.exchangeToken(tokenForm({ grant_type: "refresh_token", refresh_token: "nope" }), `ZZ-other-${tag}`)).status, 429, "another address is not affected");
+
     const v5 = verifier();
     const t5 = (await o.exchangeToken(tokenForm({ grant_type: "authorization_code", code: await authorize(ann, v5), code_verifier: v5, redirect_uri: REDIRECT }), ip)).body as { refresh_token: string };
     await flags(false);

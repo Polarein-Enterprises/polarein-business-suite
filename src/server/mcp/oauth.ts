@@ -23,6 +23,8 @@ export const CODE_TTL_MS = 60_000;
 export const ACCESS_TTL_S = 3600;
 export const REFRESH_TTL_S = 30 * 86_400;
 export const TOKEN_PER_MINUTE = 60;
+/** Failed exchanges per minute: per client and address (TOKEN_PER_MINUTE) and per address (below); ten times as many when no address is known. */
+export const TOKEN_FAIL_PER_MINUTE = 30;
 
 export const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" } as const;
 /** The protocol endpoints carry no cookies, so any origin may call them. */
@@ -168,8 +170,20 @@ async function issue(g: typeof schema.mcpGrants.$inferSelect, from: { status: "p
 
 export async function exchangeToken(form: URLSearchParams, ip: string | null): Promise<TokenResult> {
   const minute = new Date(Math.floor(Date.now() / 60_000) * 60_000);
-  if ((await hit(`mcp-token:${ip ?? "unknown"}`, minute)) > TOKEN_PER_MINUTE) return fail("temporarily_unavailable", 429);
-  const type = str(form.get("grant_type"), 40), clientId = str(form.get("client_id"), 200);
+  const clientId = str(form.get("client_id"), 200);
+  const r = await exchange(form, clientId);
+  if (r.status === 200) return r;
+  // Only failures are counted, so a flood of bad calls can never lock a working connector out. One bucket per client and address (only
+  // for a registered client, so random ids make no rows), one per address across clients. With no known address everyone shares them: far larger.
+  const roomy = ip ? 1 : 10;
+  const known = clientId && r.body.error !== "invalid_client" ? clientId : null;
+  if (known && (await hit(`mcp-token:${known}:${ip ?? "-"}`, minute)) > TOKEN_PER_MINUTE * roomy) return fail("temporarily_unavailable", 429);
+  if ((await hit(`mcp-token-fail:${ip ?? "-"}`, minute)) > TOKEN_FAIL_PER_MINUTE * roomy * (ip ? 1 : 2)) return fail("temporarily_unavailable", 429);
+  return r;
+}
+
+async function exchange(form: URLSearchParams, clientId: string | null): Promise<TokenResult> {
+  const type = str(form.get("grant_type"), 40);
   if (!clientId) return fail("invalid_request");
   const client = await getClient(clientId);
   if (!client) return fail("invalid_client", 401);
@@ -180,11 +194,13 @@ export async function exchangeToken(form: URLSearchParams, ip: string | null): P
     if (!code || !verifier || !redirectUri) return fail("invalid_request");
     const [g] = await db.select().from(t).where(eq(t.codeHash, hashToken(code))).limit(1);
     if (!g || !safeEqual(g.clientId, clientId)) return fail("invalid_grant");
+    // Prove the caller holds the verifier first: a replayed code with a wrong one is only refused, it never revokes the grant it made.
+    if (!g.redirectUri || !safeEqual(g.redirectUri, redirectUri) || !verifyPkce(verifier, g.codeChallenge, "S256")) return fail("invalid_grant");
     if (g.status !== "pending") {
       await revokeFor(g, "token_reuse"); // a code shown twice: the grant it made is dead
       return fail("invalid_grant");
     }
-    if (!g.codeExpiresAt || g.codeExpiresAt.getTime() < Date.now() || !g.redirectUri || !safeEqual(g.redirectUri, redirectUri) || !verifyPkce(verifier, g.codeChallenge, "S256")) return fail("invalid_grant");
+    if (!g.codeExpiresAt || g.codeExpiresAt.getTime() < Date.now()) return fail("invalid_grant");
     const res = str(form.get("resource"));
     if (res && g.resource && !safeEqual(res, g.resource)) return fail("invalid_target");
     return (await stillAllowed(g)) ?? (await issue(g, { status: "pending" }));

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { eq, inArray } from "drizzle-orm";
-import { apiCallLog, apiTokens, auditLog, pages, platformSettings, teamspaces, users, workspaces } from "../db/schema";
+import { apiCallLog, apiTokens, auditLog, pages, platformSettings, teamspaceMembers, teamspaces, users, workspaces } from "../db/schema";
 import { purgeAuditLog } from "../test-support/purge-audit";
 
 after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
@@ -26,7 +26,19 @@ stub("next/navigation", { redirect: (to: string) => { throw new Error(`REDIRECT 
 
 test("api foundation", { skip, timeout: 120_000 }, async () => {
   const { db } = load<typeof import("../db/index")>("db/index");
-  const T = load<typeof import("../api-token-actions")>("api-token-actions");
+  const T0 = load<typeof import("../api-token-actions")>("api-token-actions");
+  // A token is created by an admin for themself; a test that wants a member's token reassigns it afterwards (as the app does).
+  const T = { ...T0, createApiToken: async (input: Parameters<typeof T0.createApiToken>[0]) => {
+    const { ownerId, ...rest } = input;
+    const made = await T0.createApiToken(rest);
+    try {
+      if (ownerId) await T0.reassignApiToken(made.id, ownerId);
+    } catch (e) {
+      await T0.revokeApiToken(made.id); // a refused hand-over leaves no token behind
+      throw e;
+    }
+    return made;
+  } };
   const A = load<typeof import("./auth")>("api/auth");
   const Actor = load<typeof import("./actor")>("api/actor");
   const Idem = load<typeof import("./idempotency")>("api/idempotency");
@@ -58,6 +70,7 @@ test("api foundation", { skip, timeout: 120_000 }, async () => {
     const mem2 = await person("mem2", "member");
     const gst = await person("gst", "guest");
     const [ts] = await db.insert(teamspaces).values({ workspaceId: W.id, name: `ZZ api ${tag}`, visibility: "open", createdBy: root.id }).returning();
+    await db.insert(teamspaceMembers).values([adm, mem, mem2].map((u, i) => ({ teamspaceId: ts.id, userId: u.id, sidebarPosition: `a${i}` })));
     const [tbl] = await db.insert(pages).values({ workspaceId: W.id, teamspaceId: ts.id, title: "ZZ api table", kind: "database", position: "a0", createdBy: root.id }).returning();
     const [row] = await db.insert(pages).values({ workspaceId: W.id, teamspaceId: ts.id, parentId: tbl.id, title: "ZZ api row", kind: "page", position: "a0", createdBy: root.id }).returning();
     const [other] = await db.insert(pages).values({ workspaceId: W.id, teamspaceId: ts.id, title: "ZZ api other table", kind: "database", position: "a0", createdBy: root.id }).returning();
@@ -149,6 +162,19 @@ test("api foundation", { skip, timeout: 120_000 }, async () => {
     await db.update(users).set({ active: true }).where(eq(users.id, mem.id));
     await T.reassignApiToken(made.id, mem.id);
     await T.reassignApiToken(leaving.id, mem.id);
+
+    // ---- who may hold one: an admin makes tokens for themself; every scope must be openable by the admin and the owner ----
+    as(adm);
+    await assert.rejects(() => T0.createApiToken({ name: "For someone", mode: "read", scopes: [{ type: "table", id: tbl.id }], ownerId: mem.id }), /only create a token for yourself/);
+    const [lonely] = await db.insert(teamspaces).values({ workspaceId: W.id, name: `ZZ lonely ${tag}`, visibility: "private", createdBy: root.id }).returning();
+    const [lonelyTable] = await db.insert(pages).values({ workspaceId: W.id, teamspaceId: lonely.id, title: "ZZ lonely table", kind: "database", position: "a0", createdBy: root.id }).returning();
+    await assert.rejects(() => T0.createApiToken({ name: "Not mine ts", mode: "read", scopes: [{ type: "teamspace", id: lonely.id }] }), /wasn't found/, "a teamspace the admin isn't in");
+    await assert.rejects(() => T0.createApiToken({ name: "Not mine table", mode: "read", scopes: [{ type: "table", id: lonelyTable.id }] }), /wasn't found/, "a table the admin can't open");
+    await db.insert(teamspaceMembers).values({ teamspaceId: lonely.id, userId: adm.id, sidebarPosition: "a9" });
+    const both = await T0.createApiToken({ name: "Lonely", mode: "read", scopes: [{ type: "teamspace", id: lonely.id }, { type: "table", id: lonelyTable.id }] });
+    await assert.rejects(() => T0.reassignApiToken(both.id, mem.id), /wasn't found/, "the new owner can't open the scope");
+    await assert.rejects(() => T0.updateApiToken(made.id, { scopes: [{ type: "table", id: lonelyTable.id }] }), /wasn't found/, "the token's owner can't open the new scope");
+    await T0.revokeApiToken(both.id); // revoking stays open to admins
 
     // ---- edit ----
     await T.updateApiToken(made.id, { mode: "read", rateLimitPerMin: 200, scopes: [{ type: "table", id: tbl.id }, { type: "teamspace", id: ts.id }] });

@@ -9,6 +9,7 @@ import { clientIp } from "@/lib/forms";
 import { db, schema } from "../db";
 import { actorFor } from "../api/auth";
 import { logApiCall } from "../api/call-log";
+import { authFailRate } from "../api/rate";
 import { hit } from "../rate-limit";
 import { getPlatformSettings } from "../platform-settings";
 import { oauthOrigin } from "./oauth";
@@ -30,6 +31,9 @@ export async function authenticateMcpRequest(request: Request): Promise<McpAuth>
   const challenge = origin ? `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"` : "Bearer";
   const refuse = async (message: string, why: string, row?: { id: string; workspaceId: string; userId: string }): Promise<McpAuth> => {
     if (row) await logApiCall({ workspaceId: row.workspaceId, source: "mcp", grantId: row.id, userId: row.userId, method: "POST", path: "/mcp", statusCode: 401, errorCode: why, durationMs: Date.now() - started, ip });
+    // Failed attempts count per address, as /api/v1 does; only failures count, so a working connector is never slowed by them.
+    const rl = await authFailRate(ip);
+    if (rl.limited) return { ok: false, status: 429, message: "Too many failed attempts. Try again shortly.", headers: { "Retry-After": String(rl.retryAfter), "Cache-Control": "no-store" } };
     return { ok: false, status: 401, message, headers: { "WWW-Authenticate": challenge, "Cache-Control": "no-store" } };
   };
 

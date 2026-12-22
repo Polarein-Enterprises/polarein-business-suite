@@ -118,7 +118,6 @@ const scopeSummary = (t: Tok) => {
 
 function TokenForm({ edit, picker, defaultDays, onClose, onSaved }: { edit?: Tok; picker: Picker; defaultDays: number; onClose: () => void; onSaved: (secret?: { name: string; token: string }) => void }) {
   const [name, setName] = useState(edit?.name ?? "");
-  const [owner, setOwner] = useState(edit?.ownerId ?? picker.me);
   const [mode, setMode] = useState<"read" | "write">(edit?.mode ?? "read");
   const [sel, setSel] = useState(new Set(edit?.scopes.map((s) => `${s.type}:${s.id}`) ?? []));
   const [q, setQ] = useState("");
@@ -134,7 +133,7 @@ function TokenForm({ edit, picker, defaultDays, onClose, onSaved }: { edit?: Tok
     const expiresInDays = Number(exp);
     try {
       if (edit) { await updateApiToken(edit.id, { name, mode, scopes, expiresInDays }); onSaved(); }
-      else { const r = await createApiToken({ name, mode, scopes, rateLimitPerMin: 120, expiresInDays, ownerId: owner }); onSaved({ name, token: r.token }); }
+      else { const r = await createApiToken({ name, mode, scopes, rateLimitPerMin: 120, expiresInDays }); onSaved({ name, token: r.token }); }
     } catch (e) { setErr(msg(e)); setBusy(false); }
   }
   return (
@@ -142,7 +141,6 @@ function TokenForm({ edit, picker, defaultDays, onClose, onSaved }: { edit?: Tok
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={busy || !name.trim()} onClick={save}>{edit ? "Save" : "Create"}</Button></>}>
       {err ? <p role="alert" className="text-sm text-danger-ink">{err}</p> : null}
       <Field label="Name">{(p) => <Input {...p} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}</Field>
-      {!edit ? <Field label="Owner">{(p) => <select {...p} value={owner} onChange={(e) => setOwner(e.target.value)} className={selectClass}>{picker.people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>}</Field> : null}
       <Field label="Mode">{(p) => <select {...p} value={mode} onChange={(e) => setMode(e.target.value as "read" | "write")} className={selectClass}><option value="read">Read</option><option value="write">Read and write</option></select>}</Field>
       <Field label="Expires in (days)">{(p) => <Input {...p} type="number" min={1} max={365} value={exp} onChange={(e) => setExp(e.target.value)} />}</Field>
       <div className="flex flex-col gap-1.5">

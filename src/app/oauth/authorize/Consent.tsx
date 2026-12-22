@@ -36,7 +36,7 @@ function Card({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function Consent({ consentId, clientName, redirectHost, orgName, personName, allowWrite, wantWrite }: { consentId: string; clientName: string; redirectHost: string; orgName: string; personName: string; allowWrite: boolean; wantWrite: boolean }) {
+export function Consent({ consentId, clientName, redirectHost, orgName, personName, allowWrite }: { consentId: string; clientName: string; redirectHost: string; orgName: string; personName: string; allowWrite: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const submit = (approve: boolean) => (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -50,6 +50,10 @@ export function Consent({ consentId, clientName, redirectHost, orgName, personNa
       <h1 className="text-center text-title font-semibold">
         <span className="break-words">{clientName}</span> wants to connect
       </h1>
+      <p className="flex flex-wrap items-center justify-center gap-2 text-sm">
+        <span className="rounded-sm bg-warning-soft px-1.5 py-0.5 text-xs font-medium text-warning-ink">Unverified app</span>
+        <span className="break-all font-medium">{redirectHost}</span>
+      </p>
       <form className="flex w-full flex-col gap-5">
         <input type="hidden" name="consentId" value={consentId} />
         <ul className="flex flex-col divide-y divide-line rounded-md bg-surface text-sm">
@@ -57,11 +61,11 @@ export function Consent({ consentId, clientName, redirectHost, orgName, personNa
           {allowWrite ? (
             <li className="flex items-center justify-between gap-3 px-3 py-2.5">
               <label htmlFor="write">Make changes for me</label>
-              <Switch id="write" name="write" defaultChecked={wantWrite} />
+              <Switch id="write" name="write" defaultChecked={false} />
             </li>
           ) : null}
         </ul>
-        <p className="text-center text-xs text-ink-3">{personName} · {orgName} · {redirectHost}</p>
+        <p className="text-center text-xs text-ink-3">{personName} · {orgName}</p>
         {error ? <p role="alert" className="text-center text-sm text-danger">{error}</p> : null}
         <div className="flex gap-2">
           <Button variant="secondary" size="lg" className="flex-1" disabled={pending} onClick={submit(false)}>Cancel</Button>

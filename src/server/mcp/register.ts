@@ -7,12 +7,14 @@ import { db, schema } from "../db";
 import { hit } from "../rate-limit";
 
 export const REGISTER_PER_HOUR = 20;
+/** No known address (no trusted proxy): everyone shares one bucket, so it is far larger. */
+export const REGISTER_PER_HOUR_NO_IP = 1000;
 
 export type RegisterResult = { status: 201; body: Record<string, unknown> } | { status: 400 | 429; body: { error: string; error_description?: string } };
 
 export async function registerClient(body: unknown, ip: string | null): Promise<RegisterResult> {
   const hour = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000);
-  if ((await hit(`mcp-register:${ip ?? "unknown"}`, hour)) > REGISTER_PER_HOUR) return { status: 429, body: { error: "temporarily_unavailable", error_description: "Too many registrations." } };
+  if ((await hit(`mcp-register:${ip ?? "unknown"}`, hour)) > (ip ? REGISTER_PER_HOUR : REGISTER_PER_HOUR_NO_IP)) return { status: 429, body: { error: "temporarily_unavailable", error_description: "Too many registrations." } };
   const v = validateRegistration(body);
   if (!v.ok) return { status: 400, body: { error: "invalid_client_metadata" } };
   const list = checkRedirectList(v.redirectUris);

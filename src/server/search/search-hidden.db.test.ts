@@ -3,10 +3,11 @@
  * reads a hidden property is hidden too. Run alone: pnpm exec tsx --env-file=.env --test src/server/search/search-hidden.db.test.ts
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { eq, sql } from "drizzle-orm";
 import { databaseProps } from "../db/schema";
-import { load, makeWorld } from "./test-world";
+import { as, load, makeWorld } from "./test-world";
 
 after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
 const skip = !process.env.DATABASE_URL;
@@ -68,6 +69,73 @@ test("search hidden fields: owners and admins only, formulas follow, snippets ne
     await db.update(databaseProps).set({ hiddenFrom: ["member"] }).where(eq(databaseProps.id, secret.id));
     await I.reindexTable(table.id);
     assert.deepEqual(await ids(w.member, "salaryxyz"), []);
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test("hiding a field after indexing makes it admin-only at once, and the sweep catches a change made by any other path", { skip, timeout: 120_000 }, async () => {
+  const w = await makeWorld();
+  try {
+    const I = load<typeof import("./index")>("search/index");
+    const S = load<typeof import("./workspace-search")>("search/workspace-search");
+    const H = load<typeof import("../hidden-field-actions")>("hidden-field-actions");
+    const { db } = w;
+    const ids = async (u: typeof w.owner, q: string) => (await S.searchWorkspace(u, q, { meetings: false })).items.map((i) => i.id);
+    const table = await w.mk({ title: "ZZ Late", kind: "database" });
+    const rate = await w.prop(table.id, "Rate", "text");
+    const other = await w.prop(table.id, "Other", "text");
+    const row = await w.mk({ title: "ZZ Late row", parentId: table.id, props: { [rate.id]: "latewordxyz", [other.id]: "sweepwordabc" } });
+    await I.sweepWorkspace(w.A.id, { force: true });
+    assert.deepEqual(await ids(w.member, "latewordxyz"), [row.id]);
+
+    // through the action: no reindexTable call by hand
+    as(w.admin);
+    const r = await H.setFieldVisibility(rate.id, ["member"]);
+    assert.ok(r.ok, "the action succeeds");
+    assert.deepEqual(await ids(w.member, "latewordxyz"), [], "a member no longer finds it");
+    assert.deepEqual(await ids(w.admin, "latewordxyz"), [row.id]);
+    assert.ok(!(await S.searchWorkspace(w.member, "late", { meetings: false })).items.some((i) => /latewordxyz/.test(i.snippet.text)), "no snippet");
+
+    // another path (a direct write) leaves the row stale: the normal pass rebuilds it, nobody calls reindexTable
+    await db.update(databaseProps).set({ hiddenFrom: ["member"] }).where(eq(databaseProps.id, other.id));
+    assert.deepEqual(await ids(w.member, "sweepwordabc"), [row.id], "still the old copy");
+    assert.ok((await I.stalePageIds({ workspaceId: w.A.id })).includes(row.id), "the version changed, so the row is stale");
+    await I.sweepWorkspace(w.A.id);
+    assert.deepEqual(await ids(w.member, "sweepwordabc"), []);
+    assert.deepEqual(await ids(w.admin, "sweepwordabc"), [row.id]);
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test("a file in a hidden Files column is findable by owners and admins only, and follows a later change", { skip, timeout: 120_000 }, async () => {
+  const w = await makeWorld();
+  try {
+    const I = load<typeof import("./index")>("search/index");
+    const S = load<typeof import("./workspace-search")>("search/workspace-search");
+    const { db } = w;
+    const fileId = randomUUID();
+    const find = async (u: typeof w.owner, q: string) => (await S.searchWorkspace(u, q, { meetings: false, types: ["file"] })).items.map((i) => i.id);
+    const table = await w.mk({ title: "ZZ Files table", kind: "database" });
+    const fcol = await w.prop(table.id, "Docs", "files");
+    const row = await w.mk({ title: "ZZ Files row", parentId: table.id, props: { [fcol.id]: [{ name: "ZZ payslipxyz.pdf", url: `/api/files/${fileId}` }] } });
+    await db.execute(sql`insert into files (id, workspace_id, page_id, name, mime, size, storage_key, created_by) values (${fileId}, ${w.A.id}, ${row.id}, 'ZZ payslipxyz.pdf', 'application/pdf', 1, 'k', ${w.owner.id})`);
+    await I.sweepWorkspace(w.A.id, { force: true });
+    assert.deepEqual(await find(w.member, "payslipxyz"), [fileId], "open column: a member finds it");
+
+    // hidden from members after indexing: the normal pass (no reindexTable) moves the name to the hidden half
+    await db.update(databaseProps).set({ hiddenFrom: ["member"] }).where(eq(databaseProps.id, fcol.id));
+    await I.sweepWorkspace(w.A.id);
+    assert.deepEqual(await find(w.member, "payslipxyz"), []);
+    assert.deepEqual(await find(w.member, "payslipxy"), [], "no prefix or spelling match either");
+    assert.deepEqual(await find(w.admin, "payslipxyz"), [fileId]);
+    assert.deepEqual(await find(w.owner, "payslipxyz"), [fileId]);
+
+    // shown again
+    await db.update(databaseProps).set({ hiddenFrom: [] }).where(eq(databaseProps.id, fcol.id));
+    await I.sweepWorkspace(w.A.id);
+    assert.deepEqual(await find(w.member, "payslipxyz"), [fileId]);
   } finally {
     await w.cleanup();
   }

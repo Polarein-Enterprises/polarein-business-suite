@@ -131,9 +131,10 @@ export function buildPageSearchDoc(p: PageSearchInput, hidden: ReadonlySet<strin
   };
 }
 
-export type FileSearchInput = { id: string; workspaceId: string; name: string; pageId: string | null; teamspaceId: string | null; createdAt: Date; createdBy: string };
+export type FileSearchInput = { id: string; workspaceId: string; name: string; pageId: string | null; teamspaceId: string | null; createdAt: Date; createdBy: string; /** In a Files column hidden from some audience: the name is findable by owners and admins only. */ hidden?: boolean };
 
 export function buildFileSearchDoc(f: FileSearchInput): SearchDoc {
+  const hide = f.hidden === true;
   return {
     entityType: "file",
     entityId: f.id,
@@ -142,13 +143,13 @@ export function buildFileSearchDoc(f: FileSearchInput): SearchDoc {
     teamspaceId: f.teamspaceId,
     tableId: null,
     title: f.name,
-    titleNorm: normalizeSearchText(f.name),
+    titleNorm: hide ? "" : normalizeSearchText(f.name), // the "similar spelling" pass reads title_norm for everyone
     bodyText: "",
-    bodyHiddenText: "",
+    bodyHiddenText: hide ? f.name : "",
     sections: [],
-    tsvTitle: buildTsvLiteral(f.name, "A"),
+    tsvTitle: hide ? "" : buildTsvLiteral(f.name, "A"),
     tsvBody: "",
-    tsvHidden: "",
+    tsvHidden: hide ? buildTsvLiteral(f.name) : "",
     sourceUpdatedAt: f.createdAt,
     sourceEditorId: f.createdBy,
   };

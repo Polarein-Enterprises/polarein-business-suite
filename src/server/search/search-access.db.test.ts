@@ -2,6 +2,7 @@
  * 7.7 phase 3: who may find what. Run alone: pnpm exec tsx --env-file=.env --test src/server/search/search-access.db.test.ts
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { sql } from "drizzle-orm";
 import { bodyState, load, makeWorld } from "./test-world";
@@ -21,13 +22,14 @@ test("search access: members, restricted pages, private teamspaces, guests, comm
     const lockedPage = await w.mk({ title: "ZZ locked plan", accessRestricted: true, body: bodyState(["saffron secret"]) });
     const child = await w.mk({ title: "ZZ locked child", parentId: lockedPage.id, body: bodyState(["saffron child"]) });
     const inSecret = await w.mk({ title: "ZZ secret teamspace plan", teamspaceId: w.secret.id, body: bodyState(["saffron vault"]) });
-    const shared = await w.mk({ title: "ZZ shared with guest", body: bodyState(["saffron guest copy"], { comment: "internalcommentxyz" }) });
+    const guestFileId = randomUUID(); // the guest's copy of the page shows this file; the internal one is on the same page but shown nowhere
+    const shared = await w.mk({ title: "ZZ shared with guest", body: bodyState(["saffron guest copy", `/api/files/${guestFileId}`], { comment: "internalcommentxyz" }) });
     const sharedParent = await w.mk({ title: "ZZ shared parent", body: bodyState(["saffron parent"]) });
     const sharedKid = await w.mk({ title: "ZZ kid of shared parent", parentId: sharedParent.id, body: bodyState(["saffron kid"]) });
     const table = await w.mk({ title: "ZZ saffron table", kind: "database" });
     const row = await w.mk({ title: "ZZ saffron row", parentId: table.id });
     const mine = await w.mk({ title: "ZZ my own saffron", teamspaceId: null, ownerId: w.member.id, body: bodyState(["saffron private notes"]) });
-    await db.execute(sql`insert into files (workspace_id, page_id, name, mime, size, storage_key, created_by) values (${w.A.id}, ${shared.id}, 'ZZ saffron-guest.pdf', 'application/pdf', 1, 'k1', ${w.owner.id}), (${w.A.id}, ${open.id}, 'ZZ saffron-open.pdf', 'application/pdf', 1, 'k2', ${w.owner.id}), (${w.A.id}, null, 'ZZ saffron-loose.pdf', 'application/pdf', 1, 'k3', ${w.admin.id})`);
+    await db.execute(sql`insert into files (id, workspace_id, page_id, name, mime, size, storage_key, created_by) values (${guestFileId}, ${w.A.id}, ${shared.id}, 'ZZ saffron-guest.pdf', 'application/pdf', 1, 'k1', ${w.owner.id}), (${randomUUID()}, ${w.A.id}, ${shared.id}, 'ZZ saffron-internal.pdf', 'application/pdf', 1, 'k4', ${w.owner.id}), (${randomUUID()}, ${w.A.id}, ${open.id}, 'ZZ saffron-open.pdf', 'application/pdf', 1, 'k2', ${w.owner.id}), (${randomUUID()}, ${w.A.id}, null, 'ZZ saffron-loose.pdf', 'application/pdf', 1, 'k3', ${w.admin.id})`);
     await w.share(shared.id, w.guest.id, "view");
     await w.share(sharedParent.id, w.guest.id, "view");
     const bPage = await w.mk({ title: "ZZ B saffron", workspaceId: w.B.id, teamspaceId: w.bHome.id, createdBy: w.bOwner.id, body: bodyState(["saffron elsewhere"]) });
@@ -53,7 +55,7 @@ test("search access: members, restricted pages, private teamspaces, guests, comm
     assert.ok(!g.includes(sharedKid.id), "a guest does not get children of a shared page");
     assert.ok(!g.includes(row.id) && !g.includes(table.id), "no tables or rows for a guest");
     const gFiles = (await S.searchWorkspace(w.guest, "saffron", { meetings: false, types: ["file"] })).items;
-    assert.deepEqual(gFiles.map((f) => f.title), ["ZZ saffron-guest.pdf"], "a guest finds only files on pages shared with them");
+    assert.deepEqual(gFiles.map((f) => f.title), ["ZZ saffron-guest.pdf"], "a guest finds only files their copy of a shared page shows");
 
     // a file with no page belongs to its uploader alone
     const looseTitles = async (u: typeof w.owner) => (await S.searchWorkspace(u, "saffron", { meetings: false, types: ["file"], limit: 50 })).items.map((f) => f.title);

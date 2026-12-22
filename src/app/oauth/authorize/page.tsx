@@ -37,5 +37,5 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
   const c = await beginConsent(user, { clientId: p.clientId, redirectUri: p.redirectUri, codeChallenge: p.codeChallenge, state: p.state, resource: p.resource });
   if (!c.ok) return <Notice kind={c.reason} />;
   const ws = await getWorkspace(user.workspaceId);
-  return <Consent consentId={c.consentId} clientName={c.clientName} redirectHost={c.redirectHost} orgName={ws?.name ?? ""} personName={user.name} allowWrite={c.allowWrite} wantWrite={p.scopes.includes("write")} />;
+  return <Consent consentId={c.consentId} clientName={c.clientName} redirectHost={c.redirectHost} orgName={ws?.name ?? ""} personName={user.name} allowWrite={c.allowWrite} />;
 }

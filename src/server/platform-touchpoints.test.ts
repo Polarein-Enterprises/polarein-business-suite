@@ -19,6 +19,7 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/components/editor/InboxList.tsx": "phase 6: category tabs, folded and review rows (completeReview) beside the built tabs",
   "src/app/(app)/inbox/page.tsx": "phase 6: reads listInbox, which returns listNotifications' rows plus category, count and review state",
   "server/collab.ts": "phase 11a: notifyComments after notifyMentions in the store hook, and the search, notify, push, email, digest and API purge loops started at the end, each in its own catch",
+  "src/server/hidden-field-actions.ts": "security review: hiding or showing a column reindexes that table's rows and files at once (reindexTable), so a member can't keep finding a field after it is hidden",
   "src/server/relations.ts": "phase 9b: attachFormOrigins also labels rows an API token made (page_origins source 'api'), via getApiAttribution",
   "src/server/user-removed.ts": "close-out: a removed person's Claude connector grants are revoked (revokeGrantsWhere) and their API tokens paused (pauseToken) at once",
   "src/components/shell/Shell.tsx": "phase 11b: mounts UnreadTitle once, the unread count in the tab title",

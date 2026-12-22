@@ -30,7 +30,9 @@ test("access-sql agrees with pageAccess across the matrix", { skip, timeout: 120
   const tag = Date.now();
   const [A] = await db.insert(workspaces).values({ name: "ZZ access-sql A" }).returning();
   const [B] = await db.insert(workspaces).values({ name: "ZZ access-sql B" }).returning();
-  const wsIds = [A.id, B.id];
+  // C: an organisation that switched "Anyone with the link" off
+  const [C] = await db.insert(workspaces).values({ name: "ZZ access-sql C", settings: { "org.security": { publicLinks: false } } as never }).returning();
+  const wsIds = [A.id, B.id, C.id];
   try {
     const person = (ws: string, name: string, role: "owner" | "member" | "guest" = "member") =>
       db.insert(users).values({ workspaceId: ws, email: `${name}-${tag}@example.com`, name, role }).returning().then((r) => r[0]);
@@ -46,6 +48,10 @@ test("access-sql agrees with pageAccess across the matrix", { skip, timeout: 120
       linked: await person(A.id, "linked"),
       guest: await person(A.id, "guest", "guest"),
       other: await person(B.id, "other"),
+      guestExpired: await person(A.id, "guestexpired", "guest"),
+      guestTeamed: await person(A.id, "guestteamed", "guest"),
+      archivedMember: await person(A.id, "archivedmember"),
+      noLinks: await person(C.id, "nolinks"),
     };
     const tsMk = (name: string, memberLevel: "view" | null = null) => db.insert(teamspaces).values({ workspaceId: A.id, name: `ZZ ${name} ${tag}`, visibility: "private", createdBy: root.id, memberLevel }).returning().then((r) => r[0]);
     const home = await tsMk("home"), capSpace = await tsMk("cap", "view"), elsewhere = await tsMk("elsewhere");
@@ -54,7 +60,11 @@ test("access-sql agrees with pageAccess across the matrix", { skip, timeout: 120
     await join(capSpace.id, root.id, "owner"); await join(capSpace.id, who.capped.id, "member");
     await join(elsewhere.id, who.spaced.id, "member");
     const [team] = await db.insert(teams).values({ workspaceId: A.id, name: `ZZ team ${tag}` }).returning();
-    await db.insert(teamMembers).values({ teamId: team.id, userId: who.teamed.id });
+    await db.insert(teamMembers).values([{ teamId: team.id, userId: who.teamed.id }, { teamId: team.id, userId: who.guestTeamed.id }]);
+    const archived = await db.insert(teamspaces).values({ workspaceId: A.id, name: `ZZ archived ${tag}`, visibility: "private", createdBy: root.id, archivedAt: new Date() }).returning().then((r) => r[0]);
+    await join(archived.id, who.archivedMember.id, "member");
+    const [teamspaceC] = await db.insert(teamspaces).values({ workspaceId: C.id, name: `ZZ c ${tag}`, visibility: "private", createdBy: who.noLinks.id }).returning();
+    await join(teamspaceC.id, who.noLinks.id, "owner");
 
     const mk = (v: Partial<typeof pages.$inferInsert> = {}) => db.insert(pages).values({ workspaceId: A.id, teamspaceId: home.id, ownerId: null, createdBy: root.id, position: "a0", title: "ZZ page", ...v }).returning().then((r) => r[0]);
     const plain = await mk();
@@ -83,7 +93,26 @@ test("access-sql agrees with pageAccess across the matrix", { skip, timeout: 120
     const [link] = await db.insert(shareLinks).values({ token: `zz-${tag}`, pageId: linkPage.id, level: "edit", createdBy: root.id }).returning();
     await db.insert(shareLinkRedemptions).values({ linkId: link.id, userId: who.linked.id });
 
-    const pagesAll = { plain, locked, child, table, row, capped, trashed, teamPage, spacePage, wsPage, expiredPage, linkPage, sharedToGuest, mine };
+    // more cells: guests (expired share, share through a team, share on a table and on a row), an archived teamspace, a restricted row in a shared table, links switched off
+    const guestExpiredPage = await mk(), guestTeamPage = await mk(), guestTable = await mk({ kind: "database" }), guestRow = await mk({ parentId: guestTable.id });
+    const archivedPage = await mk({ teamspaceId: archived.id });
+    const sharedTable = await mk({ kind: "database" }), openRow = await mk({ parentId: sharedTable.id }), restrictedRow = await mk({ parentId: sharedTable.id, accessRestricted: true });
+    const cLinkPage = await db.insert(pages).values({ workspaceId: C.id, teamspaceId: teamspaceC.id, ownerId: null, createdBy: who.noLinks.id, position: "a0", title: "ZZ c page" }).returning().then((r) => r[0]);
+    await share({ pageId: guestExpiredPage.id, userId: who.guestExpired.id, expiresAt: new Date(Date.now() - 60_000) });
+    await share({ pageId: guestExpiredPage.id, userId: who.guest.id });
+    await share({ pageId: guestTeamPage.id, teamId: team.id });
+    await share({ pageId: guestTable.id, userId: who.guest.id });
+    await share({ pageId: guestRow.id, userId: who.guest.id });
+    await share({ pageId: sharedTable.id, userId: who.outsider.id, level: "view" });
+    const [linkC] = await db.insert(shareLinks).values({ token: `zzc-${tag}`, pageId: cLinkPage.id, level: "edit", createdBy: who.noLinks.id }).returning();
+    await db.insert(shareLinkRedemptions).values({ linkId: linkC.id, userId: who.linked.id });
+    const [linkC2] = await db.insert(shareLinks).values({ token: `zzc2-${tag}`, pageId: cLinkPage.id, level: "edit", createdBy: who.noLinks.id }).returning();
+    const [outsiderC] = await db.insert(users).values({ workspaceId: C.id, email: `outsiderc-${tag}@example.com`, name: "outsiderc" }).returning();
+    await db.insert(shareLinkRedemptions).values({ linkId: linkC2.id, userId: outsiderC.id });
+    (who as Record<string, typeof root>).outsiderC = outsiderC;
+
+    const pagesAll = {
+      guestExpiredPage, guestTeamPage, guestTable, guestRow, archivedPage, sharedTable, openRow, restrictedRow, cLinkPage, plain, locked, child, table, row, capped, trashed, teamPage, spacePage, wsPage, expiredPage, linkPage, sharedToGuest, mine };
     const seen = new Set<string>();
     for (const [pn, p] of Object.entries(pagesAll))
       for (const [un, u] of Object.entries(who)) {
@@ -96,6 +125,17 @@ test("access-sql agrees with pageAccess across the matrix", { skip, timeout: 120
         if (want) seen.add(want);
       }
     assert.ok(["full", "edit", "comment", "view"].every((l) => seen.has(l)), `matrix reached every level: ${[...seen]}`);
+    // the new cells are not all "nothing": a guest through a team opens, an expired share doesn't, a restricted row stays closed, links off lifts nobody
+    const opens = async (un: string, p: { id: string }) => (await accessNow(sql, (who as Record<string, typeof root>)[un].id, p.id)).level !== null;
+    assert.equal(await opens("guestTeamed", guestTeamPage), true);
+    assert.equal(await opens("guestExpired", guestExpiredPage), false);
+    assert.equal(await opens("guest", guestExpiredPage), true);
+    assert.equal(await opens("guest", guestTable), false, "a guest never opens a table");
+    assert.equal(await opens("guest", guestRow), false, "nor a row");
+    assert.equal(await opens("archivedMember", archivedPage), false, "an archived teamspace gives nothing");
+    assert.equal(await opens("outsider", openRow), true);
+    // a restricted row inside a shared table: the loop above already holds accessNow equal to pageAccess for it (a row follows its table's shares)
+    assert.equal(await opens("outsiderC", cLinkPage), false, "links switched off for the organisation");
 
     // a removed person, and a page that doesn't exist
     await db.update(users).set({ active: false }).where(inArray(users.id, [who.editor.id]));

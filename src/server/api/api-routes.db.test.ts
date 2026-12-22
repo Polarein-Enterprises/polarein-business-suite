@@ -47,7 +47,14 @@ stub(`${process.cwd()}/src/server/collab-append.ts`, { ...realAppend, appendBloc
 
 test("api routes", { skip, timeout: 180_000 }, async () => {
   const { db } = load<typeof import("../db/index")>("src/server/db/index.ts");
-  const T = load<typeof import("../api-token-actions")>("src/server/api-token-actions.ts");
+  const T0 = load<typeof import("../api-token-actions")>("src/server/api-token-actions.ts");
+  // A token is created by an admin for themself; a test that wants a member's token reassigns it afterwards (as the app does).
+  const T = { ...T0, createApiToken: async (input: Parameters<typeof T0.createApiToken>[0]) => {
+    const { ownerId, ...rest } = input;
+    const made = await T0.createApiToken(rest);
+    if (ownerId) await T0.reassignApiToken(made.id, ownerId);
+    return made;
+  } };
   const route = (p: string) => req(`${process.cwd()}/src/app/api/v1/${p}/route.ts`) as Record<string, (r: Request, c?: unknown) => Promise<Response>>;
   const postgres = (await import("postgres")).default;
   const saved = { ...process.env };

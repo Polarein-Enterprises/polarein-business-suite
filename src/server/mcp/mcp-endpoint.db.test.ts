@@ -3,11 +3,12 @@
  * Run alone: pnpm exec tsx --env-file=.env --test src/server/mcp/mcp-endpoint.db.test.ts. Workspaces "ZZ search A/B" (test-world), purged at the end.
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { generateToken, hashToken, MCP_TOKEN_PREFIX } from "@/lib/api/token";
-import { apiCallLog, mcpGrants, mcpOauthClients, platformSettings } from "../db/schema";
+import { apiCallLog, mcpGrants, mcpOauthClients, pages, platformSettings } from "../db/schema";
 import { makeWorld } from "../search/test-world";
 
 after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
@@ -118,6 +119,42 @@ test("MCP endpoint: tools by scope, gates, hidden fields, origin, logging, allow
     const opt = data(await call(writeTok, "add_field_option", { field_id: fieldId, name: "Alpha" }));
     assert.ok(opt.option_id);
     assert.equal(data(await call(writeTok, "add_field_option", { field_id: fieldId, name: "alpha" })).existed, true);
+
+    // 5b. each write tool accepts only the kind of target it is for
+    const plain = await w.mk({ title: "ZZ plain page", body: undefined });
+    const dash = await w.mk({ title: "ZZ dash", kind: "dashboard" });
+    const trashed = await w.mk({ title: "ZZ trashed", deletedAt: new Date() });
+    const trashedRow = await w.mk({ title: "ZZ trashed row", parentId: table.id, deletedAt: new Date() });
+    const refused = async (name: string, args: unknown, why: string) => assert.equal((await call(writeTok, name, args)).body.result.isError, true, why);
+    await refused("update_row", { row_id: plain.id, title: "ZZ hijacked" }, "update_row can't retitle an ordinary page");
+    await refused("update_row", { row_id: table.id, title: "ZZ hijacked" }, "nor a table");
+    await refused("update_row", { row_id: trashedRow.id, title: "ZZ hijacked" }, "nor a trashed row");
+    assert.equal((await db.select().from(pages).where(eq(pages.id, plain.id)))[0].title, "ZZ plain page");
+    assert.equal(data(await call(writeTok, "update_row", { row_id: row.id, title: "ZZ MCP row 2" })).updated, true, "a live row still works");
+    await refused("create_page", { title: "ZZ x", parent_id: table.id }, "create_page can't make a row");
+    await refused("create_page", { title: "ZZ x", parent_id: trashed.id }, "nor a page inside Trash");
+    await refused("append_to_page", { page_id: table.id, blocks: [{ type: "paragraph", text: "x" }] }, "append_to_page: not a table");
+    await refused("append_to_page", { page_id: dash.id, blocks: [{ type: "paragraph", text: "x" }] }, "nor a dashboard");
+    await refused("append_to_page", { page_id: trashed.id, blocks: [{ type: "paragraph", text: "x" }] }, "nor Trash");
+    await refused("add_comment", { page_id: trashed.id, text: "x" }, "add_comment: not Trash");
+    await refused("create_row", { table_id: plain.id }, "create_row: only a table");
+    await refused("create_field", { table_id: plain.id, name: "ZZ f", type: "text" }, "create_field: only a table");
+    await refused("add_field_option", { field_id: randomUUID(), name: "x" }, "add_field_option: only a real column");
+
+    // 5c. failed sign-ins are counted per address, as /api/v1 does (a working connector is never slowed by them)
+    const trust = process.env.TRUST_PROXY;
+    process.env.TRUST_PROXY = "true";
+    try {
+      const ip = `10.77.${Date.now() % 250}.${Math.floor(Math.random() * 250)}`;
+      const codes: number[] = [];
+      for (let i = 0; i < 32; i++) codes.push((await rpc("garbage", "tools/list", {}, { "x-forwarded-for": ip })).status);
+      assert.equal(codes[0], 401);
+      assert.equal(codes[31], 429, "too many failed attempts from one address");
+      assert.equal((await rpc(readTok, "tools/list", {}, { "x-forwarded-for": ip })).status, 200, "a valid token from the same address still works");
+    } finally {
+      if (trust === undefined) delete process.env.TRUST_PROXY;
+      else process.env.TRUST_PROXY = trust;
+    }
 
     // 6. every call is logged, without arguments or content
     const log = await db.select().from(apiCallLog).where(inArray(apiCallLog.workspaceId, [w.A.id]));

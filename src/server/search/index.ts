@@ -3,7 +3,7 @@
  * No server-only import: the collab process runs this through server/search-index.ts. Nothing here checks who may SEE a
  * document; that is the query's job (workspace-search.ts). Every statement is parameterised.
  * Staleness is a version string built in SQL (edit times, title, parent, teamspace, body time), so a sweep only rebuilds
- * what changed. ponytail: the version has no hash of cell values; a cell edit that doesn't touch last_edited_at waits for
+ * what changed. ponytail: the version has a hash of the columns' visibility but none of cell values; a cell edit that doesn't touch last_edited_at waits for
  * reindexTable or Rebuild.
  */
 import { sql } from "drizzle-orm";
@@ -15,7 +15,15 @@ import { buildFileSearchDoc, buildPageSearchDoc, uuids, type SearchDoc } from ".
 export const INDEXED_KINDS = ["page", "database", "dashboard"] as const;
 const CHUNK = 100;
 
-const VERSION = sql`concat_ws('|', p.last_edited_at, p.updated_at, d.updated_at, p.title, p.parent_id, p.teamspace_id, p.kind)`;
+// The last term hashes the table's columns' hidden_from, type and config (formulas read other columns), so hiding a field by any path makes its rows stale.
+const VERSION = sql`concat_ws('|', p.last_edited_at, p.updated_at, d.updated_at, p.title, p.parent_id, p.teamspace_id, p.kind,
+  (select md5(coalesce(string_agg(dp.id::text || array_to_string(dp.hidden_from, ',') || dp.type || case when dp.type in ('formula', 'rollup') then dp.config::text else '' end, ';' order by dp.id), ''))
+   from database_props dp where dp.database_page_id = case when p.kind = 'database' then p.id else p.parent_id end))`;
+
+/** True when the file (alias f) sits in a Files cell of a column hidden from any audience: its name then goes to the hidden half, like the cell text. */
+const FILE_HIDDEN = sql`exists (select 1 from pages r join database_props dp on dp.database_page_id = r.parent_id and dp.type = 'files' and cardinality(dp.hidden_from) > 0
+  where r.id = f.page_id and r.props -> dp.id::text @> jsonb_build_array(jsonb_build_object('url', '/api/files/' || f.id::text)))`;
+const FILE_VERSION = sql`case when ${FILE_HIDDEN} then 'file|hidden' else 'file|open' end`;
 
 /** Property ids hidden from ANY audience in a workspace (guest or member), formulas and rollups that read them included. */
 export async function hiddenFromAnyone(workspaceId: string): Promise<Set<string>> {
@@ -98,8 +106,8 @@ export async function indexFiles(ids: string[]): Promise<{ indexed: number; remo
   let removed = 0;
   for (let i = 0; i < ids.length; i += CHUNK) {
     const batch = ids.slice(i, i + CHUNK);
-    const rows = [...(await db.execute<{ id: string; workspace_id: string; name: string; page_id: string | null; created_at: Date; created_by: string; teamspace_id: string | null }>(sql`
-      select f.id, f.workspace_id, f.name, f.page_id, f.created_at, f.created_by, p.teamspace_id
+    const rows = [...(await db.execute<{ id: string; workspace_id: string; name: string; page_id: string | null; created_at: Date; created_by: string; teamspace_id: string | null; hidden: boolean }>(sql`
+      select f.id, f.workspace_id, f.name, f.page_id, f.created_at, f.created_by, p.teamspace_id, ${FILE_HIDDEN} as hidden
       from files f left join pages p on p.id = f.page_id where f.id = any(${uuids(batch)})`))];
     const seen = new Set(rows.map((r) => r.id));
     const gone = batch.filter((id) => !seen.has(id));
@@ -108,7 +116,7 @@ export async function indexFiles(ids: string[]): Promise<{ indexed: number; remo
       removed += gone.length;
     }
     for (const r of rows) {
-      await upsert(buildFileSearchDoc({ id: r.id, workspaceId: r.workspace_id, name: r.name, pageId: r.page_id, teamspaceId: r.teamspace_id, createdAt: new Date(r.created_at), createdBy: r.created_by }), "file");
+      await upsert(buildFileSearchDoc({ id: r.id, workspaceId: r.workspace_id, name: r.name, pageId: r.page_id, teamspaceId: r.teamspace_id, createdAt: new Date(r.created_at), createdBy: r.created_by, hidden: r.hidden }), r.hidden ? "file|hidden" : "file|open");
       indexed++;
     }
   }
@@ -121,7 +129,10 @@ export const indexEntity = (type: "page" | "row" | "file", id: string) => (type 
 /** A table's own document and every row's (after a hidden-field or column change). */
 export async function reindexTable(tableId: string): Promise<{ indexed: number; removed: number }> {
   const rows = await db.execute<{ id: string }>(sql`select id from pages where parent_id = ${tableId} and deleted_at is null`);
-  const out = await indexPages([tableId, ...[...rows].map((r) => r.id)]);
+  const ids = [tableId, ...[...rows].map((r) => r.id)];
+  const out = await indexPages(ids);
+  const files = [...(await db.execute<{ id: string }>(sql`select id from files where page_id = any(${uuids(ids)})`))].map((r) => r.id);
+  for (let i = 0; i < files.length; i += CHUNK) await indexFiles(files.slice(i, i + CHUNK)); // a Files column's names follow its visibility
   return out;
 }
 
@@ -141,11 +152,11 @@ export async function stalePageIds(o: StaleOpts = {}): Promise<string[]> {
   return [...rows].map((r) => r.id);
 }
 
-/** Files with no document yet. */
+/** Files with no document yet, or whose Files column has since been hidden (or shown). */
 export async function unindexedFileIds(workspaceId?: string): Promise<string[]> {
   const rows = await db.execute<{ id: string }>(sql`
     select f.id from files f left join search_documents s on s.entity_type = 'file' and s.entity_id = f.id
-    where s.id is null and (${workspaceId ?? null}::uuid is null or f.workspace_id = ${workspaceId ?? null}::uuid) limit 5000`);
+    where (s.id is null or s.source_version is distinct from ${FILE_VERSION}) and (${workspaceId ?? null}::uuid is null or f.workspace_id = ${workspaceId ?? null}::uuid) limit 5000`);
   return [...rows].map((r) => r.id);
 }
 

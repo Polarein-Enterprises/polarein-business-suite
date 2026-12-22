@@ -17,6 +17,7 @@ import { parseSearchQuery, type ParsedQuery } from "../../lib/search/query";
 import { makeSnippet, type Snippet } from "../../lib/search/snippet";
 import { uuids } from "./doc-builder";
 import { db } from "../db";
+import { requireFile } from "../files";
 import { audienceOf } from "../hidden-props";
 import { pageLevels } from "../pages";
 import type { CurrentUser } from "../session";
@@ -152,8 +153,11 @@ export async function runSearch(user: CurrentUser, parsed: ParsedQuery, mode: "f
     }
     const pageIds = [...new Set(rows.map((r) => r.page_id).filter((x): x is string => !!x))];
     const levels = await pageLevels(user, await ancestors(pageIds));
+    // A guest opens a file only if the real file gate says so (what their copy of the page shows), not just because they can open its page.
+    const guestFiles = isClient(user) ? new Map(await Promise.all(rows.filter((r) => r.entity_type === "file").map(async (r) => [r.id, await requireFile(user, r.entity_id).then(() => true, () => false)] as const))) : null;
     rows.forEach((r, i) => {
       if (r.page_id && !levels.get(r.page_id)) return;
+      if (guestFiles && r.entity_type === "file" && !guestFiles.get(r.id)) return;
       out.push({ item: toItem(r, parsed.words, seeHidden), pos: offset + i + 1 });
     });
     offset += rows.length;

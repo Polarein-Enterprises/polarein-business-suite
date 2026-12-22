@@ -10,7 +10,7 @@ import { generateToken } from "@/lib/api/token";
 import { canManageOrg } from "@/lib/org";
 import { writeAudit } from "./audit";
 import { db, schema } from "./db";
-import { AppError } from "./pages";
+import { AppError, myTeamspaceIds, requirePage } from "./pages";
 import { getPlatformSettings } from "./platform-settings";
 import { getCurrentUser, type CurrentUser } from "./session";
 
@@ -68,6 +68,15 @@ async function checkScopes(workspaceId: string, scopes: { type: "table" | "teams
   return dedup;
 }
 
+/** Every scope must be something this person can open: a table they can view, a teamspace they belong to. Same message as "not found" so nothing is probed. */
+async function requireCanOpen(who: CurrentUser, scopes: { type: "table" | "teamspace"; id: string }[]) {
+  const mine = scopes.some((s) => s.type === "teamspace") ? await myTeamspaceIds(who) : [];
+  for (const s of scopes) {
+    const ok = s.type === "teamspace" ? mine.includes(s.id) : await requirePage(who, s.id, "view").then(() => true, () => false);
+    if (!ok) throw new AppError("NOT_FOUND", "One of those tables or teamspaces wasn't found.");
+  }
+}
+
 const scopeRows = (tokenId: string, scopes: { type: "table" | "teamspace"; id: string }[]) =>
   scopes.map((s) => ({ tokenId, scopeType: s.type, tableId: s.type === "table" ? s.id : null, teamspaceId: s.type === "teamspace" ? s.id : null }));
 
@@ -87,8 +96,11 @@ async function load(me: CurrentUser, id: string) {
 export async function createApiToken(input: z.input<typeof createSchema>): Promise<{ id: string; token: string; prefix: string }> {
   const me = await requireApiAdmin();
   const v = parse(createSchema, input);
-  const owner = await requireOwner(me.workspaceId, v.ownerId ?? me.id);
+  // A token acts as its owner, so an admin makes tokens for themself only; handing one on is "Reassign" (PRD 7.7), which re-checks the scopes.
+  if (v.ownerId && v.ownerId !== me.id) throw new AppError("FORBIDDEN", "You can only create a token for yourself. Reassign it afterwards.");
+  const owner = await requireOwner(me.workspaceId, me.id);
   const scopes = await checkScopes(me.workspaceId, v.scopes);
+  await requireCanOpen(me, scopes);
   await nameTaken(me.workspaceId, v.name);
   const days = v.expiresInDays ?? (await getPlatformSettings(me.workspaceId)).defaultTokenExpiryDays;
   const { token, hash, prefix8 } = generateToken();
@@ -131,6 +143,11 @@ export async function updateApiToken(id: string, patch: z.input<typeof patchSche
   const v = parse(patchSchema, patch);
   if (v.name !== undefined) await nameTaken(me.workspaceId, v.name, t.id);
   const scopes = v.scopes ? await checkScopes(me.workspaceId, v.scopes) : null;
+  if (scopes) {
+    await requireCanOpen(me, scopes);
+    const [ownerRow] = await db.select().from(users).where(eq(users.id, t.ownerId)).limit(1);
+    if (ownerRow) await requireCanOpen(ownerRow, scopes);
+  }
   try {
     await db.transaction(async (tx) => {
       const set: Partial<typeof apiTokens.$inferInsert> = { updatedAt: new Date() };
@@ -169,6 +186,12 @@ export async function reassignApiToken(id: string, newOwnerId: string): Promise<
   const t = await load(me, id);
   if (t.status === "revoked") throw new AppError("CONFLICT", "A revoked token can't be reassigned.");
   const owner = await requireOwner(me.workspaceId, parse(idSchema, newOwnerId));
+  // The new owner must be able to open everything the token reaches (the admin who hands it over can too).
+  const held = await db.select({ type: apiTokenScopes.scopeType, tableId: apiTokenScopes.tableId, teamspaceId: apiTokenScopes.teamspaceId }).from(apiTokenScopes).where(eq(apiTokenScopes.tokenId, t.id));
+  const heldScopes = held.map((s) => (s.type === "table" ? { type: "table" as const, id: s.tableId! } : { type: "teamspace" as const, id: s.teamspaceId! }));
+  await requireCanOpen(me, heldScopes);
+  const [ownerUser] = await db.select().from(users).where(eq(users.id, owner.id)).limit(1);
+  await requireCanOpen(ownerUser, heldScopes);
   await db.transaction(async (tx) => {
     await tx.update(apiTokens).set({ ownerId: owner.id, status: "active", pauseReason: null, updatedAt: new Date() }).where(eq(apiTokens.id, t.id));
     await writeAudit(tx, { workspaceId: me.workspaceId, actorId: me.id, actorLabel: me.name, action: "api_token.reassigned", targetType: "api_token", targetId: t.id, targetLabel: t.name, detail: { to: owner.name, resumed: t.status === "paused" } });

@@ -15,6 +15,7 @@ import { getProps } from "./databases";
 import { AUDIENCES, type Audience } from "./hidden-props";
 import { AppError, requirePage } from "./pages";
 import { getCurrentUser } from "./session";
+import { reindexTable } from "./search/index";
 import { tableNotify } from "./table-engine";
 
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -81,6 +82,7 @@ export async function setFieldVisibility(propId: string, hiddenFrom: Audience[])
       });
       await tableNotify(tx, table.id);
     });
+    await reindexTable(table.id).catch(() => {}); // rows already indexed keep the old open/hidden split until rebuilt; the search sweep catches a miss (the version holds the columns' visibility)
     revalidatePath("/", "layout");
     return next;
   });

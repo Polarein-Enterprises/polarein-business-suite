@@ -11,11 +11,13 @@ import { MAX_REVIEWERS, type FollowMode } from "@/lib/notify/routing";
 import { db, schema } from "./db";
 import { autoFollow, canOpenPage, notify, type Sql } from "./notify";
 import { AppError, pageAccess, requirePage } from "./pages";
+import { hit } from "./rate-limit";
 import { getCurrentUser } from "./session";
 
 const { follows, notifications, pages, users } = schema;
 const raw = () => db.$client as unknown as Sql;
 const MODES: FollowMode[] = ["following", "not_following", "muted"];
+const REVIEW_REQUESTS_PER_HOUR = 20;
 const NO_CLIENT = "Clients can't follow or mute pages.";
 
 /** Follow, stop following or mute a page I can open. A chosen mode is never undone by automatic following. */
@@ -78,6 +80,8 @@ export async function requestReview(pageId: string, userIds: string[]) {
   const ids = [...new Set(userIds)].filter((id) => id !== user.id);
   if (!ids.length) throw new AppError("VALIDATION", "Choose at least one person.");
   if (ids.length > MAX_REVIEWERS) throw new AppError("VALIDATION", `You can ask up to ${MAX_REVIEWERS} people at a time.`);
+  // Each request puts items in other people's Inbox (and may email them): at most 20 requests an hour per person.
+  if ((await hit(`review-request:${user.id}`, new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000))) > REVIEW_REQUESTS_PER_HOUR) throw new AppError("LIMIT", "You've asked for a lot of reviews. Try again in an hour.");
   const people = await db.select({ id: users.id, name: users.name, role: users.role, active: users.active, removedAt: users.removedAt }).from(users).where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId)));
   const sql_ = raw();
   for (const id of ids) {

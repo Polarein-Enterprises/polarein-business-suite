@@ -13,6 +13,7 @@ import { hasOptions, nextColor } from "@/lib/db-props";
 import { db, schema } from "../db";
 import { withActor } from "../api/actor";
 import { logApiCall } from "../api/call-log";
+import { liveRowOf } from "../api/live";
 import { hit } from "../rate-limit";
 import { appendBlocks, type AppendBlock } from "../collab-append";
 import { getDatabase, getVisibleProps } from "../databases";
@@ -247,6 +248,7 @@ const WRITE: Def[] = [
     write: true,
     input: { row_id: id, title: z.string().max(500).optional(), values: valueMap.optional() },
     run: async (c, a) => {
+      await liveRowOf(c.actor, a.row_id, "edit"); // only a live row of a live table: this tool can't retitle an ordinary page
       if (a.title !== undefined) ok(await updatePageMeta(a.row_id, { title: a.title }));
       for (const [k, v] of Object.entries(a.values ?? {})) ok(await setCell(a.row_id, k, v));
       return { text: one({ row_id: a.row_id, updated: true }), targets: [a.row_id], targetType: "row" };
@@ -258,6 +260,10 @@ const WRITE: Def[] = [
     write: true,
     input: { title: z.string().max(500), parent_id: id.optional(), teamspace_id: id.optional(), blocks: z.array(blockSchema).max(100).optional() },
     run: async (c, a) => {
+      if (a.parent_id) {
+        const parent = await requirePage(c.actor, a.parent_id, "edit");
+        if (parent.deletedAt || parent.kind === "database") throw new AppError("VALIDATION", "A page can't go inside a table or Trash. Use create_row for a table.");
+      }
       const pageId = ok(await createPage({ title: a.title, parentId: a.parent_id, teamspaceId: a.teamspace_id }));
       await recordOrigin(c, pageId);
       let note: string | undefined;
@@ -278,7 +284,7 @@ const WRITE: Def[] = [
     input: { page_id: id, blocks: z.array(blockSchema).min(1).max(100) },
     run: async (c, a) => {
       const p = await requirePage(c.actor, a.page_id, "edit");
-      if (p.deletedAt || p.kind === "database") throw new AppError("VALIDATION", "That page can't take blocks.");
+      if (p.deletedAt || p.kind !== "page") throw new AppError("VALIDATION", "That page can't take blocks.");
       try {
         await appendBlocks(p.id, toBlocks(a.blocks));
       } catch (e) {
@@ -293,6 +299,8 @@ const WRITE: Def[] = [
     write: true,
     input: { page_id: id, text: z.string().min(1).max(2000) },
     run: async (c, a) => {
+      const p = await requirePage(c.actor, a.page_id, "comment");
+      if (p.deletedAt) throw new AppError("NOT_FOUND", "That page is in Trash.");
       ok(await commentOp(a.page_id, { op: "createThread", body: commentBody(a.text), metadata: { page: true } }));
       return { text: one({ page_id: a.page_id, commented: true }), targets: [a.page_id], targetType: "page" };
     },

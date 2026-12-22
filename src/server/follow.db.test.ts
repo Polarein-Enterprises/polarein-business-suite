@@ -130,6 +130,12 @@ test("follow: set, state, list, review request and answer", { skip, timeout: 120
     me = alice;
     await F.requestReview(P.id, [bob.id]);
     assert.equal((await db.select().from(notifications).where(eq(notifications.id, item.id)))[0].reviewState, "open");
+    // at most 20 requests an hour per person
+    let stopped = 0;
+    for (let i = 0; i < 25 && !stopped; i++) await F.requestReview(P.id, [bob.id]).catch((e) => { if ((e as { code?: string }).code === "LIMIT") stopped = i + 1; else throw e; });
+    assert.ok(stopped > 0 && stopped <= 20, `the review limit stopped request ${stopped}`);
+    me = bob;
+    await F.requestReview(P.id, [alice.id]); // another person's allowance is their own
   } finally {
     await w.cleanup();
   }

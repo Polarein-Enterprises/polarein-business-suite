@@ -21,6 +21,7 @@ import { db, schema } from "../db";
 import { openFile, requireFile, saveFile } from "../files";
 import { normalizeImage } from "../heic";
 import { AppError, requirePage } from "../pages";
+import { liveRowOf } from "./live";
 import { viewableRowIds } from "../relations";
 import { searchWorkspace, type SearchType } from "../search/workspace-search";
 import { indexEntity, reindexTable } from "../search/index";
@@ -252,13 +253,7 @@ async function liveTable(a: Authed, id: string, need: "view" | "edit" = "view") 
   if (p.kind !== "database" || p.deletedAt) throw fail("NOT_FOUND", "Not found.");
   return p;
 }
-async function liveRow(a: Authed, id: string, need: "view" | "edit" = "view") {
-  const p = await requirePage(a.actor, id, need);
-  if (p.deletedAt || !p.parentId) throw fail("NOT_FOUND", "Not found.");
-  const [parent] = await db.select({ kind: pages.kind, deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, p.parentId));
-  if (parent?.kind !== "database" || parent.deletedAt) throw fail("NOT_FOUND", "Not found.");
-  return p;
-}
+const liveRow = (a: Authed, id: string, need: "view" | "edit" = "view") => liveRowOf(a.actor, id, need);
 async function livePage(a: Authed, id: string, need: "view" | "edit" | "comment" = "view") {
   const p = await requirePage(a.actor, id, need);
   if (p.deletedAt) throw fail("NOT_FOUND", "Not found.");
