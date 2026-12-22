@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
 import { eq, inArray, sql } from "drizzle-orm";
-import { auditLog, notifications, pageAccessRequests, pageShares, pages, shareLinkRedemptions, shareLinks, teamMembers, teams, teamspaceMembers, teamspaces, users, workspaces } from "./db/schema";
+import { auditLog, clientCompanies, notifications, pageAccessRequests, pageShares, pages, shareLinkRedemptions, shareLinks, teamMembers, teams, teamspaceMembers, teamspaces, users, workspaces } from "./db/schema";
 
 after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
 
@@ -290,11 +290,11 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     eq_(await outcome(bMember, "view"), `NOT_FOUND: ${NOT_FOUND}`, "requirePage across organisations is NOT_FOUND");
     const sameEmail = await person(B.id, `o-owner`, "owner", { email: who["owner/owner"].email });
     eq_(await level(sameEmail, plain), null, "the same email in B is a different person with no access to A");
-    // A team principal is not read by pageAccess today (page_shares.team_id is only read for meetings).
+    // 7.6 phase 2: a team principal is read by pageAccess and pageLevels (live team membership).
     const [team] = await db.insert(teams).values({ workspaceId: A.id, name: `ZZ team ${tag}` }).returning();
     await db.insert(teamMembers).values({ teamId: team.id, userId: m0.id });
     const [ts_] = await db.insert(pageShares).values({ pageId: plain.id, teamId: team.id, level: "edit", createdBy: root.id }).returning();
-    eq_(await level(m0, plain), null, "PIN: a share to a team (group) gives its members nothing yet");
+    eq_(await level(m0, plain), "edit", "7.6 phase 2 (was PIN 7, a team share gave nothing): a share to a team gives its members its level");
     await unshare(ts_.id);
 
     // ---- 11. access gate and Request access: what a person with NO access can learn (PINS, both look like leaks) ----
@@ -317,6 +317,115 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     eq_(await requestAccess("00000000-0000-4000-8000-000000000000", "hi").then((r) => r.ok === false && r.error), "This page doesn't exist.", "PIN: LEAK: a missing id answers differently from an existing one");
     me = m0;
     eq_(await requestAccess(plain.id, "x").then((r) => r.ok === false && r.error), false, "(a member without access can ask too)");
+
+    // ---- 12. 7.6 phase 2: team shares, teamspace member level, clients (new data only; sections 1 to 11 are untouched) ----
+    const sh = (pageId: string, p: Partial<typeof pageShares.$inferInsert>, lv: "view" | "comment" | "edit" | "full") =>
+      db.insert(pageShares).values({ pageId, level: lv, createdBy: root.id, ...p }).returning().then((r) => r[0]);
+    const agree = async (u: typeof root, pg: { id: string }, want: Lv, what: string) => {
+      eq_(await level(u, pg), want, `${what}: pageAccess`);
+      eq_((await levelsOf(u))[pg.id], want, `${what}: pageLevels agrees`);
+    };
+    // team shares
+    const tm = who["member/none"], tm2 = who["member/viewer"];
+    const [grp] = await db.insert(teams).values({ workspaceId: A.id, name: `ZZ grp ${tag}` }).returning();
+    const [grpB] = await db.insert(teams).values({ workspaceId: B.id, name: `ZZ grpB ${tag}` }).returning();
+    const ts1 = await sh(plain.id, { teamId: grp.id }, "comment");
+    await agree(tm, plain, null, "team share, not a member yet");
+    await db.insert(teamMembers).values({ teamId: grp.id, userId: tm.id });
+    await agree(tm, plain, "comment", "team share reaches a member");
+    eq_(await level(tm2, plain), "view", "a non-member of the team keeps only their own role (viewer)");
+    await db.delete(teamMembers).where(eq(teamMembers.userId, tm.id));
+    await agree(tm, plain, null, "leaving the team ends the share");
+    await db.insert(teamMembers).values({ teamId: grp.id, userId: tm.id });
+    const kid = await mk({ title: "team kid", parentId: plain.id });
+    await agree(tm, kid, "comment", "a team share is inherited like any share");
+    await db.update(pageShares).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(pageShares.id, ts1.id));
+    await agree(tm, plain, null, "an expired team share is ignored");
+    await db.update(pageShares).set({ expiresAt: null }).where(eq(pageShares.id, ts1.id));
+    await db.delete(teams).where(eq(teams.id, grp.id));
+    await agree(tm, plain, null, "deleting the team ends the share");
+    // another workspace's team gives nothing, even with the user as a member and a share on A's page
+    const bm = await person(B.id, "b-team-member", "member");
+    await db.insert(teamMembers).values({ teamId: grpB.id, userId: bm.id });
+    const tsB = await sh(plain.id, { teamId: grpB.id }, "full");
+    // (pageLevels is only ever given the person's own workspace's pages, so this case asks pageAccess, which scopes the page itself.)
+    eq_(await level(bm, plain), null, "a team of another workspace gives nothing");
+    // and a member of A's team cannot be lifted by a B team: B's team id is not among their A teams
+    eq_(await level(tm, plain), null, "a share to B's team does not reach A's people");
+    await db.delete(pageShares).where(eq(pageShares.id, tsB.id));
+
+    // teamspace member level (null = today)
+    const capTs = await tsRow(A.id, "cap", "open", root.id);
+    const capMember = await person(A.id, "cap-member", "member"), capOwner = await person(A.id, "cap-owner", "member"), capViewer = await person(A.id, "cap-viewer", "member");
+    await join(capTs.id, capMember.id, "member");
+    await join(capTs.id, capOwner.id, "owner");
+    await join(capTs.id, capViewer.id, "viewer");
+    const inCap = await mk({ title: "in cap", teamspaceId: capTs.id });
+    await agree(capMember, inCap, "edit", "member_level null: nothing changes");
+    await db.update(teamspaces).set({ memberLevel: "comment" }).where(eq(teamspaces.id, capTs.id));
+    await agree(capMember, inCap, "comment", "member_level comment caps a member");
+    await agree(capOwner, inCap, "full", "member_level never caps an owner");
+    await agree(capViewer, inCap, "view", "member_level never lifts a viewer");
+    eq_(await P.requirePage(capMember, inCap.id, "edit").then(() => "ok", (e) => e.code), "FORBIDDEN", "capped member gets FORBIDDEN on an edit");
+    eq_(await P.requirePage(capMember, inCap.id, "comment").then(() => "ok", (e) => e.code), "ok", "capped member can comment");
+    eq_(await P.requireTeamspace(capMember, capTs.id, "edit").then(() => "ok", (e) => e.code), "FORBIDDEN", "capped member can't create in the teamspace");
+    eq_(await P.requireTeamspace(capOwner, capTs.id, "edit").then(() => "ok", (e) => e.code), "ok", "owner still creates");
+    await sh(inCap.id, { userId: capMember.id }, "edit");
+    await agree(capMember, inCap, "edit", "a direct share still lifts a capped member");
+    await db.update(teamspaces).set({ memberLevel: null }).where(eq(teamspaces.id, capTs.id));
+    eq_(await P.requireTeamspace(capMember, capTs.id, "edit").then(() => "ok", (e) => e.code), "ok", "cap removed: back to today");
+
+    // clients: a guest with a client company
+    const [co] = await db.insert(clientCompanies).values({ workspaceId: A.id, name: `ZZ co ${tag}` }).returning();
+    const cl = await person(A.id, "client", "guest", { clientCompanyId: co.id });
+    const cl2 = await person(A.id, "client2", "guest", { clientCompanyId: co.id });
+    const plainGuest = await person(A.id, "plain-guest", "guest");
+    await join(ts.id, cl.id, "member"); // a client in a teamspace gets nothing from it
+    await join(ts.id, plainGuest.id, "member");
+    await agree(cl, plain, null, "client in a teamspace: no teamspace level");
+    await agree(plainGuest, plain, "comment", "plain guest in the same teamspace: unchanged (capped teamspace level)");
+    const cs = await sh(plain.id, { userId: cl.id }, "edit");
+    await agree(cl, plain, "comment", "client's direct share is capped at Comment");
+    eq_(await level(cl2, plain), null, "a second client of the company sees nothing");
+    await agree(cl, kid, null, "a subpage of a shared page is invisible to a client");
+    const kidShare = await sh(kid.id, { userId: cl.id }, "view");
+    await agree(cl, kid, "view", "a share on the subpage opens it");
+    await agree(cl, plain, "comment", "and does not change the parent");
+    await db.delete(pageShares).where(eq(pageShares.id, kidShare.id));
+    await security({ clientMaxLevel: "view" });
+    await agree(cl, plain, "view", "client maximum below Comment applies");
+    await security({});
+    const ws_ = await sh(inCap.id, { workspaceWide: true }, "view");
+    await agree(cl, inCap, null, "anyone-in-the-workspace share gives a client nothing");
+    await db.delete(pageShares).where(eq(pageShares.id, ws_.id));
+    // client team (group) share, exact page only
+    const [ctm] = await db.insert(teams).values({ workspaceId: A.id, name: `ZZ clients ${tag}`, kind: "clients" }).returning();
+    await db.insert(teamMembers).values({ teamId: ctm.id, userId: cl2.id });
+    const cts = await sh(locked.id, { teamId: ctm.id }, "view");
+    await agree(cl2, locked, "view", "a client team share reaches its client");
+    await agree(cl2, child, null, "and not the page's children");
+    await db.delete(pageShares).where(eq(pageShares.id, cts.id));
+    // tables and rows: never
+    const tsh = await sh(table.id, { userId: cl.id }, "view");
+    const rsh = await sh(row.id, { userId: cl.id }, "view");
+    await agree(cl, table, null, "a table is never open to a client");
+    await agree(cl, row, null, "nor a row, even when shared");
+    await db.delete(pageShares).where(inArray(pageShares.id, [tsh.id, rsh.id]));
+    // link redemption and trash
+    const cLink = await link(plain.id, "view");
+    await redeem(cLink.id, cl2.id);
+    await agree(cl2, plain, null, "a redeemed link gives a client nothing");
+    await db.delete(shareLinks).where(eq(shareLinks.id, cLink.id));
+    await db.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, plain.id));
+    eq_(await level(cl, plain), null, "a trashed page is closed to a client");
+    await db.update(pages).set({ deletedAt: null }).where(eq(pages.id, plain.id));
+    eq_(await P.requirePage(cl, kid.id, "view").then(() => "ok", (e) => `${e.code}: ${e.message}`), `NOT_FOUND: ${NOT_FOUND}`, "an unshared page answers a client like a missing one");
+    await db.delete(pageShares).where(eq(pageShares.id, cs.id));
+    await agree(cl, plain, null, "share removed: nothing");
+    // plain guest, direct share: pin 3 untouched
+    const pg = await sh(plain.id, { userId: plainGuest.id }, "edit");
+    await agree(plainGuest, plain, "edit", "plain guest's direct share is still not capped (pin 3)");
+    await db.delete(pageShares).where(eq(pageShares.id, pg.id));
   } finally {
     const ids = (await db.select({ id: pages.id }).from(pages).where(inArray(pages.workspaceId, [A.id, B.id]))).map((r) => r.id);
     const tsIds = (await db.select({ id: teamspaces.id }).from(teamspaces).where(inArray(teamspaces.workspaceId, [A.id, B.id]))).map((t) => t.id);
@@ -334,6 +443,7 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     if (teamIds.length) await db.delete(teams).where(inArray(teams.id, teamIds));
     if (tsIds.length) await db.delete(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds));
     await db.delete(teamspaces).where(inArray(teamspaces.workspaceId, [A.id, B.id]));
+    await db.delete(clientCompanies).where(inArray(clientCompanies.workspaceId, [A.id, B.id]));
     // The 7.6 audit_log trigger refuses deletes unless a workspace purge says so (pbs.purge); harmless before the trigger exists.
     await db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('pbs.purge', 'on', true)`);

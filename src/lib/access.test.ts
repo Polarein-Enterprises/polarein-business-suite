@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atLeast, canManageTeamspace, effectiveAccess, roleLevel, seesTeamspace, type ChainNode, type Level } from "./access";
+import { atLeast, canManageTeamspace, clientLevel, isClient, effectiveAccess, roleLevel, seesTeamspace, type ChainNode, type Level } from "./access";
 
 test("guests see only teamspaces they're in; others also see open ones", () => {
   assert.equal(seesTeamspace("guest", { isMember: false, visibility: "open" }), false);
@@ -104,4 +104,25 @@ test("a workspace-wide share is one more principal: it adds to what a person has
   assert.equal(effectiveAccess({ chain: [ws("comment")], base: "view", keepsBase: false }).level, "comment");
   assert.equal(effectiveAccess({ chain: [node("child", [["ws", "view"]]), ws("edit")], base: null, keepsBase: false }).level, "view");
   assert.equal(effectiveAccess({ chain: [node("p", [["ws", "edit"]], { restricted: true })], base: "edit", keepsBase: false }).level, "edit");
+});
+
+test("a client is a guest with a client company; nobody else is", () => {
+  assert.equal(isClient({ role: "guest", clientCompanyId: "c1" }), true);
+  assert.equal(isClient({ role: "guest", clientCompanyId: null }), false);
+  assert.equal(isClient({ role: "guest" }), false);
+  assert.equal(isClient({ role: "member", clientCompanyId: "c1" }), false);
+});
+
+test("a client's level is the share's level, never above Comment or the client maximum", () => {
+  assert.equal(clientLevel(null, "comment"), null);
+  assert.equal(clientLevel("full", "edit"), "comment");
+  assert.equal(clientLevel("edit", "comment"), "comment");
+  assert.equal(clientLevel("comment", "edit"), "comment");
+  assert.equal(clientLevel("view", "comment"), "view");
+  assert.equal(clientLevel("comment", "view"), "view");
+});
+
+test("a team principal is a grant like any other", () => {
+  const chain: ChainNode[] = [node("p"), node("root", [["team:t1", "comment"]])];
+  assert.deepEqual(access(chain), { level: "comment", source: "inherited", fromPageId: "root" });
 });

@@ -24,6 +24,15 @@ export const rank = (l: Level | null | undefined) => (l ? LEVELS.indexOf(l) + 1 
 export const atLeast = (have: Level | null | undefined, need: Level) => rank(have) >= rank(need);
 export const maxLevel = (a: Level | null | undefined, b: Level | null | undefined): Level | null => (rank(a) >= rank(b) ? (a ?? null) : (b ?? null));
 
+/** 7.6 AC-6 (Q1): a client is a guest that belongs to a client company. Guests without a company keep the member-and-guest rules. */
+export const isClient = (u: { role: OrgRole; clientCompanyId?: string | null }) => u.role === "guest" && !!u.clientCompanyId;
+/** 7.6 AC-6 (Q9): a client's level on a page they were given directly: the share's level, never above the organisation's client maximum or Comment. */
+export function clientLevel(shared: Level | null | undefined, clientMax: Level): Level | null {
+  if (!shared) return null;
+  const cap = rank(clientMax) < rank("comment") ? clientMax : "comment";
+  return rank(shared) < rank(cap) ? shared : cap;
+}
+
 /** 7.1: who may change sharing. Full access always; Editors when the page's "Editors can change permissions and share" is on. */
 export const canShare = (level: Level | null | undefined, editorsCanShare: boolean) => atLeast(level, "full") || (atLeast(level, "edit") && editorsCanShare);
 /** 7.1: export, print and make a copy. Editors always; Viewers and Commenters while "can see the option to download, print, and copy" is on. */
@@ -38,7 +47,7 @@ export function roleLevel(role: TeamspaceRole | null | undefined): Level | null 
   return role === "owner" ? "full" : role === "member" ? "edit" : role === "viewer" ? "view" : null;
 }
 
-/** One page of the chain, page first then its ancestors. `principal` is "user:<id>", "ts:<id>" or "ws" (anyone in the workspace). */
+/** One page of the chain, page first then its ancestors. `principal` is "user:<id>", "ts:<id>", "team:<id>" (7.6 group) or "ws" (anyone in the workspace). */
 export type ChainNode = { id: string; restricted: boolean; isRow: boolean; shares: { principal: string; level: Level }[] };
 export type Grant = { level: Level; pageId: string };
 

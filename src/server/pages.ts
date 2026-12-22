@@ -3,7 +3,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { cache } from "react";
 import { pageStats } from "@/lib/teamspace";
-import { atLeast, canDownload, canShare, effectiveAccess, maxLevel, roleLevel, type ChainNode, type Level, type LinkLevel } from "@/lib/access";
+import { atLeast, canDownload, canShare, clientLevel, effectiveAccess, isClient, maxLevel, roleLevel, type ChainNode, type Level, type LinkLevel } from "@/lib/access";
 import { canEdit, type TeamspaceRole } from "@/lib/teamspace-roles";
 import { canManageTeamspace } from "@/lib/access";
 import { canManageOrg } from "@/lib/org";
@@ -69,12 +69,12 @@ export async function chainOf(pageId: string): Promise<ChainRow[]> {
 }
 
 /** Builds access chain nodes; a node is a row when the next one up is a table. */
-export function toNodes(chain: ChainRow[], shares: { pageId: string; userId: string | null; teamspaceId: string | null; level: Level; workspaceWide?: boolean }[]): ChainNode[] {
+export function toNodes(chain: ChainRow[], shares: { pageId: string; userId: string | null; teamspaceId: string | null; teamId?: string | null; level: Level; workspaceWide?: boolean }[]): ChainNode[] {
   return chain.map((c, i) => ({
     id: c.id,
     restricted: c.access_restricted,
     isRow: chain[i + 1]?.kind === "database",
-    shares: shares.filter((s) => s.pageId === c.id).map((s) => ({ principal: s.workspaceWide ? "ws" : s.userId ? `user:${s.userId}` : `ts:${s.teamspaceId}`, level: s.level })),
+    shares: shares.filter((s) => s.pageId === c.id).map((s) => ({ principal: s.workspaceWide ? "ws" : s.userId ? `user:${s.userId}` : s.teamId ? `team:${s.teamId}` : `ts:${s.teamspaceId}`, level: s.level })),
   }));
 }
 
@@ -82,14 +82,16 @@ export function toNodes(chain: ChainRow[], shares: { pageId: string; userId: str
 export const shareLive = () => or(isNull(schema.pageShares.expiresAt), sql`${schema.pageShares.expiresAt} > now()`)!;
 
 /**
- * Shares on these pages that apply to the person: to them, to a teamspace they're in, or to anyone in the workspace
- * (not for organisation guests). Expired shares are left out, which is how they stop working.
+ * Shares on these pages that apply to the person: to them, to a teamspace they're in, to a team (7.6 group) they're
+ * in right now, or to anyone in the workspace (not for organisation guests). Expired shares are left out, which is how they stop working.
  */
 function sharesFor(user: CurrentUser, tsIds: string[], pageIds?: string[], workspace = user.role !== "guest") {
   const s = schema.pageShares;
-  const mine = or(eq(s.userId, user.id), tsIds.length ? inArray(s.teamspaceId, tsIds) : undefined, workspace ? eq(s.workspaceWide, true) : undefined)!;
+  // Live team membership, only teams of the person's own workspace: leaving or deleting a team ends the share at once.
+  const myTeams = sql`${s.teamId} in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id where tm.user_id = ${user.id} and t.workspace_id = ${user.workspaceId})`;
+  const mine = or(eq(s.userId, user.id), tsIds.length ? inArray(s.teamspaceId, tsIds) : undefined, myTeams, workspace ? eq(s.workspaceWide, true) : undefined)!;
   return db
-    .select({ pageId: s.pageId, userId: s.userId, teamspaceId: s.teamspaceId, level: s.level, workspaceWide: s.workspaceWide })
+    .select({ pageId: s.pageId, userId: s.userId, teamspaceId: s.teamspaceId, teamId: s.teamId, level: s.level, workspaceWide: s.workspaceWide })
     .from(s)
     .where(and(pageIds ? inArray(s.pageId, pageIds) : undefined, mine, shareLive()));
 }
@@ -121,23 +123,46 @@ async function linkLevelFor(user: CurrentUser, chain: ChainRow[]): Promise<Level
  * The level a teamspace role gives. An organisation guest (client) never gets more than the organisation's client
  * maximum (Settings ▸ Security), whatever role the teamspace row says, and never keeps Full on restricted pages.
  */
-async function teamspaceBase(user: CurrentUser, role: TeamspaceRole | null): Promise<{ level: Level | null; keeps: boolean }> {
-  const level = roleLevel(role);
+async function teamspaceBase(user: CurrentUser, role: TeamspaceRole | null, memberLevel: Level | null = null): Promise<{ level: Level | null; keeps: boolean }> {
+  let level = roleLevel(role);
+  // 7.6 AC-3: a teamspace's default level caps what its non-owners get from the role (null = no cap, as before).
+  if (level && memberLevel && role !== "owner" && !atLeast(memberLevel, level)) level = memberLevel;
   if (user.role !== "guest" || !level) return { level, keeps: role === "owner" };
   const { orgSecurity } = await import("./org-security");
   const { clientMaxLevel } = await orgSecurity(user.workspaceId);
   return { level: atLeast(clientMaxLevel, level) ? level : clientMaxLevel, keeps: false };
 }
 
+/**
+ * 7.6 AC-6: what a client (a guest with a client company) gets. Only a share on exactly this page, to them or to a team
+ * of theirs, capped at the client maximum and Comment (Q9). No teamspace role, "anyone in the workspace", inherited
+ * share or link, and never a table or a row. Trashed pages give nothing. Kept apart from the member path on purpose.
+ */
+async function clientClamp(user: CurrentUser, shared: (Level | null)[]) {
+  const top = shared.reduce<Level | null>((m, l) => maxLevel(m, l), null);
+  if (!top) return null;
+  const { orgSecurity } = await import("./org-security");
+  return clientLevel(top, (await orgSecurity(user.workspaceId)).clientMaxLevel);
+}
+
 /** The person's level on a page in their workspace (live or in Trash) and where it comes from; null level = no access. Once per render per page (cache). */
 export const pageAccess = cache(async function pageAccess(user: CurrentUser, pageId: string) {
   const [page] = await db.select().from(pages).where(and(eq(pages.id, pageId), eq(pages.workspaceId, user.workspaceId)));
   if (!page) return null;
+  if (isClient(user)) {
+    const [parent] = page.parentId ? await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, page.parentId)) : [];
+    const isTableOrRow = page.kind === "database" || parent?.kind === "database";
+    const level = page.deletedAt || isTableOrRow ? null : await clientClamp(user, (await sharesFor(user, [], [pageId], false)).map((r) => r.level));
+    const owner = page.teamspaceId ? (page.pageOwnerId ?? page.createdBy) : page.ownerId;
+    const source: "direct" | null = level ? "direct" : null;
+    return { page, role: null, level, source, fromPageId: level ? pageId : undefined, editorsCanShare: page.editorsCanShare, viewersCanDownload: page.viewersCanDownload, canShare: false, canDownload: canDownload(level, page.viewersCanDownload), ownerId: owner, isOwner: false };
+  }
   const [chain, tsIds] = await Promise.all([chainOf(pageId), myTeamspaceIds(user)]);
   const role = page.teamspaceId && tsIds.includes(page.teamspaceId) ? await myRole(user, page.teamspaceId) : null;
   const shares = await sharesFor(user, tsIds, chain.map((c) => c.id));
   const own = !page.teamspaceId && page.ownerId === user.id;
-  const ts = await teamspaceBase(user, role);
+  const cap = role && page.teamspaceId ? (await db.select({ l: teamspaces.memberLevel }).from(teamspaces).where(eq(teamspaces.id, page.teamspaceId)))[0]?.l ?? null : null;
+  const ts = await teamspaceBase(user, role, cap);
   let a = effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : ts.level, keepsBase: own || ts.keeps, baseSource: own ? "owner" : "teamspace" });
   // 7.1: a live "Anyone with the link" lifts a signed-in member to the link's level, whatever their other access.
   const viaLink = page.deletedAt ? null : await linkLevelFor(user, chain);
@@ -155,15 +180,26 @@ export const pageAccess = cache(async function pageAccess(user: CurrentUser, pag
  * Levels for many pages at once (the sidebar): `rows` must hold every ancestor of every page asked about.
  * ponytail: walks each page's chain in memory over the whole workspace; fine for thousands of pages.
  */
-export async function pageLevels(user: CurrentUser, rows: { id: string; parentId: string | null; teamspaceId: string | null; ownerId?: string | null; kind: string; accessRestricted: boolean }[], opts: { workspace?: boolean } = {}) {
+export async function pageLevels(user: CurrentUser, rows: { id: string; parentId: string | null; teamspaceId: string | null; ownerId?: string | null; kind: string; accessRestricted: boolean; deletedAt?: Date | null }[], opts: { workspace?: boolean } = {}) {
+  if (isClient(user)) {
+    // 7.6 AC-6: exact shares only, as in pageAccess.
+    const given = await sharesFor(user, [], undefined, false);
+    const kinds = new Map(rows.map((r) => [r.id, r.kind]));
+    const out = new Map<string, Level | null>();
+    for (const r of rows) {
+      const none = r.deletedAt || r.kind === "database" || (r.parentId && kinds.get(r.parentId) === "database");
+      out.set(r.id, none ? null : await clientClamp(user, given.filter((g) => g.pageId === r.id).map((g) => g.level)));
+    }
+    return out;
+  }
   const tsIds = await myTeamspaceIds(user);
   const [shares, roles] = await Promise.all([
     sharesFor(user, tsIds, undefined, opts.workspace === false ? false : undefined),
-    tsIds.length ? db.select({ id: teamspaceMembers.teamspaceId, role: teamspaceMembers.role }).from(teamspaceMembers).where(and(eq(teamspaceMembers.userId, user.id), inArray(teamspaceMembers.teamspaceId, tsIds))) : [],
+    tsIds.length ? db.select({ id: teamspaceMembers.teamspaceId, role: teamspaceMembers.role, cap: teamspaces.memberLevel }).from(teamspaceMembers).innerJoin(teamspaces, eq(teamspaces.id, teamspaceMembers.teamspaceId)).where(and(eq(teamspaceMembers.userId, user.id), inArray(teamspaceMembers.teamspaceId, tsIds))) : [],
   ]);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const bases = new Map<string, { level: Level | null; keeps: boolean }>();
-  for (const r of roles) bases.set(r.id, await teamspaceBase(user, r.role));
+  for (const r of roles) bases.set(r.id, await teamspaceBase(user, r.role, r.cap));
   const out = new Map<string, Level | null>();
   for (const r of rows) {
     const chain: ChainRow[] = [];
@@ -222,7 +258,13 @@ export async function requirePage(user: CurrentUser, pageId: string, need: Level
 
 export async function requireTeamspace(user: CurrentUser, teamspaceId: string, need: "view" | "edit" = "edit") {
   if (!(await myTeamspaceIds(user)).includes(teamspaceId)) throw new AppError("FORBIDDEN", "You're not in this teamspace.");
-  if (need === "edit" && !canEdit(await myRole(user, teamspaceId))) throw new AppError("FORBIDDEN", READ_ONLY);
+  const role = need === "edit" ? await myRole(user, teamspaceId) : null;
+  if (need === "edit" && !canEdit(role)) throw new AppError("FORBIDDEN", READ_ONLY);
+  // 7.6 AC-3: a teamspace default below Can edit stops its non-owners creating content there (null cap = as before).
+  if (need === "edit" && role !== "owner") {
+    const [t] = await db.select({ l: teamspaces.memberLevel }).from(teamspaces).where(eq(teamspaces.id, teamspaceId));
+    if (t?.l && !atLeast(t.l, "edit")) throw new AppError("FORBIDDEN", READ_ONLY);
+  }
   // A client (guest) edits teamspace content only where the organisation lets clients edit.
   if (need === "edit" && user.role === "guest" && !atLeast((await teamspaceBase(user, "member")).level, "edit")) throw new AppError("FORBIDDEN", READ_ONLY);
 }
@@ -252,7 +294,7 @@ const notHiddenKind = sql`${pages.kind} not in ('synced', 'meeting') and not (${
 async function openPageIds(user: CurrentUser, ids: string[]) {
   if (!ids.length) return new Set<string>();
   const rows = await db
-    .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId, kind: pages.kind, accessRestricted: pages.accessRestricted })
+    .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId, kind: pages.kind, accessRestricted: pages.accessRestricted, deletedAt: pages.deletedAt })
     .from(pages)
     .where(eq(pages.workspaceId, user.workspaceId));
   const levels = await pageLevels(user, rows);
