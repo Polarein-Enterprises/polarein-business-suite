@@ -7,15 +7,15 @@ Status 22 Dec 2026: phases 1 and 2 built (connection layer, Connected apps page)
 | ID | PRD item | Mark | Commit / evidence |
 |---|---|---|---|
 | GW-1 | Google sign-in for the firm's domain | Excluded | 7.0 row (cancelled); sign-in stays an identity-only app (21 Dec) |
-| GW-2 | Connect your own Google account | Not built |  |
+| GW-2 | Connect your own Google account | Done | Phases 1 and 2: `889f8da`, `57ea194` |
 | GW-3 | Save to app or to Drive | Not built |  |
-| GW-4 | Drive picker | Not built |  |
+| GW-4 | Drive picker | Done | Phase 3: `e3862d5`. Not yet checked against real Google |
 | GW-5 | Drive folder per teamspace | Not built |  |
-| GW-6 | Link Drive files on pages | Not built |  |
-| GW-7 | Drive files you can't open | Not built |  |
+| GW-6 | Link Drive files on pages | Partly | Phase 4: `drive_file` block, `/drive`, paste menu for Google file addresses, Files cell Drive entries, Markdown/HTML export by name. Folders wait for phase 6. Not browser-checked |
+| GW-7 | Drive files you can't open | Done | Phase 4: per-viewer cards (name only unless Google allows), Request access with an Inbox notice (sent as kind `reminder`, which toasts; the new kinds are in the union for later use), Check again; `drive-links.db.test` 7/7 |
 | GW-8 | Live Drive folder on a page | Not built |  |
 | GW-9 | Docs, Sheets, Slides previews | Not built |  |
-| GW-10 | Picker loads in 2 seconds | Not built |  |
+| GW-10 | Picker loads in 2 seconds | Partly | Phase 3: `e3862d5`, 60 s listing cache. No timing against real Google |
 | GW-11 | Create Google files from the app | Not built |  |
 | GW-12 | Drive media on pages | Not built |  |
 | GW-13 | Move files to or from Drive | Not built |  |

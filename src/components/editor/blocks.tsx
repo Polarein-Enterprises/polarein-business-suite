@@ -23,6 +23,7 @@ import { meetingListBlock } from "./blocks/meetingList";
 import { equationBlock, inlineEquationSpec } from "./blocks/equation";
 import { linkToPageBlock } from "./blocks/linkToPage";
 import { meetingLinkBlock } from "./blocks/meetingLink";
+import { driveFileBlock } from "./blocks/driveFile";
 import { fileBlock } from "./blocks/fileBlock";
 import { linkMentionSpec } from "./blocks/linkMention"; // 4C
 import { reminderSpec } from "./blocks/reminder"; // 4C
@@ -254,6 +255,7 @@ export const pageSchema = BlockNoteSchema.create({
     meeting_list: meetingListBlock(),
     linkToPage: linkToPageBlock(),
     meetingLink: meetingLinkBlock(),
+    drive_file: driveFileBlock(), // 7.5: a linked Google Drive file
     // 4B: synced blocks, interactive buttons, inline tables and linked database views.
     synced: syncedBlock(),
     button: buttonBlock(),

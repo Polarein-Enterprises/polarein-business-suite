@@ -377,7 +377,7 @@ export const notifications = pgTable(
     actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
     pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
     /** sent_to_you: someone sent this page, block, row or comment (Send dialog); show: "Show to…", which also toasts. */
-    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted">(),
+    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted" | "drive_access_request" | "drive_access_granted" | "drive_move_failed" | "google_reconnect">(),
     sourceId: text("source_id").notNull(),
     createdAt: createdAt(),
     readAt: timestamp("read_at", { withTimezone: true }),

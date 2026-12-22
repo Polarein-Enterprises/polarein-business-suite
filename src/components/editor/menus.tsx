@@ -33,6 +33,7 @@ import { inlineTableToPage, pageToInlineTable } from "@/server/linked-view-actio
 import { proofHref } from "@/lib/proof";
 import { formatKeys, isMac } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/Kbd";
+import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { openSend } from "@/components/share/SendDialog";
 import { CATALOGUE } from "@/lib/components";
 import { COMMENT_BLOCK_EVENT } from "./CommentsButton";
@@ -341,6 +342,13 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     aliases: ["meeting", "call", "transcript", "standup"],
     icon: icons4A.meetings,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "meetingLink" }),
+  });
+  add("Basic blocks", {
+    title: "Google Drive file",
+    subtext: "A card for a file in Google Drive",
+    aliases: ["drive", "google drive", "gdrive", "google doc", "sheet", "slides"],
+    icon: <ServiceLogo id="google_drive" size={16} decorative />,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "drive_file" }),
   });
   add("Advanced", {
     title: "Breadcrumb",

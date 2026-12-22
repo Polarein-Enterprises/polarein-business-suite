@@ -4,15 +4,16 @@
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { uuid } from "@/lib/uuid";
 import type { PropOption, PropType } from "@/lib/props/types";
-import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue } from "@/lib/props/registry";
+import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue, isDriveFile } from "@/lib/props/registry";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { formulaToLatex } from "@/lib/formula/latex";
 import type { FormulaAst } from "@/lib/formula";
 import { fillOf, formatDuration, formatNumber, parseDuration, parseNumber } from "@/lib/number-format";
+import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { uploadFile } from "@/lib/upload-client";
 import {
   IconArrowUpRight,
@@ -508,10 +509,15 @@ function DateCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: 
   );
 }
 
+// Drive files: lazy, so Drive code (and its server actions) never load with every table, and cells.tsx gains no import cycle.
+const DriveCardView = lazy(() => import("@/components/drive/DriveCards").then((m) => ({ default: m.DriveCardView })));
+const DriveAddPicker = lazy(() => import("@/components/drive/DriveCards").then((m) => ({ default: m.DriveAddPicker })));
+
 function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [drive, setDrive] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const files = Array.isArray(value) ? (value as FileValue[]) : [];
   const max = prop.config?.files?.max ?? 100;
@@ -534,10 +540,16 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
     <Picker label={label} open={open} setOpen={setOpen} display={<span className="truncate text-ink-2">{files.map((f) => f.name).join(", ")}</span>}>
       <div className="flex max-h-64 flex-col overflow-y-auto">
         {files.map((f, i) => (
-          <span key={f.url + i} className="flex min-h-8 items-center gap-2 px-2">
-            <a href={f.url} target="_blank" rel="noreferrer" className="flex-1 truncate text-base text-ink underline-offset-2 hover:underline">
-              {f.name}
-            </a>
+          <span key={(isDriveFile(f) ? f.linkId : f.url) + i} className="flex min-h-8 items-center gap-2 px-2">
+            {isDriveFile(f) ? (
+              <Suspense fallback={<span className="flex-1 truncate text-base text-ink-2">{f.name}</span>}>
+                <DriveCardView linkId={f.linkId} pageId={rowId ?? null} className="flex-1" />
+              </Suspense>
+            ) : (
+              <a href={f.url} target="_blank" rel="noreferrer" className="flex-1 truncate text-base text-ink underline-offset-2 hover:underline">
+                {f.name}
+              </a>
+            )}
             <button type="button" aria-label={`Remove ${f.name}`} onClick={() => onChange(files.filter((_, j) => j !== i))} className="grid size-6 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
               <IconClose size={14} />
             </button>
@@ -548,6 +560,16 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
       <button type="button" className={pickItem} disabled={busy || (max > 1 && files.length >= max)} onClick={() => input.current?.click()}>
         <IconUpload size={14} /> {busy ? "Uploading…" : files.length && max === 1 ? "Replace file" : "Upload a file"}
       </button>
+      {rowId ? (
+        <button type="button" className={pickItem} disabled={max > 1 && files.length >= max} onClick={() => setDrive(true)}>
+          <ServiceLogo id="google_drive" size={16} decorative /> Add from Drive
+        </button>
+      ) : null}
+      {drive && rowId ? (
+        <Suspense fallback={null}>
+          <DriveAddPicker pageId={rowId} open onOpenChange={setDrive} onLinked={({ linkId, card }) => onChange(max === 1 ? [{ name: card.name, type: "drive", linkId }] : [...files, { name: card.name, type: "drive", linkId }])} />
+        </Suspense>
+      ) : null}
       {error ? <p role="alert" className="px-2 py-1 text-sm text-danger-ink">{error}</p> : null}
     </Picker>
   );

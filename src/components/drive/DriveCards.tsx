@@ -6,7 +6,7 @@
  * (Request access, Connect Google, Allow viewing Drive, Reconnect, Check again). The server decides; this only draws it.
  * `DriveApiContext` lets the sandbox and tests run without Google; it defaults to the real server actions.
  */
-import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
@@ -18,6 +18,8 @@ import { PREVIEW_LABEL, type DriveCard } from "@/lib/drive";
 import { linkDriveFile, requestAccess, resolveLinks } from "@/server/drive-actions";
 import type { DriveResult } from "@/server/google/drive-action";
 import type { AccessRequestResult } from "@/server/google/drive-links";
+
+const DrivePicker = lazy(() => import("./DrivePicker").then((m) => ({ default: m.DrivePicker }))); // the picker loads when first opened
 
 export type DriveApi = {
   resolve: (linkIds: string[], fresh?: boolean) => Promise<DriveResult<DriveCard[]>>;
@@ -218,5 +220,31 @@ export function DriveCardView({ linkId, pageId, className }: { linkId: string; p
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** The picker plus the link step, for the Files cell and the Drive block: pick a file, link it to `pageId`, hand back the card. Errors show inside the picker's host as an alert. */
+export function DriveAddPicker({ pageId, open, onOpenChange, onLinked }: { pageId: string; open: boolean; onOpenChange: (o: boolean) => void; onLinked: (link: { linkId: string; card: DriveCard }) => void }) {
+  const api = useContext(DriveApiContext);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <Suspense fallback={null}>
+      <DrivePicker
+        open={open}
+        onOpenChange={onOpenChange}
+        mode="file"
+        title="Add from Drive"
+        onPick={async (p) => {
+          setError(null);
+          const r = await api.link(pageId, p.id);
+          if (!r.ok) return setError(r.error);
+          primeDriveCard(api, r.data.card);
+          onLinked(r.data);
+        }}
+      />
+      </Suspense>
+      {error ? <p role="alert" className="px-2 py-1 text-sm text-danger-ink">{error}</p> : null}
+    </>
   );
 }
