@@ -71,7 +71,8 @@ export async function browseTeamspaces() {
       description: teamspaces.description,
       visibility: teamspaces.visibility,
       members: sql<number>`(select count(*)::int from teamspace_members m where m.teamspace_id = ${teamspaces.id})`,
-      asked: sql<boolean>`exists (select 1 from teamspace_join_requests r where r.teamspace_id = ${teamspaces.id} and r.user_id = ${user.id} and r.status = 'pending')`,
+      // ${teamspaces}.id: a bare "id" would bind to the request's own id.
+      asked: sql<boolean>`exists (select 1 from teamspace_join_requests r where r.teamspace_id = ${teamspaces}.id and r.user_id = ${user.id} and r.status = 'pending')`,
     })
     .from(teamspaces)
     .where(

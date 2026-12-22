@@ -79,6 +79,7 @@ test("teamspace join: open join, closed ask and answer, private invisible, guest
     me = second;
     const asked = await J.requestTeamspaceAccess(closed.id, "please");
     assert.deepEqual(asked, { ok: true, data: { asked: 1 } });
+    assert.equal((await J.browseTeamspaces()).find((t) => t.id === closed.id)?.asked, true);
     assert.equal((await J.requestTeamspaceAccess(closed.id, "again")).ok, false);
     const [rq] = await db.select().from(teamspaceJoinRequests).where(and(eq(teamspaceJoinRequests.teamspaceId, closed.id), eq(teamspaceJoinRequests.userId, second.id)));
     const notes = await db.select().from(notifications).where(and(eq(notifications.sourceId, `tsreq:${rq.id}`)));
