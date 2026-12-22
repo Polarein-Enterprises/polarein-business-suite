@@ -16,11 +16,11 @@ const MESSAGES: Record<string, string> = {
 };
 
 /** The blocked states share the card with the consent form. */
-export function Notice({ kind, signIn }: { kind: keyof typeof MESSAGES | "signin" | "bad"; signIn?: boolean }) {
+export function Notice({ kind, signIn, next }: { kind: keyof typeof MESSAGES | "signin" | "bad"; signIn?: boolean; next?: string }) {
   return (
     <Card>
       <p role="status" className="text-center text-sm text-ink-2">{kind === "signin" ? "Sign in to PBS to continue." : kind === "bad" ? "This request isn't valid." : MESSAGES[kind]}</p>
-      {signIn || kind === "signin" ? <Button asChild variant="primary" size="lg"><Link href="/login">Sign in</Link></Button> : null}
+      {signIn || kind === "signin" ? <Button asChild variant="primary" size="lg"><Link href={next ? `/login?next=${encodeURIComponent(next)}` : "/login"}>Sign in</Link></Button> : null}
     </Card>
   );
 }

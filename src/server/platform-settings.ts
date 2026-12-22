@@ -9,6 +9,7 @@ import { z } from "zod";
 import { canManageOrg } from "@/lib/org";
 import { writeAudit } from "./audit";
 import { db, schema } from "./db";
+import { revokeGrantsWhere } from "./mcp/grants";
 import { AppError } from "./pages";
 import type { CurrentUser } from "./session";
 
@@ -69,7 +70,7 @@ export async function updatePlatformSettings(user: Pick<CurrentUser, "id" | "nam
   const keys = Object.keys(values) as (keyof PlatformSettings)[];
   if (!keys.length) return getPlatformSettings(user.workspaceId);
 
-  return db.transaction(async (tx) => {
+  const saved = await db.transaction(async (tx) => {
     const [before] = await tx.select().from(schema.platformSettings).where(eq(schema.platformSettings.workspaceId, user.workspaceId)).limit(1);
     const old: PlatformSettings = before ?? PLATFORM_DEFAULTS;
     const changed = keys.filter((k) => values[k] !== old[k]);
@@ -89,4 +90,7 @@ export async function updatePlatformSettings(user: Pick<CurrentUser, "id" | "nam
     }
     return { ...old, ...values } as PlatformSettings;
   });
+  // Switching the connector off ends every live grant now (the endpoint also refuses while it is off, but a later switch-on must not revive them).
+  if (values.mcpEnabled === false) await revokeGrantsWhere(user.workspaceId, "mcp_disabled", undefined, { id: user.id, name: user.name });
+  return saved;
 }

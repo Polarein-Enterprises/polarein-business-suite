@@ -34,12 +34,12 @@ export type ScopeVerdict = "ok" | "forbidden" | "not_found";
  * Unknown operation or out-of-scope object -> not_found (scope can't be probed); a write op on a
  * read token -> forbidden. Workspace-level ops need no target but a token with no scope reaches nothing.
  */
-export function authorizeScope(token: { mode: "read" | "read_write" | "readwrite" | string; scopes: TokenScope[] }, operation: string, target: Target = {}): ScopeVerdict {
+export function authorizeScope(token: { mode: "read" | "write" | "read_write" | "readwrite" | string; scopes: TokenScope[] }, operation: string, target: Target = {}): ScopeVerdict {
   if (!Object.hasOwn(OPERATIONS, operation)) return "not_found";
   const op: Op = OPERATIONS[operation as OperationName];
   if (token.scopes.length === 0) return "not_found";
   if (op.mode === "write" && token.mode === "read") return "forbidden";
-  if (op.mode === "write" && token.mode !== "read" && token.mode !== "read_write" && token.mode !== "readwrite") return "forbidden";
+  if (op.mode === "write" && token.mode !== "read" && token.mode !== "write" && token.mode !== "read_write" && token.mode !== "readwrite") return "forbidden";
   if (op.kind === "workspace") return "ok"; // results are filtered to scope by the caller
   const covered = token.scopes.some((s) => (s.type === "table" ? !!target.tableId && s.id === target.tableId : !!target.teamspaceId && s.id === target.teamspaceId));
   return covered ? "ok" : "not_found";

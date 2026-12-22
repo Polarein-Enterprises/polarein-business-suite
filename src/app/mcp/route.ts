@@ -1,6 +1,5 @@
 /*
  * 7.7 SN-12: POST /mcp, MCP Streamable HTTP in stateless mode (one server and transport per request, plain JSON answers).
- * gate: the REST gate authenticateApiRequest( is not used here; /mcp has its own bearer gate, authenticateMcpRequest (OAuth access tokens).
  */
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";

@@ -1,7 +1,7 @@
 import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 
-const { apiTokens, apiTokenScopes, pages, pageOrigins } = schema;
+const { apiTokens, apiTokenScopes, pages, pageOrigins, mcpGrants, users } = schema;
 
 /** 7.2's field-change warning: live tokens that reach this table, directly or through its teamspace. */
 export async function listApiConsumersForTable(workspaceId: string, tableId: string): Promise<{ id: string; name: string; mode: "read" | "write"; status: "active" | "paused"; lastUsedAt: Date | null }[]> {
@@ -16,7 +16,7 @@ export async function listApiConsumersForTable(workspaceId: string, tableId: str
   return rows.map((r) => ({ ...r, status: r.status as "active" | "paused" })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** "API token: <name>" for pages a token made (page_origins source 'api'), keyed by page id. Other pages are absent. */
+/** "API token: <name>" for pages a token made (page_origins source 'api'), and "Created by Claude (for <person>)" for the connector (source 'mcp'), keyed by page id. Other pages are absent. */
 export async function getApiAttribution(pageIds: string[]): Promise<Map<string, string>> {
   if (!pageIds.length) return new Map();
   const rows = await db
@@ -24,5 +24,14 @@ export async function getApiAttribution(pageIds: string[]): Promise<Map<string, 
     .from(pageOrigins)
     .innerJoin(apiTokens, eq(apiTokens.id, pageOrigins.sourceId))
     .where(and(sql`${pageOrigins.source} = 'api'`, inArray(pageOrigins.pageId, pageIds)));
-  return new Map(rows.map((r) => [r.id, `API token: ${r.name}`]));
+  const out = new Map(rows.map((r) => [r.id, `API token: ${r.name}`]));
+  // Pages Claude made through the connector (source 'mcp', source_id = the grant): "Created by Claude (for <person>)".
+  const viaMcp = await db
+    .select({ id: pageOrigins.pageId, name: users.name })
+    .from(pageOrigins)
+    .innerJoin(mcpGrants, eq(mcpGrants.id, pageOrigins.sourceId))
+    .innerJoin(users, eq(users.id, mcpGrants.userId))
+    .where(and(sql`${pageOrigins.source} = 'mcp'`, inArray(pageOrigins.pageId, pageIds)));
+  for (const r of viaMcp) out.set(r.id, `Created by Claude (for ${r.name})`);
+  return out;
 }

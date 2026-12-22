@@ -41,8 +41,8 @@ const EMPTY: Record<InboxTab, [string, string]> = {
   comment: ["No comments", "Comments on pages you follow land here."],
   other: ["Nothing else", "Reminders, meetings, updates and system notices land here."],
 };
-const TAB_ORDER: InboxTab[] = ["all", "unread", "mentions", "assignment", "review", "comment", "other", "sent", "archived"];
-const TABS = TAB_ORDER.map((id) => [...INBOX_TABS, ...INBOX_EXTRA_TABS].find((t) => t.id === id)!);
+// The built tabs keep their places; the 7.7 category tabs come after them.
+const TABS = [...INBOX_TABS, ...INBOX_EXTRA_TABS];
 
 export function InboxList({ items }: { items: Item[] }) {
   const [, start] = useTransition();

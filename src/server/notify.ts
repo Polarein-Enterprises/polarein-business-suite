@@ -2,18 +2,15 @@
  * 7.7 SN-5, SN-8, SN-14: the one door every new alert goes through, and the evaluator that decides push and email for ANY row
  * (the ~20 older writers insert straight into `notifications` and stay untouched, plan Q9).
  * Loads in both processes (Next and the collab server): plain postgres.js, no "server-only" imports, so page access is worked
- * out here in SQL with the pure rules of src/lib/access.ts (the same effectiveAccess that pageAccess uses), and a client's
- * (guest's) access is the exact-share check of server/client-docs.ts. Every query is scoped to the workspace.
- * ponytail: "Anyone with the link" redemptions are not counted as access here (fewer alerts, never a leak); add when links matter.
+ * out here in SQL by the one shared rule (src/server/access-sql.ts, the same as pageAccess). Every query is scoped to the workspace.
  */
 import type postgres from "postgres";
-import { effectiveAccess, roleLevel, atLeast, type ChainNode, type Level } from "../lib/access";
 import { categoryOf, resolveChoices, type NotifyCategory } from "../lib/notify/categories";
 import { DEFAULT_EMAIL_DELAY_MINUTES, planEmail, planPush } from "../lib/notify/delivery";
 import { canFold, foldInto, shouldFold } from "../lib/notify/folding";
 import { mayReceive, ROUTES } from "../lib/notify/routing";
 import type { NotifyEvent } from "../lib/notify/sentences";
-import { openPagesOf } from "../../server/client-docs";
+import { canOpenLivePage } from "./access-sql";
 
 export type Sql = ReturnType<typeof postgres>;
 type Tx = postgres.TransactionSql;
@@ -36,41 +33,8 @@ const KIND: Record<NotifyEvent, string> = {
 
 /* ---------------------------------------------------------------- access */
 
-/** Can this person open this page right now (live page, their organisation)? Members: the exact 7.6 rules. Clients: a live share on exactly the page. */
-export async function canOpenPage(sql: Sql, userId: string, pageId: string): Promise<boolean> {
-  if (!UUID.test(userId) || !UUID.test(pageId)) return false;
-  const [u] = await sql<{ workspace_id: string; role: string; active: boolean; removed_at: Date | null }[]>`select workspace_id, role, active, removed_at from users where id = ${userId}`;
-  if (!u?.active || u.removed_at) return false;
-  const [pg] = await sql<{ workspace_id: string; teamspace_id: string | null; owner_id: string | null; deleted_at: Date | null }[]>`
-    select workspace_id, teamspace_id, owner_id, deleted_at from pages where id = ${pageId}`;
-  if (!pg || pg.workspace_id !== u.workspace_id || pg.deleted_at) return false;
-  if (u.role === "guest") return (await openPagesOf(sql, userId, [pageId])).has(pageId);
-
-  const chain = await sql<{ id: string; kind: string; access_restricted: boolean }[]>`
-    with recursive up as (
-      select id, parent_id, kind, access_restricted, 0 as depth from pages where id = ${pageId}
-      union all select p.id, p.parent_id, p.kind, p.access_restricted, up.depth + 1 from pages p join up on p.id = up.parent_id where up.depth < 100
-    ) select id, kind, access_restricted from up order by depth`;
-  const spaces = await sql<{ teamspace_id: string; role: string; member_level: Level | null }[]>`
-    select m.teamspace_id, m.role, t.member_level from teamspace_members m join teamspaces t on t.id = m.teamspace_id
-    where m.user_id = ${userId} and t.archived_at is null`;
-  const shares = await sql<{ page_id: string; user_id: string | null; teamspace_id: string | null; team_id: string | null; level: Level; workspace_wide: boolean }[]>`
-    select s.page_id, s.user_id, s.teamspace_id, s.team_id, s.level, s.workspace_wide from page_shares s
-    where s.page_id = any(${chain.map((c) => c.id)}::uuid[]) and (s.expires_at is null or s.expires_at > now())
-      and (s.user_id = ${userId} or s.workspace_wide or s.teamspace_id = any(${spaces.map((t) => t.teamspace_id)}::uuid[])
-        or s.team_id in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id where tm.user_id = ${userId} and t.workspace_id = ${u.workspace_id}))`;
-  const nodes: ChainNode[] = chain.map((c, i) => ({
-    id: c.id,
-    restricted: c.access_restricted,
-    isRow: chain[i + 1]?.kind === "database",
-    shares: shares.filter((s) => s.page_id === c.id).map((s) => ({ principal: s.workspace_wide ? "ws" : s.user_id ? `user:${s.user_id}` : s.team_id ? `team:${s.team_id}` : `ts:${s.teamspace_id}`, level: s.level })),
-  }));
-  const own = !pg.teamspace_id && pg.owner_id === userId;
-  const m = spaces.find((t) => t.teamspace_id === pg.teamspace_id);
-  let base = roleLevel(m?.role as never);
-  if (base && m?.member_level && m.role !== "owner" && !atLeast(m.member_level, base)) base = m.member_level;
-  return Boolean(effectiveAccess({ chain: nodes, base: own ? "full" : base, keepsBase: own || m?.role === "owner" }).level);
-}
+/** Can this person open this page right now (live page, their organisation)? The one shared rule: src/server/access-sql.ts, the same as pageAccess. */
+export const canOpenPage = canOpenLivePage;
 
 /* --------------------------------------------------------------- following */
 

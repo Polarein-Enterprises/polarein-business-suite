@@ -52,6 +52,7 @@ test("scope: deny by default, read vs write, not_found hides scope", () => {
   assert.equal(authorizeScope(ro, "queryRows", { tableId: "t1" }), "ok");
   assert.equal(authorizeScope(ro, "createRow", { tableId: "t1" }), "forbidden");
   assert.equal(authorizeScope(rw, "createRow", { tableId: "t1" }), "ok");
+  assert.equal(authorizeScope({ mode: "write", scopes: [T] }, "createRow", { tableId: "t1" }), "ok"); // "write" is what the database stores
   assert.equal(authorizeScope(rw, "createRow", { tableId: "t2" }), "not_found");
   assert.equal(authorizeScope(rw, "getPage", { teamspaceId: "s1" }), "not_found"); // table scope doesn't cover a plain page
   assert.equal(authorizeScope({ mode: "read", scopes: [S] }, "getTable", { tableId: "t9", teamspaceId: "s1" }), "ok");

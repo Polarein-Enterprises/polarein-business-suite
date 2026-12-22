@@ -3,7 +3,7 @@
  * working as files are added.
  *  1. every exported function in a 7.7 "use server" file calls a gate (same rule as access-gate.test.ts for 7.6), or carries
  *     `// gate: public (<why>)` inside it;
- *  2. every route under src/app/api/v1 and src/app/mcp calls authenticateApiRequest (the OAuth routes under /oauth and /.well-known
+ *  2. every route under src/app/api/v1 and src/app/mcp calls its gate (authenticateApiRequest; authenticateMcpRequest for /mcp) (the OAuth routes under /oauth and /.well-known
  *     are the public protocol endpoints and are not in this rule);
  *  3. nothing under src/server/api or src/server/mcp imports getCurrentUser, session or next/headers cookies: tokens, not cookies.
  * Keep SEVEN_SEVEN in step with platform-touchpoints.test.ts.
@@ -83,11 +83,12 @@ test("every exported action in a 7.7 server-action file calls a gate", () => {
   assert.deepEqual(bad, [], `7.7 server actions without a gate call (${checked} files checked)`);
 });
 
-test("every /api/v1 and /mcp route calls authenticateApiRequest", () => {
+test("every /api/v1 and /mcp route calls its gate (authenticateApiRequest, or authenticateMcpRequest for /mcp)", () => {
   const bad: string[] = [];
   for (const f of files(["src/app/api/v1", "src/app/mcp"])) {
     if (!/(^|\/)route\.tsx?$/.test(f.rel)) continue;
-    if (!/\bauthenticateApiRequest\s*\(/.test(f.src)) bad.push(f.rel);
+    const gate = f.rel.startsWith("src/app/mcp") ? /\bauthenticateMcpRequest\s*\(/ : /\bauthenticateApiRequest\s*\(/;
+    if (!gate.test(f.src)) bad.push(f.rel);
   }
   assert.deepEqual(bad, [], "routes that never call authenticateApiRequest");
 });

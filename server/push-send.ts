@@ -14,7 +14,7 @@ import { buildPushPayload, type NotifyEvent, type PushPayload } from "../src/lib
 import type { PinnedDeps } from "../src/server/net/pinned-request";
 import { sendWebPush, vapidFromEnv, type Vapid } from "../src/server/push/webpush";
 import { open } from "../src/server/secret-box";
-import { accessNow } from "./access-recheck";
+import { accessNow } from "../src/server/access-sql";
 
 type Sql = ReturnType<typeof postgres>;
 type Row = {

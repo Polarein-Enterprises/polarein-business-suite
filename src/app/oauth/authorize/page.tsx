@@ -27,7 +27,12 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
     redirect(u.toString());
   }
   const user = await getSignedInUser();
-  if (!user) return <Notice kind="signin" />;
+  if (!user) {
+    // After sign-in, /login sends the person back to this exact request.
+    const q = new URLSearchParams();
+    for (const [k, val] of Object.entries(sp)) if (typeof val === "string") q.set(k, val);
+    return <Notice kind="signin" next={`/oauth/authorize?${q}`} />;
+  }
   const p = v.value;
   const c = await beginConsent(user, { clientId: p.clientId, redirectUri: p.redirectUri, codeChallenge: p.codeChallenge, state: p.state, resource: p.resource });
   if (!c.ok) return <Notice kind={c.reason} />;

@@ -20,6 +20,7 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/app/(app)/inbox/page.tsx": "phase 6: reads listInbox, which returns listNotifications' rows plus category, count and review state",
   "server/collab.ts": "phase 11a: notifyComments after notifyMentions in the store hook, and the search, notify, push, email, digest and API purge loops started at the end, each in its own catch",
   "src/server/relations.ts": "phase 9b: attachFormOrigins also labels rows an API token made (page_origins source 'api'), via getApiAttribution",
+  "src/server/user-removed.ts": "close-out: a removed person's Claude connector grants are revoked (revokeGrantsWhere) and their API tokens paused (pauseToken) at once",
   "src/components/shell/Shell.tsx": "phase 11b: mounts UnreadTitle once, the unread count in the tab title",
   "src/components/page/PageView.tsx": "phase 11b: the follow bell and Request review (PageFollow) in the page header",
   "src/components/settings/ConnectedApps.tsx": "phase 11b: the Claude connector panel and my connected apps (ConnectorPanel)",

@@ -27,6 +27,9 @@ import { WRITES_PER_MINUTE } from "./auth";
 
 type Person = typeof schema.users.$inferSelect;
 export type McpCtx = { actor: Person; grant: { id: string; workspaceId: string; userId: string }; write: boolean; ip?: string | null };
+/** page_origins: this row or page was made by Claude through the connector (source 'mcp', source_id = the grant). */
+const recordOrigin = (c: McpCtx, pageId: string) =>
+  db.insert(schema.pageOrigins).values({ pageId, source: "mcp", sourceId: c.grant.id, createdOn: new Date().toISOString().slice(0, 10) }).onConflictDoNothing();
 type Out = { text: string; targets?: string[]; targetType?: string };
 type Def = { name: string; description: string; write: boolean; input: z.ZodRawShape; run: (c: McpCtx, a: any) => Promise<Out> };
 
@@ -228,6 +231,7 @@ const WRITE: Def[] = [
     run: async (c, a) => {
       await liveTable(c, a.table_id, "edit");
       const rowId = ok(await addRow(a.table_id));
+      await recordOrigin(c, rowId);
       try {
         if (a.title !== undefined) ok(await updatePageMeta(rowId, { title: a.title }));
         for (const [k, v] of Object.entries(a.values ?? {})) ok(await setCell(rowId, k, v));
@@ -255,6 +259,7 @@ const WRITE: Def[] = [
     input: { title: z.string().max(500), parent_id: id.optional(), teamspace_id: id.optional(), blocks: z.array(blockSchema).max(100).optional() },
     run: async (c, a) => {
       const pageId = ok(await createPage({ title: a.title, parentId: a.parent_id, teamspaceId: a.teamspace_id }));
+      await recordOrigin(c, pageId);
       let note: string | undefined;
       if (a.blocks?.length) {
         try {

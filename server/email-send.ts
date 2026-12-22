@@ -18,7 +18,7 @@ import { ROUTES } from "../src/lib/notify/routing";
 import { clean, sentence, type NotifyEvent } from "../src/lib/notify/sentences";
 import { escapeHtml, oneLine } from "../src/lib/send";
 import { mailReady, orgMailConfig, sendMail, type MailConfig, type OutMail } from "../src/server/mail-transport-shared";
-import { accessNow } from "./access-recheck";
+import { canOpenLivePage } from "../src/server/access-sql";
 
 type Sql = postgres.Sql;
 const DEFAULT_TZ = "Asia/Kolkata"; // appearance.ts DEFAULTS["workspace.timezone"]
@@ -36,15 +36,13 @@ export async function orgMail(sql: Sql, workspaceId: string): Promise<{ cfg: Mai
   return { cfg, enabled: (p?.email_enabled ?? true) && mailReady(cfg), tz: w?.tz || DEFAULT_TZ };
 }
 
-/** Can this person still open the page (the permissive reading of access-recheck.ts: it never hides what they can open). No page = a notice, always theirs. */
+/** Can this person still open the page (the shared rule, src/server/access-sql.ts). No page = a notice, always theirs. */
 async function canOpen(sql: Sql, userId: string, pageId: string | null, cache: Map<string, boolean>): Promise<boolean> {
   if (!pageId) return true;
   const key = `${userId}:${pageId}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
-  const [p] = await sql<{ deleted_at: Date | null }[]>`select deleted_at from pages where id = ${pageId}`;
-  const a = p && !p.deleted_at ? await accessNow(sql, userId, pageId) : null;
-  const ok = Boolean(a?.personOk && a.level);
+  const ok = await canOpenLivePage(sql, userId, pageId);
   cache.set(key, ok);
   return ok;
 }
