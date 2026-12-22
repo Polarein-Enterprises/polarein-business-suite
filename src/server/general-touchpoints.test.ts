@@ -30,6 +30,10 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/server/auth.ts": "GP-6/7: startSession accepts, or expires, the email's pending invitations",
   "src/app/api/auth/google/callback/route.ts": "GP-3: the first owner claim while the server is being set up",
   "src/app/layout.tsx": "GP-14: the language provider around the app",
+  "src/components/settings/SettingsEditor.tsx": "GP-11/12: built-in date and number choices are stored, with an example and the computer's zone",
+  "src/app/(app)/settings/[[...section]]/page.tsx": "GP-11: language, tips and welcome replay on Preferences",
+  "src/app/(app)/settings/organisation/defaults/page.tsx": "GP-12: the stored choices and their words for the editor",
+  "src/app/(app)/settings/organisation/general/page.tsx": "GP-12: the organisation's defaults on General",
   "server/collab.ts": "GP-2, 4, 6, 12: starts the 7.8 background jobs",
   "src/app/(app)/settings/organisation/teamspaces/page.tsx": "GP-9: owners and admins get the teamspace administration view",
 };

@@ -3,13 +3,16 @@ import { notFound, redirect } from "next/navigation";
 import { SessionsList } from "@/components/settings/SessionsList";
 import { listSessions } from "@/server/session-actions";
 import { headers } from "next/headers";
+import { NextIntlClientProvider } from "next-intl";
+import { RegionSettings } from "@/components/settings/RegionSettings";
+import { areaMessages } from "@/i18n/request";
+import { listLanguages } from "@/i18n/translator";
+import { getMyGeneralSettings } from "@/server/general/general-settings-actions";
 import { devAutologin } from "@/server/session";
 import { parseUserAgent } from "@/lib/user-agent";
 import { ProfileSettings } from "@/components/settings/ProfileSettings";
 import { SettingsEditor } from "@/components/settings/SettingsEditor";
 import { ViewAsPicker } from "@/components/settings/ViewAs";
-import { fieldClass } from "@/components/ui/Input";
-import { cx } from "@/components/ui/cx";
 import { DEFAULTS, readSettings, resolveSettings } from "@/lib/appearance";
 import { avatarOf } from "@/lib/avatar";
 import { db, schema } from "@/server/db";
@@ -58,36 +61,36 @@ export default async function AccountSettingsPage({ params, searchParams }: { pa
   }
   if (page === "preferences" || page === "notifications") {
     const ws = await getWorkspaceDefaults();
+    const g = await getMyGeneralSettings();
+    // 7.8: under "View as" the editor saves to the viewed person, the 7.8 actions to the signed-in one, so it gets no `stored`.
     const editor = (
-      <SettingsEditor key={user.id} scope="me" only={page} initial={readSettings(user.settings, resolveSettings(DEFAULTS, ws, null))} workspace={ws} />
+      <SettingsEditor key={user.id} scope="me" only={page} initial={readSettings(user.settings, resolveSettings(DEFAULTS, ws, null))} workspace={ws} stored={user.id === me.id ? g.mine : undefined} firm={g.firm} />
     );
-    if (page === "notifications")
-      return (
-        <>
-          {editor}
-          <NotificationSettings />
-        </>
-      );
+    const off = (g.firm["workspace.languagesOff"] ?? []) as string[];
+    const tips = me.role !== "guest";
     return (
-      <>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="settings-language" className="text-sm font-medium text-ink-2">
-            Language
-          </label>
-          <select
-            id="settings-language"
-            disabled
-            aria-describedby="settings-language-hint"
-            className={cx(fieldClass, "h-8 w-56 border-line-input px-2 text-base")}
-          >
-            <option>English (India)</option>
-          </select>
-          <p id="settings-language-hint" className="text-sm text-ink-3">
-            More languages later. The week start is under Tables &amp; formats.
-          </p>
-        </div>
-        {editor}
-      </>
+      <NextIntlClientProvider messages={await areaMessages("generalSettings")}>
+        {page === "notifications" ? (
+          <>
+            {editor}
+            <NotificationSettings />
+          </>
+        ) : (
+          <>
+            <RegionSettings
+              key={me.id}
+              language={String(g.mine["general.language"] ?? "")}
+              firmLanguage={String(g.firm["workspace.language"] || "en")}
+              languages={listLanguages().filter((l) => !off.includes(l.code))}
+              hideTips={g.mine["general.hideTips"] === true}
+              tips={tips}
+              replay={tips && g.firm["welcome.enabled"] !== false}
+              hint={<>More languages later. The week start is under Tables &amp; formats.</>}
+            />
+            {editor}
+          </>
+        )}
+      </NextIntlClientProvider>
     );
   }
   if (page === "sessions") {

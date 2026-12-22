@@ -1,0 +1,39 @@
+{
+  "language": {
+    "label": "Language",
+    "english": "English (India)",
+    "workspace": "Same as workspace ({name})"
+  },
+  "tips": { "title": "Tips", "hide": "Hide tips", "replay": "Replay welcome", "failed": "Couldn't save. Check your connection and try again.", "saved": "Saved" },
+  "format": {
+    "same": "Same as workspace ({value})",
+    "builtin": "Not set ({value})",
+    "example": "Example",
+    "useComputer": "Use my computer's time zone ({zone})"
+  },
+  "defaults": {
+    "title": "Workspace defaults",
+    "language": "Default language",
+    "notSet": "Not set",
+    "domain": "Google domain",
+    "domainTip": "Limits new member and admin invitations. Existing sign-ins are not changed.",
+    "domainTitle": "Change the Google domain",
+    "domainRetype": "Type {domain} again",
+    "expiry": "Invitations expire after",
+    "days": "{count} days",
+    "teamspaces": "Default teamspaces for invitations",
+    "welcome": "Welcome tour for new people",
+    "message": "Sign-in message",
+    "support": "Support contact",
+    "upload": "Largest upload (MB)",
+    "uploadRange": "Use a whole number from 1 to {max}.",
+    "trash": "Empty Trash after",
+    "never": "Never",
+    "trashTitle": "Empty Trash after {count} days?",
+    "trashFirst": "Items older than {count} days are deleted for good. The first removal can happen on {date}.",
+    "trashFrom": "First removal on or after {date}",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "saved": "Saved"
+  }
+}

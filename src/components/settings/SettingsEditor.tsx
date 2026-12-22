@@ -32,6 +32,9 @@ import {
 } from "@/lib/appearance";
 import { workspaceSettingsSchema } from "@/lib/workspace-settings";
 import { saveSettings, saveWorkspaceSettings } from "@/server/settings-actions";
+import { FORMAT_KEYS } from "@/lib/general-settings";
+import { saveMyGeneralSettings, saveWorkspaceGeneralSettings } from "@/server/general/general-settings-actions";
+import { FormatExample, UnsetOption, UseComputerZone } from "./RegionSettings";
 import { Button } from "@/components/ui/Button";
 import { Input, Textarea, fieldClass, selectClass as sharedSelect } from "@/components/ui/Input";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -97,7 +100,23 @@ const SWATCH: Record<string, [bg: string, check: string]> = {
  * The settings rows for one scope: "me" (Account ▸ Preferences or Notifications) or "workspace" (Organisation ▸
  * Defaults). `only` picks the Notifications group, or everything but it.
  */
-export function SettingsEditor({ initial, workspace: initialWorkspace, scope, only }: { initial: Settings; workspace: Settings; scope: Scope; only?: "notifications" | "preferences" }) {
+export function SettingsEditor({
+  initial,
+  workspace: initialWorkspace,
+  scope,
+  only,
+  stored,
+  firm,
+}: {
+  initial: Settings;
+  workspace: Settings;
+  scope: Scope;
+  only?: "notifications" | "preferences";
+  /** 7.8: the date and number choices really stored at this level; left out under "View as". */
+  stored?: Record<string, unknown>;
+  /** 7.8: the organisation's stored choices, for a person's example. */
+  firm?: Record<string, unknown>;
+}) {
   const [mine, setMine] = useState(initial);
   const [workspace, setWorkspace] = useState(initialWorkspace);
   const [query, setQuery] = useState("");
@@ -105,6 +124,11 @@ export function SettingsEditor({ initial, workspace: initialWorkspace, scope, on
   const [jsonErrors, setJsonErrors] = useState<string[]>([]);
   const [status, setStatus] = useState<string>("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // 7.8: `normalize` drops a choice equal to the built-in, but picking one is real (format.ts prints it). Those are
+  // remembered here and saved by name after the usual save; `unsaved` keeps them until that works.
+  const [picked, setPicked] = useState<Settings>(() => Object.fromEntries(FORMAT_KEYS.filter((k) => stored?.[k] !== undefined).map((k) => [k, stored![k]])) as Settings);
+  const unsaved = useRef<Record<string, unknown>>({});
+  const isFormat = (k: SettingKey) => !!stored && (FORMAT_KEYS as readonly string[]).includes(k);
 
   // What a value falls back to when unset: built-in for the workspace, built-in + workspace for a person.
   const inherited = resolveSettings(DEFAULTS, workspace, null);
@@ -120,16 +144,29 @@ export function SettingsEditor({ initial, workspace: initialWorkspace, scope, on
     clearTimeout(timer.current);
     const save = scope === "me" ? saveSettings : saveWorkspaceSettings;
     timer.current = setTimeout(async () => {
-      const r = await save(next);
-      setStatus(r.ok ? "Saved" : r.error);
+      let r: { ok: boolean; error?: string } = await save(next);
+      const named = { ...unsaved.current };
+      if (r.ok && Object.keys(named).length) {
+        r = await (scope === "me" ? saveMyGeneralSettings : saveWorkspaceGeneralSettings)(named);
+        if (r.ok) for (const [k, v] of Object.entries(named)) if (unsaved.current[k] === v) delete unsaved.current[k];
+      }
+      setStatus(r.ok ? "Saved" : (r.error ?? ""));
     }, delay);
   };
-  const set: SetFn = (key, value) => commit({ ...settings, [key]: value });
+  const set: SetFn = (key, value) => {
+    if (isFormat(key)) {
+      unsaved.current[key] = value ?? null;
+      setPicked((p) => ({ ...p, [key]: value }));
+    }
+    commit({ ...settings, [key]: value });
+  };
+  /** What the rows show: a stored built-in counts as chosen. */
+  const shown: Settings = { ...picked, ...settings };
 
   const q = query.trim().toLowerCase();
   const visible = (scope === "me" ? PERSON_DEFS : WORKSPACE_DEFS).filter((d) => !q || `${d.title} ${d.key} ${d.description}`.toLowerCase().includes(q));
   const groups = GROUPS.filter((g) => !only || (only === "notifications") === (g.anchor === "notifications")).map((g) => ({ ...g, defs: visible.filter((d) => GROUPS.find((x) => x.has(d)) === g).sort((a, b) => groupRank(a) - groupRank(b)) })).filter((g) => g.defs.length);
-  const modifiedCount = Object.keys(settings).length;
+  const modifiedCount = Object.values(shown).filter((v) => v !== undefined).length;
 
   const saveJson = () => {
     const r = parseSettingsJson(json ?? "", scope === "me" ? settingsSchema : workspaceSettingsSchema, base);
@@ -170,6 +207,8 @@ export function SettingsEditor({ initial, workspace: initialWorkspace, scope, on
               onClick={() => {
                 setJson(json === null ? null : "{}");
                 setJsonErrors([]);
+                for (const k of Object.keys(picked) as SettingKey[]) unsaved.current[k] = null;
+                setPicked({});
                 commit({}, 0);
               }}
             >
@@ -239,13 +278,15 @@ export function SettingsEditor({ initial, workspace: initialWorkspace, scope, on
                         <Row
                           key={`${scope}-${d.key}`}
                           def={d}
-                          settings={settings}
+                          settings={shown}
                           base={base}
+                          unsettable={isFormat(d.key)}
                           fromWorkspace={scope === "me" && inherited[d.key] !== DEFAULTS[d.key as keyof typeof DEFAULTS]}
                           workspaceScope={scope === "workspace"}
                           set={set}
                         />
                       ))}
+                      {g.anchor === "formats" ? <FormatExample mine={scope === "me" ? shown : {}} firm={scope === "me" ? { ...firm, ...workspace } : shown} /> : null}
                     </div>
                   </section>
                 );
@@ -265,6 +306,7 @@ function Row({
   base,
   fromWorkspace,
   workspaceScope,
+  unsettable,
   set,
 }: {
   def: SettingDef;
@@ -272,6 +314,7 @@ function Row({
   base: Settings;
   fromWorkspace: boolean;
   workspaceScope: boolean;
+  unsettable: boolean;
   set: SetFn;
 }) {
   const id = useId();
@@ -279,7 +322,7 @@ function Row({
   const modified = value !== undefined;
   const [prefix, name] = def.title.includes(": ") ? def.title.split(": ") : ["", def.title];
   const fallback = base[def.key];
-  const control = { id, def, value, fallback, set, describedBy: `${id}-desc`, labelledBy: `${id}-label` };
+  const control = { id, def, value, fallback, unsettable, workspaceScope, set, describedBy: `${id}-desc`, labelledBy: `${id}-label` };
   const shownFallback = def.choices?.find(([v]) => v === fallback)?.[1] ?? (typeof fallback === "boolean" ? (fallback ? "On" : "Off") : String(fallback));
   const segments = SEGMENTED[def.key];
   // Radio groups are named by aria-labelledby, so their title is a span rather than a <label for>.
@@ -346,7 +389,7 @@ function Row({
 }
 
 type Value = string | number | boolean | undefined;
-type ControlProps = { id: string; def: SettingDef; value: Value; fallback: Value; set: SetFn; describedBy: string; labelledBy: string };
+type ControlProps = { id: string; def: SettingDef; value: Value; fallback: Value; unsettable: boolean; workspaceScope: boolean; set: SetFn; describedBy: string; labelledBy: string };
 
 /** Fits its longest option on wide screens, up to 18 rem; full width on phones. */
 const selectClass = cx(sharedSelect, "min-[640px]:w-auto min-[640px]:max-w-72");
@@ -486,9 +529,10 @@ function SliderControl({ id, def, value, fallback, set, describedBy }: ControlPr
   );
 }
 
-function ChoiceControl({ id, def, value, fallback, set, describedBy }: ControlProps) {
+function ChoiceControl({ id, def, value, fallback, unsettable, workspaceScope, set, describedBy }: ControlProps) {
   return (
-    <select id={id} aria-describedby={describedBy} value={String(value ?? fallback)} onChange={(e) => set(def.key, e.target.value)} className={selectClass}>
+    <select id={id} aria-describedby={describedBy} value={String(value ?? (unsettable ? "" : fallback))} onChange={(e) => set(def.key, e.target.value || undefined)} className={selectClass}>
+      {unsettable ? <UnsetOption person={!workspaceScope} value={def.choices?.find(([v]) => v === fallback)?.[1] ?? String(fallback)} /> : null}
       {def.choices?.map(([v, label]) => (
         <option key={v} value={v}>
           {label}
@@ -614,7 +658,7 @@ function NumberControl({ id, def, value, fallback: fb, set, describedBy }: Contr
 }
 
 /** Free text, checked against the setting's schema; saved once valid, cleared when emptied. */
-function TextControl({ id, def, value, fallback, set, describedBy }: ControlProps) {
+function TextControl({ id, def, value, fallback, workspaceScope, set, describedBy }: ControlProps) {
   const [draft, setDraft] = useState(typeof value === "string" ? value : "");
   const [error, setError] = useState("");
   return (
@@ -637,6 +681,7 @@ function TextControl({ id, def, value, fallback, set, describedBy }: ControlProp
         }}
         className="max-w-md"
       />
+      {def.key === "general.timezone" && !workspaceScope ? <UseComputerZone current={draft.trim() || String(fallback ?? "Asia/Kolkata")} onUse={(zone) => (setDraft(zone), setError(""), set(def.key, zone))} /> : null}
       {def.key === "general.timezone" ? <datalist id="pbs-timezones">{Intl.supportedValuesOf("timeZone").map((z) => <option key={z} value={z} />)}</datalist> : null}
       {error ? <p className="text-sm text-danger-ink">{error}</p> : null}
     </div>
