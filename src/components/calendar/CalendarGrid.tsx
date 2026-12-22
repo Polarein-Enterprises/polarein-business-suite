@@ -9,6 +9,7 @@ import "@fullcalendar/react/skeleton.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { zonedToUtc } from "@/lib/reminders";
 import { wallIn } from "@/lib/calendar/zones";
+import { swipeGate } from "@/lib/swipe-gate";
 import { CalendarItem, itemClass, type CalendarItemData } from "./CalendarItem";
 import "./calendar.css";
 
@@ -179,9 +180,7 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
-    let sum = 0;
-    let locked = false;
-    let rest: ReturnType<typeof setTimeout> | undefined;
+    const gate = swipeGate(); // one swipe, one range; a new swipe during the last one's inertia still counts (src/lib/swipe-gate.ts)
     // The browser keeps sending a trackpad's wheel events to the element the cursor was over when scrolling began, until the
     // mouse moves. Changing the range replaces that day cell, so later swipes went to a node no longer in the page and never
     // reached this listener. Listen on such a removed node too, until the mouse moves and the browser picks a live target again.
@@ -194,18 +193,14 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
     const wheel = (e: WheelEvent) => {
       if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || busy.current || scrollsX(e.target)) return;
       e.preventDefault(); // else the browser's own back/forward swipe fires
-      clearTimeout(rest);
-      rest = setTimeout(() => ((sum = 0), (locked = false)), 180); // the gesture (and its inertia) has ended
-      if (locked) return;
-      sum += e.deltaX;
-      if (Math.abs(sum) <= 60) return;
-      locked = true;
+      const dir = gate.feed(e.deltaX, e.timeStamp);
+      if (!dir) return;
       if (e.target && !orphans.has(e.target)) (orphans.add(e.target), e.target.addEventListener("wheel", onOrphan, { passive: false }));
-      go(sum);
+      go(dir);
     };
     el.addEventListener("wheel", wheel, { passive: false });
     window.addEventListener("mousemove", release);
-    return () => (el.removeEventListener("wheel", wheel), window.removeEventListener("mousemove", release), release(), clearTimeout(rest));
+    return () => (el.removeEventListener("wheel", wheel), window.removeEventListener("mousemove", release), release());
   }, [controller]);
   const moved = (i: EventDropInfo): MovedItem => ({ id: i.event.id, start: i.event.startStr, end: i.event.endStr || null, allDay: i.event.allDay, revert: i.revert });
   return (
