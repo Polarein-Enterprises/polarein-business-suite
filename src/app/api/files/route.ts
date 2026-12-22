@@ -9,6 +9,7 @@ import { cleanName, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
 import { saveFile } from "@/server/files";
 import { normalizeImage } from "@/server/heic";
 import { AppError } from "@/server/pages";
+import { assertSameOrigin } from "@/server/assert-origin";
 import { getCurrentUser } from "@/server/session";
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
@@ -17,6 +18,8 @@ const MAX_BODY = MAX_UPLOAD_BYTES + 64 * 1024; // the file plus the form fields
 const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION: 400, CONFLICT: 409, LIMIT: 413 } as const;
 
 export async function POST(request: Request) {
+  const crossSite = assertSameOrigin(request);
+  if (crossSite) return crossSite;
   // ponytail: the body is buffered in memory (capped while it streams, so a chunked request can't skip the limit).
   // Stream to disk (busboy) if the limit grows well past 25 MB. Signed-in first: nobody unknown gets a byte read.
   const user = await getCurrentUser();

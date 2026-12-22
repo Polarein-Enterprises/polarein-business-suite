@@ -5,6 +5,7 @@
  * The job handlers are called directly and the queue rows are parked, so a running dev worker never takes them.
  * Needs ffmpeg on PATH. Run: pnpm exec tsx --env-file=.env --test src/server/meetings/afterstop.db.test.ts
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -98,7 +99,7 @@ test("without a live transcript the whole recording is transcribed after Stop", 
     await db.execute(sql`delete from meeting_jobs j where j.status in ('queued', 'failed') and exists (select 1 from meetings m where m.workspace_id = ${ws.id}::uuid and m.id::text = j.payload->>'meetingId')`).catch(() => undefined);
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
     await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
-    await db.execute(sql`delete from audit_log where workspace_id = ${ws.id}`);
+    await purgeAuditLog(db, [ws.id]);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
     if (ids.length) await db.delete(users).where(inArray(users.id, ids));

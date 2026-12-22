@@ -10,7 +10,7 @@ import { DashboardPageView, DatabaseView } from "@/components/page/LazyViews";
 import { RowProps } from "@/components/database/RowProps";
 import { RepeatMenu } from "@/components/database/RepeatMenu";
 import { maskDeniedWidgets, parseDashboardWidgets, widgetSource, type DashboardWidget } from "@/lib/dashboards";
-import { getProps, getRowContext, rowCommentCounts, workspacePeople } from "@/server/databases";
+import { getVisibleProps, getRowContext, rowCommentCounts, workspacePeople } from "@/server/databases";
 import { listViews, runView } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import { AppError, getPage, pageAccess } from "@/server/pages";
@@ -23,8 +23,10 @@ import { workspaceMeta } from "@/server/meetings/core";
 import { listMeetings } from "@/server/meetings/service";
 import { exportAllowed } from "@/server/org-security";
 
-import { getCurrentUser, type CurrentUser } from "@/server/session";
+import { getCurrentUser, getWorkspace, type CurrentUser } from "@/server/session";
 import { accessGate } from "@/server/access-gate";
+import { isClient } from "@/lib/access";
+import { listClientNav } from "@/server/client-shell";
 import { NoAccess } from "@/components/share/RequestAccess";
 
 /** A dashboard's widgets for this viewer (M1: widgets on tables they can't open are masked). */
@@ -49,13 +51,18 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     const gate = await accessGate(user, id);
     return gate ? <NoAccess pageId={id} ownerName={gate.ownerName} requested={gate.requested} /> : notFound();
   }
-  const { page, home, crumbs, isFavorite, level, publicLink } = data;
+  // 7.6 AC-14: a client's breadcrumb holds only ancestors shared with them and never a teamspace name; "Linked from" doesn't exist for them.
+  const clientNav = isClient(user) ? await listClientNav(user) : null;
+  const shared = new Set(clientNav?.pages.map((p) => p.id));
+  const { page, isFavorite, level, publicLink } = data;
+  const home = clientNav ? { name: (await getWorkspace(user.workspaceId))?.name ?? "Home", iconEmoji: null, iconUrl: null } : data.home;
+  const crumbs = clientNav ? data.crumbs.filter((c) => shared.has(c.id)) : data.crumbs;
   const acc = await pageAccess(user, id);
   const copyOff = !acc?.canDownload; // 7.1: the owner turned off download, print and copy for viewers and commenters
   const exportOff = !(await exportAllowed(user)); // Settings ▸ Security "Allow page export"
   // 7.6: below Can edit the views are read-only (the editor, the table's cells); requirePage refuses the
   // writes and collab makes the connection read-only.
-  const homeLink = { name: home.name, iconEmoji: home.iconEmoji, iconUrl: home.iconUrl, href: page.teamspaceId ? `/t/${page.teamspaceId}` : "/" };
+  const homeLink = { name: home.name, iconEmoji: home.iconEmoji, iconUrl: home.iconUrl, href: page.teamspaceId && !clientNav ? `/t/${page.teamspaceId}` : "/" };
   if ((page.kind === "dashboard" || page.kind === "database") && !page.deletedAt) recordViewFor(user, page.id); // 7.4 (pages record theirs in getPageExtras)
   if (page.kind === "dashboard" && !page.deletedAt) {
     return (
@@ -76,7 +83,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     // Saved views (src/server/views.ts): ?v= picks the tab, ?q= searches, ?more=<n>:<group> is "Load more".
     const sp = await searchParams;
     const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
-    const [props, people] = await Promise.all([getProps(page.id) as Promise<Prop[]>, workspacePeople(user)]);
+    const [props, people] = await Promise.all([getVisibleProps(user, page.id) as Promise<Prop[]>, workspacePeople(user)]);
     const views = await listViews(user, page.id, props);
     const active = views.find((v) => v.id === one(sp.v)) ?? views[0];
     const search = one(sp.q).slice(0, 200);
@@ -133,6 +140,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       isFavorite={isFavorite}
       userName={user.name}
       {...extras}
+      {...(clientNav ? { backlinks: [] } : {})}
       titleAdornment={row ? <RepeatMenu rowId={page.id} /> : undefined}
       properties={row ? <div className="flex flex-col gap-2">{origin ? <Link href={`/meetings/${origin.meetingId}`} className="inline-flex h-6 w-fit max-w-full items-center gap-1 truncate rounded-full bg-surface-sunken px-2.5 text-xs text-ink-2 hover:text-ink">From meeting{origin.title ? `: ${origin.title}` : ""}</Link> : null}<div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} canEditSchema={schemaEditable} /></div>{rowMeetings.items.length ? <section aria-label="Meetings" className="flex flex-col gap-1"><h2 className="text-md font-semibold text-ink">Meetings</h2><div className="-mx-2"><MeetingList initial={rowMeetings} timeZone={rowMeetings.timeZone} load={(c) => listPageMeetings(page.id, c)} empty="" showContext={false} /></div></section> : null}</div> : null}
       level={level}

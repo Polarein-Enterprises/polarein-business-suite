@@ -4,6 +4,7 @@
  * ?format=html (5B): always a .zip of Page.html, Page/Child.html … plus assets/ with the uploaded files the
  * pages show (src/lib/html-export.ts), so it opens offline. Files the person can't open stay links.
  */
+import { isClient } from "@/lib/access";
 import { fileIdsIn, htmlTreeToFiles, type Asset } from "@/lib/html-export";
 import { fileName, treeToFiles } from "@/lib/md-tree";
 import { makeZip } from "@/lib/zip";
@@ -27,6 +28,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const { id } = await params;
   try {
     const user = await getCurrentUser();
+    // 7.6: a client's page is a derived copy (src/lib/client-doc.ts); the stored document carries internal text, so clients can't export.
+    if (isClient(user)) return Response.json({ error: "Clients can't export pages." }, { status: 403 });
     const page = await requireDownload(user, id);
     if (!(await exportAllowed(user))) return Response.json({ error: EXPORT_OFF }, { status: 403 });
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to export it.");

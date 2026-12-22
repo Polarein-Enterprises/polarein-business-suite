@@ -3,6 +3,7 @@
  * 401 or invalid_grant and wiped only by an explicit disconnect, no token in anything returned. Google is a stub fetch. Run:
  *   pnpm exec tsx --env-file=.env --test src/server/google/connection.db.test.ts
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { eq } from "drizzle-orm";
@@ -26,7 +27,7 @@ async function setup() {
     await db.delete(schema.notifications).where(eq(schema.notifications.workspaceId, ws.id));
     await db.delete(schema.userConnections).where(eq(schema.userConnections.workspaceId, ws.id));
     await db.delete(schema.pages).where(eq(schema.pages.workspaceId, ws.id));
-    await db.delete(schema.auditLog).where(eq(schema.auditLog.workspaceId, ws.id));
+    await purgeAuditLog(db, [ws.id]);
     await db.delete(schema.integrationCredentials).where(eq(schema.integrationCredentials.workspaceId, ws.id));
     await db.delete(schema.users).where(eq(schema.users.workspaceId, ws.id));
     await db.delete(schema.workspaces).where(eq(schema.workspaces.id, ws.id));

@@ -2,6 +2,7 @@
  * Forms: every builder setting saves and reloads (pnpm exec tsx --env-file=.env --test src/server/form-save.db.test.ts).
  * Own workspace "ZZ form save", deleted at the end. No mail.
  */
+import { purgeAuditLog } from "./test-support/purge-audit";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
@@ -114,7 +115,7 @@ test("form builder: every setting saves and reloads", { skip }, async () => {
     assert.deepEqual([once.status, once.opensAt, once.opensRepeat], ["open", null, null]);
     assert.equal((await told()).length, 2, "a new opening time tells again, once");
   } finally {
-    await db.delete(auditLog).where(eq(auditLog.workspaceId, ws.id));
+    await purgeAuditLog(db, [ws.id]);
     await db.delete(notifications).where(eq(notifications.workspaceId, ws.id));
     await db.delete(pages).where(eq(pages.workspaceId, ws.id)).catch(() => {});
     await db.delete(users).where(eq(users.workspaceId, ws.id));

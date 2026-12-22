@@ -4,6 +4,7 @@
  * Table rows come from an injected fake that returns rows per viewer, like tableItemsInRange does. Skipped without DATABASE_URL; run:
  *   pnpm exec tsx --env-file=.env --test src/server/calendar/my-day.db.test.ts
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { eq } from "drizzle-orm";
@@ -103,7 +104,7 @@ test("My day: own events, visible meetings, overdue rule, guests FORBIDDEN", { s
     await db.delete(calendarEvents).where(eq(calendarEvents.workspaceId, ws.id));
     await db.delete(googleCalendars).where(eq(googleCalendars.workspaceId, ws.id));
     await db.delete(userConnections).where(eq(userConnections.workspaceId, ws.id));
-    await db.delete(schema.auditLog).where(eq(schema.auditLog.workspaceId, ws.id));
+    await purgeAuditLog(db, [ws.id]);
     await db.delete(users).where(eq(users.workspaceId, ws.id));
     await db.delete(workspaces).where(eq(workspaces.id, ws.id));
   }

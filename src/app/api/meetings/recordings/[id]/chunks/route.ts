@@ -7,6 +7,7 @@
 import { cappedBytes, isTooLarge } from "@/lib/capped-body";
 import { MeetingError } from "@/server/meetings/core";
 import { chunkProgress, MAX_UPLOAD_CHUNK, uploadRecordingChunk } from "@/server/meetings/service";
+import { assertSameOrigin } from "@/server/assert-origin";
 import { getCurrentUser } from "@/server/session";
 
 const TOO_LARGE = () => Response.json({ error: "This piece is too large.", code: "LIMIT" }, { status: 413 });
@@ -17,6 +18,8 @@ const fail = (e: unknown) => {
 };
 
 export async function PUT(request: Request, ctx: { params: Promise<{ id: string }> }) {
+  const crossSite = assertSameOrigin(request);
+  if (crossSite) return crossSite;
   const { id } = await ctx.params;
   const q = new URL(request.url).searchParams;
   try {

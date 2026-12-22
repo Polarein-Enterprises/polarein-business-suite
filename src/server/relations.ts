@@ -15,6 +15,7 @@ import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels } from "./pages";
 import type { CurrentUser } from "./session";
 import { attachSubtables } from "./subtable";
+import { hiddenPropIds } from "./hidden-props";
 import { attachStatusHistory } from "./more-types";
 import { nextRowNumbers, recompute, withOnRead, type EngineCtx } from "./table-engine";
 
@@ -73,7 +74,14 @@ export async function pruneToViewable(user: CurrentUser, rows: { id: string; par
  */
 export async function onlyViewable<T extends { id: string }>(user: CurrentUser, rows: T[]): Promise<T[]> {
   const ok = await viewableRowIds(user, rows.map((r) => ({ id: r.id, parentId: null, accessRestricted: false })));
-  return rows.filter((r) => ok.has(r.id));
+  const seen = rows.filter((r) => ok.has(r.id));
+  // 7.6 AC-25: a write's reply carries recomputed values; the ones hidden from this person stay on the server.
+  const hidden = await hiddenPropIds(user);
+  if (!hidden.size) return seen;
+  return seen.map((r) => {
+    const c = (r as { computed?: Record<string, unknown> }).computed;
+    return c ? { ...r, computed: Object.fromEntries(Object.entries(c).filter(([k]) => !hidden.has(k))) } : r;
+  });
 }
 
 /**

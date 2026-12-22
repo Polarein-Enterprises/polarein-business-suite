@@ -5,12 +5,15 @@
 import { cappedBytes, isTooLarge } from "@/lib/capped-body";
 import { saveVoiceSample } from "@/server/meetings/admin";
 import { MeetingError } from "@/server/meetings/core";
+import { assertSameOrigin } from "@/server/assert-origin";
 import { getCurrentUser } from "@/server/session";
 
 const MAX_SAMPLE = 8 * 1024 * 1024;
 const TOO_LONG = () => Response.json({ error: "The sample is too long." }, { status: 413 });
 
 export async function POST(request: Request) {
+  const crossSite = assertSameOrigin(request);
+  if (crossSite) return crossSite;
   try {
     const user = await getCurrentUser(); // signed in before any body is read
     if (Number(request.headers.get("content-length") ?? 0) > MAX_SAMPLE) return TOO_LONG();

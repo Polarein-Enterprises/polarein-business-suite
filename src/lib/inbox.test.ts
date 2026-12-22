@@ -25,3 +25,14 @@ test("tabs, links and sentences", () => {
   assert.deepEqual(inboxSentence({ ...base, kind: "reminder" }), { actor: null, verb: "Reminder on", page: true });
   assert.deepEqual(inboxSentence({ ...base, kind: "drive_move_failed", detail: { subject: "Copy failed" } }), { actor: null, verb: "Copy failed", page: false });
 });
+
+test("7.6 notices: teamspace requests and client invitations carry their own sentence and an in-app link only", () => {
+  const base = { pageId: "p", pageTitle: "Plan", actorName: "Ann" };
+  const t = { ...base, kind: "teamspace_request", detail: { subject: "Ann is asking to join the teamspace Ops", href: "/t/abc" } };
+  assert.deepEqual(inboxSentence(t), { actor: null, verb: "Ann is asking to join the teamspace Ops", page: false });
+  assert.equal(inboxHref(t), "/t/abc");
+  assert.equal(inboxHref({ ...t, detail: { href: "https://evil.example/t/abc" } }), "/p/p");
+  assert.equal(inboxHref({ ...base, kind: "client_invited", detail: { href: "/p/xyz" } }), "/p/xyz");
+  assert.equal(inboxHref({ ...base, kind: "client_invited", detail: { href: "//evil.example" } }), "/p/p");
+  assert.equal(inboxHref({ ...base, kind: "mention", detail: { href: "/t/abc" } }), "/p/p");
+});

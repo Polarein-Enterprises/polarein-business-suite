@@ -7,6 +7,7 @@
  * no table file carries it. A bottom sheet on phones (the shared Dialog), 44 px targets there.
  */
 import { useState } from "react";
+import { audienceLine, driveNote, useAudience } from "@/components/share/AudienceBanner";
 import { createRoot } from "react-dom/client";
 import { DrivePicker } from "@/components/drive/DrivePicker";
 import { Button } from "@/components/ui/Button";
@@ -22,7 +23,7 @@ type Folder = { id: string; name: string; path: string };
 
 const row = "flex min-h-11 w-full items-center gap-3 rounded-sm border px-3 py-2 text-left text-sm";
 
-function Chooser({ options, onDone }: { options: UploadOptions; onDone: (d: Destination | null) => void }) {
+function Chooser({ options, pageId, onDone }: { options: UploadOptions; pageId?: string; onDone: (d: Destination | null) => void }) {
   const usable = options.folder && options.folder.access === "open" ? options.folder : null;
   const [to, setTo] = useState<"app" | "drive">(options.default);
   const [folder, setFolder] = useState<Folder | null>(usable);
@@ -31,6 +32,7 @@ function Chooser({ options, onDone }: { options: UploadOptions; onDone: (d: Dest
   const close = (d: Destination | null) => (setOpen(false), onDone(d));
   const go = () => (window.location.href = googleConnectUrl({ set: "drive_save", returnTo: window.location.pathname + window.location.search }));
   const ready = to === "app" || !!folder;
+  const line = audienceLine(useAudience(pageId ?? ""));
   return (
     <Dialog
       open={open}
@@ -71,17 +73,18 @@ function Chooser({ options, onDone }: { options: UploadOptions; onDone: (d: Dest
           ) : null}
         </div>
       ) : null}
+      {to === "drive" && pageId && line ? <p role="note" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">{driveNote(line)}</p> : null}
       <DrivePicker open={picking} onOpenChange={setPicking} mode="folder" title="Save to Drive" onPick={(p) => setFolder({ id: p.id, name: p.name, path: p.path || p.name })} />
     </Dialog>
   );
 }
 
 /** Opens the dialog and resolves with the choice; null when it is closed without one. */
-export function askUploadDestination(options: UploadOptions): Promise<Destination | null> {
+export function askUploadDestination(options: UploadOptions, pageId?: string): Promise<Destination | null> {
   return new Promise((resolve) => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    root.render(<Chooser options={options} onDone={(d) => (resolve(d), setTimeout(() => (root.unmount(), host.remove()), 400))} />);
+    root.render(<Chooser options={options} pageId={pageId} onDone={(d) => (resolve(d), setTimeout(() => (root.unmount(), host.remove()), 400))} />);
   });
 }

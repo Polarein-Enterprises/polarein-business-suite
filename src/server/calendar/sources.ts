@@ -9,6 +9,7 @@ import { atLeast } from "@/lib/access";
 import { OPTION_COLORS } from "@/lib/props/registry";
 import { MeetingError } from "../meetings/core";
 import { db, schema } from "../db";
+import { hiddenPropIds } from "../hidden-props";
 import { AppError, pageAccess } from "../pages";
 import type { CalendarUser } from "./action";
 import { queueSourceRemoval } from "./push";
@@ -54,13 +55,14 @@ async function requireTableFull(user: CalendarUser, tableId: string) {
   return a.page;
 }
 
-async function propsOf(tableId: string) {
-  return db.select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, config: databaseProps.config }).from(databaseProps).where(eq(databaseProps.databasePageId, tableId));
+async function propsOf(user: CalendarUser, tableId: string) {
+  const hidden = await hiddenPropIds(user, tableId); // 7.6 AC-25
+  return (await db.select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, config: databaseProps.config }).from(databaseProps).where(eq(databaseProps.databasePageId, tableId))).filter((p) => !hidden.has(p.id));
 }
 
 /** Checks the fields (and view) belong to the table and fit; returns the date field's name for the default label. */
 async function checkFields(user: CalendarUser, v: { tableId: string; viewId?: string | null; dateFieldId: string; endDateFieldId?: string | null }) {
-  const props = await propsOf(v.tableId);
+  const props = await propsOf(user, v.tableId);
   const date = props.find((p) => p.id === v.dateFieldId);
   if (!date || !isDateField(date)) throw new MeetingError("VALIDATION", "Pick a date field of this table.");
   if (v.endDateFieldId) {
@@ -248,6 +250,7 @@ export async function listDateTables(user: CalendarUser, query?: string): Promis
   const mine = tables.filter((t) => atLeast(levels.get(t.id), "full"));
   if (!mine.length) return [];
   const ids = mine.map((t) => t.id);
+  const hidden = await hiddenPropIds(user);
   const [props, views, counts] = await Promise.all([
     db.select({ id: databaseProps.id, tableId: databaseProps.databasePageId, name: databaseProps.name, type: databaseProps.type, config: databaseProps.config }).from(databaseProps).where(and(inArray(databaseProps.databasePageId, ids), inArray(databaseProps.type, ["date", "formula"]))).orderBy(sql`${databaseProps.position} collate "C"`),
     db.select({ id: databaseViews.id, tableId: databaseViews.databasePageId, name: databaseViews.name, ownerId: databaseViews.ownerId }).from(databaseViews).where(and(inArray(databaseViews.databasePageId, ids), or(isNull(databaseViews.ownerId), eq(databaseViews.ownerId, user.id)))).orderBy(sql`${databaseViews.position} collate "C"`),
@@ -260,7 +263,7 @@ export async function listDateTables(user: CalendarUser, query?: string): Promis
       name: t.title || "Untitled",
       teamspace: t.teamspace,
       rows: count.get(t.id) ?? 0,
-      fields: props.filter((p) => p.tableId === t.id).map((p) => ({ id: p.id, name: p.name, time: fieldShape(p as never).canTime, range: fieldShape(p as never).range, formula: p.type === "formula" })),
+      fields: props.filter((p) => p.tableId === t.id && !hidden.has(p.id)).map((p) => ({ id: p.id, name: p.name, time: fieldShape(p as never).canTime, range: fieldShape(p as never).range, formula: p.type === "formula" })),
       views: views.filter((v) => v.tableId === t.id).map((v) => ({ id: v.id, name: v.name, personal: Boolean(v.ownerId) })),
     }))
     .filter((t) => t.fields.length);

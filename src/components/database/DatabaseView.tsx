@@ -50,6 +50,7 @@ import { PageStats, crumbMeta, headerHoverRow } from "@/components/page-tools/Pa
 import { PageModeProvider, PageModeToggle, usePageMode } from "@/components/page/PageMode";
 import { itemClass, menuClass } from "./AddMenu";
 import { NewRowButton } from "./BulkAddDialog";
+import { ClientViewDialog } from "./ClientViewDialog";
 import { FormsDialog } from "./FormBuilderDialog";
 import { ImportSpreadsheetDialog } from "./ImportSpreadsheetDialog";
 import { RowTemplatesDialog } from "./RowTemplates";
@@ -490,6 +491,7 @@ function DatabaseViewInner({
             />
             </span>
             {lvlRo ? null : <span data-edit-only className="inline-flex"><FormsDialog databaseId={page.id} props={state.props} readOnly={ro} /></span>}
+            {active.id && !active.personal && atLeast(level, "full") ? <span data-edit-only className="inline-flex"><ClientViewDialog viewId={active.id} /></span> : null}
           </span>
             {lvlRo ? null : <span data-edit-only className="inline-flex"><NewRowButton databaseId={page.id} viewId={active.id} viewDefaultId={spec.defaultTemplateId ?? null} onNew={newRow} disabled={adding} canManageTemplates={!locked} /></span>}
           </span>

@@ -10,6 +10,6 @@ export default async function OrgPeoplePage({ searchParams }: { searchParams: Pr
   const user = await orgPageUser("people");
   const [{ tab }, data, invite, ws] = await Promise.all([searchParams, getOrgPeople(user), inviteOptions(user), getWorkspace(user.workspaceId)]);
   // Not OrgPeople's PEOPLE_TABS: values from a "use client" module are references here, not arrays.
-  const open: PeopleTab = tab === "guests" || tab === "teams" ? tab : "members";
+  const open: PeopleTab = tab === "guests" || tab === "teams" || tab === "clients" ? tab : "members";
   return <OrgPeopleWithTransfer key={user.workspaceId} data={data} tab={open} meId={user.id} meRole={user.role} orgName={ws?.name ?? "this organisation"} invite={invite} />;
 }

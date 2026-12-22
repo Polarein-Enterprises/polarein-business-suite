@@ -2,6 +2,7 @@
  * 7.4 T2 against Postgres: getCalendarRange is the caller's own data only. Skipped without DATABASE_URL; run:
  *   pnpm exec tsx --env-file=.env --test src/server/calendar/range.db.test.ts
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { eq, sql } from "drizzle-orm";
@@ -100,7 +101,7 @@ test("getCalendarRange: own events only (Admin too), guest FORBIDDEN, 62 days, d
   } finally {
     await db.execute(sql`delete from meeting_jobs where payload->>'meetingId' in (select id::text from meetings where workspace_id = ${ws.id})`);
     await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
-    await db.execute(sql`delete from audit_log where workspace_id = ${ws.id}`);
+    await purgeAuditLog(db, [ws.id]);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
     await db.execute(sql`delete from calendar_events where workspace_id = ${ws.id}`);

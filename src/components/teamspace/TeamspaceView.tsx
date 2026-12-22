@@ -4,6 +4,8 @@
 import { useId, useMemo, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { addResource, removeResource, updateTeamspace } from "@/server/actions";
 import { setTaskTable } from "@/server/meeting-actions";
+import { setTeamspaceMemberLevel } from "@/server/teamspace-join-actions";
+import { LEVELS, LEVEL_LABEL } from "@/lib/access";
 import type { TeamspaceOverview } from "@/server/pages";
 import { ExpansionProvider, HomeSection, useTree } from "@/components/shell/PageTree";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -41,14 +43,16 @@ const optional = <span className="text-xs font-normal text-ink-3">Optional</span
 const OWNERS_ONLY = "Only teamspace owners and organisation admins can change this.";
 
 /**
- * `tables`: this teamspace's tables, for Progress source "From a table". `canManage`: name and access are the
- * teamspace's settings (owners and organisation admins); members edit the rest.
+ * `tables`: this teamspace's tables, for Progress source "From a table". `canSettings`: name, access and
+ * default access (owners, admins, or a role with manage_teamspace_settings); `canManage`: the task table (owners and admins); members edit the rest.
  */
-export function EditDetails({ ts, tables = [], canManage = true, taskTable = null }: { ts: Ts; tables?: { id: string; title: string }[]; canManage?: boolean; taskTable?: { id: string; source: "mapped" | "detected" } | null }) {
+export function EditDetails({ ts, tables = [], canManage = true, canSettings = canManage, taskTable = null }: { ts: Ts; tables?: { id: string; title: string }[]; canManage?: boolean; canSettings?: boolean; taskTable?: { id: string; source: "mapped" | "detected" } | null }) {
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState(ts.progressTable ?? "");
   // Which table meeting action items land in: the saved choice, else automatic ("" = a table named Tasks, if any).
   const [taskSel, setTaskSel] = useState(taskTable?.source === "mapped" ? taskTable.id : "");
+  // 7.6 AC-3: the default access for members ("" = no cap, today's roles only).
+  const [memberLevel, setMemberLevel] = useState<string>(ts.memberLevel ?? "");
   // Progress is typed by hand only when it comes from neither a table nor Reckon.
   const derived = source ? "From the table" : ts.reckonProject ? "From Reckon" : null;
   const [error, setError] = useState<string>();
@@ -61,7 +65,7 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
     start(async () => {
       const r = await updateTeamspace(ts.id, {
         // Disabled fields aren't submitted: leave name and access alone for non-owners.
-        name: canManage ? s("name") : undefined,
+        name: canSettings ? s("name") : undefined,
         description: s("description"),
         project: s("project"),
         client: s("client"),
@@ -73,12 +77,16 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
         progressTable: source || null,
         startDate: s("startDate") || null,
         targetDate: s("targetDate") || null,
-        visibility: canManage ? (s("visibility") as Ts["visibility"]) : undefined,
+        visibility: canSettings ? (s("visibility") as Ts["visibility"]) : undefined,
         showProgress: f.get("showProgress") === "on",
       });
       if (!r.ok) return setError(r.error);
       if (canManage && taskSel !== (taskTable?.source === "mapped" ? taskTable.id : "")) {
         const t = await setTaskTable(ts.id, taskSel || null);
+        if (!t.ok) return setError(t.error);
+      }
+      if (canSettings && memberLevel !== (ts.memberLevel ?? "")) {
+        const t = await setTeamspaceMemberLevel(ts.id, memberLevel || null);
         if (!t.ok) return setError(t.error);
       }
       setOpen(false);
@@ -92,15 +100,17 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
         setError(undefined);
         setSource(ts.progressTable ?? "");
         setTaskSel(taskTable?.source === "mapped" ? taskTable.id : "");
+        setMemberLevel(ts.memberLevel ?? "");
       }}
       trigger={<Button size="sm">Edit details</Button>}
       title="Edit details"
+      className="max-[767px]:[&_[aria-label=Close]]:size-11"
       footer={
         <>
-          <Button variant="ghost" onClick={() => setOpen(false)}>
+          <Button variant="ghost" className="max-[767px]:h-11" onClick={() => setOpen(false)}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit" form={formId} disabled={pending}>
+          <Button variant="primary" className="max-[767px]:h-11" type="submit" form={formId} disabled={pending}>
             Save
           </Button>
         </>
@@ -109,7 +119,7 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
         {/* The icon is changed by clicking it in the header (TeamspaceIconEditor). */}
         <div className="grid gap-3">
-          <Field label="Name" hint={canManage ? undefined : OWNERS_ONLY}>{(p) => <Input {...p} name="name" defaultValue={ts.name} maxLength={60} required disabled={!canManage} />}</Field>
+          <Field label="Name" hint={canSettings ? undefined : OWNERS_ONLY}>{(p) => <Input {...p} name="name" defaultValue={ts.name} maxLength={60} required disabled={!canSettings} />}</Field>
         </div>
         <Field label={<>Description {optional}</>}>{(p) => <Textarea {...p} name="description" defaultValue={ts.description ?? ""} maxLength={4000} />}</Field>
         <div className="grid gap-3 min-[480px]:grid-cols-2">
@@ -166,8 +176,8 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
             </select>
           )}
         </Field>
-        {canManage ? <TeamspaceDriveFolder teamspaceId={ts.id} name={ts.defaultDriveFolderName} /> : null}
-        <fieldset className="flex flex-col gap-1.5" disabled={!canManage}>
+        {canSettings ? <TeamspaceDriveFolder teamspaceId={ts.id} name={ts.defaultDriveFolderName} /> : null}
+        <fieldset className="flex flex-col gap-1.5" disabled={!canSettings}>
           <legend className="mb-1.5 text-sm font-medium text-ink">Access</legend>
           {(["open", "closed", "private"] as const).map((v) => (
             <label key={v} className="flex h-7 items-center gap-2 text-base text-ink-2">
@@ -175,8 +185,22 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
               {VISIBILITY_LABEL[v]}
             </label>
           ))}
-          {canManage ? null : <p className="text-sm text-ink-3">{OWNERS_ONLY}</p>}
+          {canSettings ? null : <p className="text-sm text-ink-3">{OWNERS_ONLY}</p>}
         </fieldset>
+        {canSettings ? (
+          <Field label="Default access for members">
+            {(p) => (
+              <select {...p} value={memberLevel} onChange={(e) => setMemberLevel(e.target.value)} className={selectClass}>
+                <option value="">Member role as set</option>
+                {LEVELS.filter((l) => l !== "full").map((l) => (
+                  <option key={l} value={l}>
+                    {LEVEL_LABEL[l]}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        ) : null}
         {error ? (
           <p role="alert" className="text-sm text-danger-ink">
             {error}

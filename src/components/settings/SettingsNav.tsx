@@ -26,6 +26,8 @@ type Props = {
   org: { name: string; logoUrl?: string; icon?: string };
   role: OrgRole;
   developer: boolean;
+  /** Pages a Member's custom role opens beyond their built-in list (7.6 AC-20). */
+  extraOrg?: string[];
   children: React.ReactNode;
 };
 
@@ -35,7 +37,7 @@ function useLeave() {
   return () => router.push(sessionStorage.getItem(SETTINGS_FROM) ?? "/");
 }
 
-export function SettingsShell({ me, org, role, developer, children }: Props) {
+export function SettingsShell({ me, org, role, developer, extraOrg = [], children }: Props) {
   const path = usePathname();
   const router = useRouter();
   const leave = useLeave();
@@ -61,7 +63,7 @@ export function SettingsShell({ me, org, role, developer, children }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const orgItems = ORG_SECTIONS.filter(([slug]) => canSeeOrgSection(role, slug));
+  const orgItems = ORG_SECTIONS.filter(([slug]) => canSeeOrgSection(role, slug) || extraOrg.includes(slug));
   const q = query.trim().toLowerCase();
   const hits = q ? searchSettings(q, role) : [];
 

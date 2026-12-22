@@ -8,46 +8,9 @@ import { listAudit, type AuditRow } from "@/server/security-actions";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { selectClass } from "./autosave";
+import { auditLabel } from "@/lib/audit-labels";
 
-const LABELS: Record<string, string> = {
-  "org.general": "Changed general settings",
-  "org.company": "Changed company details",
-  "org.billing": "Changed billing details",
-  "org.member": "Changed a member",
-  "org.invite": "Invited people",
-  "org.team.create": "Created a team",
-  "org.team.update": "Changed a team",
-  "org.team.delete": "Deleted a team",
-  "org.teamspace": "Changed a teamspace",
-  "org.teamspace.default": "Changed a default teamspace",
-  "org.security": "Changed security settings",
-  "org.leave": "Left the organisation",
-  "org.transfer": "Transferred ownership",
-  "org.delete": "Scheduled the organisation for deletion",
-  "org.delete.cancel": "Cancelled the deletion",
-  "org.restore": "Restored the organisation",
-  "email.settings": "Changed email settings",
-  "workspace.settings": "Changed organisation defaults",
-  "share.add": "Shared a page",
-  "share.change": "Changed someone's access",
-  "share.remove": "Removed someone's access",
-  "access.restrict": "Restricted a page",
-  "access.inherit": "Made a page inherit access",
-  "link.create": "Created a public link",
-  "link.change": "Changed a public link",
-  "link.revoke": "Turned off a public link",
-  "visitor.comment": "Visitor commented",
-  "form.create": "Created a form",
-  "form.update": "Changed a form",
-  "form.delete": "Deleted a form",
-  "form.submit": "Form response",
-  "account.profile": "Changed account details",
-  "account.photo": "Changed profile photo",
-  "account.session.revoke": "Logged out a session",
-  "table.export": "Exported a table",
-  "table.import": "Imported into a table",
-};
-const label = (a: string) => LABELS[a] ?? a;
+const label = auditLabel;
 const th = "h-8 px-2 text-left text-xs font-medium text-ink-3";
 const exact = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
@@ -58,13 +21,26 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
   const [next, setNext] = useState(first.next);
   const [actorId, setActorId] = useState("");
   const [action, setAction] = useState("");
+  const [target, setTarget] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
 
-  const load = (f: { actorId: string; action: string }, cursor: Page["next"], append: boolean) =>
+  type F = { actorId: string; action: string; target: string; from: string; to: string };
+  const cur: F = { actorId, action, target, from, to };
+  // Dates are local days: from the start of the first day to the start of the day after the last.
+  const body = (f: F) => ({
+    actorId: f.actorId || null,
+    action: f.action || null,
+    target: f.target.trim() || null,
+    from: f.from ? new Date(`${f.from}T00:00:00`).toISOString() : null,
+    to: f.to ? new Date(new Date(`${f.to}T00:00:00`).getTime() + 86_400_000).toISOString() : null,
+  });
+  const load = (f: F, cursor: Page["next"], append: boolean) =>
     start(async () => {
       try {
-        const r = await listAudit({ actorId: f.actorId || null, action: f.action || null, cursor });
+        const r = await listAudit({ ...body(f), cursor });
         setRows((old) => (append ? [...old, ...r.rows] : r.rows));
         setNext(r.next);
         setError(undefined);
@@ -72,18 +48,22 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
         setError("Couldn't load the log. Check your connection and try again.");
       }
     });
-  const filter = (f: { actorId: string; action: string }) => {
+  const filter = (f: F) => {
     setActorId(f.actorId);
     setAction(f.action);
+    setTarget(f.target);
+    setFrom(f.from);
+    setTo(f.to);
     load(f, null, false);
   };
-  const filtered = Boolean(actorId || action);
+  const filtered = Boolean(actorId || action || target || from || to);
+  const csv = new URLSearchParams(Object.entries(body(cur)).flatMap(([k, v]) => (v ? [[k, v]] : []))).toString();
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-ink-3">Changes to the organisation, sharing and public links, newest first. Only owners and admins see this.</p>
       <div className="flex flex-wrap gap-2">
-        <select aria-label="Filter by person" value={actorId} onChange={(e) => filter({ actorId: e.target.value, action })} className={cx(selectClass, "w-auto")}>
+        <select aria-label="Filter by person" value={actorId} onChange={(e) => filter({ ...cur, actorId: e.target.value })} className={cx(selectClass, "w-auto")}>
           <option value="">Everyone</option>
           {filters.people.map((p) => (
             <option key={p.id} value={p.id}>
@@ -91,7 +71,7 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
             </option>
           ))}
         </select>
-        <select aria-label="Filter by action" value={action} onChange={(e) => filter({ actorId, action: e.target.value })} className={cx(selectClass, "w-auto")}>
+        <select aria-label="Filter by action" value={action} onChange={(e) => filter({ ...cur, action: e.target.value })} className={cx(selectClass, "w-auto")}>
           <option value="">All actions</option>
           {filters.actions.map((a) => (
             <option key={a} value={a}>
@@ -99,11 +79,17 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
             </option>
           ))}
         </select>
+        <input type="search" aria-label="Filter by target" placeholder="Target" maxLength={80} value={target} onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => e.key === "Enter" && filter(cur)} className={cx(selectClass, "w-40")} />
+        <label className="flex items-center gap-1.5 text-sm text-ink-3">From <input type="date" aria-label="From date" value={from} max={to || undefined} onChange={(e) => filter({ ...cur, from: e.target.value })} className={cx(selectClass, "w-auto")} /></label>
+        <label className="flex items-center gap-1.5 text-sm text-ink-3">To <input type="date" aria-label="To date" value={to} min={from || undefined} onChange={(e) => filter({ ...cur, to: e.target.value })} className={cx(selectClass, "w-auto")} /></label>
         {filtered ? (
-          <Button variant="ghost" size="sm" onClick={() => filter({ actorId: "", action: "" })}>
+          <Button variant="ghost" size="sm" onClick={() => filter({ actorId: "", action: "", target: "", from: "", to: "" })}>
             Clear filters
           </Button>
         ) : null}
+        <a href={`/api/organisation/audit/export${csv ? `?${csv}` : ""}`} download className="inline-flex min-h-11 items-center rounded-md border border-line px-3 text-sm text-ink hover:bg-hover md:min-h-8">
+          Download CSV
+        </a>
       </div>
       {error ? (
         <p role="alert" className="text-sm text-danger-ink">
@@ -113,8 +99,8 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
 
       {rows.length ? (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] border-collapse text-sm" aria-busy={pending || undefined}>
-            <thead>
+          <table className="w-full min-w-[640px] border-collapse text-sm max-[767px]:block max-[767px]:min-w-0" aria-busy={pending || undefined}>
+            <thead className="max-[767px]:hidden">
               <tr className="border-b border-line">
                 <th scope="col" className={cx(th, "w-32")}>When</th>
                 <th scope="col" className={cx(th, "w-40")}>Who</th>
@@ -122,7 +108,7 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
                 <th scope="col" className={th}>Detail</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-[767px]:block">
               {rows.map((r) => (
                 <Row key={r.id} r={r} />
               ))}
@@ -134,7 +120,7 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
       )}
       {next ? (
         <div>
-          <Button size="sm" disabled={pending} onClick={() => load({ actorId, action }, next, true)}>
+          <Button size="sm" className="max-[767px]:h-11" disabled={pending} onClick={() => load(cur, next, true)}>
             {pending ? "Loading…" : "Load more"}
           </Button>
         </div>
@@ -146,14 +132,14 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
 function Row({ r }: { r: AuditRow }) {
   const detail = Object.keys(r.detail).length ? JSON.stringify(r.detail, null, 2) : null;
   return (
-    <tr className="border-b border-line-faint align-top">
-      <td className="px-2 py-2 whitespace-nowrap text-ink-2">
+    <tr className="border-b border-line-faint align-top max-[767px]:block max-[767px]:py-2">
+      <td className="px-2 py-2 whitespace-nowrap text-ink-2 max-[767px]:block max-[767px]:py-0.5 max-[767px]:text-xs">
         <time dateTime={r.at} title={exact(r.at)} suppressHydrationWarning>
           {timeAgo(new Date(r.at))}
         </time>
       </td>
-      <td className="truncate px-2 py-2 text-ink">{r.actor ?? <span className="text-ink-3">{r.action === "visitor.comment" || r.action === "form.submit" ? "Visitor" : "Someone"}</span>}</td>
-      <td className="px-2 py-2 text-ink">
+      <td className="truncate px-2 py-2 text-ink max-[767px]:block max-[767px]:py-0.5">{r.actor ?? <span className="text-ink-3">{r.action === "visitor.comment" || r.action === "form.submit" ? "Visitor" : "Someone"}</span>}</td>
+      <td className="px-2 py-2 text-ink max-[767px]:block max-[767px]:py-0.5">
         {label(r.action)}
         {r.page ? (
           <>
@@ -162,9 +148,11 @@ function Row({ r }: { r: AuditRow }) {
               {r.page.title}
             </Link>
           </>
+        ) : r.targetLabel ? (
+          <> · <span className="text-ink-2">{r.targetLabel}</span></>
         ) : null}
       </td>
-      <td className="px-2 py-2">
+      <td className="px-2 py-2 max-[767px]:block max-[767px]:py-0.5">
         {detail ? (
           <details>
             <summary className="cursor-pointer text-ink-3 hover:text-ink">Show</summary>

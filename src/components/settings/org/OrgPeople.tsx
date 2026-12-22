@@ -13,14 +13,15 @@ import { IconPlus, IconSearch } from "@/components/ui/icons";
 import type { OrgRole } from "@/lib/org";
 import type { InviteOptions, OrgPeople as People, OrgPerson } from "@/server/org";
 import { InviteDialog } from "./InviteDialog";
+import { OrgClients } from "./OrgClients";
 import { OrgMembers } from "./OrgMembers";
 import { OrgTeams } from "./OrgTeams";
 
-export const PEOPLE_TABS = ["members", "guests", "teams"] as const;
+export const PEOPLE_TABS = ["members", "guests", "clients", "teams"] as const;
 export type PeopleTab = (typeof PEOPLE_TABS)[number];
-const LABEL: Record<PeopleTab, string> = { members: "Members", guests: "Guests", teams: "Teams" };
+const LABEL: Record<PeopleTab, string> = { members: "Members", guests: "Guests", clients: "Guests", teams: "Teams" };
 const tabClass =
-  "-mb-px flex h-9 items-center gap-1.5 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=active]:border-accent data-[state=active]:text-ink";
+  "-mb-px flex h-9 max-[767px]:h-11 items-center gap-1.5 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=active]:border-accent data-[state=active]:text-ink";
 
 export function OrgPeople({
   data,
@@ -50,7 +51,7 @@ export function OrgPeople({
     url.searchParams.set("tab", t);
     window.history.replaceState(null, "", url);
   };
-  const count: Record<PeopleTab, number> = {
+  const count: Partial<Record<PeopleTab, number>> = {
     members: data.people.filter((p) => p.role !== "guest" && p.active).length,
     guests: data.people.filter((p) => p.role === "guest").length,
     teams: data.teams.length,
@@ -61,9 +62,9 @@ export function OrgPeople({
     <Tabs.Root value={tab} onValueChange={choose} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2 border-b border-line">
         <Tabs.List aria-label="People" className="flex gap-4">
-          {PEOPLE_TABS.map((t) => (
+          {PEOPLE_TABS.filter((t) => (t === "clients" ? data.canManage : t !== "guests" || !data.canManage)).map((t) => (
             <Tabs.Trigger key={t} value={t} className={tabClass}>
-              {LABEL[t]} <span className="num font-normal text-ink-3">{count[t]}</span>
+              {LABEL[t]} {count[t] === undefined ? null : <span className="num font-normal text-ink-3">{count[t]}</span>}
             </Tabs.Trigger>
           ))}
         </Tabs.List>
@@ -87,8 +88,13 @@ export function OrgPeople({
       <Tabs.Content value="guests" className="outline-none">
         <OrgMembers {...list} guests />
       </Tabs.Content>
+      {data.canManage ? (
+        <Tabs.Content value="clients" className="outline-none">
+          <OrgClients query={q} />
+        </Tabs.Content>
+      ) : null}
       <Tabs.Content value="teams" className="outline-none">
-        <OrgTeams teams={data.teams} people={data.people} canManage={data.canManage} query={q} />
+        <OrgTeams teams={data.teams} people={data.people} canManage={data.canManageTeams} query={q} />
       </Tabs.Content>
 
       {invite.canInvite ? <InviteDialog open={inviting} onOpenChange={setInviting} options={invite} /> : null}

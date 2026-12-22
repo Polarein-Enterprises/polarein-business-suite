@@ -3,6 +3,7 @@
  * A local fake answers the model call; MEETINGS_JOBS_WORKSPACE keeps jobs of real meetings out. Run alone:
  * pnpm exec tsx --env-file=.env --test src/server/meetings/shortstop.db.test.ts
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -64,7 +65,7 @@ test("stop with no speech makes no AI call; real speech still does", { skip, tim
     const w = ws.id;
     await db.execute(sql`delete from meeting_jobs where payload->>'recordingId' in (select r.id::text from recordings r join meetings m on m.id = r.meeting_id where m.workspace_id = ${w}) or payload->>'meetingId' in (select id::text from meetings where workspace_id = ${w}) or payload->>'summaryId' in (select s.id::text from meeting_summaries s join meetings m on m.id = s.meeting_id where m.workspace_id = ${w})`);
     await db.execute(sql`delete from notifications where workspace_id = ${w}`);
-    await db.execute(sql`delete from audit_log where workspace_id = ${w}`);
+    await purgeAuditLog(db, [w]);
     await db.execute(sql`delete from meeting_action_items where meeting_id in (select id from meetings where workspace_id = ${w})`);
     await db.execute(sql`delete from pages where workspace_id = ${w} and parent_id is not null`);
     await db.execute(sql`delete from pages where workspace_id = ${w}`);

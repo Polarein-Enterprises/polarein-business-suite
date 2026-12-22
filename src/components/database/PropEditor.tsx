@@ -14,6 +14,7 @@ import { IconClose, IconPencil, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { CELL_REGISTRY, colorOptions, control, Row } from "./cell-registry";
 import { FormulaEditor } from "./FormulaEditor";
+import { HideFromRow } from "./HideFromRow";
 import { createdText, useLibrary } from "./option-library";
 
 /** The table around the column being edited, for the formula editor's suggestions and row preview. Views provide it. */
@@ -35,7 +36,7 @@ export function PropEditor({ prop, className, open: openProp, onOpenChange }: { 
       </button>
     ) : undefined;
   return (
-    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} title="Edit property" description={`${REGISTRY[prop.type].label} property`}>
+    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} className="max-[767px]:[&_[aria-label=Close]]:size-11" title="Edit property" description={`${REGISTRY[prop.type].label} property`}>
       {open ? <Body prop={prop} close={() => setOpen(false)} /> : null}
     </Dialog>
   );
@@ -132,6 +133,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         <Row label="Description">
           {(id) => <input id={id} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} placeholder="Shown when someone hovers the column" className={control} />}
         </Row>
+        <HideFromRow propId={prop.id} />
       </div>
       {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} props={table?.props} people={table?.people} /></div> : null}
       {rollupChanged && exposed !== null ? (
@@ -208,10 +210,10 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         </div>
       ) : null}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" onClick={close}>
+        <Button type="button" variant="ghost" className="max-[767px]:h-11" onClick={close}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={saving || !name.trim() || formulaError || needsAck}>
+        <Button type="submit" variant="primary" className="max-[767px]:h-11" disabled={saving || !name.trim() || formulaError || needsAck}>
           {saving ? "Saving…" : "Save"}
         </Button>
       </div>

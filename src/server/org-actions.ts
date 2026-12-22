@@ -5,19 +5,21 @@
  */
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
-import { ORG_ROLES, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org";
+import { canManageOrg, ORG_ROLES, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org";
 import { MAX_INVITES, type InviteResult } from "@/lib/org-invite";
 import { readSecurity } from "@/lib/org-security";
 import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { normalizeEmail } from "@/lib/auth";
 import { issueSignInLink, type SignInLinkResult } from "./sign-in-link";
 import { db, schema } from "./db";
-import { inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
-import { audit, requireAdmin, run } from "./org-run";
+import { GUEST_IN_MEMBERS_TEAM, inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
+import { audit, requireAdmin, requireCapability, run } from "./org-run";
+import { writeAudit } from "./audit";
 import { AppError } from "./pages";
 import { getCurrentUser } from "./session";
+import { handleUserRemoved } from "./user-removed";
 
-const { users, workspaces, teams, teamMembers, teamspaces, auditLog } = schema;
+const { users, workspaces, teams, teamMembers, teamspaces, auditLog, pageShares } = schema;
 export type { OrgResult } from "./org-run";
 
 /* Members ------------------------------------------------------------------------------------------------------ */
@@ -77,7 +79,7 @@ async function changeMember(userId: string, change: Change) {
   const id = z.uuid().parse(userId);
   await db.transaction(async (tx) => {
     const rows = await tx
-      .select({ id: users.id, role: users.role, active: users.active })
+      .select({ id: users.id, role: users.role, active: users.active, name: users.name })
       .from(users)
       .where(and(eq(users.workspaceId, user.workspaceId), isNull(users.removedAt)))
       .for("update");
@@ -96,11 +98,20 @@ async function changeMember(userId: string, change: Change) {
       await tx.update(users).set({ active: false, removedAt: new Date() }).where(eq(users.id, id));
       await tx.delete(teamMembers).where(eq(teamMembers.userId, id));
       await tx.execute(sql`delete from teamspace_members m where m.user_id = ${id} and not (m.role = 'owner' and (select count(*) from teamspace_members o where o.teamspace_id = m.teamspace_id and o.role = 'owner') = 1)`);
-    } else await tx.update(users).set({ role: change }).where(eq(users.id, id));
+    } else await tx.update(users).set({ role: change, customRoleId: null }).where(eq(users.id, id)); // a custom role is for Members only
+    // A new guest leaves every members team: a team share would otherwise keep reaching them at the team's level, not the guest cap.
+    if (change === "guest" && target.role !== "guest") {
+      const left = await tx.delete(teamMembers).where(and(eq(teamMembers.userId, id), inArray(teamMembers.teamId, tx.select({ id: teams.id }).from(teams).where(and(eq(teams.workspaceId, user.workspaceId), eq(teams.kind, "members")))))).returning({ teamId: teamMembers.teamId });
+      if (left.length) await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: "org.member.teams_left", targetType: "user", targetId: id, targetLabel: target.name, detail: { teams: left.length } });
+    }
     // Reactivated, or a guest made a member: into every default teamspace (joinDefaultTeamspaces skips guests).
     if (change === "activate" || (target.role === "guest" && change !== "guest")) await joinDefaultTeamspaces(user.workspaceId, [id], tx);
     await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "org.member", detail: { userId: id, change } });
+    // 7.6 AC-17: the PRD's own line, with names copied so it still reads after the person is gone.
+    if (change === "remove" || change === "deactivate") await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: change === "remove" ? "user.removed" : "user.deactivated", targetType: "user", targetId: id, targetLabel: target.name });
   });
+  // 7.6 AC-15: after the commit, so the collab recheck sees it: revoke their Google connection and close their open sockets.
+  if (change === "remove" || change === "deactivate") await handleUserRemoved(user.workspaceId, id);
 }
 
 export async function setMemberRole(userId: string, next: OrgRole) {
@@ -129,14 +140,22 @@ const teamSchema = z.object({
 /** Creates or edits a team and replaces its members. The lead and members must be people in this organisation. */
 export async function saveTeam(input: z.input<typeof teamSchema>) {
   return run(async () => {
-    const user = await requireAdmin();
+    const user = await requireCapability("manage_teams");
     const v = teamSchema.parse(input);
     const ids = [...new Set([...v.memberIds, ...(v.leadUserId ? [v.leadUserId] : [])])];
+    let guests: string[] = [];
     if (ids.length) {
-      const found = await db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, user.workspaceId), isNull(users.removedAt), inArray(users.id, ids)));
+      const found = await db.select({ id: users.id, role: users.role }).from(users).where(and(eq(users.workspaceId, user.workspaceId), isNull(users.removedAt), inArray(users.id, ids)));
       if (found.length !== ids.length) throw new AppError("VALIDATION", "Pick people from this organisation.");
+      guests = found.filter((f) => f.role === "guest").map((f) => f.id);
     }
     await db.transaction(async (tx) => {
+      // A guest or client can't be newly added to a members group. People already in it stay (existing rows are left alone).
+      if (guests.length) {
+        const [cur] = v.id ? await tx.select({ kind: teams.kind }).from(teams).where(and(eq(teams.id, v.id), eq(teams.workspaceId, user.workspaceId))) : [{ kind: "members" as const }];
+        const had = v.id ? new Set((await tx.select({ id: teamMembers.userId }).from(teamMembers).where(eq(teamMembers.teamId, v.id))).map((r) => r.id)) : new Set<string>();
+        if (cur?.kind === "members" && guests.some((g) => !had.has(g))) throw new AppError("VALIDATION", GUEST_IN_MEMBERS_TEAM);
+      }
       const taken = await tx.select({ id: teams.id }).from(teams).where(and(eq(teams.workspaceId, user.workspaceId), sql`lower(${teams.name}) = lower(${v.name})`, v.id ? ne(teams.id, v.id) : undefined));
       if (taken.length) throw new AppError("CONFLICT", "A team with this name already exists.");
       const values = { name: v.name, description: v.description, leadUserId: v.leadUserId, color: v.color, emoji: v.emoji };
@@ -144,6 +163,12 @@ export async function saveTeam(input: z.input<typeof teamSchema>) {
       if (teamId) {
         const [t] = await tx.update(teams).set(values).where(and(eq(teams.id, teamId), eq(teams.workspaceId, user.workspaceId))).returning({ id: teams.id });
         if (!t) throw new AppError("NOT_FOUND", "This team doesn't exist any more.");
+        // A team that holds an Edit or Full page share carries that access to its members: only an owner or admin changes who is in it (else manage_teams could add oneself).
+        const cur = (await tx.select({ id: teamMembers.userId }).from(teamMembers).where(eq(teamMembers.teamId, teamId))).map((r) => r.id);
+        if (!canManageOrg(user.role) && (cur.length !== ids.length || ids.some((i) => !cur.includes(i)))) {
+          const [grant] = await tx.select({ id: pageShares.id }).from(pageShares).where(and(eq(pageShares.teamId, teamId), inArray(pageShares.level, ["edit", "full"]))).limit(1);
+          if (grant) throw new AppError("FORBIDDEN", "This team has access to pages. Only organisation owners and admins can change who is in it.");
+        }
         await tx.delete(teamMembers).where(eq(teamMembers.teamId, teamId));
       } else [{ id: teamId }] = await tx.insert(teams).values({ ...values, workspaceId: user.workspaceId }).returning({ id: teams.id });
       if (ids.length) await tx.insert(teamMembers).values(ids.map((userId) => ({ teamId: teamId!, userId })));
@@ -155,7 +180,7 @@ export async function saveTeam(input: z.input<typeof teamSchema>) {
 /** Deletes a team (its memberships go with it; the people stay). */
 export async function deleteTeam(teamId: string) {
   return run(async () => {
-    const user = await requireAdmin();
+    const user = await requireCapability("manage_teams");
     const [t] = await db.delete(teams).where(and(eq(teams.id, z.uuid().parse(teamId)), eq(teams.workspaceId, user.workspaceId))).returning({ name: teams.name });
     if (!t) throw new AppError("NOT_FOUND", "This team doesn't exist any more.");
     await audit(user, "org.team.delete", { name: t.name });

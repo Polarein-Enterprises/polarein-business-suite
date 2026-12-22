@@ -7,15 +7,15 @@ import { z } from "zod";
 import { contentDisposition, isInline } from "@/lib/files";
 import { db, schema } from "@/server/db";
 import { openFile } from "@/server/files";
-import { liveLink } from "@/server/public-share";
+import { ipAllowed, linkAllowed, liveLink } from "@/server/public-share";
 
-const notFound = () => new Response("Not found", { status: 404, headers: { "X-Robots-Tag": "noindex, nofollow" } });
+const notFound = () => new Response("Not found", { status: 404, headers: { "X-Robots-Tag": "noindex, nofollow", "Cache-Control": "private, no-store" } });
 
 export async function GET(_request: Request, ctx: RouteContext<"/s/[token]/f/[id]">) {
   const { token, id } = await ctx.params;
-  if (!z.uuid().safeParse(id).success) return notFound();
-  const link = await liveLink(null, token);
-  if (!link) return notFound();
+  if (!(await ipAllowed("file"))) return notFound();
+  const link = await liveLink(null, /^[A-Za-z0-9_-]{16,64}$/.test(token) ? token : "");
+  if (!link || !z.uuid().safeParse(id).success || !(await linkAllowed(link.id, "file"))) return notFound();
   const [file] = await db.select().from(schema.files).where(and(eq(schema.files.id, id), eq(schema.files.pageId, link.pageId)));
   if (file?.storage === "drive") return notFound(); // a public link has no signed-in Google token: never Drive bytes (7.5)
   const stored = file ? await openFile(file.storageKey) : null;

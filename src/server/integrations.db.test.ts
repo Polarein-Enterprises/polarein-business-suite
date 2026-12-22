@@ -3,11 +3,16 @@
  * provider selection and the adapters against a stub fetch (no real provider is ever called). Skipped without DATABASE_URL;
  * run: pnpm tsx --env-file=.env --test src/server/integrations.db.test.ts
  */
+import { purgeAuditLog } from "./test-support/purge-audit";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { eq, inArray } from "drizzle-orm";
+
+// These tests describe a server with no Google keys of its own; the real .env now holds PBS's Google client (22 Dec 2026).
+delete process.env.GOOGLE_CLIENT_ID;
+delete process.env.GOOGLE_CLIENT_SECRET;
 
 const skip = !process.env.DATABASE_URL;
 const SECRET = "test-not-real-abcdef123456";
@@ -157,7 +162,8 @@ test("keys: sealed, masked, env fallback, wrong APP_SECRET, harmless test, adapt
     const { sql } = await import("drizzle-orm");
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
     await db.execute(sql`delete from meeting_jobs where payload->>'meetingId' in (select id::text from meetings where workspace_id = ${ws.id})`);
-    for (const t of ["notifications", "audit_log"]) await db.execute(sql.raw(`delete from ${t} where workspace_id = '${ws.id}'`));
+    await db.execute(sql.raw(`delete from notifications where workspace_id = '${ws.id}'`));
+    await purgeAuditLog(db, [ws.id]);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
     await db.execute(sql`delete from meeting_templates where workspace_id = ${ws.id}`);
     if (ids.length) await db.delete(users).where(inArray(users.id, ids));

@@ -86,7 +86,7 @@ export function PageMenuItems({ P, node, fav, onRename, onIcon, onMove }: { P: P
   );
 }
 
-export type TeamspaceMenuInfo = { id: string; name: string; canManage: boolean };
+export type TeamspaceMenuInfo = { id: string; name: string; canManageSettings: boolean; canManagePeople: boolean };
 
 /** `showProgress` adds the "Progress bar" toggle (it lived in the "+" menu until "+" became the new-item chooser). */
 export function TeamspaceMenuItems({ P, ts, isAdmin, href, showProgress, onRename, onIcon, onLeave, onArchive }: { P: Prim; ts: TeamspaceMenuInfo; isAdmin: boolean; href?: string; showProgress?: boolean; onRename: () => void; onIcon: () => void; onLeave: () => void; onArchive: () => void }) {
@@ -98,7 +98,7 @@ export function TeamspaceMenuItems({ P, ts, isAdmin, href, showProgress, onRenam
           <IconArrowUpRight size={15} /> Open teamspace page
         </P.Item>
       ) : null}
-      {ts.canManage ? (
+      {ts.canManageSettings ? (
         <>
           <P.Item className={itemClass} onSelect={onRename}>
             <IconPencil size={15} /> Rename <Hint>F2</Hint>
@@ -114,7 +114,7 @@ export function TeamspaceMenuItems({ P, ts, isAdmin, href, showProgress, onRenam
       <P.Item className={itemClass} onSelect={() => copy(`/t/${ts.id}`)}>
         <IconLink size={15} /> Copy link
       </P.Item>
-      {ts.canManage ? (
+      {ts.canManagePeople ? (
         <P.Item className={itemClass} onSelect={() => router.push(`/t/${ts.id}`)}>
           <IconUserPlus size={15} /> Add members
         </P.Item>

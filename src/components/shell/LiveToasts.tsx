@@ -91,7 +91,7 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
                 onClick={() => {
                   dismiss(i.id);
                   void setNotificationsRead([i.id], true);
-                  router.push(`/p/${i.pageId}${i.detail?.blockId ? `#${i.detail.blockId}` : ""}`);
+                  router.push(i.pageId ? `/p/${i.pageId}${i.detail?.blockId ? `#${i.detail.blockId}` : ""}` : "/inbox");
                 }}
               >
                 Open

@@ -225,7 +225,7 @@ export type AccessRequestResult = { already: boolean; to: string | null; googleU
  */
 export async function requestDriveAccess(user: LinkUser, pageId: string, linkId: string, message: string | null, deps: DriveDeps = {}, now = new Date()): Promise<AccessRequestResult> {
   if (user.role === "guest") throw new DriveError("FORBIDDEN", "Google Drive isn't available to guests.");
-  const { requirePage, pageAccess } = await import("../pages");
+  const { requirePage } = await import("../pages");
   const page = await requirePage(user as never, pageId, "view");
   const [link] = (await linkIdsOnPage(user, pageId, [linkId])).length ? await db.select().from(links).where(and(eq(links.id, linkId), eq(links.workspaceId, user.workspaceId))) : [];
   if (!link) throw new DriveError("NOT_FOUND", "That file isn't linked here.");
@@ -242,8 +242,9 @@ export async function requestDriveAccess(user: LinkUser, pageId: string, linkId:
   const [linkerRow] = await db.select().from(users).where(and(eq(users.id, link.firstLinkedBy), eq(users.active, true), isNull(users.removedAt)));
   // A linker who can no longer open the page is treated like one who has left: the page's owner is told instead.
   const linker = linkerRow && (await requirePage(linkerRow, pageId, "view").then(() => true, () => false)) ? linkerRow : null;
-  const owner = linker ? null : (await pageAccess(user as never, pageId))?.ownerId;
-  const notified = linker?.id ?? owner ?? null;
+  const { listPageOwners } = await import("../access-summary");
+  const owner = linker ? null : ((await listPageOwners(user as never, pageId).catch(() => []))[0]?.id ?? null);
+  const notified = linker?.id ?? owner;
   const [req] = await db.insert(requests).values({ linkId, pageId: page.id, requesterUserId: user.id, notifiedUserId: notified, message: message?.trim().slice(0, 300) || null, status: linker ? "sent" : "no_recipient" }).returning();
   if (notified && notified !== user.id)
     await db.insert(notifications).values({ workspaceId: user.workspaceId, userId: notified, actorId: user.id, pageId: page.id, kind: "drive_access_request", sourceId: `drive-request:${req.id}`, detail: { subject: `${await nameOf(user.id)} wants to open ${link.name}`, message: req.message ?? "Open the file in Google and share it there.", label: "Google Drive", href: `/p/${page.id}` } as never }).onConflictDoNothing();

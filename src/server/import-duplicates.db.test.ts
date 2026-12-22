@@ -3,6 +3,7 @@
  * pnpm exec tsx --env-file=.env --test src/server/import-duplicates.db.test.ts): a file whose rows already exist is
  * detected (case and whitespace ignored) and merged, skipped or kept as a whole. Uses its own workspace, deleted at the end.
  */
+import { purgeAuditLog } from "./test-support/purge-audit";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
@@ -63,7 +64,7 @@ test("against the database: re-import detects duplicates, then merge / skip / ke
     assert.equal(kept.inserted, 2);
     assert.equal((await rows()).length, 4);
   } finally {
-    await db.delete(auditLog).where(eq(auditLog.workspaceId, ws.id));
+    await purgeAuditLog(db, [ws.id]);
     const ids = (await db.select({ id: pages.id }).from(pages).where(eq(pages.workspaceId, ws.id))).map((r) => r.id);
     if (ids.length) {
       await db.update(pages).set({ parentId: null }).where(eq(pages.workspaceId, ws.id));

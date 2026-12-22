@@ -4,6 +4,7 @@
  * Every provider call goes to a stub fetch; no key is real. Skipped without DATABASE_URL; run:
  *   pnpm tsx --env-file=.env --test src/server/meetings/providers.db.test.ts
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -175,7 +176,8 @@ test("providers: jitsi, webex, zoom, other, switch, settings, options and repeat
     globalThis.fetch = realFetch;
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
     await db.execute(sql`delete from meeting_jobs where payload->>'meetingId' in (select id::text from meetings where workspace_id = ${ws.id})`);
-    for (const t of ["notifications", "audit_log"]) await db.execute(sql.raw(`delete from ${t} where workspace_id = '${ws.id}'`));
+    await db.execute(sql.raw(`delete from notifications where workspace_id = '${ws.id}'`));
+    await purgeAuditLog(db, [ws.id]);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
     await db.execute(sql`delete from meeting_templates where workspace_id = ${ws.id}`);
     if (ids.length) await db.delete(users).where(inArray(users.id, ids));

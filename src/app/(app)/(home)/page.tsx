@@ -1,3 +1,7 @@
+import { redirect } from "next/navigation";
+import { ClientHome } from "@/components/workspace/ClientHome";
+import { isClient } from "@/lib/access";
+import { listClientNav } from "@/server/client-shell";
 import { Home } from "@/components/workspace/Home";
 import { LAYOUT_KEY, readLayout, resolveLayout } from "@/lib/home-layout";
 import { getCurrentUser, getWorkspace } from "@/server/session";
@@ -13,6 +17,12 @@ export async function generateMetadata() {
 export default async function WorkspacePage() {
   const user = await getCurrentUser();
   const ws = await getWorkspace(user.workspaceId);
+  // 7.6 AC-14: a client's home is only what is shared with them; with exactly one page and no table, that page opens at once.
+  if (isClient(user)) {
+    const nav = await listClientNav(user);
+    if (nav.pages.length === 1 && !nav.views.length) redirect(`/p/${nav.pages[0].id}`);
+    return <ClientHome name={ws?.name ?? "Workspace"} nav={nav} />;
+  }
   const { layout, from } = resolveLayout(user.settings?.[LAYOUT_KEY], ws?.settings?.[LAYOUT_KEY]);
   const shows = (t: string) => layout.widgets.some((w) => w.type === t && !w.hidden);
   const needShared = shows("shared");

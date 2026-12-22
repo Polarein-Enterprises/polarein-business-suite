@@ -3,6 +3,7 @@
  * pnpm exec tsx --env-file=.env --test src/server/authz-hardening.db.test.ts). Own workspaces "ZZ authz", deleted at the end.
  * Each block is an attack that used to work and the legitimate path beside it. Same stubbing as sharing-review.db.test.ts.
  */
+import { purgeAuditLog } from "./test-support/purge-audit";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
@@ -43,13 +44,13 @@ test("authz hardening: guests in teamspaces, removed people, restricted titles, 
     // F3: a guest put in a teamspace never gets more than the client maximum, and never Full.
     await join(guest, "member");
     me = guest;
-    assert.equal((await pagesMod.pageAccess(guest, open.id))?.level, "comment", "member role is capped at Can comment");
+    assert.equal((await pagesMod.pageAccess(guest, open.id))?.level ?? null, null, "Aman 22 Dec: guest = client: a teamspace gives a guest nothing (was: capped at Can comment)");
     await db.update(teamspaceMembers).set({ role: "owner" }).where(eq(teamspaceMembers.userId, guest.id));
-    assert.equal((await pagesMod.pageAccess(guest, open.id))?.level, "comment", "an owner row is capped too");
+    assert.equal((await pagesMod.pageAccess(guest, open.id))?.level ?? null, null, "Aman 22 Dec: guest = client: an owner row gives nothing either");
     assert.equal((await pagesMod.pageAccess(guest, secret.id))?.level ?? null, null, "and Full no longer keeps restricted pages open");
     await assert.rejects(pagesMod.requireTeamspace(guest, ts.id, "edit"), /view this teamspace but not edit/);
     await db.update(workspaces).set({ settings: { "org.security": { clientMaxLevel: "edit" } } }).where(eq(workspaces.id, ws.id));
-    assert.equal((await pagesMod.pageAccess(guest, open.id))?.level, "edit", "the organisation may let clients edit");
+    assert.equal((await pagesMod.pageAccess(guest, open.id))?.level ?? null, null, "Aman 22 Dec: guest = client: even with the client maximum at edit, a teamspace gives a guest nothing");
     await db.update(workspaces).set({ settings: { "org.security": { clientMaxLevel: "comment", membersShareWithClients: false } } }).where(eq(workspaces.id, ws.id));
     await db.update(teamspaceMembers).set({ role: "member" }).where(eq(teamspaceMembers.userId, guest.id));
     const actions = load<typeof import("./actions")>("actions");
@@ -142,11 +143,12 @@ test("authz hardening: guests in teamspaces, removed people, restricted titles, 
     await join(guest, "member");
     me = guest;
     const gctx = await send.getSendContext({ pageId: page.id });
-    assert.ok(gctx.ok && gctx.data.people.filter((p) => p.id !== guest.id).every((p) => p.email === ""), "a guest gets names, not emails");
+    // Aman 22 Dec: guest = client. A guest in a teamspace can't open its pages, and a client sends nothing at all (was: names, not emails).
+    assert.equal(gctx.ok, false, "a guest sends nothing");
     const out = await send.sendItem({ target: { pageId: page.id }, to: ["somebody@elsewhere.example"], access: "link", via: "mail" });
-    assert.deepEqual([out.ok, (out as { error?: string }).error], [false, "Guests can send only to people in this organisation."]);
+    assert.equal(out.ok, false);
     const st = await share.getShareState(page.id);
-    assert.ok(st.ok && st.data.people.length === 0 && st.data.teamspaces.length === 0, "someone who can't share doesn't get the directory");
+    assert.ok(!st.ok || (st.data.people.length === 0 && st.data.teamspaces.length === 0), "Aman 22 Dec: someone who can't share (a guest with no share) doesn't get the directory");
     me = owner;
     const stOwner = await share.getShareState(page.id);
     assert.ok(stOwner.ok && stOwner.data.people.length > 0 && stOwner.data.teamspaces.length > 0);
@@ -227,7 +229,7 @@ test("authz hardening: guests in teamspaces, removed people, restricted titles, 
       await db.delete(pages).where(eq(pages.workspaceId, ws.id));
     }
     await db.delete(notifications).where(eq(notifications.workspaceId, ws.id));
-    await db.delete(auditLog).where(eq(auditLog.workspaceId, ws.id));
+    await purgeAuditLog(db, [ws.id]);
     await db.delete(files).where(eq(files.workspaceId, ws.id));
     await db.delete(pageTemplates).where(eq(pageTemplates.workspaceId, ws.id));
     if (tsIds.length) await db.delete(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds));

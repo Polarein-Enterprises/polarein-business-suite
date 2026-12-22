@@ -17,6 +17,7 @@ import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { onlyViewable } from "./relations";
+import { hiddenPropIds } from "./hidden-props";
 import { loadProps, nextRowNumbers, recompute } from "./table-engine";
 
 const { pages, pageDocs, rowTemplates, databaseViews } = schema;
@@ -151,6 +152,9 @@ export async function addRowFrom(databaseId: string, input: { templateId?: strin
     const database = await requireDatabase(user, databaseId);
     const v = z.object({ templateId: uuid.nullish(), viewId: uuid.nullish(), values: z.record(z.string().max(64), z.unknown()).default({}) }).parse(input);
     const props = await loadProps(db, database.id);
+    // 7.6 AC-25: a person can't set a column hidden from them (a template's own defaults still apply).
+    const hidden = await hiddenPropIds(user, database.id);
+    for (const k of Object.keys(v.values)) if (hidden.has(k)) delete v.values[k];
     const mine = eq(rowTemplates.databasePageId, database.id);
     let template: typeof rowTemplates.$inferSelect | undefined;
     if (v.templateId) [template] = await db.select().from(rowTemplates).where(and(mine, eq(rowTemplates.id, v.templateId)));
@@ -202,7 +206,8 @@ export async function setCells(databaseId: string, input: z.input<typeof cellsIn
     const user = await getCurrentUser();
     const database = await requireDatabase(user, databaseId);
     const v = cellsInput.parse(input);
-    const props = new Map((await loadProps(db, database.id)).map((p) => [p.id, p]));
+    const hidden = await hiddenPropIds(user, database.id);
+    const props = new Map((await loadProps(db, database.id)).filter((p) => !hidden.has(p.id)).map((p) => [p.id, p]));
     const rowIds = [...new Set([...v.cells.map((c) => c.rowId), ...v.titles.map((t) => t.rowId)])];
     if (!rowIds.length) return { rows: [], rejected: [] };
     const live = new Set((await db.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, rowIds), eq(pages.parentId, database.id), isNull(pages.deletedAt)))).map((r) => r.id));

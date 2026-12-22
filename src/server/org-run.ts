@@ -4,7 +4,8 @@
  */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { canManageOrg } from "@/lib/org";
+import { canManageOrg, type OrgCapability } from "@/lib/org";
+import { hasCapability } from "./capabilities";
 import { db, schema } from "./db";
 import { AppError } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
@@ -27,6 +28,13 @@ export async function run(fn: () => Promise<string | void>): Promise<OrgResult> 
 export async function requireAdmin(): Promise<CurrentUser> {
   const user = await getCurrentUser();
   if (!canManageOrg(user.role)) throw new AppError("FORBIDDEN", "Only organisation owners and admins can change this.");
+  return user;
+}
+
+/** Owners and admins, or a Member whose custom role holds `cap` (7.6 AC-20); anyone else is refused. */
+export async function requireCapability(cap: OrgCapability): Promise<CurrentUser> {
+  const user = await getCurrentUser();
+  if (!(await hasCapability(user, cap))) throw new AppError("FORBIDDEN", "Only organisation owners and admins can change this.");
   return user;
 }
 

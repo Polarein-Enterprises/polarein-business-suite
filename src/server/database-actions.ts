@@ -27,8 +27,9 @@ import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
 import { getDatabase, getProps, listTemplates, workspacePeople } from "./databases";
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema } from "./pages";
-import { propForCell, propForSchema } from "./prop-access";
+import { propForCell, propForSchema, refuseHiddenReads } from "./prop-access";
 import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
+import { hiddenPropIds } from "./hidden-props";
 import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink, viewableRowIds } from "./relations";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
@@ -391,6 +392,7 @@ export async function addProp(databaseId: string, input: { name: string; type: P
       const existing = await loadProps(tx, database.id);
       const id = crypto.randomUUID();
       let config = compiledConfig(v.type, v.config as PropConfig | undefined, [...existing, { id, name: v.name, type: v.type, config: {} }], id);
+      await refuseHiddenReads(user, v.type, config as Record<string, unknown>);
       if (v.type === "relation" && config.relation) {
         const partner = await syncRelationPartner(tx, user, database, id, undefined, config.relation, v.name);
         config = { ...config, relation: partner };
@@ -433,6 +435,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
       if (v.config !== undefined) {
         const others = all.map((p) => (p.id === prop.id ? { ...p, name: v.name ?? p.name } : p));
         let nextCfg = compiledConfig(prop.type, v.config as PropConfig, others, prop.id);
+        await refuseHiddenReads(user, prop.type, nextCfg as Record<string, unknown>);
         // L1: the sub-items / dependencies markers aren't in the editor's config; keep them.
         const was = (prop.config as PropConfig)?.relation;
         if (nextCfg.relation && was && nextCfg.relation.databaseId === was.databaseId && (was.parentItem || was.blockedBy)) nextCfg = { ...nextCfg, relation: { ...nextCfg.relation, ...(was.parentItem ? { parentItem: true } : {}), ...(was.blockedBy ? { blockedBy: true } : {}) } };
@@ -897,6 +900,8 @@ export async function saveDbTemplate(databaseId: string, input: { name: string; 
       .object({ name: z.string().trim().min(1, "Give the template a name.").max(100), description: z.string().trim().max(200).optional(), includeRows: z.boolean().default(false) })
       .parse(input);
     const database = await requireDatabase(user, databaseId);
+    // 7.6 AC-25: a template carries every column and value, so only someone who sees them all can save one.
+    if ((await hiddenPropIds(user, database.id)).size) throw new AppError("FORBIDDEN", "Only owners and admins can save this table as a template while it has hidden fields.");
     const [props, views] = await Promise.all([
       getProps(database.id),
       db

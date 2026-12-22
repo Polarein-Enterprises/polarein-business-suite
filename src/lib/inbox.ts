@@ -6,12 +6,22 @@
 export type InboxDetail = { subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string; requestId?: string; href?: string } | null;
 export type InboxNote = { kind: string; pageId: string; pageTitle: string; actorName: string | null; detail?: InboxDetail };
 
-/** 7.5 Drive and Google notices. Their detail carries the whole sentence (subject), so the row shows it as it is, like a meeting alert. */
-export const GOOGLE_NOTICE_KINDS = ["drive_access_request", "drive_access_granted", "drive_move_failed", "google_reconnect"] as const;
-export const isGoogleNotice = (kind: string) => (GOOGLE_NOTICE_KINDS as readonly string[]).includes(kind);
+/** 7.5 Drive and Google notices, and the 7.6 teamspace-request and client-invited notices. Their detail carries the whole sentence (subject), so the row shows it as it is, like a meeting alert. */
+export const SUBJECT_NOTICE_KINDS = ["drive_access_request", "drive_access_granted", "drive_move_failed", "google_reconnect", "teamspace_request", "client_invited"] as const;
+export const isGoogleNotice = (kind: string) => (SUBJECT_NOTICE_KINDS as readonly string[]).includes(kind);
 
 /** The page at the mentioned or sent block (/p/<id>#<block>), or the meeting. */
-export const inboxHref = (n: InboxNote) => (n.detail?.href?.startsWith("/f/") || (isGoogleNotice(n.kind) && n.detail?.href?.startsWith("/settings/")) ? n.detail.href : n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}${n.detail?.blockId ? `#${n.detail.blockId}` : ""}`);
+/** The in-app link a notice carries in detail.href, when its kind may carry one (never another site). */
+const noticeHref = (n: InboxNote) => {
+  const h = n.detail?.href;
+  if (!h) return null;
+  if (h.startsWith("/f/")) return h;
+  if (isGoogleNotice(n.kind) && h.startsWith("/settings/")) return h;
+  if (n.kind === "teamspace_request" && h.startsWith("/t/")) return h;
+  if (n.kind === "client_invited" && /^\/(?!\/)[\w\-./?=&#]*$/.test(h)) return h;
+  return null;
+};
+export const inboxHref = (n: InboxNote) => noticeHref(n) ?? (!n.pageId ? "/inbox" : n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}${n.detail?.blockId ? `#${n.detail.blockId}` : ""}`);
 
 const VERB: Record<string, string> = { mention: "mentioned you in", comment_mention: "commented and mentioned you in", sent_to_you: "sent you", show: "wants to show you", reminder: "Reminder on", access_request: "is asking for access to", access_granted: "gave you access to" };
 

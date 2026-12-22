@@ -14,6 +14,7 @@ import { cleanValue, type Prop } from "@/lib/db-props";
 import { joinDate } from "@/lib/props/registry";
 import { db, schema } from "../db";
 import { getProps, workspacePeople } from "../databases";
+import { hiddenPropIds, stripValues, withoutHidden } from "../hidden-props";
 import { withReadValues } from "../relations";
 import type { TableRow } from "../views";
 import { workspaceMeta, MeetingError } from "../meetings/core";
@@ -55,6 +56,9 @@ export async function moveRowDate(user: CalendarUser, ref: { sourceId: string; r
   if (!a?.level || a.page.deletedAt || a.page.parentId !== s.tableId) return fail("NOT_FOUND", "This row was deleted.");
   if (!atLeast(a.level, "edit")) return fail("FORBIDDEN", "You can view this row but not change it.");
   const props = (await getProps(s.tableId)) as Prop[];
+  // 7.6 AC-25: a date column hidden from this person can't be read or moved by them.
+  const hidden = await hiddenPropIds(user, s.tableId);
+  if (hidden.has(s.dateFieldId) || (s.endDateFieldId && hidden.has(s.endDateFieldId))) return fail("NOT_FOUND", "This row was deleted.");
   const date = props.find((p) => p.id === s.dateFieldId)!;
   const endField = props.find((p) => p.id === s.endDateFieldId) ?? null;
   if (date.type !== "date") return fail("FORBIDDEN", "This date is calculated.");
@@ -140,6 +144,8 @@ export async function addTaskRow(user: CalendarUser, titleRaw: string, dateRaw: 
   if (!a?.level) return fail("NOT_FOUND", "That table doesn't exist or you can't open it.");
   if (!atLeast(a.level, "edit")) return fail("FORBIDDEN", "You can't add rows to this table.");
   const props = (await getProps(s.tableId)) as Prop[];
+  const hiddenHere = await hiddenPropIds(user, s.tableId);
+  if (hiddenHere.has(s.dateFieldId)) return fail("NOT_FOUND", "That table doesn't exist or you can't open it.");
   const date = props.find((p) => p.id === s.dateFieldId)!;
   if (date.type !== "date") return fail("VALIDATION", "This source's date is calculated; pick another table.");
   const database = a.page;
@@ -161,14 +167,16 @@ export async function openRowFromCalendar(user: CalendarUser, ref: { sourceId: s
   const s = await liveSource(user, ref.sourceId);
   const a = await pageAccess(user, uuid.parse(ref.rowId));
   if (!a?.level || a.page.deletedAt || a.page.parentId !== s.tableId) return fail("NOT_FOUND", "This row was deleted.");
-  const [props, people] = await Promise.all([getProps(s.tableId), workspacePeople(user)]);
+  const [allProps, people, hidden] = await Promise.all([getProps(s.tableId), workspacePeople(user), hiddenPropIds(user, s.tableId)]);
+  if (hidden.has(s.dateFieldId) || (s.endDateFieldId && hidden.has(s.endDateFieldId))) return fail("NOT_FOUND", "This row was deleted.");
+  const props = withoutHidden(allProps, hidden);
   const p = a.page;
   const stored: TableRow = {
     id: p.id,
     title: p.title,
     iconEmoji: p.iconEmoji,
-    props: p.props ?? {},
-    computed: p.computed ?? {},
+    props: stripValues(p.props ?? {}, hidden),
+    computed: stripValues(p.computed ?? {}, hidden),
     meta: { createdAt: p.createdAt.toISOString(), createdBy: p.createdBy, editedAt: p.lastEditedAt?.toISOString() ?? null, editedBy: p.lastEditedBy, number: p.rowNumber },
   } as TableRow;
   const [row] = await withReadValues(user, s.tableId, [stored], props, people);

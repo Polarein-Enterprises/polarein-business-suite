@@ -13,6 +13,7 @@ import { MAX_IMPORT_BYTES } from "@/lib/import-types";
 import { checkImportDuplicates, importIntoNewTables, importIntoTable, previewSheets } from "@/server/import-actions";
 import { resolveHome } from "@/server/page-data";
 import { AppError, requirePage } from "@/server/pages";
+import { assertSameOrigin } from "@/server/assert-origin";
 import { getCurrentUser } from "@/server/session";
 import { parseSpreadsheetBuffer, SpreadsheetError } from "@/server/spreadsheet";
 
@@ -29,6 +30,8 @@ const query = z.object({
 });
 
 export async function POST(request: Request) {
+  const crossSite = assertSameOrigin(request);
+  if (crossSite) return crossSite;
   const url = new URL(request.url);
   const q = query.safeParse({
     op: url.searchParams.get("op"),

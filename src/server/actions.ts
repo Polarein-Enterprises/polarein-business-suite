@@ -14,6 +14,7 @@ import { checkIconFile } from "./files";
 import { db, schema } from "./db";
 import { copyPageTree } from "./duplicate";
 import { grantableUsers } from "./share-policy";
+import { isClient } from "@/lib/access";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace, requireTeamspaceManager } from "./pages";
 import { createTeamspaceError, teamJoiners } from "./teamspace-access";
 import { canManageOrg } from "@/lib/org";
@@ -151,7 +152,7 @@ export async function addTeamspaceMember(teamspaceId: string, userId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, userId: uuid }).parse({ teamspaceId, userId });
-    await requireTeamspaceManager(user, v.teamspaceId);
+    await requireTeamspaceManager(user, v.teamspaceId, true);
     const [person] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, v.userId), eq(users.workspaceId, user.workspaceId), eq(users.active, true)));
     if (!person) throw new AppError("NOT_FOUND", "That person isn't in this workspace.");
     await grantableUsers(user, [person.id], "view"); // a guest (client) joins only where this person may share with clients
@@ -169,7 +170,7 @@ export async function addTeamspaceMembers(teamspaceId: string, userIds: string[]
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, userIds: z.array(uuid).min(1, "Pick at least one person.").max(500) }).parse({ teamspaceId, userIds });
-    await requireTeamspaceManager(user, v.teamspaceId);
+    await requireTeamspaceManager(user, v.teamspaceId, true);
     const ids = [...new Set(v.userIds)];
     return db.transaction(async (tx) => {
       const people = await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.active, true)));
@@ -185,7 +186,7 @@ export async function addTeamToTeamspace(teamspaceId: string, teamId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, teamId: uuid }).parse({ teamspaceId, teamId });
-    await requireTeamspaceManager(user, v.teamspaceId);
+    await requireTeamspaceManager(user, v.teamspaceId, true);
     return db.transaction(async (tx) => {
       const ids = await teamJoiners(user, v.teamspaceId, v.teamId, tx);
       if (!ids) throw new AppError("NOT_FOUND", "That team isn't in this organisation.");
@@ -219,7 +220,7 @@ export async function removeTeamspaceMember(teamspaceId: string, userId: string)
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, userId: uuid }).parse({ teamspaceId, userId });
     if (v.userId === user.id) await requireTeamspace(user, v.teamspaceId, "view");
-    else await requireTeamspaceManager(user, v.teamspaceId);
+    else await requireTeamspaceManager(user, v.teamspaceId, true);
     await db.transaction(async (tx) => {
       // Lock the teamspace's rows so two removals at once can't leave it without an owner.
       const rows = await tx.select({ userId: teamspaceMembers.userId, role: teamspaceMembers.role }).from(teamspaceMembers).where(eq(teamspaceMembers.teamspaceId, v.teamspaceId)).for("update");
@@ -422,6 +423,7 @@ export async function duplicatePage(pageId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const root = await requirePage(user, uuid.parse(pageId));
+    if (isClient(user)) throw new AppError("FORBIDDEN", "Clients can't copy pages."); // 7.6 AC-11: a copy would carry the internal comments
     if (root.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
     // A row is a new row in its table: Can edit on the table is needed too.
     if (root.parentId && (await db.select({ k: pages.kind }).from(pages).where(eq(pages.id, root.parentId)))[0]?.k === "database") await requirePage(user, root.parentId, "edit");

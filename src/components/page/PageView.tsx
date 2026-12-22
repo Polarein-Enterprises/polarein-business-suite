@@ -28,6 +28,7 @@ import { PageStats, gapMeta, headerGapRow, headerHoverGroup } from "@/components
 import { PAGE_BAR_ID } from "@/components/shell/Shell";
 import { SELECT_ALL_BLOCKS_EVENT, titleStep } from "@/lib/select-all";
 import { shareTitle, useLiveTitle } from "@/lib/live-page";
+import { AudienceBanner } from "@/components/share/AudienceBanner";
 import { PublicBanner, ShareButton } from "@/components/share/SharePopover";
 import { SendHost } from "@/components/share/SendDialog";
 import { atLeast, type Level } from "@/lib/access";
@@ -367,6 +368,9 @@ function PageViewInner({
           <PublicBanner level={publicLink} />
         </div>
       ) : null}
+      <div className={cx("mx-auto mt-3 w-full empty:hidden", width)}>
+        <AudienceBanner pageId={page.id} />
+      </div>
       {cover.url ? (
         <div className="mt-4">
           <PageCover

@@ -64,7 +64,7 @@ export function WorkloadView(v: ViewProps) {
 
   const lanes = useMemo(() => {
     const names = new Map(people.map((p) => [p.id, p.name]));
-    const label = (k: string) => (k === UNASSIGNED ? "Unassigned" : (names.get(k) ?? "Unknown person"));
+    const label = (k: string) => (k === UNASSIGNED ? "Unassigned" : (names.get(k) ?? "Former member"));
     return bucketWorkload(rows ?? [], w, cols)
       .map((l) => ({ ...l, label: label(l.key) }))
       .sort((a, b) => (a.key === UNASSIGNED ? 1 : b.key === UNASSIGNED ? -1 : a.label.localeCompare(b.label)));

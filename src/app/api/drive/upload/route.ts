@@ -12,6 +12,7 @@ import { isTooLarge } from "@/lib/capped-body";
 import { AppError } from "@/server/pages";
 import { DriveError, type DriveErrorCode } from "@/server/google/drive-client";
 import { UPLOAD_TOO_BIG, uploadFileToDrive } from "@/server/google/drive-upload-dest";
+import { assertSameOrigin } from "@/server/assert-origin";
 import { getCurrentUser } from "@/server/session";
 
 const fail = (status: number, error: string, code?: string) => Response.json({ error, code }, { status });
@@ -19,6 +20,8 @@ const STATUS: Record<DriveErrorCode, number> = { NOT_CONNECTED: 403, NEEDS_RECON
 const APP_STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION: 400, CONFLICT: 409, LIMIT: 413 } as const;
 
 export async function POST(request: Request) {
+  const crossSite = assertSameOrigin(request);
+  if (crossSite) return crossSite;
   const user = await getCurrentUser();
   if (user.role === "guest") return fail(403, "Google Drive isn't available to guests.", "FORBIDDEN");
   const q = new URL(request.url).searchParams;

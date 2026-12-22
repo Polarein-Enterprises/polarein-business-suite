@@ -32,6 +32,7 @@ export const ORG_SECTIONS = [
   ["email", "Email", "admin"],
   ["keys", "Keys & connections", "admin"],
   ["audit", "Audit log", "admin"],
+  ["roles", "Roles", "admin"],
 ] as const;
 export type OrgSection = (typeof ORG_SECTIONS)[number][0];
 

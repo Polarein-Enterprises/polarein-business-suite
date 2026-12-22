@@ -8,6 +8,9 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { DrivePicker } from "@/components/drive/DrivePicker";
+import { Dialog } from "@/components/ui/Dialog";
+import { audienceLine, driveNote } from "@/components/share/AudienceBanner";
+import { getFileAudience } from "@/server/access-summary-actions";
 import { Button } from "@/components/ui/Button";
 import { pollFileMove, startCopyToApp, startMoveToDrive, stopFileMove } from "@/server/file-move-actions";
 import type { FileMoveView } from "@/server/google/drive-moves";
@@ -55,7 +58,15 @@ export function MoveToDriveButton({ fileId, onDone, className }: { fileId: strin
   const [picking, setPicking] = useState(false);
   const [job, setJob] = useState<Started | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const folder = useRef<{ id: string; name: string } | null>(null);
+  // Who outside the firm sees the page is said once before the folder is chosen (AC-16); no audience, no extra step.
+  const start = async () => {
+    const r = await getFileAudience(fileId).catch(() => null);
+    const line = r?.ok ? audienceLine(r.data) : null;
+    if (line) setNote(driveNote(line));
+    else setPicking(true);
+  };
   const go = async (f: { id: string; name: string }) => {
     folder.current = f;
     setError(null);
@@ -65,7 +76,10 @@ export function MoveToDriveButton({ fileId, onDone, className }: { fileId: strin
   };
   return (
     <>
-      <Button size="sm" variant="ghost" className={className} onClick={() => setPicking(true)}>Move to Drive</Button>
+      <Button size="sm" variant="ghost" className={className} onClick={() => void start()}>Move to Drive</Button>
+      <Dialog open={!!note} onOpenChange={(o) => !o && setNote(null)} title="Move to Drive" footer={<><Button variant="ghost" className="max-[767px]:h-11" onClick={() => setNote(null)}>Cancel</Button><Button variant="primary" className="max-[767px]:h-11" onClick={() => (setNote(null), setPicking(true))}>Continue</Button></>}>
+        <p className="text-sm text-ink-2">{note}</p>
+      </Dialog>
       <DrivePicker open={picking} onOpenChange={setPicking} mode="folder" title="Move to Drive" onPick={(p) => void go({ id: p.id, name: p.path || p.name })} />
       {job ? <FileMoveToast moveId={job.moveId} label={job.label} onDone={onDone} onClose={() => setJob(null)} onRetry={() => folder.current && void go(folder.current)} /> : null}
       {error ? <p role="alert" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md bg-tooltip px-3 py-1.5 text-sm text-tooltip-ink shadow-lg" onClick={() => setError(null)}>{error}</p> : null}

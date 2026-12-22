@@ -16,6 +16,7 @@ import { Readable } from "node:stream";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { fileIdOf, ICON_IMAGE_TYPES } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
+import { isClient } from "@/lib/access";
 import { AppError, myTeamspaceIds, pageAccess, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
 import { storageKeyFor, uploadDir } from "./upload-paths";
@@ -102,7 +103,11 @@ async function shownToEveryone(user: CurrentUser, id: string) {
 export async function requireFile(user: CurrentUser, id: string) {
   const [file] = await db.select().from(schema.files).where(and(eq(schema.files.id, id), eq(schema.files.workspaceId, user.workspaceId)));
   if (!file) throw new AppError("NOT_FOUND", "This file doesn't exist or you can't open it.");
-  if (file.pageId) await requirePage(user, file.pageId, "view");
+  if (file.pageId) {
+    const page = await requirePage(user, file.pageId, "view");
+    // 7.6 AC-11: a client opens only what their own copy of the page shows, never a file attached to an internal comment.
+    if (isClient(user) && !(await (await import("./client-shell")).clientMayOpenFile(user, page, id))) throw new AppError("NOT_FOUND", "This file doesn't exist or you can't open it.");
+  }
   else if (file.createdBy !== user.id && !(await shownToEveryone(user, id))) throw new AppError("NOT_FOUND", "This file doesn't exist or you can't open it.");
   return file;
 }

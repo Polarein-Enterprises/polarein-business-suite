@@ -8,7 +8,7 @@
 import { and, count, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { atLeast } from "@/lib/access";
+import { atLeast, isClient } from "@/lib/access";
 import { canShareWithClients } from "@/lib/org-security";
 import { db, schema } from "./db";
 import { orgSecurity } from "./org-security";
@@ -37,6 +37,7 @@ async function loadCopyable(pageId: string) {
   const user = await getCurrentUser();
   const a = await pageAccess(user, uuid.parse(pageId));
   if (!a?.level) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
+  if (isClient(user)) throw new AppError("FORBIDDEN", "Clients can't copy pages."); // 7.6 AC-11: a copy would carry the internal comments
   if (!a.canDownload) throw new AppError("FORBIDDEN", NOT_ALLOWED_DOWNLOAD);
   if (a.page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to copy it.");
   if (a.page.kind === "meeting") throw new AppError("VALIDATION", "A meeting can't be copied.");

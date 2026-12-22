@@ -1,6 +1,6 @@
 # PBS handoff: read this first
 
-Written 17 Dec 2026 (IST) and last updated 22 Dec 2026. Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
+Written 17 Dec 2026 (IST) and last updated 22 Dec 2026 (evening). Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
 
 If anything here disagrees with `git log`, the code or the database, trust those and fix this file.
 
@@ -86,6 +86,16 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 ---
 
 ## 4. State at handoff (21 Dec 2026)
+
+### 4.000 22 Dec, evening: 7.5 live, 7.6 done, 7.7 planned (read first)
+
+- **7.5 Google Workspace is merged (PR #41) and live on :3100.** Its four migrations (`7.5-google-connection.sql`, `7.5-drive.sql`, `7.5-drive-rest.sql`, `7.5-drive-link-pages.sql`) are applied to the live DB, after a backup at `/Users/aman/.local/share/pbs/backups/`.
+- **Calendar swipe fixes and the phone Month view and swipe** are in PR #42 and live (commits `3ecd0b5`, `87a4ad9`, `f0e29f2`, `86acf55`).
+- **The Google client was moved to `.env`.** It is no longer entered in the app.
+- **The app is published on the Wi-Fi for phone testing.** It runs with `PBS_BIND=0.0.0.0`, at http://192.168.31.24:3100. Autologin is on. Close it after testing by restarting without `PBS_BIND`.
+- **7.6 Access and clients is built on branch `7.6`**, pushed as `origin/7.6-Access-and-Clients`. Its PR follows. Status: `docs/access/PRD-CHECK.md`; owner steps: `docs/access/ADMIN.md`.
+- **The 7.6 migrations (`7.6-access.sql`, `7.6-notifications-teamspace.sql`) are on the dev DB only.** They are not on the live DB. Aman must say yes before they are applied, after a backup.
+- **7.7 is planned** in `docs/spec/7.7.md`, `docs/spec/7.7-with-decisions.md` and `docs/spec/7.7-build-plan.md`. Not started.
 
 ### 4.00 7.5 Google Workspace: done, audited, merging; 7.6 planned (22 Dec, read first)
 
@@ -389,18 +399,19 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 ---
 
 ## 5. Plan for the next session (from 22 Dec), in this order
+1. Finish the 7.6 PR and merge; ask Aman before applying 7.6 migrations live; then build 7.7 per `docs/spec/7.7-build-plan.md` with parallel agents.
 
-1. 7.5: read §4.00. Finish whatever the browser check found. Then ask Aman for: the owner steps in `docs/google/PRD-CHECK.md`, a yes for live Google checks, and whether to push `7.5`.
-2. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.
-3. **Phone and admin checks still open** (`docs/calendar/PRD-CHECK.md`, "Browser checks"): on a 375 px phone, add a table source, quick-create a Task or Meeting, the side panel toggle and ⌘K. Then a full admin click-through, and CA-12 in the browser (locked rows, drop onto Day and Month, touch drag). Then T14's embedded view and Undo.
-4. **Rebuild the image with `c9bd347`** (§8), then check the Undated panel on the live app at 1440 px and 375 px. The image build needs the pre-downloaded wheels step in §8 if PyPI is slow.
-5. Get Aman's answers to the owner actions in §4.0.1 (steps 3, 4 and 7 are still open), and to the open questions in `docs/calendar/PRD-CHECK.md`. Open for him now: whether `gmail.send` and the Calendar scope are added.
-6. Once the Google scope is added, people have reconnected, and Aman says yes: run the live Calendar checks with "ZZ" data only, no guests, and clean up (build plan §6, risk 10). Record the results in `docs/calendar/PRD-CHECK.md`.
-7. 7.4 leftovers, if Aman agrees: an inbox notification kind for calendar alerts. The perf script `scripts/perf-calendar.ts` exists and its figures are in `PRD-CHECK.md`. CA-12 is built, so it is not a leftover.
-8. Ask Aman about: the Notion controls PBS has no feature for; template rename and delete in the `+` chooser; the 66 stuck meetings; the older open decisions in §4.0.2. The Notion "PBS — Project Home" log is a private page; Aman moves it into a "PBS" teamspace himself.
-9. Check Aman's 18 Dec 11:14 meeting, and run one two-speaker meeting to verify speaker separation on faster-whisper. Then the Notetaker after-call transcription.
-10. Next module after 7.4: the order is in §1 (PRD modules).
-11. Push only when Aman says so, per branch. Push at the end of the day if he asks. Update §4 and §5 of this file before the end of the day.
+2. 7.5: read §4.00. Finish whatever the browser check found. Then ask Aman for: the owner steps in `docs/google/PRD-CHECK.md`, a yes for live Google checks, and whether to push `7.5`.
+3. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.
+4. **Phone and admin checks still open** (`docs/calendar/PRD-CHECK.md`, "Browser checks"): on a 375 px phone, add a table source, quick-create a Task or Meeting, the side panel toggle and ⌘K. Then a full admin click-through, and CA-12 in the browser (locked rows, drop onto Day and Month, touch drag). Then T14's embedded view and Undo.
+5. **Rebuild the image with `c9bd347`** (§8), then check the Undated panel on the live app at 1440 px and 375 px. The image build needs the pre-downloaded wheels step in §8 if PyPI is slow.
+6. Get Aman's answers to the owner actions in §4.0.1 (steps 3, 4 and 7 are still open), and to the open questions in `docs/calendar/PRD-CHECK.md`. Open for him now: whether `gmail.send` and the Calendar scope are added.
+7. Once the Google scope is added, people have reconnected, and Aman says yes: run the live Calendar checks with "ZZ" data only, no guests, and clean up (build plan §6, risk 10). Record the results in `docs/calendar/PRD-CHECK.md`.
+8. 7.4 leftovers, if Aman agrees: an inbox notification kind for calendar alerts. The perf script `scripts/perf-calendar.ts` exists and its figures are in `PRD-CHECK.md`. CA-12 is built, so it is not a leftover.
+9. Ask Aman about: the Notion controls PBS has no feature for; template rename and delete in the `+` chooser; the 66 stuck meetings; the older open decisions in §4.0.2. The Notion "PBS — Project Home" log is a private page; Aman moves it into a "PBS" teamspace himself.
+10. Check Aman's 18 Dec 11:14 meeting, and run one two-speaker meeting to verify speaker separation on faster-whisper. Then the Notetaker after-call transcription.
+11. Next module after 7.4: the order is in §1 (PRD modules).
+12. Push only when Aman says so, per branch. Push at the end of the day if he asks. Update §4 and §5 of this file before the end of the day.
 
 ---
 

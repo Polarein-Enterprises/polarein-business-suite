@@ -5,6 +5,7 @@
  * Runs in its own workspace ("ZZ sharing"), deleted at the end (cascade); no email is configured, so nobody is emailed.
  * Server actions read the signed-in person from src/server/session, which is stubbed here to `me`.
  */
+import { purgeAuditLog } from "./test-support/purge-audit";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
@@ -167,7 +168,7 @@ test("against the database: role x general access x action, expiry, settings, tr
       await db.delete(notifications).where(inArray(notifications.pageId, ids));
       await db.delete(pages).where(eq(pages.workspaceId, ws.id));
     }
-    await db.delete(auditLog).where(eq(auditLog.workspaceId, ws.id));
+    await purgeAuditLog(db, [ws.id]);
     await db.delete(users).where(eq(users.workspaceId, ws.id));
     await db.delete(workspaces).where(eq(workspaces.id, ws.id));
   }

@@ -201,6 +201,8 @@ function DateChip({ value, onChange }: { value: string; onChange: (iso: string) 
 function PageChip({ id, label }: { id: string; label: string }) {
   const dir = useContext(DirectoryContext);
   const page = dir?.pages.find((p) => p.id === id);
+  // 7.6 AC-14: a page a client can't open arrives with no id and no title ("Not shared with you"): a grey chip, nothing to open.
+  if (!id) return <span className="pbs-mention opacity-60" data-kind="page" contentEditable={false}>{label || "Not shared with you"}</span>;
   return (
     <Link href={`/p/${id}`} className="pbs-mention" data-kind="page" contentEditable={false} draggable={false}>
       {page?.iconEmoji ?? "📄"} {page ? page.title || "Untitled" : label || "Page you can't open"}

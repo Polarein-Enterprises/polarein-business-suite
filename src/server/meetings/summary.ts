@@ -22,6 +22,7 @@ import { appendBlocks, withDoc, type AppendBlock } from "../collab-append";
 import { db, schema } from "../db";
 import { loadProps, nextRowNumbers, recompute } from "../table-engine";
 import { aiConfigured, callTool, ClaudeError, type ClaudeUsage } from "./ai";
+import { hiddenPropIds } from "../hidden-props";
 import { adminIds, enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
 
 const { teamspaces, meetings, meetingAttendees, meetingNotes, meetingSummaries, meetingActionItems, meetingTaskTargets, meetingTemplates, transcripts, transcriptSegments, pages, users } = schema;
@@ -541,7 +542,8 @@ export async function listTaskTargets(user: User) {
 /** The columns of a table the person can add to, for the mapping dialog. */
 export async function tableFields(user: User, tableId: string) {
   await requireTable(user, uuid.parse(tableId));
-  return (await loadProps(db as never, tableId)).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options }));
+  const hidden = await hiddenPropIds(user, tableId); // 7.6 AC-25
+  return (await loadProps(db as never, tableId)).filter((p) => !hidden.has(p.id)).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options }));
 }
 
 /** Anyone but a guest adds destinations (the spec's "Add destination"); only owners and admins set the firm default or change someone else's. */

@@ -13,7 +13,7 @@ import { atLeast } from "@/lib/access";
 import { FORM_CLOSED, formIsOpen, formUpdateSchema, isFormEligibleProp, type FormAccess, type FormFieldConfig } from "@/lib/forms";
 import type { Prop } from "@/lib/props/types";
 import { db, schema } from "./db";
-import { getProps } from "./databases";
+import { getProps, getVisibleProps } from "./databases";
 import { findForm, FORMS_OFF, orgSecurity } from "./org-security";
 import { AppError, pageAccess, requirePage } from "./pages";
 import { getCurrentUser, getSignedInUser, type CurrentUser } from "./session";
@@ -127,7 +127,7 @@ export async function createDatabaseForm(databaseId: string, title?: string) {
     const user = await getCurrentUser();
     const page = await requireFormTable(user, uuid.parse(databaseId));
     await requirePublicForms(user);
-    const props = await getProps(page.id);
+    const props = await getVisibleProps(user, page.id); // 7.6 AC-25
     const defaultFields: FormFieldConfig[] = props.filter((p) => isFormEligibleProp(p, "members")).map((p) => ({ propId: p.id, required: p.type === "title" }));
     const [row] = await db
       .insert(databaseForms)

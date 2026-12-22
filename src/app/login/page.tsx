@@ -14,6 +14,7 @@ export const metadata: Metadata = { title: "Sign in", robots: { index: false, fo
 
 const ERRORS: Record<string, string> = {
   "no-workspace": "No workspace for this email yet; ask an admin to invite you.",
+  removed: "Your access to this organisation was removed. Ask an admin if that is a mistake.",
   google: "Google sign-in didn't complete. Try again.",
   "google-off": "Google sign-in isn't set up on this server.",
 };

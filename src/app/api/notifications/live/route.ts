@@ -6,8 +6,8 @@
  * page (collab only connects inside a page), and survives restarts; one indexed query per open tab per 20 s.
  * ponytail: polling; move to a push channel (SSE or a per-user collab doc) if tabs × people make it costly.
  */
-import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
-import { GOOGLE_NOTICE_KINDS } from "@/lib/inbox";
+import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { SUBJECT_NOTICE_KINDS } from "@/lib/inbox";
 import { db, schema } from "@/server/db";
 import { getCurrentUser } from "@/server/session";
 
@@ -18,11 +18,11 @@ export async function GET(request: Request) {
   if (Number.isNaN(after.getTime())) return Response.json({ now: now.toISOString(), items: [] }, { headers: { "cache-control": "no-store" } });
   const n = schema.notifications;
   const rows = await db
-    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, pageId: n.pageId, detail: n.detail, pageTitle: schema.pages.title, actorName: schema.users.name })
+    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, detail: n.detail, pageTitle: sql<string>`coalesce(${schema.pages.title}, '')`, actorName: schema.users.name })
     .from(n)
-    .innerJoin(schema.pages, eq(schema.pages.id, n.pageId))
+    .leftJoin(schema.pages, eq(schema.pages.id, n.pageId))
     .leftJoin(schema.users, eq(schema.users.id, n.actorId))
-    .where(and(eq(n.userId, user.id), inArray(n.kind, ["show", "sent_to_you", "reminder", ...GOOGLE_NOTICE_KINDS]), isNull(n.readAt), gt(n.createdAt, after), isNull(schema.pages.deletedAt)))
+    .where(and(eq(n.userId, user.id), inArray(n.kind, ["show", "sent_to_you", "reminder", ...SUBJECT_NOTICE_KINDS]), isNull(n.readAt), gt(n.createdAt, after), isNull(schema.pages.deletedAt)))
     .orderBy(desc(n.createdAt))
     .limit(5);
   return Response.json({ now: now.toISOString(), items: rows }, { headers: { "cache-control": "no-store" } });

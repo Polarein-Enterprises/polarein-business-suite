@@ -1,0 +1,133 @@
+"use client";
+
+/*
+ * 7.6 AC-10: share one saved table view with clients and choose what they see: fields, an extra filter, "their company only",
+ * row peek, export and an Approval column. Rendered from the table's toolbar for people with Full access on a shared view.
+ */
+import { useState, useTransition } from "react";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { selectClass } from "@/components/ui/Input";
+import { Switch } from "@/components/ui/Switch";
+import { IconUsers } from "@/components/ui/icons";
+import { changeViewScope, listViewShares, shareView, unshareView } from "@/server/client-view-actions";
+import type { FilterGroup } from "@/lib/views/spec";
+import type { Prop } from "@/lib/props/types";
+import { FilterEditor } from "./toolbar/FilterEditor";
+
+type Data = Extract<Awaited<ReturnType<typeof listViewShares>>, { ok: true }>["data"];
+type Scope = Data["shares"][number]["scope"];
+const blank = (): Scope => ({ extraFilter: { op: "and", children: [] }, fieldIds: [], companyMode: false, allowRowPeek: false, allowExport: false, allowApproveProp: null });
+
+export function ClientViewDialog({ viewId }: { viewId: string }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<Data | null>(null);
+  const [editing, setEditing] = useState<string | "new" | null>(null);
+  const [who, setWho] = useState("");
+  const [scope, setScope] = useState<Scope>(blank());
+  const [expires, setExpires] = useState("");
+  const [note, setNote] = useState("");
+  const [pending, start] = useTransition();
+
+  const load = () => void listViewShares(viewId).then((r) => (r.ok ? setData(r.data) : setNote(r.error)));
+  const edit = (id: string | "new") => {
+    const s = data?.shares.find((x) => x.id === id);
+    setEditing(id);
+    setScope(s ? s.scope : blank());
+    setExpires(s?.expiresAt?.slice(0, 10) ?? "");
+    setWho("");
+    setNote("");
+  };
+  const save = () =>
+    start(async () => {
+      const r =
+        editing === "new"
+          ? await shareView(viewId, who.startsWith("t:") ? { teamId: who.slice(2) } : { userId: who.slice(2) }, scope, expires || null)
+          : await changeViewScope(editing!, scope, expires || null);
+      if (!r.ok) return setNote(r.error);
+      setEditing(null);
+      setNote("");
+      load();
+    });
+  const patch = (p: Partial<Scope>) => setScope((s) => ({ ...s, ...p }));
+  const toggle = (id: string) => patch({ fieldIds: scope.fieldIds.includes(id) ? scope.fieldIds.filter((x) => x !== id) : [...scope.fieldIds, id], ...(scope.allowApproveProp === id && scope.fieldIds.includes(id) ? { allowApproveProp: null } : {}) });
+  const approvals = data?.fields.filter((f) => f.type === "approval" && scope.fieldIds.includes(f.id)) ?? [];
+  const sw = (label: string, key: "companyMode" | "allowRowPeek" | "allowExport") => (
+    <label className="flex min-h-11 items-center justify-between gap-3 text-sm text-ink min-[768px]:min-h-8">
+      {label}
+      <Switch checked={scope[key]} onChange={(e) => patch({ [key]: e.target.checked })} />
+    </label>
+  );
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => (setOpen(o), o && (setEditing(null), setNote(""), load()))}
+      trigger={
+        <Button size="sm" variant="ghost" icon={<IconUsers size={14} />} title="Share this view with clients">
+          Clients
+        </Button>
+      }
+      title="Share with clients"
+    >
+      <div className="flex flex-col gap-3">
+        {note ? <p role="alert" className="text-sm text-danger-ink">{note}</p> : null}
+        {editing === null ? (
+          <>
+            {data?.shares.map((s) => (
+              <div key={s.id} className="flex min-h-11 items-center justify-between gap-2 border-b border-line">
+                <span className="truncate text-sm text-ink">{s.label}</span>
+                <span className="flex shrink-0 gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => edit(s.id)}>Edit</Button>
+                  <Button size="sm" variant="ghost" disabled={pending} onClick={() => start(async () => ((await unshareView(s.id)).ok ? load() : setNote("Couldn't remove.")))}>Remove</Button>
+                </span>
+              </div>
+            ))}
+            <Button variant="primary" onClick={() => edit("new")} disabled={!data}>Add client or group</Button>
+          </>
+        ) : (
+          <>
+            {editing === "new" ? (
+              <select aria-label="Client or group" className={selectClass} value={who} onChange={(e) => setWho(e.target.value)}>
+                <option value="">Choose…</option>
+                {data?.clients.map((c) => <option key={c.id} value={`u:${c.id}`}>{c.name} · {c.company}</option>)}
+                {data?.groups.map((g) => <option key={g.id} value={`t:${g.id}`}>{g.name} (group)</option>)}
+              </select>
+            ) : null}
+            <fieldset className="flex flex-col">
+              <legend className="mb-1 text-sm font-medium text-ink-2">Fields</legend>
+              {data?.fields.map((f) => (
+                <label key={f.id} title={f.allowed ? undefined : "Can't be shown to clients"} className="flex min-h-11 items-center gap-2 text-sm text-ink min-[768px]:min-h-8">
+                  <input type="checkbox" className="size-4 accent-(--accent)" disabled={!f.allowed} checked={scope.fieldIds.includes(f.id)} onChange={() => toggle(f.id)} />
+                  <span className={f.allowed ? "" : "text-ink-3"}>{f.name}</span>
+                </label>
+              ))}
+            </fieldset>
+            <div className="flex items-center justify-between gap-3 text-sm text-ink">
+              Only rows matching
+              <FilterEditor props={(data?.filterProps ?? []) as Prop[]} people={[]} filter={scope.extraFilter as FilterGroup} onChange={(f) => patch({ extraFilter: f })} />
+            </div>
+            {sw("Their company's rows only", "companyMode")}
+            {sw("Open a row", "allowRowPeek")}
+            {sw("Export CSV", "allowExport")}
+            <label className="flex min-h-11 items-center justify-between gap-3 text-sm text-ink min-[768px]:min-h-8">
+              Approve column
+              <select aria-label="Approve column" className={`${selectClass} max-w-48`} value={scope.allowApproveProp ?? ""} onChange={(e) => patch({ allowApproveProp: e.target.value || null })}>
+                <option value="">None</option>
+                {approvals.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </label>
+            <label className="flex min-h-11 items-center justify-between gap-3 text-sm text-ink min-[768px]:min-h-8">
+              Ends on
+              <input type="date" className={`${selectClass} max-w-48`} value={expires} onChange={(e) => setExpires(e.target.value)} />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button onClick={() => setEditing(null)}>Cancel</Button>
+              <Button variant="primary" onClick={save} disabled={pending || (editing === "new" && !who) || !scope.fieldIds.length}>Save</Button>
+            </div>
+          </>
+        )}
+      </div>
+    </Dialog>
+  );
+}

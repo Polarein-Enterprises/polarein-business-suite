@@ -18,6 +18,33 @@ export const ORG_ROLE_HINT: Record<OrgRole, string> = {
   guest: "Invited from outside the organisation.",
 };
 
+/**
+ * 7.6 AC-19/20: the six powers a custom role can add to a Member (docs/spec/7.6.md). One list: the gates, the Roles page and
+ * the database CHECK (org_roles_capabilities_check) all use these names.
+ */
+export const ORG_CAPABILITIES = ["invite", "create_teamspaces", "view_audit", "export", "manage_teams", "manage_teamspace_settings"] as const;
+export type OrgCapability = (typeof ORG_CAPABILITIES)[number];
+export const CAPABILITY_LABEL: Record<OrgCapability, string> = {
+  invite: "Invite people",
+  create_teamspaces: "Create teamspaces",
+  view_audit: "View the audit log",
+  export: "Export all content",
+  manage_teams: "Manage teams",
+  manage_teamspace_settings: "Manage teamspace settings",
+};
+/** true = always, false = never, "setting" = when Security allows members, "own" = only in teamspaces they own. */
+export type RuleCell = boolean | "setting" | "own";
+/**
+ * What each built-in role can do today, per capability. The gates read it (src/server/capabilities.ts) and the Roles page
+ * prints it; a test walks every cell. A custom role never changes a cell: it only adds to a Member.
+ */
+export const ROLE_RULES: Record<OrgRole, Record<OrgCapability, RuleCell>> = {
+  owner: { invite: true, create_teamspaces: true, view_audit: true, export: true, manage_teams: true, manage_teamspace_settings: true },
+  admin: { invite: true, create_teamspaces: true, view_audit: true, export: true, manage_teams: true, manage_teamspace_settings: true },
+  member: { invite: "setting", create_teamspaces: "setting", view_audit: false, export: false, manage_teams: false, manage_teamspace_settings: "own" },
+  guest: { invite: false, create_teamspaces: false, view_audit: false, export: false, manage_teams: false, manage_teamspace_settings: false },
+};
+
 /** Owners and admins manage the organisation. */
 export const canManageOrg = (role: OrgRole | null | undefined) => role === "owner" || role === "admin";
 

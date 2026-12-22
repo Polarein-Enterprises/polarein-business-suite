@@ -6,8 +6,10 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Prop } from "@/lib/db-props";
+import type { OrgRole } from "@/lib/org";
 import type { PropConfig } from "@/lib/props/types";
 import { db, schema } from "./db";
+import { hiddenPropIds, readsOf } from "./hidden-props";
 import { AppError, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
 
@@ -26,18 +28,33 @@ async function liveDatabase(user: CurrentUser, id: string, need: "view" | "edit"
   return page;
 }
 
+/** 7.6 AC-25: a column hidden from this person can't be read, written or changed by them; it answers as if it were gone. */
+export async function refuseHidden(user: CurrentUser, prop: { id: string; databasePageId: string }) {
+  if ((await hiddenPropIds(user, prop.databasePageId)).has(prop.id)) throw new AppError("NOT_FOUND", "That column no longer exists.");
+}
+
 /** A property to change the schema of: needs Can edit on its table. */
 export async function propForSchema(user: CurrentUser, propId: string) {
   const prop = await load(propId);
+  await refuseHidden(user, prop);
   return { prop, database: await liveDatabase(user, prop.databasePageId, "edit") };
 }
 
 /** A property and row for writing one cell: needs Can edit on the row (which inherits the table's access). */
 export async function propForCell(user: CurrentUser, rowId: string, propId: string) {
   const prop = await load(propId);
+  await refuseHidden(user, prop);
   const row = await requirePage(user, uuid.parse(rowId), "edit");
   if (row.parentId !== prop.databasePageId) throw new AppError("VALIDATION", "That row isn't in this table.");
   const [database] = await db.select().from(schema.pages).where(eq(schema.pages.id, prop.databasePageId));
   if (!database || database.deletedAt) throw new AppError("CONFLICT", "Restore this table from Trash to edit it.");
   return { prop, row, database };
+}
+
+/** A formula or rollup being saved can't read a column hidden from the person saving it (it would show them the value). */
+export async function refuseHiddenReads(user: { workspaceId: string; role: OrgRole }, type: string, config: Record<string, unknown> | null | undefined) {
+  const reads = readsOf(type, config);
+  if (!reads.length) return;
+  const hidden = await hiddenPropIds(user);
+  if (reads.some((r) => hidden.has(r))) throw new AppError("NOT_FOUND", "That column no longer exists.");
 }

@@ -19,10 +19,12 @@ import { Server } from "@hocuspocus/server";
 import postgres from "postgres";
 import * as Y from "yjs";
 import { readWorkspaceSettings } from "../src/lib/appearance";
+import { parseClientDocName } from "../src/lib/client-doc";
 import { verifyCollabToken } from "../src/lib/collab-token";
 import { assertStrongSecret } from "../src/lib/secret-check";
 import { assertProductionConfig } from "../src/lib/startup-check";
 import { STAT_SQL, statParams } from "../src/lib/page-events";
+import { isClientUser, loadClientDoc, refreshClientDocs } from "./client-docs";
 import { syncActionDone } from "./meeting-actions-sync";
 import { notifyMentions } from "./notify-mentions";
 
@@ -73,16 +75,24 @@ const server = new Server({
   quiet: true,
   websocketOptions: { maxPayload: MAX_MESSAGE_BYTES },
   async onAuthenticate({ documentName, token, connectionConfig }) {
-    if (!UUID.test(documentName)) throw new Error("Unknown page");
+    // 7.6 AC-11: a client's own copy is "<page>:c:<client>"; clients never get the page's own document (the comments inside it are internal).
+    const copy = parseClientDocName(documentName);
+    if (!UUID.test(documentName) && !copy) throw new Error("Unknown page");
+    const pageId = copy?.pageId ?? documentName;
     const claims = verifyCollabToken(token, SECRET);
-    if (!claims || claims.p !== documentName) throw new Error("Not allowed");
-    if (claims.l === "view" || claims.l === "comment") connectionConfig.readOnly = true;
-    const [page] = await sql`select deleted_at from pages where id = ${documentName}`;
+    if (!claims || claims.p !== pageId) throw new Error("Not allowed");
+    if (copy) {
+      if (claims.c !== true || claims.svc || claims.u !== copy.userId || !(await isClientUser(sql, claims.u))) throw new Error("Not allowed");
+      connectionConfig.readOnly = true; // a client never writes a document: comments go through the server (src/server/client-comments.ts)
+    } else if (!claims.svc && (claims.c === true || (await isClientUser(sql, claims.u)))) throw new Error("Not allowed");
+    else if (claims.l === "view" || claims.l === "comment") connectionConfig.readOnly = true;
+    const [page] = await sql`select deleted_at from pages where id = ${pageId}`;
     if (!page) throw new Error("Unknown page");
     if (page.deleted_at) throw new Error("Page is in Trash");
-    return { userId: claims.u, level: claims.l, service: claims.svc ?? null };
+    return { userId: claims.u, level: claims.l, service: claims.svc ?? null, client: claims.c === true };
   },
   async onLoadDocument({ documentName, document }) {
+    if (parseClientDocName(documentName)) return void (await loadClientDoc(sql, documentName, document)); // derived copy: never stored, never snapshotted
     const [row] = await sql`select state from page_docs where page_id = ${documentName}`;
     if (row) Y.applyUpdate(document, new Uint8Array(row.state));
     const [last] = await sql`select max(created_at) as at from page_versions where page_id = ${documentName}`;
@@ -90,6 +100,7 @@ const server = new Server({
     return document;
   },
   async onChange({ documentName, context }) {
+    if (parseClientDocName(documentName)) return;
     const t = track(documentName);
     t.dirty = true;
     // 7.4 analytics: who edited. Service clients (comments, restores) record their own event in the app.
@@ -100,6 +111,7 @@ const server = new Server({
     }
   },
   async onStoreDocument({ documentName, document }) {
+    if (parseClientDocName(documentName)) return;
     const state = Buffer.from(Y.encodeStateAsUpdate(document));
     await sql`
       insert into page_docs (page_id, state, updated_at) values (${documentName}, ${state}, now())
@@ -116,16 +128,19 @@ const server = new Server({
     await notifyMentions(sql, documentName, document).catch((e) => console.error("[mentions]", e));
     // 7.3 a ticked action item on a meeting's notes page is done in its Action items tab (server/meeting-actions-sync.ts).
     await syncActionDone(sql, documentName, document).catch((e) => console.error("[actions]", e));
+    await refreshClientDocs(sql, server.hocuspocus as never, documentName, document); // 7.6: open client copies follow the page
     // Everyone has left: the session is idle, keep what they did. Otherwise throttle.
     if (document.getConnectionsCount() === 0) await snapshot(documentName);
     else await scheduleSnapshot(documentName);
   },
   // The last person left with no store pending (their edits were already stored): take the idle snapshot now.
   async onDisconnect({ documentName, document, instance }) {
+    if (parseClientDocName(documentName)) return;
     const id = `onStoreDocument-${documentName}`;
     if (document.getConnectionsCount() === 0 && !instance.debouncer.isDebounced(id) && !instance.debouncer.isCurrentlyExecuting(id)) await snapshot(documentName);
   },
   async afterUnloadDocument({ documentName }) {
+    if (parseClientDocName(documentName)) return;
     const t = tracks.get(documentName);
     if (t && !t.timer) tracks.delete(documentName);
   },
@@ -145,3 +160,6 @@ if (process.env.MEETINGS_LIVE_TRANSCRIPT === "1") void import("./stt/whisper-ser
 (await import("./calendar-push")).startCalendarPush(); // 7.4: table dates out to shared Google calendars (server/calendar-push.ts)
 (await import("./google-sweep")).startGoogleSweep(); // 7.5 GW-2: daily Google purge (03:00) and connection sweep (03:30), server/google-sweep.ts
 (await import("./drive-moves")).startDriveMoves(); // 7.5 GW-13: Move to Drive / Copy to app jobs (server/drive-moves.ts)
+(await import("./access-recheck")).startAccessRecheck(sql, server.hocuspocus); // 7.6 AC-15: open connections re-checked every 60 s and on removal (server/access-recheck.ts)
+(await import("./access-sweep")).startAccessSweep(sql); // 7.6: nightly sweep of old shares, link redemptions, rate-limit rows (server/access-sweep.ts)
+(await import("./client-docs")).startClientRecheck(sql, server.hocuspocus as never); // 7.6 AC-11: clients' derived copies are closed when their share is gone (server/client-docs.ts)

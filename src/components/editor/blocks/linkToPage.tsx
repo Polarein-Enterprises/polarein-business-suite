@@ -51,6 +51,7 @@ function PagePicker({ onPick, disabled }: { onPick: (id: string, title: string) 
 
 function LinkToPageView({ pageId, title, editable, onPick }: { pageId: string; title: string; editable: boolean; onPick: (id: string, title: string) => void }) {
   const dir = useContext(DirectoryContext);
+  if (!pageId && title) return <span className="pbs-link-to-page text-ink-3" contentEditable={false}>{title}</span>; // 7.6 AC-14: "Not shared with you" for a client
   if (!pageId) return <PagePicker onPick={onPick} disabled={!editable} />;
   const page = dir?.pages.find((p) => p.id === pageId);
   return (

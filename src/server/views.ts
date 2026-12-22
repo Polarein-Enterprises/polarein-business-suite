@@ -15,6 +15,7 @@ import { STOPPED } from "@/lib/recurrence";
 import { defaultSpec, readViewSpec, type ViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
 import { getProps, workspacePeople } from "./databases";
+import { hiddenPropIds, stripHidden, withoutHidden } from "./hidden-props";
 import { AppError, pageAccess } from "./pages";
 import { attachLinks, withReadValues } from "./relations";
 import type { CurrentUser } from "./session";
@@ -105,8 +106,11 @@ const calendarProp = (spec: ViewSpec, props: Prop[]) => {
 
 /** Runs a spec over a table's rows. `props`/`people` may be passed when the caller already has them. */
 export async function runView(user: CurrentUser, databaseId: string, spec: ViewSpec, opts: QueryOpts = {}, have?: { props?: Prop[]; people?: { id: string; name: string }[] }): Promise<ViewData> {
+  // 7.6 AC-25: columns hidden from this person never reach a filter, sort, group, calculation or row. A spec that names one loses that part.
+  const hidden = await hiddenPropIds(user, databaseId);
+  const props = withoutHidden(have?.props ?? ((await getProps(databaseId)) as Prop[]), hidden);
+  if (hidden.size) spec = readViewSpec(spec, props);
   const search = [spec.search, opts.search ?? ""].filter((s) => s.trim()).join(" ");
-  const props = have?.props ?? ((await getProps(databaseId)) as Prop[]);
   const needsCovers = (spec.type === "board" || spec.type === "gallery") && spec.card?.preview === "cover";
   const hasCalc = Object.keys(spec.calcs).length > 0;
   const hasColorRules = (spec.colorRules?.length ?? 0) > 0;
@@ -127,11 +131,12 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
 
   if (canFastPage) {
     const pageSize = opts.shown?.[ALL] ?? spec.loadLimit;
-    const [stored, [{ total }], people] = await Promise.all([
+    const [storedAll, [{ total }], people] = await Promise.all([
       loadRows(databaseId, { covers: false, limit: pageSize }),
       db.select({ total: sql<number>`count(*)::int` }).from(pages).where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt))),
       have?.people ?? workspacePeople(user),
     ]);
+    const stored = stripHidden(storedAll, hidden);
     const rowTitles = await attachLinks(user, props, stored);
     const ctx: ViewCtx = { me: user.id, databaseId, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
     const rows = await withReadValues(user, databaseId, stored, props, people, ctx.now);
@@ -143,7 +148,8 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
     } as ViewData;
   }
 
-  const [stored, people] = await Promise.all([loadRows(databaseId, { covers: needsCovers }), have?.people ?? workspacePeople(user)]);
+  const [storedAll, people] = await Promise.all([loadRows(databaseId, { covers: needsCovers }), have?.people ?? workspacePeople(user)]);
+  const stored = stripHidden(storedAll, hidden);
   const rowTitles = await attachLinks(user, props, stored);
   const ctx: ViewCtx = { me: user.id, databaseId, timeZone: TIME_ZONE, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
   // Volatile formulas (now/today) and values read across tables some viewers can't open (C1) aren't stored:

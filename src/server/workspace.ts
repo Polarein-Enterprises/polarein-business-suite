@@ -199,11 +199,11 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean; 
     tsIds.length
       ? db.select({ teamspaceId: teamspaceMembers.teamspaceId, userId: teamspaceMembers.userId, role: teamspaceMembers.role, title: teamspaceMembers.title }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds))
       : [],
-    db.select({ n: count() }).from(n).innerJoin(pages, eq(pages.id, n.pageId)).where(and(eq(n.userId, user.id), isNull(n.readAt), isNull(pages.deletedAt))),
+    db.select({ n: count() }).from(n).leftJoin(pages, eq(pages.id, n.pageId)).where(and(eq(n.userId, user.id), isNull(n.readAt), isNull(pages.deletedAt))),
     db
-      .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: n.pageId, pageTitle: pages.title, pageIcon: pages.iconEmoji, actorName: users.name, detail: n.detail })
+      .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${pages.title}, '')`, pageIcon: pages.iconEmoji, actorName: users.name, detail: n.detail })
       .from(n)
-      .innerJoin(pages, eq(pages.id, n.pageId))
+      .leftJoin(pages, eq(pages.id, n.pageId))
       .leftJoin(users, eq(users.id, n.actorId))
       .where(and(eq(n.userId, user.id), isNull(n.archivedAt), isNull(pages.deletedAt)))
       .orderBy(desc(n.createdAt))

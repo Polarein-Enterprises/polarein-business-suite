@@ -5,6 +5,7 @@
  * No real API: a local fake answers the model call. Skipped without DATABASE_URL; run with
  * pnpm tsx --env-file=.env --test src/server/meetings/tasks.db.test.ts.
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -216,7 +217,7 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
   } finally {
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
     await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
-    await db.execute(sql`delete from audit_log where workspace_id = ${ws.id}`);
+    await purgeAuditLog(db, [ws.id]);
     await db.execute(sql`delete from meeting_action_items where meeting_id in (select id from meetings where workspace_id = ${ws.id})`);
     await db.execute(sql`delete from teamspace_task_tables where teamspace_id in (select id from teamspaces where workspace_id = ${ws.id})`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);

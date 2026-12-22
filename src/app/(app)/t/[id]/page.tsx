@@ -28,7 +28,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
   const data = await load(id);
   if (!data) notFound();
   const me = await getCurrentUser();
-  const { teamspace: ts, members, pages, stats, recent, resources, candidates, teams, canManage } = data;
+  const { teamspace: ts, members, pages, stats, recent, resources, candidates, teams, canManage, canManageSettings, canManagePeople } = data;
   const dates = formatDateRange(ts.startDate, ts.targetDate);
   const editable = canEdit(members.find((m) => m.userId === me.id)?.role);
   // Progress source: a table in this teamspace, else Reckon, else the hand-entered % (src/server/teamspace-progress.ts).
@@ -54,11 +54,11 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
           {ts.name}
         </span>
       </nav>
-      <TeamspaceCover teamspaceId={ts.id} url={ts.coverUrl} position={ts.coverPosition} titlePos={ts.coverTitlePos} canEdit={editable} actions={editable ? <><EditDetails ts={ts} canManage={canManage} taskTable={taskTable && { id: taskTable.tableId, source: taskTable.source }} tables={pages.filter((p) => p.kind === "database").map((p) => ({ id: p.id, title: p.title }))} /></> : null}>
+      <TeamspaceCover teamspaceId={ts.id} url={ts.coverUrl} position={ts.coverPosition} titlePos={ts.coverTitlePos} canEdit={editable} actions={editable ? <><EditDetails ts={ts} canManage={canManage} canSettings={canManageSettings} taskTable={taskTable && { id: taskTable.tableId, source: taskTable.source }} tables={pages.filter((p) => p.kind === "database").map((p) => ({ id: p.id, title: p.title }))} /></> : null}>
         <div className="flex w-fit max-w-full min-w-0 items-center gap-3">
           {/* The logo doubles as a drag handle for putting the header on the cover. */}
           <div data-hero-drag className="shrink-0">
-            <TeamspaceIconEditor teamspaceId={ts.id} emoji={ts.iconEmoji} url={ts.iconUrl} editable={canManage} />
+            <TeamspaceIconEditor teamspaceId={ts.id} emoji={ts.iconEmoji} url={ts.iconUrl} editable={canManageSettings} />
           </div>
           <div className="flex min-w-0 flex-col gap-0.5">
             <h1 className="truncate text-title font-semibold">{ts.name}</h1>
@@ -147,7 +147,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
         </div>
 
         <div className="flex min-w-0 flex-col gap-8">
-          <TeamMembers teamspaceId={ts.id} teamspaceName={ts.name} meId={me.id} members={members} candidates={candidates} teams={teams} canManage={canManage} />
+          <TeamMembers teamspaceId={ts.id} teamspaceName={ts.name} meId={me.id} members={members} candidates={candidates} teams={teams} canManage={canManagePeople} />
           <Resources teamspaceId={ts.id} resources={resources} />
         </div>
       </div>

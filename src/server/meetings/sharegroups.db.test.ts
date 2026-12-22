@@ -4,6 +4,7 @@
  * with meetingAccess, and another organisation's team or teamspace is refused. Skipped without DATABASE_URL; run with
  * pnpm exec tsx --env-file=.env --test src/server/meetings/sharegroups.db.test.ts.
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -123,7 +124,7 @@ test("meeting shared with a team and a teamspace", { skip, timeout: 90_000 }, as
     for (const w of [ws, ws2]) {
       await db.execute(sql`delete from meeting_jobs where payload->>'meetingId' in (select id::text from meetings where workspace_id = ${w.id})`);
       await db.execute(sql`delete from notifications where workspace_id = ${w.id}`);
-      await db.execute(sql`delete from audit_log where workspace_id = ${w.id}`);
+      await purgeAuditLog(db, [w.id]);
       await db.execute(sql`delete from pages where workspace_id = ${w.id} and parent_id is not null`);
       await db.execute(sql`delete from pages where workspace_id = ${w.id}`);
       await db.execute(sql`delete from meeting_templates where workspace_id = ${w.id}`);

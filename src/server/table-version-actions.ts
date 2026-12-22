@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "./db";
 import { AppError, requirePage } from "./pages";
+import { hiddenPropIds } from "./hidden-props";
 import { getCurrentUser } from "./session";
 import { restoreSnapshot, saveVersion, summarize, type TableSnapshot } from "./table-versions";
 
@@ -62,7 +63,10 @@ export async function saveTableVersion(tableId: string, label?: string) {
 async function requireVersion(versionId: string) {
   const [version] = await db.select().from(tableVersions).where(eq(tableVersions.id, uuid.parse(versionId)));
   if (!version) throw new AppError("NOT_FOUND", "That version no longer exists.");
-  return { ...(await requireTable(version.databasePageId)), version };
+  const t = await requireTable(version.databasePageId);
+  // 7.6 AC-25: a version holds every column and value, so with hidden fields only owners and admins open or restore one.
+  if ((await hiddenPropIds(t.user, t.page.id)).size) throw new AppError("FORBIDDEN", "Only owners and admins can open this table's versions while it has hidden fields.");
+  return { ...t, version };
 }
 
 /** Rolls the table back to a version. The current state is saved first (labelled "Before restore"), so this can be undone from history. */
