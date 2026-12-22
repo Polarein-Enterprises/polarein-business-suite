@@ -6,12 +6,14 @@
  * Dragging a card to another day reschedules its date (keeping time and range length) through the shell's optimistic
  * `act`, with an Undo toast. Weekend visibility, Monday/Sunday start and open-in mode persist in spec.
  */
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCalendarController } from "@fullcalendar/react";
 import { addRow, setCell } from "@/server/database-actions";
 import type { Prop } from "@/lib/props/types";
-import { formatDate } from "@/lib/props/registry";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
 import { addDays } from "@/lib/views/apply";
 import { dropDate, rowDateSpan, todayIn } from "@/lib/views/calendar";
 import { visibleProps, type ViewSpec } from "@/lib/views/spec";
@@ -29,6 +31,8 @@ type CalSpec = NonNullable<ViewSpec["calendar"]>;
 
 export default function CalendarViewImpl(v: ViewProps) {
   const { databaseId, spec, setSpec, state, act, mapRow, people, readOnly: ro, specReadOnly, setWindow } = v;
+  const t = useTranslations("databaseViews");
+  const loc = useUserLocale();
   const dateProps = useMemo(() => state.props.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time"), [state.props]);
   const defaultDate = dateProps.find((p) => p.type === "date") ?? dateProps[0];
   const cal: CalSpec = useMemo(
@@ -74,15 +78,15 @@ export default function CalendarViewImpl(v: ViewProps) {
     return rows.flatMap((r) => {
       const span = rowDateSpan(r, dateProp);
       if (!span) return [];
-      return [{ id: r.id, kind: "table" as const, title: r.title || "Untitled", start: span.start, end: span.end > span.start ? addDays(span.end, 1) : undefined, allDay: true, colour: "blue" as const, editable: writable }];
+      return [{ id: r.id, kind: "table" as const, title: r.title || t("untitled"), start: span.start, end: span.end > span.start ? addDays(span.end, 1) : undefined, allDay: true, colour: "blue" as const, editable: writable }];
     });
-  }, [rows, dateProp, writable]);
+  }, [rows, dateProp, writable, t]);
   // Phones: the agenda always shows today, even with no rows (the list view only lists days that have items).
   const TODAY_EMPTY = "today-empty";
   const shown = useMemo<CalendarItemData[]>(() => {
     if (!phone || items.some((i) => i.start <= today && (i.end ? today < i.end : i.start === today))) return items;
-    return [...items, { id: TODAY_EMPTY, kind: "event", title: "No rows today", start: today, allDay: true, colour: "gray", editable: false }];
-  }, [phone, items, today]);
+    return [...items, { id: TODAY_EMPTY, kind: "event", title: t("calendar.noRowsToday"), start: today, allDay: true, colour: "gray", editable: false }];
+  }, [phone, items, today, t]);
   const unscheduled = dateProp ? rows.filter((r) => !rowDateSpan(r, dateProp)) : rows;
 
   // M4: the server sends the rows of the range on screen; ask for another when it moves.
@@ -105,12 +109,12 @@ export default function CalendarViewImpl(v: ViewProps) {
       const next = dropDate(prev, m.start.slice(0, 10), span?.start);
       if (next === prev) return;
       void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [dateProp.id]: next } })), () => setCell(row.id, dateProp.id, next));
-      undo.show(`Moved to ${formatDate(next.slice(0, 10), { format: "full" })}`, () => {
+      undo.show(t("calendar.movedTo", { date: formatDate(next.slice(0, 10), loc, { locale: "en-IN", timeZone: "UTC" }) }), () => {
         void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [dateProp.id]: prev } })), () => setCell(row.id, dateProp.id, prev));
-        undo.show("Moved back");
+        undo.show(t("calendar.movedBack"));
       });
     },
-    [rowById, writable, dateProp, act, mapRow, undo],
+    [rowById, writable, dateProp, act, mapRow, undo, t, loc],
   );
 
   const newOn = (day: string) => {
@@ -132,12 +136,12 @@ export default function CalendarViewImpl(v: ViewProps) {
       <ViewBar>
         <div className="mr-auto flex min-w-0 flex-wrap items-center gap-1">
           <h3 className="num mr-1 min-w-0 truncate text-lg font-semibold text-ink">{title}</h3>
-          <IconButton label="Previous" icon={<IconChevronLeft size={15} />} size="sm" onClick={() => controller.prev()} className="max-sm:size-11" />
-          <IconButton label="Next" icon={<IconChevronRight size={15} />} size="sm" onClick={() => controller.next()} className="max-sm:size-11" />
+          <IconButton label={t("previous")} icon={<IconChevronLeft size={15} />} size="sm" onClick={() => controller.prev()} className="max-sm:size-11" />
+          <IconButton label={t("next")} icon={<IconChevronRight size={15} />} size="sm" onClick={() => controller.next()} className="max-sm:size-11" />
           <Button size="sm" onClick={() => controller.today()} className="ml-1">
-            Today
+            {t("today")}
           </Button>
-          <div role="radiogroup" aria-label="Calendar span" className="ml-2 flex rounded-full bg-active p-0.5">
+          <div role="radiogroup" aria-label={t("calendar.span")} className="ml-2 flex rounded-full bg-active p-0.5">
             {(["month", "week"] as const).map((m) => (
               <button
                 key={m}
@@ -147,17 +151,17 @@ export default function CalendarViewImpl(v: ViewProps) {
                 onClick={() => setMode(m)}
                 className={cx("h-6 rounded-full px-2 text-xs font-medium capitalize transition-colors", mode === m ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
               >
-                {m}
+                {t(`calendar.${m}`)}
               </button>
             ))}
           </div>
-          {writable && phone ? <IconButton label="New row today" icon={<IconPlus size={15} />} size="sm" onClick={() => newOn(today)} className="max-sm:size-11" /> : null}
+          {writable && phone ? <IconButton label={t("calendar.newToday")} icon={<IconPlus size={15} />} size="sm" onClick={() => newOn(today)} className="max-sm:size-11" /> : null}
         </div>
         <CalendarSettings spec={spec} setSpec={setSpec} cal={cal} setCal={setCal} dateProps={dateProps} disabled={specReadOnly} />
       </ViewBar>
 
       {!dateProp ? (
-        <p className="py-3 text-sm text-ink-3">Add a Date column to show rows on a calendar.</p>
+        <p className="py-3 text-sm text-ink-3">{t("calendar.noDate")}</p>
       ) : (
         <>
           {phone === null ? null : (
@@ -178,11 +182,11 @@ export default function CalendarViewImpl(v: ViewProps) {
                 editable={writable}
                 nowIndicator={false}
                 dayAdd={writable && !phone ? newOn : undefined}
-                noItemsText="No rows in this range"
+                noItemsText={t("calendar.noRows")}
                 onItemMove={onMove}
                 onRange={onRange}
                 renderItem={(item) => {
-                  if (item.id === TODAY_EMPTY) return <span className="px-1.5 py-0.5 text-sm text-ink-3">No rows today</span>;
+                  if (item.id === TODAY_EMPTY) return <span className="px-1.5 py-0.5 text-sm text-ink-3">{t("calendar.noRowsToday")}</span>;
                   const row = rowById.get(item.id);
                   if (!row) return null;
                   return (
@@ -198,7 +202,7 @@ export default function CalendarViewImpl(v: ViewProps) {
           {unscheduled.length ? (
             <details className="mt-3 text-sm">
               <summary className="num w-fit cursor-pointer rounded-sm px-2 py-1 text-ink-3 hover:bg-hover hover:text-ink">
-                No {dateProp.name.toLowerCase()} ({unscheduled.length})
+                {t("calendar.unscheduled", { name: dateProp.name.toLowerCase(), count: unscheduled.length })}
               </summary>
               <ul className="mt-2 flex flex-wrap gap-2">
                 {unscheduled.map((r) => (
@@ -232,15 +236,16 @@ function CalendarSettings({
   dateProps: Prop[];
   disabled: boolean;
 }) {
+  const t = useTranslations("databaseViews");
   return (
     <RP.Root>
       <RP.Trigger asChild>
-        <IconButton label="Calendar options" icon={<IconSliders size={15} />} size="sm" disabled={disabled} />
+        <IconButton label={t("calendar.options")} icon={<IconSliders size={15} />} size="sm" disabled={disabled} />
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label="Calendar options">
+        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label={t("calendar.options")}>
           <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 text-sm text-ink-2">
-            <label htmlFor="cal-date">Show calendar by</label>
+            <label htmlFor="cal-date">{t("calendar.showBy")}</label>
             <select id="cal-date" value={cal.datePropId} onChange={(e) => setCal({ datePropId: e.target.value })} className={selectClass}>
               {dateProps.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -248,20 +253,20 @@ function CalendarSettings({
                 </option>
               ))}
             </select>
-            <label htmlFor="cal-start">Week starts on</label>
+            <label htmlFor="cal-start">{t("calendar.weekStart")}</label>
             <select id="cal-start" value={cal.start} onChange={(e) => setCal({ start: e.target.value as CalSpec["start"] })} className={selectClass}>
-              <option value="monday">Monday</option>
-              <option value="sunday">Sunday</option>
+              <option value="monday">{t("calendar.monday")}</option>
+              <option value="sunday">{t("calendar.sunday")}</option>
             </select>
-            <label htmlFor="cal-open">Open rows in</label>
+            <label htmlFor="cal-open">{t("openRowsIn")}</label>
             <select id="cal-open" value={spec.openIn} onChange={(e) => setSpec({ openIn: e.target.value as ViewSpec["openIn"] })} className={selectClass}>
-              <option value="side">Side peek</option>
-              <option value="center">Centre peek</option>
-              <option value="full">Full page</option>
+              <option value="side">{t("openIn.side")}</option>
+              <option value="center">{t("openIn.center")}</option>
+              <option value="full">{t("openIn.full")}</option>
             </select>
             <label htmlFor="cal-weekends" className="col-span-2 flex items-center gap-2">
               <input id="cal-weekends" type="checkbox" checked={cal.weekends} onChange={(e) => setCal({ weekends: e.target.checked })} className={checkClass} />
-              Show weekends
+              {t("calendar.weekends")}
             </label>
           </div>
         </RP.Content>

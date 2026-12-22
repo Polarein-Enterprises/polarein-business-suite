@@ -9,6 +9,7 @@
  * - Grid lines (rows/grid/none), conditional colour rules, database lock (`dbLocked`), and nested sub-items.
  */
 import { usePageMode } from "@/components/page/PageMode";
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { RowCommentsButton } from "../RowCommentsButton";
 import { useRouter } from "next/navigation";
@@ -34,7 +35,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
-import { formatDay } from "@/lib/recurrence";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
 import { convertColumn, TYPE_LABEL } from "@/lib/db-props";
 import { explainError, parseTSV, planPaste, toTSV, type LinkWrite } from "@/lib/grid-clipboard";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
@@ -58,8 +60,11 @@ import { AddColumn, addPropRow, TypeGrid, TYPE_LIST } from "../AddPropertyPopup"
 import { TitleSettings } from "../TitleSettings";
 import { CellCommandsContext, SubtableExpand, type CellCommands } from "../SubtableCell";
 import { fitWidth, MAX_COL, MIN_COL, startColumnResize } from "./useColumnResize";
+import { groupLabel } from "./labels";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
+/** What a column change that affects other things is called; a message key under `table`. */
+type ImpactAction = "deleteColumn" | "renameColumn" | "changeColumnType";
 const WIDTH: Partial<Record<PropType, number>> = { title: 280, number: 120, checkbox: 96, date: 150 };
 const ROW_H = { compact: "h-8", default: "h-(--row-table)", tall: "h-12" } as const;
 const iconOf = (t: PropType) => TYPE_ICON[t as keyof typeof TYPE_ICON] ?? IconText;
@@ -148,6 +153,8 @@ const STEP = 8;
 
 export function TableView(view: ViewProps) {
   const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, meetingOrigins = {}, newRow, adding, loadMore } = view;
+  const t = useTranslations("databaseViews");
+  const loc = useUserLocale();
   // The primary column names the rows (src/lib/title.ts). A table view may hide it or pin it first; the Open button sits on the chosen or first visible column.
   const primary = primaryOf(state.props);
   const derived = isDerived(primary);
@@ -171,7 +178,7 @@ export function TableView(view: ViewProps) {
   const named =
     (what: string) =>
     <R extends { ok: boolean }>(r: R): R =>
-      r.ok ? r : ({ ...r, error: `Couldn't change ${what}: ${explainError((r as unknown as { error: string }).error)}` } as R);
+      r.ok ? r : ({ ...r, error: t("table.changeFailed", { name: what, error: explainError((r as unknown as { error: string }).error) }) } as R);
   const widthOf = (p: Prop) => (spec.props.find((v) => v.id === p.id)?.width ?? (p.id === primary?.id || p.id === openColId ? WIDTH.title : WIDTH[p.type]) ?? 180);
   const wrapOf = (p: Prop) => Boolean(spec.wrapAll || spec.props.find((v) => v.id === p.id)?.wrap);
   const titleProp = primary;
@@ -397,11 +404,11 @@ export function TableView(view: ViewProps) {
     if (ro) return;
     history.current = pushStep(history.current, { before, after, links });
     const n = after.cells.length + after.titles.length + (links?.length ?? 0);
-    if (n > 1) say(`Changed ${n} cells`, () => undoRedo("undo"));
+    if (n > 1) say(t("table.changedCells", { count: n }), () => undoRedo("undo"));
   };
   const writeSnap = (s: CellSnap) => {
     const rel = new Map(state.props.filter((p) => p.type === "relation").map((p) => [p.id, p.config?.relation?.databaseId]));
-    void writeCells(act, databaseId, s.cells.filter((c) => !rel.has(c.propId)), s.titles);
+    void writeCells(t, act, databaseId, s.cells.filter((c) => !rel.has(c.propId)), s.titles);
     for (const c of s.cells) {
       if (!rel.has(c.propId)) continue;
       const items = normalizeLinks(c.value);
@@ -423,7 +430,7 @@ export function TableView(view: ViewProps) {
   };
   const onTrashed = (ids: string[]) => {
     history.current = pushStep(history.current, { before: { cells: [], titles: [] }, after: { cells: [], titles: [] }, trashed: ids });
-    say(`Moved ${ids.length} ${ids.length === 1 ? "row" : "rows"} to Trash`, () => undoRedo("undo"));
+    say(t("table.movedToTrash", { count: ids.length }), () => undoRedo("undo"));
   };
   const undoRedo = (dir: "undo" | "redo") => {
     if (ro) return;
@@ -443,7 +450,7 @@ export function TableView(view: ViewProps) {
   const applyBatch = (cells: { rowId: string; propId: string; value: unknown }[], titles: { rowId: string; title: string }[], links: LinkWrite[] = []) => {
     if (!cells.length && !titles.length && !links.length) return;
     record(snapshot(rowById, [...cells, ...links], titles), { cells, titles }, links.length ? links : undefined);
-    void writeCells(act, databaseId, cells, titles);
+    void writeCells(t, act, databaseId, cells, titles);
     pasteLinks(links);
   };
 
@@ -623,9 +630,9 @@ export function TableView(view: ViewProps) {
     if (inText && !multi) return;
     e.preventDefault();
     const { cells, titles, links, rejected } = planPaste(block, { row: sel.r0, col: sel.c0 }, flatRows.map((r) => r.id), derived ? cols.map((c) => (c.type === "title" ? ({ ...c, type: "created_time" } as Prop) : c)) : cols, { people }, { rows: sel.r1 - sel.r0 + 1, cols: sel.c1 - sel.c0 + 1 });
-    if (rejected.length && !cells.length && !titles.length && !links.length) return say(`Nothing pasted: ${rejected[0].error}`);
+    if (rejected.length && !cells.length && !titles.length && !links.length) return say(t("table.nothingPasted", { error: rejected[0].error }));
     applyBatch(cells, titles, links);
-    if (rejected.length) say(`${rejected.length} cell${rejected.length === 1 ? "" : "s"} skipped: ${rejected[0].error}`);
+    if (rejected.length) say(t("table.cellsSkipped", { count: rejected.length, error: rejected[0].error }));
   };
 
   /** Relation cells: the server matches the pasted titles against rows this user can view; misses come back as a toast. */
@@ -639,7 +646,7 @@ export function TableView(view: ViewProps) {
         for (const id of new Set([databaseId, ...links.map((l) => cols.find((p) => p.id === l.propId)?.config?.relation?.databaseId)])) if (id) tableChanged(id);
         const n = r.data.rejected.length;
         if (!n) return r;
-        return { ok: false as const, error: n === links.length ? r.data.rejected[0].error : `${n} relation cell${n === 1 ? "" : "s"} not linked: ${r.data.rejected[0].error}` };
+        return { ok: false as const, error: n === links.length ? r.data.rejected[0].error : t("table.linksSkipped", { count: n, error: r.data.rejected[0].error }) };
       },
     );
 
@@ -676,7 +683,7 @@ export function TableView(view: ViewProps) {
               <span className="grid h-full place-items-center">
                 <input
                   type="checkbox"
-                  aria-label={`Select ${r.title || "Untitled"}`}
+                  aria-label={t("table.selectRow", { name: r.title || t("untitled") })}
                   checked={rowSel.has(r.id)}
                   onChange={(e) => L.current.pick(r.id, (e.nativeEvent as MouseEvent).shiftKey ? "range" : "toggle")}
                   className={cx("size-3.5 accent-(--accent) group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100", rowSel.selected.length ? "opacity-100" : "opacity-0")}
@@ -695,7 +702,7 @@ export function TableView(view: ViewProps) {
                       value={r.props[p.id] ?? null}
                       row={r}
                       people={people}
-                      label={`${p.name} of ${r.title || "Untitled"}`}
+                      label={t("table.cellOf", { column: p.name, row: r.title || t("untitled") })}
                       onChange={live(`c:${r.id}:${p.id}`, (v: unknown) => L.current.change(r, p, cIdx, v))}
                       onLinks={live(`l:${r.id}:${p.id}`, (items: LinkItems) => L.current.links(r, p, cIdx, items))}
                       onOptions={live(`o:${p.id}`, (o: PropOption[]) => L.current.options(p, o))}
@@ -723,7 +730,7 @@ export function TableView(view: ViewProps) {
                 {p.type === "title" || isOpenCol ? (
                   <span className="relative flex items-center" style={depth && isOpenCol ? { paddingLeft: depth * 18 } : undefined}>
                     {!isOpenCol ? null : hasChildren ? (
-                      <button type="button" aria-label={collapsedSubs.has(r.id) ? "Expand sub-items" : "Collapse sub-items"} onClick={() => toggleSub(r.id)} className="ml-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+                      <button type="button" aria-label={collapsedSubs.has(r.id) ? t("table.expandSub") : t("table.collapseSub")} onClick={() => toggleSub(r.id)} className="ml-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
                         {collapsedSubs.has(r.id) ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}
                       </button>
                     ) : depth ? (
@@ -735,8 +742,8 @@ export function TableView(view: ViewProps) {
                       data-row-title={r.id}
                       slashRow={r.id}
                       slashProp={p.id}
-                      aria-label={`${p.name} of row`}
-                      title={derived ? "This title is derived from the table's title settings" : undefined}
+                      aria-label={t("table.cellOfRow", { column: p.name })}
+                      title={derived ? t("table.derivedTitle") : undefined}
                       value={r.title}
                       onCommit={(title) => L.current.commitTitle(r, title)}
                       className="h-9 w-full min-w-0 bg-transparent px-2 font-medium text-ink outline-none placeholder:text-ink-3 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)"
@@ -749,15 +756,15 @@ export function TableView(view: ViewProps) {
                     {isOpenCol ? (
                       <>
                     {meetingOrigins[r.id] ? (
-                      <a href={`/meetings/${meetingOrigins[r.id]}`} onClick={(e) => e.stopPropagation()} title="From meeting" aria-label="From meeting" className="mr-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+                      <a href={`/meetings/${meetingOrigins[r.id]}`} onClick={(e) => e.stopPropagation()} title={t("table.fromMeeting")} aria-label={t("table.fromMeeting")} className="mr-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
                         <IconMeetings size={13} />
                       </a>
                     ) : null}
                     {r.repeat !== undefined ? (
                       <span
                         role="img"
-                        title={r.repeat === "paused" ? "Repeat paused" : r.repeat ? `Repeats · next ${formatDay(r.repeat)}` : "Repeats · no more copies"}
-                        aria-label={r.repeat === "paused" ? "Repeat paused" : "Repeats"}
+                        title={r.repeat === "paused" ? t("table.repeatPaused") : r.repeat ? t("table.repeatsNext", { date: formatDate(r.repeat, loc, { locale: "en-GB", timeZone: "UTC" }) }) : t("table.repeatsDone")}
+                        aria-label={r.repeat === "paused" ? t("table.repeatPaused") : t("table.repeats")}
                         className={cx("mr-1 grid size-5 shrink-0 place-items-center", r.repeat === "paused" ? "text-danger" : "text-ink-3")}
                       >
                         <IconRefresh size={13} />
@@ -769,8 +776,8 @@ export function TableView(view: ViewProps) {
                       <button
                         type="button"
                         onClick={() => L.current.addSubItem(r.id)}
-                        title="Add sub-item"
-                        aria-label={`Add sub-item to ${r.title || "Untitled"}`}
+                        title={t("table.addSubItem")}
+                        aria-label={t("table.addSubItemTo", { name: r.title || t("untitled") })}
                         className="mr-1 flex h-6 shrink-0 items-center rounded-xs px-1 text-xs text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
                       >
                         <IconPlus size={11} />
@@ -781,15 +788,15 @@ export function TableView(view: ViewProps) {
                       onClick={(e) => L.current.nav(e, `/p/${r.id}`, r)}
                       className="mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs border border-line bg-surface-raised px-1.5 text-xs font-medium text-ink-2 opacity-0 shadow-xs group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
                     >
-                      <IconArrowUpRight size={12} /> Open
+                      <IconArrowUpRight size={12} /> {t("table.open")}
                     </a>
                     <button
                       type="button"
                       onClick={() => openSend({ pageId: r.id })}
-                      aria-label={`Send ${r.title || "Untitled"}`}
+                      aria-label={t("table.sendRow", { name: r.title || t("untitled") })}
                       className="mr-1 flex h-6 shrink-0 items-center rounded-xs border border-line bg-surface-raised px-1.5 text-xs font-medium text-ink-2 opacity-0 shadow-xs group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
                     >
-                      Send
+                      {t("table.send")}
                     </button>
                     {commentCounts[r.id] ? null : COMMENT}
                     </span>
@@ -812,7 +819,7 @@ export function TableView(view: ViewProps) {
           return (
             <tr key={`sub:${p.id}`} className="border-b border-(--row-line)">
               <td colSpan={cols.length + 2} className="p-0">
-                {db ? <SubtableExpand databaseId={db} title={`${p.name} · ${r.title || "Untitled"}`} onClose={() => toggleSub2(r.id, p.id)} onChanged={() => L.current.touch()} /> : <p className="px-9 py-2 text-sm text-ink-3">Opening…</p>}
+                {db ? <SubtableExpand databaseId={db} title={`${p.name} · ${r.title || t("untitled")}`} onClose={() => toggleSub2(r.id, p.id)} onChanged={() => L.current.touch()} /> : <p className="px-9 py-2 text-sm text-ink-3">{t("table.opening")}</p>}
               </td>
             </tr>
           );
@@ -858,7 +865,7 @@ export function TableView(view: ViewProps) {
       <tr>
         <td colSpan={cols.length + 2} className="p-0">
           <button type="button" onClick={() => loadMore(path, g.rows.length)} className="num flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-            <IconChevronDown size={14} /> Load more <span>({g.count - g.rows.length} more)</span>
+            <IconChevronDown size={14} /> {t("loadMore")} <span>{t("moreCount", { count: g.count - g.rows.length })}</span>
           </button>
         </td>
       </tr>
@@ -904,7 +911,7 @@ export function TableView(view: ViewProps) {
             className={cx("sticky left-0 my-1 flex h-8 items-center gap-2 rounded-sm px-2 text-left text-sm font-semibold text-ink transition-colors hover:bg-hover", depth && "ml-6")}
           >
             <span className="text-ink-3">{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</span>
-            {option ? <OptionChip option={option} /> : <span className="truncate">{g.label}</span>}
+            {option ? <OptionChip option={option} /> : <span className="truncate">{groupLabel(t, g, p, by.bucket)}</span>}
             <span className="num font-normal text-ink-3">{g.count}</span>
           </button>
         </td>
@@ -949,7 +956,7 @@ export function TableView(view: ViewProps) {
         const r = await addProp(databaseId, { name, type: p.type, config: p.config });
         if (!r.ok) return r;
         if (p.options.length) await updateProp(r.data, { options: p.options });
-        if (REGISTRY[p.type].editable && p.type !== "relation") await writeCells(act, databaseId, flatRows.filter((x) => x.props[p.id] != null).map((x) => ({ rowId: x.id, propId: r.data, value: x.props[p.id] })));
+        if (REGISTRY[p.type].editable && p.type !== "relation") await writeCells(t, act, databaseId, flatRows.filter((x) => x.props[p.id] != null).map((x) => ({ rowId: x.id, propId: r.data, value: x.props[p.id] })));
         const shown = cols.map((c) => spec.props.find((v) => v.id === c.id) ?? { id: c.id, visible: true });
         shown.splice(shown.findIndex((v) => v.id === p.id) + 1, 0, { id: r.data, visible: true });
         setSpec({ props: [...shown, ...spec.props.filter((v) => !shown.some((x) => x.id === v.id))] });
@@ -961,15 +968,15 @@ export function TableView(view: ViewProps) {
   const setTitleCol = (p: Prop) =>
     void act((s) => s, async () => {
       const r = await setTitleColumn(p.id);
-      if (r.ok) say(`${p.name} is now the title column`);
+      if (r.ok) say(t("table.titleNow", { name: p.name }));
       return r;
     });
   /** The title column's type changes in place; the toast undoes it from the snapshot the server returned. */
-  const retypeTitle = async (p: Prop, t: PropType, confirmed?: boolean) => {
-    const r = await changePropType(p.id, t as never, confirmed === true);
+  const retypeTitle = async (p: Prop, type: PropType, confirmed?: boolean) => {
+    const r = await changePropType(p.id, type as never, confirmed === true);
     if (!r.ok) return say(r.error);
     const undo = (r.data as { undo?: Parameters<typeof restoreTitleColumn>[1] } | undefined)?.undo;
-    say(`The title column is now ${t === "text" ? "Text" : TYPE_LABEL[t]}`, undo ? () => void restoreTitleColumn(p.id, undo).then((x) => !x.ok && say(x.error)) : undefined);
+    say(t("table.titleNowType", { type: type === "text" ? "Text" : TYPE_LABEL[type] }), undo ? () => void restoreTitleColumn(p.id, undo).then((x) => !x.ok && say(x.error)) : undefined);
   };
   // The gear's "Title settings" asks the table to open its dialog.
   useEffect(() => {
@@ -1001,13 +1008,13 @@ export function TableView(view: ViewProps) {
     if (bulk.rows.length && !ro) {
       const one = bulk.rows[0];
       return {
-        scope: `${bulk.rows.length} row${bulk.rows.length === 1 ? "" : "s"}`,
+        scope: t("bulk.rows", { count: bulk.rows.length }),
         actions: [
-          ...(bulk.rows.length === 1 ? [A("open", "Open", <IconArrowUpRight size={14} />, () => openRow(one), { shortcut: "Space" })] : []),
-          A("dup", "Duplicate", <IconCopy size={14} />, () => void bulk.duplicate()),
-          ...(bulk.rows.length === 1 ? [A("link", "Copy link", <IconLink size={14} />, () => (void navigator.clipboard?.writeText(`${window.location.origin}/p/${one.id}`), say("Link copied")))] : []),
-          A("del", "Delete", <IconTrash size={14} />, bulk.trash, { danger: true }),
-          A("clear", "Clear selection", <IconClose size={14} />, rowSel.clear, { shortcut: "Esc" }),
+          ...(bulk.rows.length === 1 ? [A("open", t("table.open"), <IconArrowUpRight size={14} />, () => openRow(one), { shortcut: "Space" })] : []),
+          A("dup", t("table.duplicate"), <IconCopy size={14} />, () => void bulk.duplicate()),
+          ...(bulk.rows.length === 1 ? [A("link", t("table.copyLink"), <IconLink size={14} />, () => (void navigator.clipboard?.writeText(`${window.location.origin}/p/${one.id}`), say(t("table.linkCopied"))))] : []),
+          A("del", t("table.delete"), <IconTrash size={14} />, bulk.trash, { danger: true }),
+          A("clear", t("table.clearSelection"), <IconClose size={14} />, rowSel.clear, { shortcut: "Esc" }),
         ],
       };
     }
@@ -1017,45 +1024,45 @@ export function TableView(view: ViewProps) {
       return {
         scope: selProp.name,
         actions: [
-          A("asc", "Sort ascending", <IconSort size={14} />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "asc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "asc" }),
-          A("desc", "Sort descending", <IconSort size={14} className="rotate-180" />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "desc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "desc" }),
-          ...(specReadOnly ? [] : [A("filter", "Filter by this column", <IconFilter size={14} />, () => (setSpec({ filter: spec.filter.op === "and" ? { ...spec.filter, children: [...spec.filter.children, { propId: selProp.id, op: "not_empty" }] } : { op: "and", children: [spec.filter, { propId: selProp.id, op: "not_empty" }] } }), say(`Filtering: ${selProp.name} is not empty. Edit it in Filter.`)))]),
-          ...(schemaLocked || selProp.type !== "relation" ? [] : [A("editrel", "Edit relation", <IconPencil size={14} />, () => colAction(selProp.id, "edit"))]),
-          ...(schemaLocked ? [] : [A("type", "Change type", <IconText size={14} />, () => colAction(selProp.id, "type"))]),
-          ...(schemaLocked || title || !canBeTitle(selProp.type) ? [] : [A("settitle", "Set as title", <IconPencil size={14} />, () => setTitleCol(selProp))]),
-          ...(schemaLocked || !title ? [] : [A("titlesettings", "Title settings", <IconPencil size={14} />, () => setTitleDialog(true))]),
-          ...(schemaLocked ? [] : [A("left", "Insert left", <IconPlus size={14} />, () => insertColumn(selProp.id, "left")), A("right", "Insert right", <IconPlus size={14} />, () => insertColumn(selProp.id, "right"))]),
-          ...(schemaLocked || title ? [] : [A("dupcol", "Duplicate", <IconCopy size={14} />, () => duplicateColumn(selProp))]),
-          ...(specReadOnly ? [] : [A("hide", "Hide", <IconEyeOff size={14} />, () => setSpec({ props: spec.props.map((v) => (v.id === selProp.id ? { ...v, visible: false } : v)) }))]),
-          ...(specReadOnly ? [] : [A("freeze", "Freeze up to here", <IconLock size={14} />, () => setSpec({ frozen: spec.frozen === selIdx + 1 ? 0 : selIdx + 1 }), { on: spec.frozen === selIdx + 1 }), A("wrap", wrapOf(selProp) ? "Unwrap text" : "Wrap text", <IconText size={14} />, () => toggleColWrap(selProp.id), { on: wrapOf(selProp) })]),
-          ...(specReadOnly ? [] : [A("calc", "Calculate", <IconNumber size={14} />, () => clickIn(`:scope > table > tfoot tr td:nth-child(${selIdx + 2}) button`))]),
-          ...(schemaLocked ? [] : [A("delcol", "Delete", <IconTrash size={14} />, () => colAction(selProp.id, "delete"), { danger: true })]),
+          A("asc", t("table.sortAsc"), <IconSort size={14} />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "asc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "asc" }),
+          A("desc", t("table.sortDesc"), <IconSort size={14} className="rotate-180" />, () => setSpec({ sorts: [{ propId: selProp.id, dir: "desc" as const }, ...spec.sorts.filter((x) => x.propId !== selProp.id)].slice(0, 10) }), { on: sort?.dir === "desc" }),
+          ...(specReadOnly ? [] : [A("filter", t("table.filterBy"), <IconFilter size={14} />, () => (setSpec({ filter: spec.filter.op === "and" ? { ...spec.filter, children: [...spec.filter.children, { propId: selProp.id, op: "not_empty" }] } : { op: "and", children: [spec.filter, { propId: selProp.id, op: "not_empty" }] } }), say(t("table.filtering", { name: selProp.name }))))]),
+          ...(schemaLocked || selProp.type !== "relation" ? [] : [A("editrel", t("table.editRelation"), <IconPencil size={14} />, () => colAction(selProp.id, "edit"))]),
+          ...(schemaLocked ? [] : [A("type", t("table.changeType"), <IconText size={14} />, () => colAction(selProp.id, "type"))]),
+          ...(schemaLocked || title || !canBeTitle(selProp.type) ? [] : [A("settitle", t("table.setAsTitle"), <IconPencil size={14} />, () => setTitleCol(selProp))]),
+          ...(schemaLocked || !title ? [] : [A("titlesettings", t("table.titleSettings"), <IconPencil size={14} />, () => setTitleDialog(true))]),
+          ...(schemaLocked ? [] : [A("left", t("table.insertLeft"), <IconPlus size={14} />, () => insertColumn(selProp.id, "left")), A("right", t("table.insertRight"), <IconPlus size={14} />, () => insertColumn(selProp.id, "right"))]),
+          ...(schemaLocked || title ? [] : [A("dupcol", t("table.duplicate"), <IconCopy size={14} />, () => duplicateColumn(selProp))]),
+          ...(specReadOnly ? [] : [A("hide", t("table.hide"), <IconEyeOff size={14} />, () => setSpec({ props: spec.props.map((v) => (v.id === selProp.id ? { ...v, visible: false } : v)) }))]),
+          ...(specReadOnly ? [] : [A("freeze", t("table.freeze"), <IconLock size={14} />, () => setSpec({ frozen: spec.frozen === selIdx + 1 ? 0 : selIdx + 1 }), { on: spec.frozen === selIdx + 1 }), A("wrap", wrapOf(selProp) ? t("table.unwrap") : t("table.wrap"), <IconText size={14} />, () => toggleColWrap(selProp.id), { on: wrapOf(selProp) })]),
+          ...(specReadOnly ? [] : [A("calc", t("table.calculate"), <IconNumber size={14} />, () => clickIn(`:scope > table > tfoot tr td:nth-child(${selIdx + 2}) button`))]),
+          ...(schemaLocked ? [] : [A("delcol", t("table.delete"), <IconTrash size={14} />, () => colAction(selProp.id, "delete"), { danger: true })]),
         ],
       };
     }
     if (sel) {
       const n = (sel.r1 - sel.r0 + 1) * (sel.c1 - sel.c0 + 1);
       return {
-        scope: n === 1 ? "Cell" : `${n} cells`,
+        scope: n === 1 ? t("table.cell") : t("table.cells", { count: n }),
         actions: [
-          A("copy", "Copy", <IconCopy size={14} />, copySelection, { shortcut: "⌘C" }),
-          ...(ro ? [] : [A("clearc", "Clear", <IconClose size={14} />, clearSelection, { shortcut: "Del" }), A("fill", "Fill down", <IconChevronDown size={14} />, fillDownSelection, { shortcut: "⌘D" })]),
-          ...(flatRows[sel.r0] ? [A("openc", "Open row", <IconArrowUpRight size={14} />, () => openRow(flatRows[sel.r0]), { shortcut: "Space" })] : []),
+          A("copy", t("table.copy"), <IconCopy size={14} />, copySelection, { shortcut: "⌘C" }),
+          ...(ro ? [] : [A("clearc", t("table.clear"), <IconClose size={14} />, clearSelection, { shortcut: "Del" }), A("fill", t("table.fillDown"), <IconChevronDown size={14} />, fillDownSelection, { shortcut: "⌘D" })]),
+          ...(flatRows[sel.r0] ? [A("openc", t("table.openRow"), <IconArrowUpRight size={14} />, () => openRow(flatRows[sel.r0]), { shortcut: "Space" })] : []),
         ],
       };
     }
     const nextH = { compact: "default", default: "tall", tall: "compact" } as const;
     return {
-      scope: "Table",
+      scope: t("table.scope"),
       actions: [
-        ...(ro ? [] : [A("new", "New row", <IconPlus size={14} />, () => newRow())]),
-        ...(schemaLocked ? [] : [A("addcol", "Add column", <IconPlus size={14} />, () => clickIn("[data-add-col] button"))]),
+        ...(ro ? [] : [A("new", t("table.newRow"), <IconPlus size={14} />, () => newRow())]),
+        ...(schemaLocked ? [] : [A("addcol", t("table.addColumn"), <IconPlus size={14} />, () => clickIn("[data-add-col] button"))]),
         ...(specReadOnly ? [] : [
-          A("wrapall", "Wrap all", <IconText size={14} />, () => setSpec({ wrapAll: !spec.wrapAll }), { on: spec.wrapAll }),
-          A("lines", "Grid lines", <IconTable size={14} />, () => setSpec({ lines: spec.lines === "grid" ? "rows" : "grid" }), { on: spec.lines === "grid" }),
-          A("height", `Row height: ${spec.rowHeight}`, <IconMenu size={14} />, () => setSpec({ rowHeight: nextH[spec.rowHeight] })),
+          A("wrapall", t("table.wrapAll"), <IconText size={14} />, () => setSpec({ wrapAll: !spec.wrapAll }), { on: spec.wrapAll }),
+          A("lines", t("table.gridLines"), <IconTable size={14} />, () => setSpec({ lines: spec.lines === "grid" ? "rows" : "grid" }), { on: spec.lines === "grid" }),
+          A("height", t("table.rowHeight", { height: t(`table.height.${spec.rowHeight}`) }), <IconMenu size={14} />, () => setSpec({ rowHeight: nextH[spec.rowHeight] })),
         ]),
-        A("csv", "Export CSV", <IconDownload size={14} />, () => window.location.assign(`/api/databases/${databaseId}/export?${new URLSearchParams({ ...(new URLSearchParams(window.location.search).get("v") ? { view: new URLSearchParams(window.location.search).get("v")! } : {}), values: "raw" })}`)),
+        A("csv", t("table.exportCsv"), <IconDownload size={14} />, () => window.location.assign(`/api/databases/${databaseId}/export?${new URLSearchParams({ ...(new URLSearchParams(window.location.search).get("v") ? { view: new URLSearchParams(window.location.search).get("v")! } : {}), values: "raw" })}`)),
       ],
     };
   })();
@@ -1072,7 +1079,7 @@ export function TableView(view: ViewProps) {
     turnInto: (propId) => colAction(propId, "type"),
     addColumn: () => clickIn("[data-add-col] button"),
     addSubtableColumn: async () => {
-      if (await addPropRow(act, databaseId, "Table", "subtable")) say("Added a Table column. Click a cell to open its table here.");
+      if (await addPropRow(act, databaseId, "Table", "subtable")) say(t("table.addedSubtable"));
     },
     say: (t) => say(t),
     opened: subOpen,
@@ -1084,13 +1091,13 @@ export function TableView(view: ViewProps) {
     change: (r, p, cIdx, v) => {
       const many = bulkRows(r.id, cIdx);
       recordSet(many ?? [r], p.id, v);
-      if (many) return void applyToRows(act, databaseId, many, p, v);
+      if (many) return void applyToRows(t, act, databaseId, many, p, v);
       return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v).then(named(p.name)));
     },
     links: async (r, p, cIdx, items) => {
       const many = bulkRows(r.id, cIdx);
       recordSet(many ?? [r], p.id, items);
-      if (many) return void (await applyToRows(act, databaseId, many, p, items));
+      if (many) return void (await applyToRows(t, act, databaseId, many, p, items));
       await act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: items } })), async () => {
         const res = named(p.name)(await setRelationLinks(r.id, p.id, items.map((i) => i.id)));
         if (res.ok) for (const id of new Set([databaseId, p.config?.relation?.databaseId])) if (id) tableChanged(id);
@@ -1104,7 +1111,7 @@ export function TableView(view: ViewProps) {
       if (!e.shiftKey && sel && sel.r1 > sel.r0 && sel.c0 === cIdx && sel.c1 === cIdx && inSel(rIdx, cIdx)) return;
       selectAt(rIdx, cIdx, e.shiftKey);
     },
-    commitTitle: (r, title) => (record(snapshot(rowById, [], [{ rowId: r.id }]), { cells: [], titles: [{ rowId: r.id, title }] }), act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }).then(named(titleProp?.name ?? "Name")))),
+    commitTitle: (r, title) => (record(snapshot(rowById, [], [{ rowId: r.id }]), { cells: [], titles: [{ rowId: r.id, title }] }), act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }).then(named(titleProp?.name ?? t("table.name"))))),
     addSubItem,
     // Plain anchors (no next/link per row): the row's open mode decides, modified clicks keep the browser's behaviour, the rest navigates client-side.
     nav: (e, href, r) => {
@@ -1150,7 +1157,7 @@ export function TableView(view: ViewProps) {
                   <span className="grid h-full place-items-center">
                     <input
                       type="checkbox"
-                      aria-label="Select all rows"
+                      aria-label={t("table.selectAll")}
                       checked={rowSel.selected.length === flatRows.length}
                       ref={(el) => void (el && (el.indeterminate = rowSel.selected.length > 0 && rowSel.selected.length < flatRows.length))}
                       onChange={(e) => rowSel.setAll(e.target.checked)}
@@ -1257,7 +1264,7 @@ export function TableView(view: ViewProps) {
             <tr hidden={ro && !present} data-edit-only>
               <td colSpan={cols.length + 2} className="p-0">
                 <button type="button" onClick={() => newRow()} disabled={adding} style={{ paddingLeft: GUTTER + 8 }} className="flex h-9 w-full items-center gap-2 pr-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-45">
-                  <IconPlus size={14} /> New
+                  <IconPlus size={14} /> {t("new")}
                 </button>
               </td>
             </tr>
@@ -1301,12 +1308,13 @@ function SortableTh({
   className?: string;
   children: ReactNode;
 }) {
+  const t = useTranslations("databaseViews");
   const Icon = iconOf(prop.type);
   const s = useSortable({
     id: `col:${prop.id}`,
     disabled,
     transition: { duration: 400, easing: "var(--ease-spring-list)" },
-    attributes: { role: "columnheader", roleDescription: "sortable column" },
+    attributes: { role: "columnheader", roleDescription: t("table.sortableColumn") },
     data: {
       kind: "column",
       id: prop.id,
@@ -1360,7 +1368,7 @@ function SortableTh({
         <span
           role="separator"
           aria-orientation="vertical"
-          aria-label={`Resize ${prop.name}`}
+          aria-label={t("table.resize", { name: prop.name })}
           tabIndex={0}
           aria-valuenow={width}
           onPointerDown={startResize}
@@ -1415,21 +1423,22 @@ function ColumnMenu({
   onWrap?: () => void;
   onHide?: () => void;
 }) {
+  const t = useTranslations("databaseViews");
   const [open, setOpen] = useState(false);
   const cancelled = useRef(false);
   const [name, setName] = useState(prop.name);
   const [confirm, setConfirm] = useState(false);
   const [editing, setEditing] = useState(false);
   const [pickTitle, setPickTitle] = useState(false);
-  const [impactPrompt, setImpactPrompt] = useState<{ actionLabel: string; description: string; impact: PropImpact; run: () => void } | null>(null);
-  const withImpactCheck = (actionLabel: string, description: string, fn: (confirmed?: boolean) => void, action?: "rename") => {
+  const [impactPrompt, setImpactPrompt] = useState<{ action: ImpactAction; description: string; impact: PropImpact; run: () => void } | null>(null);
+  const withImpactCheck = (kind: ImpactAction, description: string, fn: (confirmed?: boolean) => void, action?: "rename") => {
     void inspectPropImpact(prop.id, action)
       .then((r) => {
         if (!r.ok) return say(r.error);
-        if (r.data.total > 0) setImpactPrompt({ actionLabel, description, impact: r.data, run: () => fn(true) });
+        if (r.data.total > 0) setImpactPrompt({ action: kind, description, impact: r.data, run: () => fn(true) });
         else fn();
       })
-      .catch(() => say("Couldn't check what uses this column. Try again."));
+      .catch(() => say(t("table.checkFailed")));
   };
   const askDelete = () =>
     void inspectPropImpact(prop.id)
@@ -1437,12 +1446,12 @@ function ColumnMenu({
         if (!r.ok) return say(r.error);
         if (r.data.total > 0) {
           setOpen(false);
-          setImpactPrompt({ actionLabel: "Delete column", description: `Deleting "${prop.name}" affects these dependent items:`, impact: r.data, run: () => onDelete(true) });
+          setImpactPrompt({ action: "deleteColumn", description: t("table.deleteAffects", { name: prop.name }), impact: r.data, run: () => onDelete(true) });
         } else {
           setConfirm(true);
         }
       })
-      .catch(() => say("Couldn't check what uses this column. Try again."));
+      .catch(() => say(t("table.checkFailed")));
   // The table action bar asks this column's menu to open its type list or start a delete.
   useEffect(() => {
     const h = (e: Event) => {
@@ -1464,14 +1473,14 @@ function ColumnMenu({
   useEffect(() => {
     if (isOptimisticId(prop.id)) return () => void (live.current.open && carryRename(live.current.name, false, "column")); // replaced by the real column while naming
     const c = schemaLocked ? null : takeCarry("column");
-    if (c?.commit) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${c.name}" instead:`, () => onRename(c.name), "rename");
+    if (c?.commit) withImpactCheck("renameColumn", t("table.renameShows", { from: prop.name, to: c.name }), () => onRename(c.name), "rename");
     else if (c) (setName(c.name), (cancelled.current = false), setOpen(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prop.id]);
   const commit = () => {
     const n = name.trim();
     if (n && n !== prop.name && isOptimisticId(prop.id)) carryRename(n, true, "column"); // not saved yet: the real column applies it
-    else if (n && n !== prop.name) withImpactCheck("Rename column", `These show the name "${prop.name}" and will show "${n}" instead:`, () => onRename(n), "rename");
+    else if (n && n !== prop.name) withImpactCheck("renameColumn", t("table.renameShows", { from: prop.name, to: n }), () => onRename(n), "rename");
     else setName(prop.name);
   };
   return (
@@ -1487,7 +1496,7 @@ function ColumnMenu({
       <RP.Trigger data-col-menu={prop.id} title={prop.description ?? undefined} onContextMenu={(e) => (e.preventDefault(), setName(prop.name), (cancelled.current = false), setConfirm(false), setOpen(true))} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-xs font-medium text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
         <PropGlyph prop={prop} />
         <span className="truncate">{prop.name}</span>
-        {sort ? <span className="text-accent-text" aria-label={sort.dir === "asc" ? "sorted ascending" : "sorted descending"}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
+        {sort ? <span className="text-accent-text" aria-label={sort.dir === "asc" ? t("table.sortedAsc") : t("table.sortedDesc")}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
       </RP.Trigger>
       <RP.Portal>
         <RP.Content align="start" sideOffset={2} collisionPadding={12} onEscapeKeyDown={() => (cancelled.current = true)} className={cx(popClass, "w-80! max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain")}>
@@ -1502,7 +1511,7 @@ function ColumnMenu({
                 onIcon={onIcon}
                 trailing={
                   !primary ? (
-                    <button type="button" aria-label="Delete column" title="Delete column" className="grid size-9 shrink-0 place-items-center rounded-sm border border-line-input text-danger transition-colors hover:bg-danger-soft" onClick={askDelete}>
+                    <button type="button" aria-label={t("table.deleteColumn")} title={t("table.deleteColumn")} className="grid size-9 shrink-0 place-items-center rounded-sm border border-line-input text-danger transition-colors hover:bg-danger-soft" onClick={askDelete}>
                       <IconTrash size={16} />
                     </button>
                   ) : undefined
@@ -1510,20 +1519,20 @@ function ColumnMenu({
               />
               {confirm && !primary ? (
                 <span className="flex items-center gap-2 px-2">
-                  <span className="flex-1 text-sm text-ink-2">Delete it and its values?</span>
+                  <span className="flex-1 text-sm text-ink-2">{t("table.deleteConfirm")}</span>
                   <Button size="sm" variant="danger" onClick={() => (onDelete(), setOpen(false))}>
-                    Delete
+                    {t("table.delete")}
                   </Button>
                 </span>
               ) : null}
               <div className="flex flex-col">
-                <p className="px-2 pb-1 text-xs font-medium text-ink-3">Type</p>
+                <p className="px-2 pb-1 text-xs font-medium text-ink-3">{t("table.type")}</p>
                 {primary ? (
                   <TypeGrid
                     list={TYPE_LIST.filter((t) => canBeTitle(t))}
                     current={prop.type === "title" ? "text" : prop.type}
-                    onPick={(t) => {
-                      if (t !== (prop.type === "title" ? "text" : prop.type)) onRetypeTitle(t);
+                    onPick={(type) => {
+                      if (type !== (prop.type === "title" ? "text" : prop.type)) onRetypeTitle(type);
                       setOpen(false);
                     }}
                   />
@@ -1531,9 +1540,9 @@ function ColumnMenu({
                   <TypeGrid
                     list={TYPE_LIST}
                     current={prop.type}
-                    onPick={(t) => {
-                      if (t !== prop.type) {
-                        withImpactCheck("Change column type", `Changing "${prop.name}" to ${TYPE_LABEL[t]} affects:`, (confirmed) => onType(t, confirmed));
+                    onPick={(type) => {
+                      if (type !== prop.type) {
+                        withImpactCheck("changeColumnType", t("table.typeAffects", { name: prop.name, type: TYPE_LABEL[type] }), (confirmed) => onType(type, confirmed));
                       }
                       setOpen(false);
                     }}
@@ -1545,58 +1554,58 @@ function ColumnMenu({
           <div className={cx("flex flex-col", !schemaLocked && "border-t border-line pt-2")}>
             {!schemaLocked && prop.type !== "title" ? (
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
-                <IconPencil size={14} /> {prop.type === "relation" ? "Edit relation" : "Edit property"}
+                <IconPencil size={14} /> {prop.type === "relation" ? t("table.editRelation") : t("table.editProperty")}
               </button>
             ) : null}
             {!schemaLocked && !primary && prop.type !== "title" && !isOptimisticId(prop.id) ? (
-              <button type="button" className={typeItem} onClick={() => (setOpen(false), void duplicateProp(prop.id).then((r) => !r.ok && say(r.error ?? "Couldn't duplicate.")))}>
-                <IconCopy size={14} /> Duplicate
+              <button type="button" className={typeItem} onClick={() => (setOpen(false), void duplicateProp(prop.id).then((r) => !r.ok && say(r.error ?? t("table.duplicateFailed"))))}>
+                <IconCopy size={14} /> {t("table.duplicate")}
               </button>
             ) : null}
             {!schemaLocked && primary ? (
               <button type="button" className={typeItem} onClick={() => (setOpen(false), onTitleSettings())}>
-                <IconPencil size={14} /> Title settings
+                <IconPencil size={14} /> {t("table.titleSettings")}
               </button>
             ) : null}
             {!schemaLocked && !primary && canBeTitle(prop.type) ? (
               <button type="button" className={typeItem} onClick={() => (setOpen(false), onSetTitle(prop))}>
-                <IconPencil size={14} /> Set as title column
+                <IconPencil size={14} /> {t("table.setAsTitleColumn")}
               </button>
             ) : null}
             {onInsert && !schemaLocked ? (
               <>
                 <button type="button" className={typeItem} onClick={() => (onInsert("left"), setOpen(false))}>
-                  <IconPlus size={14} /> Insert left
+                  <IconPlus size={14} /> {t("table.insertLeft")}
                 </button>
                 <button type="button" className={typeItem} onClick={() => (onInsert("right"), setOpen(false))}>
-                  <IconPlus size={14} /> Insert right
+                  <IconPlus size={14} /> {t("table.insertRight")}
                 </button>
               </>
             ) : null}
             <button type="button" className={typeItem} onClick={() => (onSort("asc"), setOpen(false))}>
-              <IconSort size={14} /> Sort ascending
+              <IconSort size={14} /> {t("table.sortAsc")}
             </button>
             <button type="button" className={typeItem} onClick={() => (onSort("desc"), setOpen(false))}>
-              <IconSort size={14} /> Sort descending
+              <IconSort size={14} /> {t("table.sortDesc")}
             </button>
             {onWrap ? (
               <button type="button" className={typeItem} onClick={() => (onWrap(), setOpen(false))}>
-                <IconText size={14} /> {wrap ? "Unwrap text" : "Wrap text"}
+                <IconText size={14} /> {wrap ? t("table.unwrap") : t("table.wrap")}
               </button>
             ) : null}
             {onHide ? (
               <button type="button" className={typeItem} onClick={() => (onHide(), setOpen(false))}>
-                <IconEyeOff size={14} /> Hide in view
+                <IconEyeOff size={14} /> {t("table.hideInView")}
               </button>
             ) : null}
             {!schemaLocked && primary ? (
               <>
-                <button type="button" disabled title="Every row needs a title column, so this one can't be deleted. Set another column as the title first." className={cx(dangerItem, "cursor-not-allowed opacity-50 hover:bg-transparent")}>
-                  <IconTrash size={14} /> Delete column
+                <button type="button" disabled title={t("table.titleLocked")} className={cx(dangerItem, "cursor-not-allowed opacity-50 hover:bg-transparent")}>
+                  <IconTrash size={14} /> {t("table.deleteColumn")}
                 </button>
-                <p className="px-2 pb-1 text-xs text-ink-3">Every row needs a title column.</p>
+                <p className="px-2 pb-1 text-xs text-ink-3">{t("table.titleNeeded")}</p>
                 <button type="button" className={typeItem} aria-expanded={pickTitle} onClick={() => setPickTitle((x) => !x)}>
-                  <IconPencil size={14} /> Set another column as title
+                  <IconPencil size={14} /> {t("table.setAnother")}
                 </button>
                 {pickTitle ? (
                   <div className="flex max-h-48 flex-col overflow-y-auto pl-4">
@@ -1608,7 +1617,7 @@ function ColumnMenu({
                         </button>
                       ))
                     ) : (
-                      <p className="px-2 py-1 text-sm text-ink-3">No other column can be the title yet. Add a Text or Number column first.</p>
+                      <p className="px-2 py-1 text-sm text-ink-3">{t("table.noCandidates")}</p>
                     )}
                   </div>
                 ) : null}
@@ -1621,28 +1630,28 @@ function ColumnMenu({
       <Dialog
         open={Boolean(impactPrompt)}
         onOpenChange={(o) => !o && setImpactPrompt(null)}
-        title={impactPrompt?.actionLabel ?? "Dependent items affected"}
+        title={impactPrompt ? t(`table.${impactPrompt.action}`) : t("table.dependents")}
         description={impactPrompt?.description}
       >
         {impactPrompt ? (
           <div className="flex flex-col gap-3">
             <ul className="list-disc pl-5 text-sm text-ink-2">
-              {(impactPrompt.actionLabel === "Rename column" ? renameNoticeLines : impactSummaryLines)(impactPrompt.impact).map((line) => (
+              {(impactPrompt.action === "renameColumn" ? renameNoticeLines : impactSummaryLines)(impactPrompt.impact).map((line) => (
                 <li key={line}>{line}</li>
               ))}
             </ul>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={() => setImpactPrompt(null)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button
-                variant={impactPrompt.actionLabel.startsWith("Delete") ? "danger" : "primary"}
+                variant={impactPrompt.action === "deleteColumn" ? "danger" : "primary"}
                 onClick={() => {
                   impactPrompt.run();
                   setImpactPrompt(null);
                 }}
               >
-                {impactPrompt.actionLabel}
+                {t(`table.${impactPrompt.action}`)}
               </Button>
             </div>
           </div>

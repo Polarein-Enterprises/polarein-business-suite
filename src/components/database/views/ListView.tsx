@@ -5,6 +5,7 @@
  * it, at the list row height (--row-list). Groups show as headers with their counts and collapse; each group
  * shows the view's load limit with "Load more". A row opens per the view's "open in" (cards.tsx).
  */
+import { useTranslations } from "next-intl";
 import { Fragment, useMemo } from "react";
 import type { TableRow } from "@/server/views";
 import { ALL, groupPath } from "@/lib/views/apply";
@@ -15,10 +16,12 @@ import { OptionChip } from "../cells";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { CardFields, LayoutMenu, RowLink, useRowOpen, ViewBar } from "./cards";
 import { BulkBar, selectOnClick, useCardMenu, useRowSelection } from "./BulkBar";
+import { groupLabel } from "./labels";
 
 type Group = ViewState["data"]["groups"][number];
 
 export function ListView(v: ViewProps) {
+  const t = useTranslations("databaseViews");
   const { spec, setSpec, state, people, readOnly: ro, specReadOnly, newRow, adding, loadMore } = v;
   const { link, peek } = useRowOpen(v);
   const fields = visibleProps(spec, state.props).filter((p) => p.type !== "title");
@@ -46,7 +49,7 @@ export function ListView(v: ViewProps) {
     g.count > g.rows.length ? (
       <li>
         <button type="button" onClick={() => loadMore(path, g.rows.length)} className="num flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-          <IconChevronDown size={14} /> Load more <span>({g.count - g.rows.length} more)</span>
+          <IconChevronDown size={14} /> {t("loadMore")} <span>{t("moreCount", { count: g.count - g.rows.length })}</span>
         </button>
       </li>
     ) : null;
@@ -62,7 +65,7 @@ export function ListView(v: ViewProps) {
       <li className="border-b border-(--row-line) pt-2">
         <button type="button" aria-expanded={open} onClick={() => toggle(which, g.key)} className={cx("my-1 flex h-8 items-center gap-2 rounded-sm px-2 text-left text-sm font-semibold text-ink transition-colors hover:bg-hover", depth && "ml-6")}>
           <span className="text-ink-3">{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</span>
-          {option ? <OptionChip option={option} /> : <span className="truncate">{g.label}</span>}
+          {option ? <OptionChip option={option} /> : <span className="truncate">{groupLabel(t, g, state.props.find((p) => p.id === by.propId), by.bucket)}</span>}
           <span className="num font-normal text-ink-3">{g.count}</span>
         </button>
       </li>
@@ -110,7 +113,7 @@ export function ListView(v: ViewProps) {
         {ro ? null : (
           <li>
             <button type="button" onClick={() => newRow()} disabled={adding} className="flex h-9 w-full items-center gap-2 px-2 text-left text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-45">
-              <IconPlus size={14} /> New
+              <IconPlus size={14} /> {t("new")}
             </button>
           </li>
         )}

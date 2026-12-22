@@ -6,6 +6,7 @@
  * and the preview height; "fit" shows the whole image. Groups show as sections. A card opens per the view's
  * "open in" (cards.tsx).
  */
+import { useTranslations } from "next-intl";
 import type { TableRow } from "@/server/views";
 import { ALL } from "@/lib/views/apply";
 import { visibleProps } from "@/lib/views/spec";
@@ -13,11 +14,13 @@ import { IconChevronDown, IconPlus } from "@/components/ui/icons";
 import { OptionChip } from "../cells";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { CardFields, CardPreview, cardOf, LayoutMenu, RowLink, useRowOpen, ViewBar } from "./cards";
+import { groupLabel } from "./labels";
 
 type Group = ViewState["data"]["groups"][number];
 const MIN_W = { s: "12rem", m: "16rem", l: "22rem" } as const;
 
 export function GalleryView(v: ViewProps) {
+  const t = useTranslations("databaseViews");
   const { spec, setSpec, state, people, readOnly: ro, specReadOnly, newRow, adding, loadMore } = v;
   const { link, peek } = useRowOpen(v);
   const card = cardOf(spec);
@@ -49,14 +52,14 @@ export function GalleryView(v: ViewProps) {
               disabled={adding}
               className="flex size-full min-h-20 items-center justify-center gap-2 rounded-md border border-dashed border-line text-sm text-ink-3 transition-colors hover:border-line-strong hover:bg-hover hover:text-ink disabled:opacity-45"
             >
-              <IconPlus size={14} /> New
+              <IconPlus size={14} /> {t("new")}
             </button>
           </li>
         ) : null}
       </ul>
       {!g.sub && g.count > g.rows.length ? (
         <button type="button" onClick={() => loadMore(g.key, g.rows.length)} className="num flex h-8 w-fit items-center gap-2 rounded-sm px-2 text-sm text-ink-3 hover:bg-hover hover:text-ink">
-          <IconChevronDown size={14} /> Load more <span>({g.count - g.rows.length} more)</span>
+          <IconChevronDown size={14} /> {t("loadMore")} <span>{t("moreCount", { count: g.count - g.rows.length })}</span>
         </button>
       ) : null}
     </>
@@ -69,9 +72,9 @@ export function GalleryView(v: ViewProps) {
       </ViewBar>
       {grouped
         ? groups.map((g, i) => (
-            <section key={g.key} aria-label={g.label} className="flex flex-col gap-2 pb-4">
+            <section key={g.key} aria-label={groupLabel(t, g, groupProp, spec.group?.bucket)} className="flex flex-col gap-2 pb-4">
               <h3 className="flex h-8 items-center gap-2">
-                {groupProp?.options.find((o) => o.id === g.key) ? <OptionChip option={groupProp.options.find((o) => o.id === g.key)!} /> : <span className="text-sm font-semibold text-ink">{g.label}</span>}
+                {groupProp?.options.find((o) => o.id === g.key) ? <OptionChip option={groupProp.options.find((o) => o.id === g.key)!} /> : <span className="text-sm font-semibold text-ink">{groupLabel(t, g, groupProp, spec.group?.bucket)}</span>}
                 <span className="num text-sm text-ink-3">{g.count}</span>
               </h3>
               {grid(g, i === groups.length - 1)}

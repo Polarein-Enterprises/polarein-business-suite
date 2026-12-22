@@ -4,6 +4,7 @@
  * Filter popover: nested and/or groups up to 3 levels, every operator per type, "Me" for people and
  * relative dates. Edits apply after a short pause (and on close), so typing a value doesn't save per key.
  */
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
@@ -15,7 +16,6 @@ import {
   kindOf,
   MAX_DEPTH,
   NO_VALUE,
-  OP_LABEL,
   OPS,
   RELATIVE_DATES,
   type Condition,
@@ -34,15 +34,12 @@ import { activeTrigger, inputClass, selectClass, typeItem, widePopClass } from "
 const MY_COMPANY_FILTER = false;
 
 const ME = "@me";
-const REL_LABEL: Record<RelativeDate, string> = {
-  today: "Today", tomorrow: "Tomorrow", yesterday: "Yesterday", this_week: "This week", last_week: "Last week", next_week: "Next week",
-  this_month: "This month", last_month: "Last month", next_month: "Next month", this_year: "This year", past_days: "Past N days", next_days: "Next N days",
-};
-const STATUS_GROUPS = [["todo", "To-do"], ["in_progress", "In progress"], ["complete", "Complete"]] as const;
+const STATUS_GROUPS = ["todo", "in_progress", "complete"] as const;
 
 export const countConditions = (g: FilterGroup): number => g.children.reduce((n, c) => n + (isGroup(c) ? countConditions(c) : 1), 0);
 
 export function FilterEditor({ props, people, filter, onChange, disabled }: { props: Prop[]; people: Person[]; filter: FilterGroup; onChange: (f: FilterGroup) => void; disabled?: boolean }) {
+  const t = useTranslations("databaseViews");
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(filter);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -71,12 +68,12 @@ export function FilterEditor({ props, people, filter, onChange, disabled }: { pr
     >
       <RP.Trigger asChild>
         <Button size="sm" variant="ghost" icon={<IconFilter size={14} />} disabled={disabled} className={cx(n && activeTrigger)}>
-          Filter{n ? <span className="num opacity-75">{n}</span> : null}
+          {t("filter.button")}{n ? <span className="num opacity-75">{n}</span> : null}
         </Button>
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={widePopClass} aria-label="Filters">
-          {draft.children.length ? null : <p className="text-sm text-ink-3">No filters. Rows show when they match every rule you add here.</p>}
+        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={widePopClass} aria-label={t("filter.popover")}>
+          {draft.children.length ? null : <p className="text-sm text-ink-3">{t("filter.empty")}</p>}
           <GroupBox group={draft} depth={1} props={props} people={people} onChange={change} />
         </RP.Content>
       </RP.Portal>
@@ -90,6 +87,7 @@ function newCondition(props: Prop[]): Condition {
 }
 
 function GroupBox({ group, depth, props, people, onChange, onRemove }: { group: FilterGroup; depth: number; props: Prop[]; people: Person[]; onChange: (g: FilterGroup) => void; onRemove?: () => void }) {
+  const t = useTranslations("databaseViews");
   const set = (i: number, c: Condition | FilterGroup) => onChange({ ...group, children: group.children.map((x, j) => (j === i ? c : x)) });
   const remove = (i: number) => onChange({ ...group, children: group.children.filter((_, j) => j !== i) });
   return (
@@ -98,16 +96,16 @@ function GroupBox({ group, depth, props, people, onChange, onRemove }: { group: 
         <div key={i} className="flex items-start gap-2">
           <span className="flex h-8 w-16 shrink-0 items-center text-sm text-ink-3">
             {i === 0 ? (
-              "Where"
+              t("filter.where")
             ) : i === 1 ? (
-              <select aria-label="Match" value={group.op} onChange={(e) => onChange({ ...group, op: e.target.value as "and" | "or" })} className={cx(selectClass, "w-16")}>
-                <option value="and">And</option>
-                <option value="or">Or</option>
+              <select aria-label={t("filter.match")} value={group.op} onChange={(e) => onChange({ ...group, op: e.target.value as "and" | "or" })} className={cx(selectClass, "w-16")}>
+                <option value="and">{t("filter.and")}</option>
+                <option value="or">{t("filter.or")}</option>
               </select>
             ) : group.op === "and" ? (
-              "And"
+              t("filter.and")
             ) : (
-              "Or"
+              t("filter.or")
             )}
           </span>
           <div className="min-w-0 flex-1">
@@ -121,16 +119,16 @@ function GroupBox({ group, depth, props, people, onChange, onRemove }: { group: 
       ))}
       <div className="flex flex-wrap items-center gap-1">
         <button type="button" className={cx(typeItem, "w-auto")} onClick={() => onChange({ ...group, children: [...group.children, newCondition(props)] })}>
-          <IconPlus size={14} /> Add filter rule
+          <IconPlus size={14} /> {t("filter.addRule")}
         </button>
         {depth < MAX_DEPTH ? (
           <button type="button" className={cx(typeItem, "w-auto")} onClick={() => onChange({ ...group, children: [...group.children, { op: "and", children: [newCondition(props)] }] })}>
-            <IconPlus size={14} /> Add filter group
+            <IconPlus size={14} /> {t("filter.addGroup")}
           </button>
         ) : null}
         {onRemove ? (
           <button type="button" className={cx(typeItem, "ml-auto w-auto")} onClick={onRemove}>
-            <IconClose size={14} /> Remove group
+            <IconClose size={14} /> {t("filter.removeGroup")}
           </button>
         ) : null}
       </div>
@@ -139,12 +137,13 @@ function GroupBox({ group, depth, props, people, onChange, onRemove }: { group: 
 }
 
 function ConditionRow({ c, props, people, onChange, onRemove }: { c: Condition; props: Prop[]; people: Person[]; onChange: (c: Condition) => void; onRemove: () => void }) {
+  const t = useTranslations("databaseViews");
   const prop = props.find((p) => p.id === c.propId);
   const ops = prop ? OPS[kindOf(prop)] : [];
   return (
     <div className="flex flex-wrap items-center gap-2">
       <select
-        aria-label="Property"
+        aria-label={t("filter.property")}
         value={c.propId}
         onChange={(e) => {
           const p = props.find((x) => x.id === e.target.value);
@@ -152,22 +151,22 @@ function ConditionRow({ c, props, people, onChange, onRemove }: { c: Condition; 
         }}
         className={cx(selectClass, "w-36")}
       >
-        {prop ? null : <option value={c.propId}>Deleted property</option>}
+        {prop ? null : <option value={c.propId}>{t("filter.deletedProperty")}</option>}
         {props.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
           </option>
         ))}
       </select>
-      <select aria-label="Condition" value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as FilterOp, value: undefined })} className={cx(selectClass, "w-36")}>
+      <select aria-label={t("filter.condition")} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as FilterOp, value: undefined })} className={cx(selectClass, "w-36")}>
         {ops.map((o) => (
           <option key={o} value={o}>
-            {OP_LABEL[o]}
+            {t(`op.${o}`)}
           </option>
         ))}
       </select>
       {prop && !NO_VALUE.includes(c.op) ? <ValueInput prop={prop} op={c.op} value={c.value} people={people} onChange={(value) => onChange({ ...c, value })} /> : null}
-      <button type="button" aria-label="Remove filter rule" onClick={onRemove} className="ml-auto inline-flex size-8 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+      <button type="button" aria-label={t("filter.removeRule")} onClick={onRemove} className="ml-auto inline-flex size-8 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
         <IconClose size={14} />
       </button>
     </div>
@@ -175,23 +174,24 @@ function ConditionRow({ c, props, people, onChange, onRemove }: { c: Condition; 
 }
 
 function ValueInput({ prop, op, value, people, onChange }: { prop: Prop; op: FilterOp; value: unknown; people: Person[]; onChange: (v: unknown) => void }) {
+  const t = useTranslations("databaseViews");
   const kind = kindOf(prop);
   const cls = cx(selectClass, "w-40");
   if (kind === "status" && (op === "group_is" || op === "group_is_not"))
     return (
-      <select aria-label="Value" value={String(value ?? "")} onChange={(e) => onChange(e.target.value || undefined)} className={cls}>
-        <option value="">Choose…</option>
-        {STATUS_GROUPS.map(([k, l]) => (
+      <select aria-label={t("filter.value")} value={String(value ?? "")} onChange={(e) => onChange(e.target.value || undefined)} className={cls}>
+        <option value="">{t("filter.choose")}</option>
+        {STATUS_GROUPS.map((k) => (
           <option key={k} value={k}>
-            {l}
+            {t(`filter.statusGroup.${k}`)}
           </option>
         ))}
       </select>
     );
   if (kind === "select" || kind === "status" || prop.type === "multi_select")
     return (
-      <select aria-label="Value" value={String(value ?? "")} onChange={(e) => onChange(e.target.value || undefined)} className={cls}>
-        <option value="">Choose…</option>
+      <select aria-label={t("filter.value")} value={String(value ?? "")} onChange={(e) => onChange(e.target.value || undefined)} className={cls}>
+        <option value="">{t("filter.choose")}</option>
         {prop.options.map((o) => (
           <option key={o.id} value={o.id}>
             {o.name}
@@ -202,9 +202,9 @@ function ValueInput({ prop, op, value, people, onChange }: { prop: Prop; op: Fil
   if (prop.type === "person" || prop.type === "created_by" || prop.type === "edited_by") {
     const v = (value as { token?: string } | null)?.token === "me" ? ME : String(value ?? "");
     return (
-      <select aria-label="Value" value={v} onChange={(e) => onChange(e.target.value === ME ? { token: "me" } : e.target.value || undefined)} className={cls}>
-        <option value="">Choose…</option>
-        <option value={ME}>Me</option>
+      <select aria-label={t("filter.value")} value={v} onChange={(e) => onChange(e.target.value === ME ? { token: "me" } : e.target.value || undefined)} className={cls}>
+        <option value="">{t("filter.choose")}</option>
+        <option value={ME}>{t("filter.me")}</option>
         {people.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
@@ -219,7 +219,7 @@ function ValueInput({ prop, op, value, people, onChange }: { prop: Prop; op: Fil
       return (
         <span className="flex items-center gap-2">
           <DateValue value={a} onChange={(x) => onChange([x, b])} />
-          <span className="text-sm text-ink-3">and</span>
+          <span className="text-sm text-ink-3">{t("filter.between")}</span>
           <DateValue value={b} onChange={(x) => onChange([a, x])} />
         </span>
       );
@@ -236,17 +236,17 @@ function ValueInput({ prop, op, value, people, onChange }: { prop: Prop; op: Fil
             type="button"
             onClick={() => onChange(isCo ? undefined : { token: "my_company" })}
             className={cx("h-8 rounded-sm px-2 text-sm font-medium", isCo ? "bg-accent-soft text-accent-text" : "text-ink-3 hover:bg-hover hover:text-ink")}
-            title="Filter rows matching the signed-in client company (AC-10)"
+            title={t("filter.myCompanyTip")}
           >
-            My company
+            {t("filter.myCompany")}
           </button>
         ) : null}
         {!isCo ? (
           <input
-            aria-label="Row id"
+            aria-label={t("filter.rowId")}
             value={value === undefined || value === null ? "" : String(value)}
             onChange={(e) => onChange(e.target.value || undefined)}
-            placeholder="Row id…"
+            placeholder={t("filter.rowIdPlaceholder")}
             className={cx(inputClass, "w-28")}
           />
         ) : null}
@@ -255,7 +255,7 @@ function ValueInput({ prop, op, value, people, onChange }: { prop: Prop; op: Fil
   }
   return (
     <input
-      aria-label="Value"
+      aria-label={t("filter.value")}
       type={kind === "number" ? "number" : "text"}
       value={value === undefined || value === null ? "" : String(value)}
       onChange={(e) => onChange(e.target.value === "" ? undefined : kind === "number" ? Number(e.target.value) : e.target.value)}
@@ -266,12 +266,13 @@ function ValueInput({ prop, op, value, people, onChange }: { prop: Prop; op: Fil
 
 /** A date or a relative date ("Today", "This month", "Past 7 days"). */
 function DateValue({ value, onChange, relativeOnly }: { value: unknown; onChange: (v: unknown) => void; relativeOnly?: boolean }) {
+  const t = useTranslations("databaseViews");
   const rel = (value as { relative?: RelativeDate; n?: number } | null)?.relative;
   const mode = rel ?? (relativeOnly ? "" : "exact");
   return (
     <span className="flex items-center gap-2">
       <select
-        aria-label="Date"
+        aria-label={t("filter.date")}
         value={mode}
         onChange={(e) => {
           const m = e.target.value;
@@ -279,18 +280,18 @@ function DateValue({ value, onChange, relativeOnly }: { value: unknown; onChange
         }}
         className={cx(selectClass, "w-32")}
       >
-        {relativeOnly ? <option value="">Choose…</option> : <option value="exact">Exact date</option>}
+        {relativeOnly ? <option value="">{t("filter.choose")}</option> : <option value="exact">{t("filter.exactDate")}</option>}
         {RELATIVE_DATES.map((r) => (
           <option key={r} value={r}>
-            {REL_LABEL[r]}
+            {t(`filter.relative.${r}`)}
           </option>
         ))}
       </select>
       {mode === "exact" ? (
-        <input aria-label="Date value" type="date" value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value || undefined)} className={cx(inputClass, "w-36")} />
+        <input aria-label={t("filter.dateValue")} type="date" value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value || undefined)} className={cx(inputClass, "w-36")} />
       ) : rel === "past_days" || rel === "next_days" ? (
         <input
-          aria-label="Number of days"
+          aria-label={t("filter.days")}
           type="number"
           min={1}
           max={365}
