@@ -98,7 +98,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 - **CI:** the job `ci` that branch protection requires now waits for `checks` and the four `isolation` jobs.
 - **The local app is stopped and has no image** (22 Dec, Aman: delete all previous images). The data is untouched (`pbs-db-1`, volume `pbs_pbs-db`). It starts again only with the live update to 7.8 (`docs/general/ADMIN.md` §1: backup, build, migrate, start). **Do not run a plain `docker compose up`:** it would build the new code and start it on the live database before the migrations. There is no older image to fall back to; 7.7 can be rebuilt from commit `4e13ca6`.
 - **Deploy order:** follow `docs/general/ADMIN.md` §1. The migrations (`7.8-general.sql`, `7.8-checks.sql`) go to the live DB before the new image starts, after a backup, and only with Aman's yes. Never run `pnpm migrate` on the Mac for this: `.env` points at the stale copy.
-- **Not proven:** the install scripts on a real Ubuntu server and a real Google sign-in in the setup wizard. Try both before a client uses them.
+- **Not proven:** the install scripts on a rented server with a public domain (they pass in an Ubuntu 24.04 container) and a real Google sign-in in the setup wizard. Try both before a client uses them.
 - **For Aman to confirm:** four choices marked "Claude's default" in `docs/spec/7.8-with-decisions.md`.
 - The 7.6 follow-up below (CHECKs missed on fresh installs) is solved by `7.8-checks.sql`.
 

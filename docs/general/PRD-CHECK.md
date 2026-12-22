@@ -11,7 +11,7 @@ Status 22 Dec 2026: phases 0 to 19 are in `main` (PR #45, `a1efdfb`). The items 
 | ID | PRD item | Mark | Commit / evidence |
 |---|---|---|---|
 | GP-1 | Hosted version, many workspaces | Partly | `896e8f3` (isolation suite), `619ebbc`, `754c869` (other organisations' ids are not stored), `94ff10c`, `cde0afc`. Row level security: built, off until `PBS_RLS=1` (`3c2bafc` to `03f23c4`, `0c268d3`; `docs/general/DATABASE-SEPARATION.md`). Not built, Aman's decision 22 Dec: `/w/{slug}` addresses and support access. |
-| GP-2 | Dedicated install, one-command install and update | Partly | `804c5ce` (install, update, polarein commands, setup link, emergency admin), `9880375` (migration runner, health route), `5b41927` (root-only backups), `b425dbf` (CHECK constraints for new installs), `abac516`, `f7e06a0`, `c256ef1`. Not proven on a real Ubuntu server (owner step). |
+| GP-2 | Dedicated install, one-command install and update | Partly | `804c5ce` (install, update, polarein commands, setup link, emergency admin), `9880375` (migration runner, health route), `5b41927` (root-only backups), `b425dbf` (CHECK constraints for new installs), `abac516`, `f7e06a0`, `c256ef1`. `581b93e` (speech models), `efab14b` (bzip2), `41a3eef` (restore on a new server). Run end to end in an Ubuntu 24.04 container on 22 Dec; not on a server with a public domain and certificate (owner step). |
 | GP-3 | Setup: new workspace; setup check on dedicated | Partly | `e8f2ce8` (setup service, one-time code, first admin claim), `00546f7` (wizard screens), `e49ff94`, `84e2e6a`, `3faf099` (setup token lock). Google sign-in inside the wizard is not proven live. |
 | GP-4 | Export and delete a whole workspace | Done | `6089534` (streaming archive, manifest for every table), `26e59ef` (full export for owners, purge off by default), `2adcdde` (export panel), `939eb26` (an imported organisation is never due for purging). |
 | GP-5 | Move between hosted and dedicated (Wanted) | Done | `e637109` (import of a workspace archive), `a4d66f8` (`polarein import`). |
@@ -68,7 +68,7 @@ Defaults from `docs/spec/7.8-build-plan.md` §9, one line each. Aman's answers a
 
 ## Not proven
 
-- The install and update scripts on a real Ubuntu server, with a domain and certificate.
+- The install and update scripts on a rented server: public domain and certificate, firewall, x86_64, a real reboot. They passed in an Ubuntu 24.04 arm64 container.
 - A real Google sign-in in the setup wizard.
 - Keyboard-only use of the new screens.
 - Live page editing with the language sweep in place.

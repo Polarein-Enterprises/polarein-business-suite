@@ -36,12 +36,12 @@ The server needs Ubuntu, a domain name whose A record points at the server, and 
    ```bash
    sudo deploy/install.sh
    ```
-   It installs Docker and curl if they are missing, writes `.env` (readable only by its owner), builds the image, applies the migrations, waits for `/api/health`, and prints a one-time setup link. Running it again keeps `.env` and refuses if the server is already set up.
+   It installs Docker, curl and bzip2 if they are missing, writes `.env` (readable only by its owner), builds the image, applies the migrations, waits for `/api/health`, and prints a one-time setup link. Running it again keeps `.env` and refuses if the server is already set up.
 3. Open the setup link and finish the wizard.
 
 After the link, the installer downloads the speech models for meeting transcription (about 1.7 GB, from Hugging Face and GitHub) into `/var/lib/pbs-models` (or `PBS_MODELS_DIR` in `.env`). PBS can be used meanwhile. If the download fails the install still succeeds; run `sudo deploy/polarein speech-models` to continue it.
 
-The install script has not been run on a real Ubuntu server. It was tried only in a throw-away project.
+On 22 Dec the whole path (install, speech models, backup, restore, update, falling back from a broken update, import, restart) passed in an Ubuntu 24.04 container (arm64) with a local certificate. A rented server with a public domain, a firewall and an x86_64 processor has not been tried.
 
 ## 3. Commands on a dedicated server
 
