@@ -64,7 +64,7 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Audio of a meeting whose transcription failed for good** is kept until someone retries it or deletes the meeting. Owners and admins are reminded about it. Whether PBS should delete it by itself after some days is **for Aman to decide**.
 - **Replacing a page through the API** is refused, with the reason, when the page holds anything the API can't write back: bold text, links, mentions, comments, colours, tables, files. Adding to the end of such a page still works. The PRD doesn't cover this case; losing content silently was the alternative.
 - **Reading a page through the API** gives its text blocks, without file links or table ids.
-- **Inbox** has an "Unread only" switch, as the PRD says, next to the "Unread" tab that was already there. The overlap goes to the duplicate-button pass.
+- **Inbox** has no "Unread only" switch, although the 7.7 PRD names one: the "Unread" tab beside it does the same job (Aman, 15 Dec, asked for that tab; 22 Dec, no redundant buttons).
 
 ## Calendar invitations after review (23 Dec 2026)
 
@@ -101,8 +101,23 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 
 ## New transcriber: how it behaves (23 Dec 2026)
 
-- **Names and terms** (attendees, people, clients, the meeting's title and linked pages) are given to Whisper as hints.
-- **The clean-up pass** before the notes uses the organisation's own Claude key, the same as the notes do. Without a key it is skipped. It may not change numbers, amounts, dates or "not", and may not add names. The engine's own words are always kept.
+- **Names given to Whisper as hints** are only the attendees, the meeting's title, its own client and its template, and a linked page's title when every attendee can open that page. Other clients' names are never used: they could turn up in a transcript a client reads.
+- **The clean-up pass** before the notes uses the organisation's own Claude key, the same as the notes do. Without a key it is skipped. The app allows only a short list of edits: punctuation, removing fillers and doubled words, and correcting a misheard name from the hints. Any other change is thrown away and the line stays as Whisper wrote it. The engine's own words are always kept.
 - **Groq's free service** stays off until a key is put in `.env`. When it is on, meeting audio goes to Groq; when it is off, audio never leaves the server.
 - **Audio pieces refused by the server** (a recording that was already closed) stay on the device, with "Download the audio".
 - **No "Names and terms" list in Settings.** The PRD has none. It would be a small addition. **For Aman to decide.**
+
+## Buttons removed because they were double (23 Dec 2026)
+
+A button went only where the other way to do the same thing is on screen at the same width, state and role. Keyboard shortcuts and command-menu entries don't count.
+
+- **Inbox:** the "Unread only" switch went; the "Unread" tab stays (the open tab is still remembered).
+- **Meeting page:** "Reschedule…" in the ••• menu went; the pencil beside the time stays.
+- **Teamspace menu:** "Add members" now opens the add-people box itself, so it no longer does what "Teamspace settings" does; both stay.
+- **Home, meetings widget with nothing today:** the "Open Meetings" link went; "All meetings" in the widget's header stays. "Start meeting" now opens the start box.
+- **Home:** the "Capture" button is hidden while the quick-note widget is on the page; it returns if the widget is removed.
+- **Templates:** a template's name is no longer a second "Preview"; the "Preview" button stays.
+- **Meetings list, live meeting:** the "Open" button went; clicking the row opens it.
+- **Row panel:** "Full page" beside "Side" and "Centre" went; "Open as page" stays.
+- **Forms box with no forms:** only the "New form" button in the middle shows; the one by the tabs appears once there is a form.
+- **Calendar, My day, Keys & connections:** their own "Connect Google" button is hidden where the sidebar's "Connect Google" row is on screen. It stays on phones and with the sidebar closed.
