@@ -315,3 +315,171 @@ create table if not exists api_idempotency (
   created_at timestamptz not null default now(),
   primary key (token_id, key)
 );
+
+-- CHECK constraints again, after the tables exist. When drizzle-kit push created the tables first (CI, fresh installs),
+-- the CREATE TABLE above is skipped and its inline checks never ran; these guarded blocks add them. Names match Postgres's auto-names.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_call_log_source_check' and conrelid = 'api_call_log'::regclass) then
+    alter table api_call_log add constraint api_call_log_source_check CHECK ((source = ANY (ARRAY['api'::text, 'mcp'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_call_log_target_ids_check' and conrelid = 'api_call_log'::regclass) then
+    alter table api_call_log add constraint api_call_log_target_ids_check CHECK ((cardinality(target_ids) <= 50));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_idempotency_key_check' and conrelid = 'api_idempotency'::regclass) then
+    alter table api_idempotency add constraint api_idempotency_key_check CHECK (((char_length(key) >= 1) AND (char_length(key) <= 200)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_idempotency_status_check' and conrelid = 'api_idempotency'::regclass) then
+    alter table api_idempotency add constraint api_idempotency_status_check CHECK ((status = ANY (ARRAY['running'::text, 'done'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_token_scopes_check' and conrelid = 'api_token_scopes'::regclass) then
+    alter table api_token_scopes add constraint api_token_scopes_check CHECK ((((scope_type = 'table'::text) AND (table_id IS NOT NULL) AND (teamspace_id IS NULL)) OR ((scope_type = 'teamspace'::text) AND (teamspace_id IS NOT NULL) AND (table_id IS NULL))));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_token_scopes_scope_type_check' and conrelid = 'api_token_scopes'::regclass) then
+    alter table api_token_scopes add constraint api_token_scopes_scope_type_check CHECK ((scope_type = ANY (ARRAY['table'::text, 'teamspace'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_tokens_description_check' and conrelid = 'api_tokens'::regclass) then
+    alter table api_tokens add constraint api_tokens_description_check CHECK (((description IS NULL) OR (char_length(description) <= 500)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_tokens_mode_check' and conrelid = 'api_tokens'::regclass) then
+    alter table api_tokens add constraint api_tokens_mode_check CHECK ((mode = ANY (ARRAY['read'::text, 'write'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_tokens_name_check' and conrelid = 'api_tokens'::regclass) then
+    alter table api_tokens add constraint api_tokens_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 80)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_tokens_rate_limit_per_min_check' and conrelid = 'api_tokens'::regclass) then
+    alter table api_tokens add constraint api_tokens_rate_limit_per_min_check CHECK (((rate_limit_per_min >= 10) AND (rate_limit_per_min <= 600)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_tokens_status_check' and conrelid = 'api_tokens'::regclass) then
+    alter table api_tokens add constraint api_tokens_status_check CHECK ((status = ANY (ARRAY['active'::text, 'paused'::text, 'revoked'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_tokens_token_hash_check' and conrelid = 'api_tokens'::regclass) then
+    alter table api_tokens add constraint api_tokens_token_hash_check CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_tokens_token_prefix_check' and conrelid = 'api_tokens'::regclass) then
+    alter table api_tokens add constraint api_tokens_token_prefix_check CHECK ((token_prefix ~ '^[A-Za-z0-9_-]{4,32}$'::text));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'api_tokens_use_count_check' and conrelid = 'api_tokens'::regclass) then
+    alter table api_tokens add constraint api_tokens_use_count_check CHECK ((use_count >= 0));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'follows_mode_check' and conrelid = 'follows'::regclass) then
+    alter table follows add constraint follows_mode_check CHECK ((mode = ANY (ARRAY['following'::text, 'not_following'::text, 'muted'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'follows_reason_check' and conrelid = 'follows'::regclass) then
+    alter table follows add constraint follows_reason_check CHECK ((reason = ANY (ARRAY['manual'::text, 'creator'::text, 'commenter'::text, 'assigned'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'mcp_grants_scopes_check' and conrelid = 'mcp_grants'::regclass) then
+    alter table mcp_grants add constraint mcp_grants_scopes_check CHECK (((scopes @> ARRAY['read'::text]) AND (scopes <@ ARRAY['read'::text, 'write'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'mcp_grants_status_check' and conrelid = 'mcp_grants'::regclass) then
+    alter table mcp_grants add constraint mcp_grants_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'revoked'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'mcp_grants_use_count_check' and conrelid = 'mcp_grants'::regclass) then
+    alter table mcp_grants add constraint mcp_grants_use_count_check CHECK ((use_count >= 0));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'mcp_oauth_clients_client_name_check' and conrelid = 'mcp_oauth_clients'::regclass) then
+    alter table mcp_oauth_clients add constraint mcp_oauth_clients_client_name_check CHECK ((char_length(client_name) <= 200));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'mcp_oauth_clients_redirect_uris_check' and conrelid = 'mcp_oauth_clients'::regclass) then
+    alter table mcp_oauth_clients add constraint mcp_oauth_clients_redirect_uris_check CHECK (((cardinality(redirect_uris) >= 1) AND (cardinality(redirect_uris) <= 10)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'notification_preferences_categories_check' and conrelid = 'notification_preferences'::regclass) then
+    alter table notification_preferences add constraint notification_preferences_categories_check CHECK ((jsonb_typeof(categories) = 'object'::text));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'notification_preferences_digest_hour_check' and conrelid = 'notification_preferences'::regclass) then
+    alter table notification_preferences add constraint notification_preferences_digest_hour_check CHECK (((digest_hour >= 0) AND (digest_hour <= 23)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'notification_preferences_email_delay_minutes_check' and conrelid = 'notification_preferences'::regclass) then
+    alter table notification_preferences add constraint notification_preferences_email_delay_minutes_check CHECK (((email_delay_minutes >= 0) AND (email_delay_minutes <= 1440)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'platform_settings_default_email_delay_minutes_check' and conrelid = 'platform_settings'::regclass) then
+    alter table platform_settings add constraint platform_settings_default_email_delay_minutes_check CHECK (((default_email_delay_minutes >= 0) AND (default_email_delay_minutes <= 1440)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'platform_settings_default_token_expiry_days_check' and conrelid = 'platform_settings'::regclass) then
+    alter table platform_settings add constraint platform_settings_default_token_expiry_days_check CHECK (((default_token_expiry_days >= 1) AND (default_token_expiry_days <= 365)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'platform_settings_max_upload_mb_check' and conrelid = 'platform_settings'::regclass) then
+    alter table platform_settings add constraint platform_settings_max_upload_mb_check CHECK (((max_upload_mb >= 1) AND (max_upload_mb <= 1024)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'push_subscriptions_endpoint_check' and conrelid = 'push_subscriptions'::regclass) then
+    alter table push_subscriptions add constraint push_subscriptions_endpoint_check CHECK (((endpoint ~ '^https://'::text) AND (char_length(endpoint) <= 2048)));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'push_subscriptions_failure_count_check' and conrelid = 'push_subscriptions'::regclass) then
+    alter table push_subscriptions add constraint push_subscriptions_failure_count_check CHECK ((failure_count >= 0));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'search_documents_entity_type_check' and conrelid = 'search_documents'::regclass) then
+    alter table search_documents add constraint search_documents_entity_type_check CHECK ((entity_type = ANY (ARRAY['page'::text, 'row'::text, 'file'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'search_index_state_done_check' and conrelid = 'search_index_state'::regclass) then
+    alter table search_index_state add constraint search_index_state_done_check CHECK ((done >= 0));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'search_index_state_status_check' and conrelid = 'search_index_state'::regclass) then
+    alter table search_index_state add constraint search_index_state_status_check CHECK ((status = ANY (ARRAY['idle'::text, 'running'::text, 'failed'::text])));
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'search_index_state_total_check' and conrelid = 'search_index_state'::regclass) then
+    alter table search_index_state add constraint search_index_state_total_check CHECK ((total >= 0));
+  end if;
+end $$;
