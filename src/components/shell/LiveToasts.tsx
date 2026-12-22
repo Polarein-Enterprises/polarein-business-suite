@@ -7,11 +7,12 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setNotificationsRead } from "@/server/editor-actions";
+import { isGoogleNotice } from "@/lib/inbox";
 import { Button } from "@/components/ui/Button";
 
 const TOAST_MS = 20_000;
 
-type Item = { id: string; kind: "show" | "sent_to_you" | "reminder"; pageId: string; pageTitle: string; actorName: string | null; detail: { message?: string; blockId?: string; label?: string } | null };
+type Item = { id: string; kind: string; pageId: string; pageTitle: string; actorName: string | null; detail: { message?: string; blockId?: string; label?: string; subject?: string } | null };
 
 export function LiveToasts({ enabled }: { enabled: boolean }) {
   const router = useRouter();
@@ -63,7 +64,9 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
             {/* Time left before the oldest pop-up goes; the timer restarts whenever the list changes, and so does the bar. */}
             {n === items.length - 1 ? <span key={items.map((x) => x.id).join()} aria-hidden className="toast-timer text-accent-text" style={{ "--toast-ms": `${TOAST_MS}ms` } as CSSProperties} /> : null}
             <p className="text-ink">
-              {i.kind === "reminder" ? (
+              {isGoogleNotice(i.kind) ? (
+                <span className="font-semibold">{i.detail?.subject ?? "Google"}</span>
+              ) : i.kind === "reminder" ? (
                 <>
                   <span className="font-semibold">Reminder</span> on ‘{title}’
                 </>

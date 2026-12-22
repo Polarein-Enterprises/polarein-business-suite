@@ -251,7 +251,7 @@ export const pbsShortcuts = createExtension(({ editor }) => ({
 /* "/" menu -------------------------------------------------------------------------------------------- */
 
 /** `noDatabase`: a database's own description can't hold a new database (it would be its child); linked views are fine. */
-export function slashItems(editor: PageEditor, { noDatabase = false } = {}): DefaultReactSuggestionItem[] {
+export function slashItems(editor: PageEditor, { noDatabase = false, pageId }: { noDatabase?: boolean; pageId?: string | null } = {}): DefaultReactSuggestionItem[] {
   const items = getDefaultReactSlashMenuItems(editor);
   // Every table is a database table (typed columns, views, rows as pages): BlockNote's plain text grid is not offered.
   const at = items.findIndex((i) => (i as { key?: string }).key === "table");
@@ -359,7 +359,6 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "drive_folder" }),
   });
   // GW-11: new Google files. Greyed (with the hint) while saving to Drive is off (GW-14).
-  const pageId = typeof window === "undefined" ? undefined : /^\/p\/([0-9a-f-]{36})(?:\/|$)/.exec(window.location.pathname)?.[1];
   if (pageId) {
     warmDriveSave();
     const on = driveSaveOn();

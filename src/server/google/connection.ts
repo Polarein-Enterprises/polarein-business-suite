@@ -60,7 +60,7 @@ export async function markConnectionBroken(by: { connectionId: string } | { user
   // The first notice uses the same source id as the Calendar alert (7.4), so the two never double up.
   const first = !c.reconnectNotifiedAt;
   const sourceId = first ? `calendar-reconnect:${c.id}:${c.connectedAt.getTime()}` : `google-reconnect:${c.id}:${Math.floor(now.getTime() / WEEK)}`;
-  await db.insert(notifications).values({ workspaceId: c.workspaceId, userId: c.userId, actorId: null, pageId: page.id, kind: "reminder", sourceId, detail: { subject: "Your Google connection needs to be renewed", message: "Reconnect it in Connected apps", label: "Google", href: "/settings/connected-apps" } as never }).onConflictDoNothing();
+  await db.insert(notifications).values({ workspaceId: c.workspaceId, userId: c.userId, actorId: null, pageId: page.id, kind: "google_reconnect", sourceId, detail: { subject: "Your Google connection needs to be renewed", message: "Reconnect it in Connected apps", label: "Google", href: "/settings/connected-apps" } as never }).onConflictDoNothing();
   await db.update(uc).set({ reconnectNotifiedAt: now }).where(eq(uc.id, c.id));
 }
 

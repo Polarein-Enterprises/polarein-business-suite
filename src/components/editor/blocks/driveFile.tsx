@@ -8,12 +8,13 @@
 import { createReactBlockSpec } from "@blocknote/react";
 import { useContext, useState } from "react";
 import { DriveAddPicker, DriveCardView, DriveImage, DrivePreviewView, useDriveCard } from "@/components/drive/DriveCards";
+import { CopyToAppButton } from "@/components/drive/FileMoveMenu";
 import { Button } from "@/components/ui/Button";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import type { DriveDisplay } from "@/lib/drive";
 import { HostPageContext } from "../components/ComponentBlock";
 
-type Props = { linkId: string; editable: boolean; display: DriveDisplay; height: number; onLink: (l: { linkId: string; card: { name: string } }) => void; onDisplay: (d: DriveDisplay) => void; onHeight: (h: number) => void };
+type Props = { linkId: string; editable: boolean; display: DriveDisplay; height: number; onCopied: (fileId: string, name: string, exported: boolean) => void; onLink: (l: { linkId: string; card: { name: string } }) => void; onDisplay: (d: DriveDisplay) => void; onHeight: (h: number) => void };
 
 /** The card, or (when asked, and only for a viewer whose card is open) a live preview or the image itself. */
 function Shown({ linkId, pageId, display, height, onHeight }: Pick<Props, "linkId" | "display" | "height" | "onHeight"> & { pageId: string | null }) {
@@ -26,11 +27,14 @@ function Shown({ linkId, pageId, display, height, onHeight }: Pick<Props, "linkI
   return <DriveCardView linkId={linkId} pageId={pageId} className="flex-1" />;
 }
 
-function DriveFileView({ linkId, editable, display, height, onLink, onDisplay, onHeight }: Props) {
+function DriveFileView({ linkId, editable, display, height, onCopied, onLink, onDisplay, onHeight }: Props) {
   const pageId = useContext(HostPageContext);
   const { card } = useDriveCard(linkId);
   const isImage = card?.open?.previewKind === "image";
   const canShow = card?.state === "open" && card.open && card.open.previewKind !== "folder" && card.open.previewKind !== "form";
+  const copyable = editable && !!pageId && card?.state === "open" && card.open?.kind === "file";
+  const pk = card?.open?.previewKind;
+  const exportKind = pk === "doc" || pk === "sheet" || pk === "slides" ? pk : undefined;
   const [picking, setPicking] = useState(false);
   const picker = pageId && editable ? <DriveAddPicker pageId={pageId} open={picking} onOpenChange={setPicking} onLinked={onLink} /> : null;
   return (
@@ -43,6 +47,7 @@ function DriveFileView({ linkId, editable, display, height, onLink, onDisplay, o
               {display === "card" ? (isImage ? "Show image" : "Show preview") : "Card"}
             </Button>
           ) : null}
+          {copyable ? <CopyToAppButton linkId={linkId} pageId={pageId!} exportKind={exportKind} className="max-[767px]:h-11 sm:opacity-0 sm:group-hover/drive:opacity-100 sm:focus-visible:opacity-100" onDone={(v) => onCopied(v.fileId, card?.name ?? "", !!exportKind)} /> : null}
           {picker ? (
             <Button size="sm" variant="ghost" className="max-[767px]:h-11 sm:opacity-0 sm:group-hover/drive:opacity-100 sm:focus-visible:opacity-100" onClick={() => setPicking(true)}>
               Change file
@@ -70,6 +75,12 @@ export const driveFileBlock = createReactBlockSpec(
         editable={editor.isEditable}
         display={block.props.display}
         height={block.props.height}
+        onCopied={(fileId, name, exported) => {
+          const props = { url: `/api/files/${fileId}`, name };
+          // A binary file becomes the app file (same block id, so comments stay); an export lands under the card, which stays.
+          if (exported) editor.insertBlocks([{ type: "file", props } as never], block, "after");
+          else editor.updateBlock(block, { type: "file", props } as never);
+        }}
         onLink={(l) => editor.updateBlock(block, { props: { linkId: l.linkId, name: l.card.name } })}
         onDisplay={(d) => editor.updateBlock(block, { props: { display: d } })}
         onHeight={(h) => editor.updateBlock(block, { props: { height: h } })}

@@ -6,8 +6,12 @@
 export type InboxDetail = { subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string; requestId?: string; href?: string } | null;
 export type InboxNote = { kind: string; pageId: string; pageTitle: string; actorName: string | null; detail?: InboxDetail };
 
+/** 7.5 Drive and Google notices. Their detail carries the whole sentence (subject), so the row shows it as it is, like a meeting alert. */
+export const GOOGLE_NOTICE_KINDS = ["drive_access_request", "drive_access_granted", "drive_move_failed", "google_reconnect"] as const;
+export const isGoogleNotice = (kind: string) => (GOOGLE_NOTICE_KINDS as readonly string[]).includes(kind);
+
 /** The page at the mentioned or sent block (/p/<id>#<block>), or the meeting. */
-export const inboxHref = (n: InboxNote) => (n.detail?.href?.startsWith("/f/") ? n.detail.href : n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}${n.detail?.blockId ? `#${n.detail.blockId}` : ""}`);
+export const inboxHref = (n: InboxNote) => (n.detail?.href?.startsWith("/f/") || (isGoogleNotice(n.kind) && n.detail?.href?.startsWith("/settings/")) ? n.detail.href : n.kind === "meeting" ? `/meetings/${n.pageId}` : `/p/${n.pageId}${n.detail?.blockId ? `#${n.detail.blockId}` : ""}`);
 
 const VERB: Record<string, string> = { mention: "mentioned you in", comment_mention: "commented and mentioned you in", sent_to_you: "sent you", show: "wants to show you", reminder: "Reminder on", access_request: "is asking for access to", access_granted: "gave you access to" };
 
@@ -17,6 +21,7 @@ const VERB: Record<string, string> = { mention: "mentioned you in", comment_ment
  */
 export function inboxSentence(n: InboxNote): { actor: string | null; verb: string; page: boolean } {
   if (n.kind === "meeting") return { actor: n.actorName, verb: n.detail?.subject ?? n.pageTitle ?? "Meeting", page: false };
+  if (isGoogleNotice(n.kind)) return { actor: null, verb: n.detail?.subject ?? n.pageTitle ?? "Google", page: false };
   if (n.kind === "reminder") return { actor: null, verb: VERB.reminder, page: true };
   // No sender: a public form's submission ("Form submission on ‘PBS Bugs’: <the new row>").
   if (n.kind === "sent_to_you" && !n.actorName && n.detail?.label) return { actor: null, verb: `${n.detail.label}:`, page: true };

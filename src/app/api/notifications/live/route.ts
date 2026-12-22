@@ -7,6 +7,7 @@
  * ponytail: polling; move to a push channel (SSE or a per-user collab doc) if tabs × people make it costly.
  */
 import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { GOOGLE_NOTICE_KINDS } from "@/lib/inbox";
 import { db, schema } from "@/server/db";
 import { getCurrentUser } from "@/server/session";
 
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
     .from(n)
     .innerJoin(schema.pages, eq(schema.pages.id, n.pageId))
     .leftJoin(schema.users, eq(schema.users.id, n.actorId))
-    .where(and(eq(n.userId, user.id), inArray(n.kind, ["show", "sent_to_you", "reminder"]), isNull(n.readAt), gt(n.createdAt, after), isNull(schema.pages.deletedAt)))
+    .where(and(eq(n.userId, user.id), inArray(n.kind, ["show", "sent_to_you", "reminder", ...GOOGLE_NOTICE_KINDS]), isNull(n.readAt), gt(n.createdAt, after), isNull(schema.pages.deletedAt)))
     .orderBy(desc(n.createdAt))
     .limit(5);
   return Response.json({ now: now.toISOString(), items: rows }, { headers: { "cache-control": "no-store" } });

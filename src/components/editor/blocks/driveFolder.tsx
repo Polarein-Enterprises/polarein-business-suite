@@ -6,9 +6,9 @@
  * folder gets the name card from DriveCardView and no list. Subfolders open in place (the position is never saved).
  */
 import { createReactBlockSpec } from "@blocknote/react";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { DriveApiContext, DriveCardView, primeDriveCard } from "@/components/drive/DriveCards";
-import { DrivePicker, FileIcon, FolderIcon } from "@/components/drive/DrivePicker";
+import { FileIcon, FolderIcon } from "@/components/drive/drive-icons";
 import { KIND_LABEL, NewGoogleFileDialog, type Created, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { Button } from "@/components/ui/Button";
 import { Popover } from "@/components/ui/Popover";
@@ -24,6 +24,7 @@ import type { DriveResult } from "@/server/google/drive-action";
 import type { FolderBlockResult, FolderCrumb } from "@/server/google/drive-folder-block";
 import { HostPageContext } from "../components/ComponentBlock";
 
+const DrivePicker = lazy(() => import("@/components/drive/DrivePicker").then((m) => ({ default: m.DrivePicker })));
 type Sort = "name" | "modified";
 type View = "list" | "grid";
 type Query = { linkId: string; subfolderId?: string | null; cursor?: string | null; sort: Sort; fresh?: boolean };
@@ -187,7 +188,8 @@ function DriveFolderView({ block, editor }: { block: { id: string; props: { link
   const sort: Sort = block.props.sort === "modified" ? "modified" : "name";
   const set = (props: Record<string, string>) => editable && editor.updateBlock(block, { props });
 
-  const picker = editable ? (
+  const picker = editable && picking ? (
+    <Suspense fallback={null}>
     <DrivePicker
         open={picking}
         onOpenChange={setPicking}
@@ -201,6 +203,7 @@ function DriveFolderView({ block, editor }: { block: { id: string; props: { link
           editor.updateBlock(block, { props: { linkId: r.data.linkId, name: r.data.card.name } });
         }}
       />
+    </Suspense>
   ) : null;
 
   const addToPage = async (f: DriveItem): Promise<string | null> => {

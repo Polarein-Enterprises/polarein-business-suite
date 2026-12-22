@@ -171,7 +171,7 @@ async function settleRequests(user: LinkUser, l: Link) {
   if (!done.length) return;
   const pageId = done[0].pageId ?? (await db.select({ id: schema.pages.id }).from(schema.pages).where(and(eq(schema.pages.workspaceId, user.workspaceId), eq(schema.pages.ownerId, user.id), isNull(schema.pages.deletedAt))).limit(1))[0]?.id;
   if (!pageId) return;
-  await db.insert(notifications).values({ workspaceId: user.workspaceId, userId: user.id, actorId: null, pageId, kind: "reminder", sourceId: `drive-granted:${done[0].id}`, detail: { subject: `You can now open ${l.name}`, label: "Google Drive", href: `/p/${pageId}` } as never }).onConflictDoNothing();
+  await db.insert(notifications).values({ workspaceId: user.workspaceId, userId: user.id, actorId: null, pageId, kind: "drive_access_granted", sourceId: `drive-granted:${done[0].id}`, detail: { subject: `You can now open ${l.name}`, label: "Google Drive", href: `/p/${pageId}` } as never }).onConflictDoNothing();
 }
 
 /* Request access ------------------------------------------------------------------------------------------------- */
@@ -203,7 +203,7 @@ export async function requestDriveAccess(user: LinkUser, pageId: string, linkId:
   const notified = linker?.id ?? owner ?? null;
   const [req] = await db.insert(requests).values({ linkId, pageId: page.id, requesterUserId: user.id, notifiedUserId: notified, message: message?.trim().slice(0, 300) || null, status: linker ? "sent" : "no_recipient" }).returning();
   if (notified && notified !== user.id)
-    await db.insert(notifications).values({ workspaceId: user.workspaceId, userId: notified, actorId: user.id, pageId: page.id, kind: "reminder", sourceId: `drive-request:${req.id}`, detail: { subject: `${await nameOf(user.id)} wants to open ${link.name}`, message: req.message ?? "Open the file in Google and share it there.", label: "Google Drive", href: `/p/${page.id}` } as never }).onConflictDoNothing();
+    await db.insert(notifications).values({ workspaceId: user.workspaceId, userId: notified, actorId: user.id, pageId: page.id, kind: "drive_access_request", sourceId: `drive-request:${req.id}`, detail: { subject: `${await nameOf(user.id)} wants to open ${link.name}`, message: req.message ?? "Open the file in Google and share it there.", label: "Google Drive", href: `/p/${page.id}` } as never }).onConflictDoNothing();
   return { already: false, to: linker?.name ?? (notified ? await nameOf(notified) : null), googleUrl };
 }
 async function nameOf(id: string) {

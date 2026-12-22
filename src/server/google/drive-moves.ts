@@ -203,12 +203,11 @@ async function trashDriveCopy(m: FileMove, driveId: string, deps: DriveDeps) {
 }
 
 async function notifyFailure(m: FileMove, file: typeof files.$inferSelect | undefined, message: string) {
-  // The Inbox draws "reminder" rows (src/lib/inbox.ts has no drive_move_failed text yet), as the other Drive notices do.
   let pageId = file?.pageId ?? null;
   if (!pageId) pageId = (await db.select({ id: pages.id }).from(pages).where(and(eq(pages.workspaceId, m.workspaceId), eq(pages.ownerId, m.requestedBy))).limit(1))[0]?.id ?? null;
   if (!pageId) return;
   const subject = m.direction === "to_drive" ? `Couldn't move ${file?.name ?? "the file"} to Drive` : `Couldn't copy ${file?.name ?? "the file"} to the app`;
-  await db.insert(notifications).values({ workspaceId: m.workspaceId, userId: m.requestedBy, actorId: null, pageId, kind: "reminder", sourceId: `drive-move:${m.id}`, detail: { subject, message, label: "Google Drive", href: `/p/${pageId}` } as never }).onConflictDoNothing();
+  await db.insert(notifications).values({ workspaceId: m.workspaceId, userId: m.requestedBy, actorId: null, pageId, kind: "drive_move_failed", sourceId: `drive-move:${m.id}`, detail: { subject, message, label: "Google Drive", href: `/p/${pageId}` } as never }).onConflictDoNothing();
 }
 
 /* To Drive ------------------------------------------------------------------------------------------------------- */
