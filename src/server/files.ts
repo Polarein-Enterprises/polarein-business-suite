@@ -45,7 +45,7 @@ export async function saveFileBytes(workspaceId: string, createdBy: string, inpu
 export async function deleteFiles(ids: string[]) {
   if (!ids.length) return;
   const rows = await db.delete(schema.files).where(inArray(schema.files.id, ids)).returning({ storageKey: schema.files.storageKey });
-  await Promise.all(rows.map((r) => unlink(path.join(uploadDir(), r.storageKey)).catch(() => {})));
+  await Promise.all(rows.filter((r) => r.storageKey).map((r) => unlink(path.join(uploadDir(), r.storageKey!)).catch(() => {})));
 }
 
 let lastSweep = 0;
@@ -108,7 +108,8 @@ export async function requireFile(user: CurrentUser, id: string) {
 }
 
 /** Size and a stream of the stored bytes (optionally a byte range), or null if the bytes are gone from disk. */
-export async function openFile(storageKey: string) {
+export async function openFile(storageKey: string | null) {
+  if (!storageKey) return null; // Drive-stored file: no bytes on disk
   const full = path.join(uploadDir(), storageKey);
   const s = await stat(full).catch(() => null);
   if (!s?.isFile()) return null;

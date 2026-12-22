@@ -110,6 +110,9 @@ export const teamspaces = pgTable("teamspaces", {
   progressTable: uuid("progress_table").references((): AnyPgColumn => pages.id, { onDelete: "set null" }),
   /** Default teamspace (Settings ▸ Organisation ▸ Teamspaces): new and reactivated members join it. Always open. */
   isDefault: boolean("is_default").notNull().default(false),
+  /** Copy of the teamspace's drive_folder_mappings row (7.5 GW-5), written in the same transaction. */
+  defaultDriveFolderId: text("default_drive_folder_id"),
+  defaultDriveFolderName: text("default_drive_folder_name"),
 }, (t) => [check("teamspaces_progress", sql`${t.progress} between 0 and 100`)]);
 
 /** Links a teamspace keeps on its overview (specs, drives, boards). */
@@ -235,7 +238,12 @@ export const files = pgTable("files", {
   name: text("name").notNull(),
   mime: text("mime").notNull(),
   size: integer("size").notNull(),
-  storageKey: text("storage_key").notNull(),
+  /** Null for Drive-stored files (storage 'drive'); an app file always has it. */
+  storageKey: text("storage_key"),
+  /** 7.5 GW-11: 'app' bytes on disk, 'drive' bytes in Google Drive (drive_file_id set). */
+  storage: text("storage").notNull().default("app").$type<"app" | "drive">(),
+  driveFileId: text("drive_file_id"),
+  driveLinkId: uuid("drive_link_id").references((): AnyPgColumn => driveFileLinks.id, { onDelete: "set null" }),
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
 }, (t) => [index("files_page").on(t.pageId)]);
@@ -1737,4 +1745,78 @@ export const driveAccessRequests = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [index("drive_access_requests_link").on(t.linkId, t.requesterUserId, t.createdAt.desc())],
+);
+
+/** A teamspace's (or a page's) Drive folder (GW-5). One live row per teamspace and per page. */
+export const driveFolderMappings = pgTable(
+  "drive_folder_mappings",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    scopeType: text("scope_type").notNull().$type<"teamspace" | "page">(),
+    teamspaceId: uuid("teamspace_id").references(() => teamspaces.id, { onDelete: "cascade" }),
+    pageId: uuid("page_id").references(() => pages.id, { onDelete: "cascade" }),
+    driveFolderId: text("drive_folder_id").notNull(),
+    driveId: text("drive_id"),
+    folderName: text("folder_name").notNull(),
+    folderPath: text("folder_path").notNull(),
+    setBy: uuid("set_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    check("drive_folder_mappings_scope", sql`(${t.scopeType} = 'teamspace' and ${t.teamspaceId} is not null and ${t.pageId} is null) or (${t.scopeType} = 'page' and ${t.pageId} is not null and ${t.teamspaceId} is null)`),
+    uniqueIndex("drive_folder_mappings_teamspace").on(t.teamspaceId).where(sql`${t.deletedAt} is null and ${t.teamspaceId} is not null`),
+    uniqueIndex("drive_folder_mappings_page").on(t.pageId).where(sql`${t.deletedAt} is null and ${t.pageId} is not null`),
+  ],
+);
+
+/** Every Google Doc, Sheet or Slides file the app created (GW-3). */
+export const googleCreatedFiles = pgTable(
+  "google_created_files",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    linkId: uuid("link_id").notNull().unique().references(() => driveFileLinks.id),
+    kind: text("kind").notNull().$type<"doc" | "sheet" | "slides">(),
+    name: text("name").notNull(),
+    parentFolderId: text("parent_folder_id").notNull(),
+    parentFolderName: text("parent_folder_name").notNull(),
+    inSharedDrive: boolean("in_shared_drive").notNull().default(false),
+    pageId: uuid("page_id").references(() => pages.id, { onDelete: "set null" }),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("google_created_files_creator").on(t.createdBy, t.createdAt.desc())],
+);
+
+/** One row per "Move to Drive" / "Copy to app" job (GW-13). */
+export const fileMoves = pgTable(
+  "file_moves",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    fileId: uuid("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+    direction: text("direction").notNull().$type<"to_drive" | "to_app">(),
+    status: text("status").notNull().default("queued").$type<"queued" | "running" | "done" | "failed" | "cancelled">(),
+    targetFolderId: text("target_folder_id"),
+    targetFolderName: text("target_folder_name"),
+    sourceStorageKey: text("source_storage_key"),
+    sourceDriveFileId: text("source_drive_file_id"),
+    newDriveFileId: text("new_drive_file_id"),
+    md5Checksum: text("md5_checksum"),
+    bytesTotal: bigint("bytes_total", { mode: "number" }).notNull(),
+    bytesDone: bigint("bytes_done", { mode: "number" }).notNull().default(0),
+    attempt: smallint("attempt").notNull().default(0),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    requestedBy: uuid("requested_by").notNull().references(() => users.id),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("file_moves_active_file").on(t.fileId).where(sql`${t.status} in ('queued','running')`)],
 );
