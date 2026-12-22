@@ -51,6 +51,7 @@ const pill = (on: boolean) => cx("h-7 shrink-0 rounded-full px-2.5 text-sm trans
 /** Data graph, edited where it sits: table, x column, the y columns (any number), an operation and an optional calculation. */
 function DataControls({ cfg, set }: { cfg: GraphConfig; set: (c: GraphConfig) => void }) {
   const t = useTranslations("editor.graph");
+  const tOp = useTranslations("labels.graphOp");
   const host = useContext(HostPageContext);
   const [tables, setTables] = useState<TableSource[] | null>(null);
   useEffect(() => void listComponentSources().then((r) => setTables(r.ok ? r.data.tables : [])), []);
@@ -79,9 +80,9 @@ function DataControls({ cfg, set }: { cfg: GraphConfig; set: (c: GraphConfig) =>
               ))}
             </select>
             <select aria-label={t("operation")} value={src.op} onChange={(e) => put({ op: e.target.value as GraphOp })} className={cx(field, "w-auto!")}>
-              {OPS.map(([v, label]) => (
+              {OPS.map(([v]) => (
                 <option key={v} value={v}>
-                  {label}
+                  {tOp(v)}
                 </option>
               ))}
             </select>

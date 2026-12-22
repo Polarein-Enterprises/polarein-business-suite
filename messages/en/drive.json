@@ -148,5 +148,18 @@
     "choose": "Choose",
     "recent": "Recent folders",
     "pickerTitle": "Save to Drive"
+  },
+  "audience": {
+    "company": "{company} ({count, plural, one {{count} person} other {{count} people}})",
+    "banner": {
+      "clients": "Visible outside the firm: {who}.",
+      "link": "Visible outside the firm: Public link on.",
+      "both": "Visible outside the firm: {who}. Public link on."
+    },
+    "drive": {
+      "clients": "This page is visible to {who}. A file in Drive keeps your Drive sharing, not PBS's.",
+      "link": "This page is visible to Public link on. A file in Drive keeps your Drive sharing, not PBS's.",
+      "both": "This page is visible to {who}. Public link on. A file in Drive keeps your Drive sharing, not PBS's."
+    }
   }
 }

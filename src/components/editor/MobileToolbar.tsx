@@ -80,6 +80,7 @@ export function MobileToolbar({ panel }: { panel: boolean }) {
 
 function Bar({ panel }: { panel: boolean }) {
   const t = useTranslations("editor");
+  const tc = useTranslations("labels.component");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>() as PageEditor;
   const picked = () => editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block];
@@ -105,7 +106,7 @@ function Bar({ panel }: { panel: boolean }) {
     },
   });
   const turnInto = useMemo(() => turnIntoItems(editor, t), [editor, t]);
-  const image = useMemo(() => slashItems(editor, {}, t).find((i) => (i as { key?: string }).key === "image"), [editor, t]);
+  const image = useMemo(() => slashItems(editor, {}, t, tc).find((i) => (i as { key?: string }).key === "image"), [editor, t, tc]);
 
   const Btn = ({ label, icon, on, off, onClick }: { label: string; icon: ReactNode; on?: boolean; off?: boolean; onClick: () => void }) => (
     <Components.FormattingToolbar.Button className="bn-button" label={label} icon={icon} isSelected={on} isDisabled={off} onClick={onClick} />

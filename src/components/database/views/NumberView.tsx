@@ -5,6 +5,7 @@
  * from the filtered table rows using `BigNumber` and duration/currency formatting.
  */
 import { useTranslations } from "next-intl";
+import { useUserLocale } from "@/i18n/user-locale";
 import { Popover as RP } from "radix-ui";
 import { useMemo } from "react";
 import { BigNumber } from "@/components/charts/Number";
@@ -24,6 +25,7 @@ const FNS: CalcFn[] = ["count_all", "sum", "average", "median", "min", "max", "c
 
 export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   const t = useTranslations("databaseViews");
+  const loc = useUserLocale();
   const chart = useMemo(() => ({ ...resolveChartConfig(spec, state.props), kind: "number" as const, x: undefined }), [spec, state.props]);
 
   const calcId = chartCalcPropId(chart, state.props);
@@ -37,11 +39,11 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   const needProp = chart.y.fn !== "count_all";
 
   const format = useMemo(() => {
-    if (chart.y.fn === "count_all" || chart.y.fn === "count_values" || chart.y.fn === "count_unique" || chart.y.fn === "checked") return fmt;
+    if (chart.y.fn === "count_all" || chart.y.fn === "count_values" || chart.y.fn === "count_unique" || chart.y.fn === "checked") return (n: number | null) => fmt(n, loc);
     if (yProp?.type === "duration") return (n: number) => formatDuration(Math.round(n));
     const nf = yProp ? numberFormatOf(yProp) : undefined;
-    return nf ? (n: number) => formatNumber(n, nf) : fmt;
-  }, [chart.y.fn, yProp]);
+    return nf ? (n: number) => formatNumber(n, nf) : (n: number | null) => fmt(n, loc);
+  }, [chart.y.fn, yProp, loc]);
 
   const caption = chart.y.fn === "count_all" ? t("number.rows", { count: state.data.total }) : t("chart.calcOf", { calc: t(`calc.${chart.y.fn}`), name: yProp?.name ?? "…" });
   const setChart = (patch: Partial<ChartConfig>) => setSpec({ chart: { ...chart, ...patch, kind: "number", x: undefined } });

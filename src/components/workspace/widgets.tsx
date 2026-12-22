@@ -627,12 +627,16 @@ const ComponentBody = dynamic(() => import("@/components/editor/components/Compo
 });
 
 /** `fallback`: for a kind the catalogue doesn't name. The catalogue's own names are shared with the editor and stay as they are. */
-export const componentTitle = (w: Extract<Widget, { type: "component" }>, fallback: string) => parseConfig(w.settings.config).title || CATALOGUE.find((i) => i.kind === w.settings.kind)?.name || fallback;
+export function componentTitle(w: Extract<Widget, { type: "component" }>, tc: ReturnType<typeof useTranslations>, fallback: string) {
+  const item = CATALOGUE.find((i) => i.kind === w.settings.kind);
+  return parseConfig(w.settings.config).title || (item ? tc(`${item.key}.name`) : fallback);
+}
 
 export function Component({ w }: Omit<Props<"component">, "set" | "data">) {
   const th = useTranslations("workspace.home");
+  const tc = useTranslations("labels.component");
   return (
-    <Section title={componentTitle(w, th("component"))}>
+    <Section title={componentTitle(w, tc, th("component"))}>
       <div className="pt-2">
         <ComponentBody kind={w.settings.kind} c={parseConfig(w.settings.config)} />
       </div>

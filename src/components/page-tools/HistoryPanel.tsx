@@ -77,7 +77,7 @@ export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: s
     const job = a && b
       ? Promise.all([preview(a.id), preview(b.id)]).then(([ha, hb]) => {
           const [older, newer] = b.at < a.at ? [{ v: b, h: hb }, { v: a, h: ha }] : [{ v: a, h: ha }, { v: b, h: hb }];
-          return diffHTML(diffBlocks(blocksOf(older.h), blocksOf(newer.h)), when(older.v.at), when(newer.v.at));
+          return diffHTML(diffBlocks(blocksOf(older.h), blocksOf(newer.h)), when(older.v.at), when(newer.v.at), (count) => (count ? t("changes", { count }) : t("noChanges")));
         })
       : preview(selected);
     job.then((h) => live && setHtml(h), (e: Error) => live && (setError(e.message), setHtml(`<p style='color:#888'>${t("cantShow")}</p>`)));

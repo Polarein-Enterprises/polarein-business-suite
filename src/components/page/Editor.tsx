@@ -319,6 +319,7 @@ export function CollabEditor({
   onCount?: (open: number) => void;
 }) {
   const t = useTranslations("editor");
+  const tc = useTranslations("labels.component");
   const loc = useUserLocale();
   const dirRef = useRef(dir);
   dirRef.current = dir;
@@ -441,7 +442,7 @@ export function CollabEditor({
       <SuggestionMenuController triggerCharacter="/" getItems={async (query) => {
           // BlockNote ranks in menu order, so "graph" put Paragraph (it contains "graph") above Graph: titles that start with the query go first.
           const q = query.trim().toLowerCase();
-          const hits = filterSuggestionItems(slashItems(editor, { noDatabase: description, pageId }, t), query);
+          const hits = filterSuggestionItems(slashItems(editor, { noDatabase: description, pageId }, t, tc), query);
           if (!q) return hits;
           // The English title counts too, so typing it ranks the same in every language.
           const starts = (i: (typeof hits)[number]) => i.title.toLowerCase().startsWith(q) || !!i.en?.toLowerCase().startsWith(q);

@@ -46,7 +46,11 @@ export function TemplatesView({ rows }: { rows: TemplateRow[] }) {
   const [mine, setMine] = useState(false);
   const [open, setOpen] = useState<Open>(null);
   const query = q.trim().toLowerCase();
-  const shown = rows.filter((r) => (filter === "all" || r.kind === filter) && (!mine || r.mine) && (!query || `${r.name} ${r.description ?? ""} ${r.preview}`.toLowerCase().includes(query)));
+  const tPage = useTranslations("labels.pageTemplate");
+  const tTable = useTranslations("labels.tableTemplate");
+  // Built-in names are drawn by id (the id is also what creates from one); search finds the English name too.
+  const drawn = rows.map((r) => (r.builtin && r.kind !== "component" ? { ...r, name: (r.kind === "page" ? tPage : tTable)(r.id), english: r.name } : { ...r, english: "" }));
+  const shown = drawn.filter((r) => (filter === "all" || r.kind === filter) && (!mine || r.mine) && (!query || `${r.name} ${r.english} ${r.description ?? ""} ${r.preview}`.toLowerCase().includes(query)));
   const close = () => setOpen(null);
 
   return (

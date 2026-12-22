@@ -10,7 +10,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { DrivePicker } from "@/components/drive/DrivePicker";
 import { Dialog } from "@/components/ui/Dialog";
-import { audienceLine, driveNote } from "@/components/share/AudienceBanner";
+import { audienceLine } from "@/components/share/AudienceBanner";
 import { getFileAudience } from "@/server/access-summary-actions";
 import { Button } from "@/components/ui/Button";
 import { pollFileMove, startCopyToApp, startMoveToDrive, stopFileMove } from "@/server/file-move-actions";
@@ -58,6 +58,7 @@ export function FileMoveToast({ moveId, label, onDone, onClose, onRetry }: { mov
 /** "Move to Drive": pick a folder, then the job runs. Put it in the menu of an app file block. */
 export function MoveToDriveButton({ fileId, onDone, className }: { fileId: string; onDone?: (v: FileMoveView) => void; className?: string }) {
   const t = useTranslations("drive.move");
+  const tAudience = useTranslations("drive.audience");
   const [picking, setPicking] = useState(false);
   const [job, setJob] = useState<Started | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,8 +67,8 @@ export function MoveToDriveButton({ fileId, onDone, className }: { fileId: strin
   // Who outside the firm sees the page is said once before the folder is chosen (AC-16); no audience, no extra step.
   const start = async () => {
     const r = await getFileAudience(fileId).catch(() => null);
-    const line = r?.ok ? audienceLine(r.data) : null;
-    if (line) setNote(driveNote(line));
+    const line = r?.ok ? audienceLine(tAudience, r.data, "drive") : null;
+    if (line) setNote(line);
     else setPicking(true);
   };
   const go = async (f: { id: string; name: string }) => {

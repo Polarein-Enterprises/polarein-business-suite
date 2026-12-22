@@ -258,7 +258,7 @@ type SlashItem = DefaultReactSuggestionItem & { en?: string };
 const named = (t: Say, key: string, en: string, { aliases = [], ...rest }: Omit<DefaultReactSuggestionItem, "title">): SlashItem => ({ ...rest, title: t(key), en, aliases: [...aliases, en.toLowerCase()] });
 
 /** `noDatabase`: a database's own description can't hold a new database (it would be its child); linked views are fine. */
-export function slashItems(editor: PageEditor, { noDatabase = false, pageId }: { noDatabase?: boolean; pageId?: string | null }, t: Say): SlashItem[] {
+export function slashItems(editor: PageEditor, { noDatabase = false, pageId }: { noDatabase?: boolean; pageId?: string | null }, t: Say, tc: Say): SlashItem[] {
   const items = getDefaultReactSlashMenuItems(editor);
   // Every table is a database table (typed columns, views, rows as pages): BlockNote's plain text grid is not offered.
   const at = items.findIndex((i) => (i as { key?: string }).key === "table");
@@ -311,9 +311,10 @@ export function slashItems(editor: PageEditor, { noDatabase = false, pageId }: {
   for (const c of CATALOGUE)
     if (c.kind)
       add("Components", {
-        title: c.name,
-        subtext: c.description,
-        aliases: ["component", ...c.keywords.split(" ")],
+        title: tc(`${c.key}.name`),
+        en: c.name,
+        subtext: tc(`${c.key}.description`),
+        aliases: ["component", ...c.keywords.split(" "), c.name.toLowerCase()],
         icon: icons.board,
         onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "component", props: { kind: c.kind!, config: "{}" } }),
       });

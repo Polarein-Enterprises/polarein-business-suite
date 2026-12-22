@@ -117,7 +117,9 @@
     "compare": "Compare with",
     "nothing": "Nothing (preview only)",
     "loading": "Loading preview…",
-    "preview": "Version preview"
+    "preview": "Version preview",
+    "changes": "{count, plural, one {{count} block changed. Removed on the left, added on the right.} other {{count} blocks changed. Removed on the left, added on the right.}}",
+    "noChanges": "No changes between these versions."
   },
   "tableHistory": {
     "title": "Page history",

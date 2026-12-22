@@ -12,7 +12,7 @@ import { Popover } from "@/components/ui/Popover";
 import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconClose, IconGear, IconPlus } from "@/components/ui/icons";
-import { hasOptions, OP_LABEL, opsFor, type Filter, type Prop } from "@/lib/db-props";
+import { hasOptions, opsFor, type Filter, type Prop } from "@/lib/db-props";
 import { isMeasurable, ME, TODAY, type Config, type Kind } from "@/lib/components";
 import type { Person } from "@/components/database/cells";
 import { fetchTable, useLoad, type TableData } from "./data";
@@ -87,6 +87,7 @@ function ValueInput({ prop, value, onChange, people, mode }: { prop: Prop; value
 /** Also the row filter of a button's "Edit rows" step (src/components/database/ButtonConfig.tsx). */
 export function Filters({ value, onChange, d }: { value: Filter[]; onChange: (f: Filter[]) => void; d: Pick<TableData, "props" | "people"> }) {
   const t = useTranslations("editor.componentSettings");
+  const tOp = useTranslations("databaseViews.op");
   const first = d.props[0];
   return (
     <div className="flex flex-col gap-2">
@@ -98,7 +99,7 @@ export function Filters({ value, onChange, d }: { value: Filter[]; onChange: (f:
           <div key={i} className="flex flex-col gap-1.5 border-l-2 border-line pl-2">
             <div className="flex gap-2">
               <Select label={t("column")} value={f.propId} onChange={(propId) => set({ propId, op: opsFor(d.props.find((p) => p.id === propId)?.type ?? "text")[0], value: "" })} options={d.props.map((p): [string, string] => [p.id, p.name])} />
-              {prop ? <Select label={t("condition")} value={f.op} onChange={(op) => set({ op: op as Filter["op"] })} options={opsFor(prop.type).map((o): [string, string] => [o, OP_LABEL[o]])} /> : null}
+              {prop ? <Select label={t("condition")} value={f.op} onChange={(op) => set({ op: op as Filter["op"] })} options={opsFor(prop.type).map((o): [string, string] => [o, tOp(o === "equals" ? "is" : o)])} /> : null}
               <IconButton size="sm" label={t("removeFilter")} icon={<IconClose size={14} />} onClick={() => onChange(value.filter((_, j) => j !== i))} />
             </div>
             {prop && (f.op === "equals" || f.op === "contains") ? <ValueInput prop={prop} value={f.value} onChange={(v) => set({ value: String(v ?? "") })} people={d.people} mode="filter" /> : null}

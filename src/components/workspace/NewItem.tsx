@@ -58,6 +58,8 @@ export function NewItem() {
   const router = useRouter();
   const q = useSearchParams();
   const t = useTranslations("workspace.newItem");
+  const tPage = useTranslations("labels.pageTemplate");
+  const tTable = useTranslations("labels.tableTemplate");
   const home = { teamspaceId: q.get("teamspace"), parentId: q.get("parent") };
   const [title, setTitle] = useState("");
   const [error, setError] = useState("");
@@ -186,7 +188,7 @@ export function NewItem() {
         <h2 className={heading}>{t("pageTemplates")}</h2>
         <div className={grid}>
           {BUILTIN_PAGE_TEMPLATES.map((p) => (
-            <Tile key={p.key} icon={<Emoji>{p.icon}</Emoji>} label={p.name} onPick={() => make(() => createPageFromTemplate({ ...home, template: p.key }))} />
+            <Tile key={p.key} icon={<Emoji>{p.icon}</Emoji>} label={tPage(p.key)} onPick={() => make(() => createPageFromTemplate({ ...home, template: p.key }))} />
           ))}
           {saved?.pages.map((t) => (
             <Tile key={t.id} icon={t.icon ? <Emoji>{t.icon}</Emoji> : <IconPage size={18} />} label={t.name} onPick={() => make(() => createPageFromTemplate({ ...home, template: t.id }))} />
@@ -195,7 +197,7 @@ export function NewItem() {
         <h2 className={heading}>{t("tableTemplates")}</h2>
         <div className={grid}>
           {BUILTIN_TEMPLATES.filter((t) => t.key !== "blank").map((t) => (
-            <Tile key={t.key} icon={t.definition.icon ? <Emoji>{t.definition.icon}</Emoji> : <IconTable size={18} />} label={t.name} onPick={() => make(() => createDatabase({ ...home, template: t.key }))} />
+            <Tile key={t.key} icon={t.definition.icon ? <Emoji>{t.definition.icon}</Emoji> : <IconTable size={18} />} label={tTable(t.key)} onPick={() => make(() => createDatabase({ ...home, template: t.key }))} />
           ))}
           {saved?.tables.map((t) => (
             <Tile key={t.id} icon={<IconTable size={18} />} label={t.name} onPick={() => make(() => createDatabase({ ...home, template: t.id }))} />

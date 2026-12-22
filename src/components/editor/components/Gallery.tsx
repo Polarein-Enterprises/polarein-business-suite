@@ -127,6 +127,8 @@ const card = "flex items-start gap-3 rounded-md border border-line p-2.5 text-le
 
 export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
   const t = useTranslations("editor.gallery");
+  const tc = useTranslations("labels.component");
+  const tCategory = useTranslations("labels.componentCategory");
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<string>("All");
@@ -158,7 +160,7 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
 
   const query = q.trim().toLowerCase();
   const hit = (s: string) => !query || s.toLowerCase().includes(query);
-  const items = CATALOGUE.filter((i) => (cat === "All" || i.category === cat) && hit(`${i.name} ${i.description} ${i.keywords}`)).sort((a, b) => Number(!a.kind) - Number(!b.kind));
+  const items = CATALOGUE.filter((i) => (cat === "All" || i.category === cat) && (hit(`${i.name} ${i.description} ${i.keywords}`) || hit(`${tc(`${i.key}.name`)} ${tc(`${i.key}.description`)}`))).sort((a, b) => Number(!a.kind) - Number(!b.kind));
   const mine = (saved ?? []).filter((s) => hit(`${s.name} ${s.description ?? ""}`));
   const showMine = cat === "All" || cat === "Mine";
 
@@ -207,7 +209,7 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
           <div role="group" aria-label={t("category")} className="flex flex-wrap gap-0.5">
             {["All", ...CATEGORIES.slice(0, 5), "Mine", ...CATEGORIES.slice(5)].map((c) => (
               <button key={c} type="button" aria-pressed={cat === c} onClick={() => setCat(c)} className={tab}>
-                {c === "All" ? t("all") : c === "Mine" ? t("mine") : c === "Coming" ? t("coming") : c}
+                {c === "All" ? t("all") : c === "Mine" ? t("mine") : c === "Coming" ? t("coming") : tCategory(c)}
               </button>
             ))}
           </div>
@@ -244,8 +246,8 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
                   <button key={i.key} type="button" disabled={!i.kind && !i.block} onClick={() => (i.kind ? insertKind(i.kind) : i.block && insertBlock(i.block))} className={cx(card, i.kind || i.block ? "hover:border-line-strong hover:bg-hover" : "cursor-default opacity-55")}>
                     {SKETCH[i.key]}
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-base font-medium text-ink">{i.name}</span>
-                      <span className="line-clamp-2 text-sm text-ink-3">{i.needs ?? i.description}</span>
+                      <span className="truncate text-base font-medium text-ink">{tc(`${i.key}.name`)}</span>
+                      <span className="line-clamp-2 text-sm text-ink-3">{tc(`${i.key}.${i.needs ? "needs" : "description"}`)}</span>
                     </span>
                   </button>
                 ))

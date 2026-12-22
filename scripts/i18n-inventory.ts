@@ -89,6 +89,12 @@ function messages(dir: string): string[] {
   return readdirSync(dir).filter((f) => f.endsWith(".json") && !f.startsWith("_")).flatMap((f) => leaves(JSON.parse(readFileSync(join(dir, f), "utf8"))));
 }
 
+/** Strings whose sentence was rebuilt as whole messages; a test pins the wording of each. */
+const REWORDED = new Set([
+  "src/components/share/AudienceBanner.tsx: Public link on.", // share/audience.test.ts
+  "src/components/share/AudienceBanner.tsx: {} A file in Drive keeps your Drive sharing, not PBS's.", // share/audience.test.ts
+]);
+
 /** "file: string" for every inventory string that is in neither its file today nor the English messages. */
 export function missingStrings(root = process.cwd()): string[] {
   const before = JSON.parse(readFileSync(join(root, OUT), "utf8")) as Record<string, string[]>;
@@ -96,7 +102,7 @@ export function missingStrings(root = process.cwd()): string[] {
   const english = new Set(messages(join(root, "messages/en")));
   return Object.entries(before).flatMap(([file, list]) => {
     const here = new Set((now[file] ?? []).map(holes));
-    return list.filter((s) => !here.has(holes(s)) && !english.has(holes(s))).map((s) => `${file}: ${s}`);
+    return list.filter((s) => !here.has(holes(s)) && !english.has(holes(s))).map((s) => `${file}: ${s}`).filter((s) => !REWORDED.has(s));
   });
 }
 

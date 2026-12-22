@@ -229,6 +229,8 @@ function LegacyTableView({ c }: { c: Config }) {
 
 function ChartView({ c }: { c: Config }) {
   const t = useTranslations("editor.component");
+  const loc = useUserLocale();
+  const format = (n: number | null) => fmt(n, loc);
   const state = useTableFor(c);
   return (
     <TableGate c={c} state={state}>
@@ -241,7 +243,7 @@ function ChartView({ c }: { c: Config }) {
         if (!groups.length) return <Muted>{d.rows.length ? t("noMatch") : t("noRows")}</Muted>;
         return (
           <div className="flex flex-col gap-2">
-            {c.chart === "line" ? <Line groups={groups} /> : c.chart === "donut" || c.chart === "pie" ? <Donut groups={groups} total={total} pie={c.chart === "pie"} /> : <Bars groups={groups} total={total} />}
+            {c.chart === "line" ? <Line groups={groups} format={format} /> : c.chart === "donut" || c.chart === "pie" ? <Donut groups={groups} total={total} format={format} pie={c.chart === "pie"} /> : <Bars groups={groups} total={total} format={format} />}
             <p className="text-xs text-ink-3">
               {c.measure === "count"
                 ? t("chartCount", { group: d.props.find((p) => p.id === c.groupBy)?.name ?? t("removedColumn"), count: String(rows.length) })
@@ -259,6 +261,7 @@ function ChartView({ c }: { c: Config }) {
 
 function KpiView({ c }: { c: Config }) {
   const t = useTranslations("editor.component");
+  const loc = useUserLocale();
   const state = useTableFor(c);
   return (
     <TableGate c={c} state={state}>
@@ -267,7 +270,7 @@ function KpiView({ c }: { c: Config }) {
         const vp = d.props.find((p) => p.id === c.valueProp);
         const value = measure(rows, c.measure, vp);
         return (
-          <BigNumber key={`${c.measure}:${c.valueProp ?? ""}`} value={c.measure !== "count" && !vp ? "–" : (value ?? "–")} format={(n) => formatMeasure(n, vp, fmt)}>
+          <BigNumber key={`${c.measure}:${c.valueProp ?? ""}`} value={c.measure !== "count" && !vp ? "–" : (value ?? "–")} format={(n) => formatMeasure(n, vp, (x) => fmt(x, loc))}>
             {c.label || (c.measure === "count" ? (c.filters.length ? t("rowsMatching") : t("rows")) : t("measureOf", { measure: t(`measure.${c.measure}`), value: vp?.name ?? t("chooseNumber") }))} ·{" "}
             <Link href={`/p/${d.table.id}`} className="hover:text-ink">
               {d.table.title}
@@ -604,6 +607,7 @@ function ComponentView({ block, editor }: { block: { id: string; props: { kind: 
   const kind = (KINDS as readonly string[]).includes(block.props.kind) ? (block.props.kind as Kind) : null;
   const c = useMemo(() => parseConfig(block.props.config), [block.props.config]);
   const item = CATALOGUE.find((i) => i.kind === kind);
+  const tc = useTranslations("labels.component");
   // A different table means a different view: the old viewId is dropped and a new one is made below.
   const save = (next: Config) => editor.updateBlock(block.id, { props: { config: stringifyConfig(next.tableId !== c.tableId ? { ...next, viewId: null } : next) } });
   const hostPageId = useContext(HostPageContext);
@@ -629,7 +633,7 @@ function ComponentView({ block, editor }: { block: { id: string; props: { kind: 
   return (
     <div className="group/component my-1 flex w-full flex-col gap-2 rounded-md border border-line px-4 py-3" contentEditable={false} data-component={kind ?? "unknown"}>
       <div className="flex min-h-7 items-center justify-between gap-3">
-        <span className="truncate text-sm font-semibold text-ink-2">{c.title || item?.name || t("component")}</span>
+        <span className="truncate text-sm font-semibold text-ink-2">{c.title || (item ? tc(`${item.key}.name`) : t("component"))}</span>
         {editor.isEditable && kind ? <Settings kind={kind} config={c} onChange={save} /> : null}
       </div>
       <OwnViewContext.Provider value={own}>{kind ? <ComponentBody kind={kind} c={c} editor={editor} /> : <Muted>{t("unavailable")}</Muted>}</OwnViewContext.Provider>

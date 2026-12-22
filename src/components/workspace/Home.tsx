@@ -219,7 +219,8 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
 /** One widget on the grid. In edit mode: a dashed hairline, the drag handle and the widget's controls. */
 function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; editing: boolean; data: HomeData; onChange: (patch: Partial<Widget>, animate?: boolean) => void; onRemove: () => void; children: ReactNode }) {
   const t = useTranslations("workspace.home");
-  const title = widgetTitle(w, t);
+  const tc = useTranslations("labels.component");
+  const title = widgetTitle(w, t, tc);
   const s = useSortable({
     id: `widget:${w.id}`,
     disabled: !editing,
@@ -296,6 +297,7 @@ function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; 
 function AddWidget({ onAdd, full }: { onAdd: (type: WidgetType, kind?: Kind) => void; full: boolean }) {
   const [open, setOpen] = useState(false);
   const t = useTranslations("workspace.home");
+  const tc = useTranslations("labels.component");
   const pick = (type: WidgetType, kind?: Kind) => (onAdd(type, kind), setOpen(false));
   const item = (key: string, name: string, description: string, onClick: () => void) => (
     <li key={key}>
@@ -323,7 +325,7 @@ function AddWidget({ onAdd, full }: { onAdd: (type: WidgetType, kind?: Kind) => 
         {BUILTIN.map((b) => item(b.type, t(`builtin.${b.type}.name`), t(`builtin.${b.type}.description`), () => pick(b.type)))}
       </ul>
       <p className="px-2 pt-3 pb-1 text-xs font-medium text-ink-3">{t("pageComponents")}</p>
-      <ul className="flex flex-col">{components.map((c) => item(c.key, c.name, c.description, () => pick("component", c.kind!)))}</ul>
+      <ul className="flex flex-col">{components.map((c) => item(c.key, tc(`${c.key}.name`), tc(`${c.key}.description`), () => pick("component", c.kind!)))}</ul>
     </Popover>
   );
 }

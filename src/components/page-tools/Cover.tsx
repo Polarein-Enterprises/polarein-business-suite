@@ -71,6 +71,7 @@ function moveInGrid(e: KeyboardEvent<HTMLElement>) {
 /** Gallery and Upload (file, drop, paste or link) in a popover opened from `trigger`. `value` is the current cover, ticked. `pageId` files an upload under the page. */
 export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { pageId?: string; value?: string | null; trigger: ReactNode; onPick: (url: string) => void; onRemove?: () => void }) {
   const t = useTranslations("page.cover");
+  const tName = useTranslations("labels.cover");
   const [open, setOpen] = useState(false);
   const pick = (url: string) => {
     onPick(url);
@@ -121,9 +122,9 @@ export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { page
                         type="button"
                         data-cover-tile
                         tabIndex={c.id === tabStop ? 0 : -1}
-                        aria-label={t("tile", { name: c.label })}
+                        aria-label={t("tile", { name: tName(c.id) })}
                         aria-pressed={c.id === selected}
-                        title={c.label}
+                        title={tName(c.id)}
                         onClick={() => pick(`gallery:${c.id}`)}
                         className={cx(
                           "group/tile relative aspect-[3/1] overflow-hidden rounded-sm border outline-offset-2 transition-[border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-(--accent-mark)",

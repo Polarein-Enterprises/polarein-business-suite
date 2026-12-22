@@ -9,7 +9,7 @@
 import { useTranslations } from "next-intl";
 import { DetachedText } from "@/components/drive/app-text";
 import { useState } from "react";
-import { audienceLine, driveNote, useAudience } from "@/components/share/AudienceBanner";
+import { audienceLine, useAudience } from "@/components/share/AudienceBanner";
 import { createRoot } from "react-dom/client";
 import { DrivePicker } from "@/components/drive/DrivePicker";
 import { Button } from "@/components/ui/Button";
@@ -34,7 +34,8 @@ function Chooser({ options, pageId, onDone }: { options: UploadOptions; pageId?:
   const close = (d: Destination | null) => (setOpen(false), onDone(d));
   const go = () => (window.location.href = googleConnectUrl({ set: "drive_save", returnTo: window.location.pathname + window.location.search }));
   const ready = to === "app" || !!folder;
-  const line = audienceLine(useAudience(pageId ?? ""));
+  const tAudience = useTranslations("drive.audience");
+  const line = audienceLine(tAudience, useAudience(pageId ?? ""), "drive");
   return (
     <Dialog
       open={open}
@@ -75,7 +76,7 @@ function Chooser({ options, pageId, onDone }: { options: UploadOptions; pageId?:
           ) : null}
         </div>
       ) : null}
-      {to === "drive" && pageId && line ? <p role="note" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">{driveNote(line)}</p> : null}
+      {to === "drive" && pageId && line ? <p role="note" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">{line}</p> : null}
       <DrivePicker open={picking} onOpenChange={setPicking} mode="folder" title={t("pickerTitle")} onPick={(p) => setFolder({ id: p.id, name: p.name, path: p.path || p.name })} />
     </Dialog>
   );

@@ -61,5 +61,191 @@
       "label": "List",
       "hint": "Name and Notes"
     }
+  },
+  "component": {
+    "table": {
+      "name": "Linked table",
+      "description": "A filtered view of a table, rows editable in place"
+    },
+    "chart": {
+      "name": "Chart",
+      "description": "Bar, line, pie or donut from a table, counted or summed"
+    },
+    "kpi": {
+      "name": "Number",
+      "description": "One figure: a count, sum or average with a filter"
+    },
+    "progress": {
+      "name": "Progress",
+      "description": "A bar from a value, a table's done vs total, or Reckon"
+    },
+    "mytasks": {
+      "name": "My tasks",
+      "description": "Open rows assigned to you, across every table"
+    },
+    "agenda": {
+      "name": "Agenda",
+      "description": "A table's dates for the next days, grouped by day"
+    },
+    "people": {
+      "name": "Team",
+      "description": "The people in a teamspace, with their roles"
+    },
+    "children": {
+      "name": "Subpages",
+      "description": "This page's subpages as a list"
+    },
+    "toc": {
+      "name": "Table of contents",
+      "description": "This page's headings, linked"
+    },
+    "button": {
+      "name": "New-row button",
+      "description": "Adds a row to a table with preset values"
+    },
+    "form": {
+      "name": "Form",
+      "description": "Fields that add a row to a table, with a thank-you"
+    },
+    "drive": {
+      "name": "Drive folder",
+      "description": "A Drive folder listed live"
+    },
+    "gdoc": {
+      "name": "Google Doc preview",
+      "description": "A Doc, Sheet or Slides, live"
+    },
+    "gmail": {
+      "name": "Gmail thread",
+      "description": "An email thread linked to the page",
+      "needs": "Needs Google sign-in; Later in the PRD"
+    },
+    "meetings": {
+      "name": "Meeting notes",
+      "description": "Recent meetings with summaries",
+      "needs": "Needs Meetings (7.3)"
+    },
+    "approval": {
+      "name": "Approval",
+      "description": "Approve or send back, logged",
+      "needs": "Needs client actions (7.6)"
+    },
+    "timeline": {
+      "name": "Timeline",
+      "description": "Rows on a time axis",
+      "needs": "Needs timeline view (TB-16)"
+    },
+    "feed": {
+      "name": "Activity feed",
+      "description": "Alerts and changes as they happen",
+      "needs": "Needs alert rules (7.9)"
+    }
+  },
+  "componentCategory": {
+    "Data": "Data",
+    "Tasks": "Tasks",
+    "People": "People",
+    "Pages": "Pages",
+    "Actions": "Actions",
+    "Google": "Google",
+    "Coming": "Coming"
+  },
+  "graphOp": {
+    "none": "No operation",
+    "sum": "Sum",
+    "avg": "Average",
+    "min": "Min",
+    "max": "Max",
+    "count": "Count"
+  },
+  "cover": {
+    "mesh-dusk": "Dusk",
+    "mesh-sage": "Sage",
+    "mesh-clay": "Clay",
+    "mesh-ocean": "Ocean",
+    "mesh-plum": "Plum",
+    "mesh-sand": "Sand",
+    "mesh-graphite": "Graphite",
+    "mesh-ember": "Ember",
+    "abs-arcs": "Arcs",
+    "abs-forms": "Forms",
+    "abs-waves": "Waves",
+    "abs-contours": "Contours",
+    "abs-rings": "Rings",
+    "abs-bands": "Bands",
+    "abs-horizon": "Horizon",
+    "abs-dunes": "Dunes",
+    "mat-linen": "Linen",
+    "mat-kraft": "Kraft",
+    "mat-washi": "Washi",
+    "mat-concrete": "Concrete",
+    "mat-slate": "Slate",
+    "mat-terrazzo": "Terrazzo",
+    "mono-grid": "Hairline grid",
+    "mono-dots": "Dot field",
+    "mono-stripes": "Fine stripes",
+    "mono-iso": "Isometric",
+    "mono-blueprint": "Blueprint",
+    "mono-halftone": "Halftone",
+    "solid-ink": "Ink",
+    "solid-graphite": "Graphite",
+    "solid-navy": "Navy",
+    "solid-slate": "Slate",
+    "solid-moss": "Moss",
+    "solid-sage": "Sage",
+    "solid-mist": "Mist",
+    "solid-bone": "Bone",
+    "solid-sand": "Sand",
+    "solid-ochre": "Ochre",
+    "solid-clay": "Clay",
+    "solid-oxblood": "Oxblood",
+    "motif-jaali": "Jaali",
+    "motif-rangoli": "Rangoli",
+    "motif-paisley": "Paisley",
+    "motif-kolam": "Kolam",
+    "motif-block": "Block print",
+    "motif-ajrakh": "Ajrakh"
+  },
+  "pageTemplate": {
+    "meeting-notes": "Meeting notes",
+    "project-brief": "Project brief",
+    "weekly-update": "Weekly update",
+    "decision-record": "Decision record"
+  },
+  "tableTemplate": {
+    "blank": "Blank",
+    "tasks": "Tasks",
+    "projects": "Projects",
+    "bugs": "Bugs",
+    "roadmap": "Roadmap",
+    "sprint": "Sprint planning",
+    "okrs": "OKRs / Goals",
+    "features": "Feature requests",
+    "releases": "Release notes",
+    "decisions": "Decision log",
+    "risks": "Risk register",
+    "meetings": "Meeting notes",
+    "wiki": "Docs / Wiki",
+    "standup": "Standup log",
+    "retros": "Retrospectives",
+    "weekly": "Weekly agenda",
+    "hiring": "Hiring pipeline",
+    "employees": "Employee directory",
+    "leave": "Leave requests",
+    "kb": "Knowledge base",
+    "crm": "Clients / CRM",
+    "leads": "Leads pipeline",
+    "invoices": "Invoices & payments",
+    "feedback": "Customer feedback",
+    "content": "Content calendar",
+    "campaigns": "Campaigns",
+    "reading": "Reading list",
+    "habits": "Habit tracker",
+    "travel": "Travel / Events",
+    "expenses": "Expenses",
+    "assets": "Assets / Inventory",
+    "vendors": "Vendors",
+    "tickets": "Support tickets",
+    "salary": "Salary / Payroll"
   }
 }

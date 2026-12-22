@@ -7,6 +7,7 @@
  */
 import { useTranslations } from "next-intl";
 import { groupLabel } from "./labels";
+import { useUserLocale } from "@/i18n/user-locale";
 import { Popover as RP } from "radix-ui";
 import { useMemo } from "react";
 import { Bars, Columns } from "@/components/charts/Bars";
@@ -31,6 +32,7 @@ const DATE_BUCKETS = ["day", "week", "month", "quarter", "year"] as const;
 
 export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   const t = useTranslations("databaseViews");
+  const loc = useUserLocale();
   // L2: an unsaved chart shows its defaults; only a change in the settings saves the spec.
   const chart = useMemo(() => resolveChartConfig(spec, state.props), [spec, state.props]);
 
@@ -38,8 +40,8 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   const yProp = chart.y.propId ? state.props.find((p) => p.id === chart.y.propId) : undefined;
   const numFmt = yProp ? numberFormatOf(yProp) : undefined;
   const format = useMemo(
-    () => (n: number | null) => (n === null ? "–" : numFmt && chart.y.fn !== "count_all" && chart.y.fn !== "count_values" && chart.y.fn !== "count_unique" ? formatNumber(n, numFmt) : fmt(n)),
-    [numFmt, chart.y.fn],
+    () => (n: number | null) => (n === null ? "–" : numFmt && chart.y.fn !== "count_all" && chart.y.fn !== "count_values" && chart.y.fn !== "count_unique" ? formatNumber(n, numFmt) : fmt(n, loc)),
+    [numFmt, chart.y.fn, loc],
   );
 
   // Headings in the language files' words; the groups' own labels stay English (src/lib/views/apply.ts).
