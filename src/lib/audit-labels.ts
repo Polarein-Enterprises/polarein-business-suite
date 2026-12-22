@@ -46,6 +46,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "user.role_changed": "Changed a role",
   "client.created": "Added a client",
   "client.approved": "Client approved",
+  "client.previewed": "Viewed as a client",
   "client.sent_back": "Client sent back",
   "share.created": "Shared a page",
   "share.updated": "Changed someone's access",

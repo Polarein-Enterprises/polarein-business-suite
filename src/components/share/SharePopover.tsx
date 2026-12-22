@@ -8,6 +8,7 @@
  */
 import { useRouter } from "next/navigation";
 import { Popover as RP } from "radix-ui";
+import { ViewAsClient } from "./ViewAsClient";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { pick, step, type Selection } from "@/components/meetings/start/select";
@@ -543,6 +544,7 @@ function SharePanel({ pageId }: { pageId: string }) {
         >
           {copied ? "Copied" : "Copy link"}
         </Button>
+        {state.isFull && state.kind === "page" && !state.isRow ? <ViewAsClient pageId={state.pageId} /> : null}
         {state.canHistory && state.kind === "page" ? (
           <button type="button" className="rounded-xs px-1 text-sm text-ink-2 hover:bg-hover hover:text-ink" onClick={() => window.dispatchEvent(new Event(OPEN_HISTORY_EVENT))}>
             See version history
