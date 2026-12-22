@@ -4,7 +4,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { OPERATIONS } from "@/lib/api/scopes";
 import { timeAgo } from "@/lib/teamspace";
-import { createApiToken, reassignApiToken, revokeApiToken, updateApiToken, listApiTokens, type ApiTokenView } from "@/server/api/tokens-actions";
+import { createApiToken, reassignApiToken, revokeApiToken, updateApiToken, listApiTokens, type ApiTokenView } from "@/server/api-token-actions";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { Dialog } from "@/components/ui/Dialog";
