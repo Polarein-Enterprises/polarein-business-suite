@@ -17,6 +17,7 @@ import { AppError } from "@/server/pages";
 import { updatePlatformSettings } from "@/server/platform-settings";
 import { getBaseUser, getCurrentUser } from "@/server/session";
 import { TRASH_GRACE_DAYS } from "../../../server/trash-retention";
+import { dropPublicBranding } from "./public-branding";
 import { uploadLimit } from "./upload-limit";
 
 const { users, workspaces, teamspaces } = schema;
@@ -135,6 +136,7 @@ export async function saveWorkspaceGeneralSettings(patch: unknown, confirmDomain
         if (domain) await audit(user, "workspace.domain_changed", domain, tx);
         await audit(user, "workspace.settings", { changes }, tx);
       });
+      dropPublicBranding(); // login message and language show on /login
     }
     // Its own transaction and audit line (platform.updated), where 7.7 keeps the value.
     if (maxUploadMb !== undefined) await updatePlatformSettings(user, { maxUploadMb: (maxUploadMb as number | null) ?? 25 });
