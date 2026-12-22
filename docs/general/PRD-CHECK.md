@@ -10,11 +10,11 @@ Status 22 Dec 2026: phases 0 to 19 are committed on branch `7.8` (`origin/main..
 
 | ID | PRD item | Mark | Commit / evidence |
 |---|---|---|---|
-| GP-1 | Hosted version, many workspaces | Partly | `896e8f3` (isolation suite), `619ebbc` (other organisations' ids are not stored), `94ff10c`, `cde0afc`. Not built: row level security, `/w/{slug}` addresses, support access (plan Q1, Q2). |
+| GP-1 | Hosted version, many workspaces | Partly | `896e8f3` (isolation suite), `619ebbc`, `754c869` (other organisations' ids are not stored), `94ff10c`, `cde0afc`. Not built: row level security, `/w/{slug}` addresses, support access (plan Q1, Q2). |
 | GP-2 | Dedicated install, one-command install and update | Partly | `804c5ce` (install, update, polarein commands, setup link, emergency admin), `9880375` (migration runner, health route), `5b41927` (root-only backups), `b425dbf` (CHECK constraints for new installs), `abac516`, `f7e06a0`, `c256ef1`. Not proven on a real Ubuntu server (owner step). |
 | GP-3 | Setup: new workspace; setup check on dedicated | Partly | `e8f2ce8` (setup service, one-time code, first admin claim), `00546f7` (wizard screens), `e49ff94`, `84e2e6a`, `3faf099` (setup token lock). Google sign-in inside the wizard is not proven live. |
 | GP-4 | Export and delete a whole workspace | Done | `6089534` (streaming archive, manifest for every table), `26e59ef` (full export for owners, purge off by default), `2adcdde` (export panel), `939eb26` (an imported organisation is never due for purging). |
-| GP-5 | Move between hosted and dedicated (Wanted) | Partly | `e637109` (import of a workspace archive). It is a server command (`scripts/import-workspace.ts`) only. `deploy/polarein` has no import command. |
+| GP-5 | Move between hosted and dedicated (Wanted) | Done | `e637109` (import of a workspace archive), `a4d66f8` (`polarein import`). |
 | GP-6 | Invitations | Done | `3f18cb7` (records, expiry, resend), `3445cff` (invitations page and `/invite/[token]` landing), `07bd5a9`, `76815fd`. |
 | GP-7 | Bulk invites and expiry | Done | `3f18cb7` (paste, expiry, bulk), `d9d24ad` (invitation rules), `3faf099`. |
 | GP-8 | First sign-in and welcome | Done | `c1577ba` (welcome service), `22e1d35` (`/welcome`, tips), `0cbda51` (layout mounts the tour). |
@@ -61,11 +61,9 @@ Defaults from `docs/spec/7.8-build-plan.md` §9, one line each. Aman's answers a
 ## Known limits
 
 - An overdue invitation for someone who already has an account in another organisation on the same server is marked accepted. This can hint that the account exists.
-- Someone who types another organisation's random id into a request can still have it stored in their own data in six places (`KNOWN_LEAKS` in `src/server/isolation.db.test.ts`): three table view filters, two home layouts, one audit line. Nothing of the other organisation is read or changed.
 - About ten large stalled uploads can hold the public upload allowance for a while.
 - The owner's export notice reuses the notification kind `client_invited`.
 - Email-link sign-in from an invitation ends on Home (which opens the welcome when it is due), not on the invitation page.
-- `deploy/polarein` has no import command. Import is `scripts/import-workspace.ts`, run on the server.
 - `PBS_PURGE` reaches the containers through `env_file: ../.env` in `deploy/compose.dedicated.yaml`. The Mac's `compose.yaml` also passes `.env` on.
 
 ## Not proven

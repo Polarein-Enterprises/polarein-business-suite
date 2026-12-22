@@ -53,7 +53,8 @@ All commands run as `sudo deploy/polarein <command>`:
 | `setup-token` | A new setup link, while setup is not finished |
 | `emergency-admin <email>` | A one-time sign-in link for an existing owner or admin, valid 15 minutes. It creates no account and changes no role. Use it when email and Google sign-in are broken. |
 | `backup` | A database dump and an archive of uploads and data |
-| `restore <file.dump>` | Puts a backup into an empty install. There is no import command here; see the known limits in `PRD-CHECK.md`. |
+| `restore <file.dump>` | Puts a backup into an empty install. |
+| `import <export.tar.gz>` | Loads a full export of one organisation (Settings, Data) into an empty install, keeping every id. Run it straight after `install.sh`. It refuses a server that already has an organisation. It needs free disk space of about the size of the export in `/var/tmp`. Afterwards setup is finished, so the printed setup link no longer works: sign in with Google, or use `emergency-admin`. |
 
 ## 4. Backups
 

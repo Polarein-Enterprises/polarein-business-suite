@@ -18,7 +18,7 @@ Status 22 Dec 2026: phases 1 to 11 built and reviewed; review fixes in progress;
 | GW-10 | Picker loads in 2 seconds | Done | Phase 3: `e3862d5`, 60 s listing cache. `scripts/perf-drive.ts` (22 Dec, fake Drive, 5,000 items, 300 ms per Google call, 30 runs, cache bypassed): picker open p95 685 ms, folder block p95 376 ms, Show more p95 745 ms; target 2,000 ms, pass. No timing against real Google |
 | GW-11 | Create Google files from the app | Done | Phase 9 and integration B: `07a3065`, `2d9d72e` |
 | GW-12 | Drive media on pages | Done | Phase 5: `47e6bec` |
-| GW-13 | Move files to or from Drive | Partly | Phase 10: `2a1974f`; integration A: `1a1678d`. See deviations |
+| GW-13 | Move files to or from Drive | Done | Phase 10: `2a1974f`; integration A: `1a1678d`; dialogs, client confirmation on the server, large files, images: `00b6af2`; no second Drive copy, blocks switched on the server: `f8079e5`. `drive-moves.db.test` 16/16 |
 | GW-14 | Partial Google access still works | Done | Greyed Save to Drive and `/google` items, and the "Allow saving to Drive" links: `e3862d5`, `b2a730a`, `07a3065`, `2d9d72e` |
 | GW-15 | Gmail threads linked to pages | Excluded | Later; design only, not in v1 |
 
@@ -29,8 +29,9 @@ Done means built and tested with fake Google; browser and live Google checks are
 - **`invalid_grant` does not wipe the calendar cache** (GW-2 logic 6 and 7.4 CA-1 logic 12). It marks the connection needing a reconnect and keeps the person's cached events greyed under the Reconnect banner, as 7.4 built it. Only an explicit disconnect, or connecting a different Google account, removes the cache. Accepted by Aman, 22 Dec 2026.
 - **No `google_oauth_states`, `google_tokens`, `GOOGLE_TOKEN_KEY`**: the existing HMAC-bound state cookie and sealed token columns on `user_connections` do the same job (plan section 2).
 - **Drive tables arrive per phase**: `7.5-drive.sql` holds the links, the access cache and the access requests; folder mappings, created files and file moves come with their own phases.
-- Drive uploads, moves and content are capped at 25 MB (the app's existing limit), not the PRD's 100 MB admin setting (plan Q4).
-- Move to Drive has no "what changes" dialog listing the page's audience, because the PRD builds it on 7.6 `getPageAudienceSummary`, which does not exist yet. A move goes from the folder picker straight to the progress toast. Copy to app has a format choice for Docs, Sheets and Slides, but no size dialog and no "Google comments aren't copied" note.
+- Moves and copies follow the organisation's upload limit (GP-12: 1 to 100 MB, default 25), not the PRD's 1 to 500 MB.
+- If a move or copy finishes but the page can't be updated at that moment (co-editing service down, or edit access just lost), the person gets a notice and the block is not switched later. If the card is deleted during a copy, the copied file stays on the page's file list with no block.
+- A retry finds an upload whose answer was lost through a private marker on the Drive file. Google's search can lag, so a very quick retry could still miss it.
 - `files` has no `sha256` or thumbnails column, so moves skip de-duplication and thumbnail clearing.
 - The moves worker checks for jobs every 5 s, not every 60 s, so the 2 s progress toast doesn't wait a minute.
 - The upload route takes the raw file body, with the name and size in `x-pbs-name` and `x-pbs-size` headers, not multipart. The true type is read from the first bytes.
