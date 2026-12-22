@@ -68,12 +68,18 @@ export const users = pgTable("users", {
   role: workspaceRole("role").notNull().default("member"),
   /** Removed from the organisation (also inactive): hidden from Members and People; their pages stay. Re-inviting clears it. */
   removedAt: timestamp("removed_at", { withTimezone: true }),
+  /** 7.6 AC-23: a guest with a company is a client (isClient). Null = today. */
+  clientCompanyId: uuid("client_company_id").references((): AnyPgColumn => clientCompanies.id, { onDelete: "set null" }),
+  /** 7.6 AC-20: a custom role for a member (adds capabilities only). */
+  customRoleId: uuid("custom_role_id").references((): AnyPgColumn => orgRoles.id, { onDelete: "set null" }),
 },(t) => [uniqueIndex("users_workspace_email").on(t.workspaceId, t.email), index("users_email").on(t.email)]);
 
 export const teamspaceVisibility = pgEnum("teamspace_visibility", ["open", "closed", "private"]);
 /** Notion's teamspace roles (src/lib/teamspace-roles.ts). */
 export const teamspaceRole = pgEnum("teamspace_role", ["owner", "member", "viewer", "guest"]);
 export const teamspaceStatus = pgEnum("teamspace_status", ["planning", "active", "on_hold", "done"]);
+
+export const pageLevel = pgEnum("page_level", ["view", "comment", "edit", "full"]);
 
 export const teamspaces = pgTable("teamspaces", {
   id: id(),
@@ -93,6 +99,8 @@ export const teamspaces = pgTable("teamspaces", {
   targetDate: date("target_date"),
   /** Reckon project id. When set, progress comes live from Reckon (src/server/reckon.ts) and `progress` is ignored. */
   reckonProject: text("reckon_project"),
+  /** 7.6 AC-3: default level for members of the teamspace; null = today. */
+  memberLevel: pageLevel("member_level"),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   /** Per-teamspace switch for the progress bar and %. */
   showProgress: boolean("show_progress").notNull().default(false),
@@ -267,8 +275,10 @@ export const databaseProps = pgTable(
     config: jsonb("config").$type<Record<string, unknown>>().notNull().default({}),
     description: text("description"),
     /* end 1D */
+    /** 7.6 AC-25: roles that never see this column ('guest', 'member'); owners and admins are never hidden. */
+    hiddenFrom: text("hidden_from").array().notNull().default(sql`'{}'::text[]`).$type<("guest" | "member")[]>(),
   },
-  (t) => [index("database_props_order").on(t.databasePageId, t.position)],
+  (t) => [check("database_props_hidden_from_check", sql`${t.hiddenFrom} <@ array['guest','member']::text[]`), index("database_props_order").on(t.databasePageId, t.position)],
 );
 
 /** Workspace option library (docs/migrations/7.2-workspace-options.sql): options created in any Select, Multi-select ('select') or Status column, offered to every table in the workspace. */
@@ -385,7 +395,7 @@ export const notifications = pgTable(
     actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
     pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
     /** sent_to_you: someone sent this page, block, row or comment (Send dialog); show: "Show to…", which also toasts. */
-    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted" | "drive_access_request" | "drive_access_granted" | "drive_move_failed" | "google_reconnect">(),
+    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted" | "drive_access_request" | "drive_access_granted" | "drive_move_failed" | "google_reconnect" | "teamspace_request" | "client_invited">(),
     sourceId: text("source_id").notNull(),
     createdAt: createdAt(),
     readAt: timestamp("read_at", { withTimezone: true }),
@@ -462,7 +472,6 @@ export const proofComments = pgTable(
 /* 7.6 Sharing (AC-3, AC-4, AC-12, AC-17) -------------------------------- */
 
 /** Page levels, lowest first (src/lib/access.ts). */
-export const pageLevel = pgEnum("page_level", ["view", "comment", "edit", "full"]);
 
 /** A page shared with one person or with every member of a teamspace. Subpages inherit it (src/lib/access.ts). */
 export const pageShares = pgTable(
@@ -481,8 +490,14 @@ export const pageShares = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     /** 7.1 "Anyone in the workspace": no person or teamspace. */
     workspaceWide: boolean("workspace_wide").notNull().default(false),
+    /** 7.6 AC-7: what a client may do on this page besides view. */
+    clientActions: text("client_actions").array().notNull().default(sql`'{}'::text[]`).$type<("comment" | "approve" | "forms")[]>(),
+    /** 7.6 AC-4: shares made together (include subpages) share a batch. */
+    batchId: uuid("batch_id"),
   },
   (t) => [
+    check("page_shares_client_actions_check", sql`${t.clientActions} <@ array['comment','approve','forms']::text[]`),
+    index("page_shares_batch").on(t.batchId).where(sql`${t.batchId} is not null`),
     check("page_shares_one_principal", sql`(${t.userId} is not null)::int + (${t.teamspaceId} is not null)::int + (${t.teamId} is not null)::int + ${t.workspaceWide}::int = 1`),
     uniqueIndex("page_shares_workspace").on(t.pageId).where(sql`${t.workspaceWide}`),
     uniqueIndex("page_shares_user").on(t.pageId, t.userId),
@@ -509,6 +524,9 @@ export const shareLinks = pgTable(
     createdAt: createdAt(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    /** 7.6 AC-12 */
+    viewCount: integer("view_count").notNull().default(0),
+    lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
   },
   (t) => [index("share_links_page").on(t.pageId), check("share_links_level", sql`${t.level} in ('view', 'comment', 'edit')`)],
 );
@@ -555,6 +573,11 @@ export const auditLog = pgTable(
     action: text("action").notNull(),
     detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: createdAt(),
+    /** 7.6 AC-17: labels kept so the line still reads after a person or page is gone. The table is append-only (trigger audit_log_append_only). */
+    actorLabel: text("actor_label"),
+    targetType: text("target_type"),
+    targetId: uuid("target_id"),
+    targetLabel: text("target_label"),
   },
   (t) => [index("audit_log_page").on(t.pageId, t.createdAt), index("audit_log_workspace").on(t.workspaceId, t.createdAt)],
 );
@@ -893,8 +916,10 @@ export const teams = pgTable(
     color: text("color").notNull().default("gray"),
     emoji: text("emoji"),
     createdAt: createdAt(),
+    /** 7.6 AC-4: a clients team holds only clients; fixed after creation. */
+    kind: text("kind").notNull().default("members").$type<"members" | "clients">(),
   },
-  (t) => [index("teams_workspace").on(t.workspaceId)],
+  (t) => [index("teams_workspace").on(t.workspaceId), check("teams_kind_check", sql`${t.kind} in ('members','clients')`)],
 );
 export const teamMembers = pgTable(
   "team_members",
@@ -1832,3 +1857,99 @@ export const fileMoves = pgTable(
   },
   (t) => [uniqueIndex("file_moves_active_file").on(t.fileId).where(sql`${t.status} in ('queued','running')`)],
 );
+
+/* 7.6 Access and clients (docs/migrations/7.6-access.sql, docs/spec/7.6-build-plan.md section 3) ------------------ */
+/** AC-23: a client's firm. row_id links a row of the firm's Clients table (no foreign key). */
+export const clientCompanies = pgTable(
+  "client_companies",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    name: text("name").notNull(),
+    rowId: uuid("row_id"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("client_companies_ws_name").on(t.workspaceId, sql`lower(${t.name})`), check("client_companies_name_check", sql`char_length(${t.name}) between 1 and 80`)],
+);
+
+/** AC-20: capability sets for members; they only add rights. */
+export const ORG_CAPABILITIES = ["invite", "create_teamspaces", "view_audit", "export", "manage_teams", "manage_teamspace_settings"] as const;
+export const orgRoles = pgTable(
+  "org_roles",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    name: text("name").notNull(),
+    capabilities: text("capabilities").array().notNull().default(sql`'{}'::text[]`).$type<(typeof ORG_CAPABILITIES)[number][]>(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("org_roles_ws_name").on(t.workspaceId, sql`lower(${t.name})`),
+    check("org_roles_name_check", sql`char_length(${t.name}) between 1 and 80`),
+    check("org_roles_capabilities_check", sql`${t.capabilities} <@ array['invite','create_teamspaces','view_audit','export','manage_teams','manage_teamspace_settings']::text[]`),
+  ],
+);
+
+/** AC-10: a table view shared with one person or one group. */
+export const viewShares = pgTable(
+  "view_shares",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    viewId: uuid("view_id").notNull().references(() => databaseViews.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id").references(() => teams.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+  },
+  (t) => [
+    check("view_shares_one_principal", sql`(${t.userId} is not null)::int + (${t.teamId} is not null)::int = 1`),
+    uniqueIndex("view_shares_user").on(t.viewId, t.userId),
+    uniqueIndex("view_shares_team").on(t.viewId, t.teamId),
+    index("view_shares_ws").on(t.workspaceId),
+    index("view_shares_user_id").on(t.userId).where(sql`${t.userId} is not null`),
+  ],
+);
+
+/** AC-10, AC-23, AC-7: what a client sees of a shared view. extra_filter is validated in code (7.2 filter schema). */
+export const clientViewScopes = pgTable(
+  "client_view_scopes",
+  {
+    id: id(),
+    viewShareId: uuid("view_share_id").notNull().unique().references(() => viewShares.id, { onDelete: "cascade" }),
+    extraFilter: jsonb("extra_filter").$type<Record<string, unknown>>().notNull().default({ op: "and", children: [] }),
+    fieldIds: uuid("field_ids").array().notNull(),
+    companyMode: boolean("company_mode").notNull().default(false),
+    allowRowPeek: boolean("allow_row_peek").notNull().default(false),
+    allowExport: boolean("allow_export").notNull().default(false),
+    allowApproveProp: uuid("allow_approve_prop"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [check("client_view_scopes_fields_check", sql`cardinality(${t.fieldIds}) >= 1`)],
+);
+
+/** AC-2: a request to join a closed teamspace. */
+export const teamspaceJoinRequests = pgTable(
+  "teamspace_join_requests",
+  {
+    id: id(),
+    teamspaceId: uuid("teamspace_id").notNull().references(() => teamspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    message: text("message").notNull().default(""),
+    status: text("status").notNull().default("pending").$type<"pending" | "granted" | "dismissed">(),
+    handledBy: uuid("handled_by").references(() => users.id, { onDelete: "set null" }),
+    handledAt: timestamp("handled_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("teamspace_join_requests_pending").on(t.teamspaceId, t.userId).where(sql`${t.status} = 'pending'`),
+    check("teamspace_join_requests_status_check", sql`${t.status} in ('pending','granted','dismissed')`),
+    check("teamspace_join_requests_message_check", sql`char_length(${t.message}) <= 500`),
+  ],
+);
+/* end 7.6 */
