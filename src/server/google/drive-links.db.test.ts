@@ -255,8 +255,10 @@ test("a link id resolves only through a page that holds it and that the viewer c
     // a page the viewer can open but that doesn't hold the link (a read-only viewer: no legacy attach)
     assert.deepEqual(await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: other.id }, w.deps), []);
     await assert.rejects(requestDriveAccess(w.U(w.bo), other.id, linkId, null, w.deps), (e: { code?: string }) => e.code === "NOT_FOUND");
-    // legacy: an editor's first read attaches a link that has no row yet; a viewer's doesn't
+    // legacy: an editor's first read attaches a link that has no row yet, but only one the page really holds
     await w.db.insert(w.schema.pageShares).values({ pageId: other.id, userId: w.ana.id, level: "edit", createdBy: w.dee.id });
+    assert.deepEqual(await resolveDriveLinks(w.U(w.ana), [linkId], { pageId: other.id }, w.deps), [], "an editor can't adopt a link id the page doesn't hold");
+    await w.db.update(w.schema.pages).set({ props: { files: [{ name: "Plan", type: "drive", linkId }] } }).where(eq(w.schema.pages.id, other.id));
     assert.equal((await resolveDriveLinks(w.U(w.ana), [linkId], { pageId: other.id }, w.deps)).length, 1);
     assert.equal((await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: other.id }, w.deps)).length, 1, "now recorded for that page");
   } finally {

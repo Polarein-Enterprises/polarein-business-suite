@@ -4,7 +4,7 @@
  * details (driveCard). The link is never a copy and never changes who can open the file in Google. Google not answering fails
  * closed: the card shows the name only. No "server-only": tests load it.
  */
-import { and, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { driveCard, openInGoogle, previewKindOf, FOLDER_MIME, SHORTCUT_MIME, type DriveCard, type DriveLinkFacts } from "../../lib/drive";
 import { googleCaps } from "../../lib/google-scopes";
@@ -59,7 +59,9 @@ export async function linkIdsOnPage(user: LinkUser, pageId: string, linkIds: str
   if (missing.length) {
     const canEdit = await requirePage(user as never, pageId, "edit").then(() => true, () => false);
     if (canEdit) {
-      const real = await db.select({ id: links.id }).from(links).where(and(eq(links.workspaceId, user.workspaceId), inArray(links.id, missing)));
+      // Only a link this page really holds (in its body or a row's cells); an editor of some page can't adopt any link id they learn.
+      const onPage = sql`(exists (select 1 from page_docs d where d.page_id = ${pageId} and position(convert_to(${links.id}::text, 'UTF8') in d.state) > 0) or exists (select 1 from pages p where p.id = ${pageId} and p.props::text like '%' || ${links.id}::text || '%'))`;
+      const real = await db.select({ id: links.id }).from(links).where(and(eq(links.workspaceId, user.workspaceId), inArray(links.id, missing), onPage));
       for (const r of real) {
         await attachLinkToPage(r.id, pageId, user.workspaceId);
         have.add(r.id);
