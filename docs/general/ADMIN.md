@@ -1,29 +1,107 @@
-# General platform: owner steps (7.8)
+# General platform: owner steps (7.8 and 7.9)
 
 Only the owner runs these. Nothing here has been run on the live server. Aman must say yes before any migration reaches the live database, and after a backup.
 
 ## 1. Update the existing server (the Mac with `pbs-*` containers)
 
-The live database is the one in the `pbs-db-1` container. **Don't run `pnpm migrate` on the Mac for this:** `DATABASE_URL` in `.env` points at the old Homebrew copy, so it would change the wrong database. The commands below run inside a `web` container, which uses the live one.
+From 7.7 straight to 7.9. The live database is the one in the `pbs-db-1` container. **Don't run `pnpm migrate` on the Mac for this:** `DATABASE_URL` in `.env` points at the old Homebrew copy, so it would change the wrong database. The commands below run inside containers, which use the live one. Run them in the repository folder, in one terminal window, in this order. If a command fails, stop there.
 
-1. **Back up first**, and keep a copy of `uploads/`:
+The whole path was rehearsed on 22 Dec with made-up data (20,000 pages) on Postgres 16, without Docker. The live server has Postgres 14, so step 5 tries the update on a copy first.
+
+### Before you start: what people will notice
+
+- **Signing in again:** people who haven't used the app for 14 days (guests: 7) sign in again.
+- **Mail:** an organisation's own mail server on a private address (such as `192.168.…`) stops sending. If sign-in links go through it, set `PBS_SMTP_HOST` in `.env` first, or people can't get a link.
+- **Guests in an ordinary team** no longer see what was shared with that team. Move them to a clients group.
+- **Meetings shared with guests** are closed to them until someone shares the meeting again.
+- **Public links to tables and rows** stop working. Links to pages stay.
+- **Meetings stuck since 17 Dec:** those without audio become "failed" or "Not recorded". Those that still have audio are transcribed, and their notes are written with the organisation's Claude key, which costs money.
+
+### The steps
+
+1. **Take the new code and start only the database.** Nobody can use the app from here until step 8.
    ```bash
-   docker exec pbs-db-1 pg_dump -U pbs -Fc pbs > ~/.local/share/pbs/backups/pbs-before-7.8-$(date +%Y%m%d-%H%M).dump
+   export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
+   docker compose stop web collab
+   docker compose up -d db
    ```
-2. **Build the 7.8 image and tag it `latest`**, but don't restart `web` or `collab` yet (`docs/HANDOFF.md` §8, steps 1 to 4).
-3. **Record the migrations the database already has.** 7.7 and everything before it were applied by hand; this only notes them and runs nothing:
+2. **See who is affected.** This only reads:
+   ```bash
+   docker exec -i pbs-db-1 psql -U pbs -d pbs <<'SQL'
+   \echo Mail servers (a private address stops working)
+   select id, name, settings->'email'->'smtp'->>'host' as mail_server from workspaces where settings->'email'->>'mode' = 'smtp' order by created_at;
+   \echo Guests in ordinary teams that have shares (move them to a clients group)
+   select distinct u.email, t.name as team from team_members m join teams t on t.id = m.team_id join users u on u.id = m.user_id
+   where u.role = 'guest' and u.removed_at is null and t.kind = 'members' and exists (select 1 from page_shares s where s.team_id = t.id);
+   \echo Public links on tables and rows (they stop)
+   select l.id as link, p.id as page from share_links l join pages p on p.id = l.page_id left join pages up on up.id = p.parent_id
+   where l.revoked_at is null and (l.expires_at is null or l.expires_at > now()) and p.deleted_at is null and (p.kind = 'database' or up.kind = 'database');
+   SQL
+   ```
+3. **Back up the database, the files and `.env`.** The database backup is read back before it counts:
+   ```bash
+   B=~/.local/share/pbs/backups/pbs-before-7.9-$(date +%Y%m%d-%H%M)
+   (umask 077
+     docker exec pbs-db-1 pg_dump -U pbs -Fc pbs > "$B.partial" &&
+     docker exec -i pbs-db-1 pg_restore -f /dev/null < "$B.partial" &&
+     mv "$B.partial" "$B.dump" &&
+     tar -czf "$B.files.tar.gz" uploads data &&
+     cp .env "$B.env" && ls -lh "$B".*)
+   ```
+   You must see three files: `.dump`, `.files.tar.gz` and `.env`. Without them, don't go on. Keep a copy away from this Mac; `.env` holds secrets, and without its `APP_SECRET` saved keys can't be read.
+4. **Build both images:** the old version to fall back to (no old image is left on this Mac), then the new one. For the new one, use the build command in `docs/HANDOFF.md` §8, step 3, on a fresh export, with the tag `pbs-app:latest`.
+   ```bash
+   rm -rf /tmp/pbs-old && mkdir /tmp/pbs-old && git archive 4e13ca6 | tar -x -C /tmp/pbs-old
+   docker build -t pbs-app:prev --build-arg NEXT_PUBLIC_COLLAB_URL=ws://127.0.0.1:1234 /tmp/pbs-old
+   ```
+5. **Try the update on a copy.** `7.7-page-origins-mcp.sql` is the last file the live database already has; `--mark-through` only notes that. The list must show exactly these five: `7.8-general.sql`, `7.8-checks.sql`, `7.8-rls.sql`, `7.9-automations.sql`, `7.9-tables.sql`.
+   ```bash
+   docker exec pbs-db-1 createdb -U pbs pbs_try
+   docker exec -i pbs-db-1 pg_restore -U pbs -d pbs_try --exit-on-error --single-transaction < "$B.dump"
+   docker compose run --rm --no-deps -T web sh -ec '
+     export DATABASE_URL="${DATABASE_URL%/pbs}/pbs_try"
+     pnpm exec tsx scripts/migrate.ts --mark-through 7.7-page-origins-mcp.sql
+     pnpm exec tsx scripts/migrate.ts --dry-run
+     pnpm exec tsx scripts/migrate.ts'
+   docker exec pbs-db-1 dropdb -U pbs pbs_try
+   ```
+   An error here has not touched the live database. Stop, and start the old version again ("Going back" below, way 1).
+6. **Note what the live database already has, and look at the list again.** The same five files:
    ```bash
    docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts --mark-through 7.7-page-origins-mcp.sql
-   ```
-4. **See what is left.** It must list exactly `7.8-general.sql`, `7.8-checks.sql` and `7.8-rls.sql`:
-   ```bash
    docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts --dry-run
    ```
-5. **Apply them:**
+7. **Apply them to the live database:**
    ```bash
    docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts
    ```
-6. **Only then** restart `web` and `collab` from the new image (`docs/HANDOFF.md` §8, step 5).
+8. **Only then start the app:**
+   ```bash
+   docker compose up -d --no-build web collab
+   ```
+   Open it, sign in, open a page, a table and a meeting. Then do "Pages left in the wrong home" below.
+
+The Hinglish speech model is optional: `bash scripts/setup-transcription.sh` adds it (1.6 GB to download, 5 GB free while it is converted; not tried on a Mac yet). Without it, Hinglish meetings use the same model as before.
+
+`7.8-rls.sql` changes nothing for the app until `PBS_RLS=1` is set. Turning that on is a separate step with its own check first: `docs/general/DATABASE-SEPARATION.md`, "Turning it on".
+
+### Going back
+
+**Way 1: the old app, today's data.** Nothing is lost, and nothing has to be restored: 7.7 works on the updated database (its own database tests pass on it).
+```bash
+docker tag pbs-app:latest pbs-app:broken
+docker tag pbs-app:prev pbs-app:latest
+docker compose up -d --no-build web collab
+```
+
+**Way 2: the old data as well.** Only if the data itself is damaged. **Everything written since the backup is lost.** Never restore over the updated database with `pg_restore --clean`: it fails half-way and leaves a mix of both versions. Set `B` to the backup's name from step 3, without the ending:
+```bash
+docker compose stop web collab
+docker exec pbs-db-1 dropdb -U pbs pbs
+docker exec pbs-db-1 createdb -U pbs pbs
+docker exec -i pbs-db-1 pg_restore -U pbs -d pbs --exit-on-error --single-transaction < "$B.dump"
+```
+Then the three commands of way 1. Files uploaded since the backup stay on the disk and do no harm.
 
 ### Pages left in the wrong home
 
@@ -42,8 +120,6 @@ SQL
 ```
 
 No rows means nothing to do. For a hit, open the parent (`/p/<parent_id>`, for a table: the table itself) as someone who can, and use **Move** on it once: everything under it takes the home of the place it lands in, so move it to where it belongs. Then run the query again. A row with `kind` or `parent_kind` of `meeting` can be a meeting that was moved under a page and keeps its own home on purpose: leave it unless the wrong people can read it.
-
-Apply with nobody using the app: `7.8-rls.sql` briefly locks every table. It changes nothing for the app until `PBS_RLS=1` is set. Turning that on is a separate step with its own check first: `docs/general/DATABASE-SEPARATION.md`, "Turning it on".
 
 ## 2. A new dedicated server
 
