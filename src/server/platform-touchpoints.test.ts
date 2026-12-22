@@ -13,7 +13,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 
 export const TOUCHPOINTS: Record<string, string> = {
-  // "src/server/session.ts": "phase 9a: one branch for the API actor override",
+  "src/server/session.ts": "phase 9a: one branch for the API actor override (getSignedInUser reads withActor first)",
 };
 
 /** Repo-relative paths, no extension, that belong to 7.7. */
