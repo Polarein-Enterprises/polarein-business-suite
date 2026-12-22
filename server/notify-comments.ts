@@ -9,10 +9,13 @@
  */
 import type postgres from "postgres";
 import * as Y from "yjs";
+import { translator } from "../src/i18n/translator";
 import { deriveClientState, needsOf } from "../src/lib/client-doc";
+import { resolveUserLocale } from "../src/lib/format";
 import { groupKeys } from "../src/lib/notify/folding";
 import { commentReceivers } from "../src/lib/notify/routing";
 import { autoFollow, notify, type NotifyInput } from "../src/server/notify";
+import { perLanguage } from "../src/server/recipient-words";
 import { openPagesOf } from "./client-docs";
 
 type Sql = ReturnType<typeof postgres>;
@@ -73,7 +76,9 @@ export async function notifyComments(sql: Sql, pageId: string, doc: Y.Doc, o: { 
   if (!page) return 0;
   const ws = page.workspace_id;
   const ids = [...new Set(threads.flatMap((t) => [...t.comments.map((c) => c.userId), ...t.comments.flatMap((c) => c.mentioned), ...(t.resolvedBy ? [t.resolvedBy] : [])]))].filter((x) => UUID.test(x));
-  const people = new Map((await sql<{ id: string; name: string; role: string }[]>`select id, name, role from users where id = any(${ids}::uuid[]) and workspace_id = ${ws}`).map((p) => [p.id, p]));
+  const people = new Map((await sql<{ id: string; name: string; role: string; settings: unknown; ws_settings: unknown }[]>`
+    select u.id, u.name, u.role, u.settings, w.settings as ws_settings from users u join workspaces w on w.id = u.workspace_id
+    where u.id = any(${ids}::uuid[]) and u.workspace_id = ${ws}`).map((p) => [p.id, p]));
   // A follower hears comments written after they started following, so a store that repeats an old comment never tells someone who joined since.
   const followedAt = new Map((await sql<{ user_id: string; created_at: Date | string }[]>`select user_id, created_at from follows where workspace_id = ${ws} and page_id = ${pageId} and mode = 'following'`).map((f) => [f.user_id, new Date(f.created_at).getTime()]));
   // As in server/client-docs.ts: a comment by someone who is not a person (a public-link visitor) counts as a client's.
@@ -85,12 +90,18 @@ export async function notifyComments(sql: Sql, pageId: string, doc: Y.Doc, o: { 
     return seen.get(clientId)!.has(threadId);
   };
 
+  const visitor = perLanguage((language) => {
+    const t = translator(language, "server.event");
+    return t("visitor");
+  });
   let made = 0;
   const send = async (i: Omit<NotifyInput, "workspaceId" | "pageId" | "title">) => {
     const r = await notify(sql, { ...i, workspaceId: ws, pageId, title: page.title }).catch((e) => (console.error("[notify-comments]", (e as Error).message), null));
     if (r?.ok) made++;
   };
-  const actor = (id: string | null) => (id && people.has(id) ? { actorId: id, actorLabel: null } : { actorId: null, actorLabel: id ? "A visitor" : null });
+  // The receiver's language: the label is stored on their row.
+  const actor = (id: string | null, to: string) =>
+    id && people.has(id) ? { actorId: id, actorLabel: null } : { actorId: null, actorLabel: id ? visitor(resolveUserLocale(people.get(to)?.settings, people.get(to)?.ws_settings).language) : null };
 
   for (const t of news) {
     const live = t.comments.filter((c) => !c.deleted);
@@ -103,7 +114,7 @@ export async function notifyComments(sql: Sql, pageId: string, doc: Y.Doc, o: { 
         if (!p) continue;
         if (p.role === "guest" && clientIds.has(c.userId)) continue; // another client's words are not in this client's copy of the thread: never name them
         await send({
-          userId: r, event: "comment.created", sourceId: `comment:${c.id || `${t.id}:${c.createdAt}`}`, ...actor(c.userId), targetId: c.id || null,
+          userId: r, event: "comment.created", sourceId: `comment:${c.id || `${t.id}:${c.createdAt}`}`, ...actor(c.userId, r), targetId: c.id || null,
           groupKey: groupKeys.comment(t.id, c.userId), params: { thread_id: t.id, comment_id: c.id },
           inOwnClientThread: p.role === "guest" ? await visibleTo(r, t.id) : undefined,
         });
@@ -115,7 +126,7 @@ export async function notifyComments(sql: Sql, pageId: string, doc: Y.Doc, o: { 
     if (starter && people.has(starter) && fresh(t.resolvedAt)) {
       const event = t.resolved ? "comment.resolved" : "comment.reopened";
       await send({
-        userId: starter, event, sourceId: `${t.resolved ? "resolve" : "reopen"}:${t.id}:${t.resolvedAt}`, ...(t.resolved ? actor(t.resolvedBy) : { actorId: null, actorLabel: null }),
+        userId: starter, event, sourceId: `${t.resolved ? "resolve" : "reopen"}:${t.id}:${t.resolvedAt}`, ...(t.resolved ? actor(t.resolvedBy, starter) : { actorId: null, actorLabel: null }),
         params: { thread_id: t.id }, inOwnClientThread: people.get(starter)!.role === "guest" ? await visibleTo(starter, t.id) : undefined,
       });
     }

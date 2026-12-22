@@ -9,7 +9,10 @@
  */
 import * as Sentry from "@sentry/node";
 import type postgres from "postgres";
+import { translator } from "../src/i18n/translator";
 import { nextOpening } from "../src/lib/forms";
+import { resolveUserLocale } from "../src/lib/format";
+import { perLanguage } from "../src/server/recipient-words";
 
 const MONITOR = { schedule: { type: "interval", value: 1, unit: "minute" }, checkinMargin: 2, maxRuntime: 2 } as const;
 
@@ -32,6 +35,10 @@ export function startFormOpening(sql: postgres.Sql, every = 60_000) {
 
 /** One pass. Returns how many forms opened. Exported for the DB test. */
 export async function openDueForms(sql: postgres.Sql, now = new Date(), only?: string[]): Promise<number> {
+  const words = perLanguage((language) => {
+    const t = translator(language, "server.form");
+    return t;
+  });
   return sql.begin(async (tx) => {
     const due = await tx<{ id: string; opens_at: Date; opens_repeat: "daily" | "weekly" | "monthly" | null; name: string; database_page_id: string; chosen: string[]; token: string; workspace_id: string }[]>`
       select f.id, f.opens_at, f.opens_repeat, f.name, f.database_page_id, f.chosen_user_ids as chosen, f.token, p.workspace_id
@@ -47,11 +54,18 @@ export async function openDueForms(sql: postgres.Sql, now = new Date(), only?: s
           submissions_count = case when ${next !== null} then 0 else submissions_count end, updated_at = now()
         where id = ${f.id}`;
       if (!f.chosen.length) continue;
+      const people = await tx<{ id: string; settings: unknown; ws_settings: unknown }[]>`
+        select u.id, u.settings, w.settings as ws_settings from users u join workspaces w on w.id = u.workspace_id
+        where u.id = any(${f.chosen}::uuid[]) and u.workspace_id = ${f.workspace_id} and u.active`;
+      if (!people.length) continue;
+      const notes = people.map((p) => {
+        const t = words(resolveUserLocale(p.settings, p.ws_settings).language);
+        return { uid: p.id, detail: { message: t("opened", { name: f.name }), href: `/f/${f.token}` } };
+      });
       await tx`
         insert into notifications (workspace_id, user_id, page_id, kind, source_id, detail)
-        select ${f.workspace_id}::uuid, u.id, ${f.database_page_id}::uuid, 'reminder', ${`form-open:${f.id}:${Math.floor(at.getTime() / 1000)}`}::text,
-          ${JSON.stringify({ message: `${f.name} is open`, href: `/f/${f.token}` })}::jsonb
-        from users u where u.id = any(${f.chosen}::uuid[]) and u.workspace_id = ${f.workspace_id} and u.active
+        select ${f.workspace_id}::uuid, n.uid, ${f.database_page_id}::uuid, 'reminder', ${`form-open:${f.id}:${Math.floor(at.getTime() / 1000)}`}::text, n.detail
+        from jsonb_to_recordset(${JSON.stringify(notes)}::text::jsonb) as n(uid uuid, detail jsonb)
         on conflict (user_id, source_id) do nothing`;
     }
     return due.length;

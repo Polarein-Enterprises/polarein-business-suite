@@ -41,6 +41,8 @@ import { pageAccess } from "./pages";
 import { hit } from "./rate-limit";
 import type { CurrentUser } from "./session";
 import { rowWritten } from "./table-engine";
+import { translator } from "@/i18n/translator";
+import { localesFor, perLanguage } from "./recipient-words";
 
 const { auditLog, files, formRateLimits, formSubmissions, databaseForms, notifications, pageDocs, pageOrigins, pageShares, pages, rowTemplates, teamspaceMembers, users } = schema;
 
@@ -258,6 +260,15 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
         detail: { formId: row.form.id, databasePageId: row.table.id, formTitle: row.form.name, ipHash, userAgent: (req.headers.get("user-agent") ?? "").slice(0, 300) },
       });
       if (recipients.length) {
+        const locale = await localesFor(tx, recipients);
+        const words = perLanguage((language) => {
+          const t = translator(language, "server.form");
+          return t;
+        });
+        const detail = (uid: string) => {
+          const t = words(locale(uid).language);
+          return { subject: row.form.name, label: t("newAnswerOn", { name: row.form.name }), message: t("newAnswer") };
+        };
         await tx.insert(notifications).values(
           recipients.map((uid) => ({
             workspaceId: row.table.workspaceId,
@@ -266,7 +277,7 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
             pageId: created.id,
             kind: "sent_to_you" as const,
             sourceId: `form:${created.id}:${randomUUID()}`,
-            detail: { subject: row.form.name, label: `New answer on ‘${row.form.name}’`, message: "New answer" },
+            detail: detail(uid),
           })),
         );
       }

@@ -320,12 +320,12 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
           const to = await suggestee(table.tableId, team.id, user.workspaceId, user.id);
           if (!to) throw new MeetingError("FORBIDDEN", `Nobody who can edit ${team.name}'s tasks was found. Ask a team owner to add the tasks.`);
           await tx.update(meetingActionItems).set({ ...patch, status: "suggested", reviewStatus: "suggested", suggestedTo: to.id, suggestedTeamspaceId: team.id }).where(eq(meetingActionItems.id, item.id));
-          await notify(tx, { workspaceId: user.workspaceId, userIds: [to.id], actorId: user.id, meetingId, sourceId: `meeting-suggest:${item.id}`, subject: `Suggested task from ${meeting.title || "a meeting"}`, message: `${next.text} (for ${team.name})`, extra: { suggestion: item.id } });
+          await notify(tx, { workspaceId: user.workspaceId, userIds: [to.id], actorId: user.id, meetingId, sourceId: `meeting-suggest:${item.id}`, subject: (t) => t("suggestedTask", { title: meeting.title || t("aMeeting") }), message: (t) => t("suggestedFor", { task: next.text, team: team.name }), extra: { suggestion: item.id } });
           return { suggestedTo: to.id, fresh: false as const, item };
         }
         const made = await insertRow(tx, { item: next, table, tableRow, props, creatorId: user.id, assignee, meeting });
         await tx.update(meetingActionItems).set({ ...patch, status: "sent", reviewStatus: "confirmed", taskRowId: made.rowId, sentBy: user.id, sentAt: new Date(), sendError: null }).where(eq(meetingActionItems.id, item.id));
-        if (assignee) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee.id], actorId: user.id, meetingId, sourceId: `meeting-task:${item.id}`, subject: `New task for you from ${meeting.title || "a meeting"}`, message: `${next.text} (${team.name})` });
+        if (assignee) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee.id], actorId: user.id, meetingId, sourceId: `meeting-task:${item.id}`, subject: (t) => t("newTask", { title: meeting.title || t("aMeeting") }), message: (t) => t("taskTeam", { task: next.text, team: team.name }) });
         return { rowId: made.rowId, fresh: true as const, item: next };
       });
       if ("fresh" in out && out.fresh && out.rowId) bodies.push(writeBody(out.rowId, out.item, meeting));
@@ -387,7 +387,7 @@ export async function acceptSuggestion(user: User, itemId: string) {
     const assignee = item.ownerUserId ? await assigneeFits(item.ownerUserId, i.teamspaceId!, user.workspaceId) : null;
     const made = await insertRow(tx, { item, table, tableRow, props, creatorId: user.id, assignee, meeting });
     await tx.update(meetingActionItems).set({ status: "sent", reviewStatus: "confirmed", taskRowId: made.rowId, sentBy: user.id, sentAt: new Date(), updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));
-    if (assignee) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee.id], actorId: user.id, meetingId: i.meetingId, sourceId: `meeting-task:${item.id}`, subject: `New task for you from ${meeting.title || "a meeting"}`, message: item.text });
+    if (assignee) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee.id], actorId: user.id, meetingId: i.meetingId, sourceId: `meeting-task:${item.id}`, subject: (t) => t("newTask", { title: meeting.title || t("aMeeting") }), message: item.text });
     return { rowId: made.rowId, fresh: true as const, item };
   });
   if (out.fresh && out.rowId) void writeBody(out.rowId, out.item, meeting);

@@ -17,6 +17,9 @@ import { db, schema } from "./db";
 import { AppError } from "./pages";
 import { getPlatformSettings } from "./platform-settings";
 import { getCurrentUser } from "./session";
+import { translator } from "@/i18n/translator";
+import { escapeHtml } from "@/lib/html-export";
+import { localesFor } from "./recipient-words";
 
 const prefs = schema.notificationPreferences;
 
@@ -105,7 +108,8 @@ export async function previewDigest(): Promise<{ digest: Digest | null; since: s
   const user = await getCurrentUser();
   const row = await ensureRow(user);
   const { since, until } = digestWindow(row.lastDigestAt, new Date());
-  const digest = await buildDigest(db.$client, { id: user.id, workspace_id: user.workspaceId }, since, until);
+  const locale = await localesFor(db, [user.id]);
+  const digest = await buildDigest(db.$client, { id: user.id, workspace_id: user.workspaceId }, since, until, translator(locale(user.id).language, "mail.digest"));
   return { digest, since: since.toISOString(), until: until.toISOString() };
 }
 
@@ -116,8 +120,10 @@ export async function sendTestEmail(): Promise<{ status: "sent" | "logged" }> {
   if (!org.enabled) throw new AppError("FORBIDDEN", "Email isn't set up. Ask an Admin.");
   const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.outbox).where(sql`${schema.outbox.senderId} = ${user.id} and ${schema.outbox.itemRef} like 'test:%' and ${schema.outbox.createdAt} > now() - interval '1 hour'`);
   if ((r?.n ?? 0) >= 6) throw new AppError("LIMIT", "Too many test emails. Try again later.");
-  const subject = oneLine("PBS test email");
-  const mail = { to: user.email, subject, text: "This is a test email from PBS.", html: "<p>This is a test email from PBS.</p>" };
+  const locale = await localesFor(db, [user.id]);
+  const t = translator(locale(user.id).language, "mail.test");
+  const subject = oneLine(t("subject"));
+  const mail = { to: user.email, subject, text: t("body"), html: `<p>${escapeHtml(t("body"))}</p>` };
   const res = await sendMail(org.cfg, mail);
   await db.insert(schema.outbox).values({ workspaceId: user.workspaceId, senderId: user.id, to: mail.to, subject, html: mail.html, text: mail.text, status: res.status, error: res.error, itemRef: `test:${Date.now()}`, sentAt: res.status === "failed" ? null : new Date() });
   if (res.status === "failed") throw new AppError("VALIDATION", res.error ?? "The email couldn't be sent.");

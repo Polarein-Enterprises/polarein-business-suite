@@ -12,6 +12,9 @@ import { z } from "zod";
 import { MeetingError, meetingAccess, meetingAudit, notify, requireMeeting, workspaceMeta, type User } from "./core";
 import { addAttendees } from "./people";
 import { PLATFORMS, platformEnabled, type LinkResult } from "./platforms";
+import { formatDateTime } from "../../lib/format";
+import { translator } from "../../i18n/translator";
+import { localesFor, perLanguage } from "../recipient-words";
 
 const { meetings, meetingAttendees, pages, users } = schema;
 const uuid = z.uuid();
@@ -75,7 +78,7 @@ export async function shareJoinLink(user: User, meetingId: string) {
 /** The hook phase C's drop targets use: an in-app note to these people, nothing else. */
 export async function notifyLinkTo(user: User, meetingId: string, title: string, userIds: string[]) {
   const to = userIds.filter((id) => id !== user.id);
-  await notify(db, { workspaceId: user.workspaceId, userIds: to, actorId: user.id, meetingId, sourceId: `meeting-link:${meetingId}:${Date.now()}`, subject: `shared the join link for ${title}` });
+  await notify(db, { workspaceId: user.workspaceId, userIds: to, actorId: user.id, meetingId, sourceId: `meeting-link:${meetingId}:${Date.now()}`, subject: (t) => t("sharedJoinLink", { title }) });
   await meetingAudit(db, user, meetingId, "link_shared", { count: to.length });
   return { notified: to.length };
 }
@@ -129,27 +132,39 @@ export async function emailLinkTo(user: User, meetingId: string, rawIds: unknown
   const ids = [...new Set(z.array(uuid).min(1, "Pick someone to email.").max(25, "Email up to 25 people at a time.").parse(rawIds))].filter((i) => i !== user.id);
   const people = await db.select({ u: users }).from(users).where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt)));
   const { timeZone } = await workspaceMeta(user.workspaceId);
+  const locale = await localesFor(db, people.map((p) => p.u.id));
+  const words = perLanguage((language) => {
+    const t = translator(language, "mail.meeting");
+    return t;
+  });
   const mails: OutMail[] = [];
   for (const { u } of people) {
     const acc = await meetingAccess(u, meetingId);
     if (!acc) continue; // only people who already have access
     const page = `${deps.baseUrl}/meetings/${meetingId}`;
     const url = acc.reveal.join_link ? a.meeting.joinUrl : null;
-    const title = a.title || "Meeting";
+    const loc = locale(u.id);
+    const t = words(loc.language);
+    const title = a.title || t("untitled");
+    const link = (href: string, label: string) => `<p><a href="${esc(href)}">${esc(label)}</a></p>`;
+    // The sentence is escaped whole; the bold title goes in after the escaping.
+    const bold = (sentence: string) => esc(sentence).replace("\u0000", () => `<b>${esc(title)}</b>`);
     if (invite) {
-      const when = new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeStyle: "short", timeZone: a.meeting.timeZone || timeZone }).format(a.meeting.heldAt);
+      // Their own time zone only if they chose one: the time is written without a zone name.
+      const own = (u.settings as Record<string, unknown> | null)?.["general.timezone"];
+      const when = formatDateTime(a.meeting.heldAt, { ...loc, timeZone: own ? loc.timeZone : undefined }, { locale: "en-GB", timeZone: a.meeting.timeZone || timeZone }, { dateStyle: "full", timeStyle: "short" });
       const ics = buildIcs({ id: meetingId, title, startsAt: a.meeting.heldAt, endsAt: a.meeting.scheduledEnd, joinUrl: url, location: acc.reveal.agenda ? a.meeting.location : null, agenda: acc.reveal.agenda ? [a.meeting.agenda, typeof a.meeting.options.dialIn === "string" ? `Dial-in: ${a.meeting.options.dialIn}` : null].filter(Boolean).join("\n") || null : null, cancelled: false, appUrl: deps.baseUrl });
       mails.push({
         to: u.email,
-        subject: `Invitation: ${title}`,
-        text: `${user.name} invited you to "${title}".\nWhen: ${when}\n${url ? `Join: ${url}\n` : ""}Meeting page: ${page}\n`,
-        html: `<p>${esc(user.name)} invited you to <b>${esc(title)}</b>.</p><p>${esc(when)}</p>${url ? `<p><a href="${esc(url)}">Join the call</a></p>` : ""}<p><a href="${esc(page)}">Open the meeting in PBS</a></p>`,
+        subject: t("inviteSubject", { title }),
+        text: t("inviteText", { name: user.name, title, when, join: url ? `${t("joinAt", { url })}\n` : "", url: page }),
+        html: `<p>${bold(t("invitedYou", { name: user.name, title: "\u0000" }))}</p><p>${esc(when)}</p>${url ? link(url, t("join")) : ""}${link(page, t("open"))}`,
         attachments: [{ filename: "invite.ics", content: ics, contentType: "text/calendar; charset=utf-8; method=PUBLISH" }],
       });
       continue;
     }
-    const text = `${user.name} shared ${url ? "the join link for" : ""} "${title}".\n${url ? `Join: ${url}\n` : ""}Meeting page: ${page}\n`;
-    mails.push({ to: u.email, subject: `${title}${url ? ": join link" : ""}`, text, html: `<p>${esc(user.name)} shared ${url ? "the join link for " : ""}<b>${esc(title)}</b>.</p>${url ? `<p><a href="${esc(url)}">Join the call</a></p>` : ""}<p><a href="${esc(page)}">Open the meeting in PBS</a></p>` });
+    const text = t("sharedText", { kind: url ? "link" : "page", name: user.name, title, join: url ? `${t("joinAt", { url })}\n` : "", url: page });
+    mails.push({ to: u.email, subject: url ? t("linkSubject", { title }) : title, text, html: `<p>${bold(t(url ? "sharedLink" : "shared", { name: user.name, title: "\u0000" }))}</p>${url ? link(url, t("join")) : ""}${link(page, t("open"))}` });
   }
   if (deps.sentLastHour && mails.length) {
     const r = rateLimit(await deps.sentLastHour(), mails.length);

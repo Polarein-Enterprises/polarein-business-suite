@@ -128,7 +128,7 @@ export async function queueAudioReminders(now = new Date()) {
     await db.update(recordings).set({ deleteStatus: "due", ...(a.remind ? { lastRemindedAt: now } : {}) }).where(eq(recordings.id, r.rec.id));
     if (!a.remind) continue;
     const to = [...(r.ownerActive ? [r.m.ownerUserId] : []), ...(a.first || !r.ownerActive ? await adminIds(r.m.workspaceId) : [])];
-    await notify(db, { workspaceId: r.m.workspaceId, userIds: to, actorId: null, meetingId: r.m.id, sourceId: `audio-due:${r.rec.id}:${dayIn(now, timeZone)}`, subject: `Audio from ${r.title || "a meeting"} is due for deletion`, message: "Open the meeting to delete it or keep it longer." });
+    await notify(db, { workspaceId: r.m.workspaceId, userIds: to, actorId: null, meetingId: r.m.id, sourceId: `audio-due:${r.rec.id}:${dayIn(now, timeZone)}`, subject: (t) => t("audioDue", { title: r.title || t("aMeeting") }), message: (t) => t("audioDueHint") });
     reminded++;
   }
   return reminded;

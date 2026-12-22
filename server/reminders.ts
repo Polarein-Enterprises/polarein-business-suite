@@ -15,9 +15,12 @@
 import * as Sentry from "@sentry/node";
 import type postgres from "postgres";
 import * as Y from "yjs";
+import { translator } from "../src/i18n/translator";
+import { formatDate, formatDateTime, resolveUserLocale, type UserLocale } from "../src/lib/format";
 import { reminderMentions } from "../src/lib/mentions";
 import { initialSent, notificationSource, propRemindAt } from "../src/lib/reminders";
 import { escapeHtml } from "../src/lib/send";
+import { perLanguage } from "../src/server/recipient-words";
 import { open } from "../src/server/secret-box";
 
 const DEFAULT_TZ = "Asia/Kolkata"; // appearance.ts DEFAULTS["workspace.timezone"]
@@ -43,6 +46,14 @@ export function startReminders(sql: postgres.Sql, every = 60_000) {
   void tick();
   return setInterval(tick, every);
 }
+
+const EN = { locale: "en-GB", timeZone: "UTC" };
+/** A date cell's stored wall-clock value; only somebody who chose a date or time format sees it formatted. */
+const wall = (v: string, loc: UserLocale) =>
+  v
+    .split("/")
+    .map((s) => (!(loc.dateFormat || loc.timeFormat) ? s.replace("T", " ") : (s.length > 10 ? formatDateTime(s, loc, EN, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : formatDate(s, loc, EN)) || s))
+    .join(" → ");
 
 /** One pass of the loop. Returns the `since` for the next one. Exported for the one-off check script. */
 export async function reminderTick(sql: postgres.Sql, since: Date) {
@@ -112,10 +123,19 @@ async function fire(sql: postgres.Sql): Promise<Fired[]> {
       for (const m of reminderMentions(doc)) chips.set(`${d.page_id}:${m.mentionId}`, m);
       doc.destroy();
     }
+    const owners = await tx<{ id: string; settings: unknown; ws_settings: unknown }[]>`
+      select u.id, u.settings, w.settings as ws_settings from users u join workspaces w on w.id = u.workspace_id where u.id = any(${[...new Set(due.map((r) => r.user_id))]}::uuid[])`;
+    const locales = new Map(owners.map((u) => [u.id, resolveUserLocale(u.settings, u.ws_settings)]));
+    const words = perLanguage((language) => {
+    const t = translator(language, "server.reminder");
+    return t;
+  });
     const fired: Fired[] = due.map((r) => {
       if (r.source_id.startsWith("prop:")) {
         const v = r.props?.[r.source_id.slice(5)];
-        return { ...r, blockId: "", message: `${r.prop_name ?? "Date"}: ${typeof v === "string" ? v.replace("T", " ").replace("/", " → ") : ""}` };
+        const loc = locales.get(r.user_id) ?? { language: "en" };
+        const t = words(loc.language);
+        return { ...r, blockId: "", message: t("property", { name: r.prop_name ?? t("date"), value: typeof v === "string" ? wall(v, loc) : "" }) };
       }
       const c = chips.get(`${r.page_id}:${r.source_id}`);
       return { ...r, blockId: c?.blockId ?? "", message: c?.text ?? "" };
@@ -135,7 +155,15 @@ type EmailCfg = { mode?: string; smtp?: { host?: string; port?: number; secure?:
 async function email(sql: postgres.Sql, fired: Fired[]) {
   const wsIds = [...new Set(fired.map((f) => f.workspace_id))];
   const ws = await sql<{ id: string; email: EmailCfg | null }[]>`select id, settings -> 'email' as email from workspaces where id = any(${wsIds}::uuid[])`;
-  const users = new Map((await sql<{ id: string; email: string }[]>`select id, email from users where id = any(${[...new Set(fired.map((f) => f.user_id))]}::uuid[]) and active`).map((u) => [u.id, u.email]));
+  const users = new Map(
+    (await sql<{ id: string; email: string; settings: unknown; ws_settings: unknown }[]>`
+      select u.id, u.email, u.settings, w.settings as ws_settings from users u join workspaces w on w.id = u.workspace_id
+      where u.id = any(${[...new Set(fired.map((f) => f.user_id))]}::uuid[]) and u.active`).map((u) => [u.id, u]),
+  );
+  const words = perLanguage((language) => {
+    const t = translator(language, "mail.reminder");
+    return t;
+  });
   const origin = (process.env.APP_URL ?? "http://localhost:3100").replace(/\/+$/, "");
   for (const w of ws) {
     const cfg = w.email ?? {};
@@ -149,13 +177,17 @@ async function email(sql: postgres.Sql, fired: Fired[]) {
       send = (to, subject, text, html) => t.sendMail({ from: { name: s.fromName || "PBS", address: s.fromAddress! }, to, subject, text, html });
     }
     for (const f of fired.filter((x) => x.workspace_id === w.id)) {
-      const to = users.get(f.user_id);
-      if (!to) continue;
-      const title = f.title || "Untitled";
+      const person = users.get(f.user_id);
+      if (!person) continue;
+      const to = person.email;
+      const t = words(resolveUserLocale(person.settings, person.ws_settings).language);
+      const title = f.title || t("untitled");
       const url = `${origin}/p/${f.page_id}${f.blockId ? `#${f.blockId}` : ""}`;
-      const subject = `Reminder: ${title}`;
-      const text = `${f.message ? `${f.message}\n\n` : ""}Open in PBS: ${url}`;
-      const html = `<p style="margin:0 0 16px"><strong>Reminder</strong> on ${escapeHtml(title)}</p>${f.message ? `<p style="margin:0 0 16px">${escapeHtml(f.message)}</p>` : ""}<p><a href="${escapeHtml(url)}">Open in PBS</a></p>`;
+      const subject = t("subject", { title });
+      const text = t("text", { message: f.message ? `${f.message}\n\n` : "", url });
+      // The heading is one sentence, escaped whole; the bold word goes in after the escaping.
+      const heading = escapeHtml(t("heading", { word: "\u0000", title })).replace("\u0000", () => `<strong>${escapeHtml(t("word"))}</strong>`);
+      const html = `<p style="margin:0 0 16px">${heading}</p>${f.message ? `<p style="margin:0 0 16px">${escapeHtml(f.message)}</p>` : ""}<p><a href="${escapeHtml(url)}">${escapeHtml(t("open"))}</a></p>`;
       let status: "sent" | "logged" | "failed" = "logged";
       let error: string | null = null;
       if (send)
@@ -178,14 +210,28 @@ async function email(sql: postgres.Sql, fired: Fired[]) {
  * repeating it does nothing and a moved meeting reminds again. In-app only; nothing is emailed.
  */
 export async function meetingReminders(sql: postgres.Sql) {
-  await sql`
-    insert into notifications (workspace_id, user_id, page_id, kind, source_id, detail)
-    select m.workspace_id, a.user_id, m.id, 'reminder', 'meeting-start:' || m.id || ':' || extract(epoch from m.held_at)::bigint,
-      jsonb_build_object('message', 'Starts in ' || case when (m.options->>'reminderMinutes')::int >= 1440 then 'about a day' else (m.options->>'reminderMinutes') || ' minutes' end)
+  const due = await sql<{ workspace_id: string; user_id: string; page_id: string; source_id: string; minutes: number; settings: unknown; ws_settings: unknown }[]>`
+    select m.workspace_id, a.user_id, m.id as page_id, 'meeting-start:' || m.id || ':' || extract(epoch from m.held_at)::bigint as source_id,
+      (m.options->>'reminderMinutes')::int as minutes, u.settings, w.settings as ws_settings
     from meetings m
     join pages p on p.id = m.id and p.deleted_at is null
     join meeting_attendees a on a.meeting_id = m.id and a.user_id is not null
+    join users u on u.id = a.user_id
+    join workspaces w on w.id = m.workspace_id
     where m.status = 'scheduled' and m.options ? 'reminderMinutes' and m.held_at > now()
-      and m.held_at - ((m.options->>'reminderMinutes')::int * interval '1 minute') <= now()
+      and m.held_at - ((m.options->>'reminderMinutes')::int * interval '1 minute') <= now()`;
+  if (!due.length) return;
+  const words = perLanguage((language) => {
+    const t = translator(language, "server.reminder");
+    return t;
+  });
+  const notes = due.map((d) => {
+    const t = words(resolveUserLocale(d.settings, d.ws_settings).language);
+    return { ws: d.workspace_id, uid: d.user_id, pid: d.page_id, src: d.source_id, detail: { message: d.minutes >= 1440 ? t("startsInADay") : t("startsInMinutes", { minutes: String(d.minutes) }) } };
+  });
+  await sql`
+    insert into notifications (workspace_id, user_id, page_id, kind, source_id, detail)
+    select n.ws, n.uid, n.pid, 'reminder', n.src, n.detail
+    from jsonb_to_recordset(${JSON.stringify(notes)}::text::jsonb) as n(ws uuid, uid uuid, pid uuid, src text, detail jsonb)
     on conflict (user_id, source_id) do nothing`;
 }

@@ -30,6 +30,8 @@ import { hit, sweep } from "../rate-limit";
 import { getCurrentUser, getSignedInUser, type CurrentUser } from "../session";
 import { issueSignInLink } from "../sign-in-link";
 import { acceptInvitations, auditInvitation, endInvitation, expireFor, hasSignedIn, type Invitation, type Q } from "./invitations";
+import { translator } from "@/i18n/translator";
+import { resolveUserLocale } from "@/lib/format";
 
 const { invitations, invitationTeamspaces, users, workspaces, teamspaces, teamspaceMembers } = schema;
 
@@ -53,7 +55,8 @@ const SIGNED_IN = "They have already signed in. Change or deactivate them in Mem
 
 async function workspace(id: string, q: Pick<typeof db, "select"> = db) {
   const [ws] = await q.select({ name: workspaces.name, settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, id));
-  return { name: ws?.name ?? "PBS", settings: readGeneralSettings(ws?.settings), security: readSecurity(ws?.settings) };
+  // The person invited has no account yet, so their mail is in the workspace's language.
+  return { name: ws?.name ?? "PBS", settings: readGeneralSettings(ws?.settings), security: readSecurity(ws?.settings), language: resolveUserLocale(undefined, ws?.settings).language };
 }
 
 /* Mail ----------------------------------------------------------------------------------------------------------- */
@@ -62,18 +65,20 @@ type EmailStatus = Invitation["emailStatus"];
 const oneLine = (s: string) => s.replace(new RegExp(UNSAFE_CHARS, "g"), " ");
 
 /** Sends the invitation mail with the organisation's mail settings and records how it went. Never throws for mail. */
-async function send(cfg: EmailConfig, user: CurrentUser, org: string, inv: { id: string; email: string; message: string | null }, token: string, url: string): Promise<EmailStatus> {
+async function send(cfg: EmailConfig, user: CurrentUser, ws: { name: string; language: string }, inv: { id: string; email: string; message: string | null }, token: string, url: string): Promise<EmailStatus> {
   let status: EmailStatus = "disabled";
   if (emailReady(cfg)) {
-    const lead = `${oneLine(user.name)} invited you to ${oneLine(org)} on PBS.`;
+    const t = translator(ws.language, "mail.invitation");
+    const names = { name: oneLine(user.name), organisation: oneLine(ws.name) };
+    const lead = t("lead", names);
     const [r] = await deliver(
       cfg,
       [
         {
           to: inv.email,
-          subject: `${oneLine(user.name)} invited you to ${oneLine(org)}`,
-          text: `${lead}\n\n${inv.message ? `${inv.message}\n\n` : ""}Open your invitation: ${url}\n\nSign in with this email address. If you weren't expecting this, ignore this email.`,
-          html: `<p>${escapeHtml(lead)}</p>${inv.message ? `<p>${escapeHtml(inv.message).replace(/\n/g, "<br>")}</p>` : ""}<p><a href="${escapeHtml(url)}">Open your invitation</a></p><p style="color:#666">Sign in with this email address. If you weren't expecting this, ignore this email.</p>`,
+          subject: t("subject", names),
+          text: `${lead}\n\n${inv.message ? `${inv.message}\n\n` : ""}${t("openAt", { url })}\n\n${t("signIn")}`,
+          html: `<p>${escapeHtml(lead)}</p>${inv.message ? `<p>${escapeHtml(inv.message).replace(/\n/g, "<br>")}</p>` : ""}<p><a href="${escapeHtml(url)}">${escapeHtml(t("open"))}</a></p><p style="color:#666">${escapeHtml(t("signIn"))}</p>`,
         },
       ],
       { workspaceId: user.workspaceId, senderId: user.id, itemRef: "invitation", redact: token },
@@ -157,7 +162,7 @@ export async function createInvitations(input: z.input<typeof createSchema>): Pr
 
     for (const m of mails) {
       m.row.link = `${origin}/invite/${m.token}`;
-      m.row.emailStatus = await send(cfg, user, ws.name, { id: m.id, email: m.row.email!, message: message.message }, m.token, m.row.link);
+      m.row.emailStatus = await send(cfg, user, ws, { id: m.id, email: m.row.email!, message: message.message }, m.token, m.row.link);
     }
     for (const row of bare) await issueSignInLink(row.email!);
     return { rows };
@@ -334,7 +339,7 @@ export async function resendInvitation(invitationId: string): Promise<Result<{ l
       return inv;
     });
     const link = `${origin}/invite/${token}`;
-    return { link, emailStatus: await send(cfg, user, ws.name, inv, token, link) };
+    return { link, emailStatus: await send(cfg, user, ws, inv, token, link) };
   });
 }
 

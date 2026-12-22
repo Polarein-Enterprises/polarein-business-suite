@@ -23,6 +23,8 @@ import { GMAIL_SEND_SCOPE, type PlatformCtx } from "../meetings/platforms";
 import type { CalendarUser } from "./action";
 import { calendarFetch, GoogleUnavailable, type CalendarFetchDeps } from "./google";
 import { queueCalendarSync } from "./sync";
+import { translator } from "../../i18n/translator";
+import { workspaceLanguage } from "../recipient-words";
 
 const { googleCalendars: gc, calendarEvents: ce, userConnections: uc } = schema;
 type CalRow = typeof gc.$inferSelect;
@@ -183,7 +185,7 @@ async function mailGuests(u: CalendarUser, e: GEvent, method: Invite["method"], 
   if (!conn?.scopes.includes(GMAIL_SEND_SCOPE)) return "Guests weren't emailed. Reconnect Google to send invitations from your email.";
   const at = (t: NonNullable<GEvent["start"]>) => (t.dateTime ? new Date(t.dateTime) : new Date(`${t.date}T00:00:00Z`));
   try {
-    const raw = buildInviteRaw({ method, uid: e.iCalUID ?? e.id, sequence: (e.sequence ?? 0) + (method === "REQUEST" ? 0 : 1), from: conn.accountEmail ?? u.email, to, title: e.summary || "(No title)", startsAt: at(e.start), endsAt: at(e.end), timeZone, meetUrl: meetUrl(e), agenda: e.description ?? null });
+    const raw = buildInviteRaw({ method, uid: e.iCalUID ?? e.id, sequence: (e.sequence ?? 0) + (method === "REQUEST" ? 0 : 1), from: conn.accountEmail ?? u.email, to, title: e.summary || "(No title)", startsAt: at(e.start), endsAt: at(e.end), timeZone, meetUrl: meetUrl(e), agenda: e.description ?? null }, undefined, translator(await workspaceLanguage(db, u.workspaceId), "mail.invite"));
     const warn = await (deps.sendMail ?? defaultSend(deps))(ctxOf(u), raw);
     return warn ?? undefined;
   } catch {

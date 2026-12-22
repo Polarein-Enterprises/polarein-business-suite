@@ -16,6 +16,8 @@ import { AppError } from "./pages";
 import { hit } from "./rate-limit";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { manageTeamspaceError } from "./teamspace-access";
+import { translator } from "@/i18n/translator";
+import { localesFor, perLanguage } from "./recipient-words";
 
 const { teamspaces, teamspaceMembers, teamspaceJoinRequests, notifications, pages, users } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -125,8 +127,16 @@ export async function requestTeamspaceAccess(teamspaceId: string, message = "") 
       const owners = await tx.select({ id: users.id }).from(teamspaceMembers).innerJoin(users, eq(users.id, teamspaceMembers.userId)).where(and(eq(teamspaceMembers.teamspaceId, t.id), eq(teamspaceMembers.role, "owner"), eq(users.active, true), isNull(users.removedAt)));
       const to = owners.length ? owners : await tx.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, user.workspaceId), inArray(users.role, ["owner", "admin"]), eq(users.active, true), isNull(users.removedAt)));
       if (to.length) {
-        const detail = { subject: `${user.name} is asking to join the teamspace ${t.name}`, message: text, label: "Teamspace request", requestId: req.id, href: `/t/${t.id}` };
-        await tx.insert(notifications).values(to.map((o) => ({ workspaceId: user.workspaceId, userId: o.id, actorId: user.id, pageId: null, kind: "teamspace_request" as const, sourceId: `tsreq:${req.id}`, detail: detail as never })));
+        const locale = await localesFor(tx, to.map((o) => o.id));
+        const words = perLanguage((language) => {
+          const t = translator(language, "server.teamspace");
+          return t;
+        });
+        const detail = (userId: string) => {
+          const say = words(locale(userId).language);
+          return { subject: say("asking", { name: user.name, teamspace: t.name }), message: text, label: say("request"), requestId: req.id, href: `/t/${t.id}` };
+        };
+        await tx.insert(notifications).values(to.map((o) => ({ workspaceId: user.workspaceId, userId: o.id, actorId: user.id, pageId: null, kind: "teamspace_request" as const, sourceId: `tsreq:${req.id}`, detail: detail(o.id) as never })));
       }
       return { asked: to.length };
     });
@@ -156,7 +166,11 @@ export async function resolveTeamspaceRequest(requestId: string, grant: boolean)
       await tx.update(teamspaceJoinRequests).set({ status: g ? "granted" : "dismissed", handledBy: user.id, handledAt: new Date() }).where(eq(teamspaceJoinRequests.id, req.id));
       // Clears the notice from every owner's Inbox, and tells the person on a grant (a notice with no requestId, so no buttons).
       const cleared = await tx.update(notifications).set({ readAt: sql`coalesce(${notifications.readAt}, now())`, archivedAt: sql`coalesce(${notifications.archivedAt}, now())` }).where(and(eq(notifications.kind, "teamspace_request"), eq(notifications.sourceId, `tsreq:${req.id}`))).returning({ pageId: notifications.pageId });
-      if (g && cleared[0]) await tx.insert(notifications).values({ workspaceId: user.workspaceId, userId: req.userId, actorId: user.id, pageId: cleared[0].pageId ?? null, kind: "teamspace_request", sourceId: `tsgrant:${req.id}`, detail: { subject: `${user.name} added you to the teamspace ${req.name}`, label: "Teamspace", href: `/t/${req.teamspaceId}` } as never }).onConflictDoNothing();
+      if (g && cleared[0]) {
+        const locale = await localesFor(tx, [req.userId]);
+        const t = translator(locale(req.userId).language, "server.teamspace");
+        await tx.insert(notifications).values({ workspaceId: user.workspaceId, userId: req.userId, actorId: user.id, pageId: cleared[0].pageId ?? null, kind: "teamspace_request", sourceId: `tsgrant:${req.id}`, detail: { subject: t("added", { name: user.name, teamspace: req.name }), label: t("teamspace"), href: `/t/${req.teamspaceId}` } as never }).onConflictDoNothing();
+      }
       await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: g ? "teamspace.request.grant" : "teamspace.request.dismiss", targetType: "teamspace", targetId: req.teamspaceId, targetLabel: req.name, detail: { requestId: req.id, userId: req.userId } });
     });
   });

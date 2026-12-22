@@ -23,6 +23,8 @@ import { pageAccess, pageLevels } from "../pages";
 import { runView, type TableRow } from "../views";
 import type { CalendarUser } from "./action";
 import { calendarZone } from "./page-gate";
+import { translator } from "../../i18n/translator";
+import { localesFor } from "../recipient-words";
 
 const { pages, calendarSources, calendarPrefs, databaseViews, notifications } = schema;
 export type SourceRow = typeof calendarSources.$inferSelect;
@@ -72,10 +74,12 @@ export async function diagnose(s: Pick<SourceRow, "workspaceId" | "tableId" | "v
 export async function syncStatus(s: SourceRow, reason: string | null): Promise<void> {
   const alertId = `calendar-source:${s.id}`;
   if (reason && (s.status !== "broken" || s.statusReason !== reason)) {
+    const locale = await localesFor(db, [s.createdBy]);
+    const t = translator(locale(s.createdBy).language, "server.calendar");
     await db.update(calendarSources).set({ status: "broken", statusReason: reason, pushStatus: s.pushEnabled ? "paused" : s.pushStatus, pushStatusReason: s.pushEnabled ? reason : s.pushStatusReason }).where(eq(calendarSources.id, s.id));
     await db
       .insert(notifications)
-      .values({ workspaceId: s.workspaceId, userId: s.createdBy, pageId: s.tableId, kind: "sent_to_you", sourceId: alertId, detail: { subject: `‘${s.name}’ stopped showing on the calendar`, message: `${reason}.` } })
+      .values({ workspaceId: s.workspaceId, userId: s.createdBy, pageId: s.tableId, kind: "sent_to_you", sourceId: alertId, detail: { subject: t("sourceBroken", { source: s.name }), message: `${reason}.` } })
       .onConflictDoNothing();
   } else if (!reason && s.status === "broken") {
     await db.update(calendarSources).set({ status: "ok", statusReason: null, ...(s.pushEnabled && s.pushStatus === "paused" ? { pushStatus: "active" as const, pushStatusReason: null } : {}) }).where(eq(calendarSources.id, s.id));

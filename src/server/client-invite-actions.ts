@@ -19,6 +19,8 @@ import { requireAdmin } from "./org-run";
 import { AppError } from "./pages";
 import { invite } from "./share-actions";
 import { issueSignInLink } from "./sign-in-link";
+import { translator } from "@/i18n/translator";
+import { localesFor } from "./recipient-words";
 
 const { clientCompanies, users, auditLog, notifications, workspaces } = schema;
 const MAX_CLIENT_INVITES_PER_DAY = 50;
@@ -93,11 +95,14 @@ export async function addClient(raw: z.input<typeof input>) {
       pages.push(r.ok ? { pageId: p.pageId, ok: true } : { pageId: p.pageId, ok: false, error: r.error });
     }
     const first = pages.find((p) => p.ok);
-    if (first)
+    if (first) {
+      const locale = await localesFor(db, [made.id]); // a new client has chosen nothing: the workspace's language
+      const t = translator(locale(made.id).language, "server.client");
       await db
         .insert(notifications)
-        .values({ workspaceId: user.workspaceId, userId: made.id, actorId: user.id, pageId: first.pageId, kind: "client_invited", sourceId: `client_invited:${made.id}`, detail: { subject: `${user.name} invited you to ${ws?.name ?? "PBS"}`, href: `/p/${first.pageId}` } as never })
+        .values({ workspaceId: user.workspaceId, userId: made.id, actorId: user.id, pageId: first.pageId, kind: "client_invited", sourceId: `client_invited:${made.id}`, detail: { subject: t("invited", { name: user.name, organisation: ws?.name ?? "PBS" }), href: `/p/${first.pageId}` } as never })
         .onConflictDoNothing();
+    }
 
     const link = await issueSignInLink(email);
     const why = LINK_NOT_SENT[link.status as keyof typeof LINK_NOT_SENT];

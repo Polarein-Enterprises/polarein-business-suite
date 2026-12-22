@@ -194,7 +194,7 @@ export async function runSummary(summaryId: string, attempt: number) {
     await db.update(meetings).set({ summaryStatus: cur ? "ready" : "failed" }).where(eq(meetings.id, s.meetingId));
     // An account problem (credit, key, model) is for an Admin to fix, so they hear of it too (spec: out of credit).
     const adminProblem = !err.retryable && /Admin should/.test(err.message);
-    await notify(db, { workspaceId: ctx.m.workspaceId, userIds: adminProblem ? [ctx.m.ownerUserId, ...(await adminIds(ctx.m.workspaceId))] : [ctx.m.ownerUserId], actorId: null, meetingId: s.meetingId, sourceId: `summary-failed:${s.id}`, subject: `The summary for ${ctx.title || "your meeting"} couldn't be written`, message: err.message });
+    await notify(db, { workspaceId: ctx.m.workspaceId, userIds: adminProblem ? [ctx.m.ownerUserId, ...(await adminIds(ctx.m.workspaceId))] : [ctx.m.ownerUserId], actorId: null, meetingId: s.meetingId, sourceId: `summary-failed:${s.id}`, subject: (t) => t("summaryFailed", { title: ctx.title || t("yourMeeting") }), message: err.message });
   }
 }
 
@@ -298,7 +298,7 @@ async function saveSummary(s: typeof meetingSummaries.$inferSelect, ctx: Awaited
       actorId: null,
       meetingId: s.meetingId,
       sourceId: `summary-ready:${s.id}`,
-      subject: `Summary ready for ${ctx.title || "your meeting"}${total ? `, ${total} action item${total === 1 ? "" : "s"}` : ""}`,
+      subject: (t) => t("summaryReady", { title: ctx.title || t("yourMeeting"), count: total }),
     });
   });
 }
@@ -417,7 +417,7 @@ export async function runEnhance(meetingId: string, userId: string, requestedAt:
     const content = errs.length ? fallbackContent(plan, blocks, validSegs, randomUUID) : planToContent(plan, blocks, validSegs, randomUUID);
     await db.update(meetingNotes).set({ enhancedContent: content, enhancedFromVersion: n.version, enhancedAt: new Date(), enhanceStatus: "ready", enhanceError: null, updatedAt: new Date() }).where(eq(meetingNotes.id, n.id));
     await db.update(meetings).set({ status: "ready", updatedAt: new Date() }).where(and(eq(meetings.id, meetingId), eq(meetings.status, "not_recorded")));
-    await notify(db, { workspaceId: ctx.m.workspaceId, userIds: [userId], actorId: null, meetingId, sourceId: `notes-enhanced:${meetingId}:${n.version}`, subject: `Your notes for ${ctx.title || "the meeting"} are ready` });
+    await notify(db, { workspaceId: ctx.m.workspaceId, userIds: [userId], actorId: null, meetingId, sourceId: `notes-enhanced:${meetingId}:${n.version}`, subject: (t) => t("notesReady", { title: ctx.title || t("theMeeting") }) });
   } catch (e) {
     const err = e instanceof ClaudeError ? e : new ClaudeError("Enhancing failed.", true);
     const wait = err.retryable ? enhanceRetryDelay(requestedAt, Date.now()) : null;

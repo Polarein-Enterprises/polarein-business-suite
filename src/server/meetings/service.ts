@@ -177,7 +177,7 @@ export async function startMeeting(user: User, raw: unknown, opts: { upload?: { 
     await tx.insert(meetingNotes).values({ meetingId: page.id, userId: user.id, content: [] });
     const recordingId = notesOnly ? null : await openRecording(tx, page.id, { mode, language, provider: provider!, now, clientInfo: input.clientInfo, upload: opts.upload });
     if (template) await tx.update(meetingTemplates).set({ useCount: sql`${meetingTemplates.useCount} + 1`, lastUsedAt: now }).where(eq(meetingTemplates.id, template.id));
-    await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-invite:${page.id}`, subject: `added you to the meeting ${title}`, invite: true });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-invite:${page.id}`, subject: (t) => t("addedYou", { title }), invite: true });
     await meetingAudit(tx, user, page.id, "created", { context: ctx.contextType, status });
     return { meetingId: page.id, recordingId };
   });
@@ -253,7 +253,7 @@ export async function updateMeetingDetails(user: User, meetingId: string, raw: u
     if (p.language) await tx.update(transcripts).set({ language: p.language, updatedAt: new Date() }).where(eq(transcripts.meetingId, meetingId));
     if (p.heldAt && m0.status === "scheduled" && p.heldAt.getTime() !== m0.heldAt.getTime()) {
       const people = await tx.select({ id: meetingAttendees.userId }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId));
-      await notify(tx, { workspaceId: user.workspaceId, userIds: people.flatMap((x) => (x.id ? [x.id] : [])), actorId: user.id, meetingId, sourceId: `meeting-moved:${meetingId}:${p.heldAt.toISOString()}`, subject: `changed the time of the meeting ${a.title}` });
+      await notify(tx, { workspaceId: user.workspaceId, userIds: people.flatMap((x) => (x.id ? [x.id] : [])), actorId: user.id, meetingId, sourceId: `meeting-moved:${meetingId}:${p.heldAt.toISOString()}`, subject: (t) => t("timeChanged", { title: a.title }) });
     }
     await meetingAudit(tx, user, meetingId, "updated", { fields: Object.keys(p) });
   });
@@ -284,7 +284,7 @@ export async function setMeetingAttendees(user: User, meetingId: string, raw: un
       ...outsiders.filter((o) => !before.some((b) => !b.userId && b.displayName.toLowerCase() === o.name.toLowerCase())).map((o) => ({ meetingId, displayName: o.name, email: o.email ?? null, isExternal: true, addedBy: user.id })),
     ];
     if (fresh.length) await tx.insert(meetingAttendees).values(fresh);
-    await notify(tx, { workspaceId: user.workspaceId, userIds: added.map((m) => m.id), actorId: user.id, meetingId, sourceId: `meeting-invite:${meetingId}`, subject: `added you to the meeting ${a.title}`, invite: true });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: added.map((m) => m.id), actorId: user.id, meetingId, sourceId: `meeting-invite:${meetingId}`, subject: (t) => t("addedYou", { title: a.title }), invite: true });
   });
   await (await import("./calendar")).pushAttendees(user, meetingId);
 }
@@ -399,7 +399,7 @@ async function scheduleOne(user: User, input: z.infer<typeof scheduleSchema>) {
       ...outsiders.map((o) => ({ meetingId: page.id, displayName: o.name, email: o.email ?? null, isExternal: true, invitedVia: "none", addedBy: user.id })),
     ]);
     await tx.insert(meetingNotes).values({ meetingId: page.id, userId: user.id, content: [] });
-    await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-invite:${page.id}`, subject: `invited you to the meeting ${title}`, invite: true });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: members.map((m) => m.id), actorId: user.id, meetingId: page.id, sourceId: `meeting-invite:${page.id}`, subject: (t) => t("invitedToMeeting", { title }), invite: true });
     await meetingAudit(tx, user, page.id, "scheduled", { context: ctx.contextType, startsAt: input.startsAt.toISOString() });
     return { meetingId: page.id };
   });
@@ -415,7 +415,7 @@ export async function cancelMeeting(user: User, meetingId: string, opts: { fromC
   await db.transaction(async (tx) => {
     await tx.update(meetings).set({ status: "cancelled", updatedAt: new Date() }).where(and(eq(meetings.id, meetingId), eq(meetings.status, "scheduled")));
     const people = await tx.select({ id: meetingAttendees.userId }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId));
-    await notify(tx, { workspaceId: user.workspaceId, userIds: people.flatMap((x) => (x.id ? [x.id] : [])), actorId: user.id, meetingId, sourceId: `meeting-cancelled:${meetingId}`, subject: `cancelled the meeting ${a.title}` });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: people.flatMap((x) => (x.id ? [x.id] : [])), actorId: user.id, meetingId, sourceId: `meeting-cancelled:${meetingId}`, subject: (t) => t("cancelled", { title: a.title }) });
     await meetingAudit(tx, user, meetingId, "cancelled");
   });
   // The provider's event goes too (unless it was the provider that cancelled); a failure is noted on the meeting, not thrown.

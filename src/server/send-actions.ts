@@ -45,6 +45,8 @@ import { smtpTargetError } from "./smtp-host";
 import { appOrigin } from "./app-url";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { invite, setGeneralAccess } from "./share-actions";
+import { translator } from "@/i18n/translator";
+import { localesFor, perLanguage, workspaceLanguage } from "./recipient-words";
 
 const { pages, pageDocs, users, workspaces, notifications, auditLog, outbox } = schema;
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -130,12 +132,14 @@ async function describe(user: CurrentUser, t: z.infer<typeof target>): Promise<{
   return { level: a.level, page, item: { ...base, kind: "page", itemRef: `page:${page.id}`, snapshot: { kind: "lines", lines: pageLines(blocks()) }, excerpt: title } };
 }
 
-const itemLabel = (i: Item) =>
-  i.kind === "block" ? `a block from ‘${i.title}’` : i.kind === "comment" ? `a comment on ‘${i.title}’` : i.kind === "row" ? `the row ‘${i.title}’` : i.kind === "table" ? `the table ‘${i.title}’` : `‘${i.title}’`;
-
-function defaultSubject(sender: string, i: Item) {
-  if ((i.kind === "block" || i.kind === "comment") && i.excerpt) return oneLine(`About: ‘${i.excerpt}’`);
-  return oneLine(`${sender} shared ‘${i.title}’`);
+/** The words about a sent item, in one language. An untitled page was described as "Untitled" (describe), so that word is translated too. */
+function sendWords(language: string) {
+  const t = translator(language, "server.send");
+  const title = (i: Item) => (i.title === "Untitled" ? t("untitled") : i.title);
+  return {
+    label: (i: Item) => t("item", { kind: i.kind, title: title(i) }),
+    subject: (sender: string, i: Item) => oneLine((i.kind === "block" || i.kind === "comment") && i.excerpt ? t("about", { excerpt: i.excerpt }) : t("shared", { name: sender, title: title(i) })),
+  };
 }
 
 /** Everyone active here. `masked`: what the person may see (a guest gets no one else's email); sending itself uses the real addresses. */
@@ -149,12 +153,12 @@ export async function getSendContext(input: SendTarget) {
   return run(async () => {
     const user = await getCurrentUser();
     const t = target.parse(input);
-    const [{ item, level }, list, cfg, link, sent] = await Promise.all([describe(user, t), people(user, true), emailConfig(user.workspaceId), liveLink(t.pageId), sentLastHour(user.id)]);
+    const [{ item, level }, list, cfg, link, sent, locale] = await Promise.all([describe(user, t), people(user, true), emailConfig(user.workspaceId), liveLink(t.pageId), sentLastHour(user.id), localesFor(db, [user.id])]);
     const access = readSettings(user.settings)["notifications.defaultAccess"] ?? "view";
     return {
       kind: item.kind,
       title: item.title,
-      subject: defaultSubject(user.name, item),
+      subject: sendWords(locale(user.id).language).subject(user.name, item),
       snapshot: item.snapshot,
       path: item.path,
       canGrant: level === "full",
@@ -240,30 +244,44 @@ export async function sendItem(input: SendInput) {
 
     const memberUrl = `${origin}${item.path}`;
     const publicUrl = link ? `${origin}/s/${link.token}${item.hash}` : null;
-    const subject = oneLine(v.subject) || defaultSubject(user.name, item);
+    // Each recipient reads the default subject in their own language; one the sender wrote goes to everybody as it is.
+    const locale = await localesFor(db, [user.id, ...members.map((m) => m.id)]);
+    const words = perLanguage(sendWords);
+    const theirs = (userId?: string) => (userId ? locale(userId).language : workspace);
+    const workspace = await workspaceLanguage(db, user.workspaceId);
+    const suggested = words(theirs(user.id)).subject(user.name, item);
+    const typed = oneLine(v.subject) === suggested ? "" : oneLine(v.subject);
+    const subjectFor = (userId?: string) => typed || words(theirs(userId)).subject(user.name, item);
+    const subject = typed || suggested; // the mail-app route: the sender's own email
     const message = v.message.trim();
     const snapshot = v.includeSnapshot ? item.snapshot : null;
 
     // Inbox for members (not for the mail-app route: that's the person's own email).
     if (v.via !== "mail" && members.length) {
-      const detail = { subject, message: message.slice(0, 2000), ...(item.blockId ? { blockId: item.blockId } : {}), label: itemLabel(item) };
+      const detail = (userId: string) => ({ subject: subjectFor(userId), message: message.slice(0, 2000), ...(item.blockId ? { blockId: item.blockId } : {}), label: words(theirs(userId)).label(item) });
       await db.insert(notifications).values(
-        members.map((m) => ({ workspaceId: user.workspaceId, userId: m.id, actorId: user.id, pageId: page.id, kind: "sent_to_you" as const, sourceId: `send:${randomUUID()}`, detail })),
+        members.map((m) => ({ workspaceId: user.workspaceId, userId: m.id, actorId: user.id, pageId: page.id, kind: "sent_to_you" as const, sourceId: `send:${randomUUID()}`, detail: detail(m.id) })),
       );
     }
 
-    // Email.
+    // Email. A member reads it in their language; an outside address in the workspace's.
+    const mailWords = perLanguage((language) => {
+      const t = translator(language, "mail.send");
+      return t;
+    });
     const accessLine = (kind: "member" | "outsider") => {
       const g = grantFor(kind, v.access);
       const lv = g.share ?? g.link ?? (kind === "outsider" ? (link?.level as "view" | "comment" | undefined) : undefined);
-      return lv === "edit" ? "You can edit it." : lv === "comment" ? "You can view and comment on it." : lv === "view" ? "You can view it." : "Open it if you already have access.";
+      return lv ?? "none";
     };
-    const mailOf = (to: string, kind: "member" | "outsider") => {
+    const mailOf = (to: string, kind: "member" | "outsider", userId?: string) => {
       const url = kind === "outsider" ? (publicUrl ?? memberUrl) : memberUrl;
-      return { to, subject, ...renderEmail({ senderName: user.name, workspaceName: "", subject, message, itemLabel: itemLabel(item), url, accessLine: accessLine(kind), snapshot }) };
+      const t = mailWords(theirs(userId));
+      const subject = subjectFor(userId);
+      return { to, subject, ...renderEmail({ senderName: user.name, workspaceName: "", subject, message, itemLabel: words(theirs(userId)).label(item), url, accessLine: t("access", { level: accessLine(kind) }), snapshot }, t) };
     };
     const results = emails
-      ? await deliver(cfg, [...emailMembers.map((m) => mailOf(m.email, "member")), ...outsiders.map((o) => mailOf(o.email, "outsider"))], {
+      ? await deliver(cfg, [...emailMembers.map((m) => mailOf(m.email, "member", m.id)), ...outsiders.map((o) => mailOf(o.email, "outsider"))], {
           workspaceId: user.workspaceId,
           senderId: user.id,
           replyTo: { name: user.name, address: user.email },

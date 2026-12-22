@@ -113,7 +113,12 @@ export type EmailInput = {
  * The email, as PBS looks: black on white for mail clients (they ignore dark styles), one column, hairlines,
  * no images. Every piece of user content is escaped; the URL is built by the server, and only http(s).
  */
-export function renderEmail(e: EmailInput): { html: string; text: string } {
+/** `t`: the recipient's words, from `translator(language, "mail.send")`. Without it the email is today's English. */
+export function renderEmail(e: EmailInput, t?: (key: string, values?: Record<string, string>) => string): { html: string; text: string } {
+  const say = (key: string, values: Record<string, string>, english: string) => (t ? t(key, values) : english);
+  const open = say("open", {}, "Open in PBS");
+  const sentYou = (sender: string) => say("sentYou", { sender, item: e.itemLabel }, `${sender} sent you ${e.itemLabel}.`);
+  const sentFrom = say("footer", { sender: e.senderName }, `Sent from PBS (Polarein Business Suite) by ${e.senderName}. Reply to this email to answer them.`);
   const url = /^https?:\/\//.test(e.url) ? e.url : "#";
   const p = (s: string) => escapeHtml(s).replace(/\r?\n/g, "<br>");
   const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -133,14 +138,17 @@ export function renderEmail(e: EmailInput): { html: string; text: string } {
 <body style="margin:0;padding:0;background:#ffffff">
 <div style="max-width:560px;margin:0 auto;padding:32px 20px;font-family:${font};font-size:15px;line-height:1.55;color:#111">
 <p style="margin:0 0 20px;font-size:13px;color:#666">${escapeHtml(e.workspaceName || "PBS")}</p>
-<p style="margin:0 0 16px"><strong>${escapeHtml(e.senderName)}</strong> sent you ${escapeHtml(e.itemLabel)}.</p>
+<p style="margin:0 0 16px">${escapeHtml(sentYou("\u0000")).replace("\u0000", () => `<strong>${escapeHtml(e.senderName)}</strong>`)}</p>
 ${e.message.trim() ? `<p style="margin:0 0 20px;white-space:normal">${p(e.message.trim())}</p>` : ""}
 ${snap}
-<p style="margin:0 0 8px"><a href="${escapeHtml(url)}" style="display:inline-block;border:1px solid #111;border-radius:6px;padding:8px 14px;color:#111;text-decoration:none;font-weight:600">Open in PBS</a></p>
+<p style="margin:0 0 8px"><a href="${escapeHtml(url)}" style="display:inline-block;border:1px solid #111;border-radius:6px;padding:8px 14px;color:#111;text-decoration:none;font-weight:600">${escapeHtml(open)}</a></p>
 <p style="margin:0 0 24px;font-size:13px;color:#666">${escapeHtml(e.accessLine)} <a href="${escapeHtml(url)}" style="color:#666">${escapeHtml(url)}</a></p>
-<p style="margin:0;border-top:1px solid #e5e5e5;padding-top:12px;font-size:12px;color:#999">Sent from PBS (Polarein Business Suite) by ${escapeHtml(e.senderName)}. Reply to this email to answer them.</p>
+<p style="margin:0;border-top:1px solid #e5e5e5;padding-top:12px;font-size:12px;color:#999">${escapeHtml(sentFrom)}</p>
 </div></body></html>`;
-  const text = `${e.senderName} sent you ${e.itemLabel}.\n\n${e.message.trim() ? `${e.message.trim()}\n\n` : ""}${snapText}Open in PBS: ${url}\n${e.accessLine}\n\n-- \nSent from PBS by ${e.senderName}. Reply to this email to answer them.\n`;
+  const message = e.message.trim() ? `${e.message.trim()}\n\n` : "";
+  const text = t
+    ? t("text", { sender: e.senderName, item: e.itemLabel, message, snapshot: snapText, url, access: e.accessLine })
+    : `${e.senderName} sent you ${e.itemLabel}.\n\n${message}${snapText}Open in PBS: ${url}\n${e.accessLine}\n\n-- \nSent from PBS by ${e.senderName}. Reply to this email to answer them.\n`;
   return { html, text };
 }
 

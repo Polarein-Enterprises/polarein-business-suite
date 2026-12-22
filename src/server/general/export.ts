@@ -16,6 +16,9 @@ import { ORDER } from "../../../scripts/migrate-lib";
 import { uploadDir } from "../upload-paths";
 import { type ArchiveInput, writeArchive } from "./archive";
 import { exportedTables, ruleFor, scopeWhere } from "./manifest";
+import { translator } from "../../i18n/translator";
+import { resolveUserLocale } from "../../lib/format";
+import { perLanguage } from "../recipient-words";
 
 export type Sql = ReturnType<typeof postgres>;
 export type Who = { id: string; workspaceId: string };
@@ -89,12 +92,20 @@ export async function requestExport(sql: Sql, who: Who, confirmName: string): Pr
   await audit(sql, who.workspaceId, who.id, "workspace.export_requested", row.id);
   // ponytail: kind "client_invited" is the only existing one that shows its own sentence and may link to any page of the app,
   // so no earlier file changes. Give it its own kind when src/lib/inbox.ts is next edited.
+  const owners = await sql<{ id: string; asker: string; settings: unknown; ws_settings: unknown }[]>`
+    select u.id, a.name as asker, u.settings, w.settings as ws_settings from users u join users a on a.id = ${who.id} join workspaces w on w.id = u.workspace_id
+    where u.workspace_id = ${who.workspaceId} and u.role = 'owner' and u.active and u.removed_at is null`;
+  const words = perLanguage((language) => {
+    const t = translator(language, "server.export");
+    return t;
+  });
+  // drizzle's client (export-actions passes db.$client) hands jsonb back as text.
+  const parsed = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v);
+  const notes = owners.map((o) => ({ uid: o.id, detail: { subject: words(resolveUserLocale(parsed(o.settings), parsed(o.ws_settings)).language)("asked", { name: o.asker, organisation: ws.name }), href: "/settings/organisation/data" } }));
   await sql`
     insert into notifications (workspace_id, user_id, actor_id, kind, source_id, detail)
-    select u.workspace_id, u.id, ${who.id}, 'client_invited', ${`workspace_export:${row.id}`}::text,
-      jsonb_build_object('subject', a.name || ' asked for a full export of ' || ${ws.name}::text, 'href', '/settings/organisation/data')
-    from users u join users a on a.id = ${who.id}
-    where u.workspace_id = ${who.workspaceId} and u.role = 'owner' and u.active and u.removed_at is null
+    select ${who.workspaceId}::uuid, n.uid, ${who.id}, 'client_invited', ${`workspace_export:${row.id}`}::text, n.detail
+    from jsonb_to_recordset(${JSON.stringify(notes)}::text::jsonb) as n(uid uuid, detail jsonb)
     on conflict (user_id, source_id) do nothing`;
   return row.id;
 }

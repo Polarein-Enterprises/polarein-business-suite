@@ -26,6 +26,8 @@ import { invalidateFolder } from "./drive-list";
 import { driveFailure, driveJson, driveRequest, DriveError, type DriveDeps } from "./drive-client";
 import { attachLinkToPage, linkDriveItem, linkIdsOnPage } from "./drive-links";
 import { DriveUploadMismatch, uploadToDrive } from "./drive-upload";
+import { translator } from "../../i18n/translator";
+import { localesFor } from "../recipient-words";
 
 const { fileMoves: moves, files, driveFileLinks: links, users, pages, notifications } = schema;
 export type FileMove = typeof moves.$inferSelect;
@@ -214,7 +216,10 @@ async function notifyFailure(m: FileMove, file: typeof files.$inferSelect | unde
   let pageId = file?.pageId ?? null;
   if (!pageId) pageId = (await db.select({ id: pages.id }).from(pages).where(and(eq(pages.workspaceId, m.workspaceId), eq(pages.ownerId, m.requestedBy))).limit(1))[0]?.id ?? null;
   if (!pageId) return;
-  const subject = m.direction === "to_drive" ? `Couldn't move ${file?.name ?? "the file"} to Drive` : `Couldn't copy ${file?.name ?? "the file"} to the app`;
+  const locale = await localesFor(db, [m.requestedBy]);
+  const t = translator(locale(m.requestedBy).language, "server.google");
+  const name = file?.name ?? t("theFile");
+  const subject = m.direction === "to_drive" ? t("moveFailed", { file: name }) : t("copyFailed", { file: name });
   await db.insert(notifications).values({ workspaceId: m.workspaceId, userId: m.requestedBy, actorId: null, pageId, kind: "drive_move_failed", sourceId: `drive-move:${m.id}`, detail: { subject, message, label: "Google Drive", href: `/p/${pageId}` } as never }).onConflictDoNothing();
 }
 

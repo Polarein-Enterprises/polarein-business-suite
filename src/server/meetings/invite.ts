@@ -4,6 +4,7 @@
  * Calendar event's iCalUID, so Gmail and Calendar merge it with the existing event and RSVP works. Pure builders.
  */
 import { esc as icsEsc, fold, utc } from "../../lib/meetings/ics";
+import { translator } from "../../i18n/translator";
 
 export type Invite = {
   method: "REQUEST" | "CANCEL";
@@ -63,12 +64,14 @@ export function buildIcsRequest(i: Invite, now = new Date()): string {
 }
 
 /** The whole RFC 822 message, base64url-encoded as Gmail's users.messages.send wants it. */
-export function buildInviteRaw(i: Invite, now = new Date()): string {
+/** `t`: the workspace's words, from `translator(language, "mail.invite")`: one mail goes to every guest. Subject, headers and .ics never change. */
+export function buildInviteRaw(i: Invite, now = new Date(), t = translator("en", "mail.invite")): string {
   const when = whenText(i.startsAt, i.endsAt, i.timeZone);
   const cancel = i.method === "CANCEL";
-  const text = [cancel ? "This meeting was canceled." : "You are invited to a meeting.", "", i.title, when, i.meetUrl ? `Google Meet: ${i.meetUrl}` : "", i.pbsUrl ? `Meeting page: ${i.pbsUrl}` : "", i.agenda ? `\nAgenda\n${i.agenda}` : "", `\nOrganiser: ${i.from}`, `Guests: ${i.to.join(", ")}`].filter((l, n, a) => l !== "" || a[n - 1] !== "").join("\n");
-  const row = (k: string, v: string) => `<tr><td style="padding:2px 16px 2px 0;color:#666;vertical-align:top">${k}</td><td style="padding:2px 0">${v}</td></tr>`;
-  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#202124;max-width:560px"><p style="margin:0 0 4px;color:#666">${cancel ? "This meeting was canceled" : "You are invited to a meeting"}</p><h2 style="margin:0 0 12px;font-size:20px${cancel ? ";text-decoration:line-through" : ""}">${h(i.title)}</h2><table style="border-collapse:collapse">${row("When", h(when))}${i.meetUrl ? row("Google Meet", `<a href="${h(i.meetUrl)}">${h(i.meetUrl)}</a>`) : ""}${i.pbsUrl ? row("Meeting page", `<a href="${h(i.pbsUrl)}">${h(i.pbsUrl)}</a>`) : ""}${row("Organiser", h(i.from))}${row("Guests", i.to.map(h).join("<br>"))}</table>${i.agenda ? `<h3 style="margin:16px 0 4px;font-size:14px">Agenda</h3><div style="white-space:pre-wrap">${h(i.agenda)}</div>` : ""}</div>`;
+  const meet = t("meet"), pageLabel = t("page");
+  const text = [cancel ? t("canceledText") : t("invitedText"), "", i.title, when, i.meetUrl ? t("meetLine", { url: i.meetUrl }) : "", i.pbsUrl ? `${pageLabel}: ${i.pbsUrl}` : "", i.agenda ? `\n${t("agendaText", { agenda: i.agenda })}` : "", `\n${t("organiserLine", { from: i.from })}`, t("guestsLine", { guests: i.to.join(", ") })].filter((l, n, a) => l !== "" || a[n - 1] !== "").join("\n");
+  const row = (k: string, v: string) => `<tr><td style="padding:2px 16px 2px 0;color:#666;vertical-align:top">${h(k)}</td><td style="padding:2px 0">${v}</td></tr>`;
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#202124;max-width:560px"><p style="margin:0 0 4px;color:#666">${h(cancel ? t("canceled") : t("invited"))}</p><h2 style="margin:0 0 12px;font-size:20px${cancel ? ";text-decoration:line-through" : ""}">${h(i.title)}</h2><table style="border-collapse:collapse">${row(t("when"), h(when))}${i.meetUrl ? row(meet, `<a href="${h(i.meetUrl)}">${h(i.meetUrl)}</a>`) : ""}${i.pbsUrl ? row(pageLabel, `<a href="${h(i.pbsUrl)}">${h(i.pbsUrl)}</a>`) : ""}${row(t("organiser"), h(i.from))}${row(t("guests"), i.to.map(h).join("<br>"))}</table>${i.agenda ? `<h3 style="margin:16px 0 4px;font-size:14px">${h(t("agenda"))}</h3><div style="white-space:pre-wrap">${h(i.agenda)}</div>` : ""}</div>`;
   const ics = buildIcsRequest(i, now);
   const [mixed, alt] = [`pbs-m-${now.getTime().toString(36)}`, `pbs-a-${now.getTime().toString(36)}`];
   const part = (type: string, body: string, extra = "") => `Content-Type: ${type}\r\nContent-Transfer-Encoding: base64\r\n${extra}\r\n${b64(body)}\r\n`;

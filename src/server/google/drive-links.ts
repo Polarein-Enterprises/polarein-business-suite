@@ -11,6 +11,8 @@ import { googleCaps } from "../../lib/google-scopes";
 import { db, schema } from "../db";
 import type { PlatformCtx } from "../meetings/platforms";
 import { driveFailure, driveJson, DriveError, type DriveDeps } from "./drive-client";
+import { translator } from "../../i18n/translator";
+import { localesFor } from "../recipient-words";
 
 const { driveFileLinks: links, driveAccessCache: cache, driveAccessRequests: requests, userConnections: uc, users, notifications } = schema;
 const OPEN_MS = 5 * 60_000;
@@ -210,7 +212,9 @@ async function settleRequests(user: LinkUser, l: Link) {
   if (!done.length) return;
   const pageId = done[0].pageId ?? (await db.select({ id: schema.pages.id }).from(schema.pages).where(and(eq(schema.pages.workspaceId, user.workspaceId), eq(schema.pages.ownerId, user.id), isNull(schema.pages.deletedAt))).limit(1))[0]?.id;
   if (!pageId) return;
-  await db.insert(notifications).values({ workspaceId: user.workspaceId, userId: user.id, actorId: null, pageId, kind: "drive_access_granted", sourceId: `drive-granted:${done[0].id}`, detail: { subject: `You can now open ${l.name}`, label: "Google Drive", href: `/p/${pageId}` } as never }).onConflictDoNothing();
+  const locale = await localesFor(db, [user.id]);
+  const t = translator(locale(user.id).language, "server.google");
+  await db.insert(notifications).values({ workspaceId: user.workspaceId, userId: user.id, actorId: null, pageId, kind: "drive_access_granted", sourceId: `drive-granted:${done[0].id}`, detail: { subject: t("canOpen", { name: l.name }), label: "Google Drive", href: `/p/${pageId}` } as never }).onConflictDoNothing();
 }
 
 /* Request access ------------------------------------------------------------------------------------------------- */
@@ -246,8 +250,11 @@ export async function requestDriveAccess(user: LinkUser, pageId: string, linkId:
   const owner = linker ? null : ((await listPageOwners(user as never, pageId).catch(() => []))[0]?.id ?? null);
   const notified = linker?.id ?? owner;
   const [req] = await db.insert(requests).values({ linkId, pageId: page.id, requesterUserId: user.id, notifiedUserId: notified, message: message?.trim().slice(0, 300) || null, status: linker ? "sent" : "no_recipient" }).returning();
-  if (notified && notified !== user.id)
-    await db.insert(notifications).values({ workspaceId: user.workspaceId, userId: notified, actorId: user.id, pageId: page.id, kind: "drive_access_request", sourceId: `drive-request:${req.id}`, detail: { subject: `${await nameOf(user.id)} wants to open ${link.name}`, message: req.message ?? "Open the file in Google and share it there.", label: "Google Drive", href: `/p/${page.id}` } as never }).onConflictDoNothing();
+  if (notified && notified !== user.id) {
+    const locale = await localesFor(db, [notified]);
+    const t = translator(locale(notified).language, "server.google");
+    await db.insert(notifications).values({ workspaceId: user.workspaceId, userId: notified, actorId: user.id, pageId: page.id, kind: "drive_access_request", sourceId: `drive-request:${req.id}`, detail: { subject: t("wantsToOpen", { name: await nameOf(user.id), file: link.name }), message: req.message ?? t("shareItThere"), label: "Google Drive", href: `/p/${page.id}` } as never }).onConflictDoNothing();
+  }
   return { already: false, to: linker?.name ?? (notified ? await nameOf(notified) : null), googleUrl };
 }
 async function nameOf(id: string) {

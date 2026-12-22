@@ -95,7 +95,7 @@ export async function addAttendees(user: User, meetingId: string, raw: unknown) 
     if (fresh.length)
       await tx.insert(meetingAttendees).values(fresh.map((p) => ({ meetingId, userId: p.id, displayName: p.name.slice(0, 80) || p.email.slice(0, 80), email: p.email, guestUserId: p.role === "guest" ? p.id : null, role: a.isOwner ? v.role : "viewer", invitedAt: new Date(), invitedVia: "in_app", addedBy: user.id }))).onConflictDoNothing();
     for (const g of fresh.filter((p) => p.role === "guest")) await ensureClientShare(tx, user, meetingId, g.id);
-    await notify(tx, { workspaceId: user.workspaceId, userIds: fresh.map((p) => p.id), actorId: user.id, meetingId, sourceId: `meeting-invite:${meetingId}`, subject: `invited you to ${a.title || "a meeting"}`, message: "Open the meeting to say if you can come.", invite: true });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: fresh.map((p) => p.id), actorId: user.id, meetingId, sourceId: `meeting-invite:${meetingId}`, subject: (t) => t("invitedTo", { title: a.title || t("aMeeting") }), message: (t) => t("sayIfYouCanCome"), invite: true });
     if (fresh.length) await meetingAudit(tx, user, meetingId, "attendees_added", { users: fresh.map((p) => p.id), guests: fresh.filter((p) => p.role === "guest").length });
   });
   if (fresh.length) await (await import("./calendar")).pushAttendees(user, meetingId);
@@ -143,7 +143,7 @@ export async function respondRsvp(user: User, meetingId: string, rsvp: unknown) 
   await db.transaction(async (tx) => {
     await tx.update(meetingAttendees).set({ rsvp: r, updatedAt: new Date() }).where(eq(meetingAttendees.id, row.id));
     await tx.update(schema.notifications).set({ readAt: sql`coalesce(${schema.notifications.readAt}, now())` }).where(and(eq(schema.notifications.userId, user.id), eq(schema.notifications.sourceId, `meeting-invite:${meetingId}`)));
-    await notify(tx, { workspaceId: user.workspaceId, userIds: [a.meeting.ownerUserId], actorId: user.id, meetingId, sourceId: `meeting-rsvp:${meetingId}:${user.id}:${Date.now()}`, subject: `replied ${RSVP_LABEL[r]} to ${a.title || "your meeting"}` });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: [a.meeting.ownerUserId], actorId: user.id, meetingId, sourceId: `meeting-rsvp:${meetingId}:${user.id}:${Date.now()}`, subject: (t) => t("replied", { rsvp: r, title: a.title || t("yourMeeting") }) });
     await meetingAudit(tx, user, meetingId, "rsvp", { rsvp: r });
   });
   return { rsvp: r };
@@ -168,7 +168,7 @@ export async function transferOwnership(user: User, meetingId: string, toUserId:
     await tx.insert(meetingAttendees).values([mk(target, "host"), mk(user, "host")]).onConflictDoNothing();
     await tx.update(meetingAttendees).set({ role: "host", updatedAt: new Date() }).where(and(eq(meetingAttendees.meetingId, meetingId), inArray(meetingAttendees.userId, [to, user.id])));
     await tx.insert(meetingNotes).values({ meetingId, userId: to, content: [] }).onConflictDoNothing();
-    await notify(tx, { workspaceId: user.workspaceId, userIds: [to], actorId: user.id, meetingId, sourceId: `meeting-owner:${meetingId}:${Date.now()}`, subject: `made you the owner of ${a.title || "a meeting"}` });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: [to], actorId: user.id, meetingId, sourceId: `meeting-owner:${meetingId}:${Date.now()}`, subject: (t) => t("madeOwner", { title: a.title || t("aMeeting") }) });
     await meetingAudit(tx, user, meetingId, "owner_transferred", { from: user.id, to });
   });
 }

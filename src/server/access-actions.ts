@@ -14,6 +14,8 @@ import { AppError, chainOf, pageAccess, requireSharer } from "./pages";
 import { hit } from "./rate-limit";
 import { grantableUsers } from "./share-policy";
 import { getCurrentUser } from "./session";
+import { translator } from "@/i18n/translator";
+import { localesFor, perLanguage } from "./recipient-words";
 
 const { pages, pageShares, pageAccessRequests, notifications, users, teamspaceMembers, auditLog } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -82,9 +84,16 @@ export async function transferOwnership(pageId: string, toUserId: string) {
       if (!page.teamspaceId && prev && prev !== to) await tx.insert(pageShares).values({ pageId: page.id, userId: prev, level: "edit", createdBy: user.id }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.userId], set: { level: "edit", expiresAt: null } });
       await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: page.id, action: "owner.transfer", detail: { from: prev, to } });
       if (to !== user.id)
-        await tx.insert(notifications).values({ workspaceId: user.workspaceId, userId: to, actorId: user.id, pageId: page.id, kind: "access_granted", sourceId: `owner:${randomUUID()}`, detail: { subject: `${user.name} made you the owner of ‘${page.title || "Untitled"}’`, label: "Owner" } });
+        await tx.insert(notifications).values({ workspaceId: user.workspaceId, userId: to, actorId: user.id, pageId: page.id, kind: "access_granted", sourceId: `owner:${randomUUID()}`, detail: await ownerNotice(tx, to, user.name, page.title) });
     });
   });
+}
+
+/** The owner notice, in the new owner's words. */
+async function ownerNotice(q: Parameters<typeof localesFor>[0], to: string, name: string, title: string) {
+  const locale = await localesFor(q, [to]);
+  const t = translator(locale(to).language, "server.access");
+  return { subject: t("madeOwner", { name, title: title || t("untitled") }), label: t("owner") };
 }
 
 /* Request access ---------------------------------------------------------------------------------------------- */
@@ -121,8 +130,16 @@ export async function requestAccess(pageId: string, message: string) {
     if (!req) throw new AppError("CONFLICT", "You've already asked for access. You'll be told when someone answers.");
     const owner = page.teamspaceId ? (page.pageOwnerId ?? page.createdBy) : page.ownerId;
     const to = (await approvers(id, owner, page.teamspaceId, page.editorsCanShare)).filter((u) => u !== user.id);
-    const detail = { subject: `${user.name} is asking for access to ‘${page.title || "Untitled"}’`, message: text, label: "Access request", requestId: req.id };
-    if (to.length) await db.insert(notifications).values(to.map((userId) => ({ workspaceId: user.workspaceId, userId, actorId: user.id, pageId: id, kind: "access_request" as const, sourceId: `access:${req.id}`, detail })));
+    const locale = await localesFor(db, to);
+    const words = perLanguage((language) => {
+      const t = translator(language, "server.access");
+      return t;
+    });
+    const detail = (userId: string) => {
+      const t = words(locale(userId).language);
+      return { subject: t("asking", { name: user.name, title: page.title || t("untitled") }), message: text, label: t("request"), requestId: req.id };
+    };
+    if (to.length) await db.insert(notifications).values(to.map((userId) => ({ workspaceId: user.workspaceId, userId, actorId: user.id, pageId: id, kind: "access_request" as const, sourceId: `access:${req.id}`, detail: detail(userId) })));
     await db.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: id, action: "access.request", detail: { requestId: req.id, to: to.length } });
     return { asked: to.length };
   });
@@ -142,7 +159,9 @@ export async function resolveRequest(requestId: string, level: Level | null) {
     await db.transaction(async (tx) => {
       if (lv) {
         await tx.insert(pageShares).values({ pageId: req.pageId, userId: req.userId, level: lv, createdBy: user.id }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.userId], set: { level: lv, expiresAt: null } });
-        await tx.insert(notifications).values({ workspaceId: user.workspaceId, userId: req.userId, actorId: user.id, pageId: req.pageId, kind: "access_granted", sourceId: `granted:${randomUUID()}`, detail: { subject: `${user.name} gave you access to ‘${a.page.title || "Untitled"}’`, label: lv === "view" ? "Viewer access" : lv === "comment" ? "Commenter access" : lv === "edit" ? "Editor access" : "Full access" } });
+        const locale = await localesFor(tx, [req.userId]);
+        const t = translator(locale(req.userId).language, "server.access");
+        await tx.insert(notifications).values({ workspaceId: user.workspaceId, userId: req.userId, actorId: user.id, pageId: req.pageId, kind: "access_granted", sourceId: `granted:${randomUUID()}`, detail: { subject: t("gave", { name: user.name, title: a.page.title || t("untitled") }), label: t("level", { level: lv }) } });
       }
       await tx.update(pageAccessRequests).set({ status: lv ? "approved" : "denied", level: lv, resolvedBy: user.id, resolvedAt: new Date() }).where(eq(pageAccessRequests.id, req.id));
       await tx.update(notifications).set({ readAt: sql`coalesce(${notifications.readAt}, now())`, archivedAt: sql`coalesce(${notifications.archivedAt}, now())` }).where(and(eq(notifications.kind, "access_request"), eq(notifications.sourceId, `access:${req.id}`)));

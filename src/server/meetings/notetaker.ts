@@ -142,7 +142,7 @@ async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) 
     if (captured) {
       const r = await stopMeeting(null, m.id, "user").catch((e) => (console.error("[notetaker] stop", e instanceof Error ? e.message : e), null));
       if (r && "already" in r && !r.already && !r.notRecorded)
-        await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-ended:${m.id}`, subject: "The meeting ended. Writing the notes now." }).catch(() => undefined);
+        await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-ended:${m.id}`, subject: (t) => t("ended") }).catch(() => undefined);
     }
     return void (await mutate(m.id, (_c, c) => (c ? { ...c, state: "left", since: nowIso(), error: undefined } : undefined)));
   }

@@ -17,6 +17,9 @@ import { EMAIL_LOOP_MS, emailLines, emailSubject, planEmailRun, type EmailItem }
 import { ROUTES } from "../src/lib/notify/routing";
 import { clean, sentence, type NotifyEvent } from "../src/lib/notify/sentences";
 import { escapeHtml, oneLine } from "../src/lib/send";
+import { resolveUserLocale } from "../src/lib/format";
+import { translator } from "../src/i18n/translator";
+import { perLanguage } from "../src/server/recipient-words";
 import { mailReady, orgMailConfig, sendMail, type MailConfig, type OutMail } from "../src/server/mail-transport-shared";
 import { canOpenLivePage } from "../src/server/access-sql";
 
@@ -52,21 +55,23 @@ const KIND_EVENT: Record<string, NotifyEvent> = { mention: "mention.created", co
 type Row = { id: string; user_id: string; workspace_id: string; page_id: string | null; kind: string; category: string | null; params: Record<string, unknown> | null; group_count: number; read_at: Date | string | null; archived_at: Date | string | null; email_due_at: Date | string; actor_label: string | null; actor_name: string | null; page_title: string | null };
 
 /** One fixed sentence for an alert. Names and titles only, shortened; no body text exists in these inputs. */
-export function alertSentence(r: Pick<Row, "kind" | "params" | "group_count" | "actor_label" | "actor_name" | "page_title">): string {
+export function alertSentence(r: Pick<Row, "kind" | "params" | "group_count" | "actor_label" | "actor_name" | "page_title">, t = translator("en", "server.event")): string {
   const ev = r.params?.event;
   const event = typeof ev === "string" && ev in ROUTES ? (ev as NotifyEvent) : KIND_EVENT[r.kind];
   const outcome = r.params?.outcome === "changes_requested" ? "changes_requested" : r.params?.outcome === "approved" ? "approved" : undefined;
-  if (event) return sentence(event, { actor: r.actor_label ?? r.actor_name, title: r.page_title, count: r.group_count, outcome });
-  return r.kind === "reminder" ? `Reminder: ${clean(r.page_title, 120) || "a page"}` : `New activity on ${clean(r.page_title, 120) || "a page"}`;
+  if (event) return sentence(event, { actor: r.actor_label ?? r.actor_name, title: r.page_title, count: r.group_count, outcome }, undefined, t);
+  const title = clean(r.page_title, 120) || t("noun.page");
+  return r.kind === "reminder" ? t("reminder", { title }) : t("activity", { title });
 }
 
-export function renderAlertMail(to: string, sentences: string[], base = origin()): OutMail {
+export function renderAlertMail(to: string, sentences: string[], base = origin(), t = translator("en", "mail.alert")): OutMail {
   const { lines, more } = emailLines(sentences);
   const url = `${base}/inbox`;
-  const subject = oneLine(emailSubject(sentences.length));
-  const text = `${[...lines, ...(more ? [`and ${more} more`] : [])].join("\n")}\n\nOpen inbox: ${url}`;
-  const items = lines.map((l) => `<li style="margin:0 0 6px">${escapeHtml(l)}</li>`).join("") + (more ? `<li>and ${more} more</li>` : "");
-  const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;color:#1d1d1f"><p style="margin:0 0 12px"><strong>${escapeHtml(subject)}</strong></p><ul style="margin:0 0 16px;padding-left:18px">${items}</ul><p><a href="${escapeHtml(url)}" style="display:inline-block;padding:8px 14px;border-radius:8px;background:#1d1d1f;color:#fff;text-decoration:none">Open inbox</a></p></div>`;
+  const subject = oneLine(emailSubject(sentences.length, t));
+  const andMore = more ? t("more", { count: more }) : "";
+  const text = t("text", { lines: [...lines, ...(andMore ? [andMore] : [])].join("\n"), url });
+  const items = lines.map((l) => `<li style="margin:0 0 6px">${escapeHtml(l)}</li>`).join("") + (andMore ? `<li>${escapeHtml(andMore)}</li>` : "");
+  const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;color:#1d1d1f"><p style="margin:0 0 12px"><strong>${escapeHtml(subject)}</strong></p><ul style="margin:0 0 16px;padding-left:18px">${items}</ul><p><a href="${escapeHtml(url)}" style="display:inline-block;padding:8px 14px;border-radius:8px;background:#1d1d1f;color:#fff;text-decoration:none">${escapeHtml(t("openInbox"))}</a></p></div>`;
   return { to, subject, html, text };
 }
 
@@ -92,8 +97,10 @@ export async function emailSweep(sql: Sql, now = new Date(), base = origin()): P
     const access = new Map<string, boolean>();
     const mark = async (ids: string[], state: "sent" | "skipped" | "failed") => { if (ids.length) await t`update notifications set email_state = ${state}, updated_at = now() where id = any(${ids}::uuid[])`; };
     let sent = 0;
+    const words = perLanguage((language) => ({ event: translator(language, "server.event"), mail: translator(language, "mail.alert") }));
     for (const [userId, mine] of byUser) {
-      const [u] = await t<{ email: string; active: boolean; removed_at: Date | null; workspace_id: string }[]>`select email, active, removed_at, workspace_id from users where id = ${userId}`;
+      const [u] = await t<{ email: string; active: boolean; removed_at: Date | null; workspace_id: string; settings: unknown; ws_settings: unknown }[]>`
+        select u.email, u.active, u.removed_at, u.workspace_id, u.settings, w.settings as ws_settings from users u join workspaces w on w.id = u.workspace_id where u.id = ${userId}`;
       const org = u ? (orgs.get(u.workspace_id) ?? orgs.set(u.workspace_id, await orgMail(t, u.workspace_id)).get(u.workspace_id)!) : null;
       if (!u || !u.active || u.removed_at || !u.email || !org?.enabled) { await mark(mine.map((r) => r.id), "skipped"); continue; }
       const [prefs] = await t<{ categories: unknown; email_delay_minutes: number }[]>`select categories, email_delay_minutes from notification_preferences where user_id = ${userId}`;
@@ -109,7 +116,8 @@ export async function emailSweep(sql: Sql, now = new Date(), base = origin()): P
       await mark(run.skip, "skipped");
       if (!run.mail) continue;
       const byId = new Map(mine.map((r) => [r.id, r]));
-      const mail = renderAlertMail(u.email, run.send.map((id) => alertSentence(byId.get(id)!)), base);
+      const say = words(resolveUserLocale(u.settings, u.ws_settings).language);
+      const mail = renderAlertMail(u.email, run.send.map((id) => alertSentence(byId.get(id)!, say.event)), base, say.mail);
       const res = await sendMail(org.cfg, mail);
       await writeOutbox(t, u.workspace_id, userId, mail, res, `alert:${run.send[0]}`);
       await mark(run.send, res.status === "failed" ? "failed" : "sent");
@@ -122,7 +130,7 @@ export async function emailSweep(sql: Sql, now = new Date(), base = origin()): P
 /* ---- digest ---- */
 
 /** Followed pages the person can still open, edited by others in the window: grouped lines, never any text. Null when empty. */
-export async function buildDigest(sql: Sql, user: { id: string; workspace_id: string }, since: Date, until: Date): Promise<Digest | null> {
+export async function buildDigest(sql: Sql, user: { id: string; workspace_id: string }, since: Date, until: Date, t = translator("en", "mail.digest")): Promise<Digest | null> {
   const cand = await sql<{ id: string; title: string; teamspace: string | null; editor: string | null; edited_here: boolean; rows: number; comments: number }[]>`
     select p.id, p.title, t.name as teamspace, ed.name as editor,
       (p.last_edited_at > ${since.toISOString()}::timestamptz and p.last_edited_at <= ${until.toISOString()}::timestamptz and p.last_edited_by is distinct from ${user.id}) as edited_here,
@@ -136,27 +144,28 @@ export async function buildDigest(sql: Sql, user: { id: string; workspace_id: st
   for (const c of cand) {
     if (!c.edited_here && !c.rows && !c.comments) continue;
     if (!(await canOpen(sql, user.id, c.id, cache))) continue;
-    entries.push({ teamspace: c.teamspace ?? "Private", title: c.title, editors: c.edited_here && c.editor ? [c.editor] : [], rowsUpdated: c.rows, newComments: c.comments });
+    entries.push({ teamspace: c.teamspace ?? t("private"), title: c.title, editors: c.edited_here && c.editor ? [c.editor] : [], rowsUpdated: c.rows, newComments: c.comments });
   }
-  return buildDigestLines(entries);
+  return buildDigestLines(entries, undefined, t);
 }
 
-export function renderDigestMail(to: string, d: Digest, unsubscribeUrl: string, base = origin()): OutMail {
-  const subject = oneLine(`Your PBS digest: ${d.shown + d.more} ${d.shown + d.more === 1 ? "update" : "updates"}`);
-  const more = d.more ? `and ${d.more} more` : "";
-  const text = [...d.groups.flatMap((g) => [g.teamspace, ...g.lines.map((l) => `  ${l}`), ""]), ...(more ? [more, ""] : []), `Open PBS: ${base}`, `Unsubscribe from the digest: ${unsubscribeUrl}`].join("\n");
+export function renderDigestMail(to: string, d: Digest, unsubscribeUrl: string, base = origin(), t = translator("en", "mail.digest")): OutMail {
+  const subject = oneLine(t("subject", { count: d.shown + d.more }));
+  const more = d.more ? t("more", { count: d.more }) : "";
+  const text = [...d.groups.flatMap((g) => [g.teamspace, ...g.lines.map((l) => `  ${l}`), ""]), ...(more ? [more, ""] : []), t("openAt", { url: base }), t("unsubscribeAt", { url: unsubscribeUrl })].join("\n");
   const groups = d.groups.map((g) => `<p style="margin:0 0 4px"><strong>${escapeHtml(g.teamspace)}</strong></p><ul style="margin:0 0 14px;padding-left:18px">${g.lines.map((l) => `<li style="margin:0 0 4px">${escapeHtml(l)}</li>`).join("")}</ul>`).join("");
-  const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;color:#1d1d1f">${groups}${more ? `<p>${more}</p>` : ""}<p><a href="${escapeHtml(base)}">Open PBS</a></p><p style="font-size:12px;color:#6e6e73"><a href="${escapeHtml(unsubscribeUrl)}" style="color:#6e6e73">Unsubscribe from the digest</a></p></div>`;
+  const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;color:#1d1d1f">${groups}${more ? `<p>${escapeHtml(more)}</p>` : ""}<p><a href="${escapeHtml(base)}">${escapeHtml(t("open"))}</a></p><p style="font-size:12px;color:#6e6e73"><a href="${escapeHtml(unsubscribeUrl)}" style="color:#6e6e73">${escapeHtml(t("unsubscribe"))}</a></p></div>`;
   return { to, subject, html, text, listUnsubscribe: unsubscribeUrl };
 }
 
 /** Hourly pass. Returns how many digests went out. The claim (last_digest_at moved in one UPDATE) makes each person's day fire once, even from two processes; an empty digest is not sent but the day is still used. */
 export async function digestSweep(sql: Sql, now = new Date(), base = origin()): Promise<number> {
-  const people = await sql<{ user_id: string; email: string; workspace_id: string; hour: number; weekdays: boolean; last: Date | string | null }[]>`
-    select np.user_id, u.email, u.workspace_id, np.digest_hour as hour, np.digest_weekdays_only as weekdays, np.last_digest_at as last
-    from notification_preferences np join users u on u.id = np.user_id
+  const people = await sql<{ user_id: string; email: string; workspace_id: string; hour: number; weekdays: boolean; last: Date | string | null; settings: unknown; ws_settings: unknown }[]>`
+    select np.user_id, u.email, u.workspace_id, np.digest_hour as hour, np.digest_weekdays_only as weekdays, np.last_digest_at as last, u.settings, w.settings as ws_settings
+    from notification_preferences np join users u on u.id = np.user_id join workspaces w on w.id = u.workspace_id
     where np.digest_enabled and u.active and u.removed_at is null`;
   const orgs = new Map<string, Awaited<ReturnType<typeof orgMail>>>();
+  const words = perLanguage((language) => translator(language, "mail.digest"));
   let sent = 0;
   for (const p of people) {
     const org = orgs.get(p.workspace_id) ?? orgs.set(p.workspace_id, await orgMail(sql, p.workspace_id)).get(p.workspace_id)!;
@@ -166,10 +175,11 @@ export async function digestSweep(sql: Sql, now = new Date(), base = origin()): 
       where user_id = ${p.user_id} and last_digest_at is not distinct from ${last ? last.toISOString() : null}::timestamptz and digest_enabled returning digest_unsub_epoch as epoch`;
     if (!claimed) continue;
     const { since, until } = digestWindow(last, now);
-    const d = await buildDigest(sql, { id: p.user_id, workspace_id: p.workspace_id }, since, until);
+    const say = words(resolveUserLocale(p.settings, p.ws_settings).language);
+    const d = await buildDigest(sql, { id: p.user_id, workspace_id: p.workspace_id }, since, until, say);
     if (!d) continue;
     const secret = process.env.APP_SECRET ?? "";
-    const mail = renderDigestMail(p.email, d, `${base}/unsubscribe/${signDigestToken(p.user_id, claimed.epoch, secret)}`, base);
+    const mail = renderDigestMail(p.email, d, `${base}/unsubscribe/${signDigestToken(p.user_id, claimed.epoch, secret)}`, base, say);
     const res = await sendMail(org.cfg, mail);
     await writeOutbox(sql, p.workspace_id, p.user_id, mail, res, `digest:${p.user_id}:${now.toISOString().slice(0, 10)}`);
     if (res.status !== "failed") sent++;

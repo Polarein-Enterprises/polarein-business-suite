@@ -31,6 +31,8 @@ import { oneLine, rateLimit, renderEmail } from "@/lib/send";
 import { meetingAccess } from "./meetings/core";
 import { deliver, emailConfig, emailReady, sentLastHour } from "./mailer";
 import { getCurrentUser, type CurrentUser } from "./session";
+import { translator } from "@/i18n/translator";
+import { localesFor, perLanguage } from "./recipient-words";
 
 const { pages, pageShares, shareLinks, users, teamspaces, teamspaceMembers, teams, auditLog } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -334,14 +336,22 @@ export async function invite(
   });
 }
 
-const ROLE = { full: "Full access", edit: "Editor", comment: "Commenter", view: "Viewer" } as const;
 
 /** Inbox notification for each person (kind access_granted), plus an email when the workspace has email set up and they haven't turned it off. */
 async function notifyShared(user: CurrentUser, page: typeof pages.$inferSelect, people: { id: string; name: string; email: string; settings: unknown }[], lv: Level, message: string) {
   if (!people.length) return;
-  const title = page.title || "Untitled";
-  const detail = { subject: `${user.name} shared ‘${title}’ with you`, message: message.slice(0, 2000), label: `${ROLE[lv]} access` };
-  await db.insert(schema.notifications).values(people.map((p) => ({ workspaceId: user.workspaceId, userId: p.id, actorId: user.id, pageId: page.id, kind: "access_granted" as const, sourceId: `share:${randomUUID()}`, detail })));
+  const locale = await localesFor(db, people.map((p) => p.id));
+  const words = perLanguage((language) => {
+    const t = translator(language, "server.share");
+    const mail = translator(language, "mail.send");
+    return { t, mail };
+  });
+  const said = (userId: string) => {
+    const { t, mail } = words(locale(userId).language);
+    const title = page.title || t("untitled");
+    return { t, mail, title, detail: { subject: t("sharedWithYou", { name: user.name, title }), message: message.slice(0, 2000), label: t("level", { level: lv }) } };
+  };
+  await db.insert(schema.notifications).values(people.map((p) => ({ workspaceId: user.workspaceId, userId: p.id, actorId: user.id, pageId: page.id, kind: "access_granted" as const, sourceId: `share:${randomUUID()}`, detail: said(p.id).detail })));
   const cfg = await emailConfig(user.workspaceId);
   if (!emailReady(cfg)) return;
   const wanting = people.filter((p) => readSettings(p.settings)["notifications.emailSentToYou"] !== false);
@@ -349,10 +359,13 @@ async function notifyShared(user: CurrentUser, page: typeof pages.$inferSelect, 
   const origin = await appOrigin();
   if (!origin) return; // no trusted address for the link (APP_URL unset): the inbox notice above still went out
   const url = `${origin}/p/${page.id}`;
-  const subject = oneLine(detail.subject);
   await deliver(
     cfg,
-    wanting.map((p) => ({ to: p.email, subject, ...renderEmail({ senderName: user.name, workspaceName: "", subject, message, itemLabel: `‘${title}’`, url, accessLine: `You are a ${ROLE[lv].toLowerCase()}.`, snapshot: null }) })),
+    wanting.map((p) => {
+      const { mail, title, detail } = said(p.id);
+      const subject = oneLine(detail.subject);
+      return { to: p.email, subject, ...renderEmail({ senderName: user.name, workspaceName: "", subject, message, itemLabel: mail("item", { title }), url, accessLine: mail("youAreA", { level: lv }), snapshot: null }, mail) };
+    }),
     { workspaceId: user.workspaceId, senderId: user.id, replyTo: { name: user.name, address: user.email }, pageId: page.id, itemRef: `share:${page.id}` },
   );
 }

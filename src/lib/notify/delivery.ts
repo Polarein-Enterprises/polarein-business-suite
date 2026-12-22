@@ -120,7 +120,8 @@ export function planEmailRun(items: EmailItem[], now: Date, sentInLastHour: numb
 }
 
 /** "3 things need your attention", "1 thing needs your attention". */
-export const emailSubject = (n: number) => (n === 1 ? "1 thing needs your attention" : `${n} things need your attention`);
+export const emailSubject = (n: number, t?: (key: "subject", values: { count: number }) => string) =>
+  t ? t("subject", { count: n }) : n === 1 ? "1 thing needs your attention" : `${n} things need your attention`;
 
 /** Lines of the email: the sentences only (names and titles), at most `max`, then "and N more". Never text from pages. */
 export function emailLines(sentences: string[], max = 20): { lines: string[]; more: number } {
