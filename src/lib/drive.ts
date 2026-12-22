@@ -112,3 +112,22 @@ export function driveCard(link: DriveLinkFacts, state: DriveCardState, extra: { 
   if (state === "no_access") return { ...base, request: extra.requestTo === undefined ? null : { to: extra.requestTo } };
   return base;
 }
+
+/* Previews and media (GW-9, GW-12) ---------------------------------------------------------------------------------- */
+export type DriveDisplay = "card" | "preview" | "inline";
+export const PREVIEW_HEIGHT = { min: 200, max: 1200 } as const;
+export const clampPreviewHeight = (n: unknown, fallback = 480) => Math.min(PREVIEW_HEIGHT.max, Math.max(PREVIEW_HEIGHT.min, Number.isFinite(Number(n)) && Number(n) > 0 ? Math.round(Number(n)) : fallback));
+export const defaultPreviewHeight = (k: DrivePreview) => (k === "slides" ? 360 : 480);
+/** Raster types Drive bytes may be sent inline as; everything else is shown through Google's thumbnail. */
+export const DRIVE_INLINE_IMAGE = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export const DRIVE_CONTENT_MAX_BYTES = 25 * 1024 * 1024;
+export const isInlineImage = (mime: string) => (DRIVE_INLINE_IMAGE as readonly string[]).includes(mime.split(";")[0].trim().toLowerCase());
+
+/** Google's own viewer address for a file (GW-9 logic 2), or null for kinds with no useful frame (folders, Forms). Only docs.google.com and drive.google.com. */
+export function drivePreviewAddress(kind: DrivePreview, id: string, email?: string | null): string | null {
+  if (!isDriveId(id) || kind === "folder" || kind === "form") return null;
+  const base = kind === "doc" ? `https://docs.google.com/document/d/${id}/preview` : kind === "sheet" ? `https://docs.google.com/spreadsheets/d/${id}/preview` : kind === "slides" ? `https://docs.google.com/presentation/d/${id}/embed?start=false&loop=false` : `https://drive.google.com/file/d/${id}/preview`;
+  const u = new URL(base);
+  if (email) u.searchParams.set("authuser", email);
+  return u.toString();
+}

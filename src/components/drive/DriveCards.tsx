@@ -14,9 +14,11 @@ import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { IconArrowUpRight, IconLink } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
-import { PREVIEW_LABEL, type DriveCard } from "@/lib/drive";
+import { clampPreviewHeight, defaultPreviewHeight, PREVIEW_HEIGHT, PREVIEW_LABEL, type DriveCard } from "@/lib/drive";
+import { previewUrl } from "@/server/drive-preview-actions";
 import { linkDriveFile, requestAccess, resolveLinks } from "@/server/drive-actions";
 import type { DriveResult } from "@/server/google/drive-action";
+import type { PreviewAnswer } from "@/server/google/drive-preview";
 import type { AccessRequestResult } from "@/server/google/drive-links";
 
 const DrivePicker = lazy(() => import("./DrivePicker").then((m) => ({ default: m.DrivePicker }))); // the picker loads when first opened
@@ -25,11 +27,13 @@ export type DriveApi = {
   resolve: (linkIds: string[], fresh?: boolean) => Promise<DriveResult<DriveCard[]>>;
   request: (pageId: string, linkId: string, message: string | null) => Promise<DriveResult<AccessRequestResult>>;
   link: (pageId: string, driveFileId: string) => Promise<DriveResult<{ linkId: string; card: DriveCard }>>;
+  preview: (linkId: string, fresh?: boolean) => Promise<DriveResult<PreviewAnswer | null>>;
 };
 const REAL: DriveApi = {
   resolve: (linkIds, fresh) => resolveLinks({ linkIds, fresh }),
   request: (pageId, linkId, message) => requestAccess({ pageId, linkId, message }),
   link: (pageId, driveFileId) => linkDriveFile({ pageId, driveFileId }),
+  preview: (linkId, fresh) => previewUrl({ linkId, fresh }),
 };
 export const DriveApiContext = createContext<DriveApi>(REAL);
 
@@ -246,5 +250,107 @@ export function DriveAddPicker({ pageId, open, onOpenChange, onLinked }: { pageI
       </Suspense>
       {error ? <p role="alert" className="px-2 py-1 text-sm text-danger-ink">{error}</p> : null}
     </>
+  );
+}
+
+/* Previews (GW-9, GW-12) ------------------------------------------------------------------------------------------- */
+const EAGER_PREVIEWS = 3;
+const slots = new Map<string, number>(); // previews loaded without a click, per page: one counter, released on unmount
+function useEagerSlot(pageId: string | null) {
+  const [eager, setEager] = useState(false);
+  useEffect(() => {
+    const k = pageId ?? "";
+    if ((slots.get(k) ?? 0) >= EAGER_PREVIEWS) return;
+    slots.set(k, (slots.get(k) ?? 0) + 1);
+    setEager(true);
+    return () => void slots.set(k, Math.max(0, (slots.get(k) ?? 1) - 1));
+  }, [pageId]);
+  return eager;
+}
+const contentSrc = (linkId: string, thumb = false) => `/api/drive/content/${linkId}${thumb ? "?v=thumb" : ""}`;
+
+/** A Drive image shown like an uploaded one: the server streams it with this viewer's token (never stored). */
+export function DriveImage({ linkId, name, thumb, className }: { linkId: string; name: string; thumb?: boolean; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <span className="text-sm text-ink-3">{name}</span>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={contentSrc(linkId, thumb)} alt={name} loading="lazy" className={cx("max-h-[70vh] max-w-full rounded-md", className)} onError={() => setFailed(true)} />;
+}
+
+/**
+ * Google's own viewer for an open file, in a sandboxed frame. Only rendered for a viewer whose card is `open`, and the address
+ * itself comes from the server only for them. The first 3 per page load alone; the rest wait for a click.
+ */
+export function DrivePreviewView({ card, pageId, height, onHeight }: { card: DriveCard; pageId: string | null; height?: number; onHeight?: (h: number) => void }) {
+  const api = useContext(DriveApiContext);
+  const o = card.open!;
+  const eager = useEagerSlot(pageId);
+  const [clicked, setClicked] = useState(false);
+  const [url, setUrl] = useState<string | null>(null);
+  const [asImage, setAsImage] = useState(false);
+  const [h, setH] = useState(() => clampPreviewHeight(height, defaultPreviewHeight(o.previewKind)));
+  const drag = useRef<{ y: number; h: number } | null>(null);
+  const on = eager || clicked;
+  useEffect(() => setH(clampPreviewHeight(height, defaultPreviewHeight(o.previewKind))), [height, o.previewKind]);
+  useEffect(() => {
+    if (!on || asImage) return;
+    let live = true;
+    void api.preview(card.linkId).then((r) => live && setUrl(r.ok && r.data?.state === "open" ? r.data.url : null));
+    return () => void (live = false);
+  }, [api, card.linkId, on, asImage]);
+  const set = (n: number) => setH(clampPreviewHeight(n));
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-1.5">
+      <div className="relative w-full overflow-hidden rounded-lg border border-line bg-canvas" style={{ height: h }}>
+        {asImage ? (
+          <DriveImage linkId={card.linkId} name={card.name} thumb className="size-full max-h-none rounded-none object-contain" />
+        ) : !on ? (
+          <button type="button" className="flex size-full flex-col items-center justify-center gap-2 text-sm text-ink-2 hover:bg-hover" onClick={() => setClicked(true)}>
+            <ServiceLogo id="google_drive" size={24} decorative />
+            <span className="max-w-full truncate px-3 font-medium text-ink">{card.name}</span>
+            Click to load preview
+          </button>
+        ) : url ? (
+          <iframe src={url} title={`Preview of ${card.name}`} sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" loading="lazy" className="size-full border-0" />
+        ) : (
+          <Skeleton className="size-full" />
+        )}
+      </div>
+      {(
+        <div
+          role="slider"
+          tabIndex={0}
+          aria-label="Preview height"
+          aria-orientation="vertical"
+          aria-valuemin={PREVIEW_HEIGHT.min}
+          aria-valuemax={PREVIEW_HEIGHT.max}
+          aria-valuenow={h}
+          className="-mt-1 flex h-3 cursor-ns-resize touch-none items-center justify-center max-[767px]:h-11"
+          onPointerDown={(e) => ((drag.current = { y: e.clientY, h }), e.currentTarget.setPointerCapture(e.pointerId))}
+          onPointerMove={(e) => drag.current && set(drag.current.h + e.clientY - drag.current.y)}
+          onPointerUp={() => ((drag.current = null), onHeight?.(h))}
+          onKeyDown={(e) => {
+            const d = e.key === "ArrowDown" ? 40 : e.key === "ArrowUp" ? -40 : 0;
+            if (d) (e.preventDefault(), set(h + d), onHeight?.(clampPreviewHeight(h + d)));
+          }}
+        >
+          <span className="h-1 w-10 rounded-full bg-line-strong" />
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-1 text-xs text-ink-3">
+        {o.openUrl ? (
+          <Tooltip content="Preview not loading? Open in Google">
+            <a href={o.openUrl} target="_blank" rel="noopener noreferrer" className="btn inline-flex items-center gap-1 rounded-sm px-2 py-1 hover:bg-hover hover:text-ink max-[767px]:h-11">
+              Open in Google <IconArrowUpRight size={12} />
+            </a>
+          </Tooltip>
+        ) : null}
+        {o.previewKind !== "image" && on ? (
+          <Button size="sm" variant="ghost" className={act} onClick={() => setAsImage((v) => !v)}>
+            {asImage ? "Show live preview" : "Show as image"}
+          </Button>
+        ) : null}
+      </div>
+    </div>
   );
 }

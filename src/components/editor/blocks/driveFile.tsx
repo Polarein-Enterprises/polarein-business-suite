@@ -7,20 +7,42 @@
  */
 import { createReactBlockSpec } from "@blocknote/react";
 import { useContext, useState } from "react";
-import { DriveAddPicker, DriveCardView } from "@/components/drive/DriveCards";
+import { DriveAddPicker, DriveCardView, DriveImage, DrivePreviewView, useDriveCard } from "@/components/drive/DriveCards";
 import { Button } from "@/components/ui/Button";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
+import type { DriveDisplay } from "@/lib/drive";
 import { HostPageContext } from "../components/ComponentBlock";
 
-function DriveFileView({ linkId, editable, onLink }: { linkId: string; editable: boolean; onLink: (l: { linkId: string; card: { name: string } }) => void }) {
+type Props = { linkId: string; editable: boolean; display: DriveDisplay; height: number; onLink: (l: { linkId: string; card: { name: string } }) => void; onDisplay: (d: DriveDisplay) => void; onHeight: (h: number) => void };
+
+/** The card, or (when asked, and only for a viewer whose card is open) a live preview or the image itself. */
+function Shown({ linkId, pageId, display, height, onHeight }: Pick<Props, "linkId" | "display" | "height" | "onHeight"> & { pageId: string | null }) {
+  const { card } = useDriveCard(linkId);
+  const o = card?.state === "open" ? card.open : undefined;
+  if (card && o && display !== "card") {
+    if (o.previewKind === "image") return <DriveImage linkId={linkId} name={card.name} />;
+    if (display === "preview" && o.previewKind !== "folder" && o.previewKind !== "form") return <DrivePreviewView card={card} pageId={pageId} height={height} onHeight={onHeight} />;
+  }
+  return <DriveCardView linkId={linkId} pageId={pageId} className="flex-1" />;
+}
+
+function DriveFileView({ linkId, editable, display, height, onLink, onDisplay, onHeight }: Props) {
   const pageId = useContext(HostPageContext);
+  const { card } = useDriveCard(linkId);
+  const isImage = card?.open?.previewKind === "image";
+  const canShow = card?.state === "open" && card.open && card.open.previewKind !== "folder" && card.open.previewKind !== "form";
   const [picking, setPicking] = useState(false);
   const picker = pageId && editable ? <DriveAddPicker pageId={pageId} open={picking} onOpenChange={setPicking} onLinked={onLink} /> : null;
   return (
     <div className="group/drive w-full" contentEditable={false}>
       {linkId ? (
         <div className="flex items-center gap-1.5 max-sm:flex-col max-sm:items-stretch">
-          <DriveCardView linkId={linkId} pageId={pageId} className="flex-1" />
+          <Shown linkId={linkId} pageId={pageId} display={display} height={height} onHeight={onHeight} />
+          {editable && canShow ? (
+            <Button size="sm" variant="ghost" className="max-[767px]:h-11 sm:opacity-0 sm:group-hover/drive:opacity-100 sm:focus-visible:opacity-100" onClick={() => onDisplay(display === "card" ? (isImage ? "inline" : "preview") : "card")}>
+              {display === "card" ? (isImage ? "Show image" : "Show preview") : "Card"}
+            </Button>
+          ) : null}
           {picker ? (
             <Button size="sm" variant="ghost" className="max-[767px]:h-11 sm:opacity-0 sm:group-hover/drive:opacity-100 sm:focus-visible:opacity-100" onClick={() => setPicking(true)}>
               Change file
@@ -40,9 +62,19 @@ function DriveFileView({ linkId, editable, onLink }: { linkId: string; editable:
 }
 
 export const driveFileBlock = createReactBlockSpec(
-  { type: "drive_file", propSchema: { linkId: { default: "" }, name: { default: "" } }, content: "none" },
+  { type: "drive_file", propSchema: { linkId: { default: "" }, name: { default: "" }, display: { default: "card", values: ["card", "preview", "inline"] as const }, height: { default: 0 } }, content: "none" },
   {
-    render: ({ block, editor }) => <DriveFileView linkId={block.props.linkId} editable={editor.isEditable} onLink={(l) => editor.updateBlock(block, { props: { linkId: l.linkId, name: l.card.name } })} />,
+    render: ({ block, editor }) => (
+      <DriveFileView
+        linkId={block.props.linkId}
+        editable={editor.isEditable}
+        display={block.props.display}
+        height={block.props.height}
+        onLink={(l) => editor.updateBlock(block, { props: { linkId: l.linkId, name: l.card.name } })}
+        onDisplay={(d) => editor.updateBlock(block, { props: { display: d } })}
+        onHeight={(h) => editor.updateBlock(block, { props: { height: h } })}
+      />
+    ),
     toExternalHTML: ({ block }) => <p>{block.props.name || "Drive file"}</p>,
   },
 );
