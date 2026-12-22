@@ -302,9 +302,6 @@ const ALLOWED: Allowed[] = [
   { file: "src/components/settings/GeneralDefaults.tsx", text: "example.com", reason: "an example domain" },
   { file: "src/components/settings/SettingsEditor.tsx", text: '"Fira Code", Menlo, monospace', reason: "an example font list" },
   { file: "src/components/settings/org/OrgBillingForm.tsx", text: "29ABCDE1234F1Z5", reason: "an example GSTIN" },
-  // unfinished: another part of the language sweep still owns these. Remove each once it is moved.
-  { file: "src/components/auth/", reason: "unfinished" },
-  { file: "src/app/login/page.tsx", reason: "unfinished" },
 ];
 
 /** Words written straight into a screen instead of messages/en (7.8 GP-14). */

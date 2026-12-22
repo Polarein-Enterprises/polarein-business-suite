@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 import { requestEmailLink, signInWithLink } from "@/server/auth-actions";
 import { Button } from "@/components/ui/Button";
@@ -18,6 +19,7 @@ function GoogleMark() {
 }
 
 export function LoginForm({ google, linkToken, initialError, next }: { next?: string | null; google: boolean; linkToken: string | null; initialError: string | null }) {
+  const t = useTranslations("login");
   const [error, setError] = useState(initialError);
   const [sent, setSent] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -46,11 +48,11 @@ export function LoginForm({ google, linkToken, initialError, next }: { next?: st
             })
           }
         >
-          {pending ? "Signing in…" : "Continue to PBS"}
+          {pending ? t("signingIn") : t("continueToPbs")}
         </Button>
         {status}
         <a href="/login" className="text-center text-sm text-ink-3 hover:text-ink">
-          Use a different account
+          {t("differentAccount")}
         </a>
       </div>
     );
@@ -62,11 +64,11 @@ export function LoginForm({ google, linkToken, initialError, next }: { next?: st
           <Button asChild size="lg">
             {/* A plain link: the Google round trip is a full-page navigation, never a fetch. */}
             <a href={next ? `/api/auth/google?next=${encodeURIComponent(next)}` : "/api/auth/google"}>
-              <GoogleMark /> Continue with Google
+              <GoogleMark /> {t("continueWithGoogle")}
             </a>
           </Button>
           <div className="flex items-center gap-3 text-xs text-ink-3">
-            <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
+            <span className="h-px flex-1 bg-line" /> {t("or")} <span className="h-px flex-1 bg-line" />
           </div>
         </>
       ) : null}
@@ -79,21 +81,21 @@ export function LoginForm({ google, linkToken, initialError, next }: { next?: st
           setSent(null);
           start(async () => {
             const r = await requestEmailLink(email);
-            if (r.ok) setSent(r.message ?? "Check your email for a sign-in link.");
+            if (r.ok) setSent(r.message ?? t("checkYourEmail"));
             else setError(r.error);
           });
         }}
       >
         <label className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-ink-3">Work email</span>
-          <Input name="email" type="email" autoComplete="email" required placeholder="you@company.com" autoFocus={!google} className="min-[768px]:h-10" />
+          <span className="text-xs font-medium text-ink-3">{t("workEmail")}</span>
+          <Input name="email" type="email" autoComplete="email" required placeholder={t("emailExample")} autoFocus={!google} className="min-[768px]:h-10" />
         </label>
         <Button type="submit" variant={google ? "secondary" : "primary"} size="lg" disabled={pending}>
-          {pending ? "Sending…" : "Continue with email"}
+          {pending ? t("sending") : t("continueWithEmail")}
         </Button>
       </form>
       {status}
-      {!google ? <p className="text-center text-xs text-ink-3">Admins: set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and APP_URL to offer Google sign-in.</p> : null}
+      {!google ? <p className="text-center text-xs text-ink-3">{t("adminsGoogleHint")}</p> : null}
     </div>
   );
 }
