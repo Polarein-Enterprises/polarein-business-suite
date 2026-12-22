@@ -11,22 +11,24 @@ import { createExtension } from "@blocknote/core";
 import { SourceBlockWithPreviewExtension } from "@blocknote/core/extensions";
 import { createReactBlockSpec, createReactInlineContentSpec, SourceBlockWithPreview, SourceInlineContentWithPreview, useExtension } from "@blocknote/react";
 import katex from "katex";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef } from "react";
 
 /** KaTeX HTML for a source, or its error. trust stays off, so the HTML is safe to inject. */
-function tex(source: string, displayMode: boolean): { html?: string; error?: string } {
+function tex(source: string, displayMode: boolean, unreadable: string): { html?: string; error?: string } {
   if (!source.trim()) return {};
   try {
     return { html: katex.renderToString(source, { displayMode, throwOnError: true }) };
   } catch (e) {
-    return { error: e instanceof Error ? e.message.replace(/^KaTeX parse error: /, "") : "Can't read this equation." };
+    return { error: e instanceof Error ? e.message.replace(/^KaTeX parse error: /, "") : unreadable };
   }
 }
 
 /** The preview, keeping the last one that rendered while the source has an error (SourceWithPreview's contract). */
 function usePreview(source: string, displayMode: boolean) {
+  const t = useTranslations("editor.equation");
   const last = useRef<string | undefined>(undefined);
-  const { html, error } = tex(source, displayMode);
+  const { html, error } = tex(source, displayMode, t("unreadable"));
   if (html) last.current = html;
   if (!source.trim()) last.current = undefined;
   const shown = html ?? last.current;
@@ -60,6 +62,7 @@ const text = (c: unknown) => (typeof c === "string" ? c : Array.isArray(c) ? c.m
 /* Block ----------------------------------------------------------------------------------------------- */
 
 function EquationBlockView(props: { block: any; editor: any; contentRef: (node: HTMLElement | null) => void }) {
+  const t = useTranslations("editor.equation");
   const source = text(props.block.content);
   const { preview, error } = usePreview(source, true);
   // A new, empty equation where the cursor is ("/equation", "$$ ") opens its source, so typing shows.
@@ -75,8 +78,8 @@ function EquationBlockView(props: { block: any; editor: any; contentRef: (node: 
       source={source}
       preview={preview}
       error={error}
-      emptySourcePlaceholder="Add an equation"
-      sourcePlaceholder="LaTeX, like E = mc^2"
+      emptySourcePlaceholder={t("add")}
+      sourcePlaceholder={t("blockHint")}
     />
   );
 }
@@ -94,6 +97,7 @@ export const equationBlock = createReactBlockSpec(
 /* Inline ---------------------------------------------------------------------------------------------- */
 
 function InlineEquationView(props: { inlineContent: { content: unknown }; editor: any; node: any; getPos: any; contentRef: (node: HTMLElement | null) => void }) {
+  const t = useTranslations("editor.equation");
   const source = text(props.inlineContent.content);
   const { preview, error } = usePreview(source, false);
   return (
@@ -105,8 +109,8 @@ function InlineEquationView(props: { inlineContent: { content: unknown }; editor
       source={source}
       preview={preview}
       error={error}
-      emptySourcePlaceholder="Equation"
-      sourcePlaceholder="LaTeX, like x^2"
+      emptySourcePlaceholder={t("inline")}
+      sourcePlaceholder={t("inlineHint")}
     />
   );
 }

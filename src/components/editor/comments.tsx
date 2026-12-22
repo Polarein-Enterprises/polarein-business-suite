@@ -28,8 +28,10 @@ import {
   useThreads,
 } from "@blocknote/react";
 import { motion } from "motion/react";
+import { useTranslations } from "next-intl";
 import { useContext, useEffect, useRef, useState, type ComponentProps } from "react";
 import type * as Y from "yjs";
+import { useUserLocale } from "@/i18n/user-locale";
 import { useMotionTokens } from "@/lib/motion";
 import { uploadFile } from "@/lib/upload-client";
 import { visitorName } from "@/lib/threads";
@@ -48,10 +50,11 @@ export function avatarFor(name: string) {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
-export const resolveUsersFrom = (get: () => EditorDirectory) => async (ids: string[]) =>
+/** `t` is the "editor" area. */
+export const resolveUsersFrom = (get: () => EditorDirectory, t: ReturnType<typeof useTranslations>) => async (ids: string[]) =>
   ids.map((id) => {
     const visitor = visitorName(id);
-    const name = visitor ? `${visitor} (visitor)` : (get().people.find((p) => p.id === id)?.name ?? "Someone");
+    const name = visitor ? t("comments.visitor", { name: visitor }) : (get().people.find((p) => p.id === id)?.name ?? t("comments.someone"));
     return { id, username: name, avatarUrl: avatarFor(name) };
   });
 
@@ -122,6 +125,7 @@ const scrollToBlock = (id: string) => document.querySelector(`.bn-block-outer[da
 
 /** Under blocks that carry block comments: "1 comment" at the right edge, as a style rule per block. */
 export function BlockThreadMarks() {
+  const tr = useTranslations("editor.comments");
   const threads = useThreads();
   const counts = new Map<string, number>();
   for (const t of threads.values()) {
@@ -130,7 +134,7 @@ export function BlockThreadMarks() {
   }
   if (!counts.size) return null;
   const css = [...counts]
-    .map(([id, n]) => `.pbs-editor .bn-block-outer[data-id="${id}"] > .bn-block::after { content: "${n} comment${n === 1 ? "" : "s"}"; }`)
+    .map(([id, n]) => `.pbs-editor .bn-block-outer[data-id="${id}"] > .bn-block::after { content: ${JSON.stringify(tr("count", { count: n }))}; }`)
     .join("\n");
   const sel = [...counts.keys()].map((id) => `.pbs-editor .bn-block-outer[data-id="${id}"] > .bn-block`).join(",");
   return <style>{`${sel} { position: relative; } ${[...counts.keys()].map((id) => `.pbs-editor .bn-block-outer[data-id="${id}"] > .bn-block::after`).join(",")} { position: absolute; top: 2px; left: 100%; margin-left: 12px; white-space: nowrap; font-size: 12px; color: var(--ink-3); pointer-events: none; }\n${css}`}</style>;
@@ -138,12 +142,13 @@ export function BlockThreadMarks() {
 
 /** Uploads a picked file and appends it to a comment editor as an image or file block. */
 export function AttachButton({ editor, pageId }: { editor: BlockNoteEditor<any, any, any>; pageId: string }) {
+  const t = useTranslations("editor.comments");
   const input = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
   return (
     <div className="pbs-comment-attach">
       <button type="button" className="max-sm:min-h-11" onClick={() => input.current?.click()} disabled={state.busy}>
-        {state.busy ? "Uploading…" : "Attach image or file"}
+        {state.busy ? t("uploading") : t("attach")}
       </button>
       {state.error ? <span role="alert">{state.error}</span> : null}
       <input
@@ -162,7 +167,7 @@ export function AttachButton({ editor, pageId }: { editor: BlockNoteEditor<any, 
             editor.insertBlocks([block as never, { type: "paragraph" } as never], doc[doc.length - 1], "after");
             setState({ busy: false });
           } catch (err) {
-            setState({ busy: false, error: err instanceof Error ? err.message : "Couldn't upload the file." });
+            setState({ busy: false, error: err instanceof Error ? err.message : t("uploadFailed") });
           }
         }}
       />
@@ -188,9 +193,11 @@ const isEmptyBody = (ed: BlockNoteEditor<any, any, any>) =>
 
 /** New page-level comment, or one on a target block: composer at the top of the panel. */
 function PageComposer({ threadStore, pageId, target, onClearTarget }: { threadStore: ThreadStore; pageId: string; target: BlockTarget | null; onClearTarget: () => void }) {
+  const t = useTranslations("editor");
+  const loc = useUserLocale();
   const dir = useContext(DirectoryContext)!;
   const isClient = useContext(ClientShellContext); // 7.6: clients can't @ people
-  const editor = useCommentEditor(pageId, target ? "Comment on this block… (@ to mention)" : "Comment on this page… (@ to mention)", async (ed) => {
+  const editor = useCommentEditor(pageId, target ? t("comments.onBlockHint") : t("comments.onPageHint"), async (ed) => {
     if (isEmptyBody(ed)) return;
     await threadStore.createThread({ initialComment: { body: ed.document }, metadata: target ? { blockId: target.blockId, quote: target.label.slice(0, 200) } : { page: true } });
     ed.removeBlocks(ed.document);
@@ -200,19 +207,19 @@ function PageComposer({ threadStore, pageId, target, onClearTarget }: { threadSt
     <div className="pbs-comment-new">
       {target ? (
         <p className="flex items-center gap-2 text-sm text-ink-2">
-          <span className="min-w-0 flex-1 truncate">On {target.label}</span>
-          <button type="button" aria-label="Comment on the page instead" className="grid size-6 shrink-0 place-items-center rounded-sm text-ink-3 max-sm:size-11 transition-colors hover:bg-hover hover:text-ink" onClick={onClearTarget}>
+          <span className="min-w-0 flex-1 truncate">{t("comments.on", { label: target.label })}</span>
+          <button type="button" aria-label={t("comments.pageInstead")} className="grid size-6 shrink-0 place-items-center rounded-sm text-ink-3 max-sm:size-11 transition-colors hover:bg-hover hover:text-ink" onClick={onClearTarget}>
             ×
           </button>
         </p>
       ) : null}
       <BlockNoteView editor={editor} theme="dark" sideMenu={false} slashMenu={false} formattingToolbar={false} tableHandles={false} className="pbs-comment-editor">
-        <SuggestionMenuController triggerCharacter="@" getItems={async (q) => (isClient ? [] : mentionItems(editor, dir, q))} />
+        <SuggestionMenuController triggerCharacter="@" getItems={async (q) => (isClient ? [] : mentionItems(editor, dir, q, t, loc))} />
       </BlockNoteView>
       <div className="pbs-comment-new-bar">
         <AttachButton editor={editor} pageId={pageId} />
         <button type="button" className="pbs-comment-send max-sm:h-11! max-sm:px-4!" onClick={() => void editor.getExtension(CommentEditorSubmitExtension)?.submit()}>
-          Comment
+          {t("comments.submit")}
         </button>
       </div>
     </div>
@@ -222,6 +229,7 @@ function PageComposer({ threadStore, pageId, target, onClearTarget }: { threadSt
 /** One thread in the panel; its reply box is our own editor so replies can carry attachments too. */
 /** 7.6 AC-11 (members): the "For client" tag, and the toggle with its confirmation. Clients see neither. */
 function ClientVisibility({ thread, pageId, selected }: { thread: ThreadData; pageId: string; selected: boolean }) {
+  const t = useTranslations("editor.comments");
   const [confirm, setConfirm] = useState(false);
   const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
   const on = thread.metadata?.client === true;
@@ -234,20 +242,20 @@ function ClientVisibility({ thread, pageId, selected }: { thread: ThreadData; pa
   };
   return (
     <div className="pbs-comment-attach flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
-      {on ? <span className="rounded-xs bg-hover px-1.5 py-0.5 text-xs text-ink-2">For client</span> : null}
+      {on ? <span className="rounded-xs bg-hover px-1.5 py-0.5 text-xs text-ink-2">{t("forClient")}</span> : null}
       {selected && !confirm ? (
         <button type="button" className="max-sm:min-h-11" disabled={state.busy} onClick={() => (on ? void apply(false) : setConfirm(true))}>
-          {on ? "Hide from client" : "Show to client"}
+          {on ? t("hideClient") : t("showClient")}
         </button>
       ) : null}
       {selected && confirm ? (
         <>
-          <span className="text-xs text-ink-2">Clients with access to this page will see this thread</span>
+          <span className="text-xs text-ink-2">{t("clientWarning")}</span>
           <button type="button" className="max-sm:min-h-11" disabled={state.busy} onClick={() => void apply(true)}>
-            Show
+            {t("show")}
           </button>
           <button type="button" className="max-sm:min-h-11" onClick={() => setConfirm(false)}>
-            Cancel
+            {t("cancel")}
           </button>
         </>
       ) : null}
@@ -257,8 +265,9 @@ function ClientVisibility({ thread, pageId, selected }: { thread: ThreadData; pa
 }
 
 function PanelThread({ thread, threadStore, pageId, referenceText, selected, onSelect }: { thread: ThreadData; threadStore: ThreadStore; pageId: string; referenceText: string; selected: boolean; onSelect: () => void }) {
+  const t = useTranslations("editor.comments");
   const isClient = useContext(ClientShellContext);
-  const reply = useCommentEditor(pageId, "Reply…", async (ed) => {
+  const reply = useCommentEditor(pageId, t("replyHint"), async (ed) => {
     if (isEmptyBody(ed)) return;
     await threadStore.addComment({ comment: { body: ed.document }, threadId: thread.id });
     ed.removeBlocks(ed.document);
@@ -282,7 +291,7 @@ function PanelThread({ thread, threadStore, pageId, referenceText, selected, onS
           {isClient ? null : (
             <div className="pbs-comment-attach ml-auto">
               <button type="button" className="max-sm:min-h-11" onClick={(e) => (e.stopPropagation(), openSend({ threadId: thread.id }))}>
-                Send this comment…
+                {t("send")}
               </button>
             </div>
           )}
@@ -294,6 +303,7 @@ function PanelThread({ thread, threadStore, pageId, referenceText, selected, onS
 
 /** Side panel: page comments plus every block thread, open or resolved. Rendered inside BlockNoteView. */
 export function CommentsPanel({ pageId, onClose, onCount, target = null, onClearTarget = () => {} }: { pageId: string; onClose: () => void; onCount?: (open: number) => void; target?: BlockTarget | null; onClearTarget?: () => void }) {
+  const tr = useTranslations("editor.comments");
   const editor = useBlockNoteEditor<any, any, any>();
   const comments = editor.getExtension(CommentsExtension)!;
   const threads = useThreads();
@@ -313,40 +323,42 @@ export function CommentsPanel({ pageId, onClose, onCount, target = null, onClear
   return (
     <motion.aside
       className="pbs-comments"
-      aria-label="Comments"
+      aria-label={tr("title")}
       initial={away}
       animate={{ opacity: 1, x: 0, y: 0 }}
       exit={{ ...away, pointerEvents: "none", transition: { duration: 0.12, ease: "easeOut" } }}
       transition={m.transition.layout}
     >
       <header>
-        <h2>Comments</h2>
-        <div role="tablist" aria-label="Show">
+        <h2>{tr("title")}</h2>
+        <div role="tablist" aria-label={tr("show")}>
           {(["open", "resolved"] as const).map((t) => (
             <button key={t} role="tab" type="button" className="max-sm:min-w-11" aria-selected={tab === t} onClick={() => setTab(t)}>
-              {t === "open" ? "Open" : "Resolved"} <span className="num">{count(t === "resolved")}</span>
+              {t === "open" ? tr("open") : tr("resolved")} <span className="num">{count(t === "resolved")}</span>
             </button>
           ))}
         </div>
-        <button type="button" aria-label="Close comments" className="pbs-comments-close max-sm:size-11!" onClick={onClose}>
+        <button type="button" aria-label={tr("close")} className="pbs-comments-close max-sm:size-11!" onClick={onClose}>
           ×
         </button>
       </header>
       {tab === "open" && comments.threadStore.auth.canCreateThread() ? <PageComposer key={target?.blockId ?? "page"} threadStore={comments.threadStore} pageId={pageId} target={target} onClearTarget={onClearTarget} /> : null}
       <div className="pbs-comments-list">
-        {list.length ? null : <p className="pbs-comments-empty">{tab === "open" ? "No open comments." : "No resolved comments."}</p>}
+        {list.length ? null : <p className="pbs-comments-empty">{tab === "open" ? tr("noOpen") : tr("noResolved")}</p>}
         {list.map((t) => {
           const pos = positions.get(t.id);
           const block = typeof t.metadata?.blockId === "string" ? editor.getBlock(t.metadata.blockId) : undefined;
           const ref = t.metadata?.page
-            ? "On this page"
+            ? tr("onThisPage")
             : pos
-              ? `On “${getReferenceText(editor, pos)}”`
+              ? tr("onText", { text: getReferenceText(editor, pos) })
               : t.metadata?.blockId
                 ? block
-                  ? `On ${t.metadata.quote || `a ${block.type} block`}`
-                  : "On a block that was removed"
-                : "On text that was removed";
+                  ? t.metadata.quote
+                    ? tr("on", { label: String(t.metadata.quote) })
+                    : tr("onType", { type: block.type })
+                  : tr("onRemovedBlock")
+                : tr("onRemovedText");
           return <PanelThread key={t.id} thread={t} threadStore={comments.threadStore} pageId={pageId} referenceText={ref} selected={selected === t.id} onSelect={() => setSelected(t.id)} />;
         })}
       </div>

@@ -1,0 +1,18 @@
+{
+  "editor": {
+    "status": {
+      "connecting": "Connecting…",
+      "saved": "Saved",
+      "saving": "Saving…",
+      "offline": "Offline. Edits are kept in this browser and sync when you're back.",
+      "offlineTab": "Offline. Keep this tab open: edits sync when you're back.",
+      "denied": "You can't open this page's content. Reload, or ask for access.",
+      "retrying": "Can't reach the server. Edits are kept in this browser; retrying…"
+    },
+    "comment": "Comment",
+    "canComment": "You can comment",
+    "viewOnly": "View only",
+    "hideComments": "Hide comments",
+    "comments": "Comments"
+  }
+}

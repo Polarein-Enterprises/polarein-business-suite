@@ -12,6 +12,7 @@
  */
 import { createVideoBlockConfig, videoParse, type BlockNoteEditor } from "@blocknote/core";
 import { createReactBlockSpec, FileBlockWrapper } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Popover } from "@/components/ui/Popover";
 import { IconFullscreen, IconGear, IconPip, IconPlay } from "@/components/ui/icons";
@@ -55,10 +56,11 @@ function useOnView(ref: RefObject<HTMLElement | null>, on: boolean, onView: () =
 }
 
 /** Uploads an image through the editor's uploadFile (the page's /api/files) and returns its URL. */
-async function uploadImage(editor: Editor, blockId: string, file: Blob, name: string) {
-  if (!editor.uploadFile) throw new Error("Uploads aren't available here.");
+/** `t` is "editor.video". */
+async function uploadImage(editor: Editor, blockId: string, file: Blob, name: string, t: ReturnType<typeof useTranslations>) {
+  if (!editor.uploadFile) throw new Error(t("unavailable"));
   const r = await editor.uploadFile(new File([file], name, { type: file.type }), blockId);
-  if (typeof r !== "string") throw new Error("Upload failed.");
+  if (typeof r !== "string") throw new Error(t("uploadFailed"));
   return r;
 }
 
@@ -109,14 +111,15 @@ const posterJobs = new Set<string>();
 /* Shared pieces ------------------------------------------------------------------------------------------------- */
 
 function Poster({ src, title, duration, onPlay }: { src: string; title: string; duration: number; onPlay: () => void }) {
+  const t = useTranslations("editor.video");
   const [broken, setBroken] = useState(false);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => (setBroken(false), setLoaded(false)), [src]);
   return (
-    <button type="button" className="pbs-video-poster" onClick={onPlay} aria-label={title ? `Play ${title}` : "Play video"}>
+    <button type="button" className="pbs-video-poster" onClick={onPlay} aria-label={title ? t("playTitle", { title }) : t("play")}>
       {/* The stage keeps its 16:9 box; a skeleton fills it until the thumbnail paints over it. */}
       {src && !broken && !loaded ? (
-        <SkeletonGroup label="Loading thumbnail…" className="absolute inset-0">
+        <SkeletonGroup label={t("loadingThumb")} className="absolute inset-0">
           <Skeleton className="size-full rounded-none" />
         </SkeletonGroup>
       ) : null}
@@ -166,6 +169,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
 
 /** The gear menu: every option writes straight to the block's props. */
 function PlayOptions({ opts, set, onThumb, onFrame }: { opts: PlayOpts; set: SetProps; onThumb: (f: File) => Promise<void>; onFrame?: () => Promise<void> }) {
+  const t = useTranslations("editor.video");
   const [start, setStart] = useState(opts.start ? formatTime(opts.start) : "");
   const [caption, setCaption] = useState(opts.caption);
   const [busy, setBusy] = useState(false);
@@ -174,7 +178,7 @@ function PlayOptions({ opts, set, onThumb, onFrame }: { opts: PlayOpts; set: Set
   useEffect(() => setCaption(opts.caption), [opts.caption]);
   const commitStart = () => {
     const s = start.trim() ? parseTime(start) : 0;
-    if (s === null) return setError("Start at: use mm:ss, like 1:30.");
+    if (s === null) return setError(t("startFormat"));
     setError(null);
     if (s !== opts.start) set({ start: s });
   };
@@ -184,7 +188,7 @@ function PlayOptions({ opts, set, onThumb, onFrame }: { opts: PlayOpts; set: Set
     try {
       await job();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That didn't work. Try again.");
+      setError(e instanceof Error ? e.message : t("failed"));
     } finally {
       setBusy(false);
     }
@@ -194,21 +198,21 @@ function PlayOptions({ opts, set, onThumb, onFrame }: { opts: PlayOpts; set: Set
       align="end"
       className="flex w-72 flex-col gap-3 p-3"
       trigger={
-        <button type="button" className="pbs-video-tool" aria-label="Play options">
+        <button type="button" className="pbs-video-tool" aria-label={t("options")}>
           <IconGear size={16} />
         </button>
       }
     >
-      <p className="text-base font-medium text-ink">Play options</p>
-      <Toggle label="Autoplay muted on view" checked={opts.autoplay} onChange={(v) => set({ autoplay: v })} />
-      <Toggle label="Loop" checked={opts.loop} onChange={(v) => set({ loop: v })} />
-      <Toggle label="Show controls" checked={opts.controls} onChange={(v) => set({ controls: v })} />
+      <p className="text-base font-medium text-ink">{t("options")}</p>
+      <Toggle label={t("autoplay")} checked={opts.autoplay} onChange={(v) => set({ autoplay: v })} />
+      <Toggle label={t("loop")} checked={opts.loop} onChange={(v) => set({ loop: v })} />
+      <Toggle label={t("controls")} checked={opts.controls} onChange={(v) => set({ controls: v })} />
       <label className={row}>
-        <span>Start at</span>
-        <input value={start} onChange={(e) => setStart(e.target.value)} onBlur={commitStart} onKeyDown={(e) => e.key === "Enter" && commitStart()} placeholder="0:00" inputMode="numeric" aria-label="Start at (mm:ss)" className={`${field} num w-20 text-right`} />
+        <span>{t("startAt")}</span>
+        <input value={start} onChange={(e) => setStart(e.target.value)} onBlur={commitStart} onKeyDown={(e) => e.key === "Enter" && commitStart()} placeholder="0:00" inputMode="numeric" aria-label={t("startAtField")} className={`${field} num w-20 text-right`} />
       </label>
       <label className={row}>
-        <span>Default speed</span>
+        <span>{t("speed")}</span>
         <select value={opts.speed} onChange={(e) => set({ speed: Number(e.target.value) })} className={`${field} num w-20`}>
           {SPEEDS.map((s) => (
             <option key={s} value={s} className="bg-overlay">
@@ -217,20 +221,20 @@ function PlayOptions({ opts, set, onThumb, onFrame }: { opts: PlayOpts; set: Set
           ))}
         </select>
       </label>
-      <Choice label="Width" value={opts.size} options={[["s", "S"], ["m", "M"], ["l", "L"], ["full", "Full"]]} onChange={(v) => set({ size: v })} />
-      <Choice label="Align" value={opts.align} options={[["left", "Left"], ["center", "Centre"], ["right", "Right"]]} onChange={(v) => set({ align: v })} />
+      <Choice label={t("width")} value={opts.size} options={[["s", "S"], ["m", "M"], ["l", "L"], ["full", t("full")]]} onChange={(v) => set({ size: v })} />
+      <Choice label={t("align")} value={opts.align} options={[["left", t("left")], ["center", t("centre")], ["right", t("right")]]} onChange={(v) => set({ align: v })} />
       <label className="flex flex-col gap-1 text-sm text-ink-2">
-        <span>Caption</span>
-        <input value={caption} onChange={(e) => setCaption(e.target.value)} onBlur={() => caption !== opts.caption && set({ caption: caption.slice(0, 500) })} onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} placeholder="Add a caption" className={field} />
+        <span>{t("caption")}</span>
+        <input value={caption} onChange={(e) => setCaption(e.target.value)} onBlur={() => caption !== opts.caption && set({ caption: caption.slice(0, 500) })} onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} placeholder={t("addCaption")} className={field} />
       </label>
       <div className="flex flex-col gap-1 border-t border-line pt-3">
         {onFrame ? (
           <button type="button" disabled={busy} onClick={() => run(onFrame)} className="h-8 rounded-sm px-2 text-left text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50">
-            Set poster from current frame
+            {t("setPoster")}
           </button>
         ) : null}
         <label className={`flex h-8 cursor-pointer items-center rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink ${busy ? "pointer-events-none opacity-50" : ""}`}>
-          Replace thumbnail…
+          {t("replaceThumb")}
           <input
             type="file"
             accept="image/png,image/jpeg,image/webp"
@@ -330,6 +334,7 @@ export function useVideoMeta(url: string, stored: Partial<Meta>, store?: (m: Met
 }
 
 export function VideoEmbed({ block, editor }: { block: { id: string; props: Record<string, any> }; editor: Editor }) {
+  const t = useTranslations("editor.video");
   const p = block.props;
   const url = String(p.url);
   const ref = videoRef(url)!;
@@ -351,17 +356,17 @@ export function VideoEmbed({ block, editor }: { block: { id: string; props: Reco
     <Frame
       opts={opts}
       stageRef={stage}
-      tools={editable ? <PlayOptions opts={opts} set={set} onThumb={async (f) => set({ thumb: await uploadImage(editor, block.id, f, f.name) })} /> : null}
+      tools={editable ? <PlayOptions opts={opts} set={set} onThumb={async (f) => set({ thumb: await uploadImage(editor, block.id, f, f.name, t) })} /> : null}
       footer={
         <a href={url} target="_blank" rel="noopener noreferrer" className="pbs-embed-source">
-          {ref.provider} · Open original
+          {t("openOriginal", { provider: ref.provider })}
         </a>
       }
     >
       {playing ? (
         <iframe
           src={src}
-          title={meta.title || `${ref.provider} video`}
+          title={meta.title || t("providerVideo", { provider: ref.provider })}
           // 7.1.14: same sandbox and permissions as every other embed; the src is checked against EMBED_HOSTS above.
           sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation allow-forms"
           allow="autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write"
@@ -382,6 +387,7 @@ export function VideoEmbed({ block, editor }: { block: { id: string; props: Reco
 /* Uploaded videos: BlockNote's video block with a poster, length and play options -------------------------------- */
 
 function UploadedVideo({ block, editor }: { block: { id: string; props: Record<string, any> }; editor: Editor }) {
+  const t = useTranslations("editor.video");
   const p = block.props;
   const opts = optsOf(p);
   const editable = editor.isEditable;
@@ -403,7 +409,7 @@ function UploadedVideo({ block, editor }: { block: { id: string; props: Record<s
       .then(async ({ blob, duration }) => {
         const props: Record<string, string | number> = {};
         if (duration) props.duration = Math.round(duration);
-        if (blob) props.posterUrl = await uploadImage(editor, block.id, blob, "poster.jpg");
+        if (blob) props.posterUrl = await uploadImage(editor, block.id, blob, "poster.jpg", t);
         if (Object.keys(props).length) set(props);
       })
       .catch(() => {});
@@ -441,12 +447,12 @@ function UploadedVideo({ block, editor }: { block: { id: string; props: Record<s
       tools={
         <>
           {playing && pip ? (
-            <button type="button" className="pbs-video-tool" aria-label="Picture in picture" onClick={() => void video.current?.requestPictureInPicture().catch(() => {})}>
+            <button type="button" className="pbs-video-tool" aria-label={t("pip")} onClick={() => void video.current?.requestPictureInPicture().catch(() => {})}>
               <IconPip size={16} />
             </button>
           ) : null}
           {playing ? (
-            <button type="button" className="pbs-video-tool" aria-label="Fullscreen" onClick={() => void video.current?.requestFullscreen().catch(() => {})}>
+            <button type="button" className="pbs-video-tool" aria-label={t("fullscreen")} onClick={() => void video.current?.requestFullscreen().catch(() => {})}>
               <IconFullscreen size={16} />
             </button>
           ) : null}
@@ -454,11 +460,11 @@ function UploadedVideo({ block, editor }: { block: { id: string; props: Record<s
             <PlayOptions
               opts={opts}
               set={set}
-              onThumb={async (f) => set({ posterUrl: await uploadImage(editor, block.id, f, f.name) })}
+              onThumb={async (f) => set({ posterUrl: await uploadImage(editor, block.id, f, f.name, t) })}
               onFrame={async () => {
                 const v = video.current;
-                if (!v || v.readyState < 2) throw new Error("Play the video to the frame you want first.");
-                set({ posterUrl: await uploadImage(editor, block.id, await frameToJpeg(v), "poster.jpg") });
+                if (!v || v.readyState < 2) throw new Error(t("playFirst"));
+                set({ posterUrl: await uploadImage(editor, block.id, await frameToJpeg(v), "poster.jpg", t) });
               }}
             />
           ) : null}

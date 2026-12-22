@@ -10,6 +10,7 @@
  *   (`hostPageId`, `hostBlockId`). A duplicated linked block gets its own copy of the view (claimEmbeddedView, M3).
  */
 import { createReactBlockSpec } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { EmbeddedDatabaseView } from "@/components/database/EmbeddedDatabaseView";
 import { TemplatePicker } from "../TemplatePicker";
@@ -44,6 +45,7 @@ function InlineTableView({
   /** Turns this block into a linked view of an existing table. */
   onLink: () => void;
 }) {
+  const t = useTranslations("editor.table");
   const hostPageId = useContext(HostPageContext);
   const started = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,18 +86,18 @@ function InlineTableView({
     claimed.current = true;
     void claimInlineDatabase({ databaseId, hostPageId, blockId, original: Boolean(getBlock(hostBlock)) }).then((r) => {
       if (!r.ok) return setError(r.error);
-      if (r.data.copied) setNote(`Duplicated the database too: “${r.data.title}” is a separate copy with its own rows.`);
+      if (r.data.copied) setNote(r.data.title);
       onClaimed(r.data.databaseId, r.data.viewId);
     });
   }, [editable, hostPageId, databaseId, hostBlock, blockId, getBlock, onClaimed]);
   useEffect(() => {
-    if (!note) return;
+    if (note === null) return;
     const t = setTimeout(() => setNote(null), 8000);
     return () => clearTimeout(t);
   }, [note]);
 
   if (error) return <p className="my-1 text-sm text-danger-ink">{error}</p>;
-  if (!viewId && (seed || creating || !editable)) return <p className="my-1 text-sm text-ink-3">{editable ? "Creating table…" : "Table not created yet."}</p>;
+  if (!viewId && (seed || creating || !editable)) return <p className="my-1 text-sm text-ink-3">{editable ? t("creating") : t("notCreated")}</p>;
   if (!viewId)
     return (
       <TemplatePicker
@@ -121,7 +123,7 @@ function InlineTableView({
     );
   return (
     <div id={`db-${databaseId}`} contentEditable={false} className="my-2 w-full min-w-0 scroll-mt-20">
-      {note ? <p role="status" className="mb-1 text-xs text-ink-3">{note}</p> : null}
+      {note !== null ? <p role="status" className="mb-1 text-xs text-ink-3">{t("duplicated", { title: note })}</p> : null}
       <EmbeddedDatabaseView key={databaseId} databaseId={databaseId} viewId={viewId} compact onSwitch={editable ? onView : undefined} />
     </div>
   );
@@ -140,6 +142,7 @@ function LinkedViewBlockView({
   editable: boolean;
   onPick: (databaseId: string, viewId: string) => void;
 }) {
+  const t = useTranslations("editor.table");
   const hostPageId = useContext(HostPageContext);
   const [tables, setTables] = useState<{ id: string; title: string; iconEmoji: string | null }[]>([]);
   const [loading, setLoading] = useState(!viewId);
@@ -170,27 +173,27 @@ function LinkedViewBlockView({
 
   return (
     <div contentEditable={false} className="my-2 rounded-md border border-line bg-surface p-3">
-      <p className="mb-2 text-sm font-medium text-ink">Link a table view</p>
+      <p className="mb-2 text-sm font-medium text-ink">{t("linkView")}</p>
       {error ? <p className="text-sm text-danger-ink">{error}</p> : null}
-      {loading ? <p className="text-xs text-ink-3">Loading tables…</p> : null}
-      {!loading && !tables.length ? <p className="text-xs text-ink-3">No tables available.</p> : null}
+      {loading ? <p className="text-xs text-ink-3">{t("loading")}</p> : null}
+      {!loading && !tables.length ? <p className="text-xs text-ink-3">{t("none")}</p> : null}
       <div className="flex flex-wrap gap-1.5">
-        {tables.map((t) => (
+        {tables.map((table) => (
           <button
-            key={t.id}
+            key={table.id}
             type="button"
             disabled={!editable || !hostPageId}
             onClick={() => {
               if (!hostPageId) return;
-              void createLinkedView({ hostPageId, hostBlockId: blockId, databaseId: t.id }).then((r) => {
+              void createLinkedView({ hostPageId, hostBlockId: blockId, databaseId: table.id }).then((r) => {
                 if (r.ok) onPick(r.data.databaseId, r.data.viewId);
                 else setError(r.error);
               });
             }}
             className="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-sm border border-line-strong bg-surface-raised px-2.5 text-sm font-medium text-ink shadow-xs transition-colors hover:bg-hover disabled:opacity-45"
           >
-            <span>{t.iconEmoji ?? "🗃️"}</span>
-            <span className="truncate">{t.title}</span>
+            <span>{table.iconEmoji ?? "🗃️"}</span>
+            <span className="truncate">{table.title}</span>
           </button>
         ))}
       </div>

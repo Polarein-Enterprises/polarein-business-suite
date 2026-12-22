@@ -1,0 +1,728 @@
+{
+  "comments": {
+    "title": "Comments",
+    "visitor": "{name} (visitor)",
+    "someone": "Someone",
+    "count": "{count, plural, one {{count} comment} other {{count} comments}}",
+    "uploading": "Uploading…",
+    "attach": "Attach image or file",
+    "uploadFailed": "Couldn't upload the file.",
+    "onBlockHint": "Comment on this block… (@ to mention)",
+    "onPageHint": "Comment on this page… (@ to mention)",
+    "on": "On {label}",
+    "pageInstead": "Comment on the page instead",
+    "submit": "Comment",
+    "forClient": "For client",
+    "hideClient": "Hide from client",
+    "showClient": "Show to client",
+    "clientWarning": "Clients with access to this page will see this thread",
+    "show": "Show",
+    "cancel": "Cancel",
+    "replyHint": "Reply…",
+    "send": "Send this comment…",
+    "open": "Open",
+    "resolved": "Resolved",
+    "close": "Close comments",
+    "noOpen": "No open comments.",
+    "noResolved": "No resolved comments.",
+    "onThisPage": "On this page",
+    "onText": "On “{text}”",
+    "onType": "On a {type} block",
+    "onRemovedBlock": "On a block that was removed",
+    "onRemovedText": "On text that was removed"
+  },
+  "plainGrid": {
+    "note": "This is a plain grid: no column types, views or row pages.",
+    "convert": "Convert to full table"
+  },
+  "paste": {
+    "label": "Pasted link",
+    "embedVideo": "Embed video",
+    "embed": "Embed {provider}",
+    "bookmark": "Create bookmark",
+    "linkFolder": "Link Drive folder",
+    "linkFile": "Link Drive file",
+    "mention": "Mention",
+    "keep": "Keep as link"
+  },
+  "templatePicker": {
+    "label": "Start a new table",
+    "startWith": "Start with",
+    "closeLabel": "Close and keep an empty table",
+    "closeTitle": "Close (keeps an empty table)",
+    "emptyTable": "Empty table",
+    "emptyHint": "Name, Status and Tags. Add any column.",
+    "tasks": "Tasks",
+    "tasksHint": "Status, assignee, due date and priority. Board view included.",
+    "search": "Search templates",
+    "category": "Category",
+    "all": "All",
+    "noMatch": "No templates match “{query}”. Try another word or pick Empty table.",
+    "import": "Import CSV / Excel",
+    "linked": "Linked view of existing table"
+  },
+  "breadcrumb": {
+    "label": "Breadcrumb",
+    "untitled": "Untitled"
+  },
+  "button": {
+    "configureLabel": "Configure button",
+    "configure": "Configure",
+    "label": "Button label",
+    "actions": "Actions",
+    "fix": "Fix the steps marked above to save, or discard your changes.",
+    "discard": "Discard changes",
+    "done": "Done"
+  },
+  "driveFile": {
+    "showImage": "Show image",
+    "showPreview": "Show preview",
+    "card": "Card",
+    "change": "Change file",
+    "add": "Add a file from Drive",
+    "none": "No Drive file"
+  },
+  "driveFolder": {
+    "more": "More for {name}",
+    "addToPage": "Add to page",
+    "copyLink": "Copy link",
+    "empty": "Nothing here",
+    "retry": "Try again",
+    "loading": "Loading the folder…",
+    "uploadFailed": "Couldn't upload the file.",
+    "path": "Folder path",
+    "sort": "Sort",
+    "name": "Name",
+    "modified": "Modified",
+    "view": "View",
+    "list": "List",
+    "grid": "Grid",
+    "refresh": "Refresh",
+    "new": "New",
+    "googleKind": "Google {kind}",
+    "uploadHere": "Upload here",
+    "saveOff": "Allow saving to Drive",
+    "openGoogle": "Open in Google",
+    "showMore": "Show more",
+    "add": "Add a folder from Drive",
+    "none": "No Drive folder"
+  },
+  "equation": {
+    "unreadable": "Can't read this equation.",
+    "add": "Add an equation",
+    "blockHint": "LaTeX, like E = mc^2",
+    "inline": "Equation",
+    "inlineHint": "LaTeX, like x^2"
+  },
+  "linkToPage": {
+    "label": "Link to a page",
+    "search": "Search for a page to link",
+    "field": "Page to link",
+    "pages": "Pages",
+    "untitled": "Untitled",
+    "noMatch": "No pages match",
+    "cantOpen": "Page you can't open"
+  },
+  "meetingLink": {
+    "search": "Search for a meeting to link",
+    "field": "Meeting to link",
+    "meetings": "Meetings",
+    "untitled": "Untitled meeting",
+    "noMatch": "No meetings match",
+    "label": "Link to a meeting"
+  },
+  "meetingList": {
+    "title": "Meetings",
+    "new": "New meeting",
+    "empty": "No meetings linked to this page yet."
+  },
+  "reminder": {
+    "passed": "Reminder time has passed",
+    "upcoming": "Reminder: you'll get an Inbox notification at this time",
+    "time": "Reminder time",
+    "inAnHour": "In 1 hour",
+    "remindAt": "Remind me: {when}",
+    "atThisTime": "Inbox notification at this time",
+    "group": "Reminders",
+    "pick": "Remind me: pick a date and time…",
+    "orType": "Or type: @remind in 10 min, tomorrow 9am, 2026-12-20 14:30"
+  },
+  "synced": {
+    "title": "Synced block",
+    "copyFailed": "Couldn't copy the ref to the clipboard.",
+    "copied": "Copied ref",
+    "copy": "Copy & sync",
+    "linkExisting": "Link existing",
+    "pasteHint": "Paste a synced ref (`#pbs-synced:…`) or pick one:",
+    "ref": "Synced block ref",
+    "link": "Link",
+    "loading": "Loading…",
+    "noOthers": "No other synced blocks.",
+    "unsync": "Unsync",
+    "noAccess": "No access to this synced block.",
+    "cycle": "Synced block cycle",
+    "creating": "Creating…",
+    "start": "Start writing, or link an existing synced block",
+    "empty": "Empty synced block",
+    "loadingBlock": "Loading synced block…"
+  },
+  "table": {
+    "creating": "Creating table…",
+    "notCreated": "Table not created yet.",
+    "duplicated": "Duplicated the database too: “{title}” is a separate copy with its own rows.",
+    "linkView": "Link a table view",
+    "loading": "Loading tables…",
+    "none": "No tables available."
+  },
+  "callout": {
+    "changeIcon": "Change callout icon"
+  },
+  "embed": {
+    "previewFailed": "Couldn't load a preview.",
+    "needLink": "Paste a link that starts with https://",
+    "placeholder": "Paste a link: YouTube, Vimeo, Figma, Loom, Google Maps, CodePen, X, Spotify… or any page",
+    "field": "Link to embed",
+    "submit": "Embed",
+    "frameTitle": "{provider} embed",
+    "openOriginal": "{provider} · Open original",
+    "loading": "Loading preview…"
+  },
+  "mention": {
+    "pickDate": "Pick a date",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "yesterday": "Yesterday",
+    "date": "Date",
+    "notShared": "Not shared with you",
+    "untitled": "Untitled",
+    "cantOpen": "Page you can't open",
+    "you": "You",
+    "people": "People",
+    "pages": "Pages",
+    "pickDateItem": "Pick a date…",
+    "opensPicker": "Opens a date picker",
+    "dates": "Dates"
+  },
+  "slash": {
+    "table": {
+      "title": "Table",
+      "subtext": "Database with columns of any type, rows that open as pages, and views"
+    },
+    "callout": {
+      "title": "Callout",
+      "subtext": "Text with an icon, to make it stand out"
+    },
+    "columns": {
+      "title": "{count} columns",
+      "subtext": "{number} columns side by side",
+      "word2": "Two",
+      "word3": "Three",
+      "word4": "Four",
+      "word5": "Five"
+    },
+    "embed": {
+      "title": "Embed",
+      "subtext": "YouTube, Vimeo, Figma, Loom, Maps, CodePen, X… or a bookmark card for any link"
+    },
+    "board": {
+      "title": "Board",
+      "subtext": "Free-position images, files and text"
+    },
+    "browse": {
+      "title": "Browse components…",
+      "subtext": "All components, saved ones and what's coming"
+    },
+    "equation": {
+      "title": "Equation",
+      "subtext": "A block equation in LaTeX, set with KaTeX. Type $x^2$ for an inline one"
+    },
+    "linkToPage": {
+      "title": "Link to page",
+      "subtext": "A link to another page. Type [[ to link one inline"
+    },
+    "meeting": {
+      "title": "Meeting",
+      "subtext": "A link to a meeting page, from your meetings"
+    },
+    "driveFile": {
+      "title": "Google Drive file",
+      "subtext": "A card for a file in Google Drive"
+    },
+    "driveFolder": {
+      "title": "Google Drive folder",
+      "subtext": "A live list of a folder in Google Drive"
+    },
+    "breadcrumb": {
+      "title": "Breadcrumb",
+      "subtext": "The path to this page"
+    },
+    "meetingList": {
+      "title": "Meeting list",
+      "subtext": "Meetings linked to this page"
+    },
+    "synced": {
+      "title": "Synced block",
+      "subtext": "Edit the same block live across multiple pages"
+    },
+    "button": {
+      "title": "Button",
+      "subtext": "Automate in-page actions: add rows, edit rows, insert blocks or open a link"
+    },
+    "calc": {
+      "title": "Calculation",
+      "subtext": "A named number, slider or formula that other blocks can use, so changing one updates the rest"
+    },
+    "graph": {
+      "title": "Graph",
+      "subtext": "Plot a formula of x, a list from a calculation, or a table column"
+    },
+    "linkedView": {
+      "title": "Linked view of database",
+      "subtext": "Embed an existing table with its own filters, sorts and layout"
+    },
+    "google": {
+      "title": "Google {kind}",
+      "subtext": "A new blank Google {kind}, made in Drive",
+      "saveOff": "Allow saving to Drive",
+      "doc": "Doc",
+      "sheet": "Sheet",
+      "slides": "Slides"
+    },
+    "group": {
+      "components": "Components",
+      "database": "Database"
+    }
+  },
+  "blockMenu": {
+    "callout": "Callout",
+    "turnInto": "Turn into",
+    "convert": "Convert to full table",
+    "turnIntoPage": "Turn into page",
+    "turnIntoTable": "Turn into inline table",
+    "comment": "Comment",
+    "saveComponent": "Save as component",
+    "send": "Send this block…",
+    "copyLink": "Copy link to block",
+    "duplicate": "Duplicate",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "colors": "Colors",
+    "headerRow": "Header row",
+    "headerColumn": "Header column",
+    "delete": "Delete",
+    "proof": "Open proofing"
+  },
+  "toolbar": {
+    "label": "Editing",
+    "add": "Add a block",
+    "mention": "Mention a person or page",
+    "comment": "Comment",
+    "image": "Image",
+    "bold": "Bold",
+    "italic": "Italic",
+    "underline": "Underline",
+    "strike": "Strikethrough",
+    "align": "Align",
+    "outdent": "Outdent",
+    "indent": "Indent",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "duplicate": "Duplicate",
+    "delete": "Delete",
+    "undo": "Undo",
+    "blockMenu": "Block menu",
+    "hide": "Hide keyboard",
+    "turnInto": "Turn into",
+    "link": "Link",
+    "colors": "Colors"
+  },
+  "calc": {
+    "value": "Value",
+    "valueOrExpr": "Value or expression",
+    "kind": "Kind",
+    "input": "Input",
+    "formula": "Formula",
+    "numberField": "Number field",
+    "slider": "Slider",
+    "toggleKind": "Toggle (true / false)",
+    "textKind": "Text",
+    "min": "Min",
+    "max": "Max",
+    "step": "Step",
+    "label": "Label",
+    "labelHint": "Shown above the block",
+    "unit": "Unit",
+    "unitHint": "kg, ₹, days…",
+    "readAs": "Other blocks read this as <code>{name}</code> or <code>{ref}</code>.",
+    "name": "Name",
+    "formulaFor": "Formula for {name}",
+    "thisBlock": "this block",
+    "sliderOf": "{name} slider",
+    "toggle": "Toggle",
+    "textOf": "{name} text",
+    "settings": "Calculation settings"
+  },
+  "expr": {
+    "onPage": "on this page",
+    "suggestions": "Suggestions"
+  },
+  "graph": {
+    "table": "Table",
+    "tablePick": "Table…",
+    "loading": "Loading…",
+    "labels": "Labels (x)",
+    "rowNumber": "Row number",
+    "operation": "Operation",
+    "columns": "Columns to plot",
+    "calculation": "Calculation",
+    "xValues": "x values",
+    "range": "Range",
+    "list": "List",
+    "xFrom": "x from",
+    "to": "to",
+    "xTo": "x to",
+    "points": "Points",
+    "xList": "x list",
+    "xValue": "the x value",
+    "xValueList": "the list of x values",
+    "seriesFormula": "y formula of series {number}",
+    "removeSeries": "Remove series {number}",
+    "addSeries": "Add a series",
+    "plotted": "Plotted values",
+    "first200": "Showing the first 200 of {count} rows.",
+    "summary": "{type} chart{titled, select, yes { “{title}”} other {}}: {names}. {points} points{ranged, select, yes {, x from {from} to {to}} other {}}.",
+    "noSeries": "no series",
+    "title": "Graph title",
+    "plot": "Plot",
+    "data": "Data",
+    "function": "Function",
+    "chartType": "Chart type",
+    "type": {
+      "line": "Line",
+      "bar": "Bar",
+      "scatter": "Scatter",
+      "area": "Area"
+    },
+    "dataTable": "Data table",
+    "choose": "Choose a table and the columns to plot.",
+    "typeFormula": "Type a formula for y.",
+    "nothing": "Nothing to plot yet."
+  },
+  "inbox": {
+    "empty": {
+      "all": {
+        "title": "Nothing in your Inbox",
+        "body": "Mentions, comments, pages sent to you and reminders land here."
+      },
+      "unread": {
+        "title": "You're all caught up",
+        "body": "No unread notifications."
+      },
+      "mentions": {
+        "title": "No mentions",
+        "body": "When someone @mentions you on a page or in a comment, it shows up here."
+      },
+      "sent": {
+        "title": "Nothing sent to you",
+        "body": "Pages, rows and comments people send or show you land here."
+      },
+      "archived": {
+        "title": "Nothing archived",
+        "body": "Archive a notification (E) to clear it from your Inbox."
+      },
+      "assignment": {
+        "title": "Nothing assigned to you",
+        "body": "Tasks people assign you land here."
+      },
+      "review": {
+        "title": "No reviews waiting",
+        "body": "Pages people ask you to review land here."
+      },
+      "comment": {
+        "title": "No comments",
+        "body": "Comments on pages you follow land here."
+      },
+      "other": {
+        "title": "Nothing else",
+        "body": "Reminders, meetings, updates and system notices land here."
+      }
+    },
+    "tabs": {
+      "all": "All",
+      "unread": "Unread",
+      "mentions": "Mentions",
+      "sent": "Sent to you",
+      "archived": "Archived",
+      "assignment": "Assigned",
+      "review": "Reviews",
+      "comment": "Comments",
+      "other": "Other"
+    },
+    "title": "Inbox",
+    "markAll": "Mark all as read",
+    "show": "Show",
+    "showAll": "Show all notifications",
+    "toMove": "to move",
+    "toOpen": "to open",
+    "toArchive": "to archive",
+    "readOrUnread": "read or unread",
+    "untitled": "Untitled",
+    "unread": "Unread",
+    "read": "Read",
+    "markRead": "Mark as read",
+    "markUnread": "Mark as unread",
+    "moveToInbox": "Move to Inbox",
+    "archive": "Archive",
+    "review": {
+      "label": "Answer the review request",
+      "approve": "Approve",
+      "ask": "Ask for changes",
+      "failed": "Could not send your answer.",
+      "done": {
+        "approved": "Approved",
+        "changes_requested": "Asked for changes",
+        "cancelled": "Cancelled"
+      }
+    },
+    "suggestion": {
+      "label": "Suggested task",
+      "accept": "Accept",
+      "dismiss": "Dismiss",
+      "done": {
+        "added": "Task added.",
+        "notAdded": "Not added."
+      }
+    },
+    "access": {
+      "label": "Answer the access request",
+      "viewer": "Viewer",
+      "commenter": "Commenter",
+      "editor": "Editor",
+      "deny": "Deny",
+      "done": {
+        "gaveView": "Gave Viewer access.",
+        "gaveComment": "Gave Commenter access.",
+        "gaveEdit": "Gave Editor access.",
+        "denied": "Denied."
+      }
+    },
+    "teamspace": {
+      "label": "Answer the teamspace request",
+      "grant": "Grant",
+      "dismiss": "Dismiss",
+      "done": {
+        "granted": "Granted.",
+        "dismissed": "Dismissed."
+      }
+    },
+    "invite": {
+      "label": "Reply to the invitation",
+      "yes": "Yes",
+      "maybe": "Maybe",
+      "no": "No",
+      "replied": "You replied {reply}."
+    }
+  },
+  "component": {
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "yesterday": "Yesterday",
+    "formerMember": "Former member",
+    "chooseTable": "Choose a table in settings (the gear).",
+    "name": "Name",
+    "untitled": "Untitled",
+    "cellOf": "{column} of {row}",
+    "noMatch": "No rows match the filters.",
+    "noRows": "This table has no rows yet.",
+    "shownOf": "{shown} of {total} rows",
+    "rowCount": "{count, plural, one {{count} row} other {{count} rows}}",
+    "openTable": "Open {title}",
+    "chooseGroup": "Choose a field to group by in settings.",
+    "chartCount": "Rows by {group} · {count} rows from",
+    "chartMeasure": "{measure} of {value} by {group} · {count} rows from",
+    "removedColumn": "a removed column",
+    "measure": {
+      "count": "Count",
+      "sum": "Sum",
+      "avg": "Average",
+      "min": "Min",
+      "max": "Max"
+    },
+    "rows": "Rows",
+    "rowsMatching": "Rows matching",
+    "measureOf": "{measure} of {value}",
+    "chooseNumber": "… (choose a number column)",
+    "progress": "Progress",
+    "byHand": "Set by hand in settings",
+    "noStatus": "This table has no status or checkbox column to count.",
+    "doneOf": "{done} of {total} done",
+    "pickReckon": "Pick a teamspace linked to Reckon, or paste a Reckon project link, in settings.",
+    "reckonDone": "{done} of {total} tasks done in Reckon ·",
+    "openReckon": "Open in Reckon",
+    "setOnTeamspace": "Set on the teamspace",
+    "noTasks": "Nothing open is assigned to you.",
+    "more": "{count} more",
+    "noDate": "This table has no date column.",
+    "nothingAhead": "Nothing in {column} for the next {days} days.",
+    "role": {
+      "owner": "Owner",
+      "member": "Member",
+      "viewer": "Viewer",
+      "guest": "Guest"
+    },
+    "noPeople": "No one here yet.",
+    "subpagesOnPage": "Subpages show on the page itself.",
+    "noSubpages": "No subpages yet. Add one from the + next to this page in the sidebar.",
+    "addHeadings": "Add headings to this page and they show here.",
+    "toc": "Table of contents",
+    "untitledHeading": "Untitled heading",
+    "cantAdd": "You can't add rows to this table.",
+    "newRow": "New {title}",
+    "addedTo": "Added to {title} ·",
+    "openIt": "Open it",
+    "thanks": "Thanks, it's in.",
+    "addAnother": "Add another",
+    "formClosed": "You can't add rows to {title}, so this form is closed to you.",
+    "required": "(required)",
+    "fillIn": "Fill this in.",
+    "submit": "Submit",
+    "component": "Component",
+    "unavailable": "This component isn't available in this version of PBS.",
+    "tocOnPage": "The table of contents shows on the page itself."
+  },
+  "data": {
+    "loadFailed": "Couldn't load this. Reload the page."
+  },
+  "gallery": {
+    "saveTitle": "Save as component",
+    "saveNote": "{count, plural, one {{count} block} other {{count} blocks}}: {summary}. Anyone in the workspace can insert it from + Component, and it's listed on Templates.",
+    "cancel": "Cancel",
+    "save": "Save",
+    "namePlaceholder": "Name, e.g. Project health",
+    "name": "Name",
+    "descriptionPlaceholder": "What it's for, in one line (optional)",
+    "description": "Description",
+    "cantHold": "“{name}” has a block this page can't hold.",
+    "selectFirst": "Select the blocks to save first, or use “Save as component” in a block's ⋮⋮ menu.",
+    "open": "+ Component",
+    "search": "Search components",
+    "category": "Category",
+    "all": "All",
+    "mine": "My components",
+    "coming": "Coming later",
+    "insert": "Insert {name}",
+    "remove": "Delete {name}",
+    "removeConfirm": "Delete “{name}” for everyone? Pages that use it keep their copy.",
+    "noSaved": "No saved components match.",
+    "noneSaved": "None saved yet. Select blocks on a page and save them below.",
+    "noMatch": "No components match “{query}”.",
+    "gearHint": "Settings for each component are on its gear.",
+    "saveSelection": "Save selection as component",
+    "saved": "Saved. Find it under My components."
+  },
+  "componentSettings": {
+    "valueFor": "Value for {name}",
+    "choose": "Choose…",
+    "meViews": "Me (whoever views)",
+    "meAdds": "Me (whoever adds it)",
+    "todayOrDate": "{label}: today or a date",
+    "today": "Today",
+    "aDate": "A date…",
+    "filters": "Filters (rows must match all)",
+    "column": "Column",
+    "condition": "Condition",
+    "removeFilter": "Remove filter",
+    "addFilter": "Add filter",
+    "remove": "Remove {name}",
+    "addValue": "Add a value",
+    "setValue": "+ Set a value…",
+    "heading": "Heading",
+    "headingHint": "Shown above the component",
+    "progressFrom": "Progress from",
+    "aValue": "A value",
+    "aTable": "A table",
+    "table": "Table",
+    "chooseTable": "Choose a table…",
+    "noTables": "No tables you can open",
+    "loading": "Loading…",
+    "columns": "Columns",
+    "sortBy": "Sort by",
+    "tableOrder": "Table order",
+    "direction": "Direction",
+    "ascending": "Ascending",
+    "descending": "Descending",
+    "chartType": "Chart type",
+    "bar": "Bar",
+    "line": "Line",
+    "pie": "Pie",
+    "donut": "Donut",
+    "groupBy": "Group by",
+    "chooseColumn": "Choose a column…",
+    "measure": "Measure",
+    "countRows": "Count rows",
+    "sum": "Sum",
+    "average": "Average",
+    "min": "Min",
+    "max": "Max",
+    "of": "Of",
+    "chooseNumber": "Choose a number column…",
+    "noNumbers": "No number columns",
+    "dateColumn": "Date column",
+    "firstDate": "First date column",
+    "daysAhead": "Days ahead",
+    "percent": "Value: {value}%",
+    "doneWhen": "Done when",
+    "firstStatus": "First status column is Done",
+    "teamspace": "Teamspace",
+    "noTeamspace": "None: use a project link",
+    "reckonLink": "Reckon project link",
+    "pasteReckon": "Paste a Reckon project link",
+    "submitLabel": "Submit button label",
+    "buttonLabel": "Button label",
+    "label": "Label",
+    "submit": "Submit",
+    "newRow": "New row",
+    "underFigure": "Shown under the figure",
+    "peopleFrom": "People from",
+    "everyone": "Everyone in the workspace",
+    "showAtMost": "Show at most",
+    "fields": "Fields to ask",
+    "required": "Required",
+    "hidden": "Hidden, pre-filled values",
+    "startsWith": "Values the new row starts with",
+    "openAfter": "Open the new row after adding it",
+    "thankYou": "Thank-you message",
+    "settings": "Component settings"
+  },
+  "video": {
+    "unavailable": "Uploads aren't available here.",
+    "uploadFailed": "Upload failed.",
+    "playTitle": "Play {title}",
+    "play": "Play video",
+    "loadingThumb": "Loading thumbnail…",
+    "startFormat": "Start at: use mm:ss, like 1:30.",
+    "failed": "That didn't work. Try again.",
+    "options": "Play options",
+    "autoplay": "Autoplay muted on view",
+    "loop": "Loop",
+    "controls": "Show controls",
+    "startAt": "Start at",
+    "startAtField": "Start at (mm:ss)",
+    "speed": "Default speed",
+    "width": "Width",
+    "full": "Full",
+    "align": "Align",
+    "left": "Left",
+    "centre": "Centre",
+    "right": "Right",
+    "caption": "Caption",
+    "addCaption": "Add a caption",
+    "setPoster": "Set poster from current frame",
+    "replaceThumb": "Replace thumbnail…",
+    "openOriginal": "{provider} · Open original",
+    "providerVideo": "{provider} video",
+    "pip": "Picture in picture",
+    "fullscreen": "Fullscreen",
+    "playFirst": "Play the video to the frame you want first."
+  }
+}

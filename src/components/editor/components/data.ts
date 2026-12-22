@@ -1,6 +1,7 @@
 "use client";
 
 /* Data for page components: one cached request per table, reloads on focus and after any component write. */
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { loadTable } from "@/server/component-actions";
 
@@ -77,14 +78,15 @@ export function useTableStream(id: string | null | undefined, onPing?: () => voi
 
 /** Loads `key`'s data, keeps the last result while reloading, and reloads on focus and after any component write. */
 export function useLoad<T>(key: string | null, load: () => Promise<Res<T>>) {
-  const [state, setState] = useState<{ key: string | null; data?: T; error?: string }>({ key: null });
+  const t = useTranslations("editor.data");
+  const [state, setState] = useState<{ key: string | null; data?: T; error?: string; failed?: boolean }>({ key: null });
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!key) return;
     let live = true;
     load().then(
       (r) => live && setState(r.ok ? { key, data: r.data } : { key, error: r.error }),
-      () => live && setState({ key, error: "Couldn't load this. Reload the page." }),
+      () => live && setState({ key, failed: true }),
     );
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -99,6 +101,6 @@ export function useLoad<T>(key: string | null, load: () => Promise<Res<T>>) {
     };
   }, []);
   const fresh = state.key === key;
-  return { data: fresh ? state.data : undefined, error: fresh ? state.error : undefined, loading: Boolean(key) && !fresh };
+  return { data: fresh ? state.data : undefined, error: fresh ? (state.failed ? t("loadFailed") : state.error) : undefined, loading: Boolean(key) && !fresh };
 }
 

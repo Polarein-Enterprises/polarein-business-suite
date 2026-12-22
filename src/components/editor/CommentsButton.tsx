@@ -5,6 +5,7 @@
  * The panel itself lives in the editor (src/components/page/Editor.tsx), which listens for this event;
  * this file stays free of BlockNote so the header can import it without pulling the editor into SSR.
  */
+import { useTranslations } from "next-intl";
 import { IconComments } from "@/components/ui/icons";
 
 export const COMMENTS_EVENT = "pbs:toggle-comments";
@@ -15,11 +16,12 @@ export const UNDO_EVENT = "pbs:undo";
 
 /** `bar`: the 44px size of the phone top bar. */
 export function CommentsButton({ className, bar }: { className?: string; bar?: boolean }) {
+  const t = useTranslations("editor.comments");
   return (
     <button
       type="button"
-      aria-label="Comments"
-      title="Comments"
+      aria-label={t("title")}
+      title={t("title")}
       className={className ?? (bar ? "inline-grid size-11 shrink-0 place-items-center rounded-sm text-ink-2 transition-colors active:bg-active" : "inline-grid size-8 place-items-center rounded-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink")}
       onClick={() => window.dispatchEvent(new Event(COMMENTS_EVENT))}
     >

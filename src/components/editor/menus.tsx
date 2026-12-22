@@ -27,6 +27,8 @@ import {
   type DefaultReactSuggestionItem,
 } from "@blocknote/react";
 import { useRouter } from "next/navigation";
+import type { UserLocale } from "@/lib/format";
+import { useTranslations } from "next-intl";
 import { forwardRef, useContext, useMemo, type ReactNode } from "react";
 import { HostPageContext } from "./components/ComponentBlock";
 import { inlineTableToPage, pageToInlineTable } from "@/server/linked-view-actions";
@@ -34,7 +36,7 @@ import { proofHref } from "@/lib/proof";
 import { formatKeys, isMac } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/Kbd";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
-import { driveSaveOn, KIND_LABEL, openNewGoogleFile, SAVE_OFF_HINT, warmDriveSave, type NewKind } from "@/components/drive/NewGoogleFileDialog";
+import { driveSaveOn, KIND_LABEL, openNewGoogleFile, warmDriveSave, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { openSend } from "@/components/share/SendDialog";
 import { CATALOGUE } from "@/lib/components";
 import { COMMENT_BLOCK_EVENT } from "./CommentsButton";
@@ -250,59 +252,61 @@ export const pbsShortcuts = createExtension(({ editor }) => ({
 
 /* "/" menu -------------------------------------------------------------------------------------------- */
 
+type Say = ReturnType<typeof useTranslations>;
+/** A "/" item drawn in the person's language; `en` and the English alias keep typing the English words finding it. */
+type SlashItem = DefaultReactSuggestionItem & { en?: string };
+const named = (t: Say, key: string, en: string, { aliases = [], ...rest }: Omit<DefaultReactSuggestionItem, "title">): SlashItem => ({ ...rest, title: t(key), en, aliases: [...aliases, en.toLowerCase()] });
+
 /** `noDatabase`: a database's own description can't hold a new database (it would be its child); linked views are fine. */
-export function slashItems(editor: PageEditor, { noDatabase = false, pageId }: { noDatabase?: boolean; pageId?: string | null } = {}): DefaultReactSuggestionItem[] {
+export function slashItems(editor: PageEditor, { noDatabase = false, pageId }: { noDatabase?: boolean; pageId?: string | null }, t: Say): SlashItem[] {
   const items = getDefaultReactSlashMenuItems(editor);
   // Every table is a database table (typed columns, views, rows as pages): BlockNote's plain text grid is not offered.
   const at = items.findIndex((i) => (i as { key?: string }).key === "table");
   if (at >= 0) items.splice(at, 1);
-  const tables: DefaultReactSuggestionItem[] = [
-    {
-      title: "Table",
-      subtext: "Database with columns of any type, rows that open as pages, and views",
+  const tables: SlashItem[] = [
+    named(t, "slash.table.title", "Table", {
+      subtext: t("slash.table.subtext"),
       aliases: ["table", "database", "db", "grid", "inline table", "spreadsheet", "tracker", "simple table"],
       icon: icons4B.table,
       group: "Database",
       onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "inlineTable" }),
-    },
+    }),
   ];
   const adv = items.findIndex((i) => i.group === "Advanced");
   if (!noDatabase) items.splice(adv < 0 ? items.length : adv, 0, ...tables);
-  const add = (group: string, item: DefaultReactSuggestionItem) => {
+  const add = (group: string, item: Omit<SlashItem, "group">) => {
     const at = items.findLastIndex((i) => i.group === group);
     items.splice(at < 0 ? items.length : at + 1, 0, { ...item, group });
   };
-  add("Basic blocks", {
-    title: "Callout",
-    subtext: "Text with an icon, to make it stand out",
+  add("Basic blocks", named(t, "slash.callout.title", "Callout", {
+    subtext: t("slash.callout.subtext"),
     aliases: ["callout", "note", "info", "tip", "warning", "aside"],
     badge: "!>",
     icon: icons.callout,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "callout" }),
-  });
+  }));
   // 4A: 2 to 5 columns (columns.tsx), resizable by dragging the line between them.
   for (const n of [2, 3, 4, 5])
     add("Basic blocks", {
-      title: `${n} columns`,
-      subtext: `${["Two", "Three", "Four", "Five"][n - 2]} columns side by side`,
-      aliases: ["columns", "column", "layout", "split", "side", String(n)],
+      title: t("slash.columns.title", { count: n }),
+      en: `${n} columns`,
+      subtext: t("slash.columns.subtext", { number: t(`slash.columns.word${n}`) }),
+      aliases: ["columns", "column", "layout", "split", "side", String(n), `${n} columns`],
       icon: n === 2 ? icons.columns2 : icons.columns3,
       onItemClick: () => insertColumns(editor, n),
     });
-  add("Media", {
-    title: "Embed",
-    subtext: "YouTube, Vimeo, Figma, Loom, Maps, CodePen, X… or a bookmark card for any link",
+  add("Media", named(t, "slash.embed.title", "Embed", {
+    subtext: t("slash.embed.subtext"),
     aliases: ["embed", "bookmark", "link", "youtube", "vimeo", "figma", "loom", "maps", "codepen", "tweet", "spotify", "iframe"],
     icon: icons.embed,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "embed" }),
-  });
-  add("Media", {
-    title: "Board",
-    subtext: "Free-position images, files and text",
+  }));
+  add("Media", named(t, "slash.board.title", "Board", {
+    subtext: t("slash.board.subtext"),
     aliases: ["board", "canvas", "freeform", "whiteboard"],
     icon: icons.board,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "board" }),
-  });
+  }));
   // Page components (docs/components-catalogue.md): the buildable ones, then the full gallery.
   for (const c of CATALOGUE)
     if (c.kind)
@@ -313,59 +317,54 @@ export function slashItems(editor: PageEditor, { noDatabase = false, pageId }: {
         icon: icons.board,
         onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "component", props: { kind: c.kind!, config: "{}" } }),
       });
-  add("Components", {
-    title: "Browse components…",
-    subtext: "All components, saved ones and what's coming",
+  add("Components", named(t, "slash.browse.title", "Browse components…", {
+    subtext: t("slash.browse.subtext"),
     aliases: ["component", "components", "gallery", "widget", "saved", "dashboard"],
     icon: icons.board,
     onItemClick: () => window.dispatchEvent(new Event(OPEN_GALLERY_EVENT)),
-  });
+  }));
   // 4A: equation, link to page, breadcrumb. Heading 4 and toggle headings come with BlockNote's defaults.
-  add("Basic blocks", {
-    title: "Equation",
-    subtext: "A block equation in LaTeX, set with KaTeX. Type $x^2$ for an inline one",
+  add("Basic blocks", named(t, "slash.equation.title", "Equation", {
+    subtext: t("slash.equation.subtext"),
     aliases: ["equation", "math", "latex", "katex", "formula", "tex", "$$"],
     badge: "$$",
     icon: icons4A.equation,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "equation" }),
-  });
-  add("Basic blocks", {
-    title: "Link to page",
-    subtext: "A link to another page. Type [[ to link one inline",
+  }));
+  add("Basic blocks", named(t, "slash.linkToPage.title", "Link to page", {
+    subtext: t("slash.linkToPage.subtext"),
     aliases: ["link", "page", "link to page", "[[", "reference"],
     badge: "[[",
     icon: icons.page,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "linkToPage" }),
-  });
-  add("Basic blocks", {
-    title: "Meeting",
-    subtext: "A link to a meeting page, from your meetings",
+  }));
+  add("Basic blocks", named(t, "slash.meeting.title", "Meeting", {
+    subtext: t("slash.meeting.subtext"),
     aliases: ["meeting", "call", "transcript", "standup"],
     icon: icons4A.meetings,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "meetingLink" }),
-  });
-  add("Basic blocks", {
-    title: "Google Drive file",
-    subtext: "A card for a file in Google Drive",
+  }));
+  add("Basic blocks", named(t, "slash.driveFile.title", "Google Drive file", {
+    subtext: t("slash.driveFile.subtext"),
     aliases: ["drive", "google drive", "gdrive", "google doc", "sheet", "slides"],
     icon: <ServiceLogo id="google_drive" size={16} decorative />,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "drive_file" }),
-  });
-  add("Basic blocks", {
-    title: "Google Drive folder",
-    subtext: "A live list of a folder in Google Drive",
+  }));
+  add("Basic blocks", named(t, "slash.driveFolder.title", "Google Drive folder", {
+    subtext: t("slash.driveFolder.subtext"),
     aliases: ["drive folder", "google drive folder", "gdrive folder", "folder"],
     icon: <ServiceLogo id="google_drive" size={16} decorative />,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "drive_folder" }),
-  });
+  }));
   // GW-11: new Google files. Greyed (with the hint) while saving to Drive is off (GW-14).
   if (pageId) {
     warmDriveSave();
     const on = driveSaveOn();
     for (const k of Object.keys(KIND_LABEL) as NewKind[])
       add("Basic blocks", {
-        title: `Google ${KIND_LABEL[k]}`,
-        subtext: on ? `A new blank Google ${KIND_LABEL[k]}, made in Drive` : SAVE_OFF_HINT,
+        title: t("slash.google.title", { kind: t(`slash.google.${k}`) }),
+        en: `Google ${KIND_LABEL[k]}`,
+        subtext: on ? t("slash.google.subtext", { kind: t(`slash.google.${k}`) }) : t("slash.google.saveOff"),
         aliases: [`google ${KIND_LABEL[k].toLowerCase()}`, k === "doc" ? "gdoc" : k === "sheet" ? "gsheet" : "gslides"],
         icon: <ServiceLogo id="google_drive" size={16} decorative className={on ? undefined : "opacity-40 grayscale"} />,
         onItemClick: () => {
@@ -384,59 +383,54 @@ export function slashItems(editor: PageEditor, { noDatabase = false, pageId }: {
         },
       });
   }
-  add("Advanced", {
-    title: "Breadcrumb",
-    subtext: "The path to this page",
+  add("Advanced", named(t, "slash.breadcrumb.title", "Breadcrumb", {
+    subtext: t("slash.breadcrumb.subtext"),
     aliases: ["breadcrumb", "path", "location", "parent"],
     icon: icons4A.breadcrumb,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "breadcrumb" }),
-  });
-  add("Advanced", {
-    title: "Meeting list",
-    subtext: "Meetings linked to this page",
+  }));
+  add("Advanced", named(t, "slash.meetingList.title", "Meeting list", {
+    subtext: t("slash.meetingList.subtext"),
     aliases: ["meetings", "meeting list", "calls", "schedule"],
     icon: icons4A.meetings,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "meeting_list" }),
-  });
+  }));
   // 4B: synced blocks, action buttons, inline tables and linked views.
-  add("Advanced", {
-    title: "Synced block",
-    subtext: "Edit the same block live across multiple pages",
+  add("Advanced", named(t, "slash.synced.title", "Synced block", {
+    subtext: t("slash.synced.subtext"),
     aliases: ["synced", "sync", "reuse", "mirror"],
     icon: icons4B.synced,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "synced" }),
-  });
-  add("Advanced", {
-    title: "Button",
-    subtext: "Automate in-page actions: add rows, edit rows, insert blocks or open a link",
+  }));
+  add("Advanced", named(t, "slash.button.title", "Button", {
+    subtext: t("slash.button.subtext"),
     aliases: ["button", "action", "automate", "workflow"],
     icon: icons4B.button,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "button" }),
-  });
-  add("Basic blocks", {
-    title: "Calculation",
-    subtext: "A named number, slider or formula that other blocks can use, so changing one updates the rest",
+  }));
+  add("Basic blocks", named(t, "slash.calc.title", "Calculation", {
+    subtext: t("slash.calc.subtext"),
     aliases: ["calc", "math", "formula", "calculation", "calculate", "variable", "input", "slider", "number"],
     icon: icons4A.calc,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "calc", props: { config: stringifyCalc({ ...DEFAULT_CALC, name: nextName(calcBlocksOf(editor).map((b) => b.cfg.name)) }) } }),
-  });
-  add("Basic blocks", {
-    title: "Graph",
-    subtext: "Plot a formula of x, a list from a calculation, or a table column",
+  }));
+  add("Basic blocks", named(t, "slash.graph.title", "Graph", {
+    subtext: t("slash.graph.subtext"),
     aliases: ["graph", "plot", "chart", "function", "line chart", "bar chart", "scatter"],
     icon: icons4A.graph,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "graph", props: { config: JSON.stringify(DEFAULT_GRAPH) } }),
-  });
-  add("Database", {
-    title: "Linked view of database",
-    subtext: "Embed an existing table with its own filters, sorts and layout",
+  }));
+  add("Database", named(t, "slash.linkedView.title", "Linked view of database", {
+    subtext: t("slash.linkedView.subtext"),
     aliases: ["linked", "linked view", "database", "embed table", "view"],
     icon: icons4B.table,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "linkedView" }),
-  });
+  }));
   // One run per group (a group split in two renders two headings with the same React key, e.g. "Media").
   const order = [...new Set(items.map((i) => i.group))];
-  return items.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
+  // PBS's own two headings are drawn in the person's language; the others are BlockNote's.
+  const heading: Record<string, string> = { Components: t("slash.group.components"), Database: t("slash.group.database") };
+  return items.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group)).map((i) => (i.group && heading[i.group] ? { ...i, group: heading[i.group] } : i));
 }
 
 /** 4A & 4B slash-menu icons, on the same 20 × 20 grid. */
@@ -497,7 +491,8 @@ const icons4B = {
 const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "");
 
 /** People, pages and dates matching the text typed after "@". Inserts a chip with its own id (the notification key). */
-export function mentionItems(editor: PageEditor | BlockNoteEditor<any, any, any>, dir: EditorDirectory, query: string): DefaultReactSuggestionItem[] {
+/** `t` is the "editor" area. */
+export function mentionItems(editor: PageEditor | BlockNoteEditor<any, any, any>, dir: EditorDirectory, query: string, t: Say, loc: UserLocale): DefaultReactSuggestionItem[] {
   const q = norm(query.trim());
   const hit = (...s: (string | null | undefined)[]) => !q || s.some((x) => x && norm(x).includes(q));
   const insert = (kind: "user" | "page" | "date", id: string, label: string) => () =>
@@ -506,29 +501,30 @@ export function mentionItems(editor: PageEditor | BlockNoteEditor<any, any, any>
   const people = dir.people
     .filter((p) => hit(p.name, p.email))
     .slice(0, 6)
-    .map((p) => ({ title: p.name, subtext: p.id === dir.me.id ? "You" : p.email, group: "People", icon: icons.person, onItemClick: insert("user", p.id, p.name) }));
+    .map((p) => ({ title: p.name, subtext: p.id === dir.me.id ? t("mention.you") : p.email, group: t("mention.people"), icon: icons.person, onItemClick: insert("user", p.id, p.name) }));
   const pages = dir.pages
     .filter((p) => hit(p.title || "Untitled"))
     .slice(0, 6)
-    .map((p) => ({ title: `${p.iconEmoji ? `${p.iconEmoji} ` : ""}${p.title || "Untitled"}`, group: "Pages", icon: icons.page, onItemClick: insert("page", p.id, p.title) }));
+    .map((p) => ({ title: `${p.iconEmoji ? `${p.iconEmoji} ` : ""}${p.title || t("mention.untitled")}`, group: t("mention.pages"), icon: icons.page, onItemClick: insert("page", p.id, p.title) }));
   const iso = /^\d{4}-\d{2}-\d{2}$/.test(query.trim()) ? query.trim() : null;
   const dates = [
-    ...(iso ? [{ title: dateLabel(iso), id: iso, words: "" }] : []),
-    { title: "Today", id: todayISO(), words: "today now date" },
-    { title: "Tomorrow", id: todayISO(1), words: "tomorrow date" },
-    { title: "Pick a date…", id: "", words: "date pick calendar day" },
+    ...(iso ? [{ title: dateLabel(iso, t, loc), en: "", id: iso, words: "" }] : []),
+    { title: t("mention.today"), en: "Today", id: todayISO(), words: "today now date" },
+    { title: t("mention.tomorrow"), en: "Tomorrow", id: todayISO(1), words: "tomorrow date" },
+    { title: t("mention.pickDateItem"), en: "Pick a date…", id: "", words: "date pick calendar day" },
   ]
-    .filter((d) => d.id === iso || hit(d.title, d.words))
-    .map((d) => ({ title: d.title, subtext: d.id ? dateLabel(d.id) === d.title ? d.id : dateLabel(d.id) : "Opens a date picker", group: "Dates", icon: icons.date, onItemClick: insert("date", d.id, d.id) }));
-  return [...people, ...pages, ...dates, ...reminderItems(editor, dir.me.id, query)]; // 4C: "@remind …"
+    .filter((d) => d.id === iso || hit(d.title, d.en, d.words))
+    .map((d) => ({ title: d.title, subtext: d.id ? dateLabel(d.id, t, loc) === d.title ? d.id : dateLabel(d.id, t, loc) : t("mention.opensPicker"), group: t("mention.dates"), icon: icons.date, onItemClick: insert("date", d.id, d.id) }));
+  return [...people, ...pages, ...dates, ...reminderItems(editor, dir.me.id, query, t)]; // 4C: "@remind …"
 }
 
 /* Turn into ------------------------------------------------------------------------------------------- */
 
 /** BlockNote's text block types plus Callout, for the toolbar's block-type select and the drag-handle menu. */
-export const turnIntoItems = (editor: PageEditor): BlockTypeSelectItem[] => [...blockTypeSelectItems(editor), { name: "Callout", type: "callout", icon: CalloutIcon }];
+export const turnIntoItems = (editor: PageEditor, t: Say): BlockTypeSelectItem[] => [...blockTypeSelectItems(editor), { name: t("blockMenu.callout"), type: "callout", icon: CalloutIcon }];
 
 function TurnIntoItem() {
+  const t = useTranslations("editor");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>() as PageEditor;
   const portal = usePortalElement();
@@ -538,11 +534,11 @@ function TurnIntoItem() {
     <Components.Generic.Menu.Root position="right" sub portalElement={portal}>
       <Components.Generic.Menu.Trigger sub>
         <Components.Generic.Menu.Item className="bn-menu-item" subTrigger>
-          Turn into
+          {t("blockMenu.turnInto")}
         </Components.Generic.Menu.Item>
       </Components.Generic.Menu.Trigger>
       <Components.Generic.Menu.Dropdown sub className="bn-menu-dropdown">
-        {turnIntoItems(editor).map((item) => {
+        {turnIntoItems(editor, t).map((item) => {
           const active = block.type === item.type && Object.entries(item.props ?? {}).every(([k, v]) => (block.props as Record<string, unknown>)[k] === v);
           const Icon = item.icon;
           return (
@@ -568,6 +564,7 @@ export function turnIntoDatabase(editor: PageEditor, block: { id: string; conten
 }
 
 function TableToDatabaseItem() {
+  const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>() as PageEditor;
   const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
@@ -577,13 +574,14 @@ function TableToDatabaseItem() {
       className="bn-menu-item"
       onClick={() => turnIntoDatabase(editor, block)}
     >
-      Convert to full table
+      {t("convert")}
     </Components.Generic.Menu.Item>
   );
 }
 
 /** Notion's "Turn into page" / back: an inline database and a link to the same database as a page under this one. Nothing is copied. */
 function TablePageItem() {
+  const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>() as PageEditor;
   const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block }) as { id: string; type: string; props: Record<string, string> } | undefined;
@@ -600,7 +598,7 @@ function TablePageItem() {
           })
         }
       >
-        Turn into page
+        {t("turnIntoPage")}
       </Components.Generic.Menu.Item>
     );
   if (block.type === "linkToPage" && block.props.pageId)
@@ -614,7 +612,7 @@ function TablePageItem() {
           })
         }
       >
-        Turn into inline table
+        {t("turnIntoTable")}
       </Components.Generic.Menu.Item>
     );
   return null;
@@ -627,6 +625,7 @@ const BLOCK_NAME: Record<string, string> = { image: "image", video: "video", aud
  * (image, table, board, embed, columns, empty paragraphs) open the panel with a comment on the block itself.
  */
 function CommentItem() {
+  const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>();
   const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
@@ -636,7 +635,7 @@ function CommentItem() {
     const label = `this ${BLOCK_NAME[block.type] ?? "block"}${name ? ` “${name}”` : ""}`;
     return (
       <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => window.dispatchEvent(new CustomEvent(COMMENT_BLOCK_EVENT, { detail: { blockId: block.id, label } }))}>
-        Comment
+        {t("comment")}
       </Components.Generic.Menu.Item>
     );
   }
@@ -652,13 +651,14 @@ function CommentItem() {
         editor.getExtension(CommentsExtension)?.startPendingComment();
       }}
     >
-      Comment
+      {t("comment")}
     </Components.Generic.Menu.Item>
   );
 }
 
 /** Save as component: the selected blocks when this one is among them, else just this block (the gallery opens the dialog). */
 function SaveComponentItem() {
+  const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>();
   const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
@@ -671,13 +671,14 @@ function SaveComponentItem() {
         window.dispatchEvent(new CustomEvent(SAVE_COMPONENT_EVENT, { detail: sel.some((b: { id: string }) => b.id === block.id) ? sel : [block] }));
       }}
     >
-      Save as component
+      {t("saveComponent")}
     </Components.Generic.Menu.Item>
   );
 }
 
 /** "Send this block…" (the Send dialog, src/components/share/SendDialog.tsx) and "Copy link to block" (/p/<id>#<block>). */
 function SendBlockItems() {
+  const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>();
   const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
@@ -687,7 +688,7 @@ function SendBlockItems() {
   return (
     <>
       <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => openSend({ blockId: block.id, hint: hint || undefined })}>
-        Send this block…
+        {t("send")}
       </Components.Generic.Menu.Item>
       <Components.Generic.Menu.Item
         className="bn-menu-item"
@@ -696,7 +697,7 @@ function SendBlockItems() {
           history.replaceState(null, "", `#${block.id}`);
         }}
       >
-        Copy link to block
+        {t("copyLink")}
       </Components.Generic.Menu.Item>
     </>
   );
@@ -711,13 +712,14 @@ const WithKbd = ({ label, keys }: { label: string; keys: string }) => (
 );
 
 function DuplicateItem() {
+  const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>();
   const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
   if (!block || !editor.isEditable) return null;
   return (
     <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => duplicateBlocks(editor, [block])}>
-      <WithKbd label="Duplicate" keys="Mod+D" />
+      <WithKbd label={t("duplicate")} keys="Mod+D" />
     </Components.Generic.Menu.Item>
   );
 }
@@ -727,6 +729,7 @@ function DuplicateItem() {
  * it a block at a time. Shown only where there is no hover (globals.css `.pbs-touch-only`).
  */
 function MoveItems() {
+  const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>();
   const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
@@ -739,10 +742,10 @@ function MoveItems() {
   return (
     <>
       <Components.Generic.Menu.Item className="bn-menu-item pbs-touch-only" onClick={() => move("up")}>
-        Move up
+        {t("moveUp")}
       </Components.Generic.Menu.Item>
       <Components.Generic.Menu.Item className="bn-menu-item pbs-touch-only" onClick={() => move("down")}>
-        Move down
+        {t("moveDown")}
       </Components.Generic.Menu.Item>
     </>
   );
@@ -764,6 +767,7 @@ function useKeepColorsOpen() {
 }
 
 export function PbsDragHandleMenu() {
+  const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const colors = useKeepColorsOpen();
   return (
@@ -777,11 +781,11 @@ export function PbsDragHandleMenu() {
       <SendBlockItems />
       <SaveComponentItem />
       <ComponentsContext.Provider value={colors}>
-        <BlockColorsItem>Colors</BlockColorsItem>
+        <BlockColorsItem>{t("colors")}</BlockColorsItem>
       </ComponentsContext.Provider>
-      <TableRowHeaderItem>Header row</TableRowHeaderItem>
-      <TableColumnHeaderItem>Header column</TableColumnHeaderItem>
-      <RemoveBlockItem>Delete</RemoveBlockItem>
+      <TableRowHeaderItem>{t("headerRow")}</TableRowHeaderItem>
+      <TableColumnHeaderItem>{t("headerColumn")}</TableColumnHeaderItem>
+      <RemoveBlockItem>{t("delete")}</RemoveBlockItem>
     </Components.Generic.Menu.Dropdown>
   );
 }
@@ -790,6 +794,7 @@ export function PbsDragHandleMenu() {
 
 /** The proofing view for the selected upload: images and videos, and file blocks that hold a PDF. */
 export function ProofButton() {
+  const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>();
   const router = useRouter();
@@ -806,8 +811,8 @@ export function ProofButton() {
   });
   if (!href) return null;
   return (
-    <Components.FormattingToolbar.Button className="bn-button" label="Open proofing" mainTooltip="Open proofing" onClick={() => router.push(href)}>
-      Open proofing
+    <Components.FormattingToolbar.Button className="bn-button" label={t("proof")} mainTooltip={t("proof")} onClick={() => router.push(href)}>
+      {t("proof")}
     </Components.FormattingToolbar.Button>
   );
 }

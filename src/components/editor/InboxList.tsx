@@ -5,6 +5,7 @@
  * when — with an unread dot, hover actions (read / unread, archive) and keyboard triage (j / k, e, u, Enter).
  */
 import { motion } from "motion/react";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -13,7 +14,6 @@ import { IconArchive, IconCheck, IconClock, IconDocument, IconEye, IconMeetings,
 import { Kbd } from "@/components/ui/Kbd";
 import { dayGroups, INBOX_EXTRA_TABS, INBOX_TABS, inboxHref, inboxSentence, inTab, isGoogleNotice, type InboxDetail, type InboxTab } from "@/lib/inbox";
 import { useMotionTokens } from "@/lib/motion";
-import { timeAgo } from "@/lib/teamspace";
 import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-actions";
 import { completeReview } from "@/server/inbox-actions";
 import type { NotifyCategory } from "@/lib/notify/categories";
@@ -22,6 +22,8 @@ import { resolveRequest } from "@/server/access-actions";
 import { resolveTeamspaceRequest } from "@/server/teamspace-join-actions";
 import type { Level } from "@/lib/access";
 import { Avatar } from "@/components/ui/Avatar";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatRelative } from "@/lib/format";
 
 type Item = { id: string; kind: string; createdAt: string; readAt: string | null; archivedAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorId: string | null; actorName: string | null; detail?: InboxDetail; /* 7.7 (listInbox): absent on rows from the old list */ category?: NotifyCategory; groupCount?: number; reviewState?: "open" | "approved" | "changes_requested" | "cancelled" | null; params?: { event?: string; title?: string | null; outcome?: "approved" | "changes_requested" } };
 type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
@@ -30,21 +32,11 @@ type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
 const noop = () => () => {};
 const useTimeZone = () => useSyncExternalStore(noop, () => Intl.DateTimeFormat().resolvedOptions().timeZone, () => "Asia/Kolkata");
 
-const EMPTY: Record<InboxTab, [string, string]> = {
-  all: ["Nothing in your Inbox", "Mentions, comments, pages sent to you and reminders land here."],
-  unread: ["You're all caught up", "No unread notifications."],
-  mentions: ["No mentions", "When someone @mentions you on a page or in a comment, it shows up here."],
-  sent: ["Nothing sent to you", "Pages, rows and comments people send or show you land here."],
-  archived: ["Nothing archived", "Archive a notification (E) to clear it from your Inbox."],
-  assignment: ["Nothing assigned to you", "Tasks people assign you land here."],
-  review: ["No reviews waiting", "Pages people ask you to review land here."],
-  comment: ["No comments", "Comments on pages you follow land here."],
-  other: ["Nothing else", "Reminders, meetings, updates and system notices land here."],
-};
 // The built tabs keep their places; the 7.7 category tabs come after them.
 const TABS = [...INBOX_TABS, ...INBOX_EXTRA_TABS];
 
 export function InboxList({ items }: { items: Item[] }) {
+  const t = useTranslations("editor.inbox");
   const [, start] = useTransition();
   const [list, apply] = useOptimistic(items, (cur, c: Change) =>
     cur.map((i) => {
@@ -87,9 +79,9 @@ export function InboxList({ items }: { items: Item[] }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-      const t = e.target as HTMLElement | null;
-      if (t?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
-      const inList = !!t?.closest("[data-inbox-list]");
+      const el = e.target as HTMLElement | null;
+      if (el?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
+      const inList = !!el?.closest("[data-inbox-list]");
       const at = shown.findIndex((i) => i.id === active && inList);
       const move = (d: number) => {
         const next = shown[at < 0 ? (d > 0 ? 0 : shown.length - 1) : Math.min(shown.length - 1, Math.max(0, at + d))];
@@ -111,30 +103,30 @@ export function InboxList({ items }: { items: Item[] }) {
   return (
     <div className="flex flex-col">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-3">
-        <h1 className="text-title font-semibold">Inbox</h1>
+        <h1 className="text-title font-semibold">{t("title")}</h1>
         <Button variant="ghost" size="sm" icon={<IconCheck size={14} />} disabled={!unread} onClick={() => change({ ids: null, read: true })}>
-          Mark all as read
+          {t("markAll")}
         </Button>
       </header>
 
-      <div role="tablist" aria-label="Show" className="-mx-1 flex items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-line [scrollbar-width:none]">
-        {TABS.map((t) => {
-          const on = tab === t.id;
+      <div role="tablist" aria-label={t("show")} className="-mx-1 flex items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-line [scrollbar-width:none]">
+        {TABS.map(({ id }) => {
+          const on = tab === id;
           return (
             <button
-              key={t.id}
+              key={id}
               type="button"
               role="tab"
               aria-selected={on}
-              onClick={() => setTab(t.id)}
+              onClick={() => setTab(id)}
               className={cx(
                 "group/tab relative -mb-px flex h-10 shrink-0 items-center text-sm outline-none max-sm:h-11 focus-visible:[&>span]:outline-1 focus-visible:[&>span]:outline-(--accent-mark)",
                 on ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
               )}
             >
               <span className="flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover">
-                {t.label}
-                {t.id === "unread" && unread ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent-text">{unread}</span> : null}
+                {t(`tabs.${id}`)}
+                {id === "unread" && unread ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent-text">{unread}</span> : null}
               </span>
               {on ? <motion.span layoutId="inbox-tab" transition={move.layout} aria-hidden className="absolute inset-x-0 -bottom-px h-0.5 bg-accent" /> : null}
             </button>
@@ -144,11 +136,11 @@ export function InboxList({ items }: { items: Item[] }) {
 
       {!shown.length ? (
         <div className="flex flex-col items-start gap-1 py-12">
-          <p className="text-md font-medium text-ink">{EMPTY[!list.length ? "all" : tab][0]}</p>
-          <p className="text-sm text-ink-3">{EMPTY[!list.length ? "all" : tab][1]}</p>
+          <p className="text-md font-medium text-ink">{t(`empty.${!list.length ? "all" : tab}.title`)}</p>
+          <p className="text-sm text-ink-3">{t(`empty.${!list.length ? "all" : tab}.body`)}</p>
           {tab !== "all" && list.some((i) => !i.archivedAt) ? (
             <Button variant="secondary" size="sm" className="mt-3" onClick={() => setTab("all")}>
-              Show all notifications
+              {t("showAll")}
             </Button>
           ) : null}
         </div>
@@ -175,7 +167,7 @@ export function InboxList({ items }: { items: Item[] }) {
           ))}
           <p className="flex items-center gap-1.5 px-4 pt-6 text-xs text-ink-3 max-md:hidden pointer-coarse:hidden">
             <Kbd>J</Kbd>
-            <Kbd>K</Kbd> to move <span className="px-1">·</span> <Kbd>↵</Kbd> to open <span className="px-1">·</span> <Kbd>E</Kbd> to archive <span className="px-1">·</span> <Kbd>U</Kbd> read or unread
+            <Kbd>K</Kbd> {t("toMove")} <span className="px-1">·</span> <Kbd>↵</Kbd> {t("toOpen")} <span className="px-1">·</span> <Kbd>E</Kbd> {t("toArchive")} <span className="px-1">·</span> <Kbd>U</Kbd> {t("readOrUnread")}
           </p>
         </div>
       )}
@@ -184,11 +176,13 @@ export function InboxList({ items }: { items: Item[] }) {
 }
 
 function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n: number; rowRef: (el: HTMLAnchorElement | null) => void; onFocus: () => void; onOpen: () => void; onRead: () => void; onArchive: () => void }) {
+  const t = useTranslations("editor.inbox");
+  const loc = useUserLocale();
   const s = inboxSentence(i);
   const unread = !i.readAt;
   // Swipe left to archive on a touch screen: only a clear, mostly horizontal swipe counts, so scrolling and taps are untouched.
   const from = useRef<{ x: number; y: number } | null>(null);
-  const ago = <span suppressHydrationWarning>{/* relative to the reader's clock */}{timeAgo(new Date(i.createdAt))}</span>;
+  const ago = <span suppressHydrationWarning>{/* relative to the reader's clock */}{formatRelative(i.createdAt, loc, Date.now())}</span>;
   return (
     <li
       style={{ "--i": Math.min(n, 8) } as React.CSSProperties}
@@ -197,8 +191,8 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
       onTouchEnd={(e) => {
         const f = from.current;
         from.current = null;
-        const t = e.changedTouches[0];
-        if (f && !i.archivedAt && f.x - t.clientX > 96 && Math.abs(t.clientY - f.y) < 24) onArchive();
+        const end = e.changedTouches[0];
+        if (f && !i.archivedAt && f.x - end.clientX > 96 && Math.abs(end.clientY - f.y) < 24) onArchive();
       }}
     >
       <Link
@@ -219,7 +213,7 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
                 {" "}
                 <span className={cx("text-ink", unread ? "font-semibold" : "font-medium")}>
                   {i.pageIcon ? <span className="mr-1">{i.pageIcon}</span> : null}
-                  {i.pageTitle || "Untitled"}
+                  {i.pageTitle || t("untitled")}
                 </span>
               </>
             ) : null}
@@ -228,12 +222,12 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
           {i.detail?.message && i.detail.message !== i.pageTitle ? <span className="line-clamp-2 border-l-2 border-line-strong pl-2.5 text-sm text-ink-2">{i.detail.message}</span> : null}
         </span>
         <span className="num shrink-0 pt-0.5 text-xs whitespace-nowrap text-ink-3 transition-opacity max-sm:hidden pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:opacity-0">{ago}</span>
-        <span className="sr-only">{unread ? "Unread" : "Read"}</span>
+        <span className="sr-only">{unread ? t("unread") : t("read")}</span>
       </Link>
       {/* Hover actions: a small floating toolbar on desktop; always there on touch screens. */}
       <div className="flex shrink-0 items-center gap-0.5 pointer-coarse:self-center pointer-fine:absolute pointer-fine:top-2 pointer-fine:right-2 pointer-fine:rounded-md pointer-fine:border pointer-fine:border-line pointer-fine:bg-surface-raised pointer-fine:p-0.5 pointer-fine:opacity-0 pointer-fine:shadow-xs pointer-fine:transition-opacity pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100">
-        <IconButton size="sm" label={unread ? "Mark as read" : "Mark as unread"} shortcut="U" icon={unread ? <IconCheck size={14} /> : <IconUnread size={14} />} onClick={onRead} />
-        <IconButton size="sm" label={i.archivedAt ? "Move to Inbox" : "Archive"} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
+        <IconButton size="sm" label={unread ? t("markRead") : t("markUnread")} shortcut="U" icon={unread ? <IconCheck size={14} /> : <IconUnread size={14} />} onClick={onRead} />
+        <IconButton size="sm" label={i.archivedAt ? t("moveToInbox") : t("archive")} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
       </div>
       {i.kind === "review" && i.reviewState && !i.archivedAt ? <ReviewReply id={i.id} state={i.reviewState} onAnswered={onOpen} /> : null}
       {i.kind === "meeting" && i.detail?.invite && !i.archivedAt ? <InviteReply meetingId={i.pageId} /> : null}
@@ -246,26 +240,27 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
 
 /** 7.7 SN-14: a review request is answered right in the Inbox: Approve or Ask for changes (completeReview). */
 function ReviewReply({ id, state, onAnswered }: { id: string; state: "open" | "approved" | "changes_requested" | "cancelled"; onAnswered: () => void }) {
-  const [done, setDone] = useState<string | null>(state === "approved" ? "Approved" : state === "changes_requested" ? "Asked for changes" : state === "cancelled" ? "Cancelled" : null);
+  const t = useTranslations("editor.inbox.review");
+  const [done, setDone] = useState<"approved" | "changes_requested" | "cancelled" | null>(state === "open" ? null : state);
   const [error, setError] = useState<string | null>(null);
   const go = async (outcome: "approved" | "changes_requested") => {
     setError(null);
     try {
       await completeReview(id, outcome);
-      setDone(outcome === "approved" ? "Approved" : "Asked for changes");
+      setDone(outcome);
       onAnswered();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not send your answer.");
+      setError(e instanceof Error ? e.message : t("failed"));
     }
   };
   return (
-    <div role="group" aria-label="Answer the review request" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+    <div role="group" aria-label={t("label")} className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
       {done ? (
-        <span role="status" className="text-sm text-ink-3">{done}</span>
+        <span role="status" className="text-sm text-ink-3">{t(`done.${done}`)}</span>
       ) : (
         <>
-          <Button size="sm" variant="secondary" className="pointer-coarse:h-11" onClick={() => void go("approved")}>Approve</Button>
-          <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={() => void go("changes_requested")}>Ask for changes</Button>
+          <Button size="sm" variant="secondary" className="pointer-coarse:h-11" onClick={() => void go("approved")}>{t("approve")}</Button>
+          <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={() => void go("changes_requested")}>{t("ask")}</Button>
         </>
       )}
       {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
@@ -275,22 +270,23 @@ function ReviewReply({ id, state, onAnswered }: { id: string; state: "open" | "a
 
 /** A suggested task from a meeting (7.3 phase D): the person who can edit that team's table adds it or turns it down. */
 function SuggestionReply({ itemId }: { itemId: string }) {
-  const [state, setState] = useState<string | null>(null);
+  const t = useTranslations("editor.inbox.suggestion");
+  const [state, setState] = useState<"added" | "notAdded" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const go = async (accept: boolean) => {
     setError(null);
     const r = accept ? await acceptSuggestion(itemId) : await dismissSuggestion(itemId);
-    if (r.ok) setState(accept ? "Task added." : "Not added.");
+    if (r.ok) setState(accept ? "added" : "notAdded");
     else setError(r.error);
   };
   return (
-    <div role="group" aria-label="Suggested task" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+    <div role="group" aria-label={t("label")} className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
       {state ? (
-        <span role="status" className="text-sm text-ink-3">{state}</span>
+        <span role="status" className="text-sm text-ink-3">{t(`done.${state}`)}</span>
       ) : (
         <>
-          <Button size="sm" variant="secondary" onClick={() => void go(true)}>Accept</Button>
-          <Button size="sm" variant="ghost" onClick={() => void go(false)}>Dismiss</Button>
+          <Button size="sm" variant="secondary" onClick={() => void go(true)}>{t("accept")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => void go(false)}>{t("dismiss")}</Button>
         </>
       )}
       {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
@@ -300,24 +296,25 @@ function SuggestionReply({ itemId }: { itemId: string }) {
 
 /** 7.1 Request access: approve as Viewer, Commenter or Editor, or deny (src/server/access-actions.ts resolveRequest). */
 function AccessReply({ requestId }: { requestId: string }) {
-  const [state, setState] = useState<string | null>(null);
+  const t = useTranslations("editor.inbox.access");
+  const [state, setState] = useState<"gaveView" | "gaveComment" | "gaveEdit" | "denied" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const go = async (level: Level | null, label: string) => {
+  const go = async (level: Level | null, done: "gaveView" | "gaveComment" | "gaveEdit" | "denied") => {
     setError(null);
     const r = await resolveRequest(requestId, level);
-    if (r.ok) setState(label);
+    if (r.ok) setState(done);
     else setError(r.error);
   };
   return (
-    <div role="group" aria-label="Answer the access request" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+    <div role="group" aria-label={t("label")} className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
       {state ? (
-        <span role="status" className="text-sm text-ink-3">{state}</span>
+        <span role="status" className="text-sm text-ink-3">{t(`done.${state}`)}</span>
       ) : (
         <>
-          <Button size="sm" variant="secondary" onClick={() => void go("view", "Gave Viewer access.")}>Viewer</Button>
-          <Button size="sm" variant="secondary" onClick={() => void go("comment", "Gave Commenter access.")}>Commenter</Button>
-          <Button size="sm" variant="secondary" onClick={() => void go("edit", "Gave Editor access.")}>Editor</Button>
-          <Button size="sm" variant="ghost" onClick={() => void go(null, "Denied.")}>Deny</Button>
+          <Button size="sm" variant="secondary" onClick={() => void go("view", "gaveView")}>{t("viewer")}</Button>
+          <Button size="sm" variant="secondary" onClick={() => void go("comment", "gaveComment")}>{t("commenter")}</Button>
+          <Button size="sm" variant="secondary" onClick={() => void go("edit", "gaveEdit")}>{t("editor")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => void go(null, "denied")}>{t("deny")}</Button>
         </>
       )}
       {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
@@ -327,22 +324,23 @@ function AccessReply({ requestId }: { requestId: string }) {
 
 /** 7.6 AC-2: a teamspace owner lets the person in (Grant) or turns the request down (Dismiss). */
 function TeamspaceReply({ requestId }: { requestId: string }) {
-  const [state, setState] = useState<string | null>(null);
+  const t = useTranslations("editor.inbox.teamspace");
+  const [state, setState] = useState<"granted" | "dismissed" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const go = async (grant: boolean) => {
     setError(null);
     const r = await resolveTeamspaceRequest(requestId, grant);
-    if (r.ok) setState(grant ? "Granted." : "Dismissed.");
+    if (r.ok) setState(grant ? "granted" : "dismissed");
     else setError(r.error);
   };
   return (
-    <div role="group" aria-label="Answer the teamspace request" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+    <div role="group" aria-label={t("label")} className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
       {state ? (
-        <span role="status" className="text-sm text-ink-3">{state}</span>
+        <span role="status" className="text-sm text-ink-3">{t(`done.${state}`)}</span>
       ) : (
         <>
-          <Button size="sm" variant="secondary" className="pointer-coarse:h-11" onClick={() => void go(true)}>Grant</Button>
-          <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={() => void go(false)}>Dismiss</Button>
+          <Button size="sm" variant="secondary" className="pointer-coarse:h-11" onClick={() => void go(true)}>{t("grant")}</Button>
+          <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={() => void go(false)}>{t("dismiss")}</Button>
         </>
       )}
       {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
@@ -352,23 +350,24 @@ function TeamspaceReply({ requestId }: { requestId: string }) {
 
 /** An invitation's reply (RSVP): Yes, Maybe or No, next to the row (a meeting page has the same buttons). */
 function InviteReply({ meetingId }: { meetingId: string }) {
-  const [state, setState] = useState<string | null>(null);
+  const t = useTranslations("editor.inbox.invite");
+  const [state, setState] = useState<"yes" | "maybe" | "no" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const reply = async (v: "accepted" | "tentative" | "declined", label: string) => {
+  const reply = async (v: "accepted" | "tentative" | "declined", answer: "yes" | "maybe" | "no") => {
     setError(null);
     const r = await respondRsvp(meetingId, v);
-    if (r.ok) setState(label);
+    if (r.ok) setState(answer);
     else setError(r.error);
   };
   return (
-    <div role="group" aria-label="Reply to the invitation" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+    <div role="group" aria-label={t("label")} className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
       {state ? (
-        <span role="status" className="text-sm text-ink-3">You replied {state}.</span>
+        <span role="status" className="text-sm text-ink-3">{t("replied", { reply: t(state) })}</span>
       ) : (
         <>
-          <Button size="sm" variant="secondary" onClick={() => void reply("accepted", "Yes")}>Yes</Button>
-          <Button size="sm" variant="secondary" onClick={() => void reply("tentative", "Maybe")}>Maybe</Button>
-          <Button size="sm" variant="ghost" onClick={() => void reply("declined", "No")}>No</Button>
+          <Button size="sm" variant="secondary" onClick={() => void reply("accepted", "yes")}>{t("yes")}</Button>
+          <Button size="sm" variant="secondary" onClick={() => void reply("tentative", "maybe")}>{t("maybe")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => void reply("declined", "no")}>{t("no")}</Button>
         </>
       )}
       {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}

@@ -1,6 +1,7 @@
 "use client";
 
 /* A one-line formula field for page blocks: suggests functions and the page's calculation names as you type. */
+import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
@@ -11,6 +12,7 @@ const FN: Item[] = Object.entries(FUNCS).map(([name, f]) => ({ label: name, help
 
 /** A draft that is saved 300 ms after typing stops, and on blur, so collaborators aren't sent every keystroke. */
 export function ExprInput({ value, onCommit, names = [], extra = [], placeholder, label, error, className }: { value: string; onCommit: (v: string) => void; names?: string[]; extra?: Item[]; placeholder?: string; label: string; error?: string | null; className?: string }) {
+  const tr = useTranslations("editor.expr");
   const id = useId();
   const [draft, setDraft] = useState(value);
   const [caret, setCaret] = useState<number | null>(null);
@@ -43,7 +45,7 @@ export function ExprInput({ value, onCommit, names = [], extra = [], placeholder
     const inString = (before.match(/"/g)?.length ?? 0) % 2 === 1;
     if (word && !inString) {
       const w = word[0].toLowerCase();
-      const pool: Item[] = [...names.map((n) => ({ label: n, help: "on this page", insert: /^[\p{L}_][\p{L}\p{N}_]*$/u.test(n) ? n : `{${n}}` })), ...extra, ...FN];
+      const pool: Item[] = [...names.map((n) => ({ label: n, help: tr("onPage"), insert: /^[\p{L}_][\p{L}\p{N}_]*$/u.test(n) ? n : `{${n}}` })), ...extra, ...FN];
       const items = pool.filter((i) => i.label.toLowerCase().startsWith(w) && i.label.toLowerCase() !== w).slice(0, 8);
       if (items.length) sugg = { from: word.index, items };
     }
@@ -97,7 +99,7 @@ export function ExprInput({ value, onCommit, names = [], extra = [], placeholder
         className={cx(fieldClass, "num h-8 border-line-input px-2.5 text-base", error && "border-danger")}
       />
       {sugg ? (
-        <ul id={`${id}-list`} role="listbox" aria-label="Suggestions" className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-md bg-overlay p-1 shadow-md">
+        <ul id={`${id}-list`} role="listbox" aria-label={tr("suggestions")} className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-md bg-overlay p-1 shadow-md">
           {sugg.items.map((it, i) => (
             <li
               key={it.label}

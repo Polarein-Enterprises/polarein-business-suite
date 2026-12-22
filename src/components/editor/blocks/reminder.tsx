@@ -7,6 +7,7 @@
  */
 import type { BlockNoteEditor } from "@blocknote/core";
 import { createReactInlineContentSpec, type DefaultReactSuggestionItem } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef } from "react";
 import { IconClock } from "@/components/ui/icons";
 import { parseRemind, remindLabel } from "@/lib/reminders";
@@ -21,6 +22,7 @@ const toLocalInput = (iso: string) => {
 };
 
 function RemindChip({ at, onChange }: { at: string; onChange: (iso: string) => void }) {
+  const t = useTranslations("editor.reminder");
   const input = useRef<HTMLInputElement>(null);
   const open = () => {
     try {
@@ -34,7 +36,7 @@ function RemindChip({ at, onChange }: { at: string; onChange: (iso: string) => v
   }, [at]);
   const past = Boolean(at) && new Date(at).getTime() < Date.now();
   return (
-    <span className="pbs-mention" data-kind="reminder" contentEditable={false} title={past ? "Reminder time has passed" : "Reminder: you'll get an Inbox notification at this time"}>
+    <span className="pbs-mention" data-kind="reminder" contentEditable={false} title={past ? t("passed") : t("upcoming")}>
       <button type="button" onClick={open} className="inline-flex items-center gap-1">
         @{remindLabel(at)} <IconClock size={12} />
       </button>
@@ -44,7 +46,7 @@ function RemindChip({ at, onChange }: { at: string; onChange: (iso: string) => v
         value={toLocalInput(at)}
         onChange={(e) => e.target.value && onChange(new Date(e.target.value).toISOString())}
         tabIndex={-1}
-        aria-label="Reminder time"
+        aria-label={t("time")}
         className="pbs-mention-date"
       />
     </span>
@@ -60,7 +62,7 @@ export const reminderSpec = createReactInlineContentSpec(
 );
 
 /** "@remind …" items for the @ picker: the parsed time if the rest reads as one, else a few presets. Page editor only. */
-export function reminderItems(editor: BlockNoteEditor<any, any, any>, me: string, query: string): DefaultReactSuggestionItem[] {
+export function reminderItems(editor: BlockNoteEditor<any, any, any>, me: string, query: string, t: ReturnType<typeof useTranslations>): DefaultReactSuggestionItem[] {
   const m = /^rem(?:i(?:n(?:d(?:\s+(.*))?)?)?)?$/i.exec(query.trim());
   if (!m || !("reminder" in editor.schema.inlineContentSchema)) return [];
   const now = new Date();
@@ -72,12 +74,12 @@ export function reminderItems(editor: BlockNoteEditor<any, any, any>, me: string
     : m[1]
       ? [] // typed something we can't read: only the picker
       : [
-          { at: new Date(now.getTime() + 3600_000).toISOString(), title: "In 1 hour" },
+          { at: new Date(now.getTime() + 3600_000).toISOString(), title: t("reminder.inAnHour") },
           { at: tomorrow9.toISOString(), title: remindLabel(tomorrow9.toISOString(), now) },
         ];
   const icon = <IconClock size={18} />;
   return [
-    ...presets.map((p) => ({ title: `Remind me: ${p.title}`, subtext: "Inbox notification at this time", group: "Reminders", icon, onItemClick: insert(p.at) })),
-    { title: "Remind me: pick a date and time…", subtext: "Or type: @remind in 10 min, tomorrow 9am, 2026-12-20 14:30", group: "Reminders", icon, onItemClick: insert("") },
+    ...presets.map((p) => ({ title: t("reminder.remindAt", { when: p.title }), subtext: t("reminder.atThisTime"), group: t("reminder.group"), icon, onItemClick: insert(p.at) })),
+    { title: t("reminder.pick"), subtext: t("reminder.orType"), group: t("reminder.group"), icon, onItemClick: insert("") },
   ];
 }

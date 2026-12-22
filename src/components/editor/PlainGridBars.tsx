@@ -8,6 +8,7 @@
  * globals.css leaves room above a table while a bar is shown.
  */
 import { useBlockNoteEditor } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconTable } from "@/components/ui/icons";
@@ -17,6 +18,7 @@ import { turnIntoDatabase } from "./menus";
 type Bar = { id: string; top: number; left: number; width: number };
 
 export function PlainGridBars() {
+  const t = useTranslations("editor.plainGrid");
   const editor = useBlockNoteEditor<any, any, any>() as PageEditor;
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const [bars, setBars] = useState<Bar[]>([]);
@@ -60,7 +62,7 @@ export function PlainGridBars() {
         style={{ top: b.top, left: b.left, width: b.width }}
       >
         <IconTable size={14} className="shrink-0 text-ink-4" />
-        <span className="min-w-0 truncate">This is a plain grid: no column types, views or row pages.</span>
+        <span className="min-w-0 truncate">{t("note")}</span>
         <button
           type="button"
           onClick={() => {
@@ -69,7 +71,7 @@ export function PlainGridBars() {
           }}
           className="ml-auto h-6 shrink-0 rounded-xs bg-accent px-2 text-xs font-medium text-accent-ink transition-colors hover:bg-accent-hover"
         >
-          Convert to full table
+          {t("convert")}
         </button>
       </div>
     )),

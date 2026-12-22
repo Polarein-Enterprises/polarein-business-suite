@@ -6,6 +6,7 @@
  * Linked view. The list is the one registry (BUILTIN_TEMPLATES) the "Table ▸" menu also uses. Sizes follow the block's
  * own width (container queries), so it stacks on a phone. Esc or × keeps an empty table.
  */
+import { useTranslations } from "next-intl";
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { BUILTIN_TEMPLATES, CATEGORIES, type BuiltinTemplate, type TemplateCategory } from "@/lib/db-templates";
 import { cx } from "@/components/ui/cx";
@@ -48,6 +49,7 @@ export function TemplatePicker({
   onImport: (file: File) => void;
   onLink: () => void;
 }) {
+  const t = useTranslations("editor.templatePicker");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<TemplateCategory | "All">("All");
   const list = useRef<HTMLDivElement>(null);
@@ -72,7 +74,7 @@ export function TemplatePicker({
   return (
     <div
       role="group"
-      aria-label="Start a new table"
+      aria-label={t("label")}
       contentEditable={false}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -83,8 +85,8 @@ export function TemplatePicker({
       className="@container my-2 w-full min-w-0 rounded-md border border-line bg-surface p-3"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="text-sm font-medium text-ink">Start with</p>
-        <button type="button" aria-label="Close and keep an empty table" title="Close (keeps an empty table)" onClick={onDismiss} className={cx("grid size-8 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink", focusRing)}>
+        <p className="text-sm font-medium text-ink">{t("startWith")}</p>
+        <button type="button" aria-label={t("closeLabel")} title={t("closeTitle")} onClick={onDismiss} className={cx("grid size-8 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink", focusRing)}>
           <IconClose size={14} />
         </button>
       </div>
@@ -93,22 +95,22 @@ export function TemplatePicker({
         <button type="button" onClick={() => onPick()} className={cx("flex min-h-16 items-center gap-3 rounded-md border border-line-strong bg-surface-raised px-3 py-2.5 text-left shadow-xs transition-colors hover:bg-hover", focusRing)}>
           <IconTable size={22} className="shrink-0 text-ink-2" />
           <span className="flex min-w-0 flex-col">
-            <span className="text-base font-medium text-ink">Empty table</span>
-            <span className="text-sm text-ink-3">Name, Status and Tags. Add any column.</span>
+            <span className="text-base font-medium text-ink">{t("emptyTable")}</span>
+            <span className="text-sm text-ink-3">{t("emptyHint")}</span>
           </span>
         </button>
         <button type="button" onClick={() => onPick(tasks.key)} className={cx("flex min-h-16 items-center gap-3 rounded-md border border-accent bg-accent-soft px-3 py-2.5 text-left transition-colors hover:bg-hover", focusRing)}>
           <span aria-hidden className="shrink-0 text-2xl leading-none">{tasks.definition.icon}</span>
           <span className="flex min-w-0 flex-col">
-            <span className="text-base font-medium text-ink">Tasks</span>
-            <span className="text-sm text-ink-2">Status, assignee, due date and priority. Board view included.</span>
+            <span className="text-base font-medium text-ink">{t("tasks")}</span>
+            <span className="text-sm text-ink-2">{t("tasksHint")}</span>
           </span>
         </button>
       </div>
 
       <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3 @lg:flex-row @lg:items-center">
         <label className="relative block @lg:w-56 @lg:shrink-0">
-          <span className="sr-only">Search templates</span>
+          <span className="sr-only">{t("search")}</span>
           <IconSearch size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3" />
           <input
             type="search"
@@ -120,11 +122,11 @@ export function TemplatePicker({
                 items()[0]?.focus();
               }
             }}
-            placeholder="Search templates"
+            placeholder={t("search")}
             className="h-9 w-full rounded-sm border border-line-input bg-field pl-8 pr-2 text-base text-ink shadow-xs outline-none placeholder:text-ink-3 focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-(--accent-ring) @lg:h-8"
           />
         </label>
-        <div role="group" aria-label="Category" className="flex min-w-0 gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none]">
+        <div role="group" aria-label={t("category")} className="flex min-w-0 gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none]">
           {(["All", ...CATEGORIES] as const).map((c) => (
             <button
               key={c}
@@ -133,7 +135,7 @@ export function TemplatePicker({
               onClick={() => setCategory(c)}
               className={cx("h-7 shrink-0 rounded-full px-3 text-sm transition-colors", focusRing, category === c ? "bg-ink font-medium text-surface" : "text-ink-2 hover:bg-hover")}
             >
-              {c}
+              {c === "All" ? t("all") : c}
             </button>
           ))}
         </div>
@@ -157,13 +159,13 @@ export function TemplatePicker({
             ))}
           </div>
         ) : (
-          <p className="px-2 py-6 text-center text-sm text-ink-3">No templates match “{query}”. Try another word or pick Empty table.</p>
+          <p className="px-2 py-6 text-center text-sm text-ink-3">{t("noMatch", { query })}</p>
         )}
       </div>
 
       <div className="mt-2 flex flex-col gap-1 border-t border-line pt-2 @lg:flex-row @lg:gap-4">
         <button type="button" onClick={() => file.current?.click()} className={cx("flex h-9 items-center gap-2 rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink", focusRing)}>
-          <IconUpload size={15} /> Import CSV / Excel
+          <IconUpload size={15} /> {t("import")}
         </button>
         <input
           ref={file}
@@ -177,7 +179,7 @@ export function TemplatePicker({
           }}
         />
         <button type="button" onClick={onLink} className={cx("flex h-9 items-center gap-2 rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink", focusRing)}>
-          <IconLink size={15} /> Linked view of existing table
+          <IconLink size={15} /> {t("linked")}
         </button>
       </div>
     </div>
