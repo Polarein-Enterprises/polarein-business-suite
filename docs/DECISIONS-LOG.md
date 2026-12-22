@@ -204,3 +204,7 @@ A button went only where the other way to do the same thing is on screen at the 
 - **Row changes made by an automation** show who or what made them: "Created by" names the source, and the row's history has a "Changed automatically" list.
 - **A large column change that keeps failing** is set aside after 5 tries. The table's editors are told and get Retry. The way out is restoring the table to the version from before the change. Until then, alerts, workflows and clients see nothing from the affected columns.
 - **Organisations take turns.** One with a long queue of changes can't hold up another's alerts.
+- **A call or message is stored first, then handled,** with retries over about 7 hours. After that the owners and admins are told, and it's kept 7 days so the provider can send it again.
+- **WhatsApp messages from people who haven't agreed are never stored.**
+- **An unknown number** gives an unlinked meeting. The number is shown only to people who may read the transcript.
+- **"Us" and "Them"** are only set for calls the phone service brought in, because only those say who called whom.
