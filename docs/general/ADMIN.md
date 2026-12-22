@@ -20,11 +20,14 @@ The whole path was rehearsed on 22 Dec with made-up data (20,000 pages) on Postg
 
 ### The steps
 
-1. **Take the new code and start only the database.** Nobody can use the app from here until step 8.
+1. **Take the new code and start only the database.** Nobody can use the app from here until step 8. Stop if `git status --short` lists files you changed yourself.
    ```bash
+   colima start
    export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
+   git status --short
+   git fetch origin main && git switch main && git merge --ff-only origin/main
    docker compose stop web collab
-   docker compose up -d db
+   docker compose up -d --wait db
    ```
 2. **See who is affected.** This only reads:
    ```bash
@@ -49,33 +52,35 @@ The whole path was rehearsed on 22 Dec with made-up data (20,000 pages) on Postg
      tar -czf "$B.files.tar.gz" uploads data &&
      cp .env "$B.env" && ls -lh "$B".*)
    ```
-   You must see three files: `.dump`, `.files.tar.gz` and `.env`. Without them, don't go on. Keep a copy away from this Mac; `.env` holds secrets, and without its `APP_SECRET` saved keys can't be read.
-4. **Build both images:** the old version to fall back to (no old image is left on this Mac), then the new one. For the new one, use the build command in `docs/HANDOFF.md` §8, step 3, on a fresh export, with the tag `pbs-app:latest`.
+   You must see three files: `.dump`, `.files.tar.gz` and `.env`. If one is missing or a `.partial` file is left, delete the `.partial` and find out why (often the disk is full) before you go on. Keep a copy away from this Mac; `.env` holds secrets, and without its `APP_SECRET` saved keys can't be read.
+4. **Build both images:** the old version to fall back to (no old image is left on this Mac), then the new one. For the new one, use `docs/HANDOFF.md` §8, steps 2 and 3 only, with the tag `pbs-app:latest`. **Skip its step 4:** it would overwrite the old version. Two images need about 6 GB of free disk space (an estimate).
    ```bash
    rm -rf /tmp/pbs-old && mkdir /tmp/pbs-old && git archive 4e13ca6 | tar -x -C /tmp/pbs-old
    docker build -t pbs-app:prev --build-arg NEXT_PUBLIC_COLLAB_URL=ws://127.0.0.1:1234 /tmp/pbs-old
    ```
 5. **Try the update on a copy.** `7.7-page-origins-mcp.sql` is the last file the live database already has; `--mark-through` only notes that. The list must show exactly these five: `7.8-general.sql`, `7.8-checks.sql`, `7.8-rls.sql`, `7.9-automations.sql`, `7.9-tables.sql`.
    ```bash
+   docker exec pbs-db-1 dropdb -U pbs --if-exists pbs_try
    docker exec pbs-db-1 createdb -U pbs pbs_try
    docker exec -i pbs-db-1 pg_restore -U pbs -d pbs_try --exit-on-error --single-transaction < "$B.dump"
    docker compose run --rm --no-deps -T web sh -ec '
      export DATABASE_URL="${DATABASE_URL%/pbs}/pbs_try"
      pnpm exec tsx scripts/migrate.ts --mark-through 7.7-page-origins-mcp.sql
      pnpm exec tsx scripts/migrate.ts --dry-run
-     pnpm exec tsx scripts/migrate.ts'
+     pnpm exec tsx scripts/migrate.ts' </dev/null
    docker exec pbs-db-1 dropdb -U pbs pbs_try
    ```
    An error here has not touched the live database. Stop, and start the old version again ("Going back" below, way 1).
 6. **Note what the live database already has, and look at the list again.** The same five files:
    ```bash
-   docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts --mark-through 7.7-page-origins-mcp.sql
-   docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts --dry-run
+   docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts --mark-through 7.7-page-origins-mcp.sql </dev/null
+   docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts --dry-run </dev/null
    ```
 7. **Apply them to the live database:**
    ```bash
-   docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts
+   docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts </dev/null
    ```
+   If this stops halfway, the files before the failed one stay applied, and that does no harm. Run the same command once more. If it fails again, use way 1 below and keep the message.
 8. **Only then start the app:**
    ```bash
    docker compose up -d --no-build web collab
@@ -90,19 +95,31 @@ The Hinglish speech model is optional: `bash scripts/setup-transcription.sh` add
 
 **Way 1: the old app, today's data.** Nothing is lost, and nothing has to be restored: 7.7 works on the updated database (its own database tests pass on it).
 ```bash
-docker tag pbs-app:latest pbs-app:broken
-docker tag pbs-app:prev pbs-app:latest
-docker compose up -d --no-build web collab
+docker tag pbs-app:prev pbs-app:latest && docker compose up -d --no-build web collab
 ```
 
-**Way 2: the old data as well.** Only if the data itself is damaged. **Everything written since the backup is lost.** Never restore over the updated database with `pg_restore --clean`: it fails half-way and leaves a mix of both versions. Set `B` to the backup's name from step 3, without the ending:
-```bash
-docker compose stop web collab
-docker exec pbs-db-1 dropdb -U pbs pbs
-docker exec pbs-db-1 createdb -U pbs pbs
-docker exec -i pbs-db-1 pg_restore -U pbs -d pbs --exit-on-error --single-transaction < "$B.dump"
-```
-Then the three commands of way 1. Files uploaded since the backup stay on the disk and do no harm.
+**Way 2: the old data as well.** Only if the data itself is damaged. **Everything written since the backup is lost.** The backup is first restored into a new database beside the live one. The live one is only set aside, under the name `pbs_broken`, once that has worked. Never use `pg_restore --clean` on the updated database: it fails halfway and leaves a mix of both versions.
+
+1. List the backups, and put the file you want into `F`, without quotes:
+   ```bash
+   ls -lh ~/.local/share/pbs/backups/
+   F=~/.local/share/pbs/backups/pbs-before-7.9-DATE-TIME.dump
+   ```
+2. Restore and swap. Each line runs only if the one before it worked:
+   ```bash
+   test -s "$F" &&
+     docker exec -i pbs-db-1 pg_restore -f /dev/null < "$F" &&
+     docker compose stop web collab &&
+     docker exec pbs-db-1 dropdb -U pbs --if-exists pbs_restored &&
+     docker exec pbs-db-1 createdb -U pbs pbs_restored &&
+     docker exec -i pbs-db-1 pg_restore -U pbs -d pbs_restored --exit-on-error --single-transaction < "$F" &&
+     docker exec pbs-db-1 psql -U pbs -d postgres -v ON_ERROR_STOP=1 --single-transaction -c 'alter database pbs rename to pbs_broken' -c 'alter database pbs_restored rename to pbs' &&
+     echo "The old data is back."
+   ```
+   Without the last line, the live data is still in place, unchanged. "is being accessed by other users" means a program is still connected to the database: close it and run this again.
+3. Start the old app with the command of way 1.
+
+`pbs_broken` stays until you delete it yourself. Files uploaded since the backup stay on the disk and do no harm.
 
 ### Pages left in the wrong home
 
