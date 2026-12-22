@@ -5,6 +5,8 @@
  * Google afterwards. Opened from the slash menu (openNewGoogleFile) or the Drive folder block's New menu (the dialog itself). The
  * server decides everything that matters; this draws the choice. A phone gets Dialog's bottom sheet.
  */
+import { useTranslations } from "next-intl";
+import { DetachedText } from "./app-text";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "@/components/ui/Button";
@@ -34,11 +36,9 @@ const SUFFIX: Record<NewKind, string> = { doc: "notes", sheet: "sheet", slides: 
 const TAKING_LONG_MS = 15_000;
 export const SAVE_OFF_HINT = "Allow saving to Drive";
 
-const MY_DRIVE_TIP = "Files in My Drive belong to you. If you leave the firm they may be lost. Pick a Shared drive to keep them with the team.";
-const SHARED_TIP = "This file will belong to the team's Shared drive.";
-const SHARING_TIP = "Who can open it is decided by this folder's sharing in Google.";
-
 export function NewGoogleFileDialog({ open, onOpenChange, pageId, initialKind = "doc", fixedFolder, api = REAL, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; pageId: string; initialKind?: NewKind; /** a folder block's open folder: no Change button */ fixedFolder?: { id: string; name: string }; api?: NewFileApi; onCreated: (c: Created) => void | Promise<void> }) {
+  const t = useTranslations("drive.newFile");
+  const tKind = useTranslations("drive.kind");
   const [ctx, setCtx] = useState<NewFileContext | null>(null);
   const [kind, setKind] = useState<NewKind>(initialKind);
   const [name, setName] = useState("");
@@ -81,9 +81,9 @@ export function NewGoogleFileDialog({ open, onOpenChange, pageId, initialKind = 
     if (!folder) return;
     setBusy(true);
     setError(null);
-    const t = setTimeout(() => setSlow(true), TAKING_LONG_MS);
+    const timer = setTimeout(() => setSlow(true), TAKING_LONG_MS);
     const r = await api.create({ pageId, kind, name, folderId: folder.id, folderName: folder.name });
-    clearTimeout(t);
+    clearTimeout(timer);
     if (!alive.current) return;
     setBusy(false);
     setSlow(false);
@@ -97,54 +97,54 @@ export function NewGoogleFileDialog({ open, onOpenChange, pageId, initialKind = 
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="New Google file"
+      title={t("title")}
       footer={
         <>
-          <Button variant="ghost" className="max-[767px]:h-11" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button className="max-[767px]:h-11" disabled={!ready} loading={busy} onClick={() => void create()}>{busy ? "Creating…" : "Create"}</Button>
+          <Button variant="ghost" className="max-[767px]:h-11" onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
+          <Button className="max-[767px]:h-11" disabled={!ready} loading={busy} onClick={() => void create()}>{busy ? t("creating") : t("create")}</Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        <div role="radiogroup" aria-label="Type" className="grid grid-cols-3 gap-2">
+        <div role="radiogroup" aria-label={t("type")} className="grid grid-cols-3 gap-2">
           {(Object.keys(KIND_LABEL) as NewKind[]).map((k) => {
             const tile = (
               <button key={k} type="button" role="radio" aria-checked={kind === k} disabled={off} onClick={() => setKind(k)} className={cx("btn flex min-h-11 flex-col items-center justify-center gap-1 rounded-md border px-2 py-3 text-sm disabled:cursor-not-allowed disabled:opacity-50", kind === k ? "border-accent bg-hover text-ink" : "border-line text-ink-2 hover:bg-hover")}>
                 <ServiceLogo id="google_drive" size={20} decorative />
-                {KIND_LABEL[k]}
+                {tKind(k)}
               </button>
             );
-            return off ? <DisabledReason key={k} reason={SAVE_OFF_HINT}>{tile}</DisabledReason> : tile;
+            return off ? <DisabledReason key={k} reason={t("allowSaving")}>{tile}</DisabledReason> : tile;
           })}
         </div>
-        <Field label="Name">{(p) => <Input {...p} value={name} maxLength={255} onChange={(e) => (setEdited(true), setName(e.target.value))} />}</Field>
+        <Field label={t("name")}>{(p) => <Input {...p} value={name} maxLength={255} onChange={(e) => (setEdited(true), setName(e.target.value))} />}</Field>
         <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium text-ink-2">Folder</span>
+          <span className="text-sm font-medium text-ink-2">{t("folder")}</span>
           <div className="flex min-h-11 items-center gap-2 rounded-sm border border-line px-2.5 min-[768px]:min-h-9">
-            <Tooltip content={SHARING_TIP}><span className="min-w-0 flex-1 truncate text-sm text-ink">{folder?.name ?? "No folder chosen"}</span></Tooltip>
-            {fixedFolder ? null : <Button size="sm" variant="ghost" className="max-[767px]:h-11" disabled={off} onClick={() => setPicking(true)}>{folder ? "Change" : "Choose"}</Button>}
+            <Tooltip content={t("sharingTip")}><span className="min-w-0 flex-1 truncate text-sm text-ink">{folder?.name ?? t("noFolder")}</span></Tooltip>
+            {fixedFolder ? null : <Button size="sm" variant="ghost" className="max-[767px]:h-11" disabled={off} onClick={() => setPicking(true)}>{folder ? t("change") : t("choose")}</Button>}
           </div>
           {where ? (
-            <Tooltip content={where === "mine" ? MY_DRIVE_TIP : SHARED_TIP}>
+            <Tooltip content={where === "mine" ? t("myDriveTip") : t("sharedTip")}>
               <span tabIndex={0} className={cx("w-fit text-xs", mismatch ? "text-danger-ink" : "text-ink-3")}>
-                {where === "mine" ? (mismatch ? "My Drive, not the team's Shared drive" : "My Drive") : mismatch ? "A Shared drive, not the team's My Drive folder" : "Shared drive"}
+                {where === "mine" ? (mismatch ? t("myDriveMismatch") : t("myDrive")) : mismatch ? t("sharedMismatch") : t("shared")}
               </span>
             </Tooltip>
           ) : null}
         </div>
         <div className="flex items-center justify-between gap-3">
-          <span className="text-sm text-ink-2">Show on page as</span>
-          <Segmented className="max-[767px]:*:h-11" label="Show on page as" value={display} onChange={setDisplay} options={[{ value: "card", label: "Card" }, { value: "preview", label: "Preview" }]} />
+          <span className="text-sm text-ink-2">{t("showAs")}</span>
+          <Segmented className="max-[767px]:*:h-11" label={t("showAs")} value={display} onChange={setDisplay} options={[{ value: "card", label: t("card") }, { value: "preview", label: t("preview") }]} />
         </div>
         <label className="flex min-h-11 items-center gap-2 text-sm text-ink min-[768px]:min-h-6">
-          <input type="checkbox" className={checkClass} checked={openAfter} onChange={(e) => setOpenAfter(e.target.checked)} /> Open it in Google after creating
+          <input type="checkbox" className={checkClass} checked={openAfter} onChange={(e) => setOpenAfter(e.target.checked)} /> {t("openAfter")}
         </label>
-        {slow ? <p role="status" className="text-sm text-ink-2">Google is taking long. Check the folder before you try again</p> : null}
+        {slow ? <p role="status" className="text-sm text-ink-2">{t("slow")}</p> : null}
         {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
       </div>
       {picking ? (
         <Suspense fallback={null}>
-          <DrivePicker open onOpenChange={setPicking} mode="folder" title="Choose a folder" pageId={pageId} onPick={(p) => setFolder({ id: p.id, name: p.name, shared: !!p.driveId })} />
+          <DrivePicker open onOpenChange={setPicking} mode="folder" title={t("chooseFolder")} pageId={pageId} onPick={(p) => setFolder({ id: p.id, name: p.name, shared: !!p.driveId })} />
         </Suspense>
       ) : null}
     </Dialog>
@@ -158,9 +158,11 @@ export function openNewGoogleFile(o: { pageId: string; kind: NewKind; onCreated:
   const root = createRoot(host);
   const close = () => setTimeout(() => (root.unmount(), host.remove()), 0);
   root.render(
-    <TooltipProvider>
-      <NewGoogleFileDialog open onOpenChange={(v) => !v && close()} pageId={o.pageId} initialKind={o.kind} onCreated={o.onCreated} />
-    </TooltipProvider>,
+    <DetachedText>
+      <TooltipProvider>
+        <NewGoogleFileDialog open onOpenChange={(v) => !v && close()} pageId={o.pageId} initialKind={o.kind} onCreated={o.onCreated} />
+      </TooltipProvider>
+    </DetachedText>,
   );
 }
 
