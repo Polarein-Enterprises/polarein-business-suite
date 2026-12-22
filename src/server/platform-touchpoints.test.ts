@@ -14,13 +14,15 @@ import { test } from "node:test";
 
 export const TOUCHPOINTS: Record<string, string> = {
   "src/server/session.ts": "phase 9a: one branch for the API actor override (getSignedInUser reads withActor first)",
+  "src/components/shell/CommandPalette.tsx": "phase 4: body matches (searchQuick) below the unchanged title results, and Show all results to /search",
+  "src/server/relations.ts": "phase 9b: attachFormOrigins also labels rows an API token made (page_origins source 'api'), via getApiAttribution",
 };
 
 /** Repo-relative paths, no extension, that belong to 7.7. */
 export const SEVEN_SEVEN: RegExp[] = [
   /^src\/lib\/(search|notify|net|api|mcp)\//,
   /^src\/server\/(search|net|api|mcp|notify)\//,
-  /^src\/server\/(notify|follow-actions|push-actions|notification-prefs-actions|mail-transport-shared|platform-settings|inbox-actions)$/,
+  /^src\/server\/(notify|search-actions|follow-actions|push-actions|notification-prefs-actions|mail-transport-shared|platform-settings|inbox-actions|api-token-actions|mcp-grant-actions)$/,
   /^server\/(search-index|notify-events|notify-comments|push-send|email-send|api-purge|webhooks-deliver)$/,
   /^src\/components\/(search|settings\/api)\//,
   /^src\/components\/settings\/(McpGrants|ConnectorPanel|PushDevices)$/,

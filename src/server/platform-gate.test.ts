@@ -16,7 +16,7 @@ import { test } from "node:test";
 const SEVEN_SEVEN = [
   /^src\/lib\/(search|notify|net|api|mcp)\//,
   /^src\/server\/(search|net|api|mcp|notify)\//,
-  /^src\/server\/(notify|follow-actions|push-actions|notification-prefs-actions|mail-transport-shared|platform-settings|inbox-actions)$/,
+  /^src\/server\/(notify|search-actions|follow-actions|push-actions|notification-prefs-actions|mail-transport-shared|platform-settings|inbox-actions|api-token-actions|mcp-grant-actions)$/,
   /^server\/(search-index|notify-events|notify-comments|push-send|email-send|api-purge|webhooks-deliver)$/,
   /^src\/components\/(search|settings\/api)\//,
   /^src\/components\/settings\/(McpGrants|ConnectorPanel|PushDevices)$/,
@@ -44,7 +44,8 @@ export function isUseServer(src: string) {
 export const ungated = (src: string) => exportedFunctions(src).filter((f) => !GATES.test(f.body)).map((f) => f.name);
 /** Imports that tie a file to the browser session. */
 export const sessionImports = (src: string) =>
-  [...src.matchAll(/(?:from\s+|import\s*\(\s*|require\s*\(\s*)["']([^"']+)["']/g)].map((m) => m[1]).filter((s) => /(^|\/)session(-actions)?$/.test(s) || s === "next/headers" || /^\.{1,2}\/.*\bcookies\b/.test(s));
+  // A type-only import carries no runtime session access.
+  [...src.replace(/^\s*import\s+type\b.*$/gm, "").matchAll(/(?:from\s+|import\s*\(\s*|require\s*\(\s*)["']([^"']+)["']/g)].map((m) => m[1]).filter((s) => /(^|\/)session(-actions)?$/.test(s) || s === "next/headers" || /^\.{1,2}\/.*\bcookies\b/.test(s));
 const usesGetCurrentUser = (src: string) => /\b(getCurrentUser|getSignedInUser|cookies)\b/.test(src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ""));
 
 function walk(dir: string, out: string[] = []) {
