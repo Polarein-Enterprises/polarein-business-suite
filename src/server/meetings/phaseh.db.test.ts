@@ -4,6 +4,7 @@
  * file and the hourly email limit, AI tie-breaking of action-item routing. Skipped without DATABASE_URL; run:
  * pnpm tsx --env-file=.env --test src/server/meetings/phaseh.db.test.ts
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
@@ -190,7 +191,7 @@ test("phase H: Microsoft per person, Meet space, invitations, AI routing tie-bre
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
     await db.execute(sql`delete from meeting_jobs where payload->>'meetingId' in (select id::text from meetings where workspace_id = ${ws.id})`);
     await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
-    await db.execute(sql`delete from audit_log where workspace_id = ${ws.id}`);
+    await purgeAuditLog(db, [ws.id]);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
     await db.execute(sql`delete from meeting_templates where workspace_id = ${ws.id}`);

@@ -3,6 +3,7 @@
  * connection expired) and the guest gate. Google is a stub fetch. Skipped without DATABASE_URL; run:
  *   pnpm exec tsx --env-file=.env --test src/server/calendar/google.db.test.ts
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { eq } from "drizzle-orm";
@@ -57,7 +58,7 @@ test("calendarFetch refreshes an expired token, marks the connection on 401; gue
     assert.throws(() => requireCalendarUser(guest), (e: unknown) => (e as { code?: string }).code === "FORBIDDEN");
   } finally {
     await db.delete(userConnections).where(eq(userConnections.workspaceId, ws.id));
-    await db.delete(schema.auditLog).where(eq(schema.auditLog.workspaceId, ws.id));
+    await purgeAuditLog(db, [ws.id]);
     await db.delete(schema.integrationCredentials).where(eq(schema.integrationCredentials.workspaceId, ws.id));
     await db.delete(users).where(eq(users.workspaceId, ws.id));
     await db.delete(workspaces).where(eq(workspaces.id, ws.id));

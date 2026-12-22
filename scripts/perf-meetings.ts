@@ -2,6 +2,7 @@
  * 7.3 perf check: 5,000 meetings in a scratch workspace "ZZ perf-…" (own users, @example.com), timings printed, everything deleted.
  *   pnpm tsx --env-file=.env scripts/perf-meetings.ts          (N=5000 by default)
  */
+import { purgeAuditLog } from "../src/server/test-support/purge-audit";
 import { eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "../src/server/db";
 import { getMeeting, listMeetings, searchMeetings } from "../src/server/meetings/service";
@@ -59,7 +60,7 @@ try {
 } finally {
   await db.execute(sql`delete from meeting_jobs where payload->>'meetingId' in (select id::text from meetings where workspace_id = ${ws.id})`);
   await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
-  await db.execute(sql`delete from audit_log where workspace_id = ${ws.id}`);
+  await purgeAuditLog(db, [ws.id]);
   await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
   await db.execute(sql`delete from meeting_templates where workspace_id = ${ws.id}`);
   await db.execute(sql`delete from teamspaces where workspace_id = ${ws.id}`);

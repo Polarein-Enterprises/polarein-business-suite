@@ -3,6 +3,7 @@
  * pnpm exec tsx --env-file=.env --test src/server/authz-hardening.db.test.ts). Own workspaces "ZZ authz", deleted at the end.
  * Each block is an attack that used to work and the legitimate path beside it. Same stubbing as sharing-review.db.test.ts.
  */
+import { purgeAuditLog } from "./test-support/purge-audit";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
@@ -227,7 +228,7 @@ test("authz hardening: guests in teamspaces, removed people, restricted titles, 
       await db.delete(pages).where(eq(pages.workspaceId, ws.id));
     }
     await db.delete(notifications).where(eq(notifications.workspaceId, ws.id));
-    await db.delete(auditLog).where(eq(auditLog.workspaceId, ws.id));
+    await purgeAuditLog(db, [ws.id]);
     await db.delete(files).where(eq(files.workspaceId, ws.id));
     await db.delete(pageTemplates).where(eq(pageTemplates.workspaceId, ws.id));
     if (tsIds.length) await db.delete(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds));

@@ -6,6 +6,7 @@
  * macOS `say`, ffmpeg or the sherpa models. Run:
  *   pnpm exec tsx --env-file=.env --test src/server/meetings/diarize.db.test.ts
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -135,7 +136,7 @@ test("a mic recording of two people is separated into two speakers at finalize",
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
     await db.execute(sql`delete from meeting_jobs where payload->>'recordingId' in (select r.id::text from recordings r join meetings m on m.id = r.meeting_id where m.workspace_id = ${ws.id}) or payload->>'meetingId' in (select id::text from meetings where workspace_id = ${ws.id})`);
     await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
-    await db.execute(sql`delete from audit_log where workspace_id = ${ws.id}`);
+    await purgeAuditLog(db, [ws.id]);
     await db.execute(sql`delete from voice_profiles where workspace_id = ${ws.id}`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);

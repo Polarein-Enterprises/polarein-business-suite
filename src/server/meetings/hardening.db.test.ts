@@ -3,6 +3,7 @@
  * nothing, through every service entry the actions and /api/meetings routes use. Skipped without DATABASE_URL; run with
  * pnpm tsx --env-file=.env --test src/server/meetings/hardening.db.test.ts.
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -77,7 +78,7 @@ test("guest and outsider views never leak hidden parts and can't change anything
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
     await db.execute(sql`delete from meeting_jobs where payload->>'meetingId' in (select id::text from meetings where workspace_id = ${ws.id})`);
     await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
-    await db.execute(sql`delete from audit_log where workspace_id = ${ws.id}`);
+    await purgeAuditLog(db, [ws.id]);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
     if (ids.length) await db.delete(users).where(inArray(users.id, ids));

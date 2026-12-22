@@ -3,6 +3,7 @@
  * possible types it can store"): one table with a column of every type PBS offers, each cell filled with a valid value, read back.
  * pnpm exec tsx --env-file=.env --test src/server/field-types.db.test.ts (skipped without DATABASE_URL). Own workspace, deleted at the end.
  */
+import { purgeAuditLog } from "./test-support/purge-audit";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
@@ -110,7 +111,7 @@ test("a column of every field type can be added, filled with a valid value, and 
       await db.delete(databaseProps).where(inArray(databaseProps.databasePageId, pageIds));
       await db.delete(pages).where(eq(pages.workspaceId, ws.id));
     }
-    await db.delete(auditLog).where(eq(auditLog.workspaceId, ws.id));
+    await purgeAuditLog(db, [ws.id]);
     await db.delete(users).where(eq(users.workspaceId, ws.id));
     await db.delete(workspaces).where(eq(workspaces.id, ws.id));
   }

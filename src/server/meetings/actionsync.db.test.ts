@@ -5,6 +5,7 @@
  * No real API (a local fake answers the model call) and no real collab server (a throwaway one on a free port).
  * Skipped without DATABASE_URL; run with pnpm tsx --env-file=.env --test src/server/meetings/actionsync.db.test.ts.
  */
+import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -185,7 +186,7 @@ test("notes: shared action list, regenerate keeps ticks, chips only for known pe
     await collab?.destroy();
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
     await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
-    await db.execute(sql`delete from audit_log where workspace_id = ${ws.id}`);
+    await purgeAuditLog(db, [ws.id]);
     await db.execute(sql`delete from meeting_action_items where meeting_id in (select id from meetings where workspace_id = ${ws.id})`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);

@@ -13,6 +13,7 @@
  *     part (queue, prompt building, parsing, saving, writing the notes page). The real model's time is NOT in it.
  * Never calls Anthropic or any other external service (the Claude URL is a local server on 127.0.0.1).
  */
+import { purgeAuditLog } from "../src/server/test-support/purge-audit";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -165,7 +166,7 @@ try {
   const w = ws.id;
   await db.execute(sql`delete from meeting_jobs where payload->>'meetingId' in (select id::text from meetings where workspace_id = ${w})`);
   await db.execute(sql`delete from notifications where workspace_id = ${w}`);
-  await db.execute(sql`delete from audit_log where workspace_id = ${w}`);
+  await purgeAuditLog(db, [w]);
   await db.execute(sql`delete from page_docs where page_id in (select id from pages where workspace_id = ${w})`);
   await db.execute(sql`delete from pages where workspace_id = ${w} and parent_id is not null`);
   await db.execute(sql`delete from pages where workspace_id = ${w}`);

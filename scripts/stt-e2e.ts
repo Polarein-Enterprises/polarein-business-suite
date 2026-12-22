@@ -4,6 +4,7 @@
 // <audio dir> holds en.wav (Samantha/Daniel in turns), hi.wav, hx.wav (+ <name>.ref.txt) and enroll.wav (Samantha, other text).
 // Upload clips go into the real workspace as "ZZ whisper e2e ..." meetings (then trashed). Live + voice profile run in a
 // scratch workspace (own users) that is deleted at the end. Prints the numbers for the report as JSON.
+import { purgeAuditLog } from "../src/server/test-support/purge-audit";
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -197,9 +198,9 @@ async function phaseLive() {
     await sleep(1500);
     await db.execute(sql`delete from meeting_jobs where payload->>'recordingId' in (select r.id::text from recordings r join meetings m on m.id = r.meeting_id where m.workspace_id = ${ws.id}) or payload->>'meetingId' in (select id::text from meetings where workspace_id = ${ws.id}) or payload->>'summaryId' in (select s.id::text from meeting_summaries s join meetings m on m.id = s.meeting_id where m.workspace_id = ${ws.id}) or payload->>'profileId' in (select id::text from voice_profiles where workspace_id = ${ws.id})`);
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
+    await purgeAuditLog(db, [ws.id]);
     for (const q of [
       sql`delete from notifications where workspace_id = ${ws.id}`,
-      sql`delete from audit_log where workspace_id = ${ws.id}`,
       sql`delete from meeting_action_items where meeting_id in (select id from meetings where workspace_id = ${ws.id})`,
       sql`update meeting_templates set default_task_target_id = null where workspace_id = ${ws.id}`,
       sql`delete from meeting_task_targets where workspace_id = ${ws.id}`,

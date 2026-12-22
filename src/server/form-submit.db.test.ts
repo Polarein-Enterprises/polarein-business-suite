@@ -3,6 +3,7 @@
  * pnpm exec tsx --env-file=.env --test src/server/form-submit.db.test.ts). submitForm opens its own transactions, so
  * this test writes ZZ rows into a throw-away workspace and deletes it at the end. No mail is sent.
  */
+import { purgeAuditLog } from "./test-support/purge-audit";
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -209,7 +210,7 @@ test("against the database: forms per the PRD", { skip }, async () => {
   } finally {
     const tables = await db.select({ id: pages.id }).from(pages).where(eq(pages.workspaceId, ws.id));
     await db.delete(files).where(eq(files.workspaceId, ws.id));
-    await db.delete(schema.auditLog).where(eq(schema.auditLog.workspaceId, ws.id));
+    await purgeAuditLog(db, [ws.id]);
     await db.delete(notifications).where(eq(notifications.workspaceId, ws.id));
     await db.delete(pages).where(inArray(pages.id, tables.map((t) => t.id))).catch(() => {});
     await db.delete(pages).where(eq(pages.workspaceId, ws.id));

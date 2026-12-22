@@ -4,6 +4,7 @@
  *   pnpm exec tsx --env-file=.env scripts/perf-calendar.ts
  * PRD target: 800 events + 3 sources under 500 ms.
  */
+import { purgeAuditLog } from "../src/server/test-support/purge-audit";
 import { eq, sql } from "drizzle-orm";
 import { fixture } from "../src/server/calendar/_fixture";
 
@@ -95,7 +96,7 @@ try {
     await db.execute(sql`delete from calendar_events where workspace_id = ${w}`);
     await db.execute(sql`delete from google_calendars where workspace_id = ${w}`);
     await db.execute(sql`delete from user_connections where workspace_id = ${w}`);
-    await db.execute(sql`delete from audit_log where workspace_id = ${w}`);
+    await purgeAuditLog(db, [w]);
     await f.cleanup();
   } catch (e) {
     console.error("cleanup failed", e);
