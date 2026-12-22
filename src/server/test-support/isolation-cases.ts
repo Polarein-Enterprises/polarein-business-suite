@@ -95,7 +95,7 @@ export const ACTION_CASES: Record<string, Case> = {
     createWorkspace: c(() => [`ZZ made ${Math.random()}`], { noControl: "creates an organisation the manifest purge does not know about" }),
   }),
   ...server("button-actions", {
-    runButtonActions: c((o) => [{ actions: [{ type: "edit_rows", rowIds: [o.row], values: { [o.pText]: "by button" } }], rowId: o.row, databaseId: o.db, today: day }]),
+    runButtonActions: c((o) => [{ actions: [{ type: "edit_rows", rowIds: [o.row], values: { [o.pText]: "by button", [o.pPerson]: [o.member] } }, { type: "add_row", databaseId: o.db, title: "ZZ button row", values: { [o.pPerson]: [o.member] } }], rowId: o.row, databaseId: o.db, today: day }]),
   }),
   ...server("calendar-actions", {
     getCalendarSetupAction: none,

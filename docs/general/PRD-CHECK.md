@@ -61,6 +61,7 @@ Defaults from `docs/spec/7.8-build-plan.md` §9, one line each. Aman's answers a
 ## Known limits
 
 - An overdue invitation for someone who already has an account in another organisation on the same server is marked accepted. This can hint that the account exists.
+- Someone who types another organisation's random id into a request can still have it stored in their own data in six places (`KNOWN_LEAKS` in `src/server/isolation.db.test.ts`): three table view filters, two home layouts, one audit line. Nothing of the other organisation is read or changed.
 - About ten large stalled uploads can hold the public upload allowance for a while.
 - The owner's export notice reuses the notification kind `client_invited`.
 - Email-link sign-in from an invitation ends on Home (which opens the welcome when it is due), not on the invitation page.
