@@ -41,3 +41,12 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Audio is deleted only after a successful transcription.** A failed one keeps it and offers Try again. This is how rule 15 ("deleted once transcription finishes") is read.
 - **Old stuck meetings:** after the update, meetings that have hung in "processing" for over an hour and still have a recording are marked failed with Try again. Nothing is deleted. This also reaches the old stuck meetings that were waiting for Aman's decision.
 - **Repeating events** go out as repeating invitations; moving one tells the guests; removed guests get a cancellation. These mails go only when "Email invitations" is chosen, as before.
+
+## Fixes to 7.2 (22 and 23 Dec 2026)
+
+- **Who can add columns and views:** the PRD says "full access". Today everyone who can edit a table can, and ordinary members only have edit. Following the PRD would take that away from them, against rule 2 (never remove). Kept as it is. **For Aman to decide.**
+- **Row numbers are never used again,** also after a permanent delete.
+- **A copied table without its related table** keeps the linked titles as text; its rollups become plain values.
+- **New rows in a filtered view** take the values the filter asks for, and Board and Calendar "New" use the default row template.
+- **Move to table** drops links between rows and shows what will be lost first; it is refused when the source has a field the person can't see.
+- **Sub-items** go at most 5 levels deep.
