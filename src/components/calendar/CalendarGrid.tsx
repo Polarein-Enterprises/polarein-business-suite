@@ -2,7 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { formatDate } from "@/lib/format";
-import { useCalendarLocale } from "./formats";
+import { gridClock, slotMinutes, useCalendarLocale } from "./formats";
 import FullCalendar, { type CalendarController, type DateSelectInfo, type EventDropInfo, type EventClickInfo, type DatesSetInfo, type EventInput } from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/react/daygrid";
 import interactionPlugin from "@fullcalendar/react/interaction";
@@ -74,16 +74,6 @@ export type CalendarGridProps = {
   onExternalDrop?: (d: { el: HTMLElement; dateStr: string; allDay: boolean }) => void;
 };
 
-/** "10 AM" from the grid's slot label as minutes since midnight, or null. */
-const slotMinutes = (text: string) => {
-  const m = /^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)$/i.exec(text.trim());
-  return m ? ((+m[1] % 12) + (m[3].toUpperCase() === "PM" ? 12 : 0)) * 60 + +(m[2] ?? 0) : null;
-};
-const hm12 = (time: string) => {
-  const h = +time.slice(0, 2);
-  return `${h % 12 || 12}${time.slice(2) === ":00" ? "" : time.slice(2)} ${h < 12 ? "AM" : "PM"}`;
-};
-
 /** A day cell's date as "2026-12-21". The grid hands it over as local midnight, so toISOString() would give the day before east of UTC. */
 const dayOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -118,6 +108,7 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
   const wrap = useRef<HTMLDivElement>(null);
   const t = useTranslations("calendar.grid");
   const loc = useCalendarLocale();
+  const clock = gridClock(loc);
   // Faint "+" at the half hour under the pointer on an empty stretch of a day column. It only shows; the click is the grid's own select.
   const [plus, setPlus] = useState<{ x: number; y: number } | null>(null);
   const hover = (e: React.MouseEvent) => {
@@ -239,8 +230,8 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
       slotMinHeight={48}
       slotEventOverlap={false}
       scrollTime="07:30:00"
-      eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-      slotHeaderFormat={{ hour: "numeric", hour12: true }}
+      eventTimeFormat={clock.eventTimeFormat}
+      slotHeaderFormat={clock.slotHeaderFormat}
       dayHeaderFormat={{ weekday: "short" }}
       views={{ timeGrid: { dayHeaderFormat: { weekday: "short", day: "numeric" } }, timeGridWeek: { titleFormat: { year: "numeric", month: "long", day: "numeric" } }, dayGridWeek: { titleFormat: { year: "numeric", month: "long", day: "numeric" } }, listWeek: { titleFormat: { year: "numeric", month: "long", day: "numeric" } } }}
       // Structure and look: class names only, styled in calendar.css.
@@ -283,11 +274,11 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
         const label = text.replace(/(\d)(AM|PM)/i, "$1 $2");
         const min = secondZone && refDate ? slotMinutes(label) : null;
         // The day ends at 12 AM as it starts: the last hour (11 PM) also labels the grid's bottom line.
-        if (min === null || !secondZone || !refDate) return /^11 PM$/i.test(label) ? <>{label}<span className="pbs-cal-slothead-end">12 AM</span></> : label;
+        if (min === null || !secondZone || !refDate) return /^(11 PM|23:00)$/i.test(label) ? <>{label}<span className="pbs-cal-slothead-end">{loc.timeFormat === "24h" ? "00:00" : "12 AM"}</span></> : label;
         const at = zonedToUtc(`${refDate}T${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`, timeZone);
         return (
           <span className="pbs-cal-2zone">
-            <span className="pbs-cal-2zone-b">{at ? hm12(wallIn(at, secondZone).time) : ""}</span>
+            <span className="pbs-cal-2zone-b">{at ? clock.zoneHour(wallIn(at, secondZone).time) : ""}</span>
             <span>{label}</span>
           </span>
         );
