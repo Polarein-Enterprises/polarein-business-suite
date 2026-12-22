@@ -35,10 +35,10 @@ const { invitations, invitationTeamspaces, users, workspaces, teamspaces, teamsp
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
-async function act<T extends object>(fn: () => Promise<T>): Promise<Result<T>> {
+async function act<T extends object>(fn: () => Promise<T>, refresh = true): Promise<Result<T>> {
   try {
     const out = await fn();
-    revalidatePath("/", "layout");
+    if (refresh) revalidatePath("/", "layout");
     return { ok: true, ...out };
   } catch (e) {
     if (e instanceof AppError || e instanceof OrgRefusal) return { ok: false, error: e.message };
@@ -220,7 +220,7 @@ export async function listInvitations(filter: InvitationStatus | "all" = "all"):
         emailStatus: inv.emailStatus,
       })),
     };
-  });
+  }, false);
 }
 
 /** The row, locked, in my organisation. Only an owner touches an owner's invitation. */

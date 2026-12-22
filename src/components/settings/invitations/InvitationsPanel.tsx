@@ -1,8 +1,8 @@
 "use client";
 
 /*
- * 7.8 GP-6/GP-7: the invitations list with its filters and row actions. Loaded from the browser: listInvitations is a
- * server action (it revalidates), so it can't be called while the page renders.
+ * 7.8 GP-6/GP-7: the invitations list with its filters and row actions. Loaded from the browser and reloaded after
+ * each action.
  */
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState, useTransition } from "react";
@@ -63,7 +63,6 @@ export function InvitationsPanel({ meRole, options, presetTeamspaceIds, emailOn,
       setLoadError("failed");
     }
   }, []);
-  // Once, and nothing the page passes down: listInvitations refreshes the route, so a changing dependency would loop.
   useEffect(() => void load(), [load]);
 
   const act = (fn: () => Promise<void>) => {
