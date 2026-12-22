@@ -350,6 +350,13 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     icon: <ServiceLogo id="google_drive" size={16} decorative />,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "drive_file" }),
   });
+  add("Basic blocks", {
+    title: "Google Drive folder",
+    subtext: "A live list of a folder in Google Drive",
+    aliases: ["drive folder", "google drive folder", "gdrive folder", "folder"],
+    icon: <ServiceLogo id="google_drive" size={16} decorative />,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "drive_folder" }),
+  });
   add("Advanced", {
     title: "Breadcrumb",
     subtext: "The path to this page",

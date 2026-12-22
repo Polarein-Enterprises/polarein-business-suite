@@ -54,7 +54,8 @@ export function PastePrompt({ editor, pasted, onDone }: { editor: PageEditor; pa
     if (!block || !google || !pageId) return onDone();
     const r = await linkDriveFile({ pageId, driveFileId: google.id });
     if (!r.ok) return setDriveError(r.error);
-    const driveBlock = { type: "drive_file" as const, props: { linkId: r.data.linkId, name: r.data.card.name } };
+    const props = { linkId: r.data.linkId, name: r.data.card.name };
+    const driveBlock = google.kind === "folder" ? { type: "drive_folder" as const, props } : { type: "drive_file" as const, props };
     const text = Array.isArray(block.content) ? block.content.map((c) => ("text" in c ? c.text : c.type === "link" ? c.content.map((t) => t.text).join("") : "")).join("").trim() : "";
     if (text === pasted.url) editor.replaceBlocks([block], [driveBlock]);
     else editor.insertBlocks([driveBlock], block, "after");
@@ -77,9 +78,9 @@ export function PastePrompt({ editor, pasted, onDone }: { editor: PageEditor; pa
           {embed ? `Embed ${embed.provider}` : "Create bookmark"}
         </button>
       )}
-      {google?.kind === "file" && pageId ? (
+      {google && pageId ? (
         <button type="button" role="menuitem" onClick={() => void linkDrive()}>
-          {driveError ?? "Link Drive file"}
+          {driveError ?? (google.kind === "folder" ? "Link Drive folder" : "Link Drive file")}
         </button>
       ) : null}
       <button type="button" role="menuitem" onClick={() => (mentionLink(editor, pasted), onDone())}>

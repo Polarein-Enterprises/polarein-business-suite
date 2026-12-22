@@ -8,6 +8,7 @@ import type { DriveCard, DriveItem, DriveListing, DriveRoots } from "@/lib/drive
 import { driveAction, ctxOf, type DriveResult } from "./google/drive-action";
 import { requirePage } from "./pages";
 import { linkDriveItem, requestDriveAccess, resolveDriveLinks, type AccessRequestResult } from "./google/drive-links";
+import { listFolderBlockItems, type FolderBlockResult } from "./google/drive-folder-block";
 import { createDriveFolder, getDriveAncestors, listDriveFolder, listDriveRoots, rememberRecentFolder, searchDrive } from "./google/drive-list";
 
 const id = z.string().regex(/^(?:[A-Za-z0-9_-]{1,100}|shared)$/, "That folder isn't valid.");
@@ -68,4 +69,13 @@ export async function requestAccess(input: { pageId: string; linkId: string; mes
     const i = z.object({ pageId: uuid, linkId: uuid, message: z.string().max(300).nullish() }).parse(input);
     return requestDriveAccess(u, i.pageId, i.linkId, i.message ?? null);
   });
+}
+
+/* Drive folder block (GW-8) ---------------------------------------------------------------------------------- */
+
+/** One page of the folder linked by a `drive_folder` block (or of a subfolder inside it), as this viewer. Clients get the name only. */
+export async function listFolderBlock(input: { linkId: string; subfolderId?: string | null; cursor?: string | null; sort?: "name" | "modified"; fresh?: boolean }): Promise<DriveResult<FolderBlockResult>> {
+  const i = z.object({ linkId: uuid, subfolderId: id.nullish(), cursor: z.string().max(500).nullish(), sort: z.enum(["name", "modified"]).default("name"), fresh: z.boolean().default(false) }).safeParse(input);
+  if (!i.success) return { ok: false, error: "That folder isn't valid.", code: "VALIDATION" };
+  return driveAction((u) => listFolderBlockItems(u, i.data.linkId, i.data), { guests: true });
 }
