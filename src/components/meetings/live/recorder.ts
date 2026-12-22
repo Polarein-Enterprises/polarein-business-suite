@@ -10,7 +10,7 @@
  */
 import { recordedMs } from "@/lib/meetings/transcript";
 import { reportGap, streamToken } from "@/server/meeting-actions";
-import { fitsLocalCap } from "@/lib/meetings/capture-rules";
+import { fitsLocalCap, mayDeleteLocal } from "@/lib/meetings/capture-rules";
 import { realtimeBase, type CaptureHandle } from "./capture";
 import { sendPiece } from "./chunk-upload";
 import { deletePiece, listPieces, putPiece, usedBytes } from "./safety-store";
@@ -283,7 +283,8 @@ export class LiveRecorder {
     this.sock?.send(JSON.stringify({ type: "resume" }));
   }
 
-  /** Flushes the last pieces (waits up to 8 s for them to upload), tells the gateway, and releases the devices. */
+  /** Flushes the last pieces (waits up to 8 s for them to upload), tells the gateway, and releases the devices.
+   *  Pieces still unsent keep uploading; `allSent` resolves when they are in. */
   async stop() {
     if (this.stopped) return;
     this.sock?.send(JSON.stringify({ type: "stop" }));
@@ -293,7 +294,11 @@ export class LiveRecorder {
     const until = Date.now() + 8000;
     while ((this.queue.length || this.uploading) && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
     this.dispose();
-    return { unsent: this.queue.length };
+    const allSent = new Promise<void>((done) => {
+      const check = () => (this.queue.length || this.uploading ? setTimeout(check, 1000) : done());
+      check();
+    });
+    return { unsent: this.queue.length, allSent };
   }
 
   /** Leaves without stopping the meeting (navigating away); the server's stale check ends it if nobody resumes. */
@@ -340,8 +345,9 @@ export class LiveRecorder {
       const p = this.queue[0];
       const verdict = await sendPiece(this.recordingId, p);
       if (verdict !== "retry") {
-        this.queue.shift(); // stored on the server, or refused for good (recording closed): retrying can't help
-        if (p.stored) {
+        this.queue.shift(); // stored on the server, or refused (recording closed): retrying can't help
+        // Refused pieces stay on this device: the only copy of that audio is never thrown away.
+        if (p.stored && mayDeleteLocal(verdict)) {
           await deletePiece({ recordingId: this.recordingId, channel: p.channel, seq: p.seq });
           this.localBytes -= p.blob.size;
         }

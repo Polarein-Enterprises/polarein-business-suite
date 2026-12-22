@@ -78,6 +78,8 @@ async function claim(): Promise<Job | null> {
   return [...rows][0] ?? null;
 }
 
+const AUDIO_JOBS = new Set(["finalize", "repair_gaps", "transcribe_upload"]);
+
 async function finish(job: Job, error?: unknown) {
   if (!error) return db.execute(sql`update meeting_jobs set status = 'done', last_error = null, updated_at = now() where id = ${job.id}`);
   if (error instanceof RetryLater) {
@@ -89,6 +91,13 @@ async function finish(job: Job, error?: unknown) {
   const done = job.attempts + 1 >= 3;
   await db.execute(sql`update meeting_jobs set status = ${done ? "failed" : "queued"}, attempts = attempts + 1, last_error = ${msg},
     run_at = now() + make_interval(secs => ${(BACKOFF[job.attempts] ?? 900_000) / 1000}), updated_at = now() where id = ${job.id}`);
+  // Out of tries on the audio itself: say so on the meeting instead of leaving it "processing" forever.
+  if (done && AUDIO_JOBS.has(job.kind)) {
+    const { giveUp } = await import("../src/server/meetings/jobs");
+    const fail = () => giveUp(String(job.payload.recordingId), "The recording couldn't be processed. The audio is kept, so you can try again.");
+    const workspaceId = rlsOn() ? await workspaceOf(job) : null;
+    await (workspaceId ? withWorkspace(workspaceId, fail) : fail());
+  }
 }
 
 /** One pass: requeue stuck jobs, then run what's due (up to CONCURRENCY at once). Returns the jobs run. Exported for tests. */

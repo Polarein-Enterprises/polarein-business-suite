@@ -4,6 +4,7 @@
  * person and turn errors into { ok: false, error }). Binary uploads and audio go through route handlers under
  * /api/meetings. Every result is { ok: true, data } | { ok: false, error, code }.
  */
+import { isClient } from "@/lib/access";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { limited } from "./meetings/ratelimit";
@@ -84,7 +85,7 @@ export const retryNotetaker = async (id: string) => run(async (u) => (await thro
 export const removeNotetaker = async (id: string) => run((u) => nt.removeNotetaker(u, id));
 export const pauseMeeting = async (id: string) => run((u) => svc.pauseMeeting(u, id));
 export const resumeMeeting = async (id: string) => run((u) => svc.resumeMeeting(u, id));
-export const stopMeeting = async (id: string) => run((u) => svc.stopMeeting(u, id, "user"), "/meetings");
+export const stopMeeting = async (id: string, pending?: boolean) => run((u) => svc.stopMeeting(u, id, "user", { pending: pending === true }), "/meetings");
 /** "Recover recording": after the saved pieces were re-sent, closes the meeting the closed tab left open. */
 export const recoverInterruptedMeeting = async (id: string) => run((u) => svc.recoverInterruptedMeeting(u, id), "/meetings");
 export const reportGap = async (recordingId: string, gap: { channel: string; startMs: number; endMs: number; reason: string }) => run((u) => svc.reportCaptureGap(u, recordingId, gap));
@@ -105,7 +106,8 @@ export const takeOverMeeting = async (id: string) => run((u) => svc.takeOverMeet
 
 /* People, sharing and invitations (phase C) -------------------------------------------------------------------- */
 
-export const getPickerData = async () => run((u) => people.pickerData(u));
+// 7.6: a guest gets no directory of people, groups or teamspaces, and no workspace templates.
+export const getPickerData = async () => run(async (u) => (isClient(u) ? ({ people: [], teamspaces: [], canShareWithClients: false, clientMaxLevel: "view" } as Awaited<ReturnType<typeof people.pickerData>>) : people.pickerData(u)));
 export const addAttendees = async (id: string, input: unknown) => run((u) => people.addAttendees(u, id, input));
 export const removeAttendee = async (id: string, attendeeId: string) => run(async (u) => (await people.removeAttendee(u, id, attendeeId), true));
 export const setAttendeeRole = async (id: string, attendeeId: string, role: string) => run(async (u) => (await people.setAttendeeRole(u, id, attendeeId, role), true));
@@ -113,7 +115,7 @@ export const respondRsvp = async (id: string, rsvp: string) => run((u) => people
 export const transferOwnership = async (id: string, toUserId: string) => run(async (u) => (await people.transferOwnership(u, id, toUserId), true), "/meetings");
 export const inviteClient = async (id: string, input: unknown) => run(async (u) => (await throttle(u, "invite", 10), people.inviteClient(u, id, input)));
 export const getSharing = async (id: string) => run((u) => sharing.getSharing(u, id));
-export const getShareTargets = async () => run((u) => sharing.shareTargets(u));
+export const getShareTargets = async () => run(async (u) => (isClient(u) ? { groups: [], teamspaces: [] } : sharing.shareTargets(u)));
 export const shareMeeting = async (id: string, input: unknown) => run((u) => sharing.shareMeeting(u, id, input));
 export const updateShare = async (id: string, shareId: string, patch: unknown) => run(async (u) => (await sharing.updateShare(u, id, shareId, patch), true));
 export const removeShare = async (id: string, shareId: string) => run(async (u) => (await sharing.removeShare(u, id, shareId), true));
@@ -177,7 +179,7 @@ export const deleteTaskTarget = async (id: string) => run((u) => sum.deleteTaskT
 
 /* Templates ----------------------------------------------------------------------------------------------- */
 
-export const listMeetingTemplates = async () => run((u) => tpl.listMeetingTemplates(u));
+export const listMeetingTemplates = async () => run(async (u) => (isClient(u) ? [] : tpl.listMeetingTemplates(u)));
 export const createMeetingTemplate = async (input: unknown) => run((u) => tpl.createMeetingTemplate(u, input));
 export const updateMeetingTemplate = async (id: string, patch: unknown) => run((u) => tpl.updateMeetingTemplate(u, id, patch));
 export const duplicateMeetingTemplate = async (id: string) => run((u) => tpl.duplicateMeetingTemplate(u, id));

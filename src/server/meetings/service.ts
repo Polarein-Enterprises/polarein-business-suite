@@ -44,7 +44,7 @@ import {
 import { accessSchema, contextSchema, moveMeetingContext, resolveContext, type ResolvedContext } from "./context";
 import { ensureStarterTemplates } from "./templates";
 
-const { meetings, meetingAttendees, meetingNotes, meetingTemplates, recordings, recordingChunks, recordingGaps, transcripts, transcriptSegments, pages, users, meetingSummaries } = schema;
+const { meetings, meetingAttendees, meetingNotes, meetingTemplates, recordings, recordingChunks, recordingGaps, transcripts, transcriptSegments, pages, users, meetingSummaries, meetingJobs } = schema;
 
 const uuid = z.uuid();
 const LANG = z.enum(["en", "hi", "hinglish"]);
@@ -200,7 +200,9 @@ export async function openRecording(tx: Q, meetingId: string, o: { mode: string;
     .insert(recordings)
     .values({ meetingId, kind, status: "open", channels, sourceName: o.upload?.sourceName ?? null, declaredBytes: o.upload?.declaredBytes ?? null, clientInfo: o.clientInfo ?? {}, startedAt: o.now })
     .returning({ id: recordings.id });
-  await tx.insert(transcripts).values({ meetingId, provider: o.provider, language: o.language, status: o.upload ? "finalizing" : "live" });
+  const t = { provider: o.provider, language: o.language, status: o.upload ? ("finalizing" as const) : ("live" as const) };
+  // A transcript can be left from a try that recorded nothing (see stopMeeting): it is used again.
+  await tx.insert(transcripts).values({ meetingId, ...t }).onConflictDoUpdate({ target: transcripts.meetingId, set: { ...t, error: null } });
   return rec.id;
 }
 type MeetingLanguageT = (typeof meetings.$inferInsert)["language"];
@@ -235,6 +237,8 @@ export async function updateMeetingDetails(user: User, meetingId: string, raw: u
       await moveMeetingContext(user, meetingId, { context: p.linkedPageId ? { type: m0.contextType === "client" ? "client" : "page", id: p.linkedPageId } : { type: "personal" } });
     } else set.linkedPageId = (await checkLinkedPage(user, p.linkedPageId)) ? p.linkedPageId : null;
   }
+  // A planned meeting moves forward in time (Reschedule); one that happened cannot have been held tomorrow.
+  if (p.heldAt && m0.status !== "scheduled" && p.heldAt.getTime() > Date.now() + 60_000) throw new MeetingError("VALIDATION", "The date held can't be in the future.");
   if (p.heldAt) set.heldAt = p.heldAt;
   if (p.scheduledEnd !== undefined) set.scheduledEnd = p.scheduledEnd;
   if (p.timeZone !== undefined) set.timeZone = p.timeZone || null;
@@ -462,6 +466,9 @@ export async function beginScheduledMeeting(user: User, meetingId: string, raw: 
 
 /* Pause, resume, stop, heartbeat ---------------------------------------------------------------------------- */
 
+/** How long finalize waits for a device that still holds pieces. */
+const PIECES_GRACE_MS = 30 * 60_000;
+
 async function liveRecording(meetingId: string, q: Q = db) {
   const [r] = await q.select().from(recordings).where(and(eq(recordings.meetingId, meetingId), ne(recordings.kind, "upload"))).orderBy(desc(recordings.createdAt)).limit(1);
   return r ?? null;
@@ -500,9 +507,10 @@ export async function heartbeatMeeting(meetingId: string) {
 /**
  * Stops a live meeting (spec Stop logic 1): processing, times, recording finalizing with its delete-after date,
  * transcript finalizing; then queues finalize, the summary and each notepad's enhance. A second Stop is a no-op.
- * `by` null: the stale check or the length limit.
+ * `by` null: the stale check or the length limit. `pending`: the recording device still holds pieces (it went silent,
+ * or its upload is slow), so finalize waits for them (PIECES_GRACE_MS, or until the device says it has sent all).
  */
-export async function stopMeeting(by: User | null, meetingId: string, reason: "user" | "auto_stale" | "limit_reached" | "error" = "user") {
+export async function stopMeeting(by: User | null, meetingId: string, reason: "user" | "auto_stale" | "limit_reached" | "error" = "user", opts: { pending?: boolean } = {}) {
   if (by) await requireMeeting(by, meetingId, "full");
   const now = new Date();
   const stopped = await db.transaction(async (tx) => {
@@ -516,16 +524,21 @@ export async function stopMeeting(by: User | null, meetingId: string, reason: "u
     // Nothing was captured (no safety-copy piece, no transcript line): "Not recorded", not a fake "ready". The join link stays.
     const [{ chunks }] = await tx.select({ chunks: sql<number>`count(*)::int` }).from(recordingChunks).innerJoin(recordings, eq(recordings.id, recordingChunks.recordingId)).where(eq(recordings.meetingId, meetingId));
     const [{ lines }] = await tx.select({ lines: sql<number>`count(*)::int` }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, meetingId));
-    if (!chunks && !lines) {
+    if (!chunks && !lines && !opts.pending) {
       await tx.delete(recordings).where(eq(recordings.meetingId, meetingId));
       await tx.delete(transcripts).where(eq(transcripts.meetingId, meetingId));
+      await tx.update(meetings).set({ status: "not_recorded", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "none", updatedAt: now }).where(eq(meetings.id, meetingId));
+      return { m, empty: true };
+    }
+    // Silent device with nothing received yet: "Not recorded", but the recording stays open for what it may still hold.
+    if (!chunks && !lines) {
       await tx.update(meetings).set({ status: "not_recorded", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "none", updatedAt: now }).where(eq(meetings.id, meetingId));
       return { m, empty: true };
     }
     await tx.update(meetings).set({ status: "processing", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "queued", updatedAt: now }).where(eq(meetings.id, meetingId));
     if (rec) await tx.update(recordings).set({ status: "finalizing", endedAt: now, pauses, durationMs: ms, deleteAfter: deleteAfterDate(now, settings.audioRetentionDays, timeZone), updatedAt: now }).where(eq(recordings.id, rec.id));
     await tx.update(transcripts).set({ status: "finalizing", updatedAt: now }).where(eq(transcripts.meetingId, meetingId));
-    if (rec) await enqueue(tx, "finalize", { recordingId: rec.id }, { dedupe: `finalize:${rec.id}`, runAt: new Date(now.getTime() + 4000) });
+    if (rec) await enqueue(tx, "finalize", { recordingId: rec.id }, { dedupe: `finalize:${rec.id}`, runAt: new Date(now.getTime() + (opts.pending ? PIECES_GRACE_MS : 4000)) });
     return { m, empty: false };
   });
   if (!stopped) return { already: true };
@@ -583,8 +596,25 @@ export async function uploadRecordingChunk(user: User, recordingId: string, inpu
     .onConflictDoNothing()
     .returning({ id: recordingChunks.id });
   if (!inserted.length) return { ok: true, sha256: hash, duplicate: true };
+  if (rec.kind !== "upload" && rec.status === "open" && a.meeting.status === "not_recorded") await reviveRecording(rec.id, rec.meetingId, a.meeting.workspaceId);
   await db.update(meetings).set({ lastHeartbeatAt: new Date() }).where(and(eq(meetings.id, rec.meetingId), inArray(meetings.status, ["recording", "paused"])));
   return { ok: true, sha256: hash, duplicate: false };
+}
+
+/** The first late piece of a recording that looked empty when its device went silent: the meeting is processed after all. */
+async function reviveRecording(recordingId: string, meetingId: string, workspaceId: string) {
+  const { settings, timeZone } = await workspaceMeta(workspaceId);
+  const { deleteAfterDate } = await import("../../lib/meetings/access");
+  const now = new Date();
+  const revived = await db.transaction(async (tx) => {
+    const moved = await tx.update(meetings).set({ status: "processing", summaryStatus: "queued", updatedAt: now }).where(and(eq(meetings.id, meetingId), eq(meetings.status, "not_recorded"))).returning({ id: meetings.id });
+    if (!moved.length) return false;
+    await tx.update(recordings).set({ status: "finalizing", endedAt: now, deleteAfter: deleteAfterDate(now, settings.audioRetentionDays, timeZone), updatedAt: now }).where(eq(recordings.id, recordingId));
+    await tx.update(transcripts).set({ status: "finalizing", updatedAt: now }).where(eq(transcripts.meetingId, meetingId));
+    await enqueue(tx, "finalize", { recordingId }, { dedupe: `finalize:${recordingId}`, runAt: new Date(now.getTime() + PIECES_GRACE_MS) });
+    return true;
+  });
+  if (revived) await queueAfterTranscript(meetingId, "stop", null);
 }
 
 /**
@@ -597,6 +627,8 @@ export async function recoverInterruptedMeeting(user: User, meetingId: string) {
   const rec = await liveRecording(uuid.parse(meetingId));
   if (!rec) throw new MeetingError("NOT_FOUND", "This meeting has no recording to recover.");
   const stopped = await stopMeeting(user, meetingId, "user");
+  // Everything the device held is in: no more waiting.
+  await db.update(meetingJobs).set({ runAt: new Date() }).where(and(eq(meetingJobs.dedupeKey, `finalize:${rec.id}`), eq(meetingJobs.status, "queued")));
   const [{ stored }] = await db.select({ stored: sql<number>`count(*)::int` }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
   return { stoppedNow: !stopped.already, stored };
 }
@@ -658,8 +690,9 @@ export async function startRecordingUpload(user: User, raw: unknown) {
 /** All pieces are in: checks 0..last are present and queues transcription. "Try again" calls it again. */
 export async function completeRecordingUpload(user: User, recordingId: string) {
   const [rec] = await db.select().from(recordings).where(eq(recordings.id, uuid.parse(recordingId)));
-  if (!rec || rec.kind !== "upload") throw new MeetingError("NOT_FOUND", "This upload doesn't exist.");
+  if (!rec) throw new MeetingError("NOT_FOUND", "This upload doesn't exist.");
   await requireMeeting(user, rec.meetingId, "full");
+  if (rec.kind !== "upload") return rec.status === "failed" ? retryRecording(user, rec) : undefined;
   const chunks = await db.select({ seq: recordingChunks.seq }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id)).orderBy(asc(recordingChunks.seq));
   if (rec.status === "open") {
     if (!chunks.length || chunks.some((c, i) => c.seq !== i)) throw new MeetingError("VALIDATION", "Some pieces of the file are missing. Pick the file again to resume.");
@@ -668,6 +701,20 @@ export async function completeRecordingUpload(user: User, recordingId: string) {
   await db.update(meetings).set({ status: "processing", failureReason: null, updatedAt: new Date() }).where(eq(meetings.id, rec.meetingId));
   await db.update(recordings).set({ status: "finalizing" }).where(and(eq(recordings.id, rec.id), eq(recordings.status, "failed")));
   await enqueue(db, "transcribe_upload", { recordingId: rec.id }, { dedupe: `transcribe:${rec.id}` });
+}
+
+/** "Try again" for a live recording that couldn't be finished or transcribed: its pieces or joined audio are still here. */
+async function retryRecording(user: User, rec: typeof recordings.$inferSelect) {
+  const now = new Date();
+  const [{ pieces }] = await db.select({ pieces: sql<number>`count(*)::int` }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
+  await db.transaction(async (tx) => {
+    await tx.update(meetings).set({ status: "processing", failureReason: null, updatedAt: now }).where(eq(meetings.id, rec.meetingId));
+    await tx.update(transcripts).set({ status: "finalizing", error: null, updatedAt: now }).where(eq(transcripts.meetingId, rec.meetingId));
+    // Pieces left: join them first. None: the audio is joined, so only transcribe.
+    await tx.update(recordings).set({ status: pieces ? "finalizing" : "ready", updatedAt: now }).where(eq(recordings.id, rec.id));
+    await enqueue(tx, pieces ? "finalize" : "repair_gaps", { recordingId: rec.id }, { dedupe: `${pieces ? "finalize" : "repair"}:${rec.id}` });
+  });
+  await queueAfterTranscript(rec.meetingId, "stop", user.id);
 }
 
 /* Transcript ----------------------------------------------------------------------------------------------- */

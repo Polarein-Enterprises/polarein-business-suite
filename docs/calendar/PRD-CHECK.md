@@ -13,7 +13,7 @@ Marks: **Done** (built, with tests against fakes or a browser check), **Partly**
 
 | ID | PRD item | Mark | Evidence |
 |---|---|---|---|
-| CA-1 | Google Calendar page: Day, Week, Month, Agenda, side panel, mini month, status line, Refresh, Settings menu, drawer, Reconnect banner | Done | Built: `CalendarPage.tsx`, `CalendarGrid.tsx`, `range.ts`; tests `range.db.test.ts`, `sync.db.test.ts`, `map-event.test.ts`. The in-table calendar view now uses the same grid (T14, `d869527`). Performance proven, see the note above (D13). Not seen on a real phone. |
+| CA-1 | Google Calendar page: Day, Week, Month, side panel, mini month, status line, Settings menu, drawer, Reconnect banner. The Agenda tab and the Refresh button were removed on purpose (Rohit's review, 21 Dec, `fccfd8f`; live updates replace Refresh) | Done | Built: `CalendarPage.tsx`, `CalendarGrid.tsx`, `range.ts`; tests `range.db.test.ts`, `sync.db.test.ts`, `map-event.test.ts`. The in-table calendar view now uses the same grid (T14, `d869527`). Performance proven, see the note above (D13). Not seen on a real phone. |
 | CA-2 | Table dates on the calendar: Add table, source list, colour, hide for me, Stop showing, Remove, broken-source detection | Done | `sources.ts`, `rows.ts`, `SourceList.tsx`, `AddSourceDialog.tsx`; test `sources.db.test.ts`. "Show on calendar" in the table menu. The alert for a broken source goes to its creator through the inbox (see open questions). |
 | CA-3 | Open a row, drag or resize it, Undo, CONFLICT, Change date | Done | `move-row.ts`, `RowDrawer.tsx`, `useRowDrag.ts`, `move.ts`; tests `move.test.ts`, `move-row.db.test.ts`. The Calendar page's table items drag through `useRowDrag` and share one Undo toast (`05c0f01`). The in-table view drags through the shared grid (`d869527`). |
 | CA-4 | Edit Google events: create, change, delete, guests, Meet, Find a time, repeat, working hours | Done | `events.ts`, `freebusy.ts`, `EventDialog.tsx`, `GuestsBox.tsx`, `WorkingHours.tsx`; tests `events.db.test.ts`, `slots.test.ts`, `repeat.test.ts`, `event-body.test.ts`. Always `sendUpdates=none`. Mail from the organiser's Gmail needs `gmail.send`, still open. "This and following" is not offered (PRD). |
@@ -60,7 +60,7 @@ Marks: **Done** (built, with tests against fakes or a browser check), **Partly**
 | Month: clicking a day number opens Day | Done | `CalendarGrid.tsx`. |
 | My day shows Join within 15 minutes of a Meet event | Done | `agenda.ts`, `MyDay.tsx`. |
 | Phone: Calendar under More, its own Today / Week agenda | Done | `PhoneAgenda.tsx`. |
-| One Refresh re-reads events and the calendar list | Done | `adfb2c3`. |
+| One Refresh re-reads events and the calendar list | Removed | Replaced by live updates (21 Dec review, `fccfd8f`). |
 | Side panel collapses below 1100 px | Done | `CalendarPage.tsx`, `CalendarHeader.tsx`. |
 | Delete with guests asks "Send cancellation / Don't send"; Send only when Gmail is connected | Done | `deleteEvent` in `events.ts`. |
 | PBS meetings one fixed teal with a video glyph | Done | `CalendarItem.tsx` (meetings always teal). |
@@ -76,7 +76,7 @@ Run on 21 Dec 2026 in a sandbox with a fake Google. Nothing called real Google, 
 
 **Passed:**
 - Step-1 checks at 375 px: one top bar, Working hours fits, drawer Edit, Delete and Open in Google work, plain text.
-- Desktop, member: all views, quick create, drag and Undo for events and rows, repeating This / All, keys N, C, J, K, second zone, settings, Refresh, ⌘K commands, My day, Team (the 11th person is refused).
+- Desktop, member: all views, quick create, drag and Undo for events and rows, repeating This / All, keys N, C, J, K, second zone, settings, ⌘K commands, My day, Team (the 11th person is refused).
 - Admin: created a shared calendar and started pushing work against the fake. The push worker itself was not run.
 - Guest: every calendar route redirects. No calendar entry in the nav, the More sheet or ⌘K.
 

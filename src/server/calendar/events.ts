@@ -21,7 +21,7 @@ import { MeetingError, workspaceMeta } from "../meetings/core";
 import { buildInviteRaw, type Invite } from "../meetings/invite";
 import { GMAIL_SEND_SCOPE, type PlatformCtx } from "../meetings/platforms";
 import type { CalendarUser } from "./action";
-import { calendarFetch, GoogleUnavailable, type CalendarFetchDeps } from "./google";
+import { calendarFetch, GoogleUnavailable, INTERACTIVE_BACKOFF_MS, type CalendarFetchDeps } from "./google";
 import { queueCalendarSync } from "./sync";
 import { translator } from "../../i18n/translator";
 import { workspaceLanguage } from "../recipient-words";
@@ -157,8 +157,11 @@ function refused(res: Response): MeetingError {
   return new MeetingError("VALIDATION", "Google Calendar did not answer. Your event was not saved. Try again.");
 }
 
+/** A person is waiting: fail soon rather than back off for minutes. */
+const gfetch = (ctx: PlatformCtx, path: string, init: Parameters<typeof calendarFetch>[2], deps: CalendarFetchDeps | undefined) => calendarFetch(ctx, path, init, { backoffMs: INTERACTIVE_BACKOFF_MS, ...deps });
+
 async function getGoogle(ctx: PlatformCtx, cal: CalRow, id: string, deps: EventDeps): Promise<GEvent | null> {
-  const r = await calendarFetch(ctx, `${calPath(cal)}/${eid(id)}`, {}, deps.cf);
+  const r = await gfetch(ctx, `${calPath(cal)}/${eid(id)}`, {}, deps.cf);
   if (r.status === 404 || r.status === 410) return null;
   if (!r.ok) throw refused(r);
   return readJson<GEvent>(r);
@@ -173,24 +176,32 @@ async function ownConnection(u: CalendarUser) {
 export const canSendMail = async (u: CalendarUser) => Boolean((await ownConnection(u))?.scopes.includes(GMAIL_SEND_SCOPE));
 
 const defaultSend = (deps: EventDeps) => async (ctx: PlatformCtx, raw: string): Promise<string | null> => {
-  const r = await calendarFetch(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", json: { raw } }, deps.cf);
+  const r = await gfetch(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", json: { raw } }, { ...deps.cf, backoffMs: [] });
   return r.ok ? null : "Gmail couldn't send the invitations.";
 };
 
 /** One REQUEST (new or updated) or CANCEL mail to the guests, from the organiser's own Gmail. Returns a warning, never throws. */
-async function mailGuests(u: CalendarUser, e: GEvent, method: Invite["method"], timeZone: string, deps: EventDeps): Promise<string | undefined> {
-  const to = (e.attendees ?? []).filter((a) => !a.self && !a.organizer && !a.resource).map((a) => a.email);
+async function mailGuests(u: CalendarUser, e: GEvent, method: Invite["method"], timeZone: string, deps: EventDeps, to_?: string[]): Promise<string | undefined> {
+  const to = to_ ?? (e.attendees ?? []).filter((a) => !a.self && !a.organizer && !a.resource).map((a) => a.email);
   if (!to.length || !e.start || !e.end) return undefined;
   const conn = await ownConnection(u);
   if (!conn?.scopes.includes(GMAIL_SEND_SCOPE)) return "Guests weren't emailed. Reconnect Google to send invitations from your email.";
   const at = (t: NonNullable<GEvent["start"]>) => (t.dateTime ? new Date(t.dateTime) : new Date(`${t.date}T00:00:00Z`));
   try {
-    const raw = buildInviteRaw({ method, uid: e.iCalUID ?? e.id, sequence: (e.sequence ?? 0) + (method === "REQUEST" ? 0 : 1), from: conn.accountEmail ?? u.email, to, title: e.summary || "(No title)", startsAt: at(e.start), endsAt: at(e.end), timeZone, meetUrl: meetUrl(e), agenda: e.description ?? null }, undefined, translator(await workspaceLanguage(db, u.workspaceId), "mail.invite"));
+    // One occurrence of a series is named by when it was first meant to start, so a guest's calendar touches only that one.
+    const recurrenceId = e.recurringEventId ? (e.originalStartTime?.dateTime ?? e.originalStartTime?.date ?? originalStart(e.id) ?? e.start.dateTime ?? e.start.date) : undefined;
+    const raw = buildInviteRaw({ method, allDay: Boolean(e.start.date), recurrence: e.recurringEventId ? undefined : e.recurrence, recurrenceId, uid: e.iCalUID ?? e.id, sequence: (e.sequence ?? 0) + (method === "REQUEST" ? 0 : 1), from: conn.accountEmail ?? u.email, to, title: e.summary || "(No title)", startsAt: at(e.start), endsAt: at(e.end), timeZone, meetUrl: meetUrl(e), agenda: e.description ?? null }, undefined, translator(await workspaceLanguage(db, u.workspaceId), "mail.invite"));
     const warn = await (deps.sendMail ?? defaultSend(deps))(ctxOf(u), raw);
     return warn ?? undefined;
   } catch {
     return "Guests weren't emailed. Gmail couldn't be reached.";
   }
+}
+
+/** Google names an occurrence "<series>_20261215T090000Z" (or "_20261215"): its original start. */
+function originalStart(id: string): string | undefined {
+  const m = /_(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)Z)?$/.exec(id);
+  return m ? `${m[1]}-${m[2]}-${m[3]}${m[4] ? `T${m[4]}:${m[5]}:${m[6]}Z` : ""}` : undefined;
 }
 
 /* Create ------------------------------------------------------------------------------------------------------------ */
@@ -200,7 +211,7 @@ export async function createEvent(u: CalendarUser, raw: CreateEventInput, deps: 
   const cal = await ownCalendar(u, input.calendarId, true);
   const zone = await zoneOf(u);
   const ctx = ctxOf(u);
-  const res = await calendarFetch(ctx, `${calPath(cal)}?conferenceDataVersion=1&sendUpdates=none`, { method: "POST", json: createBody(input, zone) }, deps.cf);
+  const res = await gfetch(ctx, `${calPath(cal)}?conferenceDataVersion=1&sendUpdates=none`, { method: "POST", json: createBody(input, zone) }, deps.cf);
   let g: GEvent | null;
   let fresh = true;
   if (res.status === 409) {
@@ -249,7 +260,7 @@ async function target(ctx: PlatformCtx, cal: CalRow, ev: EvRow, scope: Scope, de
 /** After a patch: cache the answer; a 412 re-reads the event into the cache and says CONFLICT (logic 12). */
 async function sendPatch(u: CalendarUser, cal: CalRow, ev: EvRow, id: string, body: Record<string, unknown>, etag: string | undefined, scope: Scope, deps: EventDeps) {
   const ctx = ctxOf(u);
-  const res = await calendarFetch(ctx, `${calPath(cal)}/${eid(id)}?conferenceDataVersion=1&sendUpdates=none`, { method: "PATCH", json: body, headers: etag ? { "If-Match": etag } : undefined }, deps.cf);
+  const res = await gfetch(ctx, `${calPath(cal)}/${eid(id)}?conferenceDataVersion=1&sendUpdates=none`, { method: "PATCH", json: body, headers: etag ? { "If-Match": etag } : undefined }, deps.cf);
   if (res.status === 412) {
     const fresh = await getGoogle(ctx, cal, ev.googleEventId, deps);
     if (fresh) await upsert(u, cal, fresh);
@@ -261,7 +272,7 @@ async function sendPatch(u: CalendarUser, cal: CalRow, ev: EvRow, id: string, bo
   if (scope === "all" && ev.recurringEventId) {
     // Every cached occurrence is stale now: read the calendar back at once, and this occurrence too so the answer is exact.
     const occ = await getGoogle(ctx, cal, ev.googleEventId, deps);
-    await queueCalendarSync(cal.id, { ...deps.cf, sleep: deps.sleep ?? deps.cf?.sleep });
+    await queueCalendarSync(cal.id, { backoffMs: INTERACTIVE_BACKOFF_MS, ...deps.cf, sleep: deps.sleep ?? deps.cf?.sleep });
     return { g: occ ?? g, mailed: g };
   }
   return { g, mailed: g };
@@ -278,11 +289,23 @@ export async function updateEvent(u: CalendarUser, ref: { calendarId: string; ev
   if (!Object.keys(body).length) return { event: viewOf(cal, ev) };
   const ctx = ctxOf(u);
   const t = await target(ctx, cal, ev, scope, deps);
+  // Google replaces the whole guest list: send back what it holds for those who stay (their answer, "optional").
+  let removed: string[] = [];
+  if (body.attendees) {
+    const held = (t.master ?? (await getGoogle(ctx, cal, t.id, deps)))?.attendees ?? [];
+    const kept = (body.attendees as { email: string }[]).map((g) => held.find((a) => a.email.toLowerCase() === g.email.toLowerCase()) ?? g);
+    const wanted = new Set(kept.map((a) => a.email.toLowerCase()));
+    const fixed = held.filter((a) => (a.organizer || a.self) && !wanted.has(a.email.toLowerCase()));
+    removed = held.filter((a) => !a.organizer && !a.self && !a.resource && !wanted.has(a.email.toLowerCase())).map((a) => a.email);
+    body.attendees = [...fixed, ...kept];
+  }
   // A series patch changes the master; its own start/end are not the occurrence's, so a time change on "All events" is moved by the difference.
   const { g, mailed } = await sendPatch(u, cal, ev, t.id, t.master && (body.start || body.end) ? seriesTime(body, ev, t.master, cal) : body, t.etag ?? etag ?? ev.etag, scope, deps);
   const row = await upsert(u, cal, g);
   const timeOrText = "summary" in body || "start" in body || "location" in body || "attendees" in body;
-  const warning = timeOrText && !row.recurringEventId ? await mailGuests(u, mailed, "REQUEST", zone, deps) : undefined;
+  // `mailed` is the series for "All events" and the occurrence for "This event".
+  let warning = timeOrText ? await mailGuests(u, mailed, "REQUEST", zone, deps) : undefined;
+  if (removed.length) warning = (await mailGuests(u, mailed, "CANCEL", zone, deps, removed)) ?? warning;
   return { event: viewOf(cal, row), ...(warning ? { warning } : {}) };
 }
 
@@ -290,6 +313,19 @@ export async function updateEvent(u: CalendarUser, ref: { calendarId: string; ev
 function seriesTime(body: Record<string, unknown>, ev: EvRow, master: GEvent, cal: CalRow): Record<string, unknown> {
   type T = { date?: string; dateTime?: string; timeZone?: string };
   const zone = master.start?.timeZone ?? cal.timeZone;
+  const s = body.start as T | undefined;
+  const e = body.end as T | undefined;
+  // Timed to all-day or back: the series moves by as many days as the occurrence did, from the series' own first day.
+  if (s && e && master.start && Boolean(s.date) !== Boolean(master.start.date)) {
+    const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+    const was = ev.isAllDay ? ev.startDate! : wallTime(ev.startsAt, zone).slice(0, 10);
+    const first = master.start.date ?? wallTime(master.start.dateTime!, zone).slice(0, 10);
+    const startDay = day(Date.parse(first) + Date.parse((s.date ?? s.dateTime!).slice(0, 10)) - Date.parse(was));
+    if (s.date) return { ...body, start: { date: startDay }, end: { date: day(Date.parse(startDay) + Date.parse(e.date!) - Date.parse(s.date)) } };
+    const at = `${startDay}T${s.dateTime!.slice(11)}`;
+    const length = Date.parse(`${e.dateTime}Z`) - Date.parse(`${s.dateTime}Z`);
+    return { ...body, start: { ...s, dateTime: at }, end: { ...e, dateTime: new Date(Date.parse(`${at}Z`) + length).toISOString().slice(0, 19) } };
+  }
   const shift = (t: T | undefined, m: GEvent["start"], was: number): T | undefined => {
     if (!t || !m) return t;
     if (t.date) return m.date ? { date: new Date(Date.parse(m.date) + Date.parse(t.date) - was).toISOString().slice(0, 10) } : t;
@@ -325,12 +361,13 @@ export async function deleteEvent(u: CalendarUser, ref: { calendarId: string; ev
   const organiser = isOrganizer(cal, ev);
   if (sendCancellation && organiser && hasGuests && !(await canSendMail(u))) throw new MeetingError("VALIDATION", "Reconnect Google to send cancellations from your email.");
   const id = scope === "all" && ev.recurringEventId ? ev.recurringEventId : ev.googleEventId;
-  const res = await calendarFetch(ctx, `${calPath(cal)}/${eid(id)}?sendUpdates=none`, { method: "DELETE" }, deps.cf);
+  const res = await gfetch(ctx, `${calPath(cal)}/${eid(id)}?sendUpdates=none`, { method: "DELETE" }, deps.cf);
   if (!res.ok && res.status !== 404 && res.status !== 410) throw refused(res);
   const now = new Date();
   await db.update(ce).set({ deletedAt: now, updatedAt: now }).where(and(eq(ce.calendarId, cal.id), isNull(ce.deletedAt), id === ev.googleEventId ? eq(ce.googleEventId, id) : or(eq(ce.googleEventId, id), eq(ce.recurringEventId, id))));
   if (!(sendCancellation && organiser && hasGuests)) return {};
-  const g: GEvent = { id: ev.googleEventId, iCalUID: ev.icalUid ?? undefined, summary: ev.title, description: ev.description ?? undefined, start: { dateTime: ev.startsAt.toISOString() }, end: { dateTime: ev.endsAt.toISOString() }, attendees: ev.attendees, hangoutLink: ev.conferenceUrl ?? undefined };
+  const when = (d: Date, date: string | null) => (ev.isAllDay ? { date: date! } : { dateTime: d.toISOString() });
+  const g: GEvent = { id: ev.googleEventId, iCalUID: ev.icalUid ?? undefined, summary: ev.title, description: ev.description ?? undefined, start: when(ev.startsAt, ev.startDate), end: when(ev.endsAt, ev.endDate), attendees: ev.attendees, hangoutLink: ev.conferenceUrl ?? undefined, recurringEventId: id === ev.googleEventId ? (ev.recurringEventId ?? undefined) : undefined };
   const warning = await mailGuests(u, g, "CANCEL", ev.timeZone, deps);
   return warning ? { warning } : {};
 }

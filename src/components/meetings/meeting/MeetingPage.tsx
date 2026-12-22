@@ -310,7 +310,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
   const tabs = useMemo(() => {
     const list: { id: Tab }[] = [];
     if (view.notepad || view.ownerNotes || (!planned && !notRecorded && view.scope.summary)) list.push({ id: "notes" });
-    if (view.scope.transcript && view.transcript) list.push({ id: "transcript" });
+    if (view.scope.transcript && view.transcript && !notRecorded) list.push({ id: "transcript" });
     if (view.scope.action_items) list.push({ id: "actions" });
     list.push({ id: "details" });
     return list;
@@ -398,7 +398,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
       {view.recordings.map((r) => <Retention key={r.id} view={view} rec={r} canManage={view.isOwner || me.isAdmin} onChanged={refresh} fail={fail} />)}
     </div>
   );
-  const failedUpload = view.recordings.find((r) => r.kind === "upload" && r.status === "failed");
+  const failedRecording = view.recordings.find((r) => r.status === "failed");
   const due = view.recordings.find((r) => r.deleteStatus === "due" && r.audio.length && (view.isOwner || me.isAdmin));
 
   const side = (
@@ -414,10 +414,10 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
       <div className="flex min-w-0 flex-col gap-6">
         <div className="flex flex-col gap-3">
           {header({ onGuests: () => pickTab("details") })}
-          {m.status === "failed" ? (
+          {m.status === "failed" || (failedRecording && m.failureReason) ? (
             <p role="alert" className="flex items-center gap-2 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger-ink">
               <IconWarning size={16} /> {m.failureReason ?? t("notProcessed")}
-              {failedUpload && view.level === "full" ? <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void act(completeUpload(failedUpload.id), fail).then((r) => r !== undefined && refresh())}>{t("tryAgain")}</Button> : null}
+              {failedRecording && view.level === "full" ? <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void act(completeUpload(failedRecording.id), fail).then((r) => r !== undefined && refresh())}>{t("tryAgain")}</Button> : null}
             </p>
           ) : null}
           {showSteps ? <Steps view={view} fail={fail} onChanged={refresh} /> : null}

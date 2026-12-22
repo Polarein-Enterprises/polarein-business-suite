@@ -11,7 +11,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState, type ComponentType, type RefAttributes } from "react";
-import { getTranscript, pauseMeeting, resumeMeeting, stopMeeting, updateMeetingDetails } from "@/server/meeting-actions";
+import { getTranscript, pauseMeeting, recoverInterruptedMeeting, resumeMeeting, stopMeeting, updateMeetingDetails } from "@/server/meeting-actions";
 import { clock, recordedMs } from "@/lib/meetings/transcript";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -237,7 +237,9 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
     setStopping(true);
     const out = await recorder.current?.stop();
     recorder.current = null;
-    const ok = await act(stopMeeting(view.id), fail);
+    const ok = await act(stopMeeting(view.id, Boolean(out?.unsent)), fail);
+    // Slow upload: the meeting is finalized once the last pieces are in.
+    if (out?.unsent && ok !== undefined) void out.allSent.then(() => recoverInterruptedMeeting(view.id)).catch(() => undefined);
     setStopping(false);
     setConfirmStop(false);
     if (ok === undefined) return;

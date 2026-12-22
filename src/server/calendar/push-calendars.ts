@@ -39,13 +39,41 @@ const acl = (id: string) => `/calendars/${encodeURIComponent(id)}/acl`;
 type Rule = { id?: string; role: string; scope: { type: string; value?: string } };
 
 /** What the calendar's ACL should hold besides its owner: readers by mode, every other active Admin as writer. */
-async function wanted(u: Actor, mode: "domain" | "people", emails: string[], ownerEmail: string): Promise<Rule[]> {
+async function wanted(u: Pick<Actor, "workspaceId">, mode: "domain" | "people", emails: string[], ownerEmail: string): Promise<Rule[]> {
   const readers: Rule[] = mode === "domain" ? [{ role: "reader", scope: { type: "domain", value: ownerEmail.split("@")[1] } }] : emails.map((e) => ({ role: "reader", scope: { type: "user", value: e.toLowerCase() } }));
   const admins = await db.select({ email: users.email }).from(users).where(and(eq(users.workspaceId, u.workspaceId), eq(users.active, true), sql`${users.role} in ('owner','admin')`));
   const writers: Rule[] = admins.map((a) => a.email.toLowerCase()).filter((e) => e !== ownerEmail).map((e) => ({ role: "writer", scope: { type: "user", value: e } }));
   return [...readers, ...writers];
 }
 const key = (r: Rule) => `${r.scope.type}:${(r.scope.value ?? "").toLowerCase()}`;
+
+/** The Google address that owns the calendar. */
+const ownerEmail = async (cal: { ownerConnectionId: string | null }, fallback: string) =>
+  ((await db.select({ e: userConnections.accountEmail }).from(userConnections).where(eq(userConnections.id, cal.ownerConnectionId ?? "00000000-0000-0000-0000-000000000000")))[0]?.e ?? fallback).toLowerCase();
+
+/** Brings the ACL to what `wanted` says. Takes back readers nobody lists any more and the editor right of people here who are no longer Admins; the owner and editors added in Google from outside are left. */
+async function syncAcl(ctx: PlatformCtx, cal: { workspaceId: string; googleId: string }, mode: "domain" | "people", emails: string[], ownerEmail: string, d?: PushDeps) {
+  const want = await wanted({ workspaceId: cal.workspaceId }, mode, emails, ownerEmail);
+  const list = await gcall(ctx, acl(cal.googleId), {}, d);
+  const have = ((await list.json()) as { items?: (Rule & { id: string })[] }).items ?? [];
+  const ours = new Set((await db.select({ email: users.email }).from(users).where(eq(users.workspaceId, cal.workspaceId))).map((x) => x.email.toLowerCase()));
+  const wantKeys = new Set(want.map(key));
+  for (const h of have) {
+    const email = (h.scope.value ?? "").toLowerCase();
+    if (h.role === "owner" || email === ownerEmail || wantKeys.has(key(h))) continue;
+    if (h.role === "reader" || (h.role === "writer" && h.scope.type === "user" && ours.has(email))) await gcall(ctx, `${acl(cal.googleId)}/${encodeURIComponent(h.id)}?sendNotifications=false`, { method: "DELETE" }, d);
+  }
+  const held = new Map(have.map((h) => [key(h), h.role]));
+  for (const r of want) if (held.get(key(r)) !== r.role && held.get(key(r)) !== "owner") await gcall(ctx, `${acl(cal.googleId)}?sendNotifications=false`, { method: "POST", json: r }, d);
+}
+
+/** The nightly check and "Check now": an Admin demoted or removed since the last save loses the editor right. */
+export async function reconcilePushAcl(pushCalendarId: string, d?: PushDeps) {
+  const [cal] = await db.select().from(calendarPushCalendars).where(and(eq(calendarPushCalendars.id, pushCalendarId), isNull(calendarPushCalendars.deletedAt)));
+  const ctx = cal && (await ownerCtx(cal));
+  if (!cal || !ctx) return;
+  await syncAcl(ctx, cal, cal.shareMode, cal.sharedWithEmails, await ownerEmail(cal, ctx.email), d);
+}
 
 export type PushCalendarInput = { name: string; shareMode: "domain" | "people"; emails: string[] };
 
@@ -80,14 +108,7 @@ export async function updatePushCalendar(u: Actor, id: string, patch: Partial<Pu
   const emails = patch.emails ?? cal.sharedWithEmails;
   if (patch.name && patch.name !== cal.name) await gcall(ctx, `/calendars/${encodeURIComponent(cal.googleId)}`, { method: "PATCH", json: { summary: patch.name } }, d);
   if (patch.shareMode || patch.emails) {
-    const ownerEmail = (await db.select({ e: userConnections.accountEmail }).from(userConnections).where(eq(userConnections.id, cal.ownerConnectionId ?? "00000000-0000-0000-0000-000000000000")))[0]?.e ?? u.email;
-    const want = await wanted(u, mode, emails, ownerEmail.toLowerCase());
-    const list = await gcall(ctx, acl(cal.googleId), {}, d);
-    const have = ((await list.json()) as { items?: (Rule & { id: string })[] }).items ?? [];
-    const wantKeys = new Set(want.map(key));
-    for (const h of have) if (h.role === "reader" && !wantKeys.has(key(h))) await gcall(ctx, `${acl(cal.googleId)}/${encodeURIComponent(h.id)}?sendNotifications=false`, { method: "DELETE" }, d);
-    const haveKeys = new Set(have.map(key));
-    for (const r of want) if (!haveKeys.has(key(r))) await gcall(ctx, `${acl(cal.googleId)}?sendNotifications=false`, { method: "POST", json: r }, d);
+    await syncAcl(ctx, cal, mode, emails, await ownerEmail(cal, u.email), d);
   }
   const [row] = await db.update(calendarPushCalendars).set({ ...(patch.name ? { name: patch.name } : {}), shareMode: mode, sharedWithEmails: mode === "people" ? emails.map((e) => e.toLowerCase()) : [], updatedAt: new Date() }).where(eq(calendarPushCalendars.id, id)).returning();
   return row;

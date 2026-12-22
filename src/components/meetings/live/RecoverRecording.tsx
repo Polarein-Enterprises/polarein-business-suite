@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/Button";
-import { inSendOrder, pieceHoles } from "@/lib/meetings/capture-rules";
+import { inSendOrder, mayDeleteLocal, pieceHoles } from "@/lib/meetings/capture-rules";
 import { recoverInterruptedMeeting, reportGap } from "@/server/meeting-actions";
 import { sendPiece } from "./chunk-upload";
 import { deletePiece, listPieces } from "./safety-store";
@@ -38,11 +38,10 @@ export function RecoverRecording({ meetingId, recordingIds }: { meetingId: strin
       for (const p of pieces) {
         const v = await sendPiece(id, p);
         if (v === "retry") failed++;
-        else {
-          await deletePiece(p); // confirmed (or refused for good): the local copy goes
-          if (v === "ack") sent++;
-          else late++; // refused for good: the recording was already finished
-        }
+        else if (mayDeleteLocal(v)) {
+          await deletePiece(p); // confirmed: the local copy goes
+          sent++;
+        } else late++; // refused (the recording was already finished): kept here, never thrown away
       }
       for (const h of pieceHoles(pieces)) await reportGap(id, { ...h, reason: "browser_closed" }).catch(() => undefined);
     }

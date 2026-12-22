@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import meetingsText from "../../../messages/en/meetings.json" with { type: "json" };
 import { test } from "node:test";
-import { fitsLocalCap, inSendOrder, LOCAL_CAP_BYTES, needsStopConfirm, pieceHoles, sendVerdict, silenceGap } from "./capture-rules";
+import { fitsLocalCap, inSendOrder, LOCAL_CAP_BYTES, mayDeleteLocal, needsStopConfirm, pieceHoles, sendVerdict, silenceGap } from "./capture-rules";
 
 test("stop asks only under 30 seconds", () => {
   assert.equal(needsStopConfirm(0), true);
@@ -28,4 +29,11 @@ test("local safety copy: send order, acknowledgement, holes", () => {
   assert.equal(sendVerdict(409, false), "drop"); // recording closed: retrying can't help
   assert.deepEqual(pieceHoles([p("mic", 0), p("mic", 1), p("mic", 3)]), [{ channel: "mic", startMs: 20_000, endMs: 30_000 }]);
   assert.deepEqual(pieceHoles([p("mic", 0), p("mic", 1)]), []);
+});
+
+test("a refused piece stays on the device, and the recovery message says so", () => {
+  assert.equal(mayDeleteLocal(sendVerdict(409, false)), false);
+  assert.equal(mayDeleteLocal(sendVerdict(404, false)), false);
+  assert.equal(mayDeleteLocal(sendVerdict(200, true)), true);
+  assert.match(meetingsText.recover.late, /still saved on this device/);
 });

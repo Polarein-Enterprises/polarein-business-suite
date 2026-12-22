@@ -1015,7 +1015,7 @@
     "partly": "{sent} sent, {failed} couldn't be sent. Check your connection and try again; the rest is still saved here.",
     "notClosed": "The audio was sent, but the meeting couldn't be closed. Try again.",
     "done": "{count, plural, one {Recovered {count} piece of audio.{late}} other {Recovered {count} pieces of audio.{late}}}",
-    "late": " {count} arrived after the recording was finished and were not kept.",
+    "late": " {count} arrived after the recording was finished and couldn''t be added. They are still saved on this device.",
     "saved": "Audio from this meeting is still saved on this device. Recover it to add it to the transcript.",
     "recovering": "Recovering…",
     "recover": "Recover recording"

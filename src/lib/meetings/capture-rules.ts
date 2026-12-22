@@ -39,6 +39,9 @@ export function sendVerdict(status: number, hashMatches: boolean): "ack" | "drop
   return [403, 404, 409, 413].includes(status) ? "drop" : "retry";
 }
 
+/** The local copy goes only once the server has the piece: a refused piece may be the only copy of that audio. */
+export const mayDeleteLocal = (v: ReturnType<typeof sendVerdict>) => v === "ack";
+
 /** Stretches between a channel's pieces that no piece covers (a missing piece), to be reported as gaps. */
 export function pieceHoles(list: Piece[], minMs = 1000): { channel: string; startMs: number; endMs: number }[] {
   const out: { channel: string; startMs: number; endMs: number }[] = [];

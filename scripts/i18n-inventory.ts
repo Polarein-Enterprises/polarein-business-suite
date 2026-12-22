@@ -135,6 +135,10 @@ function messages(dir: string): string[] {
 const REWORDED = new Set([
   "src/components/share/AudienceBanner.tsx: Public link on.", // share/audience.test.ts
   "src/components/share/AudienceBanner.tsx: {} A file in Drive keeps your Drive sharing, not PBS's.", // share/audience.test.ts
+  "src/components/settings/api/ApiScreen.tsx: Expires in (days)", // PRD 7.7: an "Expires" list now (30 days, 90 days, 1 year, Never)
+  "src/server/api/openapi.ts: A table's rows", // now says how to filter and sort
+  "src/server/api/services.ts: That field doesn't exist in this table.", // same words, now in api/row-input.ts (api/api-gaps.db.test.ts)
+  "src/components/meetings/live/RecoverRecording.tsx: {} arrived after the recording was finished and were not kept.", // no longer true: lib/meetings/capture-rules.test.ts
 ]);
 
 /** "file: string" for every inventory string that is in neither its file today nor the English messages. */

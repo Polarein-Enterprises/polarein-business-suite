@@ -82,7 +82,7 @@ export async function alertReconnect(conn: Pick<ConnRow, "id" | "userId" | "work
       pageId: page.id,
       kind: "reminder",
       sourceId: `calendar-reconnect:${conn.id}:${conn.connectedAt.getTime()}`,
-      detail: { subject: t("renew"), message: t("reconnectInSettings"), label: "Google Calendar", href: "/settings/keys" } as never,
+      detail: { subject: t("renew"), message: t("reconnectInSettings"), label: "Google Calendar", href: "/settings/connected-apps" } as never,
     })
     .onConflictDoNothing();
 }
@@ -357,6 +357,9 @@ export async function handleGoogleNotification(input: { workspaceId: string; cha
 
 /* Poll, window roll, purge, removal ------------------------------------------------------------------------------ */
 
+/** Calendars still being read (waiting out a backoff, say): the next tick leaves them and reads the others. */
+const polling = new Set<string>();
+
 /** CA-1 logic 7. Shown, live calendars older than the poll interval, for people seen in the last 14 days; everyone else once a day. */
 export async function pollCalendars(deps: SyncDeps = {}, concurrency = 4): Promise<number> {
   const now = nowOf(deps);
@@ -375,14 +378,17 @@ export async function pollCalendars(deps: SyncDeps = {}, concurrency = 4): Promi
         or c.last_synced_at < ${dayAt.toISOString()}::timestamptz
         or c.window_end < ${healAt.toISOString()}::timestamptz)
     order by c.last_synced_at asc nulls first`);
-  const list = [...due];
+  const list = [...due].filter((c) => !polling.has(c.id));
   let i = 0;
   const worker = async () => {
     for (let c = list[i++]; c; c = list[i++]) {
+      polling.add(c.id);
       try {
         await syncCalendarEvents(c.id, { full: c.heal }, deps);
       } catch (e) {
         log(e); // one person's failure never stops the rest
+      } finally {
+        polling.delete(c.id);
       }
     }
   };

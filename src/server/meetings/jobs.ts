@@ -21,7 +21,7 @@ import { alignLabels, assignProfiles, meanEmbedding, type Profile } from "../../
 import { embedFile, embedPcm, embeddingAvailable } from "../../../server/stt/sherpa";
 import { wavPcm } from "../../../server/stt/whisper";
 
-const { meetings, recordings, recordingChunks, recordingGaps, transcripts, pages, voiceProfiles, meetingAttendees } = schema;
+const { meetings, recordings, meetingSummaries, recordingChunks, recordingGaps, transcripts, pages, voiceProfiles, meetingAttendees } = schema;
 const run = promisify(execFile);
 // Uploaded audio is untrusted: -protocol_whitelist (an input option, so it comes before every -i) stops a crafted
 // file's playlist/concat entries from making ffmpeg read other URLs or local protocols.
@@ -61,12 +61,20 @@ export async function finalizeRecording(recordingId: string) {
   if (!row || row.rec.status === "ready") return;
   const { rec, m } = row;
   const files: Partial<Record<RecordingChannel, FinalFile>> = { ...rec.finalFiles };
-  let total = 0;
+  // Pieces that arrived after an automatic stop can run past the length noted then.
+  const [{ end }] = await db.select({ end: sql<number>`coalesce(max(${recordingChunks.startMs} + ${recordingChunks.durationMs}), 0)::bigint` }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
+  const length = Math.max(rec.durationMs ?? m.recordedMs ?? 0, Number(end));
+  if (length > (rec.durationMs ?? m.recordedMs ?? 0)) {
+    await db.update(recordings).set({ durationMs: length }).where(eq(recordings.id, rec.id));
+    await db.update(meetings).set({ recordedMs: length }).where(eq(meetings.id, m.id));
+  }
   for (const channel of rec.channels) {
     const chunks = await db.select().from(recordingChunks).where(and(eq(recordingChunks.recordingId, rec.id), eq(recordingChunks.channel, channel))).orderBy(asc(recordingChunks.seq));
+    // Already joined by an earlier try (its pieces are gone): keep that file, don't call the whole channel a hole.
+    if (!chunks.length && files[channel]) continue;
     const existing = await db.select().from(recordingGaps).where(and(eq(recordingGaps.recordingId, rec.id), eq(recordingGaps.channel, channel)));
     // Holes in the pieces' coverage that no reported gap explains.
-    for (const h of coverageHoles(chunks, rec.durationMs ?? m.recordedMs)) {
+    for (const h of coverageHoles(chunks, length)) {
       if (existing.some((g) => g.startMs <= h.startMs + 2000 && g.endMs >= h.endMs - 2000)) continue;
       await db.insert(recordingGaps).values({ recordingId: rec.id, channel, startMs: h.startMs, endMs: h.endMs, reason: "unknown" });
     }
@@ -90,13 +98,14 @@ export async function finalizeRecording(recordingId: string) {
     const real = await probe(out).catch(() => null);
     if (real && Math.abs(real.durationMs - sum) > 1000) console.warn(`[meetings] recording ${rec.id} ${channel}: joined length differs from the pieces by ${Math.abs(real.durationMs - sum)} ms`);
     files[channel] = { storage_key: storageKey(out), mime: chunks[0].mime.split(";")[0], size_bytes: size };
-    total += size;
+    // No live transcript: the whole channel is one gap, so repair_gaps transcribes all of it from the joined file.
+    if (!liveTranscriptOn() && length > 0) await reportCaptureGap(null, rec.id, { channel, startMs: 0, endMs: length, reason: "unknown" });
+    // Noted before the pieces go, so a failure in the next channel can't lose this one.
+    await db.update(recordings).set({ finalFiles: files }).where(eq(recordings.id, rec.id));
     await db.delete(recordingChunks).where(and(eq(recordingChunks.recordingId, rec.id), eq(recordingChunks.channel, channel)));
     await rm(dir, { recursive: true, force: true });
-    // No live transcript: the whole channel is one gap, so repair_gaps transcribes all of it from the joined file.
-    const whole = rec.durationMs ?? m.recordedMs ?? 0;
-    if (!liveTranscriptOn() && whole > 0) await reportCaptureGap(null, rec.id, { channel, startMs: 0, endMs: whole, reason: "unknown" });
   }
+  const total = Object.values(files).reduce((n, f) => n + (f?.size_bytes ?? 0), 0);
   await db.update(recordings).set({ status: "ready", finalFiles: files, totalBytes: total, updatedAt: new Date() }).where(eq(recordings.id, rec.id));
   await enqueue(db, "repair_gaps", { recordingId: rec.id }, { dedupe: `repair:${rec.id}` });
 }
@@ -122,6 +131,7 @@ export async function repairGaps(recordingId: string, attempt: number) {
   const { rec, m, t } = row;
   const gaps = await db.select().from(recordingGaps).where(and(eq(recordingGaps.recordingId, rec.id), inArray(recordingGaps.status, ["open", "repairing"])));
   let added = 0;
+  let failure: string | null = null;
   for (const g of gaps) {
     const f = rec.finalFiles[g.channel];
     const covered = f && (rec.durationMs ?? 0) > g.startMs;
@@ -141,15 +151,17 @@ export async function repairGaps(recordingId: string, attempt: number) {
     } catch (e) {
       await db.update(recordingGaps).set({ status: "open" }).where(eq(recordingGaps.id, g.id));
       if (e instanceof SttError && e.retryable && attempt < 2) throw new RetryLater(60_000);
-      await db.update(recordingGaps).set({ status: "unrecoverable", updatedAt: new Date() }).where(eq(recordingGaps.id, g.id));
+      failure = (e as Error).message.slice(0, 200); // the gap stays open and the audio is kept for "Try again"
     } finally {
       await rm(cut, { force: true });
     }
   }
   await relabelSpeakers(m.id).catch((e) => console.warn("[meetings] speaker separation failed:", (e as Error).message.slice(0, 200)));
   await suggestSpeakers(m.id).catch((e) => console.warn("[meetings] voice matching failed:", (e as Error).message.slice(0, 200)));
+  if (failure !== null) return giveUp(rec.id, `The recording couldn't be transcribed (${failure}). The audio is kept, so you can try again.`);
   await finalizeTranscript(m.id);
   await dropAudio(rec.id);
+  await db.update(meetings).set({ failureReason: null }).where(eq(meetings.id, m.id));
   // Repairs that land after the summary was written: offer "Regenerate summary" (spec Stop logic 4).
   if (added && m.summaryStatus === "ready") await db.update(meetings).set({ transcriptEditedSinceSummary: true }).where(eq(meetings.id, m.id));
 }
@@ -250,6 +262,22 @@ async function failMeeting(meetingId: string, recordingId: string, reason: strin
   await db.update(meetings).set({ status: "failed", failureReason: reason, summaryStatus: "none", updatedAt: new Date() }).where(eq(meetings.id, meetingId));
   await db.update(recordings).set({ status: "failed", updatedAt: new Date() }).where(eq(recordings.id, recordingId));
   await db.update(transcripts).set({ status: "failed", error: reason }).where(eq(transcripts.meetingId, meetingId));
+  // Notes still waiting for this transcript would block the ones a retry asks for.
+  await db.update(meetingSummaries).set({ status: "failed", error: reason }).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.status, "queued")));
+}
+
+/**
+ * A recording that couldn't be finished or transcribed, after the last try. The audio and pieces stay for "Try again"
+ * (completeRecordingUpload). A meeting that already has lines stays readable; one with none is shown as failed.
+ */
+export async function giveUp(recordingId: string, reason: string) {
+  const [row] = await db.select({ meetingId: recordings.meetingId }).from(recordings).where(eq(recordings.id, recordingId));
+  if (!row) return;
+  const [line] = await db.select({ id: schema.transcriptSegments.id }).from(schema.transcriptSegments).innerJoin(transcripts, eq(transcripts.id, schema.transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, row.meetingId)).limit(1);
+  if (!line) return failMeeting(row.meetingId, recordingId, reason);
+  await finalizeTranscript(row.meetingId);
+  await db.update(recordings).set({ status: "failed", updatedAt: new Date() }).where(eq(recordings.id, recordingId));
+  await db.update(meetings).set({ failureReason: reason, updatedAt: new Date() }).where(eq(meetings.id, row.meetingId));
 }
 
 export async function transcribeUploadedRecording(recordingId: string, attempt: number) {
@@ -315,8 +343,19 @@ export async function transcribeUploadedRecording(recordingId: string, attempt: 
 /* meetings.stale_check (every minute) ----------------------------------------------------------------------- */
 
 /** Stops meetings with no heartbeat for 10 minutes, paused over 30 minutes, or past the longest recording. */
+/** A meeting left "processing" with nothing queued for its audio (its job gave up, or was lost) is failed, with Try again. */
+async function failStuck(now: Date, workspaceId?: string) {
+  const rows = await db.execute<{ id: string }>(sql`
+    select r.id from recordings r join meetings m on m.id = r.meeting_id
+    where m.status = 'processing' and r.status in ('finalizing', 'ready') and m.updated_at < ${new Date(now.getTime() - 3600_000).toISOString()}::timestamptz
+      ${workspaceId ? sql`and m.workspace_id = ${workspaceId}` : sql``}
+      and not exists (select 1 from meeting_jobs j where j.status in ('queued', 'running') and j.payload->>'recordingId' = r.id::text)`);
+  for (const r of [...rows]) await giveUp(r.id, "The recording couldn't be processed. The audio is kept, so you can try again.");
+}
+
 export async function staleMeetingCheck(now = new Date(), workspaceId?: string) {
   const live = await db.select({ m: meetings }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(and(inArray(meetings.status, ["recording", "paused"]), isNull(pages.deletedAt), workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
+  await failStuck(now, workspaceId);
   let stopped = 0;
   for (const { m } of live) {
     const { settings } = await workspaceMeta(m.workspaceId);
@@ -331,7 +370,7 @@ export async function staleMeetingCheck(now = new Date(), workspaceId?: string) 
     if (!silent && !longPause && !tooLong && ms >= (settings.maxMeetingMinutes - 10) * 60_000)
       await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-maxwarn:${m.id}`, subject: (t) => t("stopsSoon"), message: (t) => t("stopsAt", { minutes: String(settings.maxMeetingMinutes) }) });
     if (!silent && !longPause && !tooLong) continue;
-    await stopMeeting(null, m.id, tooLong ? "limit_reached" : "auto_stale");
+    await stopMeeting(null, m.id, tooLong ? "limit_reached" : "auto_stale", { pending: silent && !tooLong });
     stopped++;
     if (longPause || tooLong)
       await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-autostop:${m.id}`, subject: (t) => (longPause ? t("pausedStopped") : t("limitStopped")) });

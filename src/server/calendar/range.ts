@@ -111,7 +111,8 @@ export async function getCalendarRange(user: User, raw: unknown, deps: { tableIt
     where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.status <> 'cancelled'
       -- a recording or processing state left over from days ago is stuck, not a meeting to show
       and not (m.status in ('recording', 'paused', 'processing') and m.held_at < now() - interval '1 day')
-      and m.held_at >= ${from.toISOString()}::timestamptz and m.held_at < ${to.toISOString()}::timestamptz
+      and m.held_at < ${to.toISOString()}::timestamptz
+      and (m.held_at >= ${from.toISOString()}::timestamptz or coalesce(m.scheduled_end, m.ended_at) > ${from.toISOString()}::timestamptz)
       and ${visibleSql(user, vis)}
     order by m.held_at, m.id limit 500`);
   const meetings = [...meetingRows];

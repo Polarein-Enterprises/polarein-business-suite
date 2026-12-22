@@ -10,13 +10,11 @@ const MINUTE = 60_000;
 const guard = (name: string, fn: () => Promise<unknown>) => fn().catch((e) => console.error(`[calendar-sync] ${name}`, e instanceof Error ? e.message : e));
 
 export function startCalendarSync(): void {
-  let busy = false;
   let lastHour = 0;
   let lastDay = 0;
   let lastRoll: string | null = null;
   const tick = async () => {
-    if (busy) return;
-    busy = true;
+    // Ticks may overlap: one person's backoff (minutes) must not hold up everyone else's calendar.
     try {
       const sync = await import("../src/server/calendar/sync");
       const now = Date.now();
@@ -37,8 +35,6 @@ export function startCalendarSync(): void {
       }
     } catch (e) {
       console.error("[calendar-sync]", e instanceof Error ? e.message : e);
-    } finally {
-      busy = false;
     }
   };
   void tick();
