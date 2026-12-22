@@ -18,6 +18,7 @@ import { uploadLimit } from "./general/upload-limit";
 import { findForm, FORMS_OFF, orgSecurity } from "./org-security";
 import { AppError, pageAccess, requirePage } from "./pages";
 import { getCurrentUser, getSignedInUser, type CurrentUser } from "./session";
+import { withWorkspace } from "./db/tenant";
 
 const { auditLog, databaseForms, rowTemplates, users } = schema;
 const uuid = z.uuid();
@@ -261,9 +262,14 @@ export async function loadPublicForm(token: string): Promise<PublicFormResult> {
   if (!row) return { state: "missing" };
   const closed: PublicFormResult = { state: "closed", message: FORM_CLOSED };
   if (!formIsOpen(row.form, { tableDeleted: Boolean(row.table.deletedAt) })) return closed;
-  let viewer: CurrentUser | null = null;
+  // 7.8 GP-1: the visitor is found first; the rest reads the form's organisation, whoever is looking.
+  const viewer = row.form.access === "public" ? null : await getSignedInUser();
+  return withWorkspace(row.table.workspaceId, () => openForm(row, viewer));
+}
+
+async function openForm(row: NonNullable<Awaited<ReturnType<typeof findForm>>>, viewer: CurrentUser | null): Promise<PublicFormResult> {
+  const closed: PublicFormResult = { state: "closed", message: FORM_CLOSED };
   if (row.form.access !== "public") {
-    viewer = await getSignedInUser();
     if (!viewer) return { state: "signin" };
     if (viewer.workspaceId !== row.table.workspaceId) return { state: "missing" };
     // Chosen people were picked by someone with Full access, so they need no access to the table itself.

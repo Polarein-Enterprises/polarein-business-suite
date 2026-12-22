@@ -15,6 +15,7 @@ import type { PlatformCtx } from "../meetings/platforms";
 import { BACKOFF_MS, calendarFetch, GoogleReconnect, GoogleUnavailable, MAX_TRIES, type CalendarFetchDeps } from "./google";
 import { translator } from "../../i18n/translator";
 import { localesFor } from "../recipient-words";
+import { setWorkspace } from "../db/tenant";
 
 const { googleCalendars: gc, calendarEvents: ce, userConnections: uc, users, calendarPushCalendars: pushCals, notifications, pages } = schema;
 const DAY = 86_400_000;
@@ -346,6 +347,7 @@ const log = (e: unknown) => console.error("[calendar-sync]", e instanceof Error 
 export async function handleGoogleNotification(input: { workspaceId: string; channelId: string | null; resourceState: string | null; token: string | null }, run: (calendarId: string) => unknown = (id) => void queueCalendarSync(id)): Promise<200 | 401> {
   const { workspaceId, channelId, token } = input;
   if (!channelId || !verifyWatchToken(workspaceId, channelId, token)) return 401;
+  setWorkspace(workspaceId); // 7.8 GP-1: the token proves the organisation
   const [cal] = await db.select({ id: gc.id, workspaceId: gc.workspaceId }).from(gc).where(eq(gc.watchChannelId, channelId));
   if (cal && cal.workspaceId !== workspaceId) return 401;
   if (!cal || input.resourceState === "sync") return 200; // unknown (renewed-away) channel or the first hello: nothing to do

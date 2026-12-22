@@ -7,6 +7,7 @@ import { pickWorkspace, WORKSPACE_COOKIE } from "@/lib/auth";
 import { memberships, sessionEmail } from "./auth";
 import { currentActor } from "./api/actor";
 import { db, schema } from "./db";
+import { setWorkspace } from "./db/tenant";
 
 export type CurrentUser = typeof schema.users.$inferSelect;
 
@@ -34,7 +35,9 @@ export const getSignedInEmail = cache(async () => (await sessionEmail()) ?? (dev
 export const getBaseUser = cache(async (): Promise<CurrentUser | null> => {
   const email = await getSignedInEmail();
   if (!email) return null;
-  return pickWorkspace(await memberships(email), (await cookies()).get(WORKSPACE_COOKIE)?.value);
+  const user = pickWorkspace(await memberships(email), (await cookies()).get(WORKSPACE_COOKIE)?.value);
+  if (user) setWorkspace(user.workspaceId); // 7.8 GP-1: from here the request's queries see this organisation
+  return user;
 });
 
 /** The person "View as" points at, or null when it's off (always null in production). */

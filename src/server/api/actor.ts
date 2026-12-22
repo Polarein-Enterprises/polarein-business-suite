@@ -5,9 +5,13 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { CurrentUser } from "../session";
+import { setWorkspace } from "../db/tenant";
 
 const store = new AsyncLocalStorage<CurrentUser>();
 
 export const currentActor = (): CurrentUser | null => store.getStore() ?? null;
 
-export const withActor = <T>(actor: CurrentUser, fn: () => Promise<T> | T): Promise<T> | T => store.run(actor, fn);
+export const withActor = <T>(actor: CurrentUser, fn: () => Promise<T> | T): Promise<T> | T => {
+  setWorkspace(actor.workspaceId);
+  return store.run(actor, fn);
+};

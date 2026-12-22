@@ -15,6 +15,7 @@ import { notFound, redirect } from "next/navigation";
 import { countView, ipAllowed, linkAllowed, liveLink, loadPublicPage } from "@/server/public-share";
 import { getSignedInUser } from "@/server/session";
 import { db, schema } from "@/server/db";
+import { withWorkspace } from "@/server/db/tenant";
 
 const ROBOTS = { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } };
 
@@ -41,7 +42,7 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
   }
   const data = await loadPublicPage(token);
   if (!data || !link) notFound();
-  await countView(link.id);
+  await withWorkspace(link.workspaceId, () => countView(link.id));
   const { page } = data;
   const t = await getTranslations("public.page");
   const gallery = galleryCover(page.coverUrl);

@@ -12,12 +12,17 @@ import { signSetupCookie } from "@/lib/setup/token";
 import { cookieOptions, sessionEmail } from "./auth";
 import { runCheck, runChecks } from "./general/checks";
 import { finishSetup, saveStep, SETUP_COOKIE, setupViewer, redeemSetupToken } from "./general/setup";
+import { setWorkspace } from "./db/tenant";
 
 export type SetupView =
   | { view: "token" }
   | { view: "wizard"; status: "in_progress" | "workspace_created"; step: SetupStep; draft: Partial<FirmDraft>; admin: { name: string; email: string } | null };
 
-const viewer = async () => setupViewer((await cookies()).get(SETUP_COOKIE)?.value, await sessionEmail());
+const viewer = async () => {
+  const v = await setupViewer((await cookies()).get(SETUP_COOKIE)?.value, await sessionEmail());
+  if (v.admin) setWorkspace(v.admin.workspaceId);
+  return v;
+};
 const setCookie = async (hash: string) => (await cookies()).set(SETUP_COOKIE, signSetupCookie(process.env.APP_SECRET ?? "", hash, new Date()), cookieOptions(3600));
 
 /** 404 when setup is over or not for this person; back to the token screen when the cookie has run out. */

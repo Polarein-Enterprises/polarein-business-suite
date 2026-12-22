@@ -10,6 +10,7 @@ import { stateToBlocksHTML } from "./blocknote";
 import { headers } from "next/headers";
 import { clientIp } from "@/lib/forms";
 import { db, schema } from "./db";
+import { withWorkspace } from "./db/tenant";
 import { dailyIpHash } from "./form-submit";
 import { live, liveLink } from "./org-security";
 import { hit, sweep } from "./rate-limit";
@@ -65,6 +66,10 @@ export async function loadPublicPage(token: string) {
   // Every failure takes the same one lookup, a malformed token included, so timing doesn't tell the cases apart.
   const link = await liveLink(null, /^[A-Za-z0-9_-]{16,64}$/.test(token) ? token : "");
   if (!link) return null;
+  return withWorkspace(link.workspaceId, () => publicPage(link)); // 7.8 GP-1: the link's organisation, whoever is looking
+}
+
+async function publicPage(link: NonNullable<Awaited<ReturnType<typeof liveLink>>>) {
   const [page] = await db
     .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, coverUrl: pages.coverUrl, coverPosition: pages.coverPosition, pageOptions: pages.pageOptions, kind: pages.kind, state: pageDocs.state })
     .from(pages)
