@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { zonedToUtc } from "@/lib/reminders";
 import { wallIn } from "@/lib/calendar/zones";
 import { swipeGate } from "@/lib/swipe-gate";
+import { touchSwipe } from "@/lib/calendar/swipe";
 import { CalendarItem, itemClass, type CalendarItemData } from "./CalendarItem";
 import "./calendar.css";
 
@@ -173,9 +174,9 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
   const touchEnd = (e: React.TouchEvent) => {
     const s = touch.current;
     touch.current = null;
-    if (!s || busy.current || e.timeStamp - s.t > 600) return; // a long press is the grid's own select or drag
-    const dx = e.changedTouches[0].clientX - s.x;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(e.changedTouches[0].clientY - s.y)) go(-dx);
+    if (!s || busy.current) return;
+    const dir = touchSwipe(s, { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY, t: e.timeStamp });
+    if (dir) go(dir);
   };
   useEffect(() => {
     const el = wrap.current;

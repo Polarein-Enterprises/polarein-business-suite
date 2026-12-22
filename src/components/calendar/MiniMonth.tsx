@@ -9,7 +9,7 @@ const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) 
 const dow = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
 
 /** Side-panel month: its own arrows move only this month; a date jumps the grid; the shown week is tinted. */
-export function MiniMonth({ date, view, weekStartsOn, timeZone, onPick }: { date: string; view: string; weekStartsOn: 0 | 1; timeZone: string; onPick: (d: string) => void }) {
+export function MiniMonth({ date, view, weekStartsOn, timeZone, onPick, busy, tall }: { busy?: Set<string>; /** Phone month: no own header or arrows (the swipe moves it), 44 px days with a dot. */ tall?: boolean; date: string; view: string; weekStartsOn: 0 | 1; timeZone: string; onPick: (d: string) => void }) {
   const [month, setMonth] = useState(date.slice(0, 7));
   useEffect(() => setMonth(date.slice(0, 7)), [date]);
   const today = wallIn(new Date(), timeZone).date;
@@ -27,13 +27,13 @@ export function MiniMonth({ date, view, weekStartsOn, timeZone, onPick }: { date
   const title = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${first}T00:00:00Z`));
   return (
     <section aria-label="Mini month" className="flex flex-col gap-1">
-      <div className="flex items-center justify-between">
+      {tall ? null : <div className="flex items-center justify-between">
         <h2 className="pl-1 text-sm font-semibold text-ink">{title}</h2>
         <span className="flex">
           <IconButton size="sm" label="Previous month" icon={<IconChevronLeft size={14} />} onClick={() => shift(-1)} />
           <IconButton size="sm" label="Next month" icon={<IconChevronRight size={14} />} onClick={() => shift(1)} />
         </span>
-      </div>
+      </div>}
       <div className="grid grid-cols-7 text-center text-xs text-ink-3">{heads.map((h, i) => <span key={i} className="py-1">{h}</span>)}</div>
       <div className="grid grid-cols-7">
         {days.map((d) => (
@@ -43,9 +43,15 @@ export function MiniMonth({ date, view, weekStartsOn, timeZone, onPick }: { date
             onClick={() => onPick(d)}
             aria-label={d}
             aria-current={d === today ? "date" : undefined}
-            className={cx("h-7 text-xs", inShown(d) && d !== today && "bg-accent-soft", d.slice(0, 7) !== month && "text-ink-4", d === today ? "rounded-full bg-accent font-semibold text-accent-ink" : "hover:bg-hover")}
+            aria-pressed={tall ? d === date : undefined}
+            className={cx(tall ? "flex h-11 flex-col items-center justify-center text-md" : "h-7 text-xs", !tall && inShown(d) && d !== today && "bg-accent-soft", d.slice(0, 7) !== month && "text-ink-4", !tall && (d === today ? "rounded-full bg-accent font-semibold text-accent-ink" : "hover:bg-hover"))}
           >
-            {+d.slice(8)}
+            {tall ? (
+              <>
+                <span className={cx("flex size-8 items-center justify-center rounded-full", d === date ? "bg-accent font-semibold text-accent-ink" : d === today && "font-semibold text-accent ring-1 ring-accent")}>{+d.slice(8)}</span>
+                <span aria-hidden className={cx("size-1 rounded-full", busy?.has(d) ? "bg-ink-3" : "bg-transparent")} />
+              </>
+            ) : +d.slice(8)}
           </button>
         ))}
       </div>
