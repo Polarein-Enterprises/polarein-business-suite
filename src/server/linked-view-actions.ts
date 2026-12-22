@@ -22,6 +22,7 @@ import { hiddenPropIds, mergeHiddenRules } from "./hidden-props";
 import { AppError, lastSiblingPosition, pageAccess, pageLevels, requireDownload, requirePage, requireUnlockedSchema } from "./pages";
 import { copyPageTree } from "./duplicate";
 import { insertInlineDatabase, startTemplate, type InlineSeed } from "./inline-table";
+import { blankOutsiders } from "./outsiders";
 import { getCurrentUser } from "./session";
 import { parseSpreadsheetBuffer, SpreadsheetError } from "./spreadsheet";
 import { runView, type QueryOpts, type TableRow } from "./views";
@@ -209,7 +210,7 @@ export async function updateLinkedView(viewId: string, patch: { name?: string; s
     requireUnlockedSchema(tableAccess.page);
     const props = v.spec !== undefined ? await getProps(view.databasePageId) : [];
     const hidden = v.spec !== undefined ? await hiddenPropIds(user, view.databasePageId) : new Set<string>();
-    const nextSpec = v.spec !== undefined ? mergeHiddenRules(readViewSpec(view.spec, props), validateViewSpec(v.spec, props), hidden) : undefined;
+    const nextSpec = v.spec !== undefined ? await blankOutsiders(user.workspaceId, mergeHiddenRules(readViewSpec(view.spec, props), validateViewSpec(v.spec, props), hidden)) : undefined;
     await db
       .update(databaseViews)
       .set({
@@ -437,7 +438,7 @@ export async function migrateTableComponent(input: { hostPageId: string; hostBlo
     const table = await requirePage(user, c.tableId, "view");
     if (table.kind !== "database" || table.deletedAt) throw new AppError("NOT_FOUND", "Target table no longer exists.");
     const props = (await getProps(table.id)) as Prop[];
-    const spec = validateViewSpec(legacyTableSpec(c, props), props);
+    const spec = await blankOutsiders(user.workspaceId, validateViewSpec(legacyTableSpec(c, props), props));
     const [row] = await db
       .insert(databaseViews)
       .values({ databasePageId: table.id, hostPageId: v.hostPageId, hostBlockId: v.hostBlockId, name: c.title || table.title || "Table", spec, position: "a0", createdBy: user.id })

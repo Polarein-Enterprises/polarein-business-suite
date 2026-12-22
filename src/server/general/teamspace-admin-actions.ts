@@ -13,6 +13,7 @@ import { writeAudit } from "../audit";
 import { db, schema } from "../db";
 import { setTeamspaceMember } from "../member-actions";
 import { updateOrgTeamspace } from "../org-actions";
+import { outsiders } from "../outsiders";
 import { audit, requireAdmin } from "../org-run";
 import { AppError } from "../pages";
 import type { CurrentUser } from "../session";
@@ -166,7 +167,8 @@ export async function addPeopleToTeamspaces(userIds: string[], teamspaceIds: str
       const others = missing.filter((id) => id !== user.id);
       if (others.length) {
         // Written before the change (the existing action has its own transaction), so no addition is ever without its line.
-        await audit(user, "org.teamspace", { teamspaceId, addPeople: others, role: v.role });
+        const foreign = await outsiders(user.workspaceId, others);
+        await audit(user, "org.teamspace", { teamspaceId, addPeople: others.filter((id) => !foreign.has(id.toLowerCase())), role: v.role });
         if ((await addTeamspaceMembers(teamspaceId, others)).ok) added.push(...others);
         else {
           // The action is all or nothing, so go one by one to say who was refused and why.

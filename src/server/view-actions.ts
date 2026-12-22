@@ -14,6 +14,7 @@ import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
 import { hiddenPropIds, mergeHiddenRules } from "./hidden-props";
+import { blankOutsiders } from "./outsiders";
 import { AppError, pageAccess, requireUnlockedSchema } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { requireView, runView, type QueryOpts } from "./views";
@@ -71,7 +72,7 @@ export async function createView(databaseId: string, input: { name: string; type
     if (!v.personal) requireUnlockedSchema(table);
     const props = await getProps(table.id);
     // Date views keep the date columns they open with (pinViewDates), so a column added later doesn't move them.
-    const spec = pinViewDates(validateViewSpec(v.spec ?? readViewSpec(defaultSpec(v.type), props), props), props);
+    const spec = await blankOutsiders(user.workspaceId, pinViewDates(validateViewSpec(v.spec ?? readViewSpec(defaultSpec(v.type), props), props), props));
     // A table with no saved views shows an unsaved "Table" tab: keep it as a shared view so it doesn't vanish.
     const [any] = await db.select({ id: databaseViews.id }).from(databaseViews).where(eq(databaseViews.databasePageId, table.id)).limit(1);
     if (!any && atLeast((await pageAccess(user, table.id))?.level, "edit"))
@@ -96,7 +97,7 @@ export async function updateView(databaseId: string, viewId: string | null, patc
       const table = await requireTable(user, databaseId, "edit");
       requireUnlockedSchema(table);
       const props = await getProps(table.id);
-      const spec = validateViewSpec(v.spec ?? readViewSpec(defaultSpec(), props), props);
+      const spec = await blankOutsiders(user.workspaceId, validateViewSpec(v.spec ?? readViewSpec(defaultSpec(), props), props));
       const [row] = await db
         .insert(databaseViews)
         .values({ databasePageId: table.id, name: v.name ?? "Table", spec, position: await lastPosition(table.id), createdBy: user.id })
@@ -109,7 +110,7 @@ export async function updateView(databaseId: string, viewId: string | null, patc
     const props = v.spec === undefined ? [] : await getProps(view.databasePageId);
     // AC-25: the saver never saw rules on columns hidden from them; keep what is stored for those.
     const hidden = v.spec === undefined ? new Set<string>() : await hiddenPropIds(user, view.databasePageId);
-    const spec = v.spec === undefined ? undefined : mergeHiddenRules(readViewSpec(view.spec, props), validateViewSpec(v.spec, props), hidden);
+    const spec = v.spec === undefined ? undefined : await blankOutsiders(user.workspaceId, mergeHiddenRules(readViewSpec(view.spec, props), validateViewSpec(v.spec, props), hidden));
     await db
       .update(databaseViews)
       .set({ ...(v.name ? { name: v.name } : {}), ...(spec ? { spec } : {}), updatedAt: new Date() })

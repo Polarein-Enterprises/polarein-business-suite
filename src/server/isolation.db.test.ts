@@ -31,17 +31,7 @@ const skip = !process.env.DATABASE_URL || process.env.ISOLATION_SHARD === "off";
  * Leaks found by this suite and not yet fixed (each needs its own reviewed change). Only findings matching `is` are excused, so a
  * new kind of finding on the same entry point still fails; an entry that no longer reproduces fails until it is removed.
  */
-const STORED = /: stored B's [0-9a-f-]{36} in A's rows$/;
-const FILTER = { why: "low: a view filter keeps the typed id of another organisation's person (stored, matches nothing)", is: STORED };
-const HOME = { why: "low: a home layout keeps the typed id of another organisation's table (stored in JSON, not opened)", is: STORED };
-const KNOWN_LEAKS: Record<string, { why: string; is: RegExp }> = {
-  "src/server/view-actions#createView": FILTER,
-  "src/server/view-actions#updateView": FILTER,
-  "src/server/linked-view-actions#updateLinkedView": FILTER,
-  "src/server/home-actions#saveHomeLayout": HOME,
-  "src/server/home-actions#saveWorkspaceHomeLayout": HOME,
-  "src/server/general/teamspace-admin-actions#addPeopleToTeamspaces": { why: "low: the audit line written before the change names the refused id of another organisation's person", is: STORED },
-};
+const KNOWN_LEAKS: Record<string, { why: string; is: RegExp }> = {};
 
 const root = process.cwd();
 const req = createRequire(`${root}/src/server/x.ts`);
