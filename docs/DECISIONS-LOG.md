@@ -28,3 +28,10 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Self-run engine:** chosen by measurement (see `docs/meetings/`), because it must work with no account.
 - **Notype** (MIT) was read. It uses hosted Whisper and an AI clean-up step; its clean-up rules, vocabulary use and filter for invented phrases are the parts worth taking, with credit.
 - **Changed by Aman (22 Dec, later): "go for free services and use the best models of whisper".** This replaces the two paid engines above: Soniox and ElevenLabs are not built. PBS uses the best free Whisper models, run by PBS itself (no account, no cost, audio stays on the server). As an option, the same full-size Whisper on Groq's free tier, which is what Notype uses, off until a free key is in `.env`; its daily limits mean the self-run engine takes over when they are reached.
+
+## Fixes to 7.6 (22 Dec 2026)
+
+- **Sessions follow the PRD:** members are signed out after 14 days without use (90 at most), guests after 7 (30 at most); owners can change this in Settings ▸ Security. It was a flat 30 days, so some people will have to sign in again after the update.
+- **Public links:** none on tables or rows, and 60 requests a minute per address (PRD). Switching public links off stops them all; switching them on again brings the old ones back, because the PRD says "stops", not "deletes".
+- **Guests** can no longer open a teamspace's overview or see the workspace's lists of people, teams and templates.
+- **Clients teams** hold only guests, and only admins change them.
