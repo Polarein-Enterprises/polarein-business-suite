@@ -15,6 +15,7 @@ import { missingStrings } from "../../scripts/i18n-inventory";
 import { isGeneral } from "./test-support/general-paths";
 
 export const TOUCHPOINTS: Record<string, string> = {
+  "src/app/api/auth/google/callback/route.ts": "GP-3: the first owner claim while the server is being set up",
   "src/app/layout.tsx": "GP-14: the language provider around the app",
 };
 
