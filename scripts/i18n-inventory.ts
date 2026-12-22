@@ -9,6 +9,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
+import { englishForms } from "./i18n-check";
 
 const ROOTS = ["src/app", "src/components", "src/lib", "src/server", "server"];
 const OUT = "messages/inventory.json";
@@ -82,8 +83,8 @@ export function inventory(root = process.cwd()): Record<string, string[]> {
 const holes = (s: string) => tidy(s).replace(/\{[^{}]*\}/g, "{}");
 function messages(dir: string): string[] {
   if (!existsSync(dir)) return [];
-  const leaves = (v: unknown): string[] => (typeof v === "string" ? [holes(v)] : v && typeof v === "object" ? Object.values(v).flatMap(leaves) : []);
-  return readdirSync(dir).filter((f) => f.endsWith(".json")).flatMap((f) => leaves(JSON.parse(readFileSync(join(dir, f), "utf8"))));
+  const leaves = (v: unknown): string[] => (typeof v === "string" ? [...englishForms(v)].map(holes) : v && typeof v === "object" ? Object.values(v).flatMap(leaves) : []);
+  return readdirSync(dir).filter((f) => f.endsWith(".json") && !f.startsWith("_")).flatMap((f) => leaves(JSON.parse(readFileSync(join(dir, f), "utf8"))));
 }
 
 /** "file: string" for every inventory string that is in neither its file today nor the English messages. */

@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import createNextIntlPlugin from "next-intl/plugin";
 import { withSentryConfig } from "@sentry/nextjs/config";
 
 /*
@@ -47,8 +48,11 @@ const nextConfig: NextConfig = {
   },
 };
 
+// 7.8 GP-14: next-intl reads src/i18n/request.ts.
+const withNextIntl = createNextIntlPlugin();
+
 // Source maps upload only when SENTRY_AUTH_TOKEN is set (CI / release builds); otherwise the build is untouched and offline.
-export default withSentryConfig(nextConfig, {
+export default withSentryConfig(withNextIntl(nextConfig), {
   org: "polarein-users",
   project: "pbs",
   authToken: process.env.SENTRY_AUTH_TOKEN,

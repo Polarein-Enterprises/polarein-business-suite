@@ -1,8 +1,7 @@
 /*
  * 7.8 phase 1: the touchpoint allowlist. Nothing from 7.1 to 7.7 changes behaviour, so the only earlier-module files that may import
  * a 7.8 module are the named touchpoints in docs/spec/7.8-build-plan.md section 6, each a few additive lines. This test fails when a
- * file outside the allowlist imports one (add it here only after review) and when an entry no longer imports one (remove it). Today the
- * list is empty. It also runs the golden-text check: no string of messages/inventory.json may disappear. Plain unit test: no database.
+ * file outside the allowlist imports one (add it here only after review) and when an entry no longer imports one (remove it). It also runs the golden-text check: no string of messages/inventory.json may disappear. Plain unit test: no database.
  *
  * To add a touchpoint: put its repo-relative path (with extension) in TOUCHPOINTS with the reason.
  * New 7.8 directories or files: add them to GENERAL in test-support/general-paths.ts.
@@ -15,7 +14,9 @@ import { test } from "node:test";
 import { missingStrings } from "../../scripts/i18n-inventory";
 import { isGeneral } from "./test-support/general-paths";
 
-export const TOUCHPOINTS: Record<string, string> = {};
+export const TOUCHPOINTS: Record<string, string> = {
+  "src/app/layout.tsx": "GP-14: the language provider around the app",
+};
 
 const noExt = (p: string) => p.replace(/\.(tsx?|jsx?|mjs)$/, "");
 const IMPORT = /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"']+)["']/g;
