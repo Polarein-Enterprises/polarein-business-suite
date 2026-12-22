@@ -200,6 +200,8 @@ export const pages = pgTable(
     computed: jsonb("computed").$type<Record<string, unknown>>(),
     /** A row's number within its table (unique ID property, "PAY-7"); assigned on insert. */
     rowNumber: integer("row_number"),
+    // Tables only: the last row number handed out, so numbers are never reused (table-engine.ts nextRowNumbers).
+    rowCounter: integer("row_counter"),
     /* end 1D */
     /* 4C: page verification (src/components/page-tools/Verify.tsx); verified_until null means no expiry */
     verifiedBy: uuid("verified_by").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
@@ -2531,12 +2533,15 @@ export const alertRuleFires = pgTable(
     told: uuid("told").array().notNull().default(sql`'{}'::uuid[]`),
     slackTold: boolean("slack_told").notNull().default(false),
     deliveredAt: stamp("delivered_at"),
+    /** What the firing was judged on (a "me" view needs `before` per person). Cleared on delivery, never exported. */
+    subject: jsonb("subject").$type<{ before: unknown; after: unknown; actorId: string | null }>(),
     firedAt: stamp("fired_at").notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("alert_rule_fires_once").on(t.ruleId, t.rowId, t.fireKey),
     index("alert_rule_fires_rule").on(t.ruleId, t.firedAt.desc()),
     index("alert_rule_fires_ws").on(t.workspaceId),
+    index("alert_rule_fires_pending").on(t.ruleId).where(sql`${t.deliveredAt} is null`),
   ],
 );
 

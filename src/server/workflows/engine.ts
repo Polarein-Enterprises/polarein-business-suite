@@ -4,6 +4,8 @@
  * never starts one. Plan section 7 (wins): a restored row is not new; at most 60 run starts a minute per workflow, the rest wait;
  * finished runs and steps are kept 90 days; the creator must still be able to open the row (accessNow) when it runs, else the
  * workflow is flagged; step results are saved through writeRow's `also`; deleted organisations are skipped.
+ * form_submitted: a row.created whose row has an accepted form_submissions line for formId (written in the row's transaction).
+ * A workflow whose column or view is missing when it is evaluated or run is flagged, whatever removed it.
  */
 import type { RowEvent } from "../automations/events";
 

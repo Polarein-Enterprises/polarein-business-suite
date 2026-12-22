@@ -9,33 +9,8 @@ import { z } from "zod";
 import { auditLabel } from "@/lib/audit-labels";
 import { db, schema } from "./db";
 
-type Writer = Pick<typeof db, "insert">;
-
-export type AuditEntry = {
-  workspaceId: string;
-  actorId: string | null;
-  actorLabel?: string | null;
-  action: string;
-  pageId?: string | null;
-  targetType?: string | null;
-  targetId?: string | null;
-  targetLabel?: string | null;
-  detail?: Record<string, unknown>;
-};
-
-export async function writeAudit(q: Writer, e: AuditEntry): Promise<void> {
-  await q.insert(schema.auditLog).values({
-    workspaceId: e.workspaceId,
-    actorId: e.actorId,
-    actorLabel: e.actorLabel ?? null,
-    action: e.action,
-    pageId: e.pageId ?? null,
-    targetType: e.targetType ?? null,
-    targetId: e.targetId ?? null,
-    targetLabel: e.targetLabel ?? null,
-    detail: e.detail ?? {},
-  });
-}
+/** The writer is in audit-write.ts, which code the collab process loads can import. */
+export { writeAudit, type AuditEntry } from "./audit-write";
 
 /* ---- Reading the log (AC-17). Every query is scoped to one workspace; nothing here writes. ---- */
 

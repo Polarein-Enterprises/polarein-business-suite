@@ -14,10 +14,30 @@ export const DEFAULT_AT = "09:00";
 const cellValue = z.union([z.string().max(2000), z.number(), z.boolean()]);
 export const filterGroupSchema = viewSpecSchema.shape.filter as z.ZodType<FilterGroup>;
 
+/* --------------------------------------------------------------- templates */
+
+const PLACEHOLDER = /\{(row\.title|field:([^{}]*))\}/g;
+
+/** A column whose name holds a brace can't be named in a message: its placeholder would be sent as written. */
+const readable = (text: string) => !text.replace(PLACEHOLDER, "").includes("{field:");
+const UNREADABLE = "A column with { or } in its name can't be used in a message.";
+
+/** Fills {row.title} and {field:Name} in one pass. A name that is not in `fields` (unknown, or hidden from this person) is left empty. */
+export function renderTemplate(text: string, v: { rowTitle: string; fields: Record<string, string> }): string {
+  return text.replace(PLACEHOLDER, (_, key: string, name: string | undefined) => {
+    if (key === "row.title") return v.rowTitle;
+    const field = name!.trim();
+    return Object.hasOwn(v.fields, field) ? v.fields[field]! : "";
+  });
+}
+
+/** The column names a template asks for, each once, in order. */
+export function templateFields(text: string): string[] {
+  return [...new Set([...text.matchAll(PLACEHOLDER)].flatMap((m) => (m[2] === undefined ? [] : [m[2].trim()])))];
+}
+
 /* ------------------------------------------------------------- alert rules */
 
-/** The view screens' time zone (src/server/views.ts TIME_ZONE): a rule's filter is judged as the view shows it. */
-export const VIEW_TIME_ZONE = "Asia/Kolkata";
 export const TRIGGER_KINDS = ["enters_view", "date_reached", "field_changed_to", "number_crosses"] as const;
 export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 
@@ -73,7 +93,7 @@ const ruleBase = {
   recipients: recipientsSchema,
   channels: channelsSchema,
   slackTarget: slackTargetSchema.nullable().default(null),
-  messageTemplate: z.string().max(TEMPLATE_MAX).nullable().default(null),
+  messageTemplate: z.string().max(TEMPLATE_MAX).refine(readable, UNREADABLE).nullable().default(null),
   templateKey: z.enum(READY_MADE_KEYS).nullable().default(null),
 };
 const variant = <K extends TriggerKind>(kind: K) => z.strictObject({ ...ruleBase, triggerKind: z.literal(kind), triggerConfig: TRIGGERS[kind] });
@@ -95,24 +115,6 @@ export const READY_MADE: Record<ReadyMadeKey, { triggerKind: TriggerKind; trigge
   client_approved: { triggerKind: "field_changed_to", trigger: { value: "approved" }, recipients: {} },
 };
 
-/* --------------------------------------------------------------- templates */
-
-const PLACEHOLDER = /\{(row\.title|field:([^{}]*))\}/g;
-
-/** Fills {row.title} and {field:Name} in one pass. A name that is not in `fields` (unknown, or hidden from this person) is left empty. */
-export function renderTemplate(text: string, v: { rowTitle: string; fields: Record<string, string> }): string {
-  return text.replace(PLACEHOLDER, (_, key: string, name: string | undefined) => {
-    if (key === "row.title") return v.rowTitle;
-    const field = name!.trim();
-    return Object.hasOwn(v.fields, field) ? v.fields[field]! : "";
-  });
-}
-
-/** The column names a template asks for, each once, in order. */
-export function templateFields(text: string): string[] {
-  return [...new Set([...text.matchAll(PLACEHOLDER)].flatMap((m) => (m[2] === undefined ? [] : [m[2].trim()])))];
-}
-
 /* --------------------------------------------------------------- workflows */
 
 export const NODE_TYPES = ["trigger", "condition", "wait", "approval", "update_row", "create_row", "notify", "connector"] as const;
@@ -132,13 +134,15 @@ export const workflowTriggerSchema = z.discriminatedUnion("kind", [
   /** An incoming webhook endpoint; tableId is the table it writes. */
   z.strictObject({ kind: z.literal("webhook"), tableId: id, endpointId: id }),
   /** weekday 0 = Sunday (every "week"); monthDay (every "month", clamped to the month's length). No row. */
-  z.strictObject({ kind: z.literal("schedule"), every: z.enum(["day", "week", "month"]), at: timeOfDaySchema.default(DEFAULT_AT), weekday: z.number().int().min(0).max(6).optional(), monthDay: z.number().int().min(1).max(31).optional() }),
+  z.strictObject({ kind: z.literal("schedule"), every: z.enum(["day", "week", "month"]), at: timeOfDaySchema.default(DEFAULT_AT), weekday: z.number().int().min(0).max(6).optional(), monthDay: z.number().int().min(1).max(31).optional() })
+    .refine((t) => t.every !== "week" || t.weekday !== undefined, { message: "Choose the day of the week.", path: ["weekday"] })
+    .refine((t) => t.every !== "month" || t.monthDay !== undefined, { message: "Choose the day of the month.", path: ["monthDay"] }),
 ]);
 export type WorkflowTrigger = z.infer<typeof workflowTriggerSchema>;
 
 /** Column id to cell value. A string value may use {row.title} and {field:Name}. */
 const valuesSchema = z.record(id, z.unknown());
-const message = z.string().trim().min(1).max(TEMPLATE_MAX);
+const message = z.string().trim().min(1).max(TEMPLATE_MAX).refine(readable, UNREADABLE);
 
 export const NODE_CONFIG_SCHEMAS = {
   trigger: workflowTriggerSchema,
@@ -156,8 +160,8 @@ export const NODE_CONFIG_SCHEMAS = {
     taskTableId: id,
   }),
   /** Writes the run's row. */
-  update_row: z.strictObject({ title: z.string().max(TEMPLATE_MAX).optional(), values: valuesSchema.default({}) }).refine((c) => c.title || Object.keys(c.values).length, "Choose what to change."),
-  create_row: z.strictObject({ tableId: id, title: z.string().max(TEMPLATE_MAX).default(""), values: valuesSchema.default({}) }),
+  update_row: z.strictObject({ title: z.string().max(TEMPLATE_MAX).refine(readable, UNREADABLE).optional(), values: valuesSchema.default({}) }).refine((c) => c.title || Object.keys(c.values).length, "Choose what to change."),
+  create_row: z.strictObject({ tableId: id, title: z.string().max(TEMPLATE_MAX).refine(readable, UNREADABLE).default(""), values: valuesSchema.default({}) }),
   notify: z
     .strictObject({ recipients: recipientsSchema, channels: channelsSchema, slackTarget: slackTargetSchema.nullable().default(null), message })
     .refine((c) => !c.channels.includes("slack") || c.slackTarget !== null, { message: "Choose where in Slack.", path: ["slackTarget"] }),
@@ -195,6 +199,14 @@ export type WorkflowNode = WorkflowGraph["nodes"][number];
 
 export type GraphProblem = { /** "" for a problem of the whole graph. */ nodeId: string; message: string };
 
+function needsRow({ type, config }: DraftGraph["nodes"][number]) {
+  const c = config as { kind?: string; assignee?: { kind?: string }; recipients?: { rowClient?: boolean; personProps?: unknown[] } };
+  if (type === "condition" || type === "update_row") return true;
+  if (type === "wait") return c.kind === "until";
+  if (type === "approval") return c.assignee?.kind === "field";
+  return type === "notify" && (!!c.recipients?.rowClient || !!c.recipients?.personProps?.length);
+}
+
 /** Everything that stops a graph from being published. Each node has at most one next step (a condition or approval: one per branch). */
 export function graphProblems(graph: DraftGraph | WorkflowGraph): GraphProblem[] {
   const out: GraphProblem[] = [];
@@ -209,6 +221,9 @@ export function graphProblems(graph: DraftGraph | WorkflowGraph): GraphProblem[]
   const triggers = [...nodes.values()].filter((n) => n.type === "trigger");
   if (!triggers.length) add("", "Add a trigger.");
   for (const extra of triggers.slice(1)) add(extra.id, "A workflow has one trigger.");
+
+  // A schedule starts a run with no row (a create_row step does not give it one).
+  if (triggers[0]?.config.kind === "schedule") for (const n of nodes.values()) if (needsRow(n)) add(n.id, "This step needs a row.");
 
   const next = new Map<string, string[]>();
   const taken = new Set<string>();

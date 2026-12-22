@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   alertRuleInputSchema, CHANNELS, channelsSchema, graphProblems, NODE_CONFIG_SCHEMAS, NODE_TYPES, READY_MADE, READY_MADE_KEYS, recipientsSchema,
-  renderTemplate, slackTargetSchema, templateFields, triggerConfigSchema, workflowGraphSchema, workflowTriggerSchema, type DraftGraph, type NodeType, VIEW_TIME_ZONE } from "./types";
+  renderTemplate, slackTargetSchema, templateFields, triggerConfigSchema, workflowGraphSchema, workflowTriggerSchema, type DraftGraph, type NodeType } from "./types";
 
 const u = randomUUID;
 const ok = (s: { safeParse: (v: unknown) => { success: boolean } }, v: unknown) => assert.ok(s.safeParse(v).success, JSON.stringify(v));
@@ -128,6 +127,31 @@ test("graphProblems", () => {
   no(workflowGraphSchema, { nodes: many, edges: chain });
 });
 
-test("VIEW_TIME_ZONE is the view screens' zone", () => {
-  assert.match(readFileSync("src/server/views.ts", "utf8"), new RegExp(`TIME_ZONE = "${VIEW_TIME_ZONE}"`));
+test("a schedule has no row: steps that need one are refused", () => {
+  const start = node("t", "trigger", { kind: "schedule", every: "day" });
+  const bad: [NodeType, Record<string, unknown>][] = [
+    ["condition", CONFIGS.condition], ["update_row", CONFIGS.update_row], ["wait", { kind: "until", propId: u() }],
+    ["approval", { assignee: { kind: "field", propId: u() }, title: "Approve", taskTableId: u() }],
+    ["notify", { recipients: { rowClient: true }, channels: ["inbox"], message: "Hi" }],
+    ["notify", { recipients: { personProps: [u()] }, channels: ["inbox"], message: "Hi" }],
+  ];
+  for (const [type, config] of bad)
+    assert.ok(graphProblems({ nodes: [start, node("x", type, config)], edges: [{ from: "t", to: "x" }] }).some((p) => p.nodeId === "x" && p.message === "This step needs a row."), type);
+  const fine: [NodeType, Record<string, unknown>][] = [["wait", CONFIGS.wait], ["approval", CONFIGS.approval], ["create_row", CONFIGS.create_row], ["connector", CONFIGS.connector], ["notify", { recipients: { roles: ["owner"] }, channels: ["inbox"], message: "Hi" }]];
+  for (const [type, config] of fine)
+    assert.ok(!graphProblems({ nodes: [start, node("x", type, config)], edges: [{ from: "t", to: "x" }] }).some((p) => p.message === "This step needs a row."), type);
+});
+
+test("a weekly schedule needs a weekday, a monthly one a day", () => {
+  const s = { kind: "schedule" };
+  no(workflowTriggerSchema, { ...s, every: "week" });
+  no(workflowTriggerSchema, { ...s, every: "month", weekday: 1 });
+  ok(workflowTriggerSchema, { ...s, every: "month", monthDay: 31 });
+  ok(workflowTriggerSchema, { ...s, every: "day" });
+});
+
+test("a placeholder that could not be filled is refused", () => {
+  no(NODE_CONFIG_SCHEMAS.notify, { recipients: { rowClient: true }, channels: ["inbox"], message: "{field:Cost {INR}}" });
+  no(NODE_CONFIG_SCHEMAS.create_row, { tableId: table, title: "{field:Cost" });
+  ok(NODE_CONFIG_SCHEMAS.create_row, { tableId: table, title: "{row.title} {field:Cost} {other}" });
 });

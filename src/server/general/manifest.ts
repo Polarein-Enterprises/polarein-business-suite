@@ -164,7 +164,7 @@ export const MANIFEST: TableRule[] = [
 
   /* 7.9 */
   ws("alert_rules", { userJson: ["trigger_config", "filter", "recipients"], plain: ["template_key"] }),
-  ws("alert_rule_fires", { plain: ["fire_key"] }),
+  ws("alert_rule_fires", { plain: ["fire_key"], drop: { subject: "row content held only until the alert is delivered" } }),
   ws("alert_rule_mutes"),
   ws("connections", {
     secret: { token_hash: "address or agent token hash" },

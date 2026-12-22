@@ -6,12 +6,16 @@ export type AlertMessage = {
   workspaceId: string;
   /** The rule's (or workflow's) name. Push carries this and the row title only. */
   name: string;
-  subject: AlertSubject;
+  /**
+   * One row, or the rows of an "N rows" message (more than 5 firings of a rule in a tick): that one says the name and the number,
+   * with no template, titles or fields. Everyone in `recipients` may see all of them.
+   */
+  subjects: AlertSubject[];
   channels: Channel[];
   slackTarget: SlackTarget | null;
   /** {row.title} and {field:Name}; filled per person from the fields they may see. */
   template: string | null;
-  /** Unique per firing (rule or step id, row, fire key): the notification sourceId comes from it, so a retry tells nobody twice. */
+  /** Unique per message (rule or step id, row and fire key, or the firings grouped): the notification sourceId comes from it, so a retry tells nobody twice. */
   key: string;
   /** A retry of a firing: Slack was already told (alert_rule_fires.slack_told). The caller leaves out people already in `told`. */
   skipSlack?: boolean;

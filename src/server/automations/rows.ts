@@ -33,7 +33,8 @@ export type WriteRowInput = {
 };
 
 /**
- * One transaction: access, hidden fields, cleanValue, set_config('pbs.change_source', JSON.stringify(source), true), the props
+ * One transaction, whose first statement is `select 1 from workspaces where id = … for key share`: `also` inserts rows that have a
+ * key to the organisation, and taking it after the row lock deadlocks with the Trash purge. Then access, hidden fields, cleanValue, set_config('pbs.change_source', JSON.stringify(source), true), the props
  * update, the row number of a new row, recompute, `also`. Throws RowWriteError; nothing is written then. A connector checks
  * connections.reach for the table before calling this.
  */

@@ -87,11 +87,15 @@ create table if not exists alert_rule_fires (
   told uuid[] not null default '{}'::uuid[],
   slack_told boolean not null default false,
   delivered_at timestamptz,
+  subject jsonb,
   fired_at timestamptz not null default now()
 );
 create unique index if not exists alert_rule_fires_once on alert_rule_fires (rule_id, row_id, fire_key);
 create index if not exists alert_rule_fires_rule on alert_rule_fires (rule_id, fired_at desc nulls last);
 create index if not exists alert_rule_fires_ws on alert_rule_fires (workspace_id);
+-- A database that ran the first version of this file.
+alter table alert_rule_fires add column if not exists subject jsonb;
+create index if not exists alert_rule_fires_pending on alert_rule_fires (rule_id) where delivered_at is null;
 
 create table if not exists alert_rule_mutes (
   rule_id uuid not null,
@@ -422,10 +426,11 @@ begin
     values (new.workspace_id, e.table_id, new.id, e.kind,
       case when e.kind <> 'row.created' then pbs_row_snapshot(old) end,
       case when e.kind <> 'row.deleted' then pbs_row_snapshot(new) end,
+      -- Who did it, only where the statement says so: a recalculation, a column change, a move or a restore leaves
+      -- last_edited_by naming whoever edited the row before.
       case when tg_op = 'INSERT' then new.created_by
            when e.kind = 'row.deleted' and new.deleted_at is not null then new.deleted_by
-           when old.parent_id is distinct from new.parent_id then null -- a move does not say who
-           when edited or e.kind = 'row.created' then new.last_edited_by end, -- a recalculation is nobody's own action
+           when e.kind = 'row.updated' and old.last_edited_at is distinct from new.last_edited_at then new.last_edited_by end,
       src,
       tg_op = 'UPDATE' and e.kind = 'row.created' and old.deleted_at is not null);
   end loop;

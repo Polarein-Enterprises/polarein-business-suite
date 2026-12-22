@@ -85,7 +85,7 @@ test("7.9 schema: file reruns, constraints, the outbox trigger", { skip, timeout
     await db.insert(alertRules).values(rule);
     await clear();
     const row = await addRow(table.id, { a: 1 });
-    await set(row.id, { props: { a: 2 }, lastEditedBy: u.id });
+    await set(row.id, { props: { a: 2 }, lastEditedBy: u.id, lastEditedAt: new Date() });
     await set(row.id, { computed: { f: 3 } });
     await set(row.id, { deletedAt: new Date(), deletedBy: u.id });
     await set(row.id, { title: "ZZ in trash" });
@@ -93,7 +93,7 @@ test("7.9 schema: file reruns, constraints, the outbox trigger", { skip, timeout
     const got = await events();
     assert.deepEqual(got.map((e) => [e.kind, e.tableId, e.rowId, e.actorId]), [
       ["row.created", table.id, row.id, u.id], ["row.updated", table.id, row.id, u.id], ["row.updated", table.id, row.id, null],
-      ["row.deleted", table.id, row.id, u.id], ["row.created", table.id, row.id, u.id],
+      ["row.deleted", table.id, row.id, u.id], ["row.created", table.id, row.id, null], // a restore does not say who
     ]);
     assert.deepEqual(got[0]!.before, null);
     assert.deepEqual([got[0]!.after?.title, got[0]!.after?.props, got[0]!.after?.computed, got[0]!.after?.meta.createdBy], ["ZZ row", { a: 1 }, {}, u.id]);
@@ -145,6 +145,15 @@ test("7.9 schema: file reruns, constraints, the outbox trigger", { skip, timeout
       await tx`update pages set title = 'ZZ limited' where id = ${made}`;
     });
     assert.deepEqual([(await events()).length, (await logs()).length], [1, 1]);
+
+    /* R1: one save's events share `at`. R4: a change that does not say who names nobody, not the last editor */
+    await clear();
+    await db.transaction(async (tx) => {
+      await tx.update(pages).set({ props: { a: 3 } }).where(eq(pages.id, made));
+      await tx.update(pages).set({ computed: { f: 9 } }).where(eq(pages.id, made));
+    });
+    const save = await events();
+    assert.deepEqual([save.length, save[0]!.at.getTime() === save[1]!.at.getTime(), save[0]!.actorId], [2, true, null]);
 
     /* S20, S22: a move is deleted there and created here; a restore says so; only row-change workflows watch */
     const [other] = await db.insert(pages).values({ ...base, title: "ZZ table 2", kind: "database", position: "a2" }).returning();

@@ -1,6 +1,6 @@
 /*
  * 7.9 AU-5 connections, their sealed secrets and their log (docs/spec/7.9-build-plan.md section 4). Loaded by the collab process:
- * no "server-only" import, so not src/server/audit.ts either (write auditLog rows with the transaction here).
+ * no "server-only" import, so write audit lines with src/server/audit-write.ts, not audit.ts.
  * Callers have already checked who is asking; every query is scoped to the organisation.
  */
 import type { Tx } from "../automations/rows";
