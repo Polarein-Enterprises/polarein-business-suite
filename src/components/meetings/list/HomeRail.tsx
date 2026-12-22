@@ -2,25 +2,24 @@
 
 /* 7.3 Meetings home, right column: the person's open action items from meetings, and what waits for them (notes to review, summaries that failed). */
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight } from "@/components/ui/icons";
-import { dateParts, displayTitle } from "@/lib/meetings/templates";
 import type { HomeRails } from "@/server/meetings/home";
+import { useWords, type Tr, type Words } from "../words";
 import { dayKey } from "./group";
+import { meetingTitle, shortDate } from "./sections";
 
 const link =
   "flex min-w-0 flex-col gap-0.5 rounded-sm px-2 py-2 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark)";
 
-function due(date: string | null, timeZone: string, now: Date) {
+function due(date: string | null, timeZone: string, now: Date, t: Tr, words: Words) {
   if (!date) return null;
   const today = dayKey(now, timeZone);
   const overdue = date < today;
-  const label =
-    date === today
-      ? "Due today"
-      : `Due ${dateParts(new Date(`${date}T12:00:00Z`), "UTC").date}`;
+  const day = shortDate(date, "UTC", words.loc);
   return {
-    label: overdue ? `Overdue, ${label.slice(4).toLowerCase()}` : label,
+    label: overdue ? t("overdue", { date: day.toLowerCase() }) : date === today ? t("dueToday") : t("due", { date: day }),
     overdue,
   };
 }
@@ -34,14 +33,16 @@ export function HomeRail({
   timeZone: string;
   now: Date;
 }) {
+  const t = useTranslations("meetings.rail");
+  const words = useWords();
   const { items, itemsTotal, attention } = rails;
   if (!items.length && !attention.length) return null; // nothing to follow up: the list takes the full width
   return (
-    <aside aria-label="Your meeting follow-ups" className="flex flex-col gap-8">
+    <aside aria-label={t("label")} className="flex flex-col gap-8">
       {items.length ? (
         <section aria-labelledby="rail-items" className="flex flex-col gap-1">
           <h2 id="rail-items" className="px-2 text-md font-semibold text-ink">
-            My action items
+            {t("items")}
             {itemsTotal ? (
               <span className="num ml-1.5 text-sm font-normal text-ink-3">
                 {itemsTotal}
@@ -50,7 +51,7 @@ export function HomeRail({
           </h2>
           <ul className="flex flex-col">
             {items.map((it) => {
-              const d = due(it.dueDate, timeZone, now);
+              const d = due(it.dueDate, timeZone, now, t, words);
               return (
                 <li key={it.id}>
                   <Link href={`/meetings/${it.meetingId}`} className={link}>
@@ -70,7 +71,7 @@ export function HomeRail({
                       ) : null}
                       <span className="truncate">
                         {d ? "· " : ""}
-                        {displayTitle(it.meetingTitle, now, timeZone)}
+                        {meetingTitle(it.meetingTitle, now, timeZone, words)}
                       </span>
                     </span>
                   </Link>
@@ -80,8 +81,7 @@ export function HomeRail({
           </ul>
           {itemsTotal > items.length ? (
             <p className="num px-2 pt-1 text-xs text-ink-3">
-              and {itemsTotal - items.length} more, open the meeting to see
-              them.
+              {t("more", { count: itemsTotal - items.length })}
             </p>
           ) : null}
         </section>
@@ -96,7 +96,7 @@ export function HomeRail({
             id="rail-attention"
             className="px-2 text-md font-semibold text-ink"
           >
-            Waiting for you
+            {t("waiting")}
           </h2>
           <ul className="flex flex-col">
             {attention.map((a) => (
@@ -107,7 +107,7 @@ export function HomeRail({
                 >
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="truncate text-base text-ink">
-                      {displayTitle(a.title, new Date(a.heldAt), timeZone)}
+                      {meetingTitle(a.title, new Date(a.heldAt), timeZone, words)}
                     </span>
                     <span
                       className={cx(
@@ -116,8 +116,8 @@ export function HomeRail({
                       )}
                     >
                       {a.kind === "failed"
-                        ? "Notes couldn't be written"
-                        : `${a.count} action item${a.count === 1 ? "" : "s"} to review`}
+                        ? t("failed")
+                        : t("review", { count: a.count })}
                     </span>
                   </span>
                   <IconArrowUpRight size={14} className="shrink-0 text-ink-4" />

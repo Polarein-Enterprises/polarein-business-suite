@@ -6,16 +6,20 @@
  * (it only returns what the person may open); with no `initial` it loads on mount.
  */
 import { useEffect, useMemo, useState } from "react";
+import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/Button";
 import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import type { Result } from "@/server/meeting-actions";
 import type { MeetingListItem } from "@/server/meetings/service";
+import { useWords } from "../words";
 import { MeetingRow } from "./MeetingRow";
 import { splitSections } from "./sections";
 
 export type PlaceMeetings = { items: MeetingListItem[]; nextCursor: string | null; timeZone?: string };
 
 export function MeetingList({ initial, timeZone, load, empty, showContext = false, hideWhenEmpty = false }: { initial?: PlaceMeetings; timeZone: string; load: (cursor?: string) => Promise<Result<PlaceMeetings>>; empty: React.ReactNode; showContext?: boolean; hideWhenEmpty?: boolean }) {
+  const t = useTranslations("meetings.list");
+  const words = useWords();
   const [page, setPage] = useState<PlaceMeetings | null>(initial ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +53,7 @@ export function MeetingList({ initial, timeZone, load, empty, showContext = fals
     );
   if (!page.items.length) return hideWhenEmpty ? null : <p className="text-base text-ink-3">{empty}</p>;
   const tz = page.timeZone ?? timeZone;
-  const s = splitSections(page.items, tz, now);
+  const s = splitSections(page.items, tz, now, words);
   const planned = [...s.today, ...s.upcoming];
   const past = s.past.flatMap((g) => g.items);
   const group = (label: string, items: MeetingListItem[], i0 = 0) =>
@@ -61,13 +65,13 @@ export function MeetingList({ initial, timeZone, load, empty, showContext = fals
     ) : null;
   return (
     <div className="flex flex-col">
-      {group("Live now", s.live)}
-      {group("Upcoming", planned)}
-      {group("Recent", past)}
+      {group(t("live"), s.live)}
+      {group(t("upcoming"), planned)}
+      {group(t("recent"), past)}
       {page.nextCursor ? (
         <div className="flex flex-col items-start gap-1 px-2 pt-3">
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => void more()}>
-            {busy ? "Loading…" : "Show more"}
+            {busy ? t("loading") : t("showMore")}
           </Button>
           {error ? <p className="text-sm text-danger-ink">{error}</p> : null}
         </div>

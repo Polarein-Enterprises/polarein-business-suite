@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { notFound } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { MeetingPage } from "@/components/meetings/meeting/MeetingPage";
 import { TakeOver } from "@/components/meetings/meeting/TakeOver";
 import { db, schema } from "@/server/db";
@@ -42,7 +43,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!UUID.test(id)) return { title: "Not found" };
+  const t = await getTranslations("meetings.page");
+  if (!UUID.test(id)) return { title: t("notFound") };
   const view = await getMeeting(await getCurrentUser(), id).catch(() => null);
-  return { title: view ? view.title || "Untitled meeting" : "Meeting" };
+  return { title: view ? view.title || t("untitled") : t("meeting") };
 }
