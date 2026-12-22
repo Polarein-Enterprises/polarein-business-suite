@@ -35,3 +35,9 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Public links:** none on tables or rows, and 60 requests a minute per address (PRD). Switching public links off stops them all; switching them on again brings the old ones back, because the PRD says "stops", not "deletes".
 - **Guests** can no longer open a teamspace's overview or see the workspace's lists of people, teams and templates.
 - **Clients teams** hold only guests, and only admins change them.
+
+## Fixes to 7.3 and 7.4 (22 Dec 2026)
+
+- **Audio is deleted only after a successful transcription.** A failed one keeps it and offers Try again. This is how rule 15 ("deleted once transcription finishes") is read.
+- **Old stuck meetings:** after the update, meetings that have hung in "processing" for over an hour and still have a recording are marked failed with Try again. Nothing is deleted. This also reaches the old stuck meetings that were waiting for Aman's decision.
+- **Repeating events** go out as repeating invitations; moving one tells the guests; removed guests get a cancellation. These mails go only when "Email invitations" is chosen, as before.
