@@ -34,6 +34,7 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Sessions follow the PRD:** members are signed out after 14 days without use (90 at most), guests after 7 (30 at most); owners can change this in Settings ▸ Security. It was a flat 30 days, so some people will have to sign in again after the update.
 - **Public links:** none on tables or rows, and 60 requests a minute per address (PRD). Switching public links off stops them all; switching them on again brings the old ones back, because the PRD says "stops", not "deletes".
 - **Guests** can no longer open a teamspace's overview or see the workspace's lists of people, teams and templates.
+- **One role for guests and clients:** a teamspace gives a guest nothing (no reading, writing or listing), guests create no pages, and a team share reaches a guest only through a clients group.
 - **Clients teams** hold only guests, and only admins change them.
 
 ## Fixes to 7.3 and 7.4 (22 Dec 2026)
@@ -76,3 +77,11 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **An organisation's own mail server must be on a public address.** One saved with a private-network address stops sending, because that setting could be used to probe the server's own network. The operator's `PBS_SMTP_HOST` in `.env` is not affected.
 - **Photos (HEIC) whose size can't be read** are refused.
 - **A page moved to Trash** becomes read-only for people who still have it open, within about a minute.
+
+## Table views (23 Dec 2026)
+
+- **Changes to a shared tab are saved on purpose.** A changed filter, sort, group, field list or layout shows "Unsaved changes" with Reset and Save (PRD TB-3). Column widths and wrapping still save at once.
+- **Who can press Save:** the PRD says "full access" only. Members with "Can edit" keep it, for the same reason as adding columns and views above. **For Aman to decide**, together with that one.
+- **"Past 7 days" means today and the 6 days before it.** It used to count 8 days.
+- **On phones a table opens as a list of rows**, with a List / Grid switch (Aman, 18 Dec). The PRD says every view; only the table view does this.
+- **The last shared tab can't be deleted.**
