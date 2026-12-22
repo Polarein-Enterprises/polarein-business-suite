@@ -24,6 +24,8 @@ export type TableRule = {
   drop?: Record<string, string>;
   /** Omitted NOT NULL unique columns: import must fill each with a new random value. */
   regenerate?: string[];
+  /** A jsonb key removed only when its value starts with `prefix` (a link that carries a token), with the reason. */
+  linkTokens?: { column: string; key: string; prefix: string; why: string };
   /** Keys removed from a jsonb column (dot path), with the reason. */
   redact?: Record<string, Record<string, string>>;
   defer?: string[];
@@ -84,7 +86,11 @@ export const MANIFEST: TableRule[] = [
   via("status_transitions", "page_id", "pages"),
   via("page_origins", "page_id", "pages"),
   via("row_person_state", "page_id", "pages", { userArrays: ["user_ids"] }),
-  ws("notifications", { plain: ["group_key"], userJson: ["params", "detail"] }),
+  ws("notifications", {
+    plain: ["group_key"],
+    userJson: ["params", "detail"],
+    linkTokens: { column: "detail", key: "href", prefix: "/f/", why: "a form's link token (server/forms-opening.ts)" },
+  }),
   ws("reminders"),
   via("page_views", "page_id", "pages"),
   via("page_stats", "page_id", "pages"),
@@ -214,6 +220,12 @@ export function scrub(table: string, row: Record<string, unknown>): Record<strin
       if (at) delete at[last];
     }
     out[column] = value;
+  }
+  const link = rule.linkTokens;
+  const held = link && (out[link.column] as Record<string, unknown> | null | undefined);
+  if (held && String(held[link.key] ?? "").startsWith(link.prefix)) {
+    const { [link.key]: _, ...rest } = held;
+    out[link.column] = rest;
   }
   return out;
 }
