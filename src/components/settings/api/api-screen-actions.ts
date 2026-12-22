@@ -7,7 +7,7 @@ import { AppError } from "@/server/pages";
 import { getPlatformSettings, updatePlatformSettings } from "@/server/platform-settings";
 import { getCurrentUser } from "@/server/session";
 
-async function admin() {
+async function requireAdmin() {
   const me = await getCurrentUser();
   if (!canManageOrg(me.role)) throw new AppError("FORBIDDEN", "Only owners and admins can manage API tokens.");
   return me;
@@ -15,7 +15,7 @@ async function admin() {
 
 /** Owners, tables and teamspaces a token can be given. */
 export async function apiPickerData() {
-  const me = await admin();
+  const me = await requireAdmin();
   const [people, tables, spaces] = await Promise.all([
     db.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(and(eq(schema.users.workspaceId, me.workspaceId), eq(schema.users.active, true), isNull(schema.users.removedAt))).orderBy(asc(schema.users.name)),
     db.select({ id: schema.pages.id, title: schema.pages.title }).from(schema.pages).where(and(eq(schema.pages.workspaceId, me.workspaceId), eq(schema.pages.kind, "database"), isNull(schema.pages.deletedAt))).orderBy(asc(schema.pages.title)).limit(500),
@@ -28,7 +28,7 @@ export async function apiPickerData() {
 
 /** The latest calls a token made. No bodies are stored, so this is operation, status and time. */
 export async function apiTokenActivity(tokenId: string) {
-  const me = await admin();
+  const me = await requireAdmin();
   const rows = await db
     .select({ at: schema.apiCallLog.createdAt, operation: schema.apiCallLog.operation, method: schema.apiCallLog.method, path: schema.apiCallLog.path, status: schema.apiCallLog.statusCode, error: schema.apiCallLog.errorCode })
     .from(schema.apiCallLog)
@@ -39,13 +39,13 @@ export async function apiTokenActivity(tokenId: string) {
 }
 
 export async function apiSwitches() {
-  const me = await admin();
+  const me = await requireAdmin();
   const s = await getPlatformSettings(me.workspaceId);
   return { apiEnabled: s.apiEnabled, defaultTokenExpiryDays: s.defaultTokenExpiryDays };
 }
 
 export async function saveApiSwitches(patch: { apiEnabled?: boolean; defaultTokenExpiryDays?: number }) {
-  const me = await admin();
+  const me = await requireAdmin();
   const s = await updatePlatformSettings(me, patch);
   return { apiEnabled: s.apiEnabled, defaultTokenExpiryDays: s.defaultTokenExpiryDays };
 }
