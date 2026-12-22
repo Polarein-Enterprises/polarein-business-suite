@@ -58,6 +58,7 @@ services:
       PBS_PLAIN_HTTP: "1"
       PBS_DEV_AUTOLOGIN: ${PBS_DEV_AUTOLOGIN:-0} # from .env: 1 signs in PBS_DEV_USER_EMAIL on this Mac (ports stay on 127.0.0.1)
       DATABASE_URL: postgres://pbs:${PBS_DB_PASSWORD:?set PBS_DB_PASSWORD in .env}@db:5432/pbs
+      PBS_RLS: ${PBS_RLS:-0} # 1: the database itself separates organisations (docs/general/DATABASE-SEPARATION.md)
       COLLAB_INTERNAL_URL: ws://collab:1234
       RECKON_DATABASE_URL: postgres://host.docker.internal:5433/reckon
       RECKON_URL: http://host.docker.internal:3000
@@ -77,6 +78,7 @@ services:
       NODE_ENV: production
       PBS_DEV_AUTOLOGIN: "0"
       DATABASE_URL: postgres://pbs:${PBS_DB_PASSWORD:?set PBS_DB_PASSWORD in .env}@db:5432/pbs
+      PBS_RLS: ${PBS_RLS:-0} # 1: the database itself separates organisations (docs/general/DATABASE-SEPARATION.md)
       COLLAB_HOST: 0.0.0.0
       TZ: ${PBS_TZ:-Asia/Kolkata}
       RECKON_DATABASE_URL: postgres://host.docker.internal:5433/reckon

@@ -31,6 +31,7 @@ x-env: &env
   WHISPER_BIN: ""
   WHISPER_SERVER_URL: ""
   PBS_STT_FAKE: "0"
+  PBS_RLS: ${PBS_RLS:-0} # 1: the database itself separates organisations (docs/general/DATABASE-SEPARATION.md)
 
 services:
   db:
