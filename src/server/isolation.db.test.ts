@@ -5,7 +5,8 @@
  * someone who is only in A and by someone who is in A and B with A active. After every call B's rows are compared, the answer is
  * searched for B's text and ids, and A's rows and documents for B's ids. The same call then runs inside a third organisation C to
  * show it is well formed. A change to B counts when the same call does it again to a second, untouched B. Run alone: pnpm exec tsx --env-file=.env --test src/server/isolation.db.test.ts
- * ISOLATION_REPORT=<file> writes what every call answered; ISOLATION_ONLY=<regex> runs some cases.
+ * ISOLATION_REPORT=<file> writes what every call answered; ISOLATION_ONLY=<regex> runs some cases; ISOLATION_SHARD=i/n runs one
+ * part (`off` skips the suite). Parts need a database each: pnpm exec tsx --env-file=.env scripts/isolation-parallel.ts
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -15,7 +16,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { gunzipSync, inflateRawSync } from "node:zlib";
 import type * as YT from "yjs";
-import { ALL_CASES, ACTION_CASES, MCP_CASES, PAGE_CASES, ROUTE_CASES, V1_CASES, type Case, type Req } from "./test-support/isolation-cases";
+import { ALL_CASES, ACTION_CASES, MCP_CASES, PAGE_CASES, ROUTE_CASES, V1_CASES, shardOf, type Case, type Req } from "./test-support/isolation-cases";
 import { clearLimits, marker, parkJobs, purgeWorlds, seedWorld, snapshot, type Code, type Ids, type World } from "./test-support/isolation-world";
 import { FOLDER, fakeDrive } from "./google/_fake-drive";
 
@@ -24,13 +25,23 @@ after(async () => {
   // Some app modules keep a timer alive once imported; the verdict is in by now.
   setTimeout(() => process.exit(), 5000).unref();
 });
-const skip = !process.env.DATABASE_URL;
+const skip = !process.env.DATABASE_URL || process.env.ISOLATION_SHARD === "off";
 
 /**
  * Leaks found by this suite and not yet fixed (each needs its own reviewed change). Only findings matching `is` are excused, so a
  * new kind of finding on the same entry point still fails; an entry that no longer reproduces fails until it is removed.
  */
-const KNOWN_LEAKS: Record<string, { why: string; is: RegExp }> = {};
+const STORED = /: stored B's [0-9a-f-]{36} in A's rows$/;
+const FILTER = { why: "low: a view filter keeps the typed id of another organisation's person (stored, matches nothing)", is: STORED };
+const HOME = { why: "low: a home layout keeps the typed id of another organisation's table (stored in JSON, not opened)", is: STORED };
+const KNOWN_LEAKS: Record<string, { why: string; is: RegExp }> = {
+  "src/server/view-actions#createView": FILTER,
+  "src/server/view-actions#updateView": FILTER,
+  "src/server/linked-view-actions#updateLinkedView": FILTER,
+  "src/server/home-actions#saveHomeLayout": HOME,
+  "src/server/home-actions#saveWorkspaceHomeLayout": HOME,
+  "src/server/general/teamspace-admin-actions#addPeopleToTeamspaces": { why: "low: the audit line written before the change names the refused id of another organisation's person", is: STORED },
+};
 
 const root = process.cwd();
 const req = createRequire(`${root}/src/server/x.ts`);
@@ -261,9 +272,14 @@ test("no organisation can read or change another's data", { skip, timeout: 3_600
     const bIds = new Set(bRows.join("\n").match(UUID) ?? []);
     for (const v of Object.values(A.o)) assert.ok(!bIds.has(v), "A and B share an id");
     const bNeedles = [marker("B"), ...Object.values(B.emails).filter((e) => e !== dual), B.o.linkToken, B.o.formToken, B.o.invitationToken];
-    const inA = (rows: string[]) => new Set(rows.filter((r) => !r.startsWith("api_call_log\t")).flatMap((r) => [...(r.match(UUID) ?? []).filter((id) => bIds.has(id)), ...bNeedles.filter((n) => r.includes(n))]));
+    // How often each id or text of B's appears in A's rows: counted, so what one case stored does not hide the next that stores it.
+    const inA = (rows: string[]) => {
+      const n = new Map<string, number>();
+      for (const r of rows) if (!r.startsWith("api_call_log\t")) for (const x of [...(r.match(UUID) ?? []).filter((id) => bIds.has(id)), ...bNeedles.filter((v) => r.includes(v))]) n.set(x, (n.get(x) ?? 0) + 1);
+      return n;
+    };
     let aPlanted = inA(await snapshot(db, A.o));
-    assert.deepEqual([...aPlanted], [], "A starts with nothing of B's");
+    assert.deepEqual([...aPlanted.keys()], [], "A starts with nothing of B's");
 
     const session = (w: World, who: "owner" | "solo" | "guest") => {
       for (const k of Object.keys(jar)) delete jar[k];
@@ -280,7 +296,7 @@ test("no organisation can read or change another's data", { skip, timeout: 3_600
     };
 
     /* 1. Attacks. */
-    const cases = Object.entries(ALL_CASES).filter(([k]) => !only || only.test(k));
+    const cases = shardOf(Object.entries(ALL_CASES), process.env.ISOLATION_SHARD).filter(([k]) => !only || only.test(k));
     // Ids of B already reported as stored in A: later answers from A showing them are that same leak, not a new one.
     for (const who of ["solo", "owner"] as const) {
       for (const [key, cs] of cases) {
@@ -332,7 +348,7 @@ test("no organisation can read or change another's data", { skip, timeout: 3_600
             found.push(`read B: ${read.slice(0, 4).join(", ")} in …${answer.slice(Math.max(0, at - 120), at + 120)}…`);
           }
           const aNow = inA(await snapshot(db, A.o));
-          const planted = [...aNow].filter((x) => !aPlanted.has(x));
+          const planted = [...aNow].filter(([x, count]) => count > (aPlanted.get(x) ?? 0)).map(([x]) => x);
           if (planted.length && !cs.echoes) found.push(`stored B's ${planted.join(", ")} in A's rows`);
           aPlanted = aNow;
           const written = docWrites.filter((w) => bNeedles.some((n) => w.includes(n)) || (w.match(UUID) ?? []).some((id) => bIds.has(id)));
@@ -377,7 +393,7 @@ test("no organisation can read or change another's data", { skip, timeout: 3_600
     const rest = found.filter((f) => !KNOWN_LEAKS[key]?.is.test(f));
     if (rest.length) fresh[key] = rest;
   }
-  const ran = Object.entries(KNOWN_LEAKS).filter(([k]) => !only || only.test(k));
+  const ran = Object.entries(KNOWN_LEAKS).filter(([k]) => shardOf(Object.keys(ALL_CASES), process.env.ISOLATION_SHARD).includes(k) && (!only || only.test(k)));
   for (const [key, known] of ran) await t.test(`KNOWN LEAK ${key}: ${known.why}`, { todo: true }, () => assert.fail((leaks.get(key) ?? []).join("\n")));
   assert.deepEqual(fresh, {}, "one organisation reached another");
   assert.deepEqual(ran.map(([k]) => k).filter((k) => !leaks.has(k)), [], "fixed: remove from KNOWN_LEAKS");

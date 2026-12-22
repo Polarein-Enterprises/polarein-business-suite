@@ -135,6 +135,8 @@ export async function seedWorld(db: typeof Db, code: Code, dualEmail: string, up
   const view = await one(db.insert(s.databaseViews).values({ databasePageId: dbp.id, name: `${n} view`, position: "a0", createdBy: owner.id }).returning());
   const pview = await one(db.insert(s.databaseViews).values({ databasePageId: dbp.id, name: `${n} personal`, ownerId: owner.id, position: "a1", createdBy: owner.id }).returning());
   const lview = await one(db.insert(s.databaseViews).values({ databasePageId: dbp.id, hostPageId: pg.id, hostBlockId: "blk1", name: `${n} linked`, position: "a2", createdBy: owner.id }).returning());
+  // A second view in the linked block, so deleting one is allowed whichever cases ran before it (the parts of a run differ).
+  await db.insert(s.databaseViews).values({ databasePageId: dbp.id, hostPageId: pg.id, hostBlockId: "blk1", name: `${n} linked two`, position: "a4", createdBy: owner.id });
   Object.assign(o, { view: view.id, pview: pview.id, lview: lview.id });
 
   const dash = await page("dashboard", { kind: "dashboard", props: { widgets: [{ id: `wid-${M}`, kind: "view", span: 1, title: `${n} widget`, viewId: view.id, databaseId: dbp.id }] } });

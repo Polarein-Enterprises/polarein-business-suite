@@ -15,6 +15,14 @@ export type Case = {
   dualOk?: string; /** Signed in as the client the thing is shared with. */ as?: "guest"; /** A public link: B's own secret token is the grant, so B's token is not an attack. */ link?: boolean; /** The call writes what was typed into its own log: B's id there is an echo, not a reference. */ echoes?: boolean;
 };
 
+/** ISOLATION_SHARD=i/n: every n-th case starting at the i-th, so the n parts together are every case exactly once. */
+export function shardOf<T>(all: T[], spec: string | undefined): T[] {
+  if (!spec) return all;
+  const [i, n] = (/^(\d+)\/(\d+)$/.exec(spec)?.slice(1) ?? []).map(Number);
+  if (!(i >= 1 && i <= n)) throw new Error(`ISOLATION_SHARD must be i/n, not ${spec}`);
+  return all.filter((_, k) => k % n === i - 1);
+}
+
 const c = (args: Case["args"], extra: Omit<Case, "args"> = {}): Case => ({ args, ...extra });
 const none = c(() => []);
 const id = (k: string) => c((o) => [o[k]]);
