@@ -35,7 +35,7 @@ async function load(propId: string) {
 }
 
 /** The title column, and any column a title template reads, are the row's name everywhere: they can't be hidden. */
-export function cannotHide(props: Pick<Prop, "id" | "name" | "type" | "config">[], propId: string): boolean {
+function cannotHide(props: Pick<Prop, "id" | "name" | "type" | "config">[], propId: string): boolean {
   const primary = primaryOf(props);
   if (!primary) return false;
   if (primary.id === propId) return true;

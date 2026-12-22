@@ -20,7 +20,7 @@ import { invite } from "./share-actions";
 import { issueSignInLink } from "./sign-in-link";
 
 const { clientCompanies, users, auditLog, notifications, workspaces } = schema;
-export const MAX_CLIENT_INVITES_PER_DAY = 50;
+const MAX_CLIENT_INVITES_PER_DAY = 50;
 
 const input = z.object({
   email: z.string().max(320),
