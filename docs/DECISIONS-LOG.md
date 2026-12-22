@@ -60,3 +60,4 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **"Rollup recompute failed" alerts** (PRD) are not built: nothing in the app produces that state.
 - **Claude connections** end 180 days after sign-in, as the PRD says.
 - **A switch to hide a language** is not built: there is only English.
+- **Audio of a meeting whose transcription failed for good** is kept until someone retries it or deletes the meeting. Owners and admins are reminded about it. Whether PBS should delete it by itself after some days is **for Aman to decide**.
