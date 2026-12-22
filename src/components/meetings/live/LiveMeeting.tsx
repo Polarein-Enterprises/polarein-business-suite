@@ -9,6 +9,7 @@
  */
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState, type ComponentType, type RefAttributes } from "react";
 import { getTranscript, pauseMeeting, resumeMeeting, stopMeeting, updateMeetingDetails } from "@/server/meeting-actions";
 import { clock, recordedMs } from "@/lib/meetings/transcript";
@@ -20,12 +21,12 @@ import { Transcript, type LivePartial } from "../meeting/Transcript";
 import { Notetaker } from "../meeting/Notetaker";
 import { useWide } from "../meeting/Panel";
 import { RecoverRecording } from "./RecoverRecording";
-import { OUT_OF_SPACE } from "@/lib/meetings/capture-rules";
 import { ControlBar, RecordingBadge, type Mics } from "./RecordingPill";
 import type { HeaderRender } from "../meeting/MeetingPage";
 import { needsStopConfirm } from "@/lib/meetings/capture-rules";
 import type { NotesHandle } from "../meeting/Notes";
 import { act, LANGUAGES, speakerNamer, type Gap, type Pause, type Segment, type View } from "../meeting/shared";
+import { useCaptureText } from "./captureText";
 import { acquireCallAudio, acquireCapture, takePendingCapture, type CaptureMode } from "./capture";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import type { PlatformId } from "@/lib/integrations";
@@ -35,6 +36,9 @@ type MyNotesProps = { meetingId: string; version: number; content: Record<string
 const MyNotes = dynamic(() => import("../meeting/Notes").then((m) => m.MyNotes), { ssr: false, loading: () => <SkeletonGroup><EditorSkeleton /></SkeletonGroup> }) as ComponentType<MyNotesProps & RefAttributes<NotesHandle>>;
 
 export function LiveMeeting({ view, header, fail }: { view: View; header: HeaderRender; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.live");
+  const tl = useTranslations("meetings.language");
+  const captureText = useCaptureText();
   const router = useRouter();
   const rec = view.recordings.find((r) => r.kind !== "upload") ?? null;
   const owner = view.isOwner;
@@ -125,7 +129,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
       await r.start(view.meeting.status === "paused");
     } catch (e) {
       console.error("[meetings] recorder start failed", e);
-      fail("Couldn't start recording in this browser.");
+      fail(t("noStart"));
     }
   }, [rec, view.id, view.meeting.status, onMessage, onSocket, fail]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -181,7 +185,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
     if (!capturing || !navigator.mediaDevices?.enumerateDevices) return;
     const list = async () => {
       const all = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === "audioinput" && d.deviceId);
-      setMicList(all.map((d, i) => ({ id: d.deviceId, label: d.label || `Microphone ${i + 1}` })));
+      setMicList(all.map((d) => ({ id: d.deviceId, label: d.label })));
       setMicId(recorder.current?.micDeviceId() ?? "");
     };
     void list();
@@ -202,7 +206,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
         /* not remembered */
       }
     } catch (e) {
-      fail((e as Error).message);
+      fail(captureText((e as Error).message));
     }
   };
 
@@ -237,7 +241,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
     setStopping(false);
     setConfirmStop(false);
     if (ok === undefined) return;
-    if (out?.unsent) fail(`${out.unsent} piece${out.unsent === 1 ? "" : "s"} of the safety copy couldn't be sent.${view.liveTranscript ? " The live transcript is saved." : ""}`);
+    if (out?.unsent) fail(t("unsent", { count: out.unsent, saved: view.liveTranscript ? t("transcriptSaved") : "" }));
     router.refresh();
   };
 
@@ -248,7 +252,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
       else await recorder.current.reattach("mic", (await acquireCapture("in_person")).mic);
       setLost(null);
     } catch (e) {
-      fail((e as Error).message);
+      fail(captureText((e as Error).message));
     }
   };
 
@@ -265,16 +269,16 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
 
   const conn =
     sock.state === "refused"
-      ? { tone: "warn", text: sock.message ?? "The live transcript isn't available." }
+      ? { tone: "warn", text: sock.message && sock.message !== "The live transcript isn't available." ? sock.message : t("noLive") }
       : sock.state === "reconnecting"
-        ? { tone: "warn", text: capturing ? `Connection lost. Still recording on this device.${backlog ? ` ${backlog} piece${backlog === 1 ? "" : "s"} waiting to upload.` : ""}` : "Reconnecting…" }
+        ? { tone: "warn", text: capturing ? t("lostConnection", { waiting: backlog ? t("waiting", { count: backlog }) : "" }) : t("reconnecting") }
         : speech
           ? { tone: "warn", text: speech }
           : null;
   const paused = status === "paused";
   const sections = (view.meeting.templateSnapshot.sections ?? []).map((s) => s.title);
   const addToNotes = view.notepad ? (s: Segment) => notes.current?.addQuote(`${clock(s.startMs)} ${nameOf(s.speakerLabel)}: ${s.text}`) : undefined;
-  const levelList = view.meeting.mode === "online" ? [{ label: "Us", value: levels.mic ?? 0 }, { label: "Them", value: levels.tab ?? 0 }] : [{ label: "Microphone", value: levels.mic ?? 0 }];
+  const levelList = view.meeting.mode === "online" ? [{ label: t("us"), value: levels.mic ?? 0 }, { label: t("them"), value: levels.tab ?? 0 }] : [{ label: t("microphone"), value: levels.mic ?? 0 }];
   // The notepad is the page; the transcript is the main column only for people without a notepad (share recipients).
   const transcriptMain = !view.notepad;
 
@@ -301,20 +305,20 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
     <div className="flex flex-col gap-2 empty:hidden">
       {bot ? <Notetaker view={view} onChanged={() => router.refresh()} fail={fail} /> : null}
       {owner && !capturing && !bot ? (
-        <Notice tone="warn" action={<Button size="sm" variant="primary" onClick={() => void resumeHere()}>Resume recording here</Button>}>
-          Still recording, but not from this window. If that window closed, resume here; the time in between shows as a gap.{resumeError ? ` ${resumeError}` : ""}
+        <Notice tone="warn" action={<Button size="sm" variant="primary" onClick={() => void resumeHere()}>{t("resumeHere")}</Button>}>
+          {t("elsewhere")}{resumeError ? ` ${captureText(resumeError)}` : ""}
         </Notice>
       ) : null}
       {lost ? (
-        <Notice tone="warn" action={<Button size="sm" variant="secondary" onClick={() => void shareAgain()}>{lost === "tab" ? "Share again" : "Reconnect microphone"}</Button>}>
-          {lost === "tab" ? "Sharing stopped. Them is not being recorded." : "The microphone was lost. Us is not being recorded."}
+        <Notice tone="warn" action={<Button size="sm" variant="secondary" onClick={() => void shareAgain()}>{lost === "tab" ? t("shareAgain") : t("reconnectMic")}</Button>}>
+          {lost === "tab" ? t("sharingStopped") : t("micLost")}
         </Notice>
       ) : null}
-      {noSpace ? <Notice tone="warn">{OUT_OF_SPACE}</Notice> : null}
+      {noSpace ? <Notice tone="warn">{t("outOfSpace")}</Notice> : null}
       {owner && !capturing && !bot ? <RecoverRecording meetingId={view.id} recordingIds={view.recordings.filter((r) => r.kind !== "upload").map((r) => r.id)} /> : null}
-      {callMsg ? <Notice tone="warn">{callMsg}</Notice> : null}
+      {callMsg ? <Notice tone="warn">{captureText(callMsg)}</Notice> : null}
       {conn ? <Notice tone="quiet">{conn.text}</Notice> : null}
-      {capturing && (!wakeHeld || (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches)) ? <Notice tone="quiet">Keep this screen on while recording.</Notice> : null}
+      {capturing && (!wakeHeld || (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches)) ? <Notice tone="quiet">{t("keepOn")}</Notice> : null}
     </div>
   );
 
@@ -326,8 +330,8 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
             badge: <RecordingBadge paused={paused} ms={now ? elapsed : null} />,
             extra:
               owner && view.level === "full" ? (
-                <select aria-label="Language" defaultValue={view.meeting.language} onChange={(e) => void act(updateMeetingDetails(view.id, { language: e.target.value }), fail)} className="h-8 w-40 rounded-sm border border-line-input bg-transparent px-2 text-sm text-ink-2 hover:bg-hover pointer-coarse:h-11">
-                  {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+                <select aria-label={t("language")} defaultValue={view.meeting.language} onChange={(e) => void act(updateMeetingDetails(view.id, { language: e.target.value }), fail)} className="h-8 w-40 rounded-sm border border-line-input bg-transparent px-2 text-sm text-ink-2 hover:bg-hover pointer-coarse:h-11">
+                  {LANGUAGES.map((id) => <option key={id} value={id}>{tl(id)}</option>)}
                 </select>
               ) : null,
           })}
@@ -337,10 +341,10 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
           ) : (
             <>
               {!wide && canWatch ? (
-                <div role="tablist" aria-label="Meeting panes" className="flex gap-1">
+                <div role="tablist" aria-label={t("panes")} className="flex gap-1">
                   {(["notes", "transcript"] as const).map((p) => (
                     <Button key={p} size="sm" variant="ghost" role="tab" aria-selected={pane === p} aria-pressed={pane === p} onClick={() => setPane(p)}>
-                      {p === "notes" ? "Notepad" : "Transcript"}
+                      {p === "notes" ? t("notepad") : t("transcript")}
                     </Button>
                   ))}
                 </div>
@@ -348,13 +352,13 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
               {/* MT-2: Transcript on the left, Notepad on the right; one at a time under 1100 px. The notepad stays mounted so typing is never lost on a tab switch. */}
               <div className={cx("grid min-w-0 gap-8", wide && canWatch ? "grid-cols-2" : "grid-cols-1")}>
                 {canWatch ? (
-                  <section aria-label="Transcript" className={cx("min-w-0 flex-col", wide || pane === "transcript" ? "flex h-[calc(100dvh-16rem)]" : "hidden")}>
-                    <h2 className="pb-2 text-sm font-medium text-ink-2">Transcript</h2>
+                  <section aria-label={t("transcript")} className={cx("min-w-0 flex-col", wide || pane === "transcript" ? "flex h-[calc(100dvh-16rem)]" : "hidden")}>
+                    <h2 className="pb-2 text-sm font-medium text-ink-2">{t("transcript")}</h2>
                     {transcript}
                   </section>
                 ) : null}
-                <section aria-label="Notepad" className={cx("min-w-0", !wide && canWatch && pane !== "notes" && "hidden")}>
-                  {wide && canWatch ? <h2 className="pb-2 text-sm font-medium text-ink-2">Notepad</h2> : null}
+                <section aria-label={t("notepad")} className={cx("min-w-0", !wide && canWatch && pane !== "notes" && "hidden")}>
+                  {wide && canWatch ? <h2 className="pb-2 text-sm font-medium text-ink-2">{t("notepad")}</h2> : null}
                   <MyNotes ref={notes} meetingId={view.id} version={view.notepad!.version} content={view.notepad!.content} sections={sections} live fail={fail} />
                 </section>
               </div>
@@ -369,8 +373,8 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
           levels={capturing ? levelList : []}
           canPause={capturing}
           onPause={() => void togglePause()}
-          mics={capturing && micList.length > 1 ? { devices: micList, current: micId, onPick: (id) => void switchMic(id) } : undefined}
-          callAudio={capturing && owner && view.meeting.mode === "online" && !callOn ? { logo: view.meeting.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[view.meeting.platform as PlatformId]} size={20} decorative /> : null, help: "Also records the others in the call (pick the call's Chrome tab, tick Also share tab audio). Without it only your microphone is transcribed; on headphones the others won't be heard.", onClick: () => void addCallAudio() } : undefined}
+          mics={capturing && micList.length > 1 ? { devices: micList.map((d, i) => ({ ...d, label: d.label || t("micNumber", { number: i + 1 }) })), current: micId, onPick: (id) => void switchMic(id) } : undefined}
+          callAudio={capturing && owner && view.meeting.mode === "online" && !callOn ? { logo: view.meeting.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[view.meeting.platform as PlatformId]} size={20} decorative /> : null, help: t("callHelp"), onClick: () => void addCallAudio() } : undefined}
           onTimestamp={view.notepad ? () => notes.current?.insertTime(elapsed) : undefined}
           onStop={() => (needsStopConfirm(elapsed) ? setConfirmStop(true) : void stop())}
         />
@@ -379,12 +383,12 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
       <Dialog
         open={confirmStop}
         onOpenChange={(o) => !stopping && setConfirmStop(o)}
-        title="Stop the recording?"
-        description="This meeting is under 30 seconds long. It may be too short to summarise."
+        title={t("stopTitle")}
+        description={t("stopBody")}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmStop(false)} disabled={stopping}>Keep recording</Button>
-            <Button variant="danger" onClick={() => void stop()} disabled={stopping}>{stopping ? "Stopping…" : "Stop recording"}</Button>
+            <Button variant="ghost" onClick={() => setConfirmStop(false)} disabled={stopping}>{t("keepRecording")}</Button>
+            <Button variant="danger" onClick={() => void stop()} disabled={stopping}>{stopping ? t("stopping") : t("stop")}</Button>
           </>
         }
       />

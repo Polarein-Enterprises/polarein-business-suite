@@ -6,6 +6,7 @@
  *   a sheet over the page on narrower ones.
  */
 import { useSyncExternalStore, type ReactNode } from "react";
+import { useTranslations } from "next-intl";
 import { Sheet } from "@/components/ui/Dialog";
 import { IconButton } from "@/components/ui/Button";
 import { IconClose } from "@/components/ui/icons";
@@ -34,6 +35,7 @@ export function Page({ panel, children }: { panel?: ReactNode; children: ReactNo
 }
 
 export function SidePanel({ open, onClose, title, actions, children }: { open: boolean; onClose: () => void; title: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  const t = useTranslations("meetings.panel");
   const wide = useWide();
   if (!wide)
     return (
@@ -47,7 +49,7 @@ export function SidePanel({ open, onClose, title, actions, children }: { open: b
       <div className="flex items-center gap-1 pb-3">
         <h2 className="mr-auto text-sm font-medium text-ink-2">{title}</h2>
         {actions}
-        <IconButton label="Close panel" size="sm" icon={<IconClose size={14} />} onClick={onClose} />
+        <IconButton label={t("close")} size="sm" icon={<IconClose size={14} />} onClick={onClose} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </aside>

@@ -5,17 +5,21 @@
  * Server: src/server/meetings/notetaker.ts. While the bot is on its way or in the call the page refreshes every 8 s.
  */
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { IconNotetaker } from "@/components/ui/icons";
 import { Switch } from "@/components/ui/Switch";
 import { removeNotetaker, retryNotetaker, setNotetaker } from "@/server/meeting-actions";
+import { useUserLocale } from "@/i18n/user-locale";
 import { act, fmtTime, type View } from "./shared";
 
 const TONE: Record<string, string> = { requested: "bg-accent animate-pulse", lobby: "bg-warning animate-pulse", in_call: "bg-success", left: "bg-ink-4", failed: "bg-danger", removed: "bg-ink-4", skipped: "bg-ink-4" };
 
 export function Notetaker({ view, onChanged, fail }: { view: View; onChanged: () => void; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.notetaker");
+  const loc = useUserLocale();
   const router = useRouter();
   const n = view.meeting.notetaker;
   const canEdit = view.level === "edit" || view.level === "full";
@@ -43,22 +47,22 @@ export function Notetaker({ view, onChanged, fail }: { view: View; onChanged: ()
         {n.label ? (
           <span role="status" className="flex items-center gap-1.5 text-sm text-ink-2">
             <span aria-hidden className={cx("size-2 rounded-full", TONE[n.state!])} />
-            {n.state === "in_call" && view.meeting.status === "recording" ? "Joined, transcribing" : n.state === "left" && view.meeting.status === "processing" ? "Ended, writing notes" : n.label}
+            {n.state === "in_call" && view.meeting.status === "recording" ? t("joinedTranscribing") : n.state === "left" && view.meeting.status === "processing" ? t("endedWriting") : t(`state.${n.state}`)}
           </span>
         ) : n.reason ? (
           <span className="text-sm text-ink-3">{n.reason}</span>
         ) : view.meeting.status === "scheduled" ? (
-          <span className="text-sm text-ink-3">{view.meeting.options.autoTranscribe ? `Notetaker joins at ${fmtTime(view.meeting.heldAt, view.timeZone)}` : "Joins a minute before the start"}</span>
+          <span className="text-sm text-ink-3">{view.meeting.options.autoTranscribe ? t("joinsAt", { time: fmtTime(view.meeting.heldAt, view.timeZone, loc) }) : t("joinsBefore")}</span>
         ) : null}
         <span className="ml-auto flex items-center gap-2">
-          {n.canRemove && canEdit ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => removeNotetaker(view.id))}>Remove notetaker</Button> : null}
-          {n.canRetry && canEdit && n.state && n.state !== "skipped" ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => retryNotetaker(view.id))}>Retry</Button> : null}
-          {n.canRetry && canEdit && !n.state && live ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => retryNotetaker(view.id))}>Send notetaker now</Button> : null}
-          {canEdit && open ? <Switch checked={n.enabled} disabled={busy} aria-label={`${n.name} joins this meeting`} onChange={(e) => void run(() => setNotetaker(view.id, e.target.checked))} /> : null}
+          {n.canRemove && canEdit ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => removeNotetaker(view.id))}>{t("remove")}</Button> : null}
+          {n.canRetry && canEdit && n.state && n.state !== "skipped" ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => retryNotetaker(view.id))}>{t("retry")}</Button> : null}
+          {n.canRetry && canEdit && !n.state && live ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => retryNotetaker(view.id))}>{t("sendNow")}</Button> : null}
+          {canEdit && open ? <Switch checked={n.enabled} disabled={busy} aria-label={t("joins", { name: n.name })} onChange={(e) => void run(() => setNotetaker(view.id, e.target.checked))} /> : null}
         </span>
       </div>
       {n.error && n.state === "failed" ? <p role="alert" className="text-sm text-danger-ink">{n.error}</p> : null}
-      {n.announcedAt ? <p className="text-sm text-ink-3">Announced in the call by its name at {fmtTime(n.announcedAt, view.timeZone)}.</p> : null}
+      {n.announcedAt ? <p className="text-sm text-ink-3">{t("announced", { time: fmtTime(n.announcedAt, view.timeZone, loc) })}</p> : null}
     </section>
   );
 }

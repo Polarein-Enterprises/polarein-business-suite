@@ -117,7 +117,7 @@ export function HomeRail({
                     >
                       {a.kind === "failed"
                         ? t("failed")
-                        : t("review", { count: a.count })}
+                        : t("review", { count: a.count, s: "s" })}
                     </span>
                   </span>
                   <IconArrowUpRight size={14} className="shrink-0 text-ink-4" />

@@ -11,6 +11,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type RefAttributes } from "react";
 import { cancelMeeting, completeUpload, copySummaryToPage, deleteMeeting, enhanceNotes, getTranscript, requestSummary, sendInvitation, setNotesView, takeOverMeeting, updateMeetingDetails } from "@/server/meeting-actions";
 import type { NoteBlock } from "@/lib/meetings/enhance";
@@ -25,7 +26,9 @@ import { chevTrigger, cx } from "@/components/ui/cx";
 import { AvatarStack } from "@/components/ui/AvatarStack";
 import { IconCheck, IconChevronDown, IconChevronLeft, IconClock, IconMeetings, IconMore, IconPencil, IconPin, IconVideo, IconWarning } from "@/components/ui/icons";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
+import { useUserLocale } from "@/i18n/user-locale";
 import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
+import { useWords } from "../words";
 import { ContextChip } from "../list/MeetingRow";
 import { statusChip, timeText, type Tone } from "../list/sections";
 import { BeginDialog, RescheduleDialog } from "./Planned";
@@ -45,7 +48,7 @@ import { useWide } from "./Panel";
 import type { NotesHandle } from "./Notes";
 import { Summary } from "./Summary";
 import { Transcript } from "./Transcript";
-import { act, fmtDate, fmtTime, speakerNamer, type Gap, type Me, type Pause, type Person, type Segment, type View } from "./shared";
+import { act, fmtDate, fmtTime, OFFLINE, speakerNamer, type Gap, type Me, type Pause, type Person, type Segment, type View } from "./shared";
 
 const loading = () => <SkeletonGroup><EditorSkeleton /></SkeletonGroup>;
 const MyNotes = dynamic(() => import("./Notes").then((m) => m.MyNotes), { ssr: false, loading }) as ComponentType<{ meetingId: string; version: number; content: Record<string, unknown>[]; sections: string[]; onSaved?: (v: number) => void; fail: (m: string) => void } & RefAttributes<NotesHandle>>;
@@ -58,8 +61,9 @@ const TAB_ALIAS: Record<string, Tab> = { summary: "notes", decisions: "notes", a
 
 export function MeetingPage({ view, people, me, initial, teamspaces, consentText }: { view: View; people: Person[]; me: Me; initial: { seg: string | null; q: string; tab: string | null }; teamspaces: Teamspaces; consentText: string }) {
   const router = useRouter();
+  const t = useTranslations("meetings.page");
   const { status: toast, show } = useUndo(6000);
-  const fail = (m: string) => show(m);
+  const fail = (m: string) => show(m === OFFLINE ? t("offline") : m);
   const live = view.meeting.status === "recording" || view.meeting.status === "paused";
   const header: HeaderRender = (o) => <Header view={view} me={me} teamspaces={teamspaces} consentText={consentText} notify={show} fail={fail} onChanged={() => router.refresh()} {...o} />;
   return (
@@ -77,6 +81,9 @@ export type HeaderRender = (o: HeaderOpts) => React.ReactNode;
 const menuItem = "flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11";
 
 function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, badge, extra, onGuests }: HeaderOpts & { view: View; me: Me; teamspaces: Teamspaces; consentText: string; notify: (m: string) => void; fail: (m: string) => void; onChanged: () => void }) {
+  const t = useTranslations("meetings.page");
+  const words = useWords();
+  const loc = useUserLocale();
   const router = useRouter();
   const [title, setTitle] = useState(view.title);
   const [dialog, setDialog] = useState<"trash" | "transfer" | "move" | "reschedule" | "cancel" | "begin" | "history" | "ask" | null>(null);
@@ -88,12 +95,12 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
   const saveTitle = () => title.trim() !== view.title && void act(updateMeetingDetails(view.id, { title }), fail).then((r) => r !== undefined && onChanged());
   const m = view.meeting;
   const planned = m.status === "scheduled";
-  const chipState = statusChip({ id: view.id, status: m.status, heldAt: m.heldAt, scheduledEnd: m.scheduledEnd, summaryStatus: m.summaryStatus, joinUrl: m.joinUrl, recordedMs: m.recordedMs });
+  const chipState = statusChip({ id: view.id, status: m.status, heldAt: m.heldAt, scheduledEnd: m.scheduledEnd, summaryStatus: m.summaryStatus, joinUrl: m.joinUrl, recordedMs: m.recordedMs }, undefined, words);
   const tz = m.timeZone ?? view.timeZone;
-  const zone = new Intl.DateTimeFormat("en-IN", { timeZone: tz, timeZoneName: "short" }).formatToParts(new Date(m.heldAt)).find((p) => p.type === "timeZoneName")?.value ?? tz;
-  const range = timeText({ id: view.id, status: m.status, heldAt: m.heldAt, scheduledEnd: m.scheduledEnd, summaryStatus: m.summaryStatus, joinUrl: m.joinUrl, recordedMs: m.recordedMs }, tz).replace(/ · \d.*$/, "");
-  const day = fmtDate(m.heldAt, tz, { weekday: "short", day: "numeric", month: "short" });
-  const whenLive = `${day}, ${fmtTime(m.heldAt, tz)}`;
+  const zone = new Intl.DateTimeFormat("en-IN", { timeZone: loc.timeZone ?? tz, timeZoneName: "short" }).formatToParts(new Date(m.heldAt)).find((p) => p.type === "timeZoneName")?.value ?? tz;
+  const range = timeText({ id: view.id, status: m.status, heldAt: m.heldAt, scheduledEnd: m.scheduledEnd, summaryStatus: m.summaryStatus, joinUrl: m.joinUrl, recordedMs: m.recordedMs }, tz, words).replace(/ · \d.*$/, "");
+  const day = fmtDate(m.heldAt, tz, { weekday: "short", day: "numeric", month: "short" }, loc);
+  const whenLive = `${day}, ${fmtTime(m.heldAt, tz, loc)}`;
   const whenText = `${day}, ${range}`;
   const joinable = Boolean(m.joinUrl) && m.status !== "cancelled"; // the link shows in every state except Cancelled (docs/meetings/LIFECYCLE.md)
   const startable = (planned || m.status === "not_recorded") && view.level === "full";
@@ -104,41 +111,41 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
     <header className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-1">
         <Link href="/meetings" className="-ml-1.5 flex items-center gap-1 rounded-xs px-1.5 py-0.5 text-sm text-ink-3 hover:bg-hover hover:text-ink">
-          <IconChevronLeft size={14} /> <span className={badge ? "max-[430px]:sr-only" : undefined}>Meetings</span>
+          <IconChevronLeft size={14} /> <span className={badge ? "max-[430px]:sr-only" : undefined}>{t("meetings")}</span>
         </Link>
         <span className="ml-auto flex items-center gap-1">
           {badge}
-          {canEdit ? null : <span className="text-sm text-ink-3">View only</span>}
+          {canEdit ? null : <span className="text-sm text-ink-3">{t("viewOnly")}</span>}
           {view.level === "full" ? <MeetingShare view={view} fail={fail} /> : null}
           {menu ? (
-            <Popover align="end" className="w-60 p-1" trigger={<IconButton label="More" icon={<IconMore size={16} />} />}>
+            <Popover align="end" className="w-60 p-1" trigger={<IconButton label={t("more")} icon={<IconMore size={16} />} />}>
               {view.summary && view.scope.summary ? (
                 <>
-                  <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((t) => navigator.clipboard.writeText(t)).then(() => notify("Copied as Markdown"), () => fail("Couldn't copy the notes."))} className={menuItem}>Copy as Markdown</button>
-                  <a href={`/api/meetings/${view.id}/notes?format=file`} className={menuItem}>Export Markdown</a>
-                  <a href={`/api/meetings/${view.id}/notes?format=doc`} className={menuItem}>Export Word</a>
+                  <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((md) => navigator.clipboard.writeText(md)).then(() => notify(t("copied")), () => fail(t("copyFailed")))} className={menuItem}>{t("copyMarkdown")}</button>
+                  <a href={`/api/meetings/${view.id}/notes?format=file`} className={menuItem}>{t("exportMarkdown")}</a>
+                  <a href={`/api/meetings/${view.id}/notes?format=doc`} className={menuItem}>{t("exportWord")}</a>
                 </>
               ) : null}
-              <a href={`/meetings/${view.id}/export`} target="_blank" rel="noopener" className={menuItem}>Export PDF…</a>
-              {view.summary && view.scope.summary && (view.level === "full" || view.level === "edit") ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>Version history</button> : null}
-              {view.summary && view.scope.summary && canEdit && view.linkedPage?.id ? <button type="button" onClick={() => void act(copySummaryToPage(view.id), fail).then((r) => r !== undefined && notify(`Added to ${view.linkedPage?.title || "the project page"}`))} className={menuItem}>Add to project page</button> : null}
-              {view.summary && view.scope.summary ? <button type="button" onClick={() => setDialog("ask")} className={menuItem}>Ask about this meeting…</button> : null}
-              {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void navigator.clipboard.writeText("This meeting is being recorded")} className={menuItem}>Copy recording notice for the call chat</button> : null}
-              {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>Add to calendar (.ics)</a> : null}
+              <a href={`/meetings/${view.id}/export`} target="_blank" rel="noopener" className={menuItem}>{t("exportPdf")}</a>
+              {view.summary && view.scope.summary && (view.level === "full" || view.level === "edit") ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>{t("history")}</button> : null}
+              {view.summary && view.scope.summary && canEdit && view.linkedPage?.id ? <button type="button" onClick={() => void act(copySummaryToPage(view.id), fail).then((r) => r !== undefined && notify(t("addedTo", { title: view.linkedPage?.title || t("theProjectPage") })))} className={menuItem}>{t("addToProject")}</button> : null}
+              {view.summary && view.scope.summary ? <button type="button" onClick={() => setDialog("ask")} className={menuItem}>{t("askMenu")}</button> : null}
+              {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void navigator.clipboard.writeText(t("recordingNotice"))} className={menuItem}>{t("copyNotice")}</button> : null}
+              {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>{t("addIcs")}</a> : null}
               {planned && view.level === "full" ? (
                 <>
-                  <button type="button" onClick={() => setDialog("reschedule")} className={menuItem}>Reschedule…</button>
-                  {m.platform === "google_meet" && m.platformStatus === "ready" ? <button type="button" onClick={() => void act(sendInvitation(view.id), fail).then((r) => (r ? notify(`Invitation sent to ${r.sent} ${r.sent === 1 ? "person" : "people"}`) : onChanged()))} className={menuItem}>Send invitation</button> : null}
+                  <button type="button" onClick={() => setDialog("reschedule")} className={menuItem}>{t("rescheduleMenu")}</button>
+                  {m.platform === "google_meet" && m.platformStatus === "ready" ? <button type="button" onClick={() => void act(sendInvitation(view.id), fail).then((r) => (r ? notify(t("invitationSent", { count: r.sent, who: t("person", { count: r.sent }) })) : onChanged()))} className={menuItem}>{t("sendInvitation")}</button> : null}
                 </>
               ) : null}
-              {view.isOwner ? <button type="button" onClick={() => setDialog("transfer")} className={menuItem}>Transfer ownership…</button> : null}
+              {view.isOwner ? <button type="button" onClick={() => setDialog("transfer")} className={menuItem}>{t("transferMenu")}</button> : null}
               {me.isAdmin && !view.isOwner ? (
-                <button type="button" onClick={() => confirm("Take over this meeting? You become its owner; this is written to the admin log.") && void act(takeOverMeeting(view.id), fail).then((r) => r !== undefined && onChanged())} className={menuItem}>
-                  Take over this meeting
+                <button type="button" onClick={() => confirm(t("takeOverConfirm")) && void act(takeOverMeeting(view.id), fail).then((r) => r !== undefined && onChanged())} className={menuItem}>
+                  {t("takeOver")}
                 </button>
               ) : null}
-              {planned && view.level === "full" ? <button type="button" onClick={() => setDialog("cancel")} className={menuItem}>Cancel meeting…</button> : null}
-              {view.level === "full" ? <button type="button" onClick={() => setDialog("trash")} className={cx(menuItem, "text-danger-ink")}>Move to Trash</button> : null}
+              {planned && view.level === "full" ? <button type="button" onClick={() => setDialog("cancel")} className={menuItem}>{t("cancelMenu")}</button> : null}
+              {view.level === "full" ? <button type="button" onClick={() => setDialog("trash")} className={cx(menuItem, "text-danger-ink")}>{t("moveToTrash")}</button> : null}
             </Popover>
           ) : null}
         </span>
@@ -152,8 +159,8 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
           onChange={(e) => setTitle(e.target.value)}
           onBlur={saveTitle}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          placeholder="Untitled meeting"
-          aria-label="Meeting title"
+          placeholder={t("titlePlaceholder")}
+          aria-label={t("titleLabel")}
           className={cx("min-w-0 flex-1 basis-64 bg-transparent text-title font-semibold text-ink outline-none placeholder:text-ink-4", m.status === "cancelled" && "line-through decoration-ink-3")}
         />
         {live ? null : <StatusPill label={chipState.label} tone={chipState.tone} />}
@@ -173,21 +180,21 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
             <span className={cx("num font-medium text-ink", m.status === "cancelled" && "line-through")}>{whenText}</span>
             <span className="text-ink-3">· {zone}</span>
             {canEdit && planned && view.level === "full" ? (
-              <IconButton label="Reschedule" size="sm" icon={<IconPencil size={14} />} onClick={() => setDialog("reschedule")} />
+              <IconButton label={t("reschedule")} size="sm" icon={<IconPencil size={14} />} onClick={() => setDialog("reschedule")} />
             ) : canEdit && m.status === "ready" ? (
-              <Popover align="start" className="w-auto p-3" trigger={<IconButton label="Edit date and time" size="sm" icon={<IconPencil size={14} />} />}>
+              <Popover align="start" className="w-auto p-3" trigger={<IconButton label={t("editDate")} size="sm" icon={<IconPencil size={14} />} />}>
                 <HeldAt iso={m.heldAt} timeZone={view.timeZone} onSave={(iso) => void act(updateMeetingDetails(view.id, { heldAt: iso }), fail).then((r) => r !== undefined && onChanged())} />
               </Popover>
             ) : null}
             {view.attendees.length ? (
-              <button type="button" onClick={onGuests} aria-label="Guests" className="ml-auto rounded-sm min-[1100px]:hidden focus-visible:outline-2 focus-visible:outline-(--accent-mark)">
+              <button type="button" onClick={onGuests} aria-label={t("guests")} className="ml-auto rounded-sm min-[1100px]:hidden focus-visible:outline-2 focus-visible:outline-(--accent-mark)">
                 <AvatarStack people={view.attendees.slice(0, 4)} total={view.attendees.length} />
               </button>
             ) : null}
           </div>
           <div className="flex items-center gap-2">
             {view.isOwner ? (
-              <button type="button" onClick={() => setDialog("move")} title="Move to another place" aria-label={`Where it lives: ${view.context.name ?? view.context.type}. Move to another place`} className="-ml-1 flex items-center gap-2 rounded-sm px-1 py-0.5 hover:bg-hover">
+              <button type="button" onClick={() => setDialog("move")} title={t("moveTitle")} aria-label={t("whereLives", { name: view.context.name ?? view.context.type })} className="-ml-1 flex items-center gap-2 rounded-sm px-1 py-0.5 hover:bg-hover">
                 <ContextChip type={view.context.type} name={view.context.name} className="h-auto max-w-72 bg-transparent px-0 text-base text-inherit [&_svg]:size-[18px]" />
                 <IconChevronDown size={16} className="shrink-0 text-ink-3" />
               </button>
@@ -208,14 +215,14 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {joinable ? (
             <Button asChild size="lg" variant="primary">
-              <a href={m.joinUrl!} target="_blank" rel="noopener noreferrer" aria-label={`Join ${PLATFORM_LABEL[m.platform as PlatformId] ?? "call"}`}>
-                {m.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[m.platform]} size={20} decorative /> : <IconVideo size={16} />} Join
+              <a href={m.joinUrl!} target="_blank" rel="noopener noreferrer" aria-label={t("joinNamed", { name: m.platform === "other" ? t("otherLink") : (PLATFORM_LABEL[m.platform as PlatformId] ?? t("call")) })}>
+                {m.platform !== "none" ? <ServiceLogo id={SERVICE_FOR[m.platform]} size={20} decorative /> : <IconVideo size={16} />} {t("join")}
               </a>
             </Button>
           ) : null}
           {startable ? (
             <Button size="lg" variant={joinable ? "secondary" : "primary"} icon={<IconMeetings size={16} />} onClick={() => setDialog("begin")}>
-              Start recording
+              {t("startRecording")}
             </Button>
           ) : null}
           <RsvpBar view={view} me={me} fail={fail} onChanged={onChanged} />
@@ -226,29 +233,29 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
       <MoveDialog view={view} teamspaces={teamspaces} open={dialog === "move"} onOpenChange={(o) => setDialog(o ? "move" : null)} fail={fail} onDone={onChanged} />
       <RescheduleDialog view={view} open={dialog === "reschedule"} onOpenChange={(o) => setDialog(o ? "reschedule" : null)} fail={fail} onDone={onChanged} />
       <HistoryPanel pageId={view.id} open={dialog === "history"} onOpenChange={(o) => setDialog(o ? "history" : null)} locked={false} />
-      <Dialog open={dialog === "ask"} onOpenChange={(o) => setDialog(o ? "ask" : null)} title="Ask about this meeting"><AskBox meetingId={view.id} /></Dialog>
+      <Dialog open={dialog === "ask"} onOpenChange={(o) => setDialog(o ? "ask" : null)} title={t("askTitle")}><AskBox meetingId={view.id} /></Dialog>
       <BeginDialog view={view} consentText={consentText} open={dialog === "begin"} onOpenChange={(o) => setDialog(o ? "begin" : null)} />
       <Dialog
         open={dialog === "cancel"}
         onOpenChange={(o) => setDialog(o ? "cancel" : null)}
-        title="Cancel this meeting?"
-        description="Attendees with accounts get a note in their Inbox. The meeting stays in the list, marked Cancelled."
+        title={t("cancelTitle")}
+        description={t("cancelBody")}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDialog(null)}>Keep it</Button>
-            <Button variant="danger" onClick={cancel}>Cancel meeting</Button>
+            <Button variant="ghost" onClick={() => setDialog(null)}>{t("keepIt")}</Button>
+            <Button variant="danger" onClick={cancel}>{t("cancelMeeting")}</Button>
           </>
         }
       />
       <Dialog
         open={dialog === "trash"}
         onOpenChange={(o) => setDialog(o ? "trash" : null)}
-        title="Move this meeting to Trash?"
-        description="Attendees lose it from their list. You can restore it from Trash on the Meetings page."
+        title={t("trashTitle")}
+        description={t("trashBody")}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
-            <Button variant="danger" onClick={() => void act(deleteMeeting(view.id), fail).then((r) => r !== undefined && router.push("/meetings"))}>Move to Trash</Button>
+            <Button variant="ghost" onClick={() => setDialog(null)}>{t("cancel")}</Button>
+            <Button variant="danger" onClick={() => void act(deleteMeeting(view.id), fail).then((r) => r !== undefined && router.push("/meetings"))}>{t("moveToTrash")}</Button>
           </>
         }
       />
@@ -265,16 +272,17 @@ function StatusPill({ label, tone }: { label: string; tone: Tone }) {
 
 type StepState = "none" | "queued" | "running" | "ready" | "failed";
 function Steps({ view, fail, onChanged }: { view: View; fail: (m: string) => void; onChanged: () => void }) {
+  const t = useTranslations("meetings.page");
   const rec = view.recordings[0];
-  const t = view.transcript?.status;
+  const ts = view.transcript?.status;
   const steps: { label: string; state: StepState; retry?: () => void }[] = [
-    ...(rec ? [{ label: "Finishing audio", state: (rec.status === "ready" ? "ready" : rec.status === "failed" ? "failed" : "running") as StepState }] : []),
-    ...(t ? [{ label: "Finishing transcript", state: (t === "ready" ? "ready" : t === "failed" ? "failed" : "running") as StepState }] : []),
-    ...(view.notepad && view.aiConfigured ? [{ label: "Writing your notes", state: view.notepad.enhanceStatus as StepState, retry: () => void act(enhanceNotes(view.id), fail).then(onChanged) }] : []),
-    ...(view.scope.summary && view.aiConfigured ? [{ label: `Writing the summary${view.meeting.summaryProgress ? ` (${view.meeting.summaryProgress})` : ""}`, state: view.meeting.summaryStatus as StepState, retry: () => void act(requestSummary(view.id, "retry"), fail).then(onChanged) }] : []),
+    ...(rec ? [{ label: t("step.audio"), state: (rec.status === "ready" ? "ready" : rec.status === "failed" ? "failed" : "running") as StepState }] : []),
+    ...(ts ? [{ label: t("step.transcript"), state: (ts === "ready" ? "ready" : ts === "failed" ? "failed" : "running") as StepState }] : []),
+    ...(view.notepad && view.aiConfigured ? [{ label: t("step.notes"), state: view.notepad.enhanceStatus as StepState, retry: () => void act(enhanceNotes(view.id), fail).then(onChanged) }] : []),
+    ...(view.scope.summary && view.aiConfigured ? [{ label: t("step.summary", { progress: view.meeting.summaryProgress ? ` (${view.meeting.summaryProgress})` : "" }), state: view.meeting.summaryStatus as StepState, retry: () => void act(requestSummary(view.id, "retry"), fail).then(onChanged) }] : []),
   ].filter((s) => s.state !== "none");
   return (
-    <ol className="flex flex-wrap gap-x-6 gap-y-2 text-ink-2" aria-label="Processing">
+    <ol className="flex flex-wrap gap-x-6 gap-y-2 text-ink-2" aria-label={t("processing")}>
       {steps.map((s) => (
         <li key={s.label} className="flex items-center gap-2 text-sm">
           {s.state === "ready" ? (
@@ -285,7 +293,7 @@ function Steps({ view, fail, onChanged }: { view: View; fail: (m: string) => voi
             <span className={cx("size-2 rounded-full", s.state === "running" ? "animate-pulse bg-accent" : "bg-ink-4")} />
           )}
           <span className={s.state === "ready" ? "text-ink-3" : "text-ink"}>{s.label}</span>
-          {s.state === "failed" && s.retry ? <Button size="sm" variant="ghost" onClick={s.retry}>Try again</Button> : null}
+          {s.state === "failed" && s.retry ? <Button size="sm" variant="ghost" onClick={s.retry}>{t("tryAgain")}</Button> : null}
         </li>
       ))}
     </ol>
@@ -293,18 +301,19 @@ function Steps({ view, fail, onChanged }: { view: View; fail: (m: string) => voi
 }
 
 function Finished({ view, header, people, me, initial, notify, fail }: { view: View; header: HeaderRender; people: Person[]; me: Me; initial: { seg: string | null; q: string; tab: string | null }; notify: (m: string) => void; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.page");
   const router = useRouter();
   const refresh = () => router.refresh();
   const canEdit = view.level === "edit" || view.level === "full";
   const planned = view.meeting.status === "scheduled" || view.meeting.status === "cancelled";
   const notRecorded = view.meeting.status === "not_recorded";
   const tabs = useMemo(() => {
-    const t: { id: Tab; label: string }[] = [];
-    if (view.notepad || view.ownerNotes || (!planned && !notRecorded && view.scope.summary)) t.push({ id: "notes", label: "Notes" });
-    if (view.scope.transcript && view.transcript) t.push({ id: "transcript", label: "Transcript" });
-    if (view.scope.action_items) t.push({ id: "actions", label: "Action items" });
-    t.push({ id: "details", label: "Details" });
-    return t;
+    const list: { id: Tab }[] = [];
+    if (view.notepad || view.ownerNotes || (!planned && !notRecorded && view.scope.summary)) list.push({ id: "notes" });
+    if (view.scope.transcript && view.transcript) list.push({ id: "transcript" });
+    if (view.scope.action_items) list.push({ id: "actions" });
+    list.push({ id: "details" });
+    return list;
   }, [view, planned, notRecorded]);
   const wanted = initial.seg ? "transcript" : initial.tab ? (TAB_ALIAS[initial.tab] ?? (initial.tab as Tab)) : null;
   const [tabPick, setTabPick] = useState<Tab | null>(wanted);
@@ -323,9 +332,9 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
   const m = view.meeting;
   const wide = useWide(); // the Link, Guests and Notetaker cards: a side column when wide, inside Details otherwise (never both)
 
-  const t = view.transcript;
+  const tx = view.transcript;
   useEffect(() => {
-    if (!t) return;
+    if (!tx) return;
     void getTranscript(view.id, { hidden }).then((r) => {
       if (!r.ok) return;
       setSegments(r.data.segments as Segment[]);
@@ -333,7 +342,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
       setPauses(r.data.pauses as Pause[]);
       setCanEditT(Boolean(r.data.canEdit) && r.data.transcript?.status === "ready");
     });
-  }, [view.id, t?.status, t?.segmentCount, t?.editedSegmentCount, hidden, view.attendees, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view.id, tx?.status, tx?.segmentCount, tx?.editedSegmentCount, hidden, view.attendees, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pending = m.status === "processing" || [m.summaryStatus, view.notepad?.enhanceStatus].some((s) => s === "queued" || s === "running") || view.recordings.some((r) => r.status === "finalizing");
   useEffect(() => {
@@ -407,8 +416,8 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
           {header({ onGuests: () => pickTab("details") })}
           {m.status === "failed" ? (
             <p role="alert" className="flex items-center gap-2 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger-ink">
-              <IconWarning size={16} /> {m.failureReason ?? "This meeting couldn't be processed."}
-              {failedUpload && view.level === "full" ? <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void act(completeUpload(failedUpload.id), fail).then((r) => r !== undefined && refresh())}>Try again</Button> : null}
+              <IconWarning size={16} /> {m.failureReason ?? t("notProcessed")}
+              {failedUpload && view.level === "full" ? <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void act(completeUpload(failedUpload.id), fail).then((r) => r !== undefined && refresh())}>{t("tryAgain")}</Button> : null}
             </p>
           ) : null}
           {showSteps ? <Steps view={view} fail={fail} onChanged={refresh} /> : null}
@@ -433,36 +442,37 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
           ) : null}
         </div>
       </div>
-      {wide ? <aside aria-label="Link, guests and notetaker" className="flex min-w-0 flex-col gap-4 self-start">{side}</aside> : null}
+      {wide ? <aside aria-label={t("sideLabel")} className="flex min-w-0 flex-col gap-4 self-start">{side}</aside> : null}
     </div>
   );
 }
 
-function TabBar({ tabs, value, onChange }: { tabs: { id: Tab; label: string }[]; value: Tab; onChange: (t: Tab) => void }) {
+function TabBar({ tabs, value, onChange }: { tabs: { id: Tab }[]; value: Tab; onChange: (id: Tab) => void }) {
+  const t = useTranslations("meetings.page");
   const onKey = (e: React.KeyboardEvent) => {
-    const i = tabs.findIndex((t) => t.id === value);
+    const i = tabs.findIndex((x) => x.id === value);
     const next = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : null;
     if (next === null) return;
     e.preventDefault();
-    const t = tabs[(next + tabs.length) % tabs.length];
-    onChange(t.id);
-    document.getElementById(`tab-${t.id}`)?.focus();
+    const to = tabs[(next + tabs.length) % tabs.length];
+    onChange(to.id);
+    document.getElementById(`tab-${to.id}`)?.focus();
   };
   return (
-    <div role="tablist" aria-label="Meeting sections" onKeyDown={onKey} className="-mx-4 flex gap-1 overflow-x-auto border-b border-line px-4 sm:mx-0 sm:px-0">
-      {tabs.map((t) => (
+    <div role="tablist" aria-label={t("sections")} onKeyDown={onKey} className="-mx-4 flex gap-1 overflow-x-auto border-b border-line px-4 sm:mx-0 sm:px-0">
+      {tabs.map((x) => (
         <button
-          key={t.id}
-          id={`tab-${t.id}`}
+          key={x.id}
+          id={`tab-${x.id}`}
           role="tab"
           type="button"
-          aria-selected={value === t.id}
-          aria-controls={`panel-${t.id}`}
-          tabIndex={value === t.id ? 0 : -1}
-          onClick={() => onChange(t.id)}
-          className={cx("relative h-10 shrink-0 px-3 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)", value === t.id ? "text-ink after:absolute after:inset-x-2 after:bottom-[-1px] after:h-0.5 after:bg-accent" : "text-ink-3 hover:text-ink")}
+          aria-selected={value === x.id}
+          aria-controls={`panel-${x.id}`}
+          tabIndex={value === x.id ? 0 : -1}
+          onClick={() => onChange(x.id)}
+          className={cx("relative h-10 shrink-0 px-3 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)", value === x.id ? "text-ink after:absolute after:inset-x-2 after:bottom-[-1px] after:h-0.5 after:bg-accent" : "text-ink-3 hover:text-ink")}
         >
-          {t.label}
+          {t(`tab.${x.id}`)}
         </button>
       ))}
     </div>
@@ -471,17 +481,19 @@ function TabBar({ tabs, value, onChange }: { tabs: { id: Tab; label: string }[];
 
 /** Dial-in number and the schedule options set when the meeting was planned. */
 function Extras({ m }: { m: View["meeting"] }) {
+  const t = useTranslations("meetings.page");
   const o = m.options;
-  const bits = [o.waitingRoom ? "Waiting room on" : null, o.autoTranscribe ? "Transcribes automatically" : null, o.reminderMinutes ? `Reminder ${o.reminderMinutes >= 1440 ? "1 day" : `${o.reminderMinutes} min`} before` : null, o.seriesId ? "Part of a repeating series" : null].filter(Boolean);
+  const bits = [o.waitingRoom ? t("waitingRoom") : null, o.autoTranscribe ? t("autoTranscribes") : null, o.reminderMinutes ? t("reminder", { when: o.reminderMinutes >= 1440 ? t("oneDay") : t("minutes", { min: o.reminderMinutes }) }) : null, o.seriesId ? t("repeating") : null].filter(Boolean);
   return (
     <>
-      {m.dialIn ? <p className="text-base text-ink">Dial-in: {m.dialIn}</p> : null}
+      {m.dialIn ? <p className="text-base text-ink">{t("dialIn", { number: m.dialIn })}</p> : null}
       {bits.length ? <p className="text-sm text-ink-3">{bits.join(" · ")}</p> : null}
     </>
   );
 }
 
 function Agenda({ view, canEdit, onChanged, fail }: { view: View; canEdit: boolean; onChanged: () => void; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.page");
   const m = view.meeting;
   const [agenda, setAgenda] = useState(m.agenda ?? "");
   const [place, setPlace] = useState(m.location ?? "");
@@ -490,32 +502,33 @@ function Agenda({ view, canEdit, onChanged, fail }: { view: View; canEdit: boole
   if (!editable)
     return (
       <div className="flex flex-col gap-4">
-        {m.location ? <p className="text-base text-ink">Place: {m.location}</p> : null}
+        {m.location ? <p className="text-base text-ink">{t("place", { place: m.location })}</p> : null}
         <Extras m={m} />
-        {m.agenda ? <p className="text-base whitespace-pre-line text-ink">{m.agenda}</p> : <p className="text-base text-ink-3">No agenda.</p>}
+        {m.agenda ? <p className="text-base whitespace-pre-line text-ink">{m.agenda}</p> : <p className="text-base text-ink-3">{t("noAgenda")}</p>}
       </div>
     );
   return (
     <div className="flex flex-col gap-4">
       <Extras m={m} />
       <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-2">
-        Agenda
-        <Textarea value={agenda} rows={8} maxLength={5000} placeholder="What to cover" onChange={(e) => setAgenda(e.target.value)} onBlur={() => agenda !== (m.agenda ?? "") && save({ agenda: agenda.trim() || null })} className="font-normal" />
+        {t("agenda")}
+        <Textarea value={agenda} rows={8} maxLength={5000} placeholder={t("agendaPlaceholder")} onChange={(e) => setAgenda(e.target.value)} onBlur={() => agenda !== (m.agenda ?? "") && save({ agenda: agenda.trim() || null })} className="font-normal" />
       </label>
       <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-2">
-        Place
-        <Input value={place} maxLength={300} placeholder="Room, address or phone" onChange={(e) => setPlace(e.target.value)} onBlur={() => place !== (m.location ?? "") && save({ location: place.trim() || null })} className="font-normal" />
+        {t("placeLabel")}
+        <Input value={place} maxLength={300} placeholder={t("placePlaceholder")} onChange={(e) => setPlace(e.target.value)} onBlur={() => place !== (m.location ?? "") && save({ location: place.trim() || null })} className="font-normal" />
       </label>
     </div>
   );
 }
 
 function NotesTab({ view, onJump, onChanged, fail }: { view: View; onJump: (segId: string) => void; onChanged: () => void; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.page");
   const n = view.notepad;
   const [mode, setMode] = useState<"enhanced" | "original">(n?.enhancedContent && n.viewMode === "enhanced" ? "enhanced" : "original");
   const [version, setVersion] = useState(n?.version ?? 0);
   const [confirmAgain, setConfirmAgain] = useState(false);
-  if (!n) return view.ownerNotes ? <ReadOnlyNotes content={view.ownerNotes as NoteBlock[]} /> : <p className="text-sm text-ink-3">No notes shared.</p>;
+  if (!n) return view.ownerNotes ? <ReadOnlyNotes content={view.ownerNotes as NoteBlock[]} /> : <p className="text-sm text-ink-3">{t("noNotesShared")}</p>;
   const pick = (v: "enhanced" | "original") => {
     setMode(v);
     void act(setNotesView(view.id, v), fail);
@@ -529,18 +542,18 @@ function NotesTab({ view, onJump, onChanged, fail }: { view: View; onJump: (segI
   const hasText = JSON.stringify(n.content ?? []).includes('"text":"');
   const stale = Boolean(n.enhancedContent) && n.enhancedFromVersion !== null && version > n.enhancedFromVersion;
   return (
-    <section aria-label="Notes" className="flex flex-col gap-3">
+    <section aria-label={t("notes")} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         {n.enhancedContent ? (
-          <Segmented label="Notes view" value={mode} onChange={pick} options={[{ value: "enhanced", label: "Enhanced" }, { value: "original", label: "Original" }]} />
+          <Segmented label={t("notesView")} value={mode} onChange={pick} options={[{ value: "enhanced", label: t("enhanced") }, { value: "original", label: t("original") }]} />
         ) : (
-          <h2 className="text-lg font-semibold text-ink">My notes</h2>
+          <h2 className="text-lg font-semibold text-ink">{t("myNotes")}</h2>
         )}
         <span className="ml-auto flex items-center gap-2 text-sm text-ink-3">
-          {busy ? <><span className="size-2 animate-pulse rounded-full bg-accent" />Writing your enhanced notes…</> : null}
-          {!busy && view.aiConfigured && view.meeting.status !== "processing" && (n.enhanceStatus === "failed" || n.enhanceStatus === "none") ? <Button size="sm" variant="secondary" onClick={() => void enhance()}>Enhance my notes</Button> : null}
-          {!busy && notesOnly && view.aiConfigured && view.scope.summary && hasText && view.meeting.summaryStatus !== "queued" && view.meeting.summaryStatus !== "running" ? <Button size="sm" variant="secondary" onClick={() => void act(requestSummary(view.id, "regenerate"), fail).then((r) => r !== undefined && onChanged())}>Summarize my notes</Button> : null}
-          {!busy && stale && view.aiConfigured ? <Button size="sm" variant="ghost" onClick={() => setConfirmAgain(true)}>Enhance again</Button> : null}
+          {busy ? <><span className="size-2 animate-pulse rounded-full bg-accent" />{t("writingEnhanced")}</> : null}
+          {!busy && view.aiConfigured && view.meeting.status !== "processing" && (n.enhanceStatus === "failed" || n.enhanceStatus === "none") ? <Button size="sm" variant="secondary" onClick={() => void enhance()}>{t("enhance")}</Button> : null}
+          {!busy && notesOnly && view.aiConfigured && view.scope.summary && hasText && view.meeting.summaryStatus !== "queued" && view.meeting.summaryStatus !== "running" ? <Button size="sm" variant="secondary" onClick={() => void act(requestSummary(view.id, "regenerate"), fail).then((r) => r !== undefined && onChanged())}>{t("summarize")}</Button> : null}
+          {!busy && stale && view.aiConfigured ? <Button size="sm" variant="ghost" onClick={() => setConfirmAgain(true)}>{t("enhanceAgain")}</Button> : null}
         </span>
       </div>
       {n.enhanceError && !busy ? <p role="alert" className="rounded-sm bg-warning-soft px-3 py-2 text-sm text-warning-ink">{n.enhanceError}</p> : null}
@@ -552,12 +565,12 @@ function NotesTab({ view, onJump, onChanged, fail }: { view: View; onJump: (segI
       <Dialog
         open={confirmAgain}
         onOpenChange={setConfirmAgain}
-        title="Enhance your notes again?"
-        description="The Enhanced tab is replaced, including AI text you kept and anything you typed there."
+        title={t("enhanceAgainTitle")}
+        description={t("enhanceAgainBody")}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmAgain(false)}>Cancel</Button>
-            <Button variant="primary" onClick={() => void enhance()}>Enhance again</Button>
+            <Button variant="ghost" onClick={() => setConfirmAgain(false)}>{t("cancel")}</Button>
+            <Button variant="primary" onClick={() => void enhance()}>{t("enhanceAgain")}</Button>
           </>
         }
       />
