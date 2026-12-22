@@ -67,11 +67,12 @@ export async function runSetupCheck(id: SetupCheckId): Promise<SetupCheckResult>
   return runCheck(id, { workspaceId: v.admin?.workspaceId });
 }
 
-export async function completeSetup(): Promise<{ ok: true } | { ok: false; error: string }> {
+/** Ends on the home page. A plain answer would re-render /setup first, which is a 404 by then. */
+export async function completeSetup(): Promise<{ ok: false; error: string }> {
   const v = await requireSetup();
   if (!v.admin) return { ok: false, error: "Sign in with Google first." };
   if (!canFinishSetup([await runCheck("google")])) return { ok: false, error: "Finish the Google check first." };
   if (!(await finishSetup(v.admin))) notFound();
   (await cookies()).delete(SETUP_COOKIE);
-  return { ok: true };
+  redirect("/");
 }

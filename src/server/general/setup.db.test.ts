@@ -163,7 +163,7 @@ test("setup from the printed token to the locked wizard", { skip, timeout: 180_0
   assert.deepEqual(await A.completeSetup(), { ok: false, error: "Finish the Google check first." });
   process.env.GOOGLE_CLIENT_SECRET = "zz-secret";
   jar.set(S.SETUP_COOKIE, cookie);
-  assert.deepEqual(await A.completeSetup(), { ok: true });
+  assert.equal(await answer(A.completeSetup()), "REDIRECT /");
   const done = await state();
   assert.deepEqual([done.status, done.setupTokenHash, jar.has(S.SETUP_COOKIE)], ["complete", null, false]);
   assert.ok(done.completedAt);

@@ -357,10 +357,8 @@ function FinishStep({ onBack }: { onBack: () => void }) {
           disabled={!ready}
           onClick={() =>
             run(async () => {
-              const r = await completeSetup();
-              if (r && !r.ok) return setError(r.error);
-              // A full load: /setup is now a 404 and the app's layout has to start over.
-              window.location.replace("/");
+              const r = await completeSetup(); // goes to / when done
+              setError(r.error);
             })
           }
         >
