@@ -306,6 +306,33 @@ Backup from before the update: $DUMP
 Nothing was restored or deleted. The code in $ROOT is still the new version."
 }
 
+# GP-5: loads a full export into an empty install. The importer checks the archive and keeps nothing when it refuses.
+cmd_import() {
+  require_root
+  local file="${1:-}"
+  [ $# -eq 1 ] && [ -f "$file" ] || die "Usage: sudo deploy/polarein import <export.tar.gz>"
+  env_check
+  db_up
+  [ "$(workspace_count)" = 0 ] || die "This server already has a workspace. An export is only imported into an empty install; nothing was changed."
+
+  mkdir -p "$ROOT/uploads" "$ROOT/data"
+  chown -R 1000:1000 "$ROOT/uploads" "$ROOT/data" # the app runs as uid 1000
+  # The app user may not be able to read the file where it is, so it gets its own copy, removed afterwards.
+  IMPORT_TMP=$(mktemp -d /var/tmp/pbs-import.XXXXXX)
+  trap 'rm -rf "$IMPORT_TMP"' EXIT
+  cp -- "$file" "$IMPORT_TMP/export.tar.gz"
+  chown 1000:1000 "$IMPORT_TMP/export.tar.gz"
+  chmod 400 "$IMPORT_TMP/export.tar.gz"
+
+  dc build web </dev/null
+  prepare_database
+  dc run --rm --no-deps -T -v "$IMPORT_TMP/export.tar.gz:/tmp/export.tar.gz:ro" web pnpm exec tsx scripts/import-workspace.ts /tmp/export.tar.gz </dev/null ||
+    die "The export was not imported (see the reason above). No workspace, user or file was added."
+  dc up -d --no-build --force-recreate web collab caddy </dev/null
+  healthy || die "Imported, but PBS did not become healthy. See: sudo deploy/polarein logs"
+  say "Imported. PBS is running at $(env_get APP_URL)"
+}
+
 cmd_restart() {
   require_root
   env_check
@@ -326,6 +353,7 @@ usage() {
   say "  emergency-admin <email> a one-time sign-in link for an owner or admin"
   say "  backup                  database dump and files into $BACKUPS"
   say "  restore <file.dump>     put a backup into an empty install"
+  say "  import <export.tar.gz>  load a full export into an empty install"
 }
 
 main() {
@@ -341,6 +369,7 @@ main() {
     emergency-admin) require_root; env_check; db_up; app_run pnpm exec tsx scripts/emergency-admin.ts "$@" ;;
     backup) cmd_backup ;;
     restore) cmd_restore "$@" ;;
+    import) cmd_import "$@" ;;
     help | --help | -h) usage ;;
     *) usage; exit 1 ;;
   esac

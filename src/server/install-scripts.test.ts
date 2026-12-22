@@ -30,6 +30,7 @@ case "$*" in
   *" pg_restore "*) cat > /dev/null ;;
   *"scripts/migrate.ts --mark"*) echo 1 > "$S/applied" ;;
   *"scripts/migrate.ts") if [ -n "$FAIL_MIGRATE" ]; then [ -z "$PARTIAL" ] || echo $(($(get applied 0) + 1)) > "$S/applied"; exit 1; fi; echo $(($(get applied 0) + \${NEW_MIGRATIONS:-1})) > "$S/applied" ;;
+  *"scripts/import-workspace.ts"*) [ -z "$FAIL_IMPORT" ] || { echo "[import] tampered" >&2; exit 1; } ;;
   *"scripts/setup-token.ts"*) echo 1 > "$S/hashed"; echo "Setup token: ZZ-TOKEN" ;;
   *" exec -T web node "*) [ -z "$BAD_NEW" ] || [ "$(get latest old)" != new ] ;;
 esac
@@ -188,6 +189,37 @@ test("backup keeps BACKUP_KEEP dumps; restore only goes into an empty install", 
   const ok = s.run("polarein", ["restore", dump, "--yes"]);
   assert.equal(ok.code, 0, ok.out);
   order(s.log(), "stop web collab", "dropdb", "createdb", "pg_restore -U pbs", "scripts/migrate.ts", "up -d --no-build");
+});
+
+test("import: into an empty install only, database first, then the app; a refusal leaves the server as it was", () => {
+  const s = installed();
+  const archive = s.at("ZZ full export.tar.gz");
+  writeFileSync(archive, "x", { mode: 0o600 });
+  for (const args of [["import"], ["import", s.at("missing.tar.gz")], ["import", s.at("deploy")]]) {
+    const r = s.run("polarein", args);
+    assert.notEqual(r.code, 0);
+    assert.match(r.out, /Usage: .* import/);
+  }
+  assert.equal(s.log(), "");
+  const full = s.run("polarein", ["import", archive]);
+  assert.notEqual(full.code, 0);
+  assert.match(full.out, /already has a workspace.*nothing was changed/);
+  assert.doesNotMatch(s.log(), /build|migrate|import-workspace|stop|up -d --no-build/);
+
+  s.set("workspaces", 0);
+  s.clear();
+  const bad = s.run("polarein", ["import", archive], { FAIL_IMPORT: "1" });
+  assert.notEqual(bad.code, 0);
+  assert.match(bad.out, /tampered[\s\S]*was not imported/);
+  assert.doesNotMatch(s.log(), /stop|up -d --no-build|dropdb/);
+
+  s.clear();
+  const ok = s.run("polarein", ["import", archive]);
+  assert.equal(ok.code, 0, ok.out);
+  order(s.log(), "up -d --wait db", "build web", "scripts/migrate.ts", "export.tar.gz:/tmp/export.tar.gz:ro web pnpm exec tsx scripts/import-workspace.ts", "up -d --no-build");
+  const copy = /-v (\S+):\/tmp\/export/.exec(s.log())![1];
+  assert.ok(!existsSync(copy), "the readable copy is removed");
+  assert.ok(existsSync(archive));
 });
 
 test("env-check refuses automatic sign-in and a readable .env, and prints no value", () => {
