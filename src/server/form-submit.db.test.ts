@@ -26,7 +26,7 @@ test("against the database: forms per the PRD", { skip }, async () => {
   process.env.TRUST_PROXY = "true";
   const { db, schema } = await import("./db");
   const { submitForm } = await import("./form-submit");
-  const { dailyIpHash } = await import("./form-submit");
+  const { dailyIpHash, formReading, FORM_READING_BUDGET } = await import("./form-submit");
   const { loadPublicForm } = await import("./form-actions");
   const { FORM_CLOSED } = await import("@/lib/forms");
   const { workspaces, users, pages, databaseProps, databaseForms, formSubmissions, pageOrigins, rowTemplates, notifications, pageShares, files } = schema;
@@ -167,6 +167,31 @@ test("against the database: forms per the PRD", { skip }, async () => {
     } finally {
       process.env.TRUST_PROXY = "true";
     }
+
+    // Anonymous uploads stop at the 25 MB default even when the organisation allows more; members keep the organisation's limit.
+    const MB = 1024 * 1024;
+    await db.insert(schema.platformSettings).values({ workspaceId: ws.id, maxUploadMb: 100 });
+    const sized = (token: string, bytes: number, user: typeof owner | null = null) => submitForm(new Request("http://localhost/x", { method: "POST", body: "x", headers: { "content-length": String(bytes) } }), token, user);
+    const open = await mkForm();
+    const over = await sized(open.token, 26 * MB);
+    assert.deepEqual([over.status, ((await over.json()) as { error: string }).error], [413, "Submission exceeds 25 MB."]);
+    const inside = await mkForm({ access: "members" });
+    assert.notEqual((await sized(inside.token, 26 * MB, member)).status, 413);
+    const shown = await loadPublicForm(open.token);
+    assert.equal(shown.state === "open" && shown.maxUploadMb, 25);
+    await db.delete(schema.platformSettings).where(eq(schema.platformSettings.workspaceId, ws.id));
+
+    // Too many public bodies being read at once: 503, members unaffected, and every request gives its bytes back.
+    const hold = formReading();
+    assert.equal(hold.take(FORM_READING_BUDGET), true, "earlier requests released everything");
+    const full = await post(open.token, { [title.id]: "busy" }, { ip: "198.51.100.3" });
+    assert.deepEqual([full.status, ((await full.json()) as { error: string }).error], [503, "Too many answers are being sent right now. Please try again in a minute."]);
+    assert.equal((await post(inside.token, { [title.id]: "m" }, { user: member })).status, 201);
+    hold.release();
+    assert.equal((await post(open.token, { [title.id]: "free" }, { ip: "198.51.100.3" })).status, 201);
+    const again = formReading();
+    assert.equal(again.take(FORM_READING_BUDGET), true);
+    again.release();
 
     // Done when: after "New link" the old link is a 404 (the action swaps the token; the old token matches nothing).
     const relink = await mkForm();

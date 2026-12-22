@@ -10,7 +10,7 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast } from "@/lib/access";
-import { FORM_CLOSED, formIsOpen, formUpdateSchema, isFormEligibleProp, type FormAccess, type FormFieldConfig } from "@/lib/forms";
+import { FORM_CLOSED, formIsOpen, formUpdateSchema, isFormEligibleProp, type FormAccess, type FormFieldConfig, formUploadLimit } from "@/lib/forms";
 import type { Prop } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { getProps, getVisibleProps } from "./databases";
@@ -282,7 +282,7 @@ export async function loadPublicForm(token: string): Promise<PublicFormResult> {
 
   return {
     state: "open",
-    maxUploadMb: (await uploadLimit(row.table.workspaceId)).mb,
+    maxUploadMb: formUploadLimit(row.form.access, await uploadLimit(row.table.workspaceId)).mb,
     token: row.form.token,
     title: row.form.title,
     description: row.form.description,
