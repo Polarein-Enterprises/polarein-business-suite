@@ -11,11 +11,12 @@ import path from "node:path";
 import type { Worker } from "node:worker_threads";
 import { cleanHtml } from "@/lib/html-export";
 import { AppError } from "@/server/app-error";
+import { inTurn, type Turns, type Who } from "@/server/parse-worker";
 
 type Pending = Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>;
 type State = { worker: Worker; pending: Pending; next: number; mtime: number };
-// Imports get a worker of their own, so a slow file never holds up exports, print or public pages.
-type Slot = "pbsBlocknote" | "pbsBlocknoteImport";
+// Imports get workers of their own (one for each running place), so a slow file never holds up exports, print or public pages.
+type Slot = "pbsBlocknote" | `pbsBlocknoteImport${number}`;
 const g = globalThis as unknown as Partial<Record<Slot, State>>;
 const FILE = path.join(process.cwd(), "server", "blocknote-worker.mjs");
 
@@ -64,25 +65,69 @@ export const stateToHTML = async (state: Uint8Array | null | undefined) => clean
 export const stateToBlocksHTML = async (state: Uint8Array | null | undefined) =>
   (await call<{ id: string; type: string; html: string }[]>("stateToBlocksHTML", state ?? null)).map((b) => ({ ...b, html: cleanHtml(b.html) }));
 export const markdownToState = async (md: string) => bytes(await call<Uint8Array | null>("markdownToState", md));
-const IMPORT_MS = 15_000;
-/**
- * markdownToState for a file a person imports. The caller checks src/lib/md-limits.ts first; this stops a shape
- * the limits missed: the import worker is ended after 15 s and the file refused.
- */
-export async function importMarkdownState(md: string, ms = IMPORT_MS) {
+const FILE_MS = 8_000;
+const TOTAL_MS = 60_000;
+const START_MS = 30_000; // loading a fresh worker, which is not the file's time
+const TOO_SLOW = "This file took too long to read. Split it and import the parts.";
+// On globalThis for the same reason as parse-worker.ts: each bundle has its own copy of this module.
+const turns = globalThis as unknown as { pbsImportTurns?: Turns; pbsImportBusy?: Set<number> };
+const importTurns = (turns.pbsImportTurns ??= { running: [], queue: [] });
+const taken = (turns.pbsImportBusy ??= new Set());
+
+/** The worker's answer within `ms`, or that worker is ended. Nothing else runs in it, so nothing else is lost. */
+async function within<T>(slot: Slot, md: string, ms: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const done = call<Uint8Array | null>("markdownToState", md, "pbsBlocknoteImport");
+  const done = call<T>("markdownToState", md, slot);
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new AppError("LIMIT", "This file took too long to read. Split it and import the parts."));
-      void g.pbsBlocknoteImport?.worker.terminate();
-      g.pbsBlocknoteImport = undefined;
+      reject(new AppError("LIMIT", TOO_SLOW));
+      void g[slot]?.worker.terminate();
+      g[slot] = undefined;
     }, ms);
   });
   try {
-    return bytes(await Promise.race([done, late]));
+    return await Promise.race([done, late]);
+  } catch (e) {
+    if (e instanceof AppError) throw e;
+    throw new AppError("LIMIT", "This file couldn't be read. Split it and import the parts."); // the worker stopped
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * markdownToState for a file a person imports. The caller checks src/lib/md-limits.ts first; the time limit is the real guard.
+ * Takes turns by organisation (ParseBusy when its places are full) and the clock starts when parsing starts.
+ */
+export function importMarkdownState(md: string, who: Who, ms = FILE_MS) {
+  return inTurn(importTurns, who, async () => {
+    let n = 0;
+    while (taken.has(n)) n++;
+    taken.add(n);
+    try {
+      const slot: Slot = `pbsBlocknoteImport${n}`;
+      await within(slot, "", START_MS);
+      return bytes(await within<Uint8Array | null>(slot, md, ms));
+    } finally {
+      taken.delete(n);
+    }
+  });
+}
+
+/** Every page of one import request, one after another, within a total time (waiting for places included). */
+export async function importMarkdownPages(pages: string[], who: Who, { fileMs = FILE_MS, totalMs = TOTAL_MS } = {}) {
+  const end = Date.now() + totalMs;
+  const out: (Uint8Array | null)[] = [];
+  const tooLong = () => new AppError("LIMIT", "This import is taking too long. Nothing was imported; import it in parts.");
+  for (const md of pages) {
+    const left = end - Date.now();
+    if (left <= 0) throw tooLong();
+    try {
+      out.push(await importMarkdownState(md, who, Math.min(fileMs, left)));
+    } catch (e) {
+      throw left < fileMs && Date.now() >= end ? tooLong() : e;
+    }
+  }
+  return out;
 }
 export const blocksToState = async (blocks: PartialBlock[]) => bytes(await call<Uint8Array | null>("blocksToState", blocks));

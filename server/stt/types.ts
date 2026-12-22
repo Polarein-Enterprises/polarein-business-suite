@@ -58,7 +58,7 @@ export interface SpeechProvider {
   capabilities(): Capabilities;
   openLiveSession(o: { language: Language; channel: Channel; keywords?: string[]; /** Label voices live (speaker_1, speaker_2...). */ speakers?: boolean; /** Enrolled voices to name speakers with. */ profiles?: { id: string; vec: number[] }[] }): Promise<LiveSession>;
   /** `vocabulary`: names and terms likely to be said, the most important first. */
-  transcribeFile(o: { filePath: string; language: Language; diarize: boolean; vocabulary?: string[] }): Promise<{ jobId: string }>;
+  transcribeFile(o: { filePath: string; language: Language; diarize: boolean; vocabulary?: string[]; /** People invited: a ceiling hint for speaker separation. */ expectedSpeakers?: number }): Promise<{ jobId: string }>;
   /** A finished result is handed out once. */
   getFileResult(jobId: string): Promise<FileResult>;
   /** Stops a job's work (it took too long). */

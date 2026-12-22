@@ -9,7 +9,7 @@ import { viewableRowIds } from "../relations";
 import type { CurrentUser } from "../session";
 import { canOpenNow } from "./can-open";
 
-type Notice = { pageId: string | null; pageTitle?: string; pageIcon?: string | null; detail?: unknown };
+type Notice = { pageId: string | null; kind?: string; params?: unknown; pageTitle?: string; pageIcon?: string | null; detail?: unknown };
 
 /** The page ids of `ids` this person can open. */
 async function openable(user: CurrentUser, ids: string[]) {
@@ -34,9 +34,11 @@ export async function visibleNotices<T extends Notice>(user: CurrentUser, rows: 
   const ok = await openable(user, [...new Set(rows.map((r) => r.pageId).filter((id): id is string => Boolean(id)))]);
   const client = isClient(user);
   return rows.flatMap((r) => {
-    // A notice with no page (a teamspace request) never reaches a client.
-    if (!r.pageId) return client ? [] : [r];
-    if (ok.has(r.pageId)) return [r];
+    // A 7.9 alert shows the title made for this person, not the page's stored one.
+    const made = r.kind === "alert" ? { ...r, pageTitle: String((r.params as { title?: unknown } | null | undefined)?.title ?? "") } : r;
+    // A notice with no page (a teamspace request) never reaches a client, except their own rule alerts: those have none.
+    if (!r.pageId) return client && r.kind !== "alert" ? [] : [made];
+    if (ok.has(r.pageId)) return [made];
     // A form opened for chosen people: they reach it by its link, not through the table, so the item stays without the table's name.
     const href = (r.detail as { href?: unknown } | null)?.href;
     return !client && typeof href === "string" && href.startsWith("/f/") ? [{ ...r, pageId: "", pageTitle: "", pageIcon: null }] : [];

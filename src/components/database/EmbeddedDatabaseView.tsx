@@ -6,6 +6,7 @@
  * An inline database shows the database's own views: the tabs of its full page, edited in either place (Notion's model).
  * A linked view has views of its own over the database, and says so in its header.
  */
+import { UpdatingNote } from "./UpdatingNote";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition, type ComponentType } from "react";
@@ -419,7 +420,7 @@ export function EmbeddedDatabaseView({
         </Link>
       </div>
       {descriptionLine}
-      {payload.updating ? <p role="status" className="text-sm text-ink-3">{t("updating")}</p> : null}
+      {payload.updating ? <UpdatingNote tableId={payload.database.id} state={payload.updating} canRetry={atLeast(payload.tableLevel, "edit")} className="text-ink-3" /> : null}
 
       {/* 1100px or wider: one header row, like the full page (view tabs left, tools right). Narrower: tabs on top, tools in their own strip that scrolls sideways if it must, the rarer tools in ⋯. */}
       <div className="flex min-w-0 flex-col border-b border-line @min-[1100px]:flex-row @min-[1100px]:items-center @min-[1100px]:gap-x-2">

@@ -13,6 +13,7 @@ import { z } from "zod";
 import type { Prop, PropConfig } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { lockRows, nextRowNumbers, recompute } from "./table-engine";
+import { changeColumns } from "./table-work";
 import { getVisibleProps } from "./databases";
 import { AppError, lastSiblingPosition, requirePage, requireUnlockedSchema } from "./pages";
 import { OBJECT_KINDS } from "@/lib/object-links";
@@ -227,8 +228,7 @@ async function createSelfRelationPair(databaseId: string, aName: string, bName: 
     const dbPage = await requirePage(user, uuid.parse(databaseId), "edit");
     if (dbPage.kind !== "database") throw new AppError("VALIDATION", "That page isn't a table.");
     requireUnlockedSchema(dbPage);
-    return db.transaction(async (tx) => {
-      await lockRows(tx, user.workspaceId);
+    return changeColumns([dbPage.id], user.workspaceId, async (tx) => {
       const existing = await tx
         .select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, config: databaseProps.config, position: databaseProps.position })
         .from(databaseProps)

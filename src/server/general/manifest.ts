@@ -182,6 +182,7 @@ export const MANIFEST: TableRule[] = [
   ws("workflow_steps", { userJson: ["input", "output"] }),
   ws("outbox_events", { excluded: "event queue: a restored event would alert again" }),
   ws("row_change_log"),
+  ws("table_work_values", { userJson: ["was", "becomes"] }),
 
   /* Installation-wide */
   global("sessions", "signed-in browsers", { secret: { id: "hash of the session cookie" } }),
@@ -194,10 +195,10 @@ export const MANIFEST: TableRule[] = [
   global("schema_migrations", "migrations run on this database"),
 ];
 
-/** 7.9 tables: their grants and policies are in 7.9-automations.sql, so scripts/make-rls.ts leaves them out of 7.8-rls.sql. */
+/** 7.9 tables: their grants and policies are in the 7.9 migrations (7.9-automations.sql, 7.9-tables.sql), so scripts/make-rls.ts leaves them out of 7.8-rls.sql. */
 export const AUTOMATION_TABLES = new Set([
   "alert_rules", "alert_rule_fires", "alert_rule_mutes", "connections", "connection_secrets", "webhook_endpoints", "connector_events",
-  "webhook_deliveries", "workflows", "workflow_versions", "workflow_runs", "workflow_steps", "outbox_events", "row_change_log",
+  "webhook_deliveries", "workflows", "workflow_versions", "workflow_runs", "workflow_steps", "outbox_events", "row_change_log", "table_work_values",
 ]);
 
 /** A column name that has to be listed under `secret` or `plain`. */

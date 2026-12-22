@@ -962,6 +962,8 @@
   "page": {
     "addDescription": "Add description",
     "updating": "Still updating this table. Some values are not final yet.",
+    "updateStuck": "A change to this table didn't finish, so some values are not final.",
+    "updateRetry": "Retry",
     "descriptionPlaceholder": "Add a description…",
     "locked": "Locked",
     "canComment": "Can comment",
@@ -1028,6 +1030,8 @@
       "value_gone": "Clients see no rows in this view: the filter on “{column}” has no value, or uses a deleted option, person or row.",
       "column_type": "Clients see no rows in this view: the column “{column}” can't be used to filter what clients see.",
       "working": "Clients see no rows in this view yet: the table is still being worked out.",
+      "too_deep": "Clients see no rows in this view: its filter reads through too many linked tables.",
+      "rows_failed": "{count, plural, one {{count} row is hidden from clients because a formula failed.} other {{count} rows are hidden from clients because a formula failed.}}",
       "broken": "Clients see no rows in this view: its filter can't be read. Change the filter."
     }
   },

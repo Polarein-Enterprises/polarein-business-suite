@@ -56,9 +56,14 @@ export async function updatePageOptions(pageId: string, patch: Record<string, un
   return run(async () => {
     const { user, page } = await editablePage(pageId);
     const v = optionPatch.parse(patch);
+    // Merged into what is stored now, key by key: never the object as read, which would undo another change (and `pending`,
+    // a big table's unfinished work, is the server's own).
+    const next = patchPageOptions(page.pageOptions, v) as Record<string, unknown>;
+    const set = Object.fromEntries(Object.keys(v).flatMap((k) => (next[k] === undefined ? [] : [[k, next[k]]])));
+    let options = sql`coalesce(${pages.pageOptions}, '{}'::jsonb) || ${JSON.stringify(set)}::jsonb`;
+    for (const k of Object.keys(v)) if (next[k] === undefined) options = sql`(${options}) - ${k}::text`;
     await db.update(pages).set({
-      // `pending` (a big table's unfinished work, table-work.ts) is the server's own: kept as it is now, never as read.
-      pageOptions: sql`${JSON.stringify(patchPageOptions(page.pageOptions, v))}::jsonb || jsonb_strip_nulls(jsonb_build_object('pending', ${pages.pageOptions}->'pending'))`,
+      pageOptions: options,
       ...touch(user),
     }).where(eq(pages.id, page.id));
   });

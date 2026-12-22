@@ -32,6 +32,8 @@ export const hashWebhookToken = (token: string) => createHash("sha256").update(t
 type Endpoint = typeof E.$inferSelect;
 const answer = (status: number, body: Record<string, unknown>, headers: Record<string, string> = {}) => Response.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
 /** The same for an unknown address and a bad signature. */
+/** Postgres takes no NUL character in text: such a call can never work, so it is not answered "send it again". */
+const hasNul = (v: unknown): boolean => (typeof v === "string" ? v.includes("\0") : !!v && typeof v === "object" && Object.entries(v).some(([k, x]) => hasNul(k) || hasNul(x)));
 const unauthorised = () => answer(401, { ok: false, error: say("error.notAccepted") });
 const minute = () => new Date(Math.floor(Date.now() / 60_000) * 60_000);
 
@@ -111,6 +113,7 @@ async function receive(endpoint: Endpoint, request: Request): Promise<Response> 
     key = { propId: endpoint.keyPropId, value };
   }
   if (title === undefined && !Object.keys(values).length) return refuse(422, say("log.nothingMapped"));
+  if (hasNul(title) || hasNul(values)) return refuse(422, say("log.badCharacter"));
 
   // The sender's id for the event; without one, the signature stands for it.
   const sent = request.headers.get(EVENT_ID_HEADER)?.trim();

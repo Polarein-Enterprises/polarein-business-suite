@@ -19,8 +19,15 @@ const LEASE_MS = 5 * 60_000;
 const MAX_ATTEMPTS = 5;
 const RETRY_MS = 30_000;
 const PER_ORG = 100;
-const PER_TICK = 500;
 const KEEP_MS = 24 * 3600_000;
+/**
+ * `lanes` events are delivered side by side; a tick starts no more after `tickMs`; one that hasn't finished in `deliverMs`
+ * counts as failed and its lane goes on. A test changes these.
+ */
+export const pace = { lanes: 4, tickMs: 20_000, deliverMs: 30_000 };
+/** When each organisation was last given a lane: whoever has waited longest goes first, whatever the backlogs. */
+const served = new Map<string, number>();
+let turns = 0;
 
 /** `meta`: row number, created and edited by and at, so a filter on them is judged as in the view screens, in the
  * workspace's time zone (readWorkspaceSettings(settings)["workspace.timezone"] ?? DEFAULTS, lib/appearance, as views.ts). */
@@ -125,14 +132,19 @@ async function deliver(rowId: string, now: Date, consumers: RowEventConsumer[]) 
   const got = await claim(rowId, now);
   if (!got) return;
   const failed: string[] = [];
+  let late: NodeJS.Timeout | undefined;
+  const slow = new Promise<never>((_, no) => (late = setTimeout(() => no(new Error("Took too long.")), pace.deliverMs)));
+  slow.catch(() => {});
   for (const consumer of consumers) {
     try {
-      await consumer(got.event);
+      // Consumers are idempotent: one given up on may still finish, and the retry repeats nothing.
+      await Promise.race([consumer(got.event), slow]);
     } catch (e) {
       failed.push(reason(e));
       console.error("[outbox]", consumer.name, reason(e));
     }
   }
+  clearTimeout(late);
   const set = !failed.length
     ? { doneAt: now, error: null }
     : got.attempts >= MAX_ATTEMPTS
@@ -156,15 +168,16 @@ async function defaultConsumers(): Promise<RowEventConsumer[]> {
  *   joins the group before it and does not change the group's actor or source;
  * - a retry takes exactly its batch; later events of the row wait for it; no claim transaction is held during outside calls;
  * - one consumer failing does not stop the others; after 5 failures the event gets done_at and error. Consumers are idempotent;
- * - organisations take turns with a cap per tick; deleted organisations are skipped; safe with two processes. Each event is
- *   handled inside withWorkspace. Done events are purged here.
+ * - organisations take turns, the one served longest ago first, with a cap per tick; deleted organisations are skipped; safe
+ *   with two processes. Each event is handled inside withWorkspace. An event that hangs holds one lane, for a limited time.
+ *   Done events are purged here.
  */
 export async function outboxTick(now: Date = new Date(), consumers?: RowEventConsumer[]): Promise<void> {
   const at = now.toISOString();
   const held = new Date(now.getTime() - HOLD_MS).toISOString();
   const due = await asSystem(async () => {
     await db.execute(sql`delete from outbox_events where done_at < ${new Date(now.getTime() - KEEP_MS).toISOString()}::timestamptz`);
-    // The head of each row's queue, organisations taking turns. A table still being converted or recalculated waits.
+    // The head of each row's queue, at most PER_ORG of an organisation. A table still being converted or recalculated waits.
     return db.execute<{ row_id: string; workspace_id: string }>(sql`
       select row_id, workspace_id from (
         select h.row_id, h.workspace_id, h.id, row_number() over (partition by h.workspace_id order by h.id) as turn
@@ -172,12 +185,29 @@ export async function outboxTick(now: Date = new Date(), consumers?: RowEventCon
         join workspaces w on w.id = h.workspace_id and w.deleted_at is null
         left join pages t on t.id = h.table_id
         where (h.next_at is null or h.next_at <= ${at}::timestamptz) and (h.batch_id is not null or h.at <= ${held}::timestamptz)
-          and coalesce(jsonb_array_length(t.page_options -> 'pending'), 0) = 0
-      ) x where turn <= ${PER_ORG} order by turn, id limit ${PER_TICK}`);
+          and not exists (select 1 from jsonb_array_elements(coalesce(t.page_options -> 'pending', '[]'::jsonb)) w where w ->> 'failed' is distinct from 'true')
+      ) x where turn <= ${PER_ORG} order by id`);
   });
   if (!due.length) return;
   const to = consumers ?? (await defaultConsumers());
-  for (const r of due) await withWorkspace(r.workspace_id, () => deliver(r.row_id, now, to)).catch((e) => console.error("[outbox]", reason(e)));
+
+  // One row of each organisation in turn, starting with whoever was served longest ago.
+  const waiting = new Map<string, string[]>();
+  for (const r of due) (waiting.get(r.workspace_id) ?? waiting.set(r.workspace_id, []).get(r.workspace_id)!).push(r.row_id);
+  const order = [...waiting].sort((a, b) => (served.get(a[0]) ?? 0) - (served.get(b[0]) ?? 0));
+  const queue: [workspaceId: string, rowId: string][] = [];
+  for (let turn = 0; queue.length < due.length; turn++) for (const [workspaceId, rows] of order) if (rows[turn]) queue.push([workspaceId, rows[turn]]);
+
+  const start = Date.now();
+  let next = 0;
+  const lane = async () => {
+    while (next < queue.length && (next === 0 || Date.now() - start < pace.tickMs)) {
+      const [workspaceId, rowId] = queue[next++];
+      served.set(workspaceId, ++turns);
+      await withWorkspace(workspaceId, () => deliver(rowId, now, to)).catch((e) => console.error("[outbox]", reason(e)));
+    }
+  };
+  await Promise.all(Array.from({ length: pace.lanes }, lane));
 }
 
 /**

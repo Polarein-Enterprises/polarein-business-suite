@@ -62,5 +62,9 @@ test("another person on the same browser is never offered the audio; old audio a
   s.setPieceOwner("u1");
   assert.equal((await s.listPieces("left")).length, 2);
   assert.equal(await s.clearForSignOut(), 1);
-  assert.deepEqual([...rows.values()].map((p) => p.seq), [1], "sent pieces go at sign-out, unsent audio is kept");
+  assert.deepEqual([...rows.values()].map((p) => p.seq), [0, 1], "the first piece stays while the rest of its recording is unsent");
+  await s.deletePiece({ recordingId: "left", channel: "mic", seq: 1 });
+  await s.putPiece(piece("left", 1, { sent: true }));
+  assert.equal(await s.clearForSignOut(), 0);
+  assert.equal(rows.size, 0, "nothing unsent: every sent piece goes");
 });

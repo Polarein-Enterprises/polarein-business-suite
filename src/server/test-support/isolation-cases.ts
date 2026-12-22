@@ -48,6 +48,7 @@ export const ACTION_CASES: Record<string, Case> = {
     apiSwitches: none,
     saveApiSwitches: c(() => [{ apiEnabled: true }]),
   }),
+  ...server("automations/history", { listRowChanges: id("page") }),
   ...server("access-actions", {
     setShareSettings: c((o) => [o.page, { editorsCanShare: true }]),
     transferOwnership: c((o) => [o.page, o.member]),
@@ -225,6 +226,7 @@ export const ACTION_CASES: Record<string, Case> = {
     removeDashboardWidget: c((o) => [o.dash, o.widget]),
   }),
   ...server("database-actions", {
+    retryTableWork: id("db"),
     listDbTemplates: none,
     createDatabase: c((o) => [{ teamspaceId: o.ts, parentId: o.page, template: o.dbTemplate }]),
     addRow: id("db"),
@@ -363,9 +365,42 @@ export const ACTION_CASES: Record<string, Case> = {
   }),
   ...server("connector-actions", {
     listConnectors: none,
-    connectorLog: id("connection"),
-    disconnectConnector: id("connection"),
+    connectorLog: id("connector"),
+    disconnectConnector: id("connector"),
     connectorSlackChannels: c(() => [], { noControl: "calls Slack" }),
+  }),
+  ...server("phone-actions", {
+    connectExotel: c((o) => [{ tableId: o.db, phonePropId: o.pText, announcementConfirmed: true, accountSid: "zzfirm", region: "mumbai", apiKey: "zz-key", apiToken: "zz-token" }], { noControl: "calls Exotel; covered by connectors-phone.db.test.ts" }),
+    connectKnowlarity: c((o) => [{ tableId: o.db, phonePropId: o.pText, announcementConfirmed: true, apiKey: "zz-key", authKey: "zz-auth" }]),
+  }),
+  ...server("whatsapp-actions", {
+    connectWhatsapp: c((o) => [{ phoneNumberId: "100000000000009", accessToken: "zz-access-token", appSecret: "zz-app-secret", tableId: o.db, phonePropId: o.pText, optInPropId: o.pText }], { noControl: "calls Meta; covered by connectors-phone.db.test.ts" }),
+  }),
+  ...server("alert-actions", {
+    listAlertRules: id("db"),
+    saveAlertRule: c((o) => [{ id: o.alertRule, tableId: o.db, name: "ZZ renamed rule", scope: "table", triggerKind: "field_changed_to", triggerConfig: { propId: o.pText, value: "x" }, recipients: { userIds: [o.member] }, channels: ["inbox"] }]),
+    setAlertRuleStatus: c((o) => [o.alertRule, "paused"]),
+    alertRuleLog: id("alertRule"),
+    muteAlertRule: c((o) => [o.alertRule, true]),
+    alertSlackChannels: id("db"),
+    deleteAlertRule: id("alertRule"),
+  }),
+  ...server("workflow-actions", {
+    listWorkflows: none,
+    createWorkflow: c(() => ["ZZ flow"], { noControl: "names nothing of an organisation" }),
+    getWorkflow: id("workflow"),
+    saveWorkflow: c((o) => [o.workflow, { name: "ZZ renamed flow" }]),
+    publishWorkflow: id("workflow"),
+    setWorkflowStatus: c((o) => [o.workflow, "paused"]),
+    listRuns: id("workflow"),
+    getRun: id("workflowRun"),
+    testWorkflow: c((o) => [o.workflow, o.row]),
+    retryStep: id("workflowFailedStep"),
+    cancelRun: id("workflowRun"),
+    myApprovals: none,
+    getApproval: id("workflowStep"),
+    decideApproval: c((o) => [o.workflowStep, "approved", o.workflowSeen]),
+    deleteWorkflow: id("workflow"),
   }),
   ...server("webhook-actions", {
     listWebhooks: none,
@@ -379,6 +414,16 @@ export const ACTION_CASES: Record<string, Case> = {
     sendTestWebhook: id("hookOut"),
     webhookDeliveries: id("hookOut"),
     webhookLog: id("hookIn"),
+  }),
+  ...server("github-actions", {
+    githubSettings: none,
+    saveGithubTables: c((o) => [{ connectionId: o.githubConn, tables: [{ tableId: o.db, statusPropId: o.pSelect, mergedValue: "zz" }] }], { noControl: "needs a status column; covered by connectors-github-tally.db.test.ts" }),
+  }),
+  ...server("tally-actions", {
+    tallySettings: none,
+    connectTally: c((o) => [{ company: "ZZ Traders", everyMinutes: 60, tables: { ledgers: { tableId: o.db, keyPropId: o.pText, fields: {} } } }], { noControl: "one Tally connection per organisation, and the world has it; covered by connectors-github-tally.db.test.ts" }),
+    updateTally: c((o) => [o.tallyConn, { company: "ZZ Traders", everyMinutes: 60, tables: { ledgers: { tableId: o.db, keyPropId: o.pText, fields: {} } } }]),
+    rotateTallyToken: id("tallyConn"),
   }),
   ...server("meeting-actions", {
     streamToken: c((o) => [o.meeting, "watch"]),
@@ -736,6 +781,12 @@ const txt: [string, string, string] = ["zz.txt", "zz", "text/plain"];
 export const ROUTE_CASES: Record<string, Case> = {
   ...route("api/connections/google", "GET", get(() => "/api/connections/google"), undefined, { noControl: "redirects to Google" }),
   ...route("api/connectors/slack", "GET", get(() => "/api/connectors/slack"), undefined, { noControl: "redirects to Slack; covered by connectors-slack.db.test.ts" }),
+  ...Object.assign({}, ...(["GET", "POST"] as const).flatMap((m) => (["phone", "whatsapp"] as const).map((k) =>
+    route(`api/connectors/${k}/[token]`, m, () => ({ path: `/api/connectors/${k}/${"z".repeat(43)}` }), () => ({ token: "z".repeat(43) }), { noControl: "a 256-bit address stored hashed; covered by connectors-phone.db.test.ts" })))),
+  ...route("api/connectors/github", "GET", get(() => "/api/connectors/github"), undefined, { noControl: "redirects to GitHub; covered by connectors-github-tally.db.test.ts" }),
+  ...route("api/connectors/github/webhook", "POST", () => ({ path: "/api/connectors/github/webhook", json: { installation: { id: 1 } }, headers: { "x-hub-signature-256": `sha256=${"0".repeat(64)}` } }), undefined, { noControl: "signed with the app's secret; covered by connectors-github-tally.db.test.ts" }),
+  ...Object.assign({}, ...(["GET", "POST"] as const).map((m) =>
+    route("api/connectors/tally/ingest", m, () => ({ path: "/api/connectors/tally/ingest", headers: { authorization: `Bearer ${"z".repeat(43)}` } }), undefined, { noControl: "a 256-bit token stored hashed; covered by connectors-github-tally.db.test.ts" }))),
   ...route("api/connectors/webhook/[token]", "POST", (o) => ({ path: `/api/connectors/webhook/${o.webhookToken}`, json: { note: "zz" }, headers: { "polarein-signature": "t=0,v1=0" } }), (o) => ({ token: o.webhookToken }), { link: true, noControl: "needs a signed body; covered by connectors-webhooks.db.test.ts" }),
   ...route("api/databases/[id]/export", "GET", get((o) => `/api/databases/${o.db}/export?view=${o.view}`), pid("db")),
   ...route("api/databases/[id]/stream", "GET", get((o) => `/api/databases/${o.db}/stream`), pid("db")),
@@ -849,6 +900,7 @@ export const EXCEPTIONS: Record<string, string> = {
   "src/app/api/auth/google/route#GET": SIGN_IN,
   "src/app/api/auth/google/callback/route#GET": SIGN_IN,
   "src/app/api/connections/google/callback/route#GET": SIGN_IN,
+  "src/app/api/connectors/github/callback/route#GET": SIGN_IN,
   "src/app/api/connectors/slack/callback/route#GET": SIGN_IN,
   "src/app/api/connections/microsoft/route#GET": SIGN_IN,
   "src/app/api/connections/microsoft/callback/route#GET": SIGN_IN,

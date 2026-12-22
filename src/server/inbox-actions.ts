@@ -17,7 +17,7 @@ import { visibleNotices } from "./notify/visible";
 import { getCurrentUser, type CurrentUser } from "./session";
 
 /** The few `params` the Inbox reads to word a row: the event, the page title and a review outcome. Nothing else leaves the server. */
-type RowParams = { event?: string; title?: string | null; outcome?: "approved" | "changes_requested" };
+type RowParams = { event?: string; title?: string | null; outcome?: "approved" | "changes_requested"; /** 7.9: for "Mute this rule for me". */ ruleId?: string };
 
 const PAGE = 30;
 const listInput = z
@@ -35,21 +35,26 @@ async function mine(user: CurrentUser) {
   const n = schema.notifications;
   // ponytail: reads all my rows (purged after 90 and 30 days) so today's access applies before the page is cut; page in SQL if inboxes reach thousands.
   const rows = await db
-    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, updatedAt: n.updatedAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${schema.pages.title}, '')`, pageIcon: schema.pages.iconEmoji, deletedAt: schema.pages.deletedAt, actorId: n.actorId, actorName: schema.users.name, actorLabel: n.actorLabel, detail: n.detail, category: n.category, groupCount: n.groupCount, reviewState: n.reviewState, params: n.params })
+    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, updatedAt: n.updatedAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${schema.pages.title}, '')`, pageKind: schema.pages.kind, pageIcon: schema.pages.iconEmoji, deletedAt: schema.pages.deletedAt, actorId: n.actorId, actorName: schema.users.name, actorLabel: n.actorLabel, detail: n.detail, category: n.category, groupCount: n.groupCount, reviewState: n.reviewState, params: n.params })
     .from(n)
     .leftJoin(schema.pages, eq(schema.pages.id, n.pageId))
     .leftJoin(schema.users, eq(schema.users.id, n.actorId))
     .where(eq(n.userId, user.id));
-  return (await visibleNotices(user, rows))
-    .map(({ updatedAt, deletedAt, actorLabel, params: stored, ...r }) => {
+  const visible = await visibleNotices(user, rows);
+  // As when it was written (server/notify-mentions.ts), but by today's access.
+  const quoted = [...new Set(visible.filter((r) => r.pageKind === "meeting" && (r.detail as InboxDetail)?.message).map((r) => r.pageId))];
+  const closed = quoted.length ? await (await import("./meetings/core")).closedMeetingPages(user.id, quoted) : new Set<string>();
+  return visible
+    .map(({ updatedAt, deletedAt, actorLabel, params: stored, pageKind: _, ...r }) => {
       const p = (stored ?? {}) as Record<string, unknown>;
       const params: RowParams = {};
       if (typeof p.event === "string") params.event = p.event;
+      if (typeof p.rule_id === "string") params.ruleId = p.rule_id;
       if (typeof p.title === "string") params.title = p.title;
       if (p.outcome === "approved" || p.outcome === "changes_requested") params.outcome = p.outcome;
       return {
         ...r,
-        detail: r.detail as InboxDetail,
+        detail: (closed.has(r.pageId) ? { ...(r.detail as InboxDetail), message: undefined } : r.detail) as InboxDetail,
         createdAt: r.createdAt.toISOString(),
         // Where the item sits: a folded one rises with its last alert.
         at: (r.groupCount > 1 ? updatedAt : r.createdAt).toISOString(),

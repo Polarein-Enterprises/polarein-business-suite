@@ -277,14 +277,32 @@ export async function isBigTable(tx: Tx, tableId: string) {
   return (await tx.select({ id: pages.id }).from(pages).where(eq(pages.parentId, tableId)).limit(1).offset(BIG_TABLE_ROWS)).length > 0;
 }
 
-/** Runs `fn` over a table's rows, PIECE at a time, each piece a transaction of its own under the row lock. */
-export async function inRowPieces(database: { id: string; workspaceId: string }, fn: (tx: Tx, rowIds: string[]) => Promise<unknown>) {
-  const ids = (await db.select({ id: pages.id }).from(pages).where(eq(pages.parentId, database.id)).orderBy(pages.id)).map((r) => r.id);
-  for (let i = 0; i < ids.length; i += PIECE)
-    await db.transaction(async (tx) => {
+/**
+ * Runs `fn` over a table's rows, PIECE at a time, each piece a transaction of its own under the row lock. Rows added
+ * meanwhile (a copy of one not yet done) are picked up too; `last` runs in the transaction that finds no more.
+ */
+export async function inRowPieces(database: { id: string; workspaceId: string }, fn: (tx: Tx, rowIds: string[]) => Promise<unknown>, last?: (tx: Tx) => Promise<unknown>) {
+  const done = new Set<string>();
+  const left = async (q: Tx) => (await q.select({ id: pages.id }).from(pages).where(eq(pages.parentId, database.id)).orderBy(pages.id)).flatMap((r) => (done.has(r.id) ? [] : [r.id]));
+  let todo: string[] | null = await left(db);
+  while (todo) {
+    for (let i = 0; i < todo.length; i += PIECE) {
+      const part = todo.slice(i, i + PIECE);
+      await db.transaction(async (tx) => {
+        await lockRows(tx, database.workspaceId);
+        await fn(tx, part);
+      });
+      for (const id of part) done.add(id);
+    }
+    todo = await db.transaction(async (tx) => {
       await lockRows(tx, database.workspaceId);
-      await fn(tx, ids.slice(i, i + PIECE));
+      const more = await left(tx);
+      if (more.length > PIECE) return more;
+      if (more.length) await fn(tx, more);
+      await last?.(tx);
+      return null;
     });
+  }
 }
 
 /**

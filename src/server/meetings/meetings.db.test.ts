@@ -346,6 +346,8 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
 
     // Sharing: a client share sees the summary only; transcript and audio are NOT_FOUND.
     const [share] = await db.insert(pageShares).values({ pageId: meetingId, userId: guest.id, level: "view", createdBy: owner.id }).returning();
+    // A guest counts only a share made for guests (7.9), with the client defaults.
+    await db.insert(schema.meetingShareScopes).values({ meetingId, shareId: share.id, isGuest: true, includeTranscript: false, createdBy: owner.id });
     const gv = await svc.getMeeting(guest, meetingId);
     assert.equal(gv.level, "view");
     assert.equal(gv.transcript, null);

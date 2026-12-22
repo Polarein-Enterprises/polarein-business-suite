@@ -1,6 +1,6 @@
 /*
  * GET /api/meetings/<id>/notes?format=md (text, for Copy) | file (Markdown download) | doc: the meeting's notes page (its own body) as Markdown, or as an HTML file Word opens.
- * Who may: whoever the meeting's notes are shared with (scope.summary), unless Settings ▸ Security limits export.
+ * Who may: whoever may open the notes page itself (bodyShown), unless Settings ▸ Security limits export.
  */
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/server/db";
@@ -9,12 +9,13 @@ import { meetingAccess } from "@/server/meetings/core";
 import { EXPORT_OFF, exportAllowed } from "@/server/org-security";
 import { getCurrentUser } from "@/server/session";
 import { fileName } from "@/lib/md-tree";
+import { bodyShown } from "@/lib/meetings/access";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await getCurrentUser();
   const a = await meetingAccess(user, id);
-  if (!a || a.deletedAt || !a.scope.summary) return Response.json({ error: "Not found" }, { status: 404 });
+  if (!a || a.deletedAt || !bodyShown(a.scope, a.reveal, user.role === "guest")) return Response.json({ error: "Not found" }, { status: 404 });
   const format = new URL(request.url).searchParams.get("format");
   if (!(await exportAllowed(user))) return Response.json({ error: EXPORT_OFF }, { status: 403 });
   const [doc] = await db.select({ state: schema.pageDocs.state }).from(schema.pageDocs).where(eq(schema.pageDocs.pageId, id));

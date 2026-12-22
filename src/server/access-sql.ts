@@ -49,9 +49,11 @@ export async function accessNow(sql: Sql, userId: string, pageId: string): Promi
   if (!pg) return { personOk: true, pageKnown: false, ...none };
   const trashed = Boolean(pg.deleted_at);
   if (pg.workspace_id !== u.workspace_id) return { personOk: true, pageKnown: true, trashed, level: null };
+  let meeting: Level | null | undefined;
   if (pg.kind === "meeting") {
-    const level = await (await import("./meetings/core")).meetingPageLevel(userId, pageId);
-    if (level !== undefined) return { personOk: true, pageKnown: true, trashed, level };
+    meeting = await (await import("./meetings/core")).meetingPageLevel(userId, pageId);
+    // Null closes it; a guest has the meeting's level and nothing else. A member's level is raised by the page rules below.
+    if (meeting !== undefined && (meeting === null || u.role === "guest")) return { personOk: true, pageKnown: true, trashed, level: meeting };
   }
   if (u.role === "guest") return { personOk: true, pageKnown: true, trashed, level: (await openPagesOf(sql, userId, [pageId])).has(pageId) ? "view" : null };
 
@@ -67,12 +69,15 @@ export async function accessNow(sql: Sql, userId: string, pageId: string): Promi
     select s.page_id, s.user_id, s.teamspace_id, s.team_id, s.level, s.workspace_wide from page_shares s
     where s.page_id = any(${chain.map((c) => c.id)}::uuid[]) and (s.expires_at is null or s.expires_at > now())
       and (s.user_id = ${userId} or s.workspace_wide or s.teamspace_id = any(${spaces.map((t) => t.teamspace_id)}::uuid[])
-        or s.team_id in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id where tm.user_id = ${userId} and t.workspace_id = ${u.workspace_id}))`;
+        or s.team_id in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id where tm.user_id = ${userId} and t.workspace_id = ${u.workspace_id}))
+      and not exists (select 1 from meeting_share_scopes mss where mss.share_id = s.id and mss.expires_at <= now())`;
+  const above = chain.slice(1).filter((c) => c.kind === "meeting" && shares.some((s) => s.page_id === c.id)).map((c) => c.id);
+  const closed = above.length ? await (await import("./meetings/core")).closedMeetingPages(userId, above) : new Set<string>();
   const nodes: ChainNode[] = chain.map((c, i) => ({
     id: c.id,
     restricted: c.access_restricted,
     isRow: chain[i + 1]?.kind === "database",
-    shares: shares.filter((s) => s.page_id === c.id).map((s) => ({ principal: s.workspace_wide ? "ws" : s.user_id ? `user:${s.user_id}` : s.team_id ? `team:${s.team_id}` : `ts:${s.teamspace_id}`, level: s.level })),
+    shares: shares.filter((s) => s.page_id === c.id && !closed.has(c.id)).map((s) => ({ principal: s.workspace_wide ? "ws" : s.user_id ? `user:${s.user_id}` : s.team_id ? `team:${s.team_id}` : `ts:${s.teamspace_id}`, level: s.level })),
   }));
   const own = !pg.teamspace_id && pg.owner_id === userId;
   const m = spaces.find((t) => t.teamspace_id === pg.teamspace_id);
@@ -89,7 +94,7 @@ export async function accessNow(sql: Sql, userId: string, pageId: string): Promi
         and (select coalesce(w.settings -> 'org.security' -> 'publicLinks', 'true'::jsonb) <> 'false'::jsonb from workspaces w where w.id = ${u.workspace_id})`;
     for (const l of links) level = maxLevel(level, l.level);
   }
-  return { personOk: true, pageKnown: true, trashed, level };
+  return { personOk: true, pageKnown: true, trashed, level: meeting ? maxLevel(level, meeting) : level };
 }
 
 /** Can this person open this live page right now (their organisation, not in Trash)? */

@@ -250,3 +250,15 @@ test("M3: failed audio is in the reminder, with its age and size, and is not del
   assert.notEqual(r.deleteStatus, "deleted");
   assert.ok(Object.keys(r.finalFiles).length || (await pieces(m.rec)).length, "the audio is still there");
 });
+
+test("stuck processing with no recording at all: failed too, without promising audio or Try again", { skip, timeout: 60_000 }, async () => {
+  const m = await start("ZZ kept lost");
+  await x.svc.stopMeeting(owner, m.id);
+  await x.db.update(x.schema.meetings).set({ status: "processing" }).where(eq(x.schema.meetings.id, m.id));
+  await x.db.delete(x.schema.recordings).where(eq(x.schema.recordings.meetingId, m.id));
+  await x.jobs.staleMeetingCheck(new Date(Date.now() + 2 * 3600_000), ws.id);
+  const after = await meeting(m.id);
+  assert.equal(after.status, "failed");
+  assert.match(after.failureReason!, /no recording/i);
+  assert.doesNotMatch(after.failureReason!, /try again|kept/i);
+});

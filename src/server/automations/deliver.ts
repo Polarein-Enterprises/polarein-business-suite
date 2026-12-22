@@ -1,6 +1,23 @@
 /* 7.9 AU-1, AU-6 sends one alert to the people resolveRecipients kept. Loaded by the collab process: no "server-only" import. */
-import type { Channel, SlackTarget } from "../../lib/automations/types";
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { renderTemplate, templateFields, type Channel, type SlackTarget } from "../../lib/automations/types";
+import { progressConfig, progressOf } from "../../lib/props/more";
+import { REGISTRY, textOf } from "../../lib/props/registry";
+import type { Prop } from "../../lib/props/types";
+import { titleFor } from "../../lib/title";
+import { resolveUserLocale } from "../../lib/format";
+import { translator } from "../../i18n/translator";
+import { accessNow } from "../access-sql";
+import { postSlack } from "../connectors/slack";
+import { db, schema } from "../db";
+import { audienceOf, hiddenForAudience } from "../hidden-props";
+import type { PinnedDeps } from "../net/pinned-request";
+import { notify } from "../notify";
 import type { AlertSubject, Recipient } from "./recipients";
+import { currentRow } from "./recipients";
+import { loadTable, type Snapshot, type Table } from "./judge";
+
+const { pages, rowLinks, users, workspaces } = schema;
 
 export type AlertMessage = {
   workspaceId: string;
@@ -22,7 +39,51 @@ export type AlertMessage = {
   /** Called as each person, and Slack, is done, so the firing records it at once. */
   onTold?: (userId: string) => Promise<void>;
   onSlack?: () => Promise<void>;
+  /** 7.9 broken rules and Mute: the rule this comes from. */
+  ruleId?: string;
+  /** Who a Slack channel post speaks for (the rule's creator): nothing they can't see is posted. */
+  createdBy?: string;
 };
+
+/** Slack's transport, for tests (a local fake). */
+export const slackDeps: { pinned?: PinnedDeps } = {};
+
+/** What one reader gets of a row: its title and the template's fields, from the columns `shown` to them. */
+async function words(table: Table, row: Snapshot, shown: Set<string>, template: string | null, readerId: string | null, people: Map<string, { name: string }>) {
+  const { props, timeZone } = table;
+  const ctx = { people, timeZone, now: new Date() };
+  const titleProp = props.find((p) => p.config?.title || p.type === "title");
+  const title = titleProp && !shown.has(titleProp.id) ? "" : titleFor(row, props, (id) => shown.has(id), ctx);
+  if (!template) return { title, text: null };
+  const fields: Record<string, string> = {};
+  for (const name of templateFields(template)) {
+    const p = props.find((x) => x.name === name);
+    if (p && shown.has(p.id)) fields[name] = await cellText(p, row, ctx, readerId);
+  }
+  return { title, text: renderTemplate(template, { rowTitle: title, fields }).trim() || null };
+}
+
+async function cellText(p: Prop, row: Snapshot, ctx: { people: Map<string, { name: string }>; timeZone: string }, readerId: string | null): Promise<string> {
+  if (p.type === "relation") {
+    // Linked rows are named only to someone who can open them; a channel gets none.
+    if (!readerId) return "";
+    const links = await db
+      .select({ id: pages.id, title: pages.title })
+      .from(rowLinks)
+      .innerJoin(pages, eq(pages.id, rowLinks.toRowId))
+      .where(and(eq(rowLinks.propId, p.id), eq(rowLinks.fromRowId, row.id), isNull(pages.deletedAt)));
+    const names: string[] = [];
+    for (const l of links) if ((await accessNow(db.$client, readerId, l.id)).level !== null) names.push(l.title);
+    return names.join(", ");
+  }
+  if (p.type === "progress") {
+    const v = progressOf(row, p.id, progressConfig(p.config));
+    return v === null ? "" : `${v}%`;
+  }
+  const value = REGISTRY[p.type].read(row, p) as unknown;
+  if (value && typeof value === "object" && "error" in value) return "";
+  return textOf(p, value, ctx);
+}
 
 /**
  * Builds the text per person (hidden fields removed), hands inbox, push and email to notify() (event alert.fired), and posts to
@@ -31,6 +92,94 @@ export type AlertMessage = {
  * creator can open.
  */
 export async function deliverAlert(message: AlertMessage, recipients: Recipient[]): Promise<{ told: number; note: string | null }> {
-  void [message, recipients];
-  throw new Error("not built");
+  const { workspaceId, name, subjects, channels, slackTarget } = message;
+  const say = translator(undefined, "events");
+  const table = subjects[0] ? await loadTable(workspaceId, subjects[0].tableId) : null;
+  if (!table) return { told: 0, note: say("alertNote.noRow") };
+  const many = subjects.length > 1;
+  const rows: Snapshot[] = [];
+  for (const s of subjects) {
+    const row = await currentRow(workspaceId, table.id, s.rowId);
+    if (row) rows.push(row);
+  }
+  if (!rows.length) return { told: 0, note: say("alertNote.noRow") };
+  const staff = await db.select({ id: users.id, name: users.name, role: users.role, settings: users.settings }).from(users).where(eq(users.workspaceId, workspaceId));
+  const people = new Map(staff.map((u) => [u.id, u]));
+  const [ws] = await db.select({ settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, workspaceId));
+  const template = many ? null : message.template;
+  const notes = new Set<string>();
+  let noAccount = 0;
+
+  let channelFailed = false;
+  const channel = slackTarget?.kind === "channel" && channels.includes("slack") ? slackTarget.channelId : null;
+  if (channel && !message.skipSlack) {
+    const creator = message.createdBy ? people.get(message.createdBy) : undefined;
+    const open: Snapshot[] = [];
+    if (creator) for (const r of rows) if ((await accessNow(db.$client, creator.id, r.id)).level !== null) open.push(r);
+    if (!creator || !open.length) notes.add(say("alertNote.creatorCantOpen"));
+    else {
+      // What Member, Guest and the creator may all see.
+      const hidden = new Set<string>();
+      for (const audience of ["member", "guest", audienceOf(creator.role)] as const) for (const id of await hiddenForAudience(audience, workspaceId, table.id)) hidden.add(id);
+      const shown = new Set(table.props.filter((p) => !hidden.has(p.id)).map((p) => p.id));
+      const w = many ? null : await words(table, open[0], shown, template, null, people);
+      const text = w ? [`${name}: ${w.title || say("noun.row")}`, w.text].filter(Boolean).join("\n") : `${name}: ${say("rows", { count: open.length })}`;
+      const sent = await postSlack(workspaceId, { channelId: channel }, { text, url: `/p/${w ? open[0].id : table.id}` }, slackDeps.pinned);
+      if (sent.ok) await message.onSlack?.();
+      else {
+        channelFailed = true;
+        notes.add(say(sent.reason === "not_connected" ? "alertNote.notConnected" : "alertNote.slackFailed"));
+      }
+    }
+  }
+
+  const item = channels.includes("inbox") || channels.includes("push") || channels.includes("email");
+  const only = channels.filter((c): c is "push" | "email" => c === "push" || c === "email");
+  const dm = slackTarget?.kind !== "channel" && channels.includes("slack") && !message.skipSlack;
+  let told = 0;
+  // One person's failure doesn't stop the others; it is thrown at the end, so the firing is tried again for them.
+  let failed: unknown;
+  const one = async (r: Recipient) => {
+    const person = people.get(r.userId);
+    if (!person) return;
+    let shown: Set<string>;
+    if (r.fieldIds) shown = new Set(r.fieldIds);
+    else {
+      const hidden = await hiddenForAudience(audienceOf(person.role), workspaceId, table.id);
+      shown = new Set(table.props.filter((p) => !hidden.has(p.id)).map((p) => p.id));
+    }
+    const t = translator(resolveUserLocale(person.settings, ws?.settings).language, "events");
+    const w = many ? { title: t("rows", { count: rows.length }), text: null } : await words(table, rows[0], shown, template, r.userId, people);
+    // A client never opens a table or a row, so their item has no page.
+    const target = many ? table.id : rows[0].id;
+    const pageId = r.isClient ? null : !many || (await accessNow(db.$client, r.userId, table.id)).level !== null ? target : null;
+
+    let fallback = false;
+    let got = false;
+    if (dm) {
+      const sent = await postSlack(workspaceId, { userId: r.userId }, { text: [`${name}: ${w.title || say("noun.row")}`, w.text].filter(Boolean).join("\n"), url: pageId ? `/p/${pageId}` : "/inbox" }, slackDeps.pinned);
+      if (sent.ok) got = true;
+      else {
+        fallback = true;
+        if (sent.reason === "no_slack_user") noAccount++;
+        else notes.add(say(sent.reason === "not_connected" ? "alertNote.notConnected" : "alertNote.slackFailed"));
+      }
+    }
+    // The Inbox item and the record of it commit together: a crash leaves neither, so nobody is told twice.
+    await db.transaction(async () => {
+      if (item || fallback || channelFailed) {
+        const done = await notify(db.$client, {
+          workspaceId, userId: r.userId, event: "alert.fired", sourceId: `alert:${message.key}`, actorLabel: name, pageId, title: w.title,
+          detail: w.text ? { message: w.text } : null, channels: only, params: message.ruleId ? { rule_id: message.ruleId } : {},
+        });
+        if (done.ok || done.skipped === "duplicate") got = true;
+      }
+      if (got) await message.onTold?.(r.userId);
+    });
+    if (got) told++;
+  };
+  for (const r of recipients) await one(r).catch((e) => (failed ??= e));
+  if (failed) throw failed;
+  if (noAccount) notes.add(say("alertNote.noSlack", { count: noAccount }));
+  return { told, note: notes.size ? [...notes].join(" ") : null };
 }

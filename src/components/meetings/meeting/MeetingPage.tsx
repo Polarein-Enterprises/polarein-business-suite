@@ -119,7 +119,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
           {view.level === "full" ? <MeetingShare view={view} fail={fail} /> : null}
           {menu ? (
             <Popover align="end" className="w-60 p-1" trigger={<IconButton label={t("more")} icon={<IconMore size={16} />} />}>
-              {view.summary && view.scope.summary ? (
+              {view.summary && view.bodyOpen ? (
                 <>
                   <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((md) => navigator.clipboard.writeText(md)).then(() => notify(t("copied")), () => fail(t("copyFailed")))} className={menuItem}>{t("copyMarkdown")}</button>
                   <a href={`/api/meetings/${view.id}/notes?format=file`} className={menuItem}>{t("exportMarkdown")}</a>

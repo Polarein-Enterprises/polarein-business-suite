@@ -476,7 +476,7 @@
   "meetings": {
     "speechService": "Speech service",
     "turnsTheAudioInto": "Turns the audio into a transcript. It runs on this server; nothing is sent to an outside service.",
-    "turnsTheAudioIntoGroq": "Turns the audio into a transcript. This server is set to send the audio of recordings to Groq, an outside service; if Groq is busy or fails, the server transcribes it itself.",
+    "turnsTheAudioIntoGroq": "Turns the audio into a transcript. This server is set to send the audio of recordings to Groq, an outside service (Hinglish stays here when the Hinglish model is installed); if Groq is busy or fails, the server transcribes it itself.",
     "whisper": "Whisper",
     "localWhisperSherpa": "Local Whisper + sherpa",
     "speechServiceStatus": "Speech service status",

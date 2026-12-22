@@ -665,7 +665,7 @@ export async function sendActionItems(user: User, meetingId: string, itemIds: st
         return { rowId: row.id, item, fresh: true };
       });
       if (out.fresh && out.rowId) {
-        const quote = out.item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, out.item.sourceSegmentIds[0])))[0]?.text : null;
+        const quote = a.scope.transcript && out.item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, out.item.sourceSegmentIds[0])))[0]?.text : null;
         await appendBlocks(out.rowId, [{ type: "paragraph", text: `Created from the meeting ${a.title || "Untitled meeting"}, ${date}`, href: `/meetings/${meetingId}` }, ...(quote ? [{ type: "quote" as const, text: quote }] : [])]).catch(() => undefined);
       }
       results.push({ itemId, ok: true, rowId: out.rowId });

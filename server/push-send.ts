@@ -32,13 +32,14 @@ const KIND_EVENT: Record<string, NotifyEvent> = {
   mention: "mention.created", comment_mention: "mention.created", comment: "comment.created", assignment: "row.person_added", review: "review.requested",
   form: "form.submitted", meeting: "meeting.added",
 };
-const EVENTS = new Set<string>(["mention.created", "comment.created", "comment.resolved", "comment.reopened", "row.person_added", "review.requested", "review.completed", "form.submitted", "teamspace.member_added", "meeting.added", "meeting.started", "summary.ready", "summary.failed", "notes.enhanced", "table.recompute_failed", "user.removed"]);
+const EVENTS = new Set<string>(["mention.created", "comment.created", "comment.resolved", "comment.reopened", "row.person_added", "review.requested", "review.completed", "form.submitted", "teamspace.member_added", "meeting.added", "meeting.started", "summary.ready", "summary.failed", "notes.enhanced", "table.recompute_failed", "user.removed", "alert.fired", "alert.broken"]);
 
-function payloadFor(r: Row, hideTitles: boolean, t: ReturnType<typeof translator>): PushPayload {
+/** Exported for tests. */
+export function payloadFor(r: Row, hideTitles: boolean, t: ReturnType<typeof translator>): PushPayload {
   const ev = typeof r.params?.event === "string" && EVENTS.has(r.params.event) ? (r.params.event as NotifyEvent) : KIND_EVENT[r.kind];
   if (!ev) return { n: r.id, url: `/inbox?n=${r.id}`, title: "Polarein", body: t("generic") }; // kinds with no fixed sentence: nothing of their content
   const outcome = r.params?.outcome === "approved" || r.params?.outcome === "changes_requested" ? r.params.outcome : undefined;
-  return buildPushPayload({ id: r.id, event: ev, actor: r.actor_label ?? r.actor_name, title: r.page_title, count: r.group_count, outcome }, { hideTitles }, t);
+  return buildPushPayload({ id: r.id, event: ev, actor: r.actor_label ?? r.actor_name, title: ev.startsWith("alert.") ? (r.params.title as string | null) : r.page_title, count: r.group_count, outcome }, { hideTitles }, t);
 }
 
 type Device = { id: string; endpoint: string; p256dh: string; auth_sealed: string };

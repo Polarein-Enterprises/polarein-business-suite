@@ -130,6 +130,36 @@ export function deriveTitle(row: AnyRow, props: P[], ctx?: PropCtx, opts: { raw?
   return opts.raw ? text : `${cfg.prefix ?? ""}${text}${cfg.suffix ?? ""}`;
 }
 
+/* ---------- the title someone who sees only some columns may be told ---------- */
+
+/** The columns a derived title is made from; none for a title that is typed. */
+export function titleParts(props: P[]): string[] {
+  const primary = primaryOf(props);
+  if (!primary || !isDerived(primary)) return [];
+  const template = primary.config?.title?.template;
+  return template ? parseTemplate(template).flatMap((x) => ("ref" in x ? [x.ref] : [])) : [primary.id];
+}
+
+/**
+ * The row's title for someone who may be shown only the columns `shown` accepts: the stored one when every part of it is
+ * one of those, else made again with the other parts empty. The one rule for client views and alerts.
+ */
+export function titleFor(row: AnyRow, props: P[], shown: (propId: string) => boolean, ctx?: PropCtx): string {
+  const byId = new Map(props.map((p) => [p.id, p]));
+  const visible = (id: string) => {
+    const p = byId.get(id);
+    // A progress column that reads another shows that column's value.
+    return Boolean(p) && shown(id) && (p!.type !== "progress" || !p!.config?.progress?.source || shown(p!.config.progress.source));
+  };
+  const parts = titleParts(props);
+  if (parts.every(visible)) return row.title;
+  const primary = primaryOf(props)!;
+  const cfg = primary.config?.title ?? {};
+  const part = (id: string) => (visible(id) ? partText(byId.get(id)!, row, ctx, cfg) : "");
+  const text = cfg.template ? renderTemplate(cfg.template, part) : part(primary.id).trim() || null;
+  return text ? `${cfg.prefix ?? ""}${text}${cfg.suffix ?? ""}` : (cfg.fallback ?? "Untitled");
+}
+
 /* ---------- swapping the title column ---------- */
 
 export type SwapPlan = {

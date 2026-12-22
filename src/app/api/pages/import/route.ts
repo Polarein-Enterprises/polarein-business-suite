@@ -12,9 +12,10 @@ import { markdownZipRefusal } from "@/lib/md-limits";
 import { filesToTree } from "@/lib/md-tree";
 import { instantiatePages } from "@/lib/page-templates";
 import { readZip } from "@/lib/zip";
-import { importMarkdownState } from "@/server/blocknote";
+import { importMarkdownPages } from "@/server/blocknote";
 import { db } from "@/server/db";
 import { uploadLimit } from "@/server/general/upload-limit";
+import { ParseBusy } from "@/server/parse-worker";
 import { importIntoNewTables, previewSheets } from "@/server/import-actions";
 import { insertPages, resolveHome, type NewPage } from "@/server/page-data";
 import { AppError } from "@/server/pages";
@@ -82,7 +83,8 @@ export async function POST(request: Request) {
       }
     }
     const list: NewPage[] = [];
-    for (const p of tree) list.push({ id: p.id, parentId: p.parentId, title: p.title, iconEmoji: null, coverUrl: null, coverPosition: 50, options: {}, state: await importMarkdownState(p.markdown) });
+    const states = await importMarkdownPages(tree.map((p) => p.markdown), { org: user.workspaceId });
+    tree.forEach((p, i) => list.push({ id: p.id, parentId: p.parentId, title: p.title, iconEmoji: null, coverUrl: null, coverPosition: 50, options: {}, state: states[i] }));
     const pageId = list.length ? await db.transaction((tx) => insertPages(tx, user, home, target.data.parentId, list)) : null;
     let tableId: string | null = null;
     if (sheets.length) {
@@ -91,6 +93,7 @@ export async function POST(request: Request) {
     }
     return Response.json({ id: pageId ?? tableId, count: list.length, tables: sheets.length, skipped: [] }, { status: 201 });
   } catch (e) {
+    if (e instanceof ParseBusy) return fail(503, e.message);
     if (e instanceof AppError) return fail(e.code === "NOT_FOUND" ? 404 : 400, e.message);
     throw e;
   }

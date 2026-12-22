@@ -7,7 +7,7 @@ import { STATE_OPTIONS } from "@/lib/props/more";
 import type { Prop } from "@/lib/props/types";
 import { isGroup, kindOf, MAX_CONDITIONS, MAX_DAYS, MAX_DEPTH, NO_VALUE, opsFor, RELATIVE_DATES, type Condition, type FilterGroup } from "./spec";
 
-export type FilterProblem = { reason: "column_deleted" | "column_changed" | "value_gone" | "column_type" | "working" | "broken"; column?: string };
+export type FilterProblem = { reason: "column_deleted" | "column_changed" | "value_gone" | "column_type" | "working" | "too_deep" | "rows_failed" | "broken"; column?: string; count?: number };
 
 /** `people`: active people of the workspace. `rows`: live rows a relation may name. `unreadable`: columns whose values the reader can't load. */
 export type Known = { people: Set<string>; rows: Set<string>; unreadable: Set<string> };
@@ -93,8 +93,8 @@ const conditionsIn = (g: unknown): Condition[] => {
 
 /**
  * The filter to store: each condition carries the column type it was saved for. A condition already stored keeps its
- * type (so a save of something else never re-reads it against a retyped column); a new or edited one gets the column's
- * type now. A type sent by the client is ignored.
+ * type; a new or edited one, and one marked as retyped (the person is saving the view or share again), gets the
+ * column's type now. A type sent by the client is ignored.
  */
 export function stampFilter(next: FilterGroup, stored: unknown, props: Pick<Prop, "id" | "type">[]): FilterGroup {
   const kept = new Map(conditionsIn(stored).map((c) => [sameAs(c), c.type]));
@@ -104,7 +104,9 @@ export function stampFilter(next: FilterGroup, stored: unknown, props: Pick<Prop
     children: g.children.map((c) => {
       if (isGroup(c)) return walk(c);
       const { type: _, ...rest } = c;
-      const type = kept.get(sameAs(c)) ?? now.get(c.propId);
+      // Saving the view or share again accepts a condition whose column was retyped: it takes the column's type as it is now.
+      const old = kept.get(sameAs(c));
+      const type = (old === RETYPED ? undefined : old) ?? now.get(c.propId);
       return type ? { ...rest, type } : rest;
     }),
   });
@@ -132,9 +134,12 @@ export const workedOut = (computed: Record<string, unknown> | null | undefined, 
     return id in c && !(`${id}:skipped` in c) && !(typeof v === "object" && v !== null && "error" in v);
   });
 
-/** Stamps `type` on every condition on `propId` that has none, in place. Call with the column's old type before a retype. */
-export function stampOldType(filter: unknown, propId: string, type: string): boolean {
+/** The stamp of a condition whose column was retyped under it: no column has this type, so it stays broken until saved again. */
+export const RETYPED = "retyped";
+
+/** Marks every condition on `propId`, in place. Call on every retype: retyping back does not bring the values back. */
+export function markRetyped(filter: unknown, propId: string): boolean {
   let changed = false;
-  for (const c of conditionsIn(filter)) if (c.propId === propId && c.type === undefined) (c.type = type), (changed = true);
+  for (const c of conditionsIn(filter)) if (c.propId === propId && c.type !== RETYPED) (c.type = RETYPED), (changed = true);
   return changed;
 }

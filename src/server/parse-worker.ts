@@ -30,26 +30,32 @@ export const PARSE_LIMITS = { timeoutMs: 30_000, heapMb: 512 };
 
 type Waiter = Who & { key: string; start: () => void };
 // On globalThis: the app's bundles each get their own copy of this module, and the limit is for the process.
-const g = globalThis as { pbsParse?: { running: (Who & { key: string })[]; queue: Waiter[] } };
+export type Turns = { running: (Who & { key: string })[]; queue: Waiter[] };
+const g = globalThis as { pbsParse?: Turns };
 const state = (g.pbsParse ??= { running: [], queue: [] });
 
-const free = (w: Who & { key: string }) =>
+const free = (state: Turns, w: Who & { key: string }) =>
   state.running.length < AT_ONCE && !state.running.some((r) => r.key === w.key) && (!w.form || state.running.filter((r) => r.form).length < FORMS_AT_ONCE);
 
-export async function parseInWorker<T>(task: { kind: "xlsx" | "heic" | "csv" } & Record<string, unknown>, limits = PARSE_LIMITS, who: Who = { org: "" }): Promise<T> {
+export function parseInWorker<T>(task: { kind: "xlsx" | "heic" | "csv" } & Record<string, unknown>, limits = PARSE_LIMITS, who: Who = { org: "" }): Promise<T> {
+  return inTurn(state, who, () => run<T>(task, limits));
+}
+
+/** Runs `job` when its organisation has a place: the limits above, kept per `state`. Throws ParseBusy past the waiting places. */
+export async function inTurn<T>(state: Turns, who: Who, job: () => Promise<T>): Promise<T> {
   const me = { ...who, key: `${who.form ? "form" : "member"}:${who.org}` };
-  if (free(me)) state.running.push(me);
+  if (free(state, me)) state.running.push(me);
   else {
     if (state.queue.filter((w) => w.key === me.key).length >= PER_ORG_WAITING || state.queue.filter((w) => !w.form === !who.form).length >= WAITING) throw new ParseBusy();
     await new Promise<void>((start) => state.queue.push({ ...me, start })); // the one that finishes puts it in `running`
   }
   try {
-    return await run<T>(task, limits);
+    return await job();
   } finally {
     state.running.splice(state.running.findIndex((r) => r.key === me.key), 1);
     for (let i = 0; i < state.queue.length; ) {
       const w = state.queue[i];
-      if (!free(w)) i++;
+      if (!free(state, w)) i++;
       else {
         state.queue.splice(i, 1);
         state.running.push(w);

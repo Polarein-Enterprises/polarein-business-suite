@@ -59,7 +59,9 @@ export function alertSentence(r: Pick<Row, "kind" | "params" | "group_count" | "
   const ev = r.params?.event;
   const event = typeof ev === "string" && ev in ROUTES ? (ev as NotifyEvent) : KIND_EVENT[r.kind];
   const outcome = r.params?.outcome === "changes_requested" ? "changes_requested" : r.params?.outcome === "approved" ? "approved" : undefined;
-  if (event) return sentence(event, { actor: r.actor_label ?? r.actor_name, title: r.page_title, count: r.group_count, outcome }, undefined, t);
+  // A 7.9 alert carries the title made for this person (hidden columns left out), so the stored one is never used.
+  const shown = event?.startsWith("alert.") ? (r.params?.title as string | null) : r.page_title;
+  if (event) return sentence(event, { actor: r.actor_label ?? r.actor_name, title: shown, count: r.group_count, outcome }, undefined, t);
   const title = clean(r.page_title, 120) || t("noun.page");
   return r.kind === "reminder" ? t("reminder", { title }) : t("activity", { title });
 }
@@ -85,7 +87,7 @@ export async function openOutbox(sql: Sql, workspaceId: string, userId: string, 
   return r.id;
 }
 
-async function closeOutbox(sql: Sql, id: string, r: { status: string; error: string | null }) {
+export async function closeOutbox(sql: Sql, id: string, r: { status: string; error: string | null }) {
   await sql`update outbox set status = ${r.status}, error = ${r.error}, sent_at = ${r.status === "failed" ? null : new Date().toISOString()}::timestamptz where id = ${id}`;
 }
 

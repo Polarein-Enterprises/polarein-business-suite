@@ -4,6 +4,7 @@
  * Shared views need Can edit on the table; a personal view (owner_id = me) is mine to change at any level.
  * Specs are checked strictly on write (validateViewSpec); reads are lenient (readViewSpec).
  */
+import { checkRules } from "./automations/rules";
 import { stampFilter } from "@/lib/views/exact";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
@@ -185,6 +186,7 @@ export async function deleteView(viewId: string) {
     const view = await requireView(user, uuid.parse(viewId), "edit");
     await requireUnlockedView(view);
     await takeTab(view, (tx) => tx.delete(databaseViews).where(eq(databaseViews.id, view.id)));
+    await checkRules(user.workspaceId, view.databasePageId); // 7.9 AU-1: a rule watching this view stops
   });
 }
 

@@ -267,3 +267,20 @@ for (const type of ["webm", "mp4"]) {
     assert.ok((await lines(m.meetingId)).length > 0);
   });
 }
+
+test("a recording abandoned more than a day ago is transcribed, but its notes wait for the button", { skip, timeout: 120_000 }, async () => {
+  const [who] = await x.db.insert(x.schema.users).values({ workspaceId: ws.id, email: `old-${ws.id.slice(0, 6)}@example.com`, name: "ZZ Old", role: "member" }).returning();
+  const m = await x.svc.startMeeting(who, { title: "ZZ abandoned", mode: "in_person", language: "en", attendees: [], consent: true });
+  await all(m.recordingId!, "mic", who);
+  await x.db.update(x.schema.meetings).set({ lastHeartbeatAt: new Date(Date.now() - 3 * 86_400_000) }).where(eq(x.schema.meetings.id, m.meetingId));
+  await x.jobs.staleMeetingCheck(new Date(), ws.id);
+  await drainAll();
+  assert.equal((await meeting(m.meetingId)).status, "ready");
+  assert.ok((await lines(m.meetingId)).length > 0);
+  assert.equal((await notes(m.meetingId)).length, 0, "no notes were written without asking");
+  assert.equal((await meeting(m.meetingId)).summaryStatus, "none");
+  const { requestSummary } = await import("./summary");
+  await requestSummary(who, m.meetingId, "regenerate");
+  await drainAll();
+  assert.equal((await notes(m.meetingId)).length, 1);
+});

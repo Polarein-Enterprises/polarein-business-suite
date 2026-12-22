@@ -14,7 +14,7 @@ export function ViewNotices({ unsaved, onReset, onSave, broken = 0, onRemoveBrok
     <div className="flex flex-col">
       {blocked ? (
         <div role="alert" className="min-h-9 py-1.5 text-sm text-danger-ink">
-          {t(`clientsSeeNothing.${blocked.reason}`, { column: blocked.column ?? "" })}
+          {t(`clientsSeeNothing.${blocked.reason}`, { column: blocked.column ?? "", count: blocked.count ?? 0 })}
         </div>
       ) : null}
       {unsaved ? (

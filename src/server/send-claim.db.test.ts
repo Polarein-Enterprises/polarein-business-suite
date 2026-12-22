@@ -76,6 +76,9 @@ test("a failure between two people: nothing already sent goes again", { skip, ti
     await E.emailSweep(w.sql);
     assert.deepEqual(await left(), [[w.alice.email, "failed", true]]);
     assert.deepEqual(mailed, [w.alice.email], "never resent");
+    // Round 13: a send that was only slow and then went through corrects the row.
+    await E.closeOutbox(w.sql, (await rows())[0]!.id, { status: "logged", error: null });
+    assert.deepEqual(await left(), [[w.alice.email, "logged", false]]);
     await w.db.delete(outbox).where(eq(outbox.workspaceId, w.A.id));
 
     // ---- push ----

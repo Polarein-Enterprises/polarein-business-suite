@@ -401,7 +401,7 @@ export const notifications = pgTable(
     /** Null for a notice with no page (a teamspace request to a teamspace with no pages); its link is detail.href. */
     pageId: uuid("page_id").references(() => pages.id, { onDelete: "cascade" }),
     /** sent_to_you: someone sent this page, block, row or comment (Send dialog); show: "Show to…", which also toasts. */
-    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted" | "drive_access_request" | "drive_access_granted" | "drive_move_failed" | "google_reconnect" | "teamspace_request" | "client_invited" | "comment" | "assignment" | "review" | "update" | "system" | "form" | "reminder_view">(),
+    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted" | "drive_access_request" | "drive_access_granted" | "drive_move_failed" | "google_reconnect" | "teamspace_request" | "client_invited" | "comment" | "assignment" | "review" | "update" | "system" | "form" | "reminder_view" | "alert" | "connector_attention">(),
     sourceId: text("source_id").notNull(),
     createdAt: createdAt(),
     readAt: timestamp("read_at", { withTimezone: true }),
@@ -2789,3 +2789,18 @@ export const workflowSteps = pgTable(
   ],
 );
 /* end 7.9 */
+
+/** 7.9 big tables: what each old value becomes while a column is retyped in pieces (src/server/table-work.ts). */
+export const tableWorkValues = pgTable(
+  "table_work_values",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    tableId: uuid("table_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    /** The item of pages.page_options.pending these belong to. */
+    workId: uuid("work_id").notNull(),
+    was: jsonb("was").notNull(),
+    becomes: jsonb("becomes"),
+  },
+  (t) => [index("table_work_values_was").on(t.workId, sql`md5(${t.was}::text)`), index("table_work_values_table").on(t.tableId), index("table_work_values_ws").on(t.workspaceId)],
+);

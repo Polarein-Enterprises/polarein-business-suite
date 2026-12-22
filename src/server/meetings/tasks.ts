@@ -15,7 +15,7 @@ import { appendBlocks } from "../collab-append";
 import { db, schema } from "../db";
 import { loadProps, nextRowNumbers, recompute, lockRows } from "../table-engine";
 import { aiConfigured, callTool } from "./ai";
-import { MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type Tx, type User } from "./core";
+import { MeetingError, meetingAccess, notify, pageLevel, requireMeeting, workspaceMeta, type Tx, type User } from "./core";
 import { homeUnder } from "../page-tree";
 
 const { meetings, meetingActionItems, pages, users, teamspaces, teamspaceMembers, teamspaceTaskTables, pageOrigins, databaseProps, transcriptSegments } = schema;
@@ -244,9 +244,9 @@ async function insertRow(tx: Tx, p: { item: ItemRow; table: TaskTable; tableRow:
 }
 
 /** The "From meeting" line (and the quoted line) in the row page body. Best effort: the task exists either way. */
-async function writeBody(rowId: string, item: ItemRow, meeting: MeetingFacts) {
+async function writeBody(rowId: string, item: ItemRow, meeting: MeetingFacts, quoted = true) {
   const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: meeting.timeZone }).format(meeting.heldAt);
-  const quote = item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, item.sourceSegmentIds[0])))[0]?.text : null;
+  const quote = quoted && item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, item.sourceSegmentIds[0])))[0]?.text : null;
   await appendBlocks(rowId, [
     { type: "paragraph", text: `From meeting: ${meeting.title || "Untitled meeting"}, ${date}`, href: `/meetings/${meeting.id}${item.sourceSegmentIds[0] ? `?seg=${item.sourceSegmentIds[0]}` : ""}` },
     ...(quote ? [{ type: "quote" as const, text: quote }] : []),
@@ -330,7 +330,7 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
         if (assignee) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee.id], actorId: user.id, meetingId, sourceId: `meeting-task:${item.id}`, subject: (t) => t("newTask", { title: meeting.title || t("aMeeting") }), message: (t) => t("taskTeam", { task: next.text, team: team.name }) });
         return { rowId: made.rowId, fresh: true as const, item: next };
       });
-      if ("fresh" in out && out.fresh && out.rowId) bodies.push(writeBody(out.rowId, out.item, meeting));
+      if ("fresh" in out && out.fresh && out.rowId) bodies.push(writeBody(out.rowId, out.item, meeting, a.scope.transcript)); // the line is transcript: not for a sender without it
       results.push({ itemId: req.id, ok: true, rowId: out.rowId, teamspaceId: team.id, teamName: team.name, suggestedTo: "suggestedTo" in out ? out.suggestedTo : undefined });
     } catch (e) {
       const msg = e instanceof MeetingError ? e.message : "This task couldn't be created. Try again.";
@@ -393,7 +393,7 @@ export async function acceptSuggestion(user: User, itemId: string) {
     if (assignee) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee.id], actorId: user.id, meetingId: i.meetingId, sourceId: `meeting-task:${item.id}`, subject: (t) => t("newTask", { title: meeting.title || t("aMeeting") }), message: item.text });
     return { rowId: made.rowId, fresh: true as const, item };
   });
-  if (out.fresh && out.rowId) void writeBody(out.rowId, out.item, meeting);
+  if (out.fresh && out.rowId) void writeBody(out.rowId, out.item, meeting, (await meetingAccess(user, meeting.id))?.scope.transcript !== false);
   await recount(i.meetingId);
   return { rowId: out.rowId };
 }

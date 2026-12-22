@@ -2,7 +2,7 @@
 // failure hands whisper.cpp pieces it can hear. A fake engine on this machine; needs ffmpeg.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -97,5 +97,26 @@ test('a Groq request in flight is aborted with its job', async () => {
   } finally {
     server.closeAllConnections();
     server.close();
+  }
+});
+
+test('Groq only where it beats the server: Hinglish stays on the installed Hinglish model', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'pbs-groq-'));
+  const sent: string[] = [];
+  const run = { groq: async (_w: Buffer, l: string) => (sent.push(l), []), own: async () => [] };
+  Object.assign(process.env, { WHISPER_ENGINE: 'faster-whisper', WHISPER_MODEL: path.join(dir, 'large-v3-turbo') });
+  try {
+    const pcm = Buffer.alloc(32_000);
+    await transcribeChunk(pcm, 'hinglish', 0, [], {}, run);
+    mkdirSync(path.join(dir, 'hinglish'));
+    writeFileSync(path.join(dir, 'hinglish', 'model.bin'), 'x');
+    writeFileSync(path.join(dir, 'hinglish', 'pbs-model.json'), '{"name":"ZZ","language":"en"}');
+    await transcribeChunk(pcm, 'hinglish', 0, [], {}, run);
+    await transcribeChunk(pcm, 'en', 0, [], {}, run);
+    assert.deepEqual(sent, ['hinglish', 'en']);
+  } finally {
+    delete process.env.WHISPER_ENGINE;
+    delete process.env.WHISPER_MODEL;
+    rmSync(dir, { recursive: true, force: true });
   }
 });

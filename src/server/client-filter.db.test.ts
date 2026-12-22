@@ -142,22 +142,40 @@ test("a condition that can't be applied as saved shows a client nothing, and sta
       await blank(flag.id);
       assert.deepEqual(await seen(), [], `${kind} ${where}: blanked, still nothing`);
       assert.equal((await why())?.reason, "column_changed", `${kind} ${where}`);
-      assert.equal((where === "view" ? (await stored()).filter : await scope()).children[0].type, "text");
+      assert.equal((where === "view" ? (await stored()).filter : await scope()).children[0].type, "retyped");
     }
-    // Saving something else (a width) keeps the old type; taking the condition out and putting it back accepts the new one.
+    // Retyped away and back: the values are gone, so the condition stays broken until it is saved again.
+    await db.update(clientViewScopes).set({ extraFilter: { op: "and", children: [] } }).where(eq(clientViewScopes.viewShareId, share));
+    const round = await empty("round");
+    const back = { op: "and" as const, children: [cond(round.id, "empty")] };
+    await db.update(databaseViews).set({ spec: { type: "table", filter: back } }).where(eq(databaseViews.id, view.id));
+    await blank(round.id);
+    assert.equal((await D.changePropType(round.id, "text", true)).ok, true);
+    assert.deepEqual(await seen(), [], "away and back");
+    assert.equal((await why())?.reason, "column_changed");
+    // Saving the view again, the condition unchanged, accepts it.
+    const resave = async (patch: object = {}) => {
+      const spec = readViewSpec(await stored(), await getProps(table.id));
+      assert.equal((await A.updateView(table.id, view.id, { spec: { ...spec, ...patch } })).ok, true);
+    };
+    await db.update(clientViewScopes).set({ extraFilter: { op: "and", children: [] } }).where(eq(clientViewScopes.viewShareId, share));
     const flag = await empty("again");
     const onIt = { op: "and" as const, children: [cond(flag.id, "empty")] };
-    await db.update(clientViewScopes).set({ extraFilter: { op: "and", children: [] } }).where(eq(clientViewScopes.viewShareId, share));
     await db.update(databaseViews).set({ spec: { type: "table", filter: onIt } }).where(eq(databaseViews.id, view.id));
     await blank(flag.id);
-    const save = async (patch: (s: ReturnType<typeof readViewSpec>) => ReturnType<typeof readViewSpec>) => {
-      const spec = readViewSpec(await stored(), await getProps(table.id));
-      assert.equal((await A.updateView(table.id, view.id, { spec: patch(spec) })).ok, true);
-    };
-    await save((s) => ({ ...s, rowHeight: "tall", filter: { ...onIt } as never }));
-    assert.deepEqual(await seen(), [], "a later save doesn't re-read the old condition");
-    await save((s) => ({ ...s, filter: { op: "and", children: [] } }));
-    await save((s) => ({ ...s, filter: onIt as never }));
+    assert.deepEqual(await seen(), []);
+    await resave();
+    assert.equal((await stored()).filter.children[0].type, "date");
+    assert.deepEqual(await seen(), ["P1", "P2", "P3"]);
+    // And the share's own condition, by saving the share.
+    await db.update(databaseViews).set({ spec: { type: "table" } }).where(eq(databaseViews.id, view.id));
+    const own = await empty("share again");
+    const extra = { op: "and" as const, children: [cond(own.id, "empty")] };
+    await db.update(clientViewScopes).set({ extraFilter: extra }).where(eq(clientViewScopes.viewShareId, share));
+    await blank(own.id);
+    assert.deepEqual(await seen(), []);
+    await V.updateClientViewScope(owner, share, { extraFilter: extra as never });
+    assert.equal((await scope()).children[0].type, "date");
     assert.deepEqual(await seen(), ["P1", "P2", "P3"]);
   } finally {
     // Children the workspace delete doesn't cascade to, in dependency order.

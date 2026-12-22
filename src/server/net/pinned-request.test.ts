@@ -60,3 +60,14 @@ test("body cap", async () => {
   assert.equal(await code(pinnedRequest(`http://a.example.com:${port}/big`, { maxBytes: 1000 }, open)), "TOO_LARGE");
   assert.equal((await pinnedRequest(`http://a.example.com:${port}/big`, { maxBytes: 10_000 }, open)).body.length, 5000);
 });
+
+test("the time limit covers the name lookup", async () => {
+  const start = Date.now();
+  assert.equal(await code(pinnedRequest(`http://hang.example.com:${port}/`, { timeoutMs: 300 }, { ...open, resolve: () => new Promise<string[]>(() => {}) })), "TIMEOUT");
+  assert.ok(Date.now() - start < 2000);
+});
+
+test("truncate: the status is returned with the body cut at the cap", async () => {
+  const r = await pinnedRequest(`http://big.example.com:${port}/big`, { maxBytes: 100, truncate: true }, open);
+  assert.deepEqual([r.status, r.body.length <= 100], [200, true]);
+});

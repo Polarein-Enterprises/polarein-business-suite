@@ -10,7 +10,7 @@ import { AppError, requirePage, requireUnlockedSchema } from "./pages";
 import { audienceOf, hiddenPropIds } from "./hidden-props";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { loadProps, lockRows, recompute, tableNotify } from "./table-engine";
-import { settleTable } from "./table-work";
+import { changeColumns, settleTable } from "./table-work";
 import { restoreSnapshot, saveVersion, summarize, type TableSnapshot } from "./table-versions";
 
 const { tableVersions, databaseProps, users } = schema;
@@ -60,6 +60,7 @@ export async function previewTableVersion(versionId: string) {
 export async function saveTableVersion(tableId: string, label?: string) {
   return run(async () => {
     const { user, page } = await requireTable(tableId);
+    await settleTable(page.id);
     return saveVersion(db, page, user.id, { auto: false, label: z.string().trim().max(80).optional().parse(label) || null });
   }, false);
 }
@@ -87,8 +88,7 @@ export async function restoreTableVersion(versionId: string) {
     const { user, page, version } = await requireVersion(versionId);
     if (page.pageOptions?.dbLocked) throw new AppError("CONFLICT", "This table is locked. Unlock it to restore a version.");
     await refuseHiddenRestore(user, page.id, (version.snapshot as unknown as TableSnapshot).props);
-    await settleTable(page.id); // nothing half-done may be left when columns change again
-    await db.transaction(async (tx) => {
+    await changeColumns([page.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       await restoreSnapshot(tx, page, version.snapshot as unknown as TableSnapshot, user);
     });
@@ -108,8 +108,7 @@ export async function restoreDeletedField(versionId: string) {
     const old = snap.props.find((p) => p.id === snap.field?.id);
     if (!old || old.type === "relation" || old.type === "title") throw new AppError("VALIDATION", "That version doesn't hold a single field. Restore the whole version instead.");
     await refuseHiddenRestore(user, page.id, [old]);
-    await settleTable(page.id); // nothing half-done may be left when columns change again
-    await db.transaction(async (tx) => {
+    await changeColumns([page.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       const now = await loadProps(tx, page.id);
       const there = now.find((p) => p.id === old.id);

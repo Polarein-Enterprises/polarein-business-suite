@@ -6,9 +6,10 @@
  */
 import { translator } from "../../i18n/translator";
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { accessNow } from "../access-sql";
 import type { RowEvent } from "../automations/events";
+import type { Tx } from "../automations/rows";
 import { db, schema } from "../db";
 import { withWorkspace } from "../db/tenant";
 import { hiddenForAudience } from "../hidden-props";
@@ -16,11 +17,11 @@ import { pinnedRequest, type PinnedDeps } from "../net/pinned-request";
 import { hit } from "../rate-count";
 import { open } from "../secret-box";
 import { EVENT_ID_HEADER, SIGNATURE_HEADER, signWebhook } from "../../lib/automations/signature";
-import { cut, logEvent } from "./connections";
+import { cut, logEvent, tellAdmins } from "./connections";
 
 const say = translator(undefined, "connectors");
 
-const { webhookEndpoints: E, webhookDeliveries: D, connectorEvents, databaseProps, pages, users, notifications } = schema;
+const { webhookEndpoints: E, webhookDeliveries: D, connectorEvents, databaseProps, pages } = schema;
 
 /** The wait before retry 1, 2, …: after the last one, the delivery has had its 24 hours. */
 export const RETRY_MS = [1, 5, 30, 120, 360, 900].map((m) => m * 60_000);
@@ -59,13 +60,51 @@ function stableId(...parts: string[]): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-/** The person the endpoint runs as, now: can they open the row (or, once it is purged, its table)? */
-async function creatorCanOpen(createdBy: string | null, rowId: string, tableId: string): Promise<boolean> {
+/**
+ * The person the endpoint runs as, now: can they open the row (or, once it is purged, its table)? `gone`: the row has left the
+ * table (row.deleted), maybe to a place of its own: the table decides then, unless the row itself is now restricted.
+ */
+async function creatorCanOpen(createdBy: string | null, rowId: string, tableId: string, gone = false): Promise<boolean> {
   if (!createdBy) return false;
   const q = db.$client as unknown as Parameters<typeof accessNow>[0];
+  if (gone) {
+    const [row] = await db.select({ parentId: pages.parentId, restricted: pages.accessRestricted }).from(pages).where(eq(pages.id, rowId));
+    if (row && row.parentId !== tableId) return !row.restricted && opens(createdBy, tableId);
+  }
   let a = await accessNow(q, createdBy, rowId);
   if (a.personOk && !a.pageKnown) a = await accessNow(q, createdBy, tableId);
   return a.personOk && a.level !== null;
+}
+
+async function opens(userId: string, pageId: string): Promise<boolean> {
+  const a = await accessNow(db.$client as unknown as Parameters<typeof accessNow>[0], userId, pageId);
+  return a.personOk && a.level !== null;
+}
+
+/** Nothing this endpoint covers will ever be sent: its person has left, or can open none of its tables. */
+async function runsNoMore(endpoint: Endpoint): Promise<boolean> {
+  if (!endpoint.createdBy) return true;
+  for (const tableId of endpoint.tableIds) if (await opens(endpoint.createdBy, tableId)) return false;
+  return true;
+}
+
+/** Whether the endpoint may be tested: the same check as for a real event, on every table it names. */
+export async function creatorCanOpenAll(endpoint: { createdBy: string | null; tableIds: string[] }): Promise<boolean> {
+  if (!endpoint.createdBy) return false;
+  for (const tableId of endpoint.tableIds) if (!(await opens(endpoint.createdBy, tableId))) return false;
+  return true;
+}
+
+/** Refused for access: flagged, and paused with the admins told when nothing at all could be sent any more. */
+async function noAccess(endpoint: Endpoint) {
+  const sentence = say("error.creatorNoAccess");
+  if (!(await runsNoMore(endpoint))) return void (await flag(endpoint.id, sentence));
+  await db.transaction(async (tx) => {
+    const paused = await tx.update(E).set({ status: "paused", lastError: cut(sentence), updatedAt: new Date() }).where(and(eq(E.id, endpoint.id), eq(E.status, "active"))).returning({ id: E.id });
+    if (!paused.length) return;
+    await logEvent({ endpointId: endpoint.id, direction: "out", status: "refused", summary: sentence }, tx);
+    await tellAdmins(tx, endpoint.workspaceId, `webhook-paused:${endpoint.id}:${randomUUID()}`, pausedNotice(endpoint, say("notice.pausedNoAccess")));
+  });
 }
 
 const flag = (endpointId: string, sentence: string) => db.update(E).set({ lastError: cut(sentence), updatedAt: new Date() }).where(eq(E.id, endpointId));
@@ -93,8 +132,8 @@ export async function enqueueWebhooks(e: RowEvent): Promise<void> {
   const shown = new Set(props.filter((p) => !hidden.has(p.id)).map((p) => p.id));
 
   for (const endpoint of endpoints) {
-    if (!(await creatorCanOpen(endpoint.createdBy, e.rowId, e.tableId))) {
-      await flag(endpoint.id, say("error.creatorNoAccess"));
+    if (!(await creatorCanOpen(endpoint.createdBy, e.rowId, e.tableId, e.kind === "row.deleted"))) {
+      await noAccess(endpoint);
       continue;
     }
     const eventId = stableId(e.id, e.rowId, e.kind, e.commentId ?? "");
@@ -127,6 +166,9 @@ export async function enqueueTest(endpoint: { id: string; workspaceId: string })
 /* ------------------------------------------------------------------- sending */
 
 const busy = new Map<string, string>(); // endpoint id -> workspace id, being sent to by this process
+/** endpoint id -> when it last had a turn (a counter): the longest without one goes first, so a backlog can't hold the lanes. */
+const lastTurn = new Map<string, number>();
+let turns = 0;
 let purgedAt = 0;
 
 /** Old deliveries (30 days) and log lines (90 days), and what waited too long on a paused endpoint. */
@@ -143,17 +185,7 @@ async function purge(now: Date) {
   await db.delete(connectorEvents).where(lt(connectorEvents.at, new Date(now.getTime() - 90 * 86_400_000)));
 }
 
-/** Owners and admins see it in their Inbox. */
-async function tellAdmins(endpoint: Endpoint, deliveryId: string) {
-  const admins = await db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, endpoint.workspaceId), inArray(users.role, ["owner", "admin"]), eq(users.active, true), isNull(users.removedAt)));
-  if (!admins.length) return;
-  const detail = { subject: say("notice.pausedSubject", { name: endpoint.name }), message: say("notice.pausedMessage"), label: say("notice.label"), href: "/settings/organisation/connectors" };
-  // ponytail: "google_reconnect" is the one Inbox kind that shows a given sentence and a settings link; a kind of its own needs 7.7's files.
-  await db
-    .insert(notifications)
-    .values(admins.map((a) => ({ workspaceId: endpoint.workspaceId, userId: a.id, actorId: null, kind: "google_reconnect" as const, sourceId: `webhook-paused:${endpoint.id}:${deliveryId}`, detail: detail as never })))
-    .onConflictDoNothing();
-}
+const pausedNotice = (endpoint: Endpoint, message = say("notice.pausedMessage")) => ({ subject: say("notice.pausedSubject", { name: endpoint.name }), message, label: say("notice.label") });
 
 /** Takes the endpoint's oldest due delivery: the attempt is counted and leased before anything is sent. */
 async function claim(endpointId: string, now: Date): Promise<Delivery | null> {
@@ -178,19 +210,35 @@ async function stillAllowed(endpoint: Endpoint, d: Delivery): Promise<WebhookPay
   const payload = d.payload as unknown as WebhookPayload;
   if (!payload.table || !d.rowId) return payload; // a test
   if (!endpoint.tableIds.includes(payload.table.id)) return say("error.tableRemoved");
-  if (!(await creatorCanOpen(endpoint.createdBy, d.rowId, payload.table.id))) return say("error.creatorNoAccess");
+  if (!(await creatorCanOpen(endpoint.createdBy, d.rowId, payload.table.id, d.event === "row.deleted"))) return say("error.creatorNoAccess");
   const hidden = await hiddenForAudience("member", endpoint.workspaceId, payload.table.id);
   if (!hidden.size || !payload.row?.fields) return payload;
   return { ...payload, row: { ...payload.row, fields: payload.row.fields.filter((f) => !hidden.has(f.id)) }, ...(payload.changed ? { changed: payload.changed.filter((k) => !hidden.has(k)) } : {}) };
 }
 
+/** The delivery has had its last try: it fails, and the endpoint pauses if nothing at all has got through since it was made. */
+async function giveUp(endpoint: Endpoint, d: Delivery, now: Date, status: number | null, problem: string) {
+  await db.transaction(async (tx) => {
+    await logEvent({ endpointId: endpoint.id, direction: "out", status: "failed", summary: say("log.notSent", { event: d.event, problem }) }, tx);
+    await tx.update(D).set({ status: "failed", responseStatus: status, error: problem, finishedAt: now, nextAt: null }).where(eq(D.id, d.id));
+    const paused = await tx
+      .update(E)
+      .set({ status: "paused", lastError: problem, updatedAt: now })
+      .where(and(eq(E.id, endpoint.id), eq(E.status, "active"), sql`(${E.lastOkAt} is null or ${E.lastOkAt} < ${d.createdAt.toISOString()}::timestamptz)`))
+      .returning({ id: E.id });
+    if (paused.length) await tellAdmins(tx, endpoint.workspaceId, `webhook-paused:${endpoint.id}:${d.id}`, pausedNotice(endpoint));
+    else await tx.update(E).set({ lastError: problem }).where(eq(E.id, endpoint.id));
+  });
+}
+
 /** One attempt: send, then record. */
 async function send(endpoint: Endpoint, d: Delivery, now: Date, deps?: PinnedDeps) {
-  if (d.attempts > RETRY_MS.length + 1) return void (await finish(d.id, { status: "failed", error: say("error.gaveUp"), finishedAt: now, nextAt: null }));
+  if (d.attempts > RETRY_MS.length + 1) return giveUp(endpoint, d, now, d.responseStatus, say("error.gaveUp"));
   const allowed = await stillAllowed(endpoint, d);
   if (typeof allowed === "string") {
     await finish(d.id, { status: "failed", error: allowed, finishedAt: now, nextAt: null });
-    await flag(endpoint.id, allowed);
+    if (allowed === say("error.creatorNoAccess")) await noAccess(endpoint);
+    else await flag(endpoint.id, allowed);
     await logEvent({ endpointId: endpoint.id, direction: "out", status: "refused", summary: allowed });
     return;
   }
@@ -208,7 +256,8 @@ async function send(endpoint: Endpoint, d: Delivery, now: Date, deps?: PinnedDep
         },
         body,
         timeoutMs: TIMEOUT_MS,
-        maxBytes: 1024 * 1024,
+        maxBytes: 64 * 1024,
+        truncate: true, // the status decides: what the receiver writes back is not used
       },
       deps,
     );
@@ -222,31 +271,19 @@ async function send(endpoint: Endpoint, d: Delivery, now: Date, deps?: PinnedDep
   if (!problem) {
     await db.transaction(async (tx) => {
       await tx.update(D).set({ status: "ok", responseStatus: status, error: null, finishedAt: now, nextAt: null }).where(eq(D.id, d.id));
-      await tx.update(E).set({ lastOkAt: now, failingSince: null, lastError: null }).where(eq(E.id, endpoint.id));
+      // A test shows the address answers; it says nothing about the events that were not sent.
+      await tx.update(E).set({ lastOkAt: now, failingSince: null, ...(d.event === "test" ? {} : { lastError: null }) }).where(eq(E.id, endpoint.id));
       await logEvent({ endpointId: endpoint.id, direction: "out", status: "ok", summary: say("log.sent", { event: d.event }) }, tx);
     });
     return;
   }
-  const summary = say("log.notSent", { event: d.event, problem });
   const retry = RETRY_MS[d.attempts - 1];
-  const paused = await db.transaction(async (tx) => {
-    await logEvent({ endpointId: endpoint.id, direction: "out", status: "failed", summary }, tx);
-    if (retry !== undefined) {
-      await tx.update(D).set({ responseStatus: status, error: problem, nextAt: new Date(now.getTime() + retry) }).where(and(eq(D.id, d.id), eq(D.status, "queued")));
-      await tx.update(E).set({ failingSince: sql`coalesce(${E.failingSince}, ${now.toISOString()}::timestamptz)`, lastError: problem }).where(eq(E.id, endpoint.id));
-      return false;
-    }
-    await tx.update(D).set({ status: "failed", responseStatus: status, error: problem, finishedAt: now, nextAt: null }).where(eq(D.id, d.id));
-    // Paused only when nothing at all has got through since this delivery was made; otherwise it alone fails.
-    const done = await tx
-      .update(E)
-      .set({ status: "paused", lastError: problem, updatedAt: now })
-      .where(and(eq(E.id, endpoint.id), eq(E.status, "active"), sql`(${E.lastOkAt} is null or ${E.lastOkAt} < ${d.createdAt.toISOString()}::timestamptz)`))
-      .returning({ id: E.id });
-    if (!done.length) await tx.update(E).set({ lastError: problem }).where(eq(E.id, endpoint.id));
-    return done.length > 0;
+  if (retry === undefined) return giveUp(endpoint, d, now, status, problem);
+  await db.transaction(async (tx) => {
+    await logEvent({ endpointId: endpoint.id, direction: "out", status: "failed", summary: say("log.notSent", { event: d.event, problem }) }, tx);
+    await tx.update(D).set({ responseStatus: status, error: problem, nextAt: new Date(now.getTime() + retry) }).where(and(eq(D.id, d.id), eq(D.status, "queued")));
+    await tx.update(E).set({ failingSince: sql`coalesce(${E.failingSince}, ${now.toISOString()}::timestamptz)`, lastError: problem }).where(eq(E.id, endpoint.id));
   });
-  if (paused) await tellAdmins(endpoint, d.id);
 }
 
 /** One endpoint's turn: a few deliveries, one after another. */
@@ -277,22 +314,24 @@ export async function deliveriesTick(now: Date = new Date(), deps?: PinnedDeps):
   await purge(now);
   const free = LANES - busy.size;
   if (free <= 0) return;
-  const skip = [...busy.keys()];
   const due = await db.execute<{ endpoint_id: string; workspace_id: string }>(sql`
-    select endpoint_id, workspace_id from (
-      select e.id as endpoint_id, e.workspace_id, min(d.next_at) as first, row_number() over (partition by e.workspace_id order by min(d.next_at), e.id) as turn
-      from webhook_deliveries d
-      join webhook_endpoints e on e.id = d.endpoint_id and e.status = 'active' and e.direction = 'out'
-      join workspaces w on w.id = e.workspace_id and w.deleted_at is null
-      where d.status = 'queued' and (d.next_at is null or d.next_at <= ${now.toISOString()}::timestamptz)
-      group by e.id, e.workspace_id
-    ) t where turn <= ${LANES_PER_ORG + LANES}
-    order by turn, first limit ${LANES * 5}`);
+    select e.id as endpoint_id, e.workspace_id
+    from webhook_deliveries d
+    join webhook_endpoints e on e.id = d.endpoint_id and e.status = 'active' and e.direction = 'out'
+    join workspaces w on w.id = e.workspace_id and w.deleted_at is null
+    where d.status = 'queued' and (d.next_at is null or d.next_at <= ${now.toISOString()}::timestamptz)
+    group by e.id, e.workspace_id
+    order by min(d.next_at), e.id`);
+  // ponytail: every endpoint with something due is listed and sorted here; at 20 an organisation the list stays small.
+  const list = [...due].sort((a, b) => (lastTurn.get(a.endpoint_id) ?? 0) - (lastTurn.get(b.endpoint_id) ?? 0));
+  const waiting = new Set(list.map((r) => r.endpoint_id));
+  for (const id of lastTurn.keys()) if (!waiting.has(id) && !busy.has(id)) lastTurn.delete(id);
   const lanes: Promise<void>[] = [];
-  for (const { endpoint_id: id, workspace_id: org } of due) {
+  for (const { endpoint_id: id, workspace_id: org } of list) {
     if (lanes.length >= free) break;
-    if (skip.includes(id) || busy.has(id) || [...busy.values()].filter((w) => w === org).length >= LANES_PER_ORG) continue;
+    if (busy.has(id) || [...busy.values()].filter((w) => w === org).length >= LANES_PER_ORG) continue;
     busy.set(id, org);
+    lastTurn.set(id, ++turns);
     lanes.push(lane(id, org, now, deps).catch((e) => console.error("[webhooks] send", (e as Error).message)).finally(() => busy.delete(id)));
   }
   let timer: NodeJS.Timeout | undefined;

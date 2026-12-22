@@ -18,7 +18,6 @@ import { deletesOn } from "@/lib/org-lifecycle";
 import { db, schema } from "./db";
 import { asSystem } from "./db/tenant";
 import { acceptInvitations } from "./general/invitations";
-export { acceptInvitationHere } from "./general/invitations";
 import { membershipRows } from "./org-lifecycle";
 
 const { sessions, users, workspaces } = schema;

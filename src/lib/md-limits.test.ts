@@ -47,3 +47,14 @@ test("a title line full of spaces does not stall the title reader", () => {
   assert.deepEqual(splitTitle("f", "\n\n#  C#  \nx"), { title: "C", markdown: "x" });
   assert.deepEqual(splitTitle("file", "# \nx"), { title: "file", markdown: "# \nx" });
 });
+
+test("round 13 D2: the padded shapes are refused before the parser sees them", () => {
+  const wide = (cols: number, rows: number) => `${"a|".repeat(cols)}\n${"-|".repeat(cols)}\n${"a|\n".repeat(rows)}`;
+  for (const md of [wide(1000, 1000), wide(300, 300), wide(100, 1000), wide(300, 300).replace(/^/gm, "> "), `- ${wide(300, 300).replace(/\n/g, "\n  ")}`]) {
+    assert.match(markdownRefusal(md) ?? "(passed)", /10,000 table cells/);
+  }
+  assert.match(markdownRefusal(`${">".repeat(32)} x\n`.repeat(1000)) ?? "(passed)", /quote marks/);
+  assert.match(markdownRefusal(`- ${"> ".repeat(8)}x\n`.repeat(5900)) ?? "(passed)", /quote marks/);
+  assert.match(markdownRefusal("http://a.b ".repeat(60_000)) ?? "(passed)", /web addresses/);
+  assert.equal(markdownRefusal(`${"a|".repeat(10)}\n${"-|".repeat(10)}\n${"a|\n".repeat(500)}\nTitle\n---\n\n> quoted\n`.repeat(1)), null);
+});

@@ -166,3 +166,15 @@ test('Hinglish gets the Hinglish model when its files are there, the main one wh
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a literal "nan" (a fine-tune\'s artefact) reaches no line or word; real words that contain it stay', () => {
+  const w = (word: string, i: number) => ({ word, start: i, end: i + 1 });
+  const out = parseServerJson({ language: 'en', segments: [
+    { start: 0, end: 4, text: ' talk to a teacher.nan', words: [w(' talk', 0), w(' to', 1), w(' a', 2), w(' teacher.', 3), w('nan', 3.5)] },
+    { start: 4, end: 5, text: ' nan' },
+    { start: 4, end: 5, text: ' nannannan', words: [w('nan', 4), w('nan', 4.3)] },
+    { start: 5, end: 6, text: ' Nan ordered naan and banana' },
+  ] });
+  assert.deepEqual(out.map((s) => s.text), ['talk to a teacher.', 'Nan ordered naan and banana']);
+  assert.equal(out[0].words!.map((x) => x.text).join(''), ' talk to a teacher.');
+});

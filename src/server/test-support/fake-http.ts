@@ -3,7 +3,7 @@ import http from "node:http";
 import type { PinnedDeps } from "../net/pinned-request";
 
 export type Got = { method: string; path: string; headers: http.IncomingHttpHeaders; body: string };
-export type Answer = { status?: number; body?: unknown; delayMs?: number };
+export type Answer = { status?: number; body?: unknown; delayMs?: number; headers?: Record<string, string>; /** Sent as it is (bytes), instead of `body`. */ raw?: Buffer };
 
 export async function fakeHttp(answer: (got: Got) => Answer | Promise<Answer>) {
   const calls: Got[] = [];
@@ -15,8 +15,8 @@ export async function fakeHttp(answer: (got: Got) => Answer | Promise<Answer>) {
       calls.push(got);
       const a = await answer(got);
       if (a.delayMs) await new Promise((r) => setTimeout(r, a.delayMs).unref());
-      res.writeHead(a.status ?? 200, { "content-type": "application/json" });
-      res.end(typeof a.body === "string" ? a.body : JSON.stringify(a.body ?? {}));
+      res.writeHead(a.status ?? 200, { "content-type": "application/json", ...a.headers });
+      res.end(a.raw ? a.raw : typeof a.body === "string" ? a.body : JSON.stringify(a.body ?? {}));
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

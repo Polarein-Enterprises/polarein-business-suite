@@ -75,6 +75,9 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
           {t.rich("needKey", { link: (c) => <a href="/settings/organisation/keys" className="font-medium text-accent-text underline-offset-4 hover:underline">{c}</a> })}
         </p>
       ) : null}
+      {!s && !latest && canWrite && status === "none" ? (
+        <Button size="sm" variant="secondary" className="self-start" disabled={busy} onClick={() => void regenerate("regenerate")}>{t("write")}</Button>
+      ) : null}
       {s && canWrite && !pending ? (
         <div className="flex flex-wrap items-center gap-3">
           <Button size="sm" variant={changed ? "secondary" : "ghost"} icon={<IconRefresh size={14} />} disabled={busy} onClick={() => (view.notesEdited ? setConfirmRegen(true) : void regenerate("regenerate"))}>

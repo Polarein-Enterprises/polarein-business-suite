@@ -540,15 +540,17 @@ export async function stopMeeting(by: User | null, meetingId: string, reason: "u
       await tx.update(meetings).set({ status: "not_recorded", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "none", updatedAt: now }).where(eq(meetings.id, meetingId));
       return { m, empty: true };
     }
-    await tx.update(meetings).set({ status: "processing", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "queued", updatedAt: now }).where(eq(meetings.id, meetingId));
+    // Left behind for more than a day (stuck before an update): transcribed, but no notes on the organisation's key unasked.
+    const abandoned = reason === "auto_stale" && now.getTime() - (m.lastHeartbeatAt ?? rec?.startedAt ?? now).getTime() > 86_400_000;
+    await tx.update(meetings).set({ status: "processing", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: abandoned ? "none" : "queued", updatedAt: now }).where(eq(meetings.id, meetingId));
     if (rec) await tx.update(recordings).set({ status: "finalizing", endedAt: now, pauses, durationMs: ms, deleteAfter: deleteAfterDate(now, settings.audioRetentionDays, timeZone), updatedAt: now }).where(eq(recordings.id, rec.id));
     await tx.update(transcripts).set({ status: "finalizing", updatedAt: now }).where(eq(transcripts.meetingId, meetingId));
     if (rec) await enqueue(tx, "finalize", { recordingId: rec.id }, { dedupe: `finalize:${rec.id}`, runAt: new Date(now.getTime() + (opts.pending ? PIECES_GRACE_MS : 4000)) });
-    return { m, empty: false };
+    return { m, empty: false, abandoned };
   });
   if (!stopped) return { already: true };
   if (stopped.empty) return { already: false, notRecorded: true };
-  await queueAfterTranscript(meetingId, "stop", by?.id ?? null);
+  if (!stopped.abandoned) await queueAfterTranscript(meetingId, "stop", by?.id ?? null);
   return { already: false, notRecorded: false };
 }
 

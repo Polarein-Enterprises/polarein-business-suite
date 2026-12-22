@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { SpeakerClusters, assignProfiles } from './cluster';
-import { assignSpeakers, diarizationAvailable, diarize } from './diarize';
+import { assignSpeakers, diarizationAvailable, speakerTurns, splitAtTurns, splitLines } from './diarize';
 import { embeddingAvailable, openVad, vadAvailable, type VadSegment } from './sherpa';
 import { filterSegments } from './filter';
 import { groqEnabled, groqTranscribe } from './groq';
@@ -163,7 +163,9 @@ async function transcribeRaw(pcm: Buffer, language: Language, offsetMs: number, 
  */
 export async function transcribeChunk(pcm: Buffer, language: Language, offsetMs: number, vocabulary: string[], ctl: Control = {}, run = { groq: groqTranscribe, own: transcribePcm }): Promise<SttSegment[]> {
   ctl.signal?.throwIfAborted();
-  if (groqEnabled() || run.groq !== groqTranscribe) {
+  // Groq only where it beats what the server has: not for Hinglish when the Hinglish model is installed.
+  const better = language === 'hinglish' && Boolean(sttSettings(language).model);
+  if (!better && (groqEnabled() || run.groq !== groqTranscribe)) {
     const segs = await run.groq(wavBytes(pcm), language, vocabulary, offsetMs, process.env, {}, ctl.signal);
     ctl.signal?.throwIfAborted();
     if (segs) return (ctl.onStart?.(), filterSegments(segs, vocabulary));
@@ -451,7 +453,7 @@ export function createWhisper(): SpeechProvider {
       return session;
     },
 
-    async transcribeFile({ filePath, language, diarize: wantSpeakers, vocabulary = [] }) {
+    async transcribeFile({ filePath, language, diarize: wantSpeakers, vocabulary = [], expectedSpeakers }) {
       const jobId = randomUUID();
       const job = { abort: new AbortController() } as { result: Promise<FileResult>; abort: AbortController; startedAt?: number; durationMs?: number };
       const ctl: Control = { signal: job.abort.signal, onStart: () => void (job.startedAt ??= Date.now()) };
@@ -468,8 +470,10 @@ export function createWhisper(): SpeechProvider {
                 if (slice.length >= MIN_PIECE_MS * BYTES_PER_MS) segments.push(...(await transcribePcm(Buffer.from(slice), language, p.startMs, vocabulary, ctl)));
               }
             if (wantSpeakers && diarizationAvailable() && segments.length) {
+          segments = splitLines(segments);
               try {
-                return { state: 'done', segments: assignSpeakers(segments, await diarize(wav, durationMs, undefined, undefined, job.abort.signal)) };
+                const turns = await speakerTurns(wav, durationMs, { expected: expectedSpeakers, signal: job.abort.signal });
+                return { state: 'done', segments: assignSpeakers(splitAtTurns(segments, turns), turns) };
               } catch (e) {
                 console.warn('[whisper] speaker separation failed, transcript has no speakers:', (e as Error).message.slice(0, 200)); // ponytail: swallow; text matters more than labels
               }

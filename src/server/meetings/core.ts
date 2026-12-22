@@ -8,6 +8,7 @@
  */
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { mkdir } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
 import { atLeast, maxLevel, type Level } from "../../lib/access";
 import { capLevel, contextGrant, bodyShown, meetingLevel, meetingReveal, meetingScope, revealOf, scopeOf, type Reveal, type Scope } from "../../lib/meetings/access";
@@ -135,7 +136,8 @@ export type MeetingAccess = NonNullable<Awaited<ReturnType<typeof meetingAccess>
 /**
  * The level of a meeting's page for every reader of the page itself (pageAccess, accessNow, tokens, search, files, API, MCP).
  * A meeting the person has: their level on it, or null when what they were given leaves out what the page holds (bodyShown);
- * a guest reads at most. Named in a share that gives nothing (it ended): null. A member nobody named: undefined, so the
+ * a guest reads at most. For a member the readers take the higher of this level and the ordinary page rule's (being named
+ * never gives less than the page already gave). Named in a share that gives nothing (it ended): null. A member nobody named: undefined, so the
  * ordinary page rule decides (a parent page, a teamspace, an organisation-wide share or a link), as before. Trashed
  * meetings keep their level, as pages do. Ask it only about pages of kind "meeting": one with no `meetings` row (early data)
  * keeps the ordinary rule for members and stays closed to guests.
@@ -153,6 +155,21 @@ export async function meetingPageLevel(userId: string, pageId: string): Promise<
   const [tsIds, teamIds] = await Promise.all([teamspaceIdsOf(userId), teamIdsOf(userId)]);
   const [named] = await db.select({ id: pageShares.id }).from(pageShares).where(and(eq(pageShares.pageId, pageId), holdsShare(userId, false, tsIds, teamIds))).limit(1);
   return named ? null : undefined;
+}
+
+const asking = new AsyncLocalStorage<ReadonlySet<string>>();
+
+/**
+ * Which of these pages are meeting pages whose shares don't count for this person (meetingPageLevel says null): a subpage
+ * inherits nothing from a share the meeting page itself ignores. A meeting filed under its own subpage can't loop here.
+ */
+export async function closedMeetingPages(userId: string, pageIds: string[]): Promise<Set<string>> {
+  if (!pageIds.length) return new Set();
+  const rows = await db.select({ id: meetings.id }).from(meetings).where(inArray(meetings.id, [...new Set(pageIds)]));
+  const seen = asking.getStore() ?? new Set<string>();
+  const closed = new Set<string>();
+  for (const { id } of rows) if (seen.has(id) || (await asking.run(new Set([...seen, id]), () => meetingPageLevel(userId, id))) === null) closed.add(id);
+  return closed;
 }
 
 /** Loads a meeting the person may open and checks their level; a missing part of the scope is NOT_FOUND (spec: don't reveal it). */

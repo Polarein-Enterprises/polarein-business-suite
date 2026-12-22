@@ -54,6 +54,9 @@ export async function takeSnapshot(tx: Tx, tableId: string): Promise<TableSnapsh
 
 /** Saves a version. Old ones go by the workspace's "Page history" retention (0 keeps all). */
 export async function saveVersion(tx: Tx, table: { id: string; workspaceId: string }, by: string | null, o: { auto: boolean; label?: string | null; field?: { id: string; name: string } }) {
+  // A version of values half converted would bring them back for good (table-work.ts): settle first.
+  const [busy] = await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.id, table.id), sql`${pages.pageOptions} ? 'pending'`));
+  if (busy) throw new AppError("CONFLICT", "An earlier change to this table is still being applied. Try again in a moment.");
   const snapshot = { ...(await takeSnapshot(tx, table.id)), field: o.field };
   const [v] = await tx.insert(tableVersions).values({ databasePageId: table.id, snapshot: snapshot as never, label: o.label ?? null, auto: o.auto, createdBy: by }).returning({ id: tableVersions.id });
   const [ws] = await tx.select({ settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, table.workspaceId));
@@ -98,8 +101,8 @@ export async function autoSnapshot(_tx: Tx, tableId: string) {
     if (taking.has(tableId)) return;
     taking.add(tableId);
     try {
-      const [t] = await db.select({ workspaceId: pages.workspaceId, kind: pages.kind, by: pages.lastEditedBy }).from(pages).where(eq(pages.id, tableId));
-      if (!t || t.kind !== "database") return;
+      const [t] = await db.select({ workspaceId: pages.workspaceId, kind: pages.kind, by: pages.lastEditedBy, busy: sql<boolean>`${pages.pageOptions} ? 'pending'` }).from(pages).where(eq(pages.id, tableId));
+      if (!t || t.kind !== "database" || t.busy) return; // unfinished work: the next write takes it
       const [last] = await db.select({ at: sql<Date | null>`max(${tableVersions.createdAt})` }).from(tableVersions).where(eq(tableVersions.databasePageId, tableId));
       if (last?.at && Date.now() - new Date(last.at).getTime() < AUTO_EVERY_MS) return;
       const take = () => db.transaction((tx) => saveVersion(tx, { id: tableId, workspaceId: t.workspaceId }, t.by, { auto: true }), { isolationLevel: "repeatable read" });

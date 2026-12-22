@@ -31,6 +31,71 @@ export async function diarize(wav: string, durationMs: number, numSpeakers = -1,
   return JSON.parse(stdout);
 }
 
+const PAUSE_MS = 700;
+const LONG_MS = 12_000;
+
+/**
+ * Lines cut where a voice can change: at a pause, and in a long line also at sentence ends. Needs word times; a
+ * fine-tuned model (Apex) returns one line for a whole chunk, which could only ever get one speaker.
+ */
+export function splitLines(segs: SttSegment[]): SttSegment[] {
+  return segs.flatMap((s) => {
+    const words = s.words;
+    if (!words?.length) return [s];
+    const long = s.endMs - s.startMs > LONG_MS;
+    const parts = [[words[0]]];
+    for (const w of words.slice(1)) {
+      const last = parts.at(-1)!.at(-1)!;
+      if (w.startMs - last.endMs >= PAUSE_MS || (long && /[.?!।]$/.test(last.text.trim()))) parts.push([]);
+      parts.at(-1)!.push(w);
+    }
+    if (parts.length === 1) return [s];
+    return parts.map((p) => ({ ...s, words: p, text: p.map((w) => w.text).join('').trim(), startMs: p[0].startMs, endMs: p.at(-1)!.endMs }));
+  });
+}
+
+type Word = NonNullable<SttSegment['words']>[number];
+
+function voiceAt(w: Word, turns: Turn[]): number {
+  const a = w.startMs / 1000;
+  const b = w.endMs / 1000;
+  const overlap = (t: Turn) => Math.min(b, t.end) - Math.max(a, t.start);
+  return turns.reduce((best, t) => (overlap(t) > overlap(best) ? t : best)).speaker; // no overlap: the nearest
+}
+
+/** Lines cut between words where the voice changes. A lone short word given to someone else is not a change. */
+export function splitAtTurns(segs: SttSegment[], turns: Turn[]): SttSegment[] {
+  if (!turns.length) return segs;
+  return segs.flatMap((s) => {
+    if (!s.words?.length) return [s];
+    const runs: { voice: number; words: Word[] }[] = [];
+    for (const w of s.words) {
+      const voice = voiceAt(w, turns);
+      if (runs.at(-1)?.voice === voice) runs.at(-1)!.words.push(w);
+      else runs.push({ voice, words: [w] });
+    }
+    const parts: typeof runs = [];
+    for (const r of runs) {
+      const weak = r.words.length < 2 && r.words[0].endMs - r.words[0].startMs < 600;
+      const last = parts.at(-1);
+      if (last && (weak || last.voice === r.voice)) last.words.push(...r.words);
+      else parts.push({ voice: r.voice, words: [...r.words] });
+    }
+    if (parts.length < 2) return [s];
+    return parts.map(({ words }) => ({ ...s, words, text: words.map((w) => w.text).join('').trim(), startMs: words[0].startMs, endMs: words.at(-1)!.endMs }));
+  });
+}
+
+/**
+ * Who speaks when, for a whole recording. `expected` (how many people were invited) is a ceiling hint: when more voices
+ * are heard than that, the separation is asked again with that number. Fewer is believed: not everyone talks.
+ */
+export async function speakerTurns(wav: string, durationMs: number, o: { expected?: number; signal?: AbortSignal } = {}, run = diarize): Promise<Turn[]> {
+  const turns = mergeTinySpeakers(await run(wav, durationMs, -1, undefined, o.signal));
+  if (!o.expected || new Set(turns.map((t) => t.speaker)).size <= o.expected) return turns;
+  return run(wav, durationMs, o.expected, undefined, o.signal);
+}
+
 /** Gives each segment the speaker whose turns overlap it most ("speaker_1" ... by first appearance). No overlap: nearest turn. */
 export function assignSpeakers(segs: SttSegment[], turns: Turn[]): SttSegment[] {
   if (!turns.length) return segs;

@@ -12,7 +12,7 @@ import { effectiveStatus } from "@/lib/invitations/state";
 import { inviteDomainAllows } from "@/lib/setup/domain";
 import type { OrgRole } from "@/lib/org";
 import { crossOrg, db, schema } from "../db";
-import { asSystem } from "../db/tenant";
+import { asSystem, withWorkspace } from "../db/tenant";
 import { membershipRows } from "../org-lifecycle";
 
 const { invitations, invitationTeamspaces, onboardingState, users, workspaces, auditLog } = schema;
@@ -84,7 +84,7 @@ async function markAccepted(q: Q, inv: Invitation) {
 
 /** Opening an organisation from the switcher accepts its invitation (only its own, and only while it is still good). */
 export const acceptInvitationHere = (email: string, workspaceId: string) =>
-  asSystem(() => db.transaction(async (tx) => {
+  withWorkspace(workspaceId, () => db.transaction(async (tx) => {
     const rows = await tx.select().from(invitations).where(and(eq(invitations.email, email), eq(invitations.workspaceId, workspaceId), eq(invitations.status, "pending"))).for("update");
     for (const inv of rows) if (effectiveStatus(inv, new Date()) !== "expired") await markAccepted(tx, inv);
   }));

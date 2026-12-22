@@ -104,5 +104,10 @@
   },
   "export": {
     "asked": "{name} asked for a full export of {organisation}"
+  },
+  "tableWork": {
+    "stuck": "A change to “{title}” didn't finish. Open the table and press Retry.",
+    "table": "Table",
+    "untitled": "Untitled"
   }
 }

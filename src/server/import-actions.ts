@@ -22,6 +22,7 @@ import { setRowLinks, viewableRowIds } from "./relations";
 import type { CurrentUser } from "./session";
 import { coerceImportedCell, detectImportDuplicates, inferColumnType, mergePreview, newOptionNames, planMerge, type ParsedSheet } from "./spreadsheet";
 import { lockRows, MAX_ROWS, nextRowNumbers, recompute } from "./table-engine";
+import { settleTable } from "./table-work";
 import { loadRows } from "./views";
 import { homeUnder } from "./page-tree";
 
@@ -284,6 +285,7 @@ export async function importIntoTable(user: CurrentUser, table: Table, sheets: P
 
 async function intoTable(user: CurrentUser, table: Table, sheets: ParsedSheet[], config: unknown, o: ImportOptions) {
   const v = existingConfigSchema.parse(config);
+  await settleTable(table.id); // matching and new options read finished values only
   const plan = await planExisting(user, table, sheets, v);
   const existing = await loadRows(table.id, { covers: false });
   const good = plan.incoming.filter((r) => !r.failed);

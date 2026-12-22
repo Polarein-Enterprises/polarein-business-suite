@@ -55,16 +55,43 @@ async function xlsx({ bytes, maxSheets, maxRows, maxColumns }) {
   });
 }
 
-/** The separator a CSV uses: whichever of comma, semicolon and tab its first line has most of, outside quotes. */
+/**
+ * The separator a CSV uses: of comma, semicolon and tab, the one the first ten lines agree on (as many as on the first line,
+ * outside quotes); between equals, the one the first line has most of.
+ */
 function separatorOf(text) {
-  const count = { ",": 0, ";": 0, "\t": 0 };
+  const zero = () => ({ ",": 0, ";": 0, "\t": 0 });
+  const seen = [];
+  let count = zero();
   let quoted = false;
-  for (const ch of text) {
+  let filled = false;
+  for (let i = 0; i < text.length && seen.length < 10; i++) {
+    const ch = text[i];
     if (ch === '"') quoted = !quoted;
-    else if (!quoted && (ch === "\n" || ch === "\r")) break;
-    else if (!quoted && ch in count) count[ch]++;
+    if (!quoted && (ch === "\n" || ch === "\r")) {
+      if (filled) seen.push(count);
+      count = zero();
+      filled = false;
+      continue;
+    }
+    filled = true;
+    if (!quoted && ch in count) count[ch]++;
   }
-  return Object.entries(count).reduce((best, x) => (x[1] > best[1] ? x : best))[0];
+  if (filled && seen.length < 10) seen.push(count);
+  const first = seen[0] ?? zero();
+  const agree = (s) => (first[s] ? seen.filter((c) => c[s] === first[s]).length : 0);
+  return Object.keys(first).reduce((best, s) => (agree(s) > agree(best) || (agree(s) === agree(best) && first[s] > first[best]) ? s : best));
+}
+
+/** UTF-8, or else Windows-1252 (what Excel writes for "CSV"). One bad byte in a UTF-8 file costs that character only. */
+function decode(bytes) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    const loose = new TextDecoder("utf-8").decode(bytes);
+    const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+    return bom || /[^\u0000-\u007f\ufffd]/.test(loose) ? loose : new TextDecoder("windows-1252").decode(bytes);
+  }
 }
 
 /**
@@ -73,22 +100,19 @@ function separatorOf(text) {
  * caller still sees "too many" and says so, and nothing bigger is ever held.
  */
 async function csv({ bytes, tsv, maxRows, maxColumns }) {
-  let text;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    text = new TextDecoder("windows-1252").decode(bytes); // what Excel writes for "CSV"
-  }
-  text = text.replace(/^\uFEFF/, "");
-  const sep = tsv ? "\t" : separatorOf(text);
+  let text = decode(bytes).replace(/^\uFEFF/, "");
+  // "sep=;" is Excel's note of the separator, not a row.
+  const said = tsv ? null : /^sep=([,;\t|])\r?(\n|$)/i.exec(text);
+  if (said) text = text.slice(said[0].length);
+  const sep = tsv ? "\t" : said ? said[1] : separatorOf(text);
   const matrix = [];
   const lines = [];
   let row = [];
   let filled = false;
   let field = "";
   let quoted = false;
-  let line = 1;
-  let start = 1;
+  let line = said ? 2 : 1;
+  let start = line;
   const endField = () => {
     const has = field.trim() !== "";
     if (has) filled = true;

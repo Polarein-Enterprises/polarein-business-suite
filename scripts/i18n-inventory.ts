@@ -147,7 +147,12 @@ const REWORDED = new Set([
   "src/components/meetings/live/RecoverRecording.tsx: {} arrived after the recording was finished and were not kept.", // no longer true: lib/meetings/capture-rules.test.ts
   "src/components/meetings/meeting/MeetingPage.tsx: Reschedule…", // the ••• item is gone: the pencil beside the time is the one Reschedule
   "src/components/workspace/hub.tsx: Open Meetings", // the empty meetings widget's link is gone: its "All meetings" header link is always there
+  "src/server/actions.ts: A page can't move inside itself.", // same words, the check is now in server/page-tree.ts
+  "src/server/mailer.ts: Couldn't set up SMTP.", // the transport is built at the first send, so each mail records the real error instead
+  "src/components/settings/meetings/MeetingSettings.tsx: Claude writes the summary, decisions, action items and enhanced notes.", // Claude now tidies the transcript first, and the hint says so
 ]);
+/** Instructions to the notes model (not screen text) that changed on purpose, matched by how they start. */
+const PROMPTS = ["src/lib/meetings/prompt.ts: You write meeting notes for an Indian design"]; // meeting-notes-6 adds the "(unclear audio)" rule
 
 /** "file: string" for every inventory string that is in neither its file today nor the English messages. */
 export function missingStrings(root = process.cwd()): string[] {
@@ -156,7 +161,7 @@ export function missingStrings(root = process.cwd()): string[] {
   const english = new Set(messages(join(root, "messages/en")));
   return Object.entries(before).flatMap(([file, list]) => {
     const here = new Set((now[file] ?? []).map(holes));
-    return list.filter((s) => !here.has(holes(s)) && !english.has(holes(s))).map((s) => `${file}: ${s}`).filter((s) => !REWORDED.has(s));
+    return list.filter((s) => !here.has(holes(s)) && !english.has(holes(s))).map((s) => `${file}: ${s}`).filter((s) => !REWORDED.has(s) && !PROMPTS.some((p) => s.startsWith(p)));
   });
 }
 

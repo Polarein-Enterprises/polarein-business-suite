@@ -3,6 +3,7 @@
  * the fields the token owner can see resolve, so a hidden field answers like one that doesn't exist. `filter` and `sort` are the views
  * engine's own shapes (src/lib/views/spec.ts).
  */
+import { hasOptionValues, optionId, optionIds } from "@/lib/props/option-names";
 import type { Prop } from "@/lib/props/types";
 import { defaultSpec, isGroup, kindOf, NO_VALUE, opsFor, RELATIVE_DATES, validateViewSpec, type Condition, type FilterGroup, type ViewSpec } from "@/lib/views/spec";
 
@@ -21,13 +22,13 @@ function fieldFor(props: Prop[], key: string, at: string): Prop {
   return named[0];
 }
 
-const hasOptionValues = (p: Prop) => p.type === "select" || p.type === "status" || p.type === "multi_select";
-
-function optionId(p: Prop, v: unknown, at: string): unknown {
-  if (v === null || v === undefined || v === "") return v;
-  const o = p.options.find((x) => x.id === v) ?? p.options.find((x) => x.name === v);
-  if (!o) throw new InputError(`"${p.name}" has no option "${String(v).slice(0, 100)}".`, at);
-  return o.id;
+/** options' own rule, its refusal pointed at the field. */
+function withOption(p: Prop, v: unknown, at: string, read: (p: Prop, v: unknown) => unknown = optionId): unknown {
+  try {
+    return read(p, v);
+  } catch (e) {
+    throw new InputError((e as Error).message, at);
+  }
 }
 
 /** `{"Name": "...", "Status": "New"}` as cells by id, and the title apart (it is the row page's name, not a cell). */
@@ -42,8 +43,7 @@ export function rowValues(props: Prop[], input: Record<string, unknown>, title?:
     if (p.type === "title") {
       if (value !== null && (typeof value !== "string" || value.length > 500)) throw new InputError("The title is text, up to 500 characters.", at);
       title = value ?? "";
-    } else if (p.type === "multi_select" && Array.isArray(value)) cells[p.id] = value.map((v) => optionId(p, v, at));
-    else cells[p.id] = hasOptionValues(p) ? optionId(p, value, at) : value;
+    } else cells[p.id] = hasOptionValues(p) ? withOption(p, value, at, optionIds) : value;
   }
   return { title, cells };
 }
@@ -61,7 +61,7 @@ function condition(props: Prop[], raw: Condition): Condition {
   if (value === undefined || value === null || value === "") throw new InputError(`"${p.name}" needs a value.`, "filter");
   if (kind === "number" && !Number.isFinite(Number(value))) throw new InputError(`"${p.name}" needs a number.`, "filter");
   if (kind === "date" && !(raw.op === "between" ? Array.isArray(value) && value.length === 2 && value.every(isDate) : isDate(value))) throw new InputError(`"${p.name}" needs a date as YYYY-MM-DD.`, "filter");
-  if (hasOptionValues(p) && raw.op !== "group_is" && raw.op !== "group_is_not") value = optionId(p, value, "filter");
+  if (hasOptionValues(p) && raw.op !== "group_is" && raw.op !== "group_is_not") value = withOption(p, value, "filter");
   return { propId: p.id, op: raw.op, value };
 }
 

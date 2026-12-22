@@ -32,6 +32,7 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/server/open-signin.ts": "GP-6: a name from Google is cleaned like a setup name (test server only)",
   "src/server/client-invite-actions.ts": "GP-6: the client invite records one too",
   "src/server/auth.ts": "GP-6/7: startSession accepts, or expires, the email's pending invitations",
+  "src/server/auth-actions.ts": "GP-6: switching organisation accepts that organisation's invitation, after the membership check",
   "src/app/api/auth/google/callback/route.ts": "GP-3: the first owner claim while the server is being set up",
   "src/lib/format.ts": "7.8 itself; not in general-paths because every screen imports it",
   "src/components/settings/SettingsEditor.tsx": "GP-11/12: built-in date and number choices are stored, with an example and the computer's zone",

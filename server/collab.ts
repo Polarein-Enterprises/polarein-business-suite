@@ -29,6 +29,7 @@ import { isClientUser, loadClientDoc, refreshClientDocs } from "./client-docs";
 import { syncActionDone } from "./meeting-actions-sync";
 import { notifyMentions } from "./notify-mentions";
 import { notifyComments } from "./notify-comments";
+import { recordComments } from "../src/server/automations/events";
 
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 5 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -130,6 +131,8 @@ const server = new Server({
     await notifyMentions(sql, documentName, document).catch((e) => console.error("[mentions]", e));
     // 7.7 comment alerts: new threads and replies notify the people they concern (server/notify-comments.ts).
     await notifyComments(sql, documentName, document).catch((e) => console.error("[comments]", e));
+    // 7.9 comments on rows of watched tables become events (webhooks send them).
+    await recordComments(documentName, document).catch((e) => console.error("[outbox-comments]", e));
     // 7.3 a ticked action item on a meeting's notes page is done in its Action items tab (server/meeting-actions-sync.ts).
     await syncActionDone(sql, documentName, document).catch((e) => console.error("[actions]", e));
     await refreshClientDocs(sql, server.hocuspocus as never, documentName, document); // 7.6: open client copies follow the page
@@ -182,4 +185,5 @@ start("invitation-expiry", async () => (await import("./invitation-expiry")).sta
 start("export-jobs", async () => (await import("./export-jobs")).startExportJobs(sql));
 start("workspace-purge", async () => (await import("./export-jobs")).startWorkspacePurge(sql));
 start("table-work", async () => (await import("./table-work")).startTableWork()); // 7.2: finishes cut-off work on big tables (server/table-work.ts)
+start("automations", async () => (await import("./automations")).startAutomations()); // 7.9: row events, alerts, webhooks, workflows
 start("trash-retention", async () => (await import("./trash-retention")).startTrashRetention());

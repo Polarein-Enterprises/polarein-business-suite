@@ -13,7 +13,7 @@ import { checkPublicUrl } from "@/lib/net/public-host";
 import { canManageOrg } from "@/lib/org";
 import { writeAudit } from "./audit-write";
 import { hashWebhookToken } from "./connectors/webhooks-in";
-import { enqueueTest } from "./connectors/webhooks-out";
+import { creatorCanOpenAll, enqueueTest } from "./connectors/webhooks-out";
 import { db, schema } from "./db";
 import type { Tx } from "./automations/rows";
 import { AppError, requirePage } from "./pages";
@@ -190,6 +190,7 @@ export async function sendTestWebhook(id: string): Promise<void> {
   const me = await requireWebhookAdmin();
   const e = await requireEndpoint(me, id, "out");
   if (e.status !== "active") throw new AppError("VALIDATION", say("error.resumeFirst"));
+  if (!(await creatorCanOpenAll(e))) throw new AppError("VALIDATION", say("error.creatorNoAccess"));
   await enqueueTest(e);
 }
 

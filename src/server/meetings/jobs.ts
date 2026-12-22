@@ -46,9 +46,9 @@ export async function probe(file: string): Promise<{ durationMs: number; hasVide
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Sends a file to the provider's batch API and polls every 5 s, up to `maxMs`. */
-async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000, diarize = true, vocabulary: string[] = []): Promise<SttSegment[]> {
+async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000, diarize = true, vocabulary: string[] = [], expectedSpeakers?: number): Promise<SttSegment[]> {
   const p = await getSpeechProvider(workspaceId, knownProvider(provider));
-  const { jobId } = await p.transcribeFile({ filePath, language, diarize, vocabulary });
+  const { jobId } = await p.transcribeFile({ filePath, language, diarize, vocabulary, expectedSpeakers });
   const asked = Date.now();
   for (;;) {
     const r = await p.getFileResult(jobId);
@@ -151,6 +151,12 @@ async function dropAudio(recordingId: string) {
   await (await import("./admin")).removeAudioFiles(recordingId).catch((e) => console.warn("[meetings] audio removal failed:", (e as Error).message.slice(0, 200)));
 }
 
+/** How many people were invited: a ceiling hint for speaker separation. None invited but the owner: no hint. */
+async function invited(meetingId: string): Promise<number | undefined> {
+  const n = (await db.select({ id: meetingAttendees.id }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId))).length;
+  return n > 1 ? n : undefined;
+}
+
 /* meetings.repair_gaps ---------------------------------------------------------------------------------------- */
 
 /** Longest one gap's transcription may take: one channel of a 2-hour meeting at the measured 0.3 x real time is 36 min; 3 times that, rounded up = 2 h. */
@@ -176,8 +182,9 @@ export async function repairGaps(recordingId: string, attempt: number) {
     const cut = path.join(recordingDir(m.workspaceId, rec.id), `gap-${g.id}.flac`);
     try {
       await ffmpeg(["-ss", String(g.startMs / 1000), "-to", String(g.endMs / 1000), "-i", storagePath(f.storage_key), "-ac", "1", "-ar", "16000", cut]);
-      // Without a live transcript relabelSpeakers below separates the voices over the whole file once: no second pass here.
-      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, REPAIR_MAX_MS, liveTranscriptOn(), vocabulary);
+      // Voices are separated here too: only now are there word times to cut a line where the speaker changes.
+      // relabelSpeakers below then numbers them over the whole file.
+      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, REPAIR_MAX_MS, true, vocabulary, await invited(m.id));
       const saved = await appendTranscriptSegments(m.id, rec.id, g.channel, segs, "repair", { mode: m.mode, offsetMs: g.startMs });
       added += saved.length;
       await db.update(recordingGaps).set({ status: "repaired", repairedAt: new Date(), updatedAt: new Date() }).where(eq(recordingGaps.id, g.id));
@@ -210,7 +217,7 @@ export async function relabelSpeakers(meetingId: string) {
 }
 
 async function relabelSharedChannel(meetingId: string) {
-  const { diarizationAvailable, diarize, assignSpeakers } = await import("../../../server/stt/diarize");
+  const { diarizationAvailable, speakerTurns, assignSpeakers } = await import("../../../server/stt/diarize");
   const [row] = await db.select({ m: meetings, t: transcripts }).from(meetings).innerJoin(transcripts, eq(transcripts.meetingId, meetings.id)).where(eq(meetings.id, meetingId));
   if (!row || row.t.provider !== "whisper" || !diarizationAvailable()) return;
   const channel = row.m.mode === "online" ? "tab" : row.m.mode === "in_person" ? "mic" : null;
@@ -224,7 +231,7 @@ async function relabelSharedChannel(meetingId: string) {
   const wav = path.join(recordingDir(row.m.workspaceId, rec.id), `diarize-${channel}.wav`);
   try {
     await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
-    const turns = await diarize(wav, rec.durationMs ?? row.m.recordedMs);
+    const turns = await speakerTurns(wav, rec.durationMs ?? row.m.recordedMs, { expected: await invited(meetingId) });
     const out = assignSpeakers(segs.map((x) => ({ startMs: x.startMs, endMs: x.endMs, text: x.text })), turns);
     // Keep each person's live number (and any name already matched to it) through the clean-up.
     const keep = alignLabels(out.map((o) => o.speaker!), segs.map((x) => x.speakerLabel));
@@ -244,7 +251,7 @@ async function relabelSharedChannel(meetingId: string) {
  * One voice only: nothing changes. Safe to run again (it starts from "us" and mic_N lines).
  */
 export async function relabelMic(meetingId: string) {
-  const { diarizationAvailable, diarize, assignSpeakers, mergeTinySpeakers } = await import("../../../server/stt/diarize");
+  const { diarizationAvailable, diarize, speakerTurns, assignSpeakers } = await import("../../../server/stt/diarize");
   if (!diarizationAvailable()) return;
   const [row] = await db.select({ m: meetings, t: transcripts }).from(meetings).innerJoin(transcripts, eq(transcripts.meetingId, meetings.id)).where(eq(meetings.id, meetingId));
   if (!row || row.m.mode !== "online") return;
@@ -260,7 +267,7 @@ export async function relabelMic(meetingId: string) {
   try {
     await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
     // One mic in a room is noisy: a high threshold keeps one person one voice, and tiny voices fold into the big ones.
-    const turns = mergeTinySpeakers(await diarize(wav, rec.durationMs ?? row.m.recordedMs, -1, process.env.SHERPA_MIC_CLUSTER_THRESHOLD ?? "0.85"));
+    const turns = await speakerTurns(wav, rec.durationMs ?? row.m.recordedMs, { expected: await invited(meetingId) }, (w, d, n, _t, signal) => diarize(w, d, n, process.env.SHERPA_MIC_CLUSTER_THRESHOLD ?? "0.85", signal));
     const out = assignSpeakers(segs.map((x) => ({ startMs: x.startMs, endMs: x.endMs, text: x.text })), turns);
     const cluster = segs.map((_, i) => out[i].speaker!);
     let label = new Map<string, string>(); // cluster -> final label
@@ -291,9 +298,9 @@ export async function relabelMic(meetingId: string) {
 const SIX_HOURS = 6 * 3600_000;
 const UPLOAD_DELAYS = [60_000, 300_000, 900_000];
 
-async function failMeeting(meetingId: string, recordingId: string, reason: string) {
+async function failMeeting(meetingId: string, recordingId: string | null, reason: string) {
   await db.update(meetings).set({ status: "failed", failureReason: reason, summaryStatus: "none", updatedAt: new Date() }).where(eq(meetings.id, meetingId));
-  await db.update(recordings).set({ status: "failed", updatedAt: new Date() }).where(eq(recordings.id, recordingId));
+  if (recordingId) await db.update(recordings).set({ status: "failed", updatedAt: new Date() }).where(eq(recordings.id, recordingId));
   await db.update(transcripts).set({ status: "failed", error: reason }).where(eq(transcripts.meetingId, meetingId));
   // Notes still waiting for this transcript would block the ones a retry asks for.
   await db.update(meetingSummaries).set({ status: "failed", error: reason }).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.status, "queued")));
@@ -384,6 +391,18 @@ async function failStuck(now: Date, workspaceId?: string) {
       ${workspaceId ? sql`and m.workspace_id = ${workspaceId}` : sql``}
       and not exists (select 1 from meeting_jobs j where j.status in ('queued', 'running') and j.payload->>'recordingId' = r.id::text)`);
   for (const r of [...rows]) await giveUp(r.id, "The recording couldn't be processed. The audio is kept, so you can try again.");
+  // With no recording row there is no audio and nothing to try again.
+  const lost = await db.execute<{ id: string }>(sql`
+    select m.id from meetings m
+    where m.status = 'processing' and m.updated_at < ${new Date(now.getTime() - 3600_000).toISOString()}::timestamptz
+      ${workspaceId ? sql`and m.workspace_id = ${workspaceId}` : sql``}
+      and not exists (select 1 from recordings r where r.meeting_id = m.id)
+      and not exists (select 1 from meeting_jobs j where j.status in ('queued', 'running') and j.payload->>'meetingId' = m.id::text)`);
+  for (const m of [...lost]) {
+    const [line] = await db.select({ id: schema.transcriptSegments.id }).from(schema.transcriptSegments).innerJoin(transcripts, eq(transcripts.id, schema.transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, m.id)).limit(1);
+    if (line) await finalizeTranscript(m.id);
+    else await failMeeting(m.id, null, "This meeting has no recording, so there is no transcript.");
+  }
 }
 
 export async function staleMeetingCheck(now = new Date(), workspaceId?: string) {

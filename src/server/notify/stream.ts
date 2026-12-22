@@ -71,7 +71,7 @@ export async function unreadCount(user: CurrentUser): Promise<number> {
   const n = schema.notifications;
   // ponytail: reads the unread rows to apply today's access; count in SQL if inboxes reach thousands of unread items.
   const rows = await db
-    .select({ pageId: n.pageId, detail: n.detail })
+    .select({ pageId: n.pageId, kind: n.kind, detail: n.detail })
     .from(n)
     .where(and(eq(n.userId, user.id), isNull(n.readAt), isNull(n.archivedAt)));
   return (await visibleNotices(user, rows)).length;

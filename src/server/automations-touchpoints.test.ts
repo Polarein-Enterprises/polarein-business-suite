@@ -24,7 +24,8 @@ export const TOUCHPOINTS: Record<string, string> = {
  * PENDING (the lead empties this before 7.9 is finished): touchpoints that need not import a 7.9 module yet. Once it is empty, an
  * entry of TOUCHPOINTS that imports none fails the test.
  */
-const PENDING = new Set<string>(Object.keys(TOUCHPOINTS));
+const MINE = ["server/collab.ts", "src/server/relations.ts", "src/components/page-tools/HistoryPanel.tsx", "src/server/database-actions.ts", "src/server/view-actions.ts"]; // built
+const PENDING = new Set<string>(Object.keys(TOUCHPOINTS).filter((f) => !MINE.includes(f)));
 
 test("only the allowlisted earlier-module files import a 7.9 module", () => {
   const root = process.cwd();

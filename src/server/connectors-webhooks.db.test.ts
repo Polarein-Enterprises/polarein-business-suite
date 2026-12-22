@@ -1,6 +1,6 @@
 /*
- * 7.9 AU-9 webhooks, both ways, against a local fake (no real call). writeRow and the workflow engine are FAKES here (marked
- * below): replace them with the real ones when 7.9 phase B1 and B7 are in. Skipped without DATABASE_URL; run alone:
+ * 7.9 AU-9 webhooks, both ways, against a local fake (no real call). The workflow engine is a FAKE here (marked below):
+ * replace it with the real one when 7.9 phase B7 is in. Skipped without DATABASE_URL; run alone:
  * pnpm exec tsx --env-file=.env --test src/server/connectors-webhooks.db.test.ts
  */
 import assert from "node:assert/strict";
@@ -10,8 +10,7 @@ import { after, test } from "node:test";
 import { and, eq, inArray } from "drizzle-orm";
 import { signWebhook, verifyWebhook } from "../lib/automations/signature";
 import type { RowEvent } from "./automations/events";
-import type { WriteRowInput } from "./automations/rows";
-import { auditLog, connectorEvents, databaseProps, notifications, pages, webhookDeliveries, webhookEndpoints } from "./db/schema";
+import { auditLog, connectorEvents, databaseProps, notifications, pages, users, webhookDeliveries, webhookEndpoints, workspaces } from "./db/schema";
 import { as, load, makeWorld } from "./search/test-world";
 import { fakeHttp } from "./test-support/fake-http";
 
@@ -26,24 +25,7 @@ test("7.9 webhooks", { skip, timeout: 120_000 }, async (t) => {
   const w = await makeWorld();
   const { db } = w;
 
-  /* ---- FAKE writeRow and workflow engine (the real ones are phases B1 and B7) ---- */
-  const realRows = load<typeof import("./automations/rows")>("automations/rows");
-  const written: WriteRowInput[] = [];
-  const keys = new Map<string, string>();
-  let refuse: string | null = null;
-  stubFile(req.resolve(`${process.cwd()}/src/server/automations/rows.ts`), {
-    ...realRows,
-    writeRow: async (input: WriteRowInput) => {
-      if (refuse) throw new realRows.RowWriteError(refuse);
-      const k = input.key ? String(input.key.value) : null;
-      const rowId = (k && keys.get(k)) || randomUUID();
-      const result = { rowId, created: !(k && keys.has(k)) };
-      await db.transaction(async (tx) => input.also?.(tx, result));
-      if (k) keys.set(k, rowId);
-      written.push(input);
-      return result;
-    },
-  });
+  /* ---- FAKE workflow engine (phase B7) ---- */
   const started: { endpointId: string; rowId: string; eventId: string }[] = [];
   let engineDown = false;
   stubFile(req.resolve(`${process.cwd()}/src/server/workflows/engine.ts`), {
@@ -52,7 +34,7 @@ test("7.9 webhooks", { skip, timeout: 120_000 }, async (t) => {
       started.push({ endpointId, rowId: e.rowId, eventId: e.eventId });
     },
   });
-  /* ---- end of the fakes ---- */
+  /* ---- end of the fake ---- */
 
   const A = load<typeof import("./webhook-actions")>("webhook-actions");
   const Out = load<typeof import("./connectors/webhooks-out")>("connectors/webhooks-out");
@@ -66,9 +48,11 @@ test("7.9 webhooks", { skip, timeout: 120_000 }, async (t) => {
   const row = await w.mk({ kind: "page", parentId: table.id, title: "ZZ row" });
   const bTable = await db.insert(pages).values({ workspaceId: w.B.id, createdBy: w.bOwner.id, ownerId: w.bOwner.id, position: "a0", title: "ZZ b", kind: "database" }).returning().then((r) => r[0]!);
 
+  /** The rows incoming calls made, oldest first. */
+  const written = async () => (await db.select().from(pages).where(eq(pages.parentId, table.id)).orderBy(pages.createdAt)).filter((r) => r.id !== row.id);
   let status = 200;
   let slow: string | null = null;
-  const server = await fakeHttp((got) => ({ status, delayMs: slow && got.path === slow ? 8000 : 0, body: "seen" }));
+  const server = await fakeHttp((got) => ({ status: got.path === "/big" ? 200 : status, delayMs: slow && got.path === slow ? (slow === "/dead" ? 60_000 : 8000) : 0, body: got.path === "/big" ? "x".repeat(1_200_000) : "seen" }));
   const meta = { createdAt: new Date().toISOString(), createdBy: w.owner.id, editedAt: null, editedBy: null, number: 1 };
   const event = (over: Partial<RowEvent> = {}): RowEvent => {
     const after = { title: "ZZ row", props: { [open.id]: "hello", [secretProp.id]: 987654 }, computed: {}, meta };
@@ -150,7 +134,8 @@ test("7.9 webhooks", { skip, timeout: 120_000 }, async (t) => {
       await db.update(databaseProps).set({ hiddenFrom: [] }).where(eq(databaseProps.id, open.id));
 
       await Out.enqueueWebhooks(event());
-      await db.update(webhookEndpoints).set({ createdBy: w.bOwner.id }).where(eq(webhookEndpoints.id, made.id));
+      const gone = await db.insert(users).values({ workspaceId: w.A.id, email: `zz-gone-${randomUUID()}@example.com`, name: "ZZ gone", role: "admin", active: false }).returning().then((r) => r[0]!);
+      await db.update(webhookEndpoints).set({ createdBy: gone.id }).where(eq(webhookEndpoints.id, made.id));
       await Out.deliveriesTick(later(1000), server.deps);
       assert.equal(server.calls.length, n + 1, "nothing goes out");
       assert.equal((await queued(made.id)).at(-1)!.status, "failed");
@@ -176,7 +161,8 @@ test("7.9 webhooks", { skip, timeout: 120_000 }, async (t) => {
       const [d] = await queued(made.id);
       assert.deepEqual([d!.status, d!.attempts, d!.responseStatus], ["failed", 7, 500]);
       assert.equal((await endpoint(made.id)).status, "paused");
-      const told = await db.select().from(notifications).where(eq(notifications.workspaceId, w.A.id));
+      const told = (await db.select().from(notifications).where(eq(notifications.workspaceId, w.A.id))).filter((x) => x.sourceId?.includes(made.id));
+      assert.ok(told.every((x) => x.kind === "connector_attention"));
       assert.deepEqual(told.map((x) => x.userId).sort(), [w.owner.id, w.admin.id].sort());
       assert.equal((await lines(made.id)).filter((l) => l.status === "failed").length, 7);
 
@@ -265,50 +251,62 @@ test("7.9 webhooks", { skip, timeout: 120_000 }, async (t) => {
       assert.equal(await wrong.text(), await unknown.text(), "the same answer");
       assert.equal((await call(body, { at: new Date(Date.now() - 400_000) })).status, 401);
       assert.equal((await call(body, { header: "" })).status, 401);
-      assert.equal(written.length, 0);
+      assert.equal((await written()).length, 0);
 
       const signature = signWebhook(made.secret, JSON.stringify(body));
       const first = await call(body, { id: "evt-1", header: signature });
       assert.equal(first.status, 200);
       const { rowId, created } = (await first.json()) as { rowId: string; created: boolean };
       assert.ok(created);
-      assert.deepEqual(written[0]!.values, { [key.id]: "R1", [open.id]: "hi" });
-      assert.deepEqual([written[0]!.title, written[0]!.actorId, written[0]!.tableId, written[0]!.source.kind, written[0]!.key], ["ZZ new", w.owner.id, table.id, "webhook", { propId: key.id, value: "R1" }]);
+      const [made1] = await written();
+      assert.deepEqual([made1!.id, made1!.title, made1!.createdBy, made1!.props], [rowId, "ZZ new", w.owner.id, { [key.id]: "R1", [open.id]: "hi" }]);
 
       assert.deepEqual(await (await call(body, { id: "evt-1", header: signature })).json(), { ok: true, duplicate: true });
       assert.deepEqual(await (await call(body, { id: "evt-1", at: new Date(Date.now() + 2000) })).json(), { ok: true, duplicate: true });
-      assert.equal(written.length, 1, "applied once");
+      assert.equal((await written()).length, 1, "applied once");
       assert.deepEqual(started.map((s) => [s.rowId, s.eventId]), Array(3).fill([rowId, "id:evt-1"]), "workflows are offered it again, under the same key");
 
       assert.deepEqual(await (await call(body, { id: "evt-other", header: signature })).json(), { ok: true, duplicate: true }, "the same signed call under a new id");
-      assert.equal(written.length, 1);
+      assert.equal((await written()).length, 1);
       assert.equal(started.length, 3);
       assert.equal((await lines(made.id)).filter((l) => l.status === "ok").length, 1);
 
       assert.equal((await call({ ...body, note: "again" }, { id: "evt-2" })).status, 200);
-      assert.equal(written.length, 2);
+      assert.deepEqual((await written()).map((r) => (r.props as Record<string, unknown>)[open.id]), ["again"], "the same key updates the row");
 
       assert.equal((await call("not json")).status, 400);
       assert.equal((await call("[1]")).status, 400);
       assert.equal((await call({ note: "no key" })).status, 422);
       assert.equal((await call({ ref: "R9", name: { x: 1 } })).status, 422);
       assert.equal((await call(JSON.stringify({ ref: "x".repeat(70_000) }))).status, 413);
-      assert.equal(written.length, 2);
+      assert.equal((await written()).length, 1);
 
-      refuse = "That column is hidden.";
-      const failed = await call({ ...body, ref: "R2" }, { id: "evt-3" });
+      // A value the column can't take (writeRow's RowWriteError): a plain refusal in the answer and the log, and no row.
+      await db.update(databaseProps).set({ type: "number" }).where(eq(databaseProps.id, open.id));
+      const failed = await call({ ...body, ref: "R2", note: "not a number" }, { id: "evt-3" });
       assert.equal(failed.status, 422);
-      assert.equal((await endpoint(made.id)).lastError, "That column is hidden.");
-      refuse = null;
+      const { error } = (await failed.json()) as { error: string };
+      assert.match(error, /^Note: /);
+      assert.equal((await endpoint(made.id)).lastError, error);
+      assert.ok((await lines(made.id)).some((l) => l.status === "failed" && l.summary === error));
+      assert.equal((await written()).length, 1);
+      await db.update(databaseProps).set({ type: "text" }).where(eq(databaseProps.id, open.id));
       assert.equal((await call({ ...body, ref: "R2" }, { id: "evt-3", at: new Date(Date.now() + 3000) })).status, 200, "a failed call can be sent again");
+
+      // The same for the value rows are matched on.
+      await db.update(databaseProps).set({ type: "number" }).where(eq(databaseProps.id, key.id));
+      const badKey = await call({ ...body, ref: "abc" }, { id: "evt-key" });
+      assert.equal(badKey.status, 422);
+      assert.match(((await badKey.json()) as { error: string }).error, /^Ref: /);
+      await db.update(databaseProps).set({ type: "text" }).where(eq(databaseProps.id, key.id));
 
       engineDown = true;
       assert.equal((await call({ ...body, ref: "R3" }, { id: "evt-4" })).status, 500);
       engineDown = false;
-      const n = written.length;
+      const n = (await written()).length;
       const s = started.length;
       assert.equal((await call({ ...body, ref: "R3" }, { id: "evt-4" })).status, 200);
-      assert.deepEqual([written.length, started.length], [n, s + 1], "the retry only starts the workflows");
+      assert.deepEqual([(await written()).length, started.length], [n, s + 1], "the retry only starts the workflows");
 
       as(w.owner);
       await A.setWebhookPaused(made.id, true);
@@ -320,6 +318,142 @@ test("7.9 webhooks", { skip, timeout: 120_000 }, async (t) => {
       const logged = JSON.stringify(await lines(made.id));
       assert.ok(!logged.includes(made.secret) && !logged.includes(token) && !logged.includes("hi\""), "no secret or content in the log");
 
+    });
+
+    /** A backlog of test calls, older than anything queued after it. */
+    const fill = (e: { id: string }, n: number, workspaceId = w.A.id) =>
+      db.insert(webhookDeliveries).values(Array.from({ length: n }, () => ({ workspaceId, endpointId: e.id, eventId: randomUUID(), event: "test", payload: { id: "zz", event: "test", at: "zz" }, nextAt: new Date(Date.now() - 3600_000), createdAt: new Date(Date.now() - 3600_000) })));
+    const nextMinute = (min = 1) => Math.ceil(Date.now() / 60_000) * 60_000 + min * 60_000;
+    /** Ticks five seconds apart until this endpoint's delivery is sent; -1 after `max`. */
+    const servedAt = async (id: string, base: number, max = 6) => {
+      for (let i = 0; i < max; i++) {
+        await Out.deliveriesTick(new Date(base + i * 5000), server.deps);
+        if ((await queued(id))[0]!.status === "ok") return i;
+      }
+      return -1;
+    };
+
+    await t.test("round 17 H1: a backlog does not block a newer endpoint, of this organisation or another", async () => {
+      for (let i = 0; i < 5; i++) await fill(await out(`/busy${i}`), 200);
+      const mine = await out("/small");
+      await A.sendTestWebhook(mine.id);
+      assert.ok((await servedAt(mine.id, nextMinute())) >= 0);
+
+      const [tpl] = await db.select().from(webhookEndpoints).where(eq(webhookEndpoints.id, mine.id));
+      const orgs = await db.insert(workspaces).values(Array.from({ length: 5 }, (_, i) => ({ name: `ZZ r17 ${i}` }))).returning();
+      try {
+        const eps = await db.insert(webhookEndpoints).values(orgs.flatMap((o) => Array.from({ length: o === orgs[4] ? 1 : 5 }, () => ({ ...tpl!, id: undefined, workspaceId: o.id, createdBy: null }))) as never).returning();
+        for (const e of eps.slice(0, 20)) await fill(e, 100, e.workspaceId);
+        await fill(eps[20]!, 1, eps[20]!.workspaceId);
+        await db.update(webhookDeliveries).set({ createdAt: new Date(), nextAt: new Date() }).where(eq(webhookDeliveries.endpointId, eps[20]!.id));
+        assert.ok((await servedAt(eps[20]!.id, nextMinute(5))) >= 0, "a sixth organisation behind twenty busy endpoints");
+      } finally {
+        await db.delete(workspaces).where(inArray(workspaces.id, orgs.map((o) => o.id)));
+      }
+    });
+
+    await t.test("round 17 H1: addresses that never answer do not starve the sixth endpoint", async () => {
+      const dead = [];
+      for (let i = 0; i < 5; i++) {
+        dead.push(await out("/dead"));
+        await fill(dead[i]!, 20);
+      }
+      const mine = await out("/small");
+      await A.sendTestWebhook(mine.id);
+      slow = "/dead";
+      const start = Date.now();
+      while (Date.now() - start < 30_000 && (await queued(mine.id))[0]!.status !== "ok") {
+        await Out.deliveriesTick(new Date(), server.deps);
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      assert.equal((await queued(mine.id))[0]!.status, "ok");
+      await db.update(webhookEndpoints).set({ status: "paused" }).where(inArray(webhookEndpoints.id, dead.map((d) => d.id)));
+      await new Promise((r) => setTimeout(r, 10_500));
+      slow = null;
+    });
+
+    await t.test("round 17 H2: when its person is gone the endpoint pauses and says so; a test does not hide trouble", async () => {
+      await w.share(table.id, w.admin.id, "full").catch(() => {}); // already shared by an earlier step
+      as(w.admin);
+      const made = await A.createOutgoingWebhook({ name: "ZZ gone", url: "https://hooks.example.com/g", tableIds: [table.id], events: ["row.updated"] });
+      ids.push(made.id);
+      as(w.owner);
+      await db.update(webhookEndpoints).set({ lastError: "Answered 500." }).where(eq(webhookEndpoints.id, made.id));
+      await A.sendTestWebhook(made.id);
+      await Out.deliveriesTick(later(1000), server.deps);
+      assert.equal((await queued(made.id))[0]!.status, "ok");
+      assert.equal((await endpoint(made.id)).lastError, "Answered 500.", "a test that works clears nothing");
+
+      await db.update(users).set({ active: false }).where(eq(users.id, w.admin.id));
+      await assert.rejects(A.sendTestWebhook(made.id), /can no longer open/);
+      const before = (await db.select().from(notifications).where(eq(notifications.workspaceId, w.A.id))).length;
+      await Out.enqueueWebhooks(event());
+      const after = await endpoint(made.id);
+      assert.equal(after.status, "paused");
+      assert.match(after.lastError!, /can no longer open/);
+      assert.equal((await db.select().from(notifications).where(eq(notifications.workspaceId, w.A.id))).length, before + 1, "the other admin is told");
+      assert.ok((await lines(made.id)).some((l) => l.status === "refused"));
+      await db.update(users).set({ active: true }).where(eq(users.id, w.admin.id));
+    });
+
+    await t.test("round 17 H4: a row moved out of reach still tells the receiver it left the table", async () => {
+      const made = await out();
+      await db.update(webhookEndpoints).set({ events: ["row.updated", "row.deleted"] }).where(eq(webhookEndpoints.id, made.id));
+      const priv = await w.mk({ kind: "page", title: "ZZ private", ownerId: w.member.id, teamspaceId: null } as never);
+      const moved = await w.mk({ kind: "page", parentId: priv.id, title: "ZZ moved", ownerId: w.member.id, teamspaceId: null } as never);
+      await Out.enqueueWebhooks(event({ rowId: moved.id, kind: "row.deleted", after: null }));
+      assert.equal((await queued(made.id)).length, 1);
+      await Out.deliveriesTick(later(1000), server.deps);
+      assert.equal((await queued(made.id))[0]!.status, "ok");
+      assert.equal((await endpoint(made.id)).lastError, null);
+      // Its new values are another matter.
+      await Out.enqueueWebhooks(event({ rowId: moved.id }));
+      assert.equal((await queued(made.id)).length, 1);
+    });
+
+    await t.test("round 17 H7 and H9: a huge 200 is a success; a delivery that died on its last try ends like any failure", async () => {
+      const made = await out("/big");
+      await A.sendTestWebhook(made.id);
+      await Out.deliveriesTick(later(1000), server.deps);
+      assert.equal((await queued(made.id))[0]!.status, "ok");
+
+      const lost = await out("/lost");
+      await A.sendTestWebhook(lost.id);
+      await db.update(webhookDeliveries).set({ attempts: Out.RETRY_MS.length + 1 }).where(eq(webhookDeliveries.endpointId, lost.id));
+      const told = (await db.select().from(notifications).where(eq(notifications.workspaceId, w.A.id))).length;
+      await Out.deliveriesTick(later(1000), server.deps);
+      assert.equal((await queued(lost.id))[0]!.status, "failed");
+      assert.equal((await endpoint(lost.id)).status, "paused");
+      assert.ok((await db.select().from(notifications).where(eq(notifications.workspaceId, w.A.id))).length > told);
+      assert.ok((await lines(lost.id)).some((l) => l.status === "failed"));
+    });
+
+    await t.test("round 17 H5: a NUL character is refused in plain words", async () => {
+      const stage = await w.prop(table.id, "Stage", "select", { options: [{ id: "o1", name: "Done", color: "gray" }] } as never);
+      as(w.owner);
+      const made = await A.createIncomingWebhook({ name: "ZZ in17", tableId: table.id, keyPropId: key.id, fieldMap: { ref: key.id, stage: stage.id, note: open.id, name: "title" } });
+      ids.push(made.id);
+      const call = (body: object) => {
+        const text = JSON.stringify(body);
+        return In.receiveWebhook(made.url.split("/").at(-1)!, new Request("https://pbs.example.com/x", { method: "POST", body: text, headers: { "polarein-signature": signWebhook(made.secret, text) } }));
+      };
+      for (const body of [{ ref: "a\u0000b" }, { ref: "S2", note: "x\u0000" }, { ref: "S3", name: "n\u0000" }]) {
+        const res = await call(body);
+        assert.equal(res.status, 422, JSON.stringify(body));
+        assert.match(((await res.json()) as { error: string }).error, /character/);
+      }
+      assert.equal((await call({ ref: "S4", note: "back\\u0000slash" })).status, 200);
+    });
+
+    // H3 is rows.ts's (the tables agent): option names in values, not only in the key.
+    await t.test("round 17 H3: an option is accepted by its name", { todo: "waits for rows.ts" }, async () => {
+      const stage = await w.prop(table.id, "Phase", "select", { options: [{ id: "p1", name: "Done", color: "gray" }] } as never);
+      as(w.owner);
+      const made = await A.createIncomingWebhook({ name: "ZZ in3", tableId: table.id, keyPropId: key.id, fieldMap: { ref: key.id, stage: stage.id } });
+      ids.push(made.id);
+      const text = JSON.stringify({ ref: "H3", stage: "Done" });
+      const res = await In.receiveWebhook(made.url.split("/").at(-1)!, new Request("https://pbs.example.com/x", { method: "POST", body: text, headers: { "polarein-signature": signWebhook(made.secret, text) } }));
+      assert.equal(res.status, 200);
     });
 
     await t.test("an organisation has at most 20", async () => {

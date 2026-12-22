@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
 import { eq, sql } from "drizzle-orm";
-import { databaseProps, databaseViews, pages, rowLinks, teamspaceMembers, teamspaces, users, workspaces } from "./db/schema";
+import { clientViewScopes, databaseProps, databaseViews, pages, rowLinks, teamspaceMembers, teamspaces, users, workspaces } from "./db/schema";
 
 after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
 const skip = !process.env.DATABASE_URL;
@@ -52,7 +52,7 @@ test("errors, unfinished work, the saved search and the payload", { skip, timeou
     const sign = await prop("Sign-off", "approval", { config: { approval: { approvers: [] } } });
     const lead = await prop("Lead", "person");
     const rel = await prop("Account", "relation", { config: { relation: { databaseId: other.id } } });
-    const sum = await prop("Sum", "formula", { config: { formula: { text: "1", ast: null, deps: [], type: "number", volatile: false, error: null } } });
+    const sum = await prop("Sum", "formula", { config: { formula: { text: "1", ast: null, deps: [rel.id], type: "number", volatile: false, error: null } } });
     const row = async (t: string, props: Record<string, unknown>, computed: Record<string, unknown> = { [sum.id]: 1 }) =>
       mk({ parentId: table.id, title: t, props: { [who.id]: "acme", [stage.id]: "open", ...props }, computed });
     const good = await row("Good", { [tags.id]: ["red"], [place.id]: { address: "Pune", lat: 1, lng: 2, by: owner.id }, [sign.id]: { state: "rejected", by: owner.id, at: "2026-01-01T00:00:00Z", comment: "internal" } });
@@ -85,7 +85,7 @@ test("errors, unfinished work, the saved search and the payload", { skip, timeou
     assert.deepEqual(options.Tags, [{ id: "red", name: "RED" }]);
     assert.deepEqual(options.Stage, [{ id: "open", name: "OPEN" }]);
     const cells = out.rows.find((r) => r.id === good.id)!.cells;
-    assert.deepEqual(cells[place.id], { address: "Pune", lat: 1, lng: 2 });
+    assert.equal(cells[place.id], "Pune");
     assert.deepEqual(cells[sign.id], { state: "rejected" });
     assert.doesNotMatch(JSON.stringify(out), new RegExp(`internal|${owner.id}|BOLT|SECRET|LATER`));
 
@@ -100,7 +100,7 @@ test("errors, unfinished work, the saved search and the payload", { skip, timeou
     await assert.rejects(V.approveClientRow(client, share, broke.id, "approve"), /isn't in this view/);
 
     // While the table, or one it reads from, has unfinished work, a view filtering on a computed column shows nothing.
-    const busy = (id: string, on: boolean) => db.update(pages).set({ pageOptions: on ? { pending: [{ id: "w", kind: "recompute", columns: [] }] } : {} }).where(eq(pages.id, id));
+    const busy = (id: string, on: boolean) => db.update(pages).set({ pageOptions: on ? { pending: [{ id: "w", kind: "recompute", columns: [] }] } : {} } as never).where(eq(pages.id, id));
     for (const id of [table.id, other.id]) {
       await busy(id, true);
       assert.deepEqual(await seen(), []);
@@ -111,7 +111,7 @@ test("errors, unfinished work, the saved search and the payload", { skip, timeou
       await use([cond(sum.id, "neq", 5)]);
       await busy(id, false);
     }
-    assert.equal(await why(), undefined);
+    assert.equal((await why())?.reason, "rows_failed");
 
     // C2: the saved search narrows the client's rows as it does staff's, with person names and linked titles.
     await db.update(pages).set({ props: sql`props || jsonb_build_object(${lead.id}::text, ${JSON.stringify([zara.id])}::jsonb)` }).where(eq(pages.id, good.id));
@@ -130,6 +130,86 @@ test("errors, unfinished work, the saved search and the payload", { skip, timeou
     assert.deepEqual(await seen(), [], "a search reads computed columns too");
     await busy(table.id, false);
     assert.deepEqual(await seen(), ["Good"]);
+    // Staff are told how many rows a failed formula keeps from clients.
+    await use([cond(sum.id, "neq", 5)]);
+    assert.deepEqual(await why(), { reason: "rows_failed", count: 3 });
+
+    // Place and per-cell currency reach the client as text, on screen and in the CSV.
+    const fee = await prop("Fee", "currency", { config: { currency: { code: "INR", perCell: true } } });
+    await db.update(pages).set({ props: sql`props || jsonb_build_object(${fee.id}::text, '{"a": 12, "c": "USD"}'::jsonb)` }).where(eq(pages.id, good.id));
+    await db.update(clientViewScopes).set({ fieldIds: [...fieldIds, fee.id] });
+    await use([cond(who.id, "is", "acme")]);
+    const goodRow = (await read()).rows.find((r) => r.id === good.id)!;
+    assert.match(goodRow.cells[fee.id] as string, /^\$12/);
+    const file = await V.exportClientView(client, share);
+    assert.match(file, /\$12/);
+    assert.match(file, /Pune/);
+    assert.doesNotMatch(file, /object Object/);
+
+    // A title made from a template holds nothing from a column the client isn't shown.
+    await db.update(databaseProps).set({ config: { title: { template: `{${who.id}} with {${lead.id}}` } } }).where(eq(databaseProps.id, title.id));
+    await db.update(pages).set({ title: "ACME with Zed Person" }).where(eq(pages.id, good.id));
+    for (const text of [JSON.stringify(await read()), JSON.stringify(await V.peekClientRow(client, share, good.id)), await V.exportClientView(client, share)]) assert.doesNotMatch(text, /Zed Person/);
+    assert.equal((await V.peekClientRow(client, share, good.id)).cells[title.id], "ACME with");
+    await db.update(databaseProps).set({ config: { title: { template: `{${who.id}}!` } } }).where(eq(databaseProps.id, title.id));
+    await db.update(pages).set({ title: "ACME!" }).where(eq(pages.id, good.id));
+    assert.equal((await V.peekClientRow(client, share, good.id)).cells[title.id], "ACME!", "every part shown: the stored title");
+    await db.update(databaseProps).set({ config: {} }).where(eq(databaseProps.id, title.id));
+
+    const column = (databasePageId: string, name: string, type: string, config: Record<string, unknown>) => db.insert(databaseProps).values({ databasePageId, name, type: type as never, position: `b${++n}`, config }).returning().then((r) => r[0]);
+    // A progress column read from a column the client isn't shown: it can't be ticked, an old share leaves it out and
+    // its order isn't used. Read from a shown number, it shows the percentage.
+    const effort = await prop("Effort", "number");
+    const done = await prop("Done", "progress", { config: { progress: { display: "bar", source: effort.id } } });
+    const effortOf = async (id: string, v: number) => db.update(pages).set({ props: sql`props || jsonb_build_object(${effort.id}::text, ${v}::int)` }).where(eq(pages.id, id));
+    await effortOf(good.id, 90);
+    await effortOf(broke.id, 10);
+    await db.update(databaseViews).set({ spec: { type: "table", filter: { op: "and", children: [cond(who.id, "is", "acme")] }, sorts: [{ propId: done.id, dir: "asc" }] } }).where(eq(databaseViews.id, view.id));
+    await db.update(clientViewScopes).set({ fieldIds: [title.id] });
+    const unsorted = (await read()).rows.map((r) => r.id);
+    await assert.rejects(V.updateClientViewScope(owner, share, { fieldIds: [title.id, done.id] }), /Done is worked out from Effort/);
+    await db.update(clientViewScopes).set({ fieldIds: [title.id, done.id] });
+    const without = await read();
+    assert.deepEqual(without.fields.map((f) => f.name), ["Name"]);
+    assert.deepEqual(without.rows.map((r) => r.id), unsorted, "no order from a column they can't see");
+    await db.update(clientViewScopes).set({ fieldIds: [title.id, effort.id, done.id] });
+    const shownDone = (await read()).rows;
+    assert.equal(shownDone.find((r) => r.id === good.id)!.cells[done.id], 90);
+    assert.ok(shownDone.findIndex((r) => r.id === broke.id) < shownDone.findIndex((r) => r.id === good.id), "sorted by it");
+
+    // "Top level only" holds for a client too.
+    const parent = await column(table.id, "Parent", "relation", { relation: { databaseId: table.id, limit: 1, parentItem: true } });
+    await db.insert(rowLinks).values({ propId: parent.id, fromRowId: broke.id, toRowId: good.id, position: "a0", createdBy: owner.id });
+    await db.update(databaseViews).set({ spec: { type: "table", subItems: "top", filter: { op: "and", children: [cond(who.id, "is", "acme")] } } }).where(eq(databaseViews.id, view.id));
+    const top = (await read()).rows.map((r) => r.id);
+    assert.ok(top.includes(good.id) && !top.includes(broke.id), "the sub-item is left out");
+    await db.update(databaseViews).set({ spec: { type: "table", filter: { op: "and", children: [] } } }).where(eq(databaseViews.id, view.id));
+
+    // Unfinished work counts however far the value comes from: table <- accounts <- ledger, and back round.
+    const ledger = await mk({ kind: "database", title: "ZZ Ledger" });
+    const roll = (rel: string, target: string) => ({ rollup: { relationPropId: rel, targetPropId: target, fn: "sum" } });
+    const back = await column(ledger.id, "Back", "relation", { relation: { databaseId: table.id } });
+    const inLedger = await column(ledger.id, "Total", "rollup", roll(back.id, sum.id));
+    const toLedger = await column(other.id, "Ledger", "relation", { relation: { databaseId: ledger.id } });
+    const inAccounts = await column(other.id, "Total", "rollup", roll(toLedger.id, inLedger.id));
+    const far = await column(table.id, "Far", "rollup", roll(rel.id, inAccounts.id));
+    await db.update(pages).set({ computed: sql`coalesce(computed, '{}'::jsonb) || jsonb_build_object(${far.id}::text, 1)` }).where(eq(pages.parentId, table.id));
+    await use([cond(far.id, "neq", 5)]);
+    assert.equal((await seen()).length, 6);
+    await busy(ledger.id, true);
+    assert.deepEqual(await seen(), []);
+    assert.equal((await why())?.reason, "working");
+    await busy(ledger.id, false);
+    // Past the limit on how many tables are followed: nothing.
+    let last = ledger.id;
+    for (let i = 0; i < 10; i++) {
+      const next = await mk({ kind: "database", title: `ZZ Deep ${i}` });
+      const link = await column(last, "Next", "relation", { relation: { databaseId: next.id } });
+      await column(last, "Deep", "rollup", roll(link.id, link.id));
+      last = next.id;
+    }
+    assert.deepEqual(await seen(), []);
+    assert.equal((await why())?.reason, "too_deep");
   } finally {
     // Children the workspace delete doesn't cascade to, in dependency order.
     for (const t of ["audit_log", "outbox", "notifications", "recurrences", "view_shares", "client_companies", "teams", "pages", "teamspaces", "users"]) {

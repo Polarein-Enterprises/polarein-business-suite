@@ -78,7 +78,12 @@ export function toNodes(chain: ChainRow[], shares: { pageId: string; userId: str
 }
 
 /** SQL: a share that hasn't ended (7.1 expiry). Every place that reads page_shares to decide access filters with this. */
-export const shareLive = () => or(isNull(schema.pageShares.expiresAt), sql`${schema.pageShares.expiresAt} > now()`)!;
+export const shareLive = () =>
+  and(
+    or(isNull(schema.pageShares.expiresAt), sql`${schema.pageShares.expiresAt} > now()`),
+    // A meeting's share can also end on its own row (older ones only there).
+    sql`not exists (select 1 from meeting_share_scopes mss where mss.share_id = ${schema.pageShares.id} and mss.expires_at <= now())`,
+  )!;
 
 /**
  * Shares on these pages that apply to the person: to them, to a teamspace they're in, to a team (7.6 group) they're
@@ -152,8 +157,11 @@ export const pageAccess = cache(async function pageAccess(user: CurrentUser, pag
   const a = await pageRuleAccess(user, pageId);
   if (a?.page.kind !== "meeting") return a;
   // 7.3: reading a meeting's page follows the meeting's own access (ended and partial shares open nothing).
-  const level = await (await import("./meetings/core")).meetingPageLevel(user.id, pageId);
-  if (level === undefined) return a;
+  const meeting = await (await import("./meetings/core")).meetingPageLevel(user.id, pageId);
+  if (meeting === undefined) return a;
+  // A member never gets less than the ordinary page rule gives; a null (ended or partial) closes it whatever that says.
+  if (meeting && !isClient(user) && a.level && maxLevel(meeting, a.level) === a.level) return a;
+  const level = meeting;
   const source: "owner" | "direct" | null = level ? (a.isOwner ? "owner" : "direct") : null;
   return { ...a, role: null, level, source, fromPageId: level ? pageId : undefined, canShare: level ? a.canShare : false, canDownload: canDownload(level, a.viewersCanDownload) };
 });
@@ -186,7 +194,10 @@ const pageRuleAccess = cache(async function pageRuleAccess(user: CurrentUser, pa
   }
   const [chain, tsIds] = await Promise.all([chainOf(pageId), myTeamspaceIds(user)]);
   const role = page.teamspaceId && tsIds.includes(page.teamspaceId) ? await myRole(user, page.teamspaceId) : null;
-  const shares = await sharesFor(user, tsIds, chain.map((c) => c.id));
+  const given = await sharesFor(user, tsIds, chain.map((c) => c.id));
+  const above = chain.slice(1).filter((c) => c.kind === "meeting" && given.some((g) => g.pageId === c.id)).map((c) => c.id);
+  const closed = above.length ? await (await import("./meetings/core")).closedMeetingPages(user.id, above) : null;
+  const shares = closed ? given.filter((g) => !closed.has(g.pageId)) : given;
   const own = !page.teamspaceId && page.ownerId === user.id;
   const cap = role && page.teamspaceId ? (await db.select({ l: teamspaces.memberLevel }).from(teamspaces).where(eq(teamspaces.id, page.teamspaceId)))[0]?.l ?? null : null;
   const ts = await teamspaceBase(user, role, cap);
@@ -225,6 +236,12 @@ export async function pageLevels(user: CurrentUser, rows: { id: string; parentId
     tsIds.length ? db.select({ id: teamspaceMembers.teamspaceId, role: teamspaceMembers.role, cap: teamspaces.memberLevel }).from(teamspaceMembers).innerJoin(teamspaces, eq(teamspaces.id, teamspaceMembers.teamspaceId)).where(and(eq(teamspaceMembers.userId, user.id), inArray(teamspaceMembers.teamspaceId, tsIds))) : [],
   ]);
   const byId = new Map(rows.map((r) => [r.id, r]));
+  const sharedPages = new Set(shares.map((g) => g.pageId));
+  const meetingIds = rows.filter((r) => r.kind === "meeting" && sharedPages.has(r.id)).map((r) => r.id);
+  // Only meetings with something under them here: the meeting's own row is settled by meetingLevels.
+  const parents = new Set(rows.map((r) => r.parentId));
+  const under = meetingIds.filter((id) => parents.has(id));
+  const closed = under.length ? await (await import("./meetings/core")).closedMeetingPages(user.id, under) : new Set<string>();
   const bases = new Map<string, { level: Level | null; keeps: boolean }>();
   for (const r of roles) bases.set(r.id, await teamspaceBase(user, r.role, r.cap));
   const out = new Map<string, Level | null>();
@@ -234,7 +251,8 @@ export async function pageLevels(user: CurrentUser, rows: { id: string; parentId
       chain.push({ id: c.id, parent_id: c.parentId, kind: c.kind, access_restricted: c.accessRestricted });
     const ts = (r.teamspaceId ? bases.get(r.teamspaceId) : undefined) ?? { level: null, keeps: false };
     const own = !r.teamspaceId && r.ownerId === user.id;
-    out.set(r.id, effectiveAccess({ chain: toNodes(chain, shares), base: own ? "full" : ts.level, keepsBase: own || ts.keeps }).level);
+    const counted = closed.size ? shares.filter((g) => g.pageId === r.id || !closed.has(g.pageId)) : shares;
+    out.set(r.id, effectiveAccess({ chain: toNodes(chain, counted), base: own ? "full" : ts.level, keepsBase: own || ts.keeps }).level);
   }
   return meetingLevels(user, rows, out);
 }
@@ -249,7 +267,7 @@ async function meetingLevels(user: CurrentUser, rows: { id: string; kind: string
   for (const id of ids) {
     if (!listed.has(id) && !out.get(id)) continue;
     const level = await M.meetingPageLevel(user.id, id);
-    if (level !== undefined) out.set(id, level);
+    if (level !== undefined) out.set(id, level && !isClient(user) ? maxLevel(out.get(id) ?? null, level) : level);
   }
   return out;
 }

@@ -111,6 +111,11 @@ const NOISE = /^[\[(][^\])]*[\])]$/; // [BLANK_AUDIO], (music)
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
 /** whisper-server verbose_json -> segments (seconds -> ms, shifted by offsetMs). */
+// The Roman-Hinglish fine-tune writes "nan" (with high probability, so confidence can't catch it) where there is
+// silence, once or in a run: "teacher.nannannan". The name "Nan" stays.
+const NAN = /(?<![\p{L}\p{N}])(?:nan)+(?![\p{L}\p{N}])/gu;
+const noNan = (t: unknown) => String(t ?? '').replace(NAN, '');
+
 export function parseServerJson(json: any, offsetMs = 0): SttSegment[] {
   const raw = String(json?.language ?? '').toLowerCase();
   const language = LANG_CODE[raw] ?? normLang(raw);
@@ -118,9 +123,9 @@ export function parseServerJson(json: any, offsetMs = 0): SttSegment[] {
   const out: SttSegment[] = [];
   const segs: any[] = Array.isArray(json?.segments) && json.segments.length ? json.segments : json?.text ? [{ text: json.text, start: 0, end: json.duration ?? 0 }] : [];
   for (const s of segs) {
-    const text = String(s.text ?? '').trim();
+    const text = noNan(s.text).trim();
     if (!text || NOISE.test(text)) continue;
-    const words = Array.isArray(s.words) && s.words.length ? s.words.map((w: any) => ({ startMs: at(w.start), endMs: at(w.end), text: String(w.word ?? '') })) : undefined;
+    const words = Array.isArray(s.words) && s.words.length ? s.words.map((w: any) => ({ startMs: at(w.start), endMs: at(w.end), text: noNan(w.word) })).filter((w: { text: string }) => w.text.trim()) : undefined;
     // A piece Whisper started without a leading space continues the previous line (it split inside a word).
     const prev = out.at(-1);
     if (prev && !/^\s/.test(String(s.text))) {

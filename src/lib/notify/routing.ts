@@ -32,6 +32,10 @@ export const ROUTES: Record<NotifyEvent, Route> = {
   "notes.enhanced": { who: "The person whose notes are ready", category: "meeting", directed: false },
   "table.recompute_failed": { who: "Every active Admin", category: "system", directed: false, system: true },
   "user.removed": { who: "Every active Admin, if the person owned API tokens", category: "system", directed: false, system: true },
+  "alert.fired": { who: "The people a 7.9 rule names, checked per person by automations/recipients.ts", category: "reminder", directed: true },
+  "alert.broken": { who: "The rule's creator, or the Admins when they are gone", category: "reminder", directed: true, system: true },
+  "workflow.approval": { who: "The person a 7.9 workflow asks to approve", category: "review", directed: true, system: true },
+  "workflow.broken": { who: "Who published the workflow, or the Admins when they are gone", category: "reminder", directed: true, system: true },
 };
 
 /** Events a client may receive, with the extra condition that each needs (rule 3c). Clients never follow or mute. */
@@ -60,7 +64,8 @@ export function mayReceive(i: ReceiveInput): ReceiveResult {
   if (!i.active) return { ok: false, reason: "inactive" };
   if (i.isActor && !route.system) return { ok: false, reason: "own_action" };
   if (i.isClient) {
-    if (i.event === "mention.created") return { ok: true };
+    // A rule's alert reaches a client only for a row in a view shared with them (recipients.ts decides that).
+    if (i.event === "mention.created" || i.event === "alert.fired") return { ok: true };
     const allowed = (CLIENT_EVENTS as readonly string[]).includes(i.event) && i.inOwnClientThread === true;
     if (!allowed) return { ok: false, reason: "client_not_allowed" };
   }

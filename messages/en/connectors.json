@@ -7,7 +7,9 @@
     "knowlarity": "Turn recorded calls into meetings.",
     "whatsapp": "Add messages from clients who agreed to their pages."
   },
-  "slack": { "open": "Open in Polarein" },
+  "slack": {
+    "open": "Open in Polarein"
+  },
   "log": {
     "sentDirect": "Sent a direct message.",
     "sentChannel": "Posted to a channel.",
@@ -26,7 +28,32 @@
     "nothingMapped": "Refused: the call has none of the mapped fields.",
     "rowAdded": "Added a row.",
     "rowUpdated": "Updated a row.",
-    "failed": "Something went wrong. Send it again."
+    "failed": "Something went wrong. Send it again.",
+    "receivingCall": "Receiving a call's recording.",
+    "callAdded": "Added a meeting from a call.",
+    "callAddedUnlinked": "Added a meeting from a call. No single client has that number.",
+    "noRecording": "A call without a recording was skipped.",
+    "callTooOld": "A call older than 7 days was skipped.",
+    "callNotFound": "Refused: the provider does not know this call.",
+    "recordingHost": "The recording is on a host that is not allowed: {host}",
+    "recordingFailed": "The recording could not be downloaded.",
+    "notAudio": "The download was not an audio file.",
+    "noAccess": "The person who connected this can no longer open the clients table. Connect again.",
+    "receivingMessage": "Receiving a message.",
+    "messageAdded": "Added a message to a client page.",
+    "noOptIn": "A message was not stored: no single client with that number has opted in.",
+    "pageLocked": "A message was not stored: the client's page is locked.",
+    "pageFailed": "A message could not be added to the client's page.",
+    "badCharacter": "Refused: a value has a character that can't be saved (NUL).",
+    "githubRemoved": "The app was removed on GitHub. Connect again.",
+    "githubSuspended": "The app is suspended on GitHub.",
+    "rowMoved": "Moved a row: {pr} was merged.",
+    "rowNotMoved": "A row was not moved. {problem}",
+    "statusGone": "The status column or value chosen for {name} no longer exists.",
+    "otherCompany": "Refused: another company is open in Tally.",
+    "kindNotChosen": "Refused: no table is chosen for this data.",
+    "keyGone": "Refused: the column that identifies Tally rows is gone or is no longer text.",
+    "tallySynced": "Synced {kind}: {written} written, {skipped} left out, {failed} failed."
   },
   "error": {
     "adminsOnly": "Only owners and admins can manage connectors.",
@@ -55,11 +82,35 @@
     "unreachable": "The address could not be reached.",
     "notAccepted": "The call was not accepted.",
     "unreadable": "The body could not be read.",
-    "tooMany": "Too many calls. Try again in a minute."
+    "tooMany": "Too many calls. Try again in a minute.",
+    "alreadyConnected": "Disconnect the current connection first.",
+    "numberTaken": "That WhatsApp number is connected to another organisation.",
+    "badColumn": "Choose a phone column and, for WhatsApp, a checkbox column of that table.",
+    "keysRefused": "{name} did not accept those keys.",
+    "providerDown": "{name} could not be reached. Try again."
   },
   "notice": {
     "label": "Webhooks",
     "pausedSubject": "Webhook “{name}” is paused",
-    "pausedMessage": "Nothing has been delivered for a day. Check the address, then resume it."
+    "pausedMessage": "Nothing has been delivered for a day. Check the address, then resume it.",
+    "pausedNoAccess": "The person it sends as has left or can no longer open its tables. Resume it to send as yourself.",
+    "connectorSubject": "{name} needs attention",
+    "connectorLabel": "Connectors"
+  },
+  "phone": {
+    "title": "Call with {name}",
+    "titleUnknown": "Phone call"
+  },
+  "whatsapp": {
+    "section": "WhatsApp",
+    "line": "{time} · {text}",
+    "image": "Sent a picture.",
+    "audio": "Sent a voice message.",
+    "video": "Sent a video.",
+    "document": "Sent a document.",
+    "sticker": "Sent a sticker.",
+    "location": "Sent a location.",
+    "contacts": "Sent a contact.",
+    "other": "Sent a message that can't be shown here."
   }
 }

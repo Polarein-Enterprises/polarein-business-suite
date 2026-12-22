@@ -67,10 +67,10 @@ export async function sweepPieces(now = Date.now()) {
   await dropSent(kept);
 }
 
-/** At sign-out: this person's sent pieces go. Returns how many pieces have not reached the server (they are kept). */
+/** At sign-out: this person's sent pieces go, except those an unsent rest needs to be opened. Returns the unsent count. */
 export async function clearForSignOut() {
   const own = (await all()).filter(mine);
-  for (const p of own) if (p.sent) await deletePiece(p);
+  await dropSent(own);
   return own.filter((p) => !p.sent).length;
 }
 

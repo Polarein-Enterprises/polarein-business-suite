@@ -8,7 +8,10 @@
     "teamspace": "a teamspace",
     "meeting": "a meeting",
     "table": "a table",
-    "token": "a token"
+    "token": "a token",
+    "row": "a row",
+    "alert": "an alert",
+    "workflow": "a workflow"
   },
   "mention_created": "{actor} mentioned you in {title}",
   "comment_created": "{count, plural, one {{actor} commented on {title}} other {{actor} commented {count} times on {title}}}",
@@ -27,6 +30,29 @@
   "notes_enhanced": "Enhanced notes are ready for {title}",
   "table_recompute_failed": "A calculation in {title} stopped. Open the table to recalculate.",
   "user_removed": "API token {title} is paused because {actor} left",
+  "alert_fired": "{actor}: {title}",
+  "alert_broken": "The alert {actor} stopped working",
+  "workflow_approval": "{actor} needs your approval for {title}",
+  "workflow_broken": "The workflow {actor} stopped working",
+  "rows": "{count, plural, one {# row} other {# rows}}",
+  "alertNote": {
+    "noSlack": "{count, plural, one {No Slack account: # person got the inbox alert.} other {No Slack account: # people got the inbox alert.}}",
+    "notConnected": "Slack isn't connected: sent to the Inbox instead.",
+    "slackFailed": "Slack didn't confirm the message: sent to the Inbox as well.",
+    "noRow": "The row was deleted.",
+    "creatorCantOpen": "The person who made this alert can't open the row.",
+    "stopped": "The alert was paused or stopped before this was sent.",
+    "gaveUp": "This alert couldn't be sent."
+  },
+  "alertBroken": {
+    "column": "A column this alert uses was deleted.",
+    "columnChanged": "A column this alert uses changed. Save the alert again.",
+    "view": "The view this alert watches was deleted.",
+    "onRead": "{column} is only worked out while someone reads the table, so an alert can't use it.",
+    "filter": "A condition of this alert can't be applied as saved. Save the alert again.",
+    "hidden": "A column this alert uses is hidden from the person who made it.",
+    "creator": "The person who made this alert no longer has access to the table."
+  },
   "reminder": "Reminder: {title}",
   "activity": "New activity on {title}",
   "generic": "You have a new notification",

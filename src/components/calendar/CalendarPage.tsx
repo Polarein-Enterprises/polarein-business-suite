@@ -302,7 +302,7 @@ export function CalendarPage({ setup, meetingContext }: { setup: CalendarSetup; 
   );
 
   return (
-    <div data-page-width="full" className="flex h-[calc(100dvh-7.5rem)] min-h-[520px] flex-col gap-3 min-[768px]:-mb-12 min-[768px]:h-[calc(100dvh-1.5rem)]">
+    <div data-page-width="full" className="flex h-[calc(100dvh-7.5rem)] min-h-[520px] flex-col gap-3 min-[768px]:-mb-12 min-[768px]:h-[calc(100dvh-var(--page-top))]">
       {phone ? null : <CalendarHeader
         title={title}
         view={view}

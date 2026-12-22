@@ -2709,6 +2709,12 @@ html:is([data-density="compact"], [data-density="comfortable"]) {
 #main {
   padding-top: var(--page-top);
 }
+/* Collapsed sidebar: its open and notification buttons float at the top left (8 to 40 px); every screen starts below them. */
+@media (min-width: 768px) {
+  html[data-sidebar="collapsed"] {
+    --page-top: 48px;
+  }
+}
 @media (max-width: 767px) {
   :root {
     --page-top: 16px;
@@ -3330,8 +3336,8 @@ body:has(.pbs-mobile-toolbar) .pbs-editor .bn-editor {
 }
 
 /* One entry point for Connect Google (Aman, 22 Dec): where the sidebar row is on screen, a page's own button for the same
-   thing is not. It stays on phones (the sidebar is a drawer) and while the sidebar is collapsed. */
-@media (min-width: 768px) {
+   thing is not. That is only the full sidebar (from 1180 px, not collapsed): phones have a drawer, and the rail shows an icon alone. */
+@media (min-width: 1180px) {
   html:not([data-sidebar="collapsed"]):has(#app-sidebar [data-google-connect]) [data-google-dup] {
     display: none;
   }

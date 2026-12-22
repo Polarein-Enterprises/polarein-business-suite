@@ -8,6 +8,7 @@
  * each goes through one server action, whose refresh brings the re-run view.
  * The table itself (columns, column menu, cells) is views/TableView.tsx; other view types plug into VIEW_COMPONENTS.
  */
+import { UpdatingNote } from "./UpdatingNote";
 import { useTranslations } from "next-intl";
 import type { LinkLevel } from "@/lib/access";
 import { MeetingStrip, type StripRow } from "./MeetingStrip";
@@ -202,7 +203,8 @@ function DatabaseViewInner({
   /** 7.3: today's rows made from meeting action items (the pinned strip above the tabs). */
   meetingStrip?: StripRow[];
   /** A change to a whole column of a big table is still being written (table-work.ts). */
-  updating?: boolean;
+  /** A big table's unfinished change (table-work.ts). */
+  updating?: false | "working" | "stuck";
   /** Export is limited to owners and admins (Settings ▸ Security) and I'm neither. */
   exportOff?: boolean;
 }) {
@@ -419,7 +421,7 @@ function DatabaseViewInner({
       </div>
       {note ? <p className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{note}</p> : null}
 
-      {updating ? <p role="status" className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{tr("updating")}</p> : null}
+      {updating ? <UpdatingNote tableId={page.id} state={updating} canRetry={!ro} className="rounded-md bg-surface px-3 py-2 text-ink-2" /> : null}
       <MeetingStrip rows={meetingStrip} />
       <div className="flex flex-col">
         {/* When the content area is 1100px or wider (a 1440px window with the sidebar open) the tabs and the tools share one row; the tabs scroll sideways when there are many. */}

@@ -6,6 +6,7 @@
  * (src/server/table-engine.ts) and returns them as `rows: [{id, computed}]`.
  * ponytail: last writer wins per cell (and per options list). Realtime co-editing of rows comes with TB-15.
  */
+import { checkRules } from "./automations/rules";
 import { isClient } from "@/lib/access";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
@@ -41,7 +42,7 @@ import { addLateCells, saveVersion } from "./table-versions";
 import { keepFilterType } from "./filter-types";
 import { readLibrary, stampOptions } from "./workspace-options";
 import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, engineCtx, existingPeopleRows, findCrossCycle, isBigTable, loadProps, lockRows, narrowerAccess, nextRowNumbers, planPeopleRows, previewFormula, reachableProps, recompute, relatedOf, rollupBreakdown, rollupsLostProp, syncTitles, tableNotify, sameTypes } from "./table-engine";
-import { addWork, recomputeColumns, settleTable, writeRetyped } from "./table-work";
+import { addWork, changeColumns, recomputeColumns, retryWork, settleTable, writeRetyped } from "./table-work";
 import { homeUnder } from "./page-tree";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
@@ -416,7 +417,8 @@ export async function addProp(databaseId: string, input: { name: string; type: P
     const v = z.object({ name: propName, type: propType.exclude(["title"]), config: z.record(z.string(), z.unknown()).optional(), description: descriptionSchema.optional() }).parse(input);
     const database = await requireDatabase(user, databaseId);
     requireUnlockedSchema(database);
-    return db.transaction(async (tx) => {
+    const target = (v.config as PropConfig | undefined)?.relation?.databaseId;
+    return changeColumns([database.id, ...(v.type === "relation" && target ? [target] : [])], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       const existing = await loadProps(tx, database.id);
       const id = crypto.randomUUID();
@@ -455,7 +457,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
     const { prop, database } = await requireProp(user, propId);
     const optionsChanged = v.options !== undefined && JSON.stringify(v.options) !== JSON.stringify(prop.options);
     if (v.name !== undefined || v.config !== undefined || v.description !== undefined || v.icon !== undefined || optionsChanged) requireUnlockedSchema(database);
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       const all = await loadProps(tx, database.id);
       const set: Partial<typeof databaseProps.$inferInsert> = {};
@@ -542,7 +544,7 @@ export async function duplicateProp(propId: string) {
     const all = await loadProps(db, database.id);
     const id = crypto.randomUUID();
     const config = prop.type === "relation" || prop.type === "formula" || prop.type === "rollup" ? parseConfig(prop.type, prop.config) : prop.config;
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       const last = (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p;
       await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: uniquePropName(`${prop.name} copy`, all.map((p) => p.name)), type: prop.type, options: prop.options, config: config as PropConfig, description: prop.description, position: generateKeyBetween(last ?? null, null) });
@@ -577,7 +579,7 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
     const early = (await isBigTable(db, database.id))
       ? await db.transaction(async (tx) => ({ version: await saveVersion(tx, database, user.id, before), rows: await read(tx) }), { isolationLevel: "repeatable read" })
       : null;
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       if (!early) await saveVersion(tx, database, user.id, before);
       // What changed since the early read, asked for in one statement. The version gets those cells too.
@@ -617,7 +619,7 @@ type TitleSnapshot = { type: Prop["type"]; options: Prop["options"]; config: Pro
 async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropConfig }, database: Awaited<ReturnType<typeof requireDatabase>>, to: Prop["type"], confirmed: boolean) {
   if (!canBeTitle(to)) throw new AppError("VALIDATION", "The title column can be Text, Number, Date, Select, Email, URL, Phone, ID, Formula, Created time or Person.");
   if (prop.type !== "title") requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed);
-  return db.transaction(async (tx) => {
+  return changeColumns([database.id], user.workspaceId, async (tx) => {
     await lockRows(tx, user.workspaceId);
     const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
     const undo: TitleSnapshot = { type: prop.type, options: prop.options, config: prop.config, rows: rows.map((r) => ({ id: r.id, title: r.title, value: prop.type === "title" ? null : (r.props?.[prop.id] ?? null) })) };
@@ -654,7 +656,7 @@ export async function restoreTitleColumn(propId: string, snapshot: TitleSnapshot
     requireUnlockedSchema(database);
     const settings = z.object({ title: titleConfigSchema.optional() }).parse(v.config).title;
     const config = { ...parseConfig(v.type, v.config), ...(settings ? { title: settings } : {}) } as PropConfig;
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       await keepFilterType(tx, database.id, prop.id, prop.type, v.type);
       await tx.update(databaseProps).set({ type: v.type, options: v.options, config }).where(eq(databaseProps.id, prop.id));
@@ -683,7 +685,7 @@ export async function setTitleColumn(propId: string) {
     if ("error" in plan) throw new AppError("VALIDATION", plan.error);
     const old = all.find((p) => p.id === plan.oldId)!;
     const next = swapColumns(plan, old, prop);
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
       await keepFilterType(tx, database.id, old.id, old.type, next.old.type);
@@ -724,7 +726,7 @@ export async function updateTitleSettings(databaseId: string, input: { template:
       }
     }
     const clean = Object.fromEntries(Object.entries({ ...v.settings, ...(template ? { template } : {}) }).filter(([, x]) => x !== undefined && x !== "")) as TitleConfig;
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       if (template && primary.type === "title" && !primary.config?.title?.template) {
         const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt)));
@@ -771,8 +773,9 @@ export async function deleteProp(propId: string, confirmed = false) {
     // TB-2 logic 14: the field and its values can be brought back from Page history. A relation comes back with the whole version.
     const version = { auto: false, label: `Before deleting "${prop.name}"`, field: prop.type === "relation" ? undefined : { id: prop.id, name: prop.name } };
     // A big table's version is committed before the lock is taken (and so before the field goes).
+    await settleTable(database.id); // the version holds finished values only
     const early = prop.type !== "relation" && (await isBigTable(db, database.id)) ? await db.transaction((tx) => saveVersion(tx, database, user.id, version), { isolationLevel: "repeatable read" }) : null;
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id, ...(partner ? [partner.databasePageId] : [])], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       if (!early) await saveVersion(tx, database, user.id, version);
       else await addLateCells(tx, early, database.id, prop.id);
@@ -801,6 +804,8 @@ export async function deleteProp(propId: string, confirmed = false) {
         else await tx.execute(sql`update pages set computed = coalesce(computed, '{}'::jsonb) || jsonb_build_object(${p.id}::text, jsonb_build_object('error', ${message}::text)) where parent_id = ${p.databasePageId} and deleted_at is null`);
       }
     });
+    // 7.9 AU-1: rules that used the column (or its other side) stop, and their creators hear of it now.
+    for (const id of [database.id, ...(partner ? [partner.databasePageId] : [])]) await checkRules(user.workspaceId, id);
   });
 }
 
@@ -844,6 +849,15 @@ export async function rollupExposure(propId: string, relationPropId: string) {
     const target = await requirePage(user, targetId, "view");
     return { narrower: await narrowerAccess(db, database.id, targetId), target: target.title };
   }, false);
+}
+
+/** Tries again what a table's unfinished work set aside after failing (table-work.ts). */
+export async function retryTableWork(databaseId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const database = await requireDatabase(user, databaseId);
+    await retryWork({ id: database.id, workspaceId: user.workspaceId });
+  });
 }
 
 /** 7.2.13 Inspects everything depending on a column before deleting, renaming or retyping it (src/server/prop-impact.ts). */

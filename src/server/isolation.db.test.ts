@@ -31,7 +31,7 @@ const skip = !process.env.DATABASE_URL || process.env.ISOLATION_SHARD === "off";
  */
 const KNOWN_LEAKS: Record<string, { why: string; is: RegExp }> = {};
 
-const SECRETS = ["linkToken", "formToken", "invitationToken"];
+const SECRETS = ["linkToken", "formToken", "invitationToken", "webhookToken"];
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
 test("no organisation can read or change another's data", { skip, timeout: 3_600_000 }, async (t) => {

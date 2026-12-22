@@ -74,8 +74,8 @@ test("an import over a limit is refused before parsing; one under it goes in", {
     assert.match(((await res.json()) as { error: string }).error, /Try again in a minute/);
 
     // The stop behind the limits: the import worker is ended, and the next file still imports.
-    await assert.rejects(importMarkdownState("- x\n".repeat(3000), 1), /took too long/);
-    assert.ok((await importMarkdownState("after"))!.length > 0);
+    await assert.rejects(importMarkdownState("- x\n".repeat(3000), { org: w.A.id }, 1), /took too long/);
+    assert.ok((await importMarkdownState("after", { org: w.A.id }))!.length > 0);
   } finally {
     await w.cleanup();
   }

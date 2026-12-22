@@ -3,7 +3,7 @@
  * no "server-only" import, so write audit lines with src/server/audit-write.ts, not audit.ts.
  * Callers have already checked who is asking; every query is scoped to the organisation.
  */
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { translator } from "../../i18n/translator";
 import type { Tx } from "../automations/rows";
 import { writeAudit } from "../audit-write";
@@ -12,7 +12,7 @@ import type { connections } from "../db/schema";
 import { open, seal } from "../secret-box";
 import { CONNECTORS, type ConnectorKey } from "./registry";
 
-const { connections: c, connectionSecrets, connectorEvents, webhookEndpoints, users } = schema;
+const { connections: c, connectionSecrets, connectorEvents, webhookEndpoints, users, notifications } = schema;
 
 const say = translator(undefined, "connectors");
 /** A refusal whose message is a plain sentence that may be shown: no values, no secrets. */
@@ -91,12 +91,30 @@ export async function markOk(connectionId: string): Promise<void> {
   await db.update(c).set({ status: "active", lastOkAt: new Date(), lastError: null, updatedAt: new Date() }).where(and(eq(c.id, connectionId), ne(c.status, "disconnected")));
 }
 
-/** A call failed. `sentence` is plain words for the admin. `revoked` (the service refuses the token): needs_attention at once. */
+/** Owners and admins see it in their Inbox, with a link to Settings ▸ Connectors. Pass the transaction of what it reports. */
+export async function tellAdmins(tx: Tx, workspaceId: string, sourceId: string, notice: { subject: string; message: string; label: string }): Promise<void> {
+  const admins = await tx.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, workspaceId), inArray(users.role, ["owner", "admin"]), eq(users.active, true), isNull(users.removedAt)));
+  if (!admins.length) return;
+  const detail = { ...notice, href: "/settings/organisation/connectors" };
+  await tx
+    .insert(notifications)
+    .values(admins.map((a) => ({ workspaceId, userId: a.id, actorId: null, kind: "connector_attention" as const, sourceId, detail })))
+    .onConflictDoNothing();
+}
+
+/**
+ * A call failed. `sentence` is plain words for the admin. `revoked` (nothing will work until an admin acts: the token is
+ * refused, access is gone): needs_attention at once, and the admins are told when it turns so.
+ */
 export async function markFailed(connectionId: string, sentence: string, opts: { revoked?: boolean } = {}): Promise<void> {
-  await db
-    .update(c)
-    .set({ lastErrorAt: new Date(), lastError: cut(sentence), updatedAt: new Date(), ...(opts.revoked ? { status: "needs_attention" as const } : {}) })
-    .where(and(eq(c.id, connectionId), ne(c.status, "disconnected")));
+  const mine = and(eq(c.id, connectionId), ne(c.status, "disconnected"));
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select({ workspaceId: c.workspaceId, name: c.name, status: c.status }).from(c).where(mine).for("update");
+    if (!before) return;
+    await tx.update(c).set({ lastErrorAt: new Date(), lastError: cut(sentence), updatedAt: new Date(), ...(opts.revoked ? { status: "needs_attention" as const } : {}) }).where(mine);
+    if (opts.revoked && before.status === "active")
+      await tellAdmins(tx, before.workspaceId, `connector:${connectionId}:${new Date().toISOString().slice(0, 10)}:${cut(sentence, 100)}`, { subject: say("notice.connectorSubject", { name: before.name }), message: cut(sentence), label: say("notice.connectorLabel") });
+  });
 }
 
 export type LogEvent = ({ connectionId: string } | { endpointId: string }) & {

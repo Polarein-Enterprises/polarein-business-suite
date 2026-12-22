@@ -324,6 +324,7 @@
     "writing": "Writing the notes…",
     "tooShort": "Too short to summarise.",
     "couldNotWrite": "The notes couldn't be written.",
+    "write": "Write notes",
     "tryAgain": "Try again",
     "needKey": "AI notes need an Anthropic key — add it in <link>Settings ▸ Keys & connections</link> (an admin can). Your own notes and action items work without it.",
     "regenerate": "Regenerate notes",

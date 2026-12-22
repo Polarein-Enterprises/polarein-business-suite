@@ -60,3 +60,22 @@ test("CSV: a file inside the limits is read, commas in quoted text and all", { t
   const [quoted] = await parse(`a\n${`"${",".repeat(200)}"\n`.repeat(9000)}`);
   assert.equal(quoted.rows.length, 9000);
 });
+
+test("round 13 D3: one bad byte doesn't turn a UTF-8 file into mojibake; a Windows-1252 file is still read", { timeout: 60_000 }, async () => {
+  const bad = (...parts: (string | number)[]) => Buffer.concat(parts.map((p) => (typeof p === "string" ? Buffer.from(p) : Buffer.from([p]))));
+  const names = async (b: Buffer) => (await parseSpreadsheetBuffer("a.csv", b))[0].rows.map((r) => r.name);
+  assert.deepEqual(await names(bad("﻿name\nZoë\nx", 0xff, "\n")), ["Zoë", "x�"]);
+  assert.deepEqual(await names(bad("﻿name\nx", 0xff, "\n")), ["x�"]);
+  assert.deepEqual(await names(bad("name\nZoë\nx", 0xff, "\n")), ["Zoë", "x�"]);
+  assert.deepEqual(await names(bad("name\nZo", 0xeb, "\n")), ["Zoë"]);
+});
+
+test("round 13 D4: the separator is the one the first lines agree on, and a sep= line says it", { timeout: 60_000 }, async () => {
+  const read = async (t: string) => (await parse(t))[0];
+  const odd = await read("Name (first; last; other),Qty\nbolt,1\nnut,2\n");
+  assert.deepEqual(odd.headers, ["Name (first; last; other)", "Qty"]);
+  const semi = await read("a;b;c\n1,5;2,0;3\n4;5;6\n");
+  assert.deepEqual([semi.headers, semi.rows[0].a], [["a", "b", "c"], "1,5"]);
+  const said = await read("sep=;\nx, y, z;n\n1;2\n");
+  assert.deepEqual([said.headers, said.rows.length, said.lines], [["x, y, z", "n"], 1, [3]]);
+});

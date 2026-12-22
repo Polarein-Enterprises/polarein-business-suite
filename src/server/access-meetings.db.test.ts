@@ -5,6 +5,7 @@
  * Run alone: pnpm exec tsx --env-file=.env --test src/server/access-meetings.db.test.ts
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { and, eq, inArray } from "drizzle-orm";
@@ -69,6 +70,11 @@ test("meeting pages, guest rows, owners, sessions, titles", { skip, timeout: 180
       assert.equal(got, open, `${what}: getPage (API, MCP)`);
       const dl = await load<typeof import("./files")>("src/server/files.ts").requireFile(as, fileId).then(() => true, () => false);
       if (as.role !== "guest" || !open) assert.equal(dl, open, `${what}: file download`);
+      // Every route that hands out the notes page's text: the download and copy (md, file, doc), the API/MCP read
+      // (getPage above), the page export and the Send dialog (both through pageAccess above).
+      me = as;
+      const notes = await load<{ GET: (r: Request, c: { params: Promise<{ id: string }> }) => Promise<Response> }>("src/app/api/meetings/[id]/notes/route.ts");
+      for (const format of ["md", "file", "doc"]) assert.equal((await notes.GET(new Request(`http://x/?format=${format}`), { params: Promise.resolve({ id }) })).status === 200, open, `${what}: notes ${format}`);
       me = as;
       const found = await load<typeof import("./search/workspace-search")>("src/server/search/workspace-search.ts").searchWorkspace(as as never, "quarterly", { types: ["page"], meetings: false });
       if (!open) assert.ok(!found.items.some((i) => i.pageId === id || i.id === id), `${what}: search`);
@@ -196,6 +202,117 @@ test("meeting pages, guest rows, owners, sessions, titles", { skip, timeout: 180
       await new Promise((r) => setTimeout(r, 500));
       await sub.unlisten();
       assert.ok(heard.includes(who.id));
+    });
+
+    const level = async (as: typeof owner, id: string) => {
+      const l = (await P().pageAccess(as, id))?.level ?? null;
+      // pageLevels wants the ancestors among the rows it is given.
+      const rows = await db.select().from(pages).where(eq(pages.id, id));
+      if (rows[0]?.parentId) rows.push(...(await db.select().from(pages).where(eq(pages.id, rows[0].parentId))));
+      assert.equal((await P().pageLevels(as, rows)).get(id) ?? null, l, "pageLevels agrees");
+      assert.equal((await accessNow(db.$client, as.id, id)).level ?? null, l, "accessNow agrees");
+      return l;
+    };
+    const inTeamspace = async () => {
+      const [ts] = await db.insert(teamspaces).values({ workspaceId: ws.id, name: `ZZ ${Math.random()}`, createdBy: owner.id }).returning();
+      await db.insert(teamspaceMembers).values({ teamspaceId: ts.id, userId: colleague.id, role: "member", sidebarPosition: "a0" });
+      const id = await meeting();
+      await db.update(pages).set({ teamspaceId: ts.id, ownerId: null }).where(eq(pages.id, id));
+      return id;
+    };
+    const named = async (id: string) => (await db.select().from(pageShares).where(and(eq(pageShares.pageId, id), eq(pageShares.userId, colleague.id))))[0];
+    const past = new Date(Date.now() - 1000);
+
+    await t.test("F2. A subpage inherits nothing from a share the meeting page ignores.", async () => {
+      for (const mode of ["ended-scope-only", "parts-off", "open"]) {
+        const id = await meeting();
+        const [child] = await db.insert(pages).values({ workspaceId: ws.id, createdBy: owner.id, ownerId: owner.id, position: "a0", title: "ZZ child", parentId: id }).returning();
+        await sharing().shareMeeting(owner, id, { principals: [{ kind: "user", id: colleague.id }], ...(mode === "parts-off" ? { scope: PARTS_OFF } : {}) });
+        if (mode === "ended-scope-only") await db.update(meetingShareScopes).set({ expiresAt: past }).where(eq(meetingShareScopes.shareId, (await named(id)).id));
+        assert.equal(Boolean(await level(colleague, child.id)), mode === "open", mode);
+      }
+    });
+
+    await t.test("F3. The Inbox quotes no line of a meeting page that is closed to the person.", async () => {
+      const id = await meeting();
+      await sharing().shareMeeting(owner, id, { principals: [{ kind: "user", id: colleague.id }], scope: PARTS_OFF });
+      const Y = load<typeof import("yjs")>("node_modules/yjs/dist/yjs.cjs");
+      const doc = new Y.Doc();
+      const group = new Y.XmlElement("blockGroup");
+      const box = new Y.XmlElement("blockContainer");
+      box.setAttribute("id", "b1");
+      const para = new Y.XmlElement("paragraph");
+      const chip = new Y.XmlElement("mention");
+      for (const [k, v] of Object.entries({ kind: "user", id: colleague.id, mid: `m${Date.now()}`, by: owner.id, label: "x" })) chip.setAttribute(k, v);
+      para.insert(0, [new Y.XmlText("ZZ SECRET margin "), chip]);
+      box.insert(0, [para]);
+      group.insert(0, [box]);
+      doc.getXmlFragment("document-store").insert(0, [group]);
+      // As the collab server calls it: its own connection (drizzle changes the shared one's json handling).
+      const sql = ((req("postgres").default ?? req("postgres")) as typeof import("postgres").default)(process.env.DATABASE_URL!, { max: 1 });
+      t.after(() => sql.end());
+      await load<typeof import("../../server/notify-mentions")>("server/notify-mentions.ts").notifyMentions(sql, id, doc);
+      const rows = () => db.select().from(schema.notifications).where(and(eq(schema.notifications.pageId, id), eq(schema.notifications.userId, colleague.id), eq(schema.notifications.kind, "mention")));
+      assert.equal((await rows()).length, 1, "still told");
+      assert.ok(!JSON.stringify(await rows()).includes("SECRET"), "not stored");
+      // An older row that kept the line is not shown it either.
+      await db.update(schema.notifications).set({ detail: { message: "ZZ SECRET old" } }).where(eq(schema.notifications.id, (await rows())[0].id));
+      me = colleague;
+      const inbox = await load<typeof import("./inbox-actions")>("src/server/inbox-actions.ts").listInbox({});
+      assert.ok(!JSON.stringify(inbox).includes("SECRET"), "Inbox");
+    });
+
+    await t.test("F4. Being named never gives a member less than the page rules did; ended and partial shares stay closed.", async () => {
+      const wide = async () => {
+        const id = await meeting();
+        await db.insert(pageShares).values({ pageId: id, workspaceWide: true, level: "edit", createdBy: owner.id });
+        await sharing().shareMeeting(owner, id, { principals: [{ kind: "user", id: colleague.id }], level: "view" });
+        return id;
+      };
+      assert.equal(await level(colleague, await wide()), "edit", "wide edit and a named view share");
+      const attendee = await inTeamspace();
+      const before = await level(colleague, attendee);
+      await db.insert(schema.meetingAttendees).values({ meetingId: attendee, userId: colleague.id, displayName: "c", addedBy: owner.id, role: "viewer" });
+      assert.equal(await level(colleague, attendee), before, "viewer attendee in a teamspace");
+      const filed = await inTeamspace();
+      await sharing().shareMeeting(owner, filed, { principals: [{ kind: "user", id: colleague.id }], level: "view" });
+      assert.equal(await level(colleague, filed), before, "view share in a teamspace");
+      const ended = await wide();
+      await db.update(meetingShareScopes).set({ expiresAt: past }).where(eq(meetingShareScopes.shareId, (await named(ended)).id));
+      assert.equal(await level(colleague, ended), null, "ended");
+      const partial = await wide();
+      await db.update(meetingShareScopes).set({ includeActionItems: false }).where(eq(meetingShareScopes.shareId, (await named(partial)).id));
+      assert.equal(await level(colleague, partial), null, "partial");
+    });
+
+    await t.test("F2. The migration copies old end dates to the page share, and can run again.", async () => {
+      const id = await meeting();
+      await sharing().shareMeeting(owner, id, { principals: [{ kind: "user", id: colleague.id }] });
+      const share = await named(id);
+      await db.update(meetingShareScopes).set({ expiresAt: past }).where(eq(meetingShareScopes.shareId, share.id));
+      const text = readFileSync("docs/migrations/7.9-tables.sql", "utf8");
+      const update = text.slice(text.indexOf("update page_shares s set expires_at"));
+      await db.$client.unsafe(update);
+      await db.$client.unsafe(update);
+      assert.equal((await named(id)).expiresAt?.getTime(), past.getTime());
+    });
+
+    await t.test("J3. The notes page never gives a member more than the meeting screen did, and no sharing with it.", async () => {
+      const [ts] = await db.insert(teamspaces).values({ workspaceId: ws.id, name: "ZZ j3", createdBy: owner.id }).returning();
+      await db.insert(teamspaceMembers).values({ teamspaceId: ts.id, userId: colleague.id, role: "viewer", sidebarPosition: "a0" });
+      // The meeting screen's level is meetingAccess (the live version 4e13ca6 gave its editor exactly that).
+      for (const [role, want] of [["attendee", "edit"], ["viewer", "view"]] as const) {
+        const id = await meeting();
+        await db.update(pages).set({ editorsCanShare: true }).where(eq(pages.id, id));
+        await db.insert(schema.meetingAttendees).values({ meetingId: id, userId: colleague.id, displayName: "c", addedBy: owner.id, role });
+        assert.equal((await core.meetingAccess(colleague, id))?.level, want, `${role}: meeting screen`);
+        assert.equal(await level(colleague, id), want, `${role}: page`);
+        assert.equal((await P().pageAccess(colleague, id))?.canShare, false, `${role}: no page sharing`);
+      }
+      // Following a teamspace at Can view: the page says the same as the screen.
+      const id = await meeting();
+      await db.update(meetings).set({ contextType: "teamspace", teamspaceId: ts.id, contextId: ts.id, contextAccess: "follow" }).where(eq(meetings.id, id));
+      assert.equal(await level(colleague, id), (await core.meetingAccess(colleague, id))?.level ?? null, "follower");
     });
 
     await t.test("The share readers name no guest a members team reaches.", async () => {
