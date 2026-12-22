@@ -50,3 +50,13 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **New rows in a filtered view** take the values the filter asks for, and Board and Calendar "New" use the default row template.
 - **Move to table** drops links between rows and shows what will be lost first; it is refused when the source has a field the person can't see.
 - **Sub-items** go at most 5 levels deep.
+
+## Fixes to 7.1, 7.7 and 7.8 (23 Dec 2026)
+
+- **A page can't be moved into a table** (it became a row by accident). Follows `docs/7.1-nesting-rules.md`.
+- **Whoever creates a page or row follows it** (PRD SN-8), so creators get more Inbox items than before.
+- **Failed mail** is tried again after 5 minutes, 15 minutes, 1 hour and 4 hours, but never when it may already have been sent: one missing mail is better than two.
+- **Invitation mail** retries are lost when the server restarts; the Resend button stays.
+- **"Rollup recompute failed" alerts** (PRD) are not built: nothing in the app produces that state.
+- **Claude connections** end 180 days after sign-in, as the PRD says.
+- **A switch to hide a language** is not built: there is only English.
