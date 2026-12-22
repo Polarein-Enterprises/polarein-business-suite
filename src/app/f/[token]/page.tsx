@@ -2,8 +2,10 @@
  * 7.2.11 Public form route (`/f/[token]`): shareable without sign-in, hidden from search engines.
  */
 import type { Metadata } from "next";
+import { NextIntlClientProvider } from "next-intl";
 import { notFound } from "next/navigation";
 import { PublicFormClient } from "@/components/database/PublicFormClient";
+import { areaMessages } from "@/i18n/request";
 import { loadPublicForm } from "@/server/form-actions";
 
 const ROBOTS = { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } };
@@ -34,7 +36,9 @@ export default async function PublicFormPage({ params }: { params: Promise<{ tok
         <span className="shrink-0">{form.access === "public" ? "Anyone with the link" : form.access === "chosen" ? "Chosen people" : "Signed-in members"}</span>
       </div>
       <main className="mx-auto w-full max-w-[640px] px-4 pt-10 pb-24 sm:px-6 sm:pt-16">
-        <PublicFormClient {...form} />
+        <NextIntlClientProvider messages={await areaMessages("database")}>
+          <PublicFormClient {...form} />
+        </NextIntlClientProvider>
       </main>
     </div>
   );
