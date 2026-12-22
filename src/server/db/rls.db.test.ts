@@ -123,6 +123,26 @@ test("interleaved requests of two organisations never mix", { skip }, async () =
   );
 });
 
+test("transactions that also use db don't wait for each other for ever", { skip }, async () => {
+  const many = Promise.all(
+    Array.from({ length: 12 }, () =>
+      withWorkspace(a.id, () =>
+        db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_sleep(0.05)`);
+          return (await titles()).length;
+        }),
+      ),
+    ),
+  );
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("still waiting after 10 s")), 10_000)));
+  assert.deepEqual(new Set(await Promise.race([many, late])), new Set([1]));
+  clearTimeout(timer);
+  // A transaction that fails gives its place back.
+  for (let i = 0; i < 5; i++) await assert.rejects(withWorkspace(a.id, () => db.transaction(async () => { throw new Error("no"); })), /no/);
+  assert.equal(await withWorkspace(a.id, () => db.transaction(async () => (await titles()).length)), 1);
+});
+
 test("pools are capped", { skip }, async () => {
   for (let i = 0; i < 12; i++) await withWorkspace(randomUUID(), async () => assert.deepEqual(await titles(), []));
   await new Promise((r) => setTimeout(r, 2100));

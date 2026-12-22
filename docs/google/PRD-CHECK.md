@@ -30,7 +30,7 @@ Done means built and tested with fake Google; browser and live Google checks are
 - **No `google_oauth_states`, `google_tokens`, `GOOGLE_TOKEN_KEY`**: the existing HMAC-bound state cookie and sealed token columns on `user_connections` do the same job (plan section 2).
 - **Drive tables arrive per phase**: `7.5-drive.sql` holds the links, the access cache and the access requests; folder mappings, created files and file moves come with their own phases.
 - Moves and copies follow the organisation's upload limit (GP-12: 1 to 100 MB, default 25), not the PRD's 1 to 500 MB.
-- If a move or copy finishes but the page can't be updated at that moment (co-editing service down, or edit access just lost), the person gets a notice and the block is not switched later. If the card is deleted during a copy, the copied file stays on the page's file list with no block.
+- If a move or copy finishes but the page can't be updated at that moment (co-editing service down or restarted, or edit access just lost), the person normally gets a notice and the block is not switched later. If the card is deleted during a copy, the copied file stays on the page's file list with no block.
 - A retry finds an upload whose answer was lost through a private marker on the Drive file. Google's search can lag, so a very quick retry could still miss it.
 - `files` has no `sha256` or thumbnails column, so moves skip de-duplication and thumbnail clearing.
 - The moves worker checks for jobs every 5 s, not every 60 s, so the 2 s progress toast doesn't wait a minute.

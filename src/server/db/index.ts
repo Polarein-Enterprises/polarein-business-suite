@@ -17,6 +17,9 @@ const owner = drizzle(client, { schema });
  * once exceed the cap (5 connections each). PgBouncer or a higher max_connections if that ever happens.
  */
 const POOLS = 8;
+// Some transactions also ask `db` for a query while they hold their connection. Two of the five stay free for those, so
+// transactions can't all wait for each other.
+const TRANSACTIONS = 3;
 type Pool = { client: ReturnType<typeof postgres>; db: typeof owner; used: number; busy: number };
 
 function pool(workspaceId: string): Pool {
@@ -27,7 +30,21 @@ function pool(workspaceId: string): Pool {
     const c = postgres(url, { max: 5, idle_timeout: 20, connection: { role: "pbs_app", ...(workspaceId ? { "app.workspace_id": workspaceId } : {}) } });
     const made: Pool = { client: c, db: drizzle(c, { schema }), used: 0, busy: 0 };
     const begin = c.begin.bind(c) as (...args: unknown[]) => Promise<unknown>;
-    c.begin = ((...args: unknown[]) => (made.busy++, begin(...args).finally(() => made.busy--))) as typeof c.begin;
+    let running = 0;
+    const waiting: (() => void)[] = [];
+    c.begin = (async (...args: unknown[]) => {
+      made.busy++;
+      if (running < TRANSACTIONS) running++;
+      else await new Promise<void>((go) => waiting.push(go)); // the one that ends hands its place over
+      try {
+        return await begin(...args);
+      } finally {
+        made.busy--;
+        const next = waiting.shift();
+        if (next) next();
+        else running--;
+      }
+    }) as typeof c.begin;
     p = made;
   }
   p.used = Date.now();

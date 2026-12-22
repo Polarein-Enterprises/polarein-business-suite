@@ -14,7 +14,7 @@ Every query filters by organisation in code. If one query forgets, one organisat
    - Writes also check every foreign key to another organisation-owned table (`pbs_sees_<table>()`): the target must be visible. This replaces the PRD's composite foreign keys.
    - Installation-wide tables: only the grants in `src/server/db/rls-grants.ts`. `sessions`, `login_tokens`, `setup_state` and `schema_migrations` have none.
    - Enabled, not forced. The owner is not limited, so with the switch off the app behaves as before.
-2. **Connections.** With `PBS_RLS=1`, `db` (and `db.$client`) use a pool per organisation: at most 5 connections each, 8 pools, idle ones close. Each connection starts with `role=pbs_app` and `app.workspace_id`, fixed for its life. With the switch off `db` is the same object as before.
+2. **Connections.** With `PBS_RLS=1`, `db` (and `db.$client`) use a pool per organisation: at most 5 connections each, 8 pools, idle ones close. At most 3 of the 5 run transactions, so one that also asks `db` for a query always gets a connection. Each connection starts with `role=pbs_app` and `app.workspace_id`, fixed for its life. With the switch off `db` is the same object as before.
 3. **Which organisation.** `src/instrumentation.ts` gives every HTTP request its own holder (`src/server/db/tenant.ts`). `currentUser()`, API tokens, MCP, public links and forms, calendar callbacks and setup say whose it is once they know.
 4. **Before it is known** every table returns nothing and writes are refused. That includes work in the web server that has no request. A query placed before `getCurrentUser()` in a new server action therefore finds nothing.
 5. **Across organisations** only through `asSystem()` or `crossOrg()`. `src/server/db/rls-allow.test.ts` lists every file that may, with why. This includes checks that look for **other** organisations' ids in what someone sends (`outsiders.ts`, dashboard widgets, rollup targets): separated, they would find nothing and store the foreign id.
@@ -31,8 +31,9 @@ Differences from the PRD: the login is still the owner and drops to `pbs_app` at
    update pages p set last_edited_by = (select t.id from users u join users t on t.email = u.email and t.workspace_id = p.workspace_id where u.id = p.last_edited_by limit 1)
     where exists (select 1 from users u where u.id = p.last_edited_by and u.workspace_id <> p.workspace_id);
    ```
-3. Set `PBS_RLS=1` in `.env` and restart `web` and `collab`. Both refuse to start if the role or a policy is missing.
-4. To turn it off, unset it and restart. Nothing in the database has to change.
+3. With many organisations busy at once, web and collab together can open more than 100 connections, Postgres's default limit: raise `max_connections` on `db` first. One or two organisations don't need this.
+4. Set `PBS_RLS=1` in `.env` and restart `web` and `collab`. Both refuse to start if the role or a policy is missing.
+5. To turn it off, unset it and restart. Nothing in the database has to change.
 
 ## Looking after it
 
