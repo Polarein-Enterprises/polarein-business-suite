@@ -11,3 +11,9 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Browser checks use the container's own Chromium through Playwright.** The standing rule (HANDOFF rule 13) says never to use Playwright. That rule names Claude in Chrome and the built-in browser instead, and both need the laptop, which is off. "Every button must be clicked" on the cloud cannot be done any other way. Nothing was installed on the Mac, and nothing was added to the project. The rule stays as it is for work on the Mac.
 - **No merge and no live update.** The instruction covers pushes to GitHub only. `main` and the live database are untouched.
 - **No real outside service was called.** Slack, GitHub, Google, phone, WhatsApp and Tally are tested against local fakes.
+
+## Aman's later instructions (22 Dec 2026, in chat)
+
+- "don't put it live. Just test and give me the report." Nothing is deployed: no server, no live migration, no merge. Read as the answer to the go-live question, so building 7.9, fixing what the tests find, and the pushes to the branch go on.
+- A senior software engineer agent reviews all work and reports; each finding goes back to the agent that owns the feature, and the fix is checked again.
+- Never mail from the Double Click Design account. The overview goes from Aman's Polarein address to his second address, or not at all.
