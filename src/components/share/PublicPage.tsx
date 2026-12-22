@@ -4,6 +4,9 @@
  * The body of a public link page (/s/[token]): the server's HTML per top-level block, and the comments marked "For client"
  * read-only (Aman 22 Dec). A public link is view only: visitors get no comment form.
  */
+import { useTranslations } from "next-intl";
+import { formatDateTime } from "@/lib/format";
+import { useUserLocale } from "@/i18n/user-locale";
 import type { PublicPage } from "@/server/public-share";
 
 type Thread = PublicPage["threads"][number];
@@ -32,14 +35,16 @@ const CSS = `
 `;
 
 function ThreadView({ thread }: { thread: Thread }) {
+  const t = useTranslations("public.page");
+  const loc = useUserLocale();
   return (
     <div className="flex flex-col gap-2 border-l-2 border-line pl-3">
-      {thread.quote ? <p className="truncate text-sm text-ink-3">On {thread.quote}</p> : null}
+      {thread.quote ? <p className="truncate text-sm text-ink-3">{t("on", { quote: thread.quote })}</p> : null}
       {thread.comments.map((c) => (
         <div key={c.id} className="flex flex-col">
           <p className="text-sm">
             <span className="font-medium text-ink">{c.author}</span>{" "}
-            <span className="num text-ink-3" suppressHydrationWarning>{new Date(c.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</span>
+            <span className="num text-ink-3" suppressHydrationWarning>{formatDateTime(c.at, loc, new Intl.DateTimeFormat().resolvedOptions())}</span>
           </p>
           <p className="whitespace-pre-wrap text-base text-ink-2">{c.text}</p>
         </div>
@@ -49,6 +54,7 @@ function ThreadView({ thread }: { thread: Thread }) {
 }
 
 export function PublicBody({ blocks, threads }: { blocks: PublicPage["blocks"]; threads: Thread[] }) {
+  const tp = useTranslations("public.page");
   const blockIds = new Set(blocks.map((b) => b.id));
   const pageThreads = threads.filter((t) => !t.blockId || !blockIds.has(t.blockId));
   return (
@@ -73,10 +79,10 @@ export function PublicBody({ blocks, threads }: { blocks: PublicPage["blocks"]; 
         })}
       </div>
       {pageThreads.length ? (
-        <section aria-label="Comments" className="flex flex-col gap-4 border-t border-line pt-6">
-          <h2 className="text-md font-semibold">Comments</h2>
+        <section aria-label={tp("comments")} className="flex flex-col gap-4 border-t border-line pt-6">
+          <h2 className="text-md font-semibold">{tp("comments")}</h2>
           {pageThreads.map((t) => (
-            <ThreadView key={t.id} thread={t.quote || t.onPage ? t : { ...t, quote: "text in this page" }} />
+            <ThreadView key={t.id} thread={t.quote || t.onPage ? t : { ...t, quote: tp("textInPage") }} />
           ))}
         </section>
       ) : null}

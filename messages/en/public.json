@@ -1,0 +1,49 @@
+{
+  "page": {
+    "notWorkingTitle": "Link not working",
+    "untitled": "Untitled",
+    "sharedFrom": "Shared from PBS",
+    "viewOnly": "View only",
+    "rows": "{count, plural, one {{count} row} other {{count} rows}}",
+    "on": "On {quote}",
+    "textInPage": "text in this page",
+    "comments": "Comments"
+  },
+  "notFound": {
+    "title": "This link no longer works",
+    "body": "Ask the person who shared it for a new one."
+  },
+  "form": {
+    "unavailable": "Form unavailable",
+    "signInToAnswer": "Sign in to answer this form",
+    "signIn": "Sign in",
+    "form": "Form",
+    "access": { "public": "Anyone with the link", "chosen": "Chosen people", "members": "Signed-in members" }
+  },
+  "connect": {
+    "pageTitle": "Connect an app",
+    "notice": {
+      "consent": "This request expired. Start again from the app.",
+      "guest": "Guests can't connect apps.",
+      "off": "The connector is off for this organisation.",
+      "inactive": "Your account can't connect apps.",
+      "client": "This app isn't registered.",
+      "signin": "Sign in to PBS to continue.",
+      "bad": "This request isn't valid."
+    },
+    "signIn": "Sign in",
+    "wants": "<b>{name}</b> wants to connect",
+    "unverified": "Unverified app",
+    "read": "Read pages, tables and rows",
+    "write": "Make changes for me",
+    "cancel": "Cancel",
+    "allow": "Allow"
+  },
+  "unsubscribe": {
+    "title": "Unsubscribe",
+    "done": "You are unsubscribed.",
+    "failed": "This link no longer works.",
+    "digest": "Daily digest",
+    "button": "Unsubscribe from the daily digest"
+  }
+}

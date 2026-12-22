@@ -5,6 +5,9 @@
  * next.config.ts (X-Robots-Tag). A revoked or expired link shows only "This link no longer works".
  */
 import type { Metadata } from "next";
+import { NextIntlClientProvider } from "next-intl";
+import { getTranslations } from "next-intl/server";
+import { areaMessages } from "@/i18n/request";
 import { galleryCover } from "@/lib/page-options";
 import { PublicBody } from "@/components/share/PublicPage";
 import { HeroBox } from "@/components/page-tools/Cover";
@@ -17,7 +20,8 @@ const ROBOTS = { index: false, follow: false, nocache: true, googleBot: { index:
 
 export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
   const data = await loadPublicPage((await params).token);
-  return { title: data ? data.page.title || "Untitled" : "Link not working", robots: ROBOTS, referrer: "no-referrer" };
+  const t = await getTranslations("public.page");
+  return { title: data ? data.page.title || t("untitled") : t("notWorkingTitle"), robots: ROBOTS, referrer: "no-referrer" };
 }
 
 export default async function SharedPage({ params }: { params: Promise<{ token: string }> }) {
@@ -39,20 +43,21 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
   if (!data || !link) notFound();
   await countView(link.id);
   const { page } = data;
+  const t = await getTranslations("public.page");
   const gallery = galleryCover(page.coverUrl);
   // The icon and title, as the editor placed them: on the cover, or below it.
   const hero = page.coverUrl ? page.heroPos : null;
   const identity = (
     <>
       {page.iconEmoji ? <div className="text-page-icon">{page.iconEmoji}</div> : null}
-      <h1 className="text-page-title font-bold text-ink">{page.title || "Untitled"}</h1>
+      <h1 className="text-page-title font-bold text-ink">{page.title || t("untitled")}</h1>
     </>
   );
   return (
     <div className="min-h-dvh bg-canvas text-ink">
       <div className="flex h-10 items-center justify-between gap-4 border-b border-line px-4 text-sm text-ink-3">
-        <span>Shared from PBS</span>
-        <span>View only</span>
+        <span>{t("sharedFrom")}</span>
+        <span>{t("viewOnly")}</span>
       </div>
       {page.coverUrl ? (
         <div
@@ -92,10 +97,12 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
                 ))}
               </tbody>
             </table>
-            <p className="num pt-2 text-sm text-ink-3">{data.table.rows.length === 1 ? "1 row" : `${data.table.rows.length} rows`}</p>
+            <p className="num pt-2 text-sm text-ink-3">{t("rows", { count: data.table.rows.length })}</p>
           </div>
         ) : null}
-        <PublicBody blocks={data.blocks} threads={data.threads} />
+        <NextIntlClientProvider messages={await areaMessages("public")}>
+          <PublicBody blocks={data.blocks} threads={data.threads} />
+        </NextIntlClientProvider>
       </main>
     </div>
   );

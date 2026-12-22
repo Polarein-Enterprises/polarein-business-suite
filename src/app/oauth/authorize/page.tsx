@@ -1,16 +1,31 @@
 import type { Metadata } from "next";
+import { NextIntlClientProvider } from "next-intl";
+import { getTranslations } from "next-intl/server";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import type { ReactNode } from "react";
+import { areaMessages } from "@/i18n/request";
 import { validateAuthorizeParams } from "@/lib/mcp/oauth-params";
 import { redirectMatches } from "@/lib/mcp/redirect";
 import { beginConsent, getClient, mcpResource, oauthOrigin } from "@/server/mcp/oauth";
 import { getSignedInUser, getWorkspace } from "@/server/session";
 import { Consent, Notice } from "./Consent";
 
-export const metadata: Metadata = { title: "Connect an app", robots: { index: false } };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations("public.connect");
+  return { title: t("pageTitle"), robots: { index: false } };
+}
 export const dynamic = "force-dynamic";
 
-export default async function AuthorizePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+/** Outside the app shell: the card's client components get this page's text and no more. */
+export default async function AuthorizePage(props: Props) {
+  const card: ReactNode = await authorizeCard(props);
+  return <NextIntlClientProvider messages={await areaMessages("public")}>{card}</NextIntlClientProvider>;
+}
+
+async function authorizeCard({ searchParams }: Props) {
   const sp = await searchParams;
   const origin = oauthOrigin((await headers()).get("host"));
   if (!origin) return <Notice kind="bad" />;
