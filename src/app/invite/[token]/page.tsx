@@ -4,9 +4,11 @@
  * uses the login page's own form. Headers (no-store, noindex, no-referrer) come from next.config.ts and the metadata.
  */
 import type { Metadata } from "next";
+import { NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { LogoMark } from "@/components/ui/Logo";
+import { areaMessages } from "@/i18n/request";
 import { googleConfig } from "@/lib/auth";
 import { getInvitationLanding } from "@/server/general/invitation-actions";
 import { getSignedInEmail } from "@/server/session";
@@ -62,7 +64,9 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
   if (!email)
     return (
       <Frame title={title} detail={[sender, t("address", { email: landing.email })]}>
-        <LoginForm next={`/invite/${token}`} google={Boolean(googleConfig())} linkToken={null} initialError={null} />
+        <NextIntlClientProvider messages={await areaMessages("login")}>
+          <LoginForm next={`/invite/${token}`} google={Boolean(googleConfig())} linkToken={null} initialError={null} />
+        </NextIntlClientProvider>
       </Frame>
     );
   return (
