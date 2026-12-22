@@ -71,6 +71,48 @@ export function visibleStrings(file: string, source: string): string[] {
   return [...found].sort();
 }
 
+/* What must not be written into a screen (scripts/i18n-check.ts): the same visible attributes, held to JSX. */
+const KEPT_ELEMENTS = new Set(["code", "kbd", "pre", "style", "script"]);
+/** Brands, key names and units read the same in every language. */
+const SAME_IN_EVERY_LANGUAGE =
+  /(https?:\/\/\S*)|\b(\d*(rem|em|px|ms)|STARTTLS|TLS|PBS|Polarein|Business Suite|Google( (Meet|Drive|Docs|Sheets|Slides|Calendar|Workspace))?|Gmail|Zoom|Microsoft( Teams)?|Jitsi|Webex|Slack|Notion|Claude|Anthropic|GitHub|Markdown|LaTeX|Enter|Esc|Escape|Tab|Shift|Ctrl|Alt|Cmd|Space|Backspace|Delete|AM|PM|px|r?em|[kKMG]B|ms|CSV|PDF|HTML|URL|API|ID|AI|QR|MCP)\b/g;
+
+/** Literal words written as JSX text or as a visible attribute, including either side of a condition. */
+export function fixedText(file: string, source: string): string[] {
+  const found = new Set<string>();
+  const add = (s: string) => {
+    const t = tidy(s);
+    if (words(t.replace(/&#?\w+;/g, " ").replace(SAME_IN_EVERY_LANGUAGE, " ").replace(/\{\}/g, " "))) found.add(t);
+  };
+  /** The strings an expression can put on the screen; not what it compares, looks up or passes to a function. */
+  const shown = (e: ts.Expression) => {
+    if (ts.isStringLiteralLike(e)) add(e.text);
+    else if (ts.isTemplateExpression(e)) {
+      add(e.head.text + e.templateSpans.map((s) => `{}${s.literal.text}`).join(""));
+      e.templateSpans.forEach((s) => shown(s.expression));
+    } else if (ts.isConditionalExpression(e)) [e.whenTrue, e.whenFalse].forEach(shown);
+    else if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e)) shown(e.expression);
+    else if (ts.isBinaryExpression(e)) {
+      const op = e.operatorToken.kind;
+      if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.PlusToken) shown(e.left);
+      if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.PlusToken || op === ts.SyntaxKind.AmpersandAmpersandToken) shown(e.right);
+    }
+  };
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxElement(node) && KEPT_ELEMENTS.has(node.openingElement.tagName.getText(sf))) return void visit(node.openingElement);
+    if (ts.isJsxText(node)) add(node.text);
+    else if (ts.isJsxExpression(node) && node.expression && !ts.isJsxAttribute(node.parent)) shown(node.expression);
+    else if (ts.isJsxAttribute(node) && VISIBLE_ATTR.test(node.name.getText(sf)) && node.initializer) {
+      if (ts.isStringLiteral(node.initializer)) add(node.initializer.text);
+      else if (ts.isJsxExpression(node.initializer) && node.initializer.expression) shown(node.initializer.expression);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return [...found];
+}
+
 export function inventory(root = process.cwd()): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const file of ROOTS.flatMap((r) => walk(join(root, r))).map((f) => relative(root, f)).sort()) {

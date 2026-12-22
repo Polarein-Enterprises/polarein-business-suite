@@ -466,6 +466,7 @@
     "name": "Name"
   },
   "bulkAdd": {
+    "copyAmounts": "Copy amounts from each person's last row",
     "title": "Add people as rows",
     "description": "One row per person, titled with their name. Rows that already exist are skipped.",
     "cancel": "Cancel",

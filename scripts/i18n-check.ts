@@ -7,6 +7,7 @@ import { join, relative } from "node:path";
 import { createTranslator } from "next-intl";
 import ts from "typescript";
 import { AREA_NAME, DEFAULT_LOCALE, RICH_TAG } from "../src/i18n/config";
+import { fixedText } from "./i18n-inventory";
 
 type Node = string | { arg: string; kind: string; branches?: Node[][] } | { tag: string; children: Node[] };
 
@@ -267,7 +268,64 @@ function scan(file: string, source: string, used: (pattern: RegExp, missing?: st
   visit(sf);
 }
 
-export function check(root = process.cwd()): string[] {
+/** Stays in English on purpose: a file or a folder (ending in "/"), all of it or one string. An entry that matches nothing is an error. */
+export type Allowed = { file: string; text?: string; reason: string };
+const ALLOWED: Allowed[] = [
+  { file: "src/app/global-error.tsx", text: "Something went wrong.", reason: "the root error screen renders without the language provider" },
+  { file: "src/app/global-error.tsx", text: "Reload", reason: "the root error screen renders without the language provider" },
+  { file: "src/components/database/FormulaEditor.tsx", text: "{Hours} * 2", reason: "an example in the formula language" },
+  { file: "src/components/editor/calc/CalcBlock.tsx", text: "Price * Qty", reason: "an example in the formula language" },
+  { file: "src/components/editor/calc/GraphBlock.tsx", text: "{Price} * {Qty}", reason: "an example in the formula language" },
+  { file: "src/components/editor/calc/GraphBlock.tsx", text: "sequence(1, 10)", reason: "an example in the formula language" },
+  { file: "src/components/editor/calc/GraphBlock.tsx", text: "A * sin(x)", reason: "an example in the formula language" },
+  { file: "src/components/editor/calc/GraphBlock.tsx", text: "map(x, current ^ 2)", reason: "an example in the formula language" },
+  { file: "src/components/editor/calc/GraphBlock.tsx", text: "Graph{} ({})", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/database/cell-registry.tsx", text: "TASK", reason: "an example ID prefix" },
+  { file: "src/components/database/cells.tsx", text: "hh:mm", reason: "the duration format to type" },
+  { file: "src/components/editor/VideoBlocks.tsx", text: "Video", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/VideoBlocks.tsx", text: "Add video", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/blocks/driveFile.tsx", text: "Drive file", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/blocks/driveFolder.tsx", text: "Drive folder", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/blocks/fileBlock.tsx", text: "Add file", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/blocks/linkToPage.tsx", text: "Untitled", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/blocks/meetingLink.tsx", text: "Untitled meeting", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/blocks/reminder.tsx", text: "(reminder)", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/blocks/tableBlock.tsx", text: "Inline table (open in PBS to view)", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/blocks/tableBlock.tsx", text: "Linked database view (open in PBS to view)", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/components/ComponentBlock.tsx", text: "Component", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/components/ComponentBlock.tsx", text: "(open the page in PBS to see it live)", reason: "readable HTML written into exports, search and copy, which stays English" },
+  { file: "src/components/editor/blocks/synced.tsx", text: "#pbs-synced:…", reason: "the shape of a synced block reference" },
+  { file: "src/components/page-tools/PageMenu.tsx", text: "Ag", reason: "a type sample" },
+  { file: "src/components/page/PageView.tsx", text: "Page title", reason: "code and CSS select on this label" },
+  { file: "src/components/page/PageView.tsx", text: "Breadcrumb", reason: "code and CSS select on this label" },
+  { file: "src/components/setup/SetupWizard.tsx", text: "example.com", reason: "an example domain" },
+  // unfinished: another part of the language sweep still owns these. Remove each once it is moved.
+  { file: "src/components/auth/", reason: "unfinished" },
+  { file: "src/components/settings/", reason: "unfinished" },
+  { file: "src/app/login/page.tsx", reason: "unfinished" },
+  { file: "src/app/(app)/settings/[[...section]]/page.tsx", reason: "unfinished" },
+];
+
+/** Words written straight into a screen instead of messages/en (7.8 GP-14). */
+function fixedTextProblems(root: string, allowed: Allowed[]): string[] {
+  const used = new Set<Allowed>();
+  const problems = ["src/components", "src/app"]
+    .flatMap((r) => sources(join(root, r)))
+    .filter((f) => f.endsWith(".tsx"))
+    .sort()
+    .flatMap((path) => {
+      const file = relative(root, path);
+      return fixedText(file, readFileSync(path, "utf8")).flatMap((text) => {
+        const matches = allowed.filter((a) => (a.file.endsWith("/") ? file.startsWith(a.file) : a.file === file) && (a.text === undefined || a.text === text));
+        matches.forEach((a) => used.add(a));
+        return matches.length ? [] : [`${file}: fixed text "${text}": move it to messages/${DEFAULT_LOCALE}`];
+      });
+    });
+  return [...problems, ...allowed.filter((a) => !used.has(a)).map((a) => `allowlist: ${a.file}${a.text === undefined ? "" : ` "${a.text}"`} matches nothing: remove it`)];
+}
+
+/** `allowed` is the list for this repository; a test project passes its own. */
+export function check(root = process.cwd(), allowed: Allowed[] = root === process.cwd() ? ALLOWED : []): string[] {
   const problems: string[] = [];
   const dir = join(root, "messages");
   const languages = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
@@ -319,7 +377,7 @@ export function check(root = process.cwd()): string[] {
     });
   }
   for (const k of unused) problems.push(`${DEFAULT_LOCALE}: ${k} is not used anywhere`);
-  return problems;
+  return [...problems, ...fixedTextProblems(root, allowed)];
 }
 
 if (process.argv[1]?.endsWith("i18n-check.ts")) {

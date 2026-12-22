@@ -174,7 +174,8 @@ function DraftInput({
 }
 
 export function TitleInput({ value, onCommit, mentionRow, ...rest }: { value: string; onCommit: (v: string) => void; slashRow?: string; slashProp?: string; /** The row, where there is no "/" menu (the row peek): who to tell about an "@". */ mentionRow?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
-  return <DraftInput value={value} onCommit={onCommit} placeholder="Untitled" maxLength={500} mention={{ pageId: rest.slashRow ?? mentionRow, field: "title" }} {...rest} />;
+  const t = useTranslations("database.cells");
+  return <DraftInput value={value} onCommit={onCommit} placeholder={t("untitled")} maxLength={500} mention={{ pageId: rest.slashRow ?? mentionRow, field: "title" }} {...rest} />;
 }
 
 /** A link-like text cell (URL, email, phone): the input, plus a button that opens the link. */

@@ -146,3 +146,20 @@ test("the test language is offered and translated outside production only", () =
     env.NODE_ENV = before;
   }
 });
+
+test("fixed text in a component fails; translated text, samples, brands, units and symbols pass", () => {
+  const bad = `export const A = ({ on }) => <div title="Delete page"><p>Hello there</p><input placeholder={on ? "Search" : \`Find \${on}\`} aria-label="Close" />{on && "Saved"}</div>;`;
+  const good = `export const A = ({ t, on, k }) => <div className="Big box" title={t("x")} data-kind="Big"><kbd>Enter</kbd><code>Price * Qty</code>
+    <span aria-label={k === "Page title" ? t("x") : ""}>{t("x")} PBS · Google Drive 12 px, 5 MB ⌘K</span><a href="https://example.com" placeholder="https://">→</a>{on ? "" : null}</div>;`;
+  const files = (source: string) => ({ "messages/en/x.json": { x: "X" }, "src/a.ts": `const t = translator(l, "x"); t("x");`, "src/components/a.tsx": source });
+  const found = check(project(files(bad))).map((p) => /fixed text "(.*)": move/.exec(p)?.[1]).sort();
+  assert.deepEqual(found, ["Close", "Delete page", "Find {}", "Hello there", "Saved", "Search"]);
+  assert.deepEqual(check(project(files(good))), []);
+  // Allowed by name, by file or folder; an entry that matches nothing is an error itself.
+  const root = project(files(`export const A = () => <p>Hello</p>;`));
+  assert.deepEqual(check(root, [{ file: "src/components/a.tsx", text: "Hello", reason: "r" }]), []);
+  assert.deepEqual(check(root, [{ file: "src/components/", reason: "r" }]), []);
+  assert.match(check(root, [{ file: "src/components/", reason: "r" }, { file: "src/components/gone.tsx", reason: "r" }]).join(), /gone\.tsx.*matches nothing/);
+});
+
+test("this repository passes i18n:check", () => assert.deepEqual(check(), []));

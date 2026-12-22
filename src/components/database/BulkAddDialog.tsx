@@ -239,7 +239,7 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
 
           <label className="flex items-center gap-2 text-base text-ink-2">
             <input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} className="size-4 accent-(--accent)" />
-            Copy amounts from each person&apos;s last row
+            {tr("copyAmounts")}
           </label>
 
           <p role="status" aria-live="polite" className={cx("text-sm", error ? "text-danger-ink" : "text-ink-3")}>
