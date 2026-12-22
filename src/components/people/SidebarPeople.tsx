@@ -1,6 +1,7 @@
 "use client";
 
 /* Sidebar "People" row: links to /people, and its chevron shows the org's people as name rows, to drag onto any sidebar teamspace header. Remembers if it's collapsed. */
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -12,6 +13,7 @@ import { MemberList, type MemberListPerson, type MemberListTeamspace } from "./M
 const KEY = "pbs.sidebar.people";
 
 export function SidebarPeople({ people, teamspaces }: { people: MemberListPerson[]; teamspaces: MemberListTeamspace[] }) {
+  const t = useTranslations("workspaceTools.people");
   const [open, setOpen] = useState(true);
   const active = usePathname() === "/people";
   useEffect(() => setOpen(localStorage.getItem(KEY) !== "closed"), []);
@@ -23,7 +25,7 @@ export function SidebarPeople({ people, teamspaces }: { people: MemberListPerson
         <button
           type="button"
           aria-expanded={open}
-          aria-label={open ? "Hide people list" : "Show people list"}
+          aria-label={open ? t("hideList") : t("showList")}
           onClick={() => {
             localStorage.setItem(KEY, open ? "closed" : "open");
             setOpen(!open);
@@ -36,10 +38,10 @@ export function SidebarPeople({ people, teamspaces }: { people: MemberListPerson
           <span className="sb-ico">
             <IconUsers size={18} />
           </span>
-          <span className="sb-label">People</span>
+          <span className="sb-label">{t("label")}</span>
         </Link>
       </div>
-      {open ? <MemberList compact people={people} teamspaces={teamspaces} label="People" /> : null}
+      {open ? <MemberList compact people={people} teamspaces={teamspaces} label={t("label")} /> : null}
     </div>
   );
 }

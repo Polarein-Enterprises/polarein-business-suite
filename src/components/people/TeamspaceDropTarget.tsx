@@ -5,6 +5,7 @@
  * people dragged from a MemberList join it, a page dragged from a page row or a page link moves to its top level.
  * Other drags pass it by (the shared DndProvider only offers a target the kinds it accepts).
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { addTeamspaceMembers, movePage } from "@/server/actions";
 import { cx } from "@/components/ui/cx";
@@ -13,16 +14,17 @@ import { addedMessage } from "@/lib/people-selection";
 
 /** Adds people to a teamspace and keeps a short status line ("Added 3 people to Vareeka") for a few seconds. */
 export function useAddPeople() {
+  const t = useTranslations("workspaceTools.people");
   const [status, setStatus] = useState("");
   const [pending, start] = useTransition();
   useEffect(() => {
     if (!status) return;
-    const t = setTimeout(() => setStatus(""), 4000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setStatus(""), 4000);
+    return () => clearTimeout(timer);
   }, [status]);
   const add = (teamspaceId: string, name: string, userIds: string[]) =>
     start(async () => {
-      if (!userIds.length) return setStatus("Inactive people can't be added");
+      if (!userIds.length) return setStatus(t("inactiveNotAdded"));
       const r = await addTeamspaceMembers(teamspaceId, userIds);
       setStatus(r.ok ? addedMessage(r.data, userIds.length, name) : r.error);
     });
@@ -48,6 +50,7 @@ export function TeamspaceDropTarget({
   className?: string;
   children: ReactNode;
 }) {
+  const t = useTranslations("workspaceTools.people");
   const { status, add, setStatus, start } = useAddPeople();
   const accepts: DragKind[] = [...(teamspaceId ? (["people"] as const) : []), ...(pages ? (["page"] as const) : [])];
   const { setNodeRef, isOver } = useDropTarget({
@@ -61,7 +64,7 @@ export function TeamspaceDropTarget({
       if (!page) return;
       start(async () => {
         const r = await movePage({ pageId: page.id, parentId: null, teamspaceId });
-        setStatus(r.ok ? `Moved ${page.title || "Untitled"} to ${name}` : r.error);
+        setStatus(r.ok ? t("moved", { title: page.title || t("untitled"), name }) : r.error);
       });
     },
   });

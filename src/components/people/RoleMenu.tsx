@@ -4,11 +4,12 @@
  * A member's teamspace role as a quiet badge. For owners it opens a menu of the four roles, each with its one-line
  * meaning; the menu stays open while saving and shows the server's refusal (e.g. the last owner) in place.
  */
+import { useTranslations } from "next-intl";
 import { DropdownMenu as DM } from "radix-ui";
 import { useState, useTransition } from "react";
 import { IconCheck, IconChevronDown } from "@/components/ui/icons";
 import { chevTrigger, cx } from "@/components/ui/cx";
-import { ROLE_HINT, ROLE_LABEL, TEAMSPACE_ROLES, type TeamspaceRole } from "@/lib/teamspace-roles";
+import { TEAMSPACE_ROLES, type TeamspaceRole } from "@/lib/teamspace-roles";
 import { setTeamspaceMember } from "@/server/member-actions";
 
 /** Presses inside the menu or on its badge never reach the row underneath (drag sensors, selection). */
@@ -31,10 +32,11 @@ export function RoleMenu({
   onChanged?: () => void;
   className?: string;
 }) {
+  const t = useTranslations("workspaceTools.people");
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
-  if (!editable) return <span className={cx(badge, className)}>{ROLE_LABEL[role]}</span>;
+  if (!editable) return <span className={cx(badge, className)}>{t(`role.${role}`)}</span>;
 
   const pick = (next: TeamspaceRole) =>
     start(async () => {
@@ -54,8 +56,8 @@ export function RoleMenu({
       }}
     >
       <DM.Trigger asChild {...stop}>
-        <button type="button" aria-label={`Role: ${ROLE_LABEL[role]}. Change role`} className={cx(badge, chevTrigger, "transition-colors hover:bg-active hover:text-ink aria-expanded:bg-active", className)}>
-          {ROLE_LABEL[role]}
+        <button type="button" aria-label={t("changeRole", { role: t(`role.${role}`) })} className={cx(badge, chevTrigger, "transition-colors hover:bg-active hover:text-ink aria-expanded:bg-active", className)}>
+          {t(`role.${role}`)}
           <IconChevronDown size={16} className="shrink-0" />
         </button>
       </DM.Trigger>
@@ -73,8 +75,8 @@ export function RoleMenu({
             >
               <span className="flex w-4 shrink-0 justify-center pt-0.5 text-accent-text">{r === role ? <IconCheck size={14} /> : null}</span>
               <span className="flex flex-col">
-                <span className={cx("text-sm", r === role && "font-medium text-ink")}>{ROLE_LABEL[r]}</span>
-                <span className="text-sm text-ink-3">{ROLE_HINT[r]}</span>
+                <span className={cx("text-sm", r === role && "font-medium text-ink")}>{t(`role.${r}`)}</span>
+                <span className="text-sm text-ink-3">{t(`roleHint.${r}`)}</span>
               </span>
             </DM.Item>
           ))}
