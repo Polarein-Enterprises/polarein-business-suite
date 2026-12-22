@@ -1,7 +1,7 @@
 "use client";
 
 /* Edit-property options of the "more" column types, wired into cell-registry's CONFIG. */
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import { CURRENCIES, currencyName } from "@/lib/number-format";
 import { approvalConfig, barcodeConfig, currencyConfig, EXPIRY_CHOICES, progressConfig, RATING_ICONS, ratingConfig, slaConfig, TARGET_UNITS, verificationConfig } from "@/lib/props/more";
@@ -44,13 +44,14 @@ export const MORE_CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => Rea
     );
   },
   currency: function CurrencyConfig({ config, set }) {
+    const language = useLocale();
     const t = useTranslations("database.moreConfig");
     const tf = useTranslations("database.format");
     const c = currencyConfig(config);
     const put = (patch: Partial<typeof c>) => set({ ...config, currency: { ...c, ...patch } });
     return (
       <>
-        <Row label={t("currency")}>{(id) => <Select id={id} value={c.code} onChange={(code) => put({ code })} options={CURRENCIES.map((x): [string, string] => [x, `${x} · ${currencyName(x)}`])} />}</Row>
+        <Row label={t("currency")}>{(id) => <Select id={id} value={c.code} onChange={(code) => put({ code })} options={CURRENCIES.map((x): [string, string] => [x, `${x} · ${currencyName(x, language)}`])} />}</Row>
         <div className="pl-[132px]">
           <Check label={t("perCell")} checked={c.perCell} onChange={(perCell) => put({ perCell })} />
         </div>

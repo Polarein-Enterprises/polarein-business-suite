@@ -18,7 +18,7 @@ import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { IconArrowUpRight, IconLink } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
-import { clampPreviewHeight, googleConnectUrl, defaultPreviewHeight, PREVIEW_HEIGHT, PREVIEW_LABEL, type DriveCard } from "@/lib/drive";
+import { clampPreviewHeight, googleConnectUrl, defaultPreviewHeight, PREVIEW_HEIGHT, type DriveCard } from "@/lib/drive";
 import { previewUrl } from "@/server/drive-preview-actions";
 import { attachLinkHere, linkDriveFile, requestAccess, resolveLinks } from "@/server/drive-actions";
 import type { DriveResult } from "@/server/google/drive-action";
@@ -120,6 +120,7 @@ const act = "max-[767px]:h-11";
 
 export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: string; pageId: string | null; className?: string; canEdit?: boolean }) {
   const t = useTranslations("drive.card");
+  const tKind = useTranslations("labels.drivePreview");
   const loc = useUserLocale();
   const api = useContext(DriveApiContext);
   const { card, missing, again } = useDriveCard(linkId, pageId, canEdit);
@@ -159,7 +160,7 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
 
   if (card.state === "open" && card.open) {
     const o = card.open;
-    const meta = [PREVIEW_LABEL[o.previewKind], bytes(o.sizeBytes), o.modifiedAt ? t("edited", { date: formatDate(o.modifiedAt, loc, browserToday()) }) : ""].filter(Boolean).join(" · ");
+    const meta = [tKind(o.previewKind), bytes(o.sizeBytes), o.modifiedAt ? t("edited", { date: formatDate(o.modifiedAt, loc, browserToday()) }) : ""].filter(Boolean).join(" · ");
     return (
       <div className={cx(shell, className)}>
         <Name />

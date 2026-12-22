@@ -20,7 +20,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { IconChevronRight, IconPlus, IconRefresh, IconSearch } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { FileIcon, FolderIcon } from "./drive-icons";
-import { googleConnectUrl, PREVIEW_LABEL, previewKindOf, type DriveItem, type DriveListing, type DriveRoots } from "@/lib/drive";
+import { googleConnectUrl, previewKindOf, type DriveItem, type DriveListing, type DriveRoots } from "@/lib/drive";
 import { pickerAncestors, pickerChose, pickerFolder, pickerNewFolder, pickerRoots, pickerSearch } from "@/server/drive-actions";
 import type { DriveResult } from "@/server/google/drive-action";
 import { resolveDefaultFolder } from "@/server/drive-folder-actions";
@@ -50,6 +50,7 @@ const SORT_KEY = "pbs.drive.sort";
 /** One file or folder row: open a folder by clicking it, "Select" when the mode allows picking it. */
 export function DriveRow({ it, mode, onOpen, onSelect }: { it: DriveItem; mode: Mode; onOpen: (it: DriveItem) => void; onSelect: (it: DriveItem) => void }) {
   const t = useTranslations("drive.picker");
+  const tKind = useTranslations("labels.drivePreview");
   const loc = useUserLocale();
   const selectable = !it.unavailable && ((mode === "folder" && it.isFolder) || (mode !== "folder" && !it.isFolder));
   return (
@@ -58,7 +59,7 @@ export function DriveRow({ it, mode, onOpen, onSelect }: { it: DriveItem; mode: 
         {it.isFolder ? <FolderIcon /> : <FileIcon />}
         <span className="min-w-0 flex-1 truncate text-sm text-ink">{it.name}</span>
         {it.shortcut ? <span className="text-xs text-ink-3">{t("shortcut")}</span> : null}
-        <span className="w-20 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.isFolder ? "" : PREVIEW_LABEL[previewKindOf(it.mimeType)]}</span>
+        <span className="w-20 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.isFolder ? "" : tKind(previewKindOf(it.mimeType))}</span>
         <span className="w-24 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.modifiedAt ? formatDate(it.modifiedAt, loc, browserToday()) : ""}</span>
       </button>
       {selectable && !(mode === "any" && it.isFolder) ? (

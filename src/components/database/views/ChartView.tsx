@@ -6,6 +6,7 @@
  * calculations computed on the server (src/server/views.ts + src/lib/views/charts.ts).
  */
 import { useTranslations } from "next-intl";
+import { groupLabel } from "./labels";
 import { Popover as RP } from "radix-ui";
 import { useMemo } from "react";
 import { Bars, Columns } from "@/components/charts/Bars";
@@ -41,7 +42,12 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
     [numFmt, chart.y.fn],
   );
 
-  const { groups, total, sum } = useMemo(() => extractChartGroups(state.data, spec, state.props), [state.data, spec, state.props]);
+  // Headings in the language files' words; the groups' own labels stay English (src/lib/views/apply.ts).
+  const { groups, total, sum } = useMemo(() => {
+    const res = extractChartGroups(state.data, spec, state.props);
+    const raw = new Map(state.data.groups.map((g) => [g.key, g]));
+    return { ...res, groups: res.groups.map((g) => ({ ...g, label: raw.get(g.key)?.label ? groupLabel(t, raw.get(g.key)!, xProp, chart.x?.bucket) : t("group.noValue") })) };
+  }, [state.data, spec, state.props]); // eslint-disable-line react-hooks/exhaustive-deps
   const setChart = (patch: Partial<ChartConfig>) => setSpec({ chart: { ...chart, ...patch } });
   const numericProps = state.props.filter((p) => kindOf(p) === "number");
   const needProp = chart.y.fn !== "count_all";

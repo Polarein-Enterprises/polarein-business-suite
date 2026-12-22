@@ -185,7 +185,8 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
   }, [props, related, prop.id, text]);
   const needle = q.trim().toLowerCase();
   // A search finds names first (fields, functions, groups), then words in the one-line help.
-  const byName = needle ? entries.filter((e) => `${e.label} ${e.group ?? ""} ${e.section}`.toLowerCase().includes(needle)) : [];
+  const drawn = (e: Entry) => `${tr(`section.${SECTION_KEY[e.section]}`)} ${e.section === "Examples" ? tr(`example.${EXAMPLE_KEY[e.label]}`) : ""}`;
+  const byName = needle ? entries.filter((e) => [`${e.label} ${e.group ?? ""} ${e.section}`, drawn(e)].some((s) => s.toLowerCase().includes(needle))) : [];
   const listed = needle ? [...byName, ...entries.filter((e) => !byName.includes(e) && (e.help ?? "").toLowerCase().includes(needle))] : entries.filter((e) => e.section === group);
   const pickAt = Math.min(pick, Math.max(listed.length - 1, 0));
   const use = (e: Entry) => insertText(e.insert, e.replace);

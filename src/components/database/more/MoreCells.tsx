@@ -11,8 +11,8 @@ import { Popover as RP } from "radix-ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { COLOR_VAR, formatTimestamp, TAG_BG, TAG_INK, type AnyProp, type AnyRow } from "@/lib/props/registry";
 import {
-  approvalConfig, approvalState, barcodeConfig, code39Bars, currencyConfig, currencyParts, formatCurrency, formatTime, historyOfRow, historyText, isTime, inkOn, mapsUrl, parseCurrency, placeText,
-  progressConfig, progressOf, ratingConfig, slaConfig, slaElapsed, slaState, spanText, STATE_OPTIONS, verificationConfig, verifyExpiry, verifyState, cleanHex, cleanIcon, type MoreType,
+  approvalConfig, approvalState, barcodeConfig, code39Bars, currencyConfig, currencyParts, formatCurrency, formatTime, historyOfRow, isTime, inkOn, mapsUrl, parseCurrency, placeText,
+  progressConfig, progressOf, ratingConfig, slaConfig, slaElapsed, slaState, STATE_OPTIONS, verificationConfig, verifyExpiry, verifyState, cleanHex, cleanIcon, type MoreType,
 } from "@/lib/props/more";
 import { CURRENCIES } from "@/lib/number-format";
 import { qrMatrix } from "@/lib/qr";
@@ -413,9 +413,22 @@ function ApprovalCell({ prop, value, label, onChange, people, row }: Props) {
 
 /* ---------- age / SLA and status history ---------- */
 
+/** src/lib/props/more.ts spanText, in the language files' words. */
+function useSpanText() {
+  const t = useTranslations("labels.span");
+  return (min: number) => {
+    const m = Math.max(0, Math.round(min));
+    if (m < 60) return t("m", { m });
+    if (m < 1440) return m % 60 ? t("hm", { h: Math.floor(m / 60), m: m % 60 }) : t("h", { h: m / 60 });
+    const d = Math.floor(m / 1440);
+    const h = Math.floor((m % 1440) / 60);
+    return h ? t("dh", { d, h }) : t("d", { d });
+  };
+}
 const SLA_ICON_COLOR = { "on-track": "var(--tag-green-ink)", "at-risk": "var(--tag-amber-ink)", breached: "var(--tag-red-ink)" } as const;
 export function SlaDisplay({ row, prop }: { row?: AnyRow; prop: AnyProp }) {
   const t = useTranslations("database.more");
+  const spanText = useSpanText();
   const cfg = slaConfig(prop.config);
   const elapsed = row ? slaElapsed(row, cfg) : null;
   const s = slaState(cfg, elapsed);
@@ -430,11 +443,12 @@ export function SlaDisplay({ row, prop }: { row?: AnyRow; prop: AnyProp }) {
 }
 function HistoryDisplay({ row, prop }: { row?: AnyRow; prop: AnyProp }) {
   const t = useTranslations("database.more");
+  const spanText = useSpanText();
   const h = row ? historyOfRow(row, prop.id) : null;
   if (!h) return <span className="flex h-9 items-center px-2 text-ink-4">—</span>;
   const parts = Object.entries(h.per).filter(([, ms]) => ms >= 60_000);
   return (
-    <span className="flex h-9 min-w-0 items-center gap-1.5 overflow-hidden px-2" title={historyText(h)}>
+    <span className="flex h-9 min-w-0 items-center gap-1.5 overflow-hidden px-2" title={[`${spanText(h.total / 60_000)} ${h.done ? t("cycle") : t("soFar")}`, ...(parts.length ? [parts.map(([id, ms]) => `${h.names?.[id] || t("removed")} ${spanText(ms / 60_000)}`).join(", ")] : [])].join(" · ")}>
       <span className="num shrink-0 font-medium text-ink">{spanText(h.total / 60_000)}</span>
       <span className="shrink-0 text-xs text-ink-3">{h.done ? t("cycle") : t("soFar")}</span>
       {parts.map(([id, ms]) => (

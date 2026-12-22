@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/Switch";
 import { IconAtRisk } from "@/components/ui/icons";
 import type { NewItemDraft } from "@/lib/calendar/contracts";
 import { newRequestId, wallTime } from "@/lib/calendar/event-body";
-import { REPEAT_LABEL, REPEATS, type Repeat } from "@/lib/calendar/repeat";
+import { REPEATS, type Repeat } from "@/lib/calendar/repeat";
 import { zonedToUtc } from "@/lib/reminders";
 import { createCalendarEvent, findCalendarFreeSlots, getCalendarEvent, getCalendarEventDefaults, getCalendarFreeBusy, updateCalendarEvent } from "@/server/calendar-event-actions";
 import type { EventView } from "@/server/calendar/events";
@@ -60,6 +60,7 @@ export function EventForm({ mode, timeZone, onSaved }: { mode: FormMode; timeZon
   const edit = mode.kind === "edit" ? mode.event : null;
   const t = useTranslations("calendar.eventDialog");
   const tCommon = useTranslations("calendar.common");
+  const tRepeat = useTranslations("labels.repeat");
   const loc = useCalendarLocale();
   const tz = timeZone; // the person's zone; the event keeps its own zone name in Google
   const requestId = useMemo(() => newRequestId(), []);
@@ -245,7 +246,7 @@ export function EventForm({ mode, timeZone, onSaved }: { mode: FormMode; timeZon
           <Field label={t("repeat")}>
             {(p) => (
               <select {...p} value={repeat} onChange={(e) => setRepeat(e.target.value as Repeat)} className={selectClass}>
-                {REPEATS.map((r) => <option key={r} value={r}>{REPEAT_LABEL[r]}</option>)}
+                {REPEATS.map((r) => <option key={r} value={r}>{tRepeat(r)}</option>)}
               </select>
             )}
           </Field>

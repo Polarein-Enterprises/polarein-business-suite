@@ -4,14 +4,14 @@
  * Cell UI registry (workspace-plan §3.2): per type, how a value shows, how it's edited, and the type's options in
  * the property editor. A new type is one entry here and one in src/lib/props/registry.ts.
  */
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { CalcFn, NumberFormat, Prop, PropConfig, PropType } from "@/lib/props/types";
 import { ALL_TYPES, DATE_DEFAULT, OPTION_COLORS, rollupFn, rollupFnsFor, type AnyProp } from "@/lib/props/registry";
 import type { FilterGroup } from "@/lib/views/spec";
 import { CURRENCIES, currencyName, formatNumber } from "@/lib/number-format";
 import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation-actions";
-import { KIND_LABEL, OBJECT_KINDS } from "@/lib/object-links";
+import { OBJECT_KINDS } from "@/lib/object-links";
 import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { useRouter } from "next/navigation";
@@ -71,6 +71,7 @@ export function NumberFormatEditor({ value, onChange }: { value: NumberFormat | 
   const f: NumberFormat = value ?? { kind: "number" };
   const set = (patch: Partial<NumberFormat>) => onChange({ ...f, ...patch });
   const t = useTranslations("database.registry");
+  const language = useLocale();
   const tf = useTranslations("database.format");
   const colorOptions = useColorOptions();
   return (
@@ -91,7 +92,7 @@ export function NumberFormatEditor({ value, onChange }: { value: NumberFormat | 
         )}
       </Row>
       {f.kind === "currency" ? (
-        <Row label={t("currency")}>{(id) => <Select id={id} value={f.currency ?? "INR"} onChange={(currency) => set({ currency })} options={CURRENCIES.map((c): [string, string] => [c, `${c} · ${currencyName(c)}`])} />}</Row>
+        <Row label={t("currency")}>{(id) => <Select id={id} value={f.currency ?? "INR"} onChange={(currency) => set({ currency })} options={CURRENCIES.map((c): [string, string] => [c, `${c} · ${currencyName(c, language)}`])} />}</Row>
       ) : null}
       {f.kind !== "number" ? (
         <Row label={t("grouping")}>
@@ -222,6 +223,7 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
   const [delErr, setDelErr] = useState<string | null>(null);
   const [delSure, setDelSure] = useState(false);
   const t = useTranslations("database.registry");
+    const tKind = useTranslations("labels.objectKind");
   const removeBoth = async (confirmed: boolean) => {
     const r = await deleteProp(prop.id, confirmed);
     if (r.ok) return router.refresh();
@@ -263,7 +265,7 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
             return (
               <Check
                 key={k}
-                label={KIND_LABEL[k]}
+                label={tKind(k)}
                 checked={on}
                 onChange={(want) => {
                   const kinds = want ? OBJECT_KINDS.filter((x) => x === k || config.links!.kinds.includes(x)) : config.links!.kinds.filter((x) => x !== k);
@@ -471,10 +473,11 @@ const CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => ReactNode>> = {
   },
   subtable: function SubtableConfig({ config, set }) {
     const t = useTranslations("database.registry");
+    const tl = useTranslations("labels.subtable");
     return (
     <>
       <Row label={t("rowTable")}>
-        {(id) => <Select id={id} value={templateOf({ config })} onChange={(template) => set({ ...config, subtable: { template } })} options={(Object.keys(SUBTABLE_TEMPLATES) as SubtableTemplate[]).map((k): [SubtableTemplate, string] => [k, `${SUBTABLE_TEMPLATES[k].label} (${SUBTABLE_TEMPLATES[k].hint})`])} />}
+        {(id) => <Select id={id} value={templateOf({ config })} onChange={(template) => set({ ...config, subtable: { template } })} options={(Object.keys(SUBTABLE_TEMPLATES) as SubtableTemplate[]).map((k): [SubtableTemplate, string] => [k, tl("option", { label: tl(`${k}.label`), hint: tl(`${k}.hint`) })])} />}
       </Row>
       <p className="text-sm text-ink-3">{t("rowTableHelp")}</p>
     </>

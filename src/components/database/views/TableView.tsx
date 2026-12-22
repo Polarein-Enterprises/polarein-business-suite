@@ -37,7 +37,7 @@ import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconClose, IconCopy, IconDownload, IconEyeOff, IconFilter, IconLink, IconLock, IconMeetings, IconMenu, IconNumber, IconPencil, IconPlus, IconRefresh, IconSort, IconTable, IconText, IconTrash } from "@/components/ui/icons";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate } from "@/lib/format";
-import { convertColumn, TYPE_LABEL } from "@/lib/db-props";
+import { convertColumn } from "@/lib/db-props";
 import { explainError, parseTSV, planPaste, toTSV, type LinkWrite } from "@/lib/grid-clipboard";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { COLOR_VAR, REGISTRY, textOf, valueOf } from "@/lib/props/registry";
@@ -154,6 +154,7 @@ const STEP = 8;
 export function TableView(view: ViewProps) {
   const { databaseId, spec, setSpec, state, act, mapRow, mapProp, people, readOnly: ro, dbLocked = false, specReadOnly, commentCounts, meetingOrigins = {}, newRow, adding, loadMore } = view;
   const t = useTranslations("databaseViews");
+  const tType = useTranslations("database.propType");
   const loc = useUserLocale();
   // The primary column names the rows (src/lib/title.ts). A table view may hide it or pin it first; the Open button sits on the chosen or first visible column.
   const primary = primaryOf(state.props);
@@ -976,7 +977,7 @@ export function TableView(view: ViewProps) {
     const r = await changePropType(p.id, type as never, confirmed === true);
     if (!r.ok) return say(r.error);
     const undo = (r.data as { undo?: Parameters<typeof restoreTitleColumn>[1] } | undefined)?.undo;
-    say(t("table.titleNowType", { type: type === "text" ? "Text" : TYPE_LABEL[type] }), undo ? () => void restoreTitleColumn(p.id, undo).then((x) => !x.ok && say(x.error)) : undefined);
+    say(t("table.titleNowType", { type: tType(type) }), undo ? () => void restoreTitleColumn(p.id, undo).then((x) => !x.ok && say(x.error)) : undefined);
   };
   // The gear's "Title settings" asks the table to open its dialog.
   useEffect(() => {
@@ -1424,6 +1425,7 @@ function ColumnMenu({
   onHide?: () => void;
 }) {
   const t = useTranslations("databaseViews");
+  const tType = useTranslations("database.propType");
   const [open, setOpen] = useState(false);
   const cancelled = useRef(false);
   const [name, setName] = useState(prop.name);
@@ -1542,7 +1544,7 @@ function ColumnMenu({
                     current={prop.type}
                     onPick={(type) => {
                       if (type !== prop.type) {
-                        withImpactCheck("changeColumnType", t("table.typeAffects", { name: prop.name, type: TYPE_LABEL[type] }), (confirmed) => onType(type, confirmed));
+                        withImpactCheck("changeColumnType", t("table.typeAffects", { name: prop.name, type: tType(type) }), (confirmed) => onType(type, confirmed));
                       }
                       setOpen(false);
                     }}
@@ -1613,7 +1615,7 @@ function ColumnMenu({
                       titleCandidates.map((c) => (
                         <button key={c.id} type="button" className={typeItem} onClick={() => (setOpen(false), onSetTitle(c))}>
                           <span className="truncate">{c.name}</span>
-                          <span className="ml-auto text-xs text-ink-3">{TYPE_LABEL[c.type]}</span>
+                          <span className="ml-auto text-xs text-ink-3">{tType(c.type)}</span>
                         </button>
                       ))
                     ) : (

@@ -1,0 +1,65 @@
+{
+  "objectKind": {
+    "page": "Pages",
+    "table": "Tables",
+    "row": "Rows",
+    "dashboard": "Dashboards",
+    "meeting": "Meetings",
+    "teamspace": "Teamspaces",
+    "person": "People"
+  },
+  "span": {
+    "m": "{m}m",
+    "h": "{h}h",
+    "hm": "{h}h {m}m",
+    "d": "{d}d",
+    "dh": "{d}d {h}h"
+  },
+  "reminder": {
+    "day0": "On day of event (9:00 AM)",
+    "day1440": "1 day before (9:00 AM)",
+    "day2880": "2 days before (9:00 AM)",
+    "day10080": "1 week before (9:00 AM)",
+    "at0": "At time of event",
+    "at5": "5 minutes before",
+    "at15": "15 minutes before",
+    "at60": "1 hour before",
+    "at1440": "1 day before",
+    "at2880": "2 days before"
+  },
+  "repeat": {
+    "none": "Does not repeat",
+    "day": "Every day",
+    "weekday": "Every weekday",
+    "week": "Every week on this day",
+    "month": "Every month on this date"
+  },
+  "drivePreview": {
+    "doc": "Doc",
+    "sheet": "Sheet",
+    "slides": "Slides",
+    "form": "Form",
+    "image": "Image",
+    "pdf": "PDF",
+    "video": "Video",
+    "audio": "Audio",
+    "office": "Office file",
+    "folder": "Folder",
+    "other": "File"
+  },
+  "subtable": {
+    "option": "{label} ({hint})",
+    "checklist": {
+      "label": "Checklist",
+      "hint": "Name and Done"
+    },
+    "tasks": {
+      "label": "Tasks",
+      "hint": "Name and Status"
+    },
+    "list": {
+      "label": "List",
+      "hint": "Name and Notes"
+    }
+  }
+}

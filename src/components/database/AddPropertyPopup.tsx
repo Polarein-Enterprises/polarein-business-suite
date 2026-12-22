@@ -36,7 +36,7 @@ const GROUPS: { title: string; types: PropType[] }[] = [
 ];
 /** The English name: what a search matches and what a new column is saved as. */
 const labelOf = (t: PropType) => (t === DEPENDENCY ? "Dependency" : TYPE_LABEL[t]);
-/** Words that find a type besides its name. */
+/** Words that find a type besides its name (in English, or as drawn). */
 const SYNONYMS: Partial<Record<string, string>> = {
   text: "string words note description", number: "amount percent integer decimal numeric", select: "tag dropdown category choice option label",
   multi_select: "tag tags labels multiple categories", status: "state progress stage todo done", date: "time day deadline due calendar when", person: "user people member assignee owner who",
@@ -54,14 +54,14 @@ const SYNONYMS: Partial<Record<string, string>> = {
 const NEEDS_SETUP = new Set<PropType>(["number", "select", "multi_select", "status", "relation", "rollup", "formula", "button", "subtable", "currency", "approval", "sla", "status_history"]);
 
 /** Types that fit a search, best tier only: name starts with it, name contains it, then synonyms (every word must appear). */
-function search(types: PropType[], q: string): PropType[] {
+function search(types: PropType[], q: string, drawn: (t: PropType) => string): PropType[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return types;
-  const label = (t: PropType) => labelOf(t).toLowerCase();
+  const names = (t: PropType) => [labelOf(t).toLowerCase(), drawn(t).toLowerCase()];
   const tiers = [
-    types.filter((t) => label(t).startsWith(q.trim().toLowerCase())),
-    types.filter((t) => words.every((w) => label(t).includes(w))),
-    types.filter((t) => words.every((w) => `${label(t)} ${SYNONYMS[t] ?? ""}`.toLowerCase().includes(w))),
+    types.filter((t) => names(t).some((n) => n.startsWith(q.trim().toLowerCase()))),
+    types.filter((t) => names(t).some((n) => words.every((w) => n.includes(w)))),
+    types.filter((t) => words.every((w) => `${names(t).join(" ")} ${SYNONYMS[t] ?? ""}`.toLowerCase().includes(w))),
   ];
   return tiers.find((x) => x.length) ?? [];
 }
@@ -186,9 +186,10 @@ export function AddColumn({ onAdd, label, props }: { onAdd: (name: string, type:
   const [q, setQ] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
   const tr = useTranslations("database.addProperty");
+  const tt = useTranslations("database.propType");
   const anchor = useRef<HTMLDivElement>(null);
   const naming = useRef(false); // the new property's name menu is opening: closing this popup mustn't steal the focus back
-  const list = search(flat, q);
+  const list = search(flat, q, (t) => (t === DEPENDENCY ? tr("dependency") : tt(t)));
   const close = () => (setOpen(false), setName(""), setQ(""));
   const pick = (t: PropType) => {
     const typed = name.trim();

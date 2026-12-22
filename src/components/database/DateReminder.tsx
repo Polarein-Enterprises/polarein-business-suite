@@ -17,6 +17,7 @@ export function DateReminder({ rowId, propId, timed, hasDate }: { rowId: string;
   const [offset, setOffset] = useState<number | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const t = useTranslations("database.reminder");
+  const tl = useTranslations("labels.reminder");
   useEffect(() => {
     getDateReminder(rowId, propId).then(setOffset, () => setOffset(null));
   }, [rowId, propId]);
@@ -34,7 +35,7 @@ export function DateReminder({ rowId, propId, timed, hasDate }: { rowId: string;
         <option value="">{t("none")}</option>
         {DATE_OFFSETS.filter((o) => o.timed === timed).map((o) => (
           <option key={o.min} value={o.min}>
-            {o.label}
+            {tl(`${o.timed ? "at" : "day"}${o.min}`)}
           </option>
         ))}
       </select>

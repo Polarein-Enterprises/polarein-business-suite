@@ -11,7 +11,7 @@ import { Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { Fragment, Suspense, lazy, useEffect, useRef, useState, useTransition } from "react";
 import { createLinkedRow, searchLinkObjects, searchRelationTargets, setRelationLinks } from "@/server/relation-actions";
-import { KIND_LABEL, OBJECT_KINDS, objectHref, parseKinds, type ObjectKind } from "@/lib/object-links";
+import { OBJECT_KINDS, objectHref, parseKinds, type ObjectKind } from "@/lib/object-links";
 import type { LinkItem } from "@/server/relations";
 import type { AnyProp } from "@/lib/props/registry";
 import { cx } from "@/components/ui/cx";
@@ -146,6 +146,7 @@ export function RelationCell({
   const toast = useUndo(6000);
   const back = useGridReturn();
   const tr = useTranslations("database.relation");
+  const tKind = useTranslations("labels.objectKind");
 
   useEffect(() => setDraft(null), [value]);
   const current = draft ?? normalizeLinks(value);
@@ -293,7 +294,7 @@ export function RelationCell({
             <div className="mb-1 flex flex-wrap gap-1 px-1">
               {[null, ...anyKinds].map((k) => (
                 <button key={k ?? "all"} type="button" aria-pressed={kindFilter === k} onClick={() => setKindFilter(k)} className={cx("h-6 rounded-full px-2 text-xs outline-none transition-colors", kindFilter === k ? "bg-active text-ink" : "text-ink-3 hover:bg-hover hover:text-ink")}>
-                  {k ? KIND_LABEL[k] : tr("all")}
+                  {k ? tKind(k) : tr("all")}
                 </button>
               ))}
             </div>
@@ -308,7 +309,7 @@ export function RelationCell({
               const head = anyKinds && !on && opt.kind && (i === 0 || ordered[i - 1].kind !== opt.kind || selectedIds.has(ordered[i - 1].id));
               return (
                 <Fragment key={opt.id}>
-                {head ? <p className="px-2 pt-1.5 pb-0.5 text-xs font-medium text-ink-3">{KIND_LABEL[opt.kind!]}</p> : null}
+                {head ? <p className="px-2 pt-1.5 pb-0.5 text-xs font-medium text-ink-3">{tKind(opt.kind!)}</p> : null}
                 <button
                   type="button"
                   aria-pressed={on}
