@@ -333,6 +333,7 @@
     "workspace_export_downloaded": "Downloaded the full export",
     "workspace_export_expired": "A full export expired",
     "setup_claimed": "Claimed the server as its first owner",
+    "member_joined_open": "Joined by open sign-in",
     "setup_completed": "Finished server setup",
     "setup_token_reset": "Made a new setup token",
     "auth_emergency_link": "Made an emergency sign-in link",

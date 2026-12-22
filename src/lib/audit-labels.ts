@@ -84,6 +84,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "workspace.export_downloaded": "Downloaded the full export",
   "workspace.export_expired": "A full export expired",
   "setup.claimed": "Claimed the server as its first owner",
+  "member.joined_open": "Joined by open sign-in",
   "setup.completed": "Finished server setup",
   "setup.token_reset": "Made a new setup token",
   "auth.emergency_link": "Made an emergency sign-in link",

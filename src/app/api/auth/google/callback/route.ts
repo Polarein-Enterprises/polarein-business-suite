@@ -12,6 +12,7 @@ import { memberships, startSession } from "@/server/auth";
 import { db, schema } from "@/server/db";
 import { asSystem } from "@/server/db/tenant";
 import { claimFirstAdmin, SETUP_COOKIE } from "@/server/general/setup";
+import { joinOpenServer } from "@/server/open-signin";
 
 const { users } = schema;
 
@@ -44,7 +45,8 @@ async function verifiedEmail(url: URL): Promise<string | "no-workspace" | "remov
   if ((await memberships(email)).length) return email;
   // Google has just proved this email is theirs, so it is fine to say why they are out (7.6 AC-15).
   const [gone] = await asSystem(() => db.select({ id: users.id }).from(users).where(and(eq(users.email, email), isNotNull(users.removedAt))).limit(1));
-  return gone ? "removed" : "no-workspace";
+  if (gone) return "removed";
+  return (await joinOpenServer({ email, name: claims.name })) ? email : "no-workspace";
 }
 
 export async function GET(request: Request) {
