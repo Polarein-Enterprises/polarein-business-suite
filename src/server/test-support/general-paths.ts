@@ -11,7 +11,7 @@ export const GENERAL: RegExp[] = [
   /^src\/components\/settings\/(org\/TeamspaceAdmin[^/]*|GeneralDefaults|RegionSettings)$/,
   /^src\/app\/(setup|invite|welcome|api\/health|api\/organisation\/exports)(\/|$)/,
   /^src\/app\/\(app\)\/settings\/organisation\/(invitations|data|about)\//,
-  /^scripts\/(migrate|setup-token|emergency-admin|import-workspace|i18n-check|i18n-add|i18n-inventory)$/,
+  /^scripts\/(migrate|migrate-lib|setup-token|emergency-admin|import-workspace|i18n-check|i18n-add|i18n-inventory)$/,
 ];
 export const isGeneral = (relNoExt: string) => GENERAL.some((r) => r.test(relNoExt));
 

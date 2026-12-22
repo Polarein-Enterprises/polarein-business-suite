@@ -10,6 +10,9 @@ import { join, relative } from "node:path";
 import { test } from "node:test";
 import { isGeneral } from "./test-support/general-paths";
 
+/** Routes the plan makes public on purpose (docs/spec/7.8-build-plan.md), with the reason. */
+const PUBLIC_ROUTES: Record<string, string> = { "src/app/api/health/route.ts": "GP-2 health check for the installer and Caddy; answers { ok } only" };
+
 const GATES = /\b(require[A-Z]\w*|assert[A-Z]\w*|getCurrentUser|getSignedInUser|orgPageUser)\s*\(|\/\/ gate: public \(/;
 
 const exported = (src: string) => {
@@ -45,7 +48,7 @@ test("every exported action and every route of 7.8 calls a gate", () => {
     if (!isGeneral(rel.replace(/\.tsx?$/, ""))) continue;
     const src = readFileSync(file, "utf8");
     if (isUseServer(src)) bad.push(...ungated(src).map((n) => `${rel}: ${n}`));
-    else if (/\/route\.tsx?$/.test(rel) && !GATES.test(src)) bad.push(rel);
+    else if (/\/route\.tsx?$/.test(rel) && !GATES.test(src) && !(rel in PUBLIC_ROUTES)) bad.push(rel);
   }
   assert.deepEqual(bad, [], "7.8 actions or routes without a gate call");
 });
