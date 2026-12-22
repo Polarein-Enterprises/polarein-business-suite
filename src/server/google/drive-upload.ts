@@ -21,6 +21,8 @@ export type UploadInput = {
   mime: string;
   size: number;
   folderId: string;
+  /** Private to PBS's Google client; lets a retry find a file whose answer was lost. */
+  appProperties?: Record<string, string>;
   source: UploadSource;
   /** A session address saved from an earlier run (onSession); the upload continues where Google stopped. */
   resumeUri?: string;
@@ -60,7 +62,7 @@ export async function uploadToDrive(ctx: PlatformCtx, input: UploadInput, deps: 
   const slow = () => ({ signal: AbortSignal.timeout(120_000), redirect: "manual" as const });
   let uri = input.resumeUri;
   if (!uri) {
-    const init = await driveRequest(ctx, UPLOAD_URL, { method: "POST", need: "save", query: { uploadType: "resumable", fields: "id,md5Checksum,size" }, headers: { "x-upload-content-type": input.mime, "x-upload-content-length": String(size) }, json: { name: input.name, mimeType: input.mime, parents: [input.folderId] } }, deps);
+    const init = await driveRequest(ctx, UPLOAD_URL, { method: "POST", need: "save", query: { uploadType: "resumable", fields: "id,md5Checksum,size" }, headers: { "x-upload-content-type": input.mime, "x-upload-content-length": String(size) }, json: { name: input.name, mimeType: input.mime, parents: [input.folderId], appProperties: input.appProperties } }, deps);
     if (!init.ok) throw driveFailure(init.status, await init.json().catch(() => ({})));
     uri = init.headers.get("location") ?? "";
     if (!uri) throw new DriveError("GOOGLE_UNAVAILABLE", "Google didn't start the upload. Try again.");

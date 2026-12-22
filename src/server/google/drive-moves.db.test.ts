@@ -9,7 +9,8 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
+import * as Y from "yjs";
 
 const req = createRequire(import.meta.url);
 const so = req.resolve("server-only");
@@ -33,7 +34,10 @@ async function world(fakeOpts: Parameters<typeof import("./_fake-upload").fakeUp
   await db.insert(schema.userConnections).values({ workspaceId: ws.id, userId: ana.id, provider: "google", accountEmail: ana.email, scopes: ["https://www.googleapis.com/auth/drive", "openid"], accessSealed: seal("at"), refreshSealed: seal("rt"), expiresAt: new Date(Date.now() + 3600_000), status: "connected" });
   const [page] = await db.insert(schema.pages).values({ workspaceId: ws.id, ownerId: ana.id, createdBy: ana.id, position: "a0", title: "ZZ page" }).returning();
   const d = fakeUploadDrive(fakeOpts);
-  const deps = upDeps(d);
+  // The page bodies, in memory, in place of the collab server.
+  const docs = new Map<string, Y.Doc>();
+  const docOf = (id: string) => docs.get(id) ?? (docs.set(id, new Y.Doc()), docs.get(id)!);
+  const deps = { ...upDeps(d), editPage: async (id: string, edit: (doc: Y.Doc) => void) => edit(docOf(id)) };
   const U = { id: ana.id, workspaceId: ws.id, email: ana.email, role: ana.role };
   const bytes = randomBytes(2000);
   const makeFile = async (size = bytes.length, write = true) => {
@@ -62,7 +66,7 @@ async function world(fakeOpts: Parameters<typeof import("./_fake-upload").fakeUp
     return (await db.select().from(schema.fileMoves).where(eq(schema.fileMoves.id, moveId)))[0];
   };
   const row = async (id: string) => (await db.select().from(schema.files).where(eq(schema.files.id, id)))[0];
-  return { db, schema, dir, U, d, deps, bytes, makeFile, cleanup, run, row, page };
+  return { db, schema, dir, docOf, U, d, deps, bytes, makeFile, cleanup, run, row, page };
 }
 const FOLDER = { id: "folder1", name: "Vareeka / Festive launch" };
 const exists = (p: string) => stat(p).then(() => true, () => false);
@@ -335,6 +339,110 @@ test("a person who lost edit access ends the job with NO_ACCESS and the file sta
     assert.deepEqual([m.status, m.errorCode], ["failed", "NO_ACCESS"]);
     assert.equal(w.d.uploads(), 0);
     assert.equal((await w.row(f.id)).storage, "app");
+  } finally {
+    await w.cleanup();
+  }
+});
+
+/** The body's blocks as [id, type, attrs]. */
+const shape = (doc: Y.Doc) => (doc.getXmlFragment("document-store").get(0) as Y.XmlElement).toArray().map((c) => { const box = c as Y.XmlElement; const n = box.get(0) as Y.XmlElement; return [box.getAttribute("id"), n.nodeName, n.getAttributes()] as const; });
+
+test("an upload whose answer is lost is found by its marker on the retry; no second Drive copy", { skip, timeout: 60_000 }, async () => {
+  const w = await world({ lostFinal: 1 });
+  try {
+    const { moveFileToDrive } = await import("./drive-moves");
+    const f = await w.makeFile();
+    const { moveId } = await moveFileToDrive(w.U, { fileId: f.id, folder: FOLDER }, w.deps);
+    const first = await w.run(moveId);
+    assert.deepEqual([first.status, first.newDriveFileId], ["queued", null]);
+    await w.db.execute(sql`update file_moves set updated_at = now() - interval '31 seconds' where id = ${moveId}`);
+    const m = await w.run(moveId);
+    assert.equal(m.status, "done");
+    assert.equal(w.d.uploads(), 1);
+    assert.equal(w.d.files.size, 1);
+    assert.equal((await w.row(f.id)).driveFileId, m.newDriveFileId);
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test("a marked copy that doesn't match is trashed before uploading again, and a cancel clears an unanswered one", { skip, timeout: 60_000 }, async () => {
+  const w = await world({ lostFinal: 1 });
+  try {
+    const { moveFileToDrive, cancelFileMove } = await import("./drive-moves");
+    const f = await w.makeFile();
+    const { moveId } = await moveFileToDrive(w.U, { fileId: f.id, folder: FOLDER }, w.deps);
+    await w.run(moveId);
+    const [orphan] = [...w.d.files.values()];
+    orphan.bytes = orphan.bytes.subarray(0, 10); // incomplete
+    await w.db.execute(sql`update file_moves set updated_at = now() - interval '31 seconds' where id = ${moveId}`);
+    assert.equal((await w.run(moveId)).status, "done");
+    assert.equal(orphan.trashed, true);
+    assert.equal([...w.d.files.values()].filter((x) => !x.trashed).length, 1);
+
+    const g = await w.makeFile();
+    const second = await moveFileToDrive(w.U, { fileId: g.id, folder: FOLDER }, w.deps);
+    w.d.add({ id: "unanswered1", bytes: w.bytes, parents: ["folder1"], appProperties: { pbsMove: second.moveId } });
+    await w.db.update(w.schema.fileMoves).set({ attempt: 1 }).where(eq(w.schema.fileMoves.id, second.moveId));
+    await cancelFileMove(w.U, second.moveId, w.deps);
+    assert.equal(w.d.files.get("unanswered1")!.trashed, true);
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test("the server switches the blocks: file to Drive card and back, same block id; a changed block is left alone", { skip, timeout: 60_000 }, async () => {
+  const w = await world();
+  try {
+    const { moveFileToDrive, copyFileToApp } = await import("./drive-moves");
+    const { appendToDoc } = await import("../collab-append");
+    const { driveCardToFile } = await import("./drive-blocks");
+    const f = await w.makeFile();
+    const doc = w.docOf(w.page.id);
+    appendToDoc(doc, [{ type: "file", url: `/api/files/${f.id}`, name: "report.bin" }, { type: "paragraph", text: "after" }]);
+    const blockId = shape(doc)[0][0]!;
+    await w.run((await moveFileToDrive(w.U, { fileId: f.id, folder: FOLDER }, w.deps)).moveId);
+    const linkId = (await w.row(f.id)).driveLinkId!;
+    assert.deepEqual(shape(doc)[0], [blockId, "drive_file", { linkId, name: "report.bin" }]);
+
+    const c = await copyFileToApp(w.U, { linkId, pageId: w.page.id, blockId }, w.deps);
+    await assert.rejects(copyFileToApp(w.U, { linkId, pageId: w.page.id, blockId }, w.deps), /already moving/);
+    assert.equal((await w.run(c.moveId)).status, "done");
+    assert.deepEqual(shape(doc)[0], [blockId, "file", { url: `/api/files/${c.fileId}`, name: "report.bin" }]);
+    driveCardToFile(doc, { blockId, linkId, fileId: c.fileId, name: "report.bin", exported: true }); // again: nothing
+    assert.equal(shape(doc).length, 2);
+    driveCardToFile(doc, { blockId, linkId, fileId: "other", name: "x", exported: false }); // no longer that card
+    assert.equal(shape(doc)[0][2].url, `/api/files/${c.fileId}`);
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test("an export lands under its card; a cancelled try's row is used again", { skip, timeout: 60_000 }, async () => {
+  const w = await world();
+  try {
+    const { copyFileToApp, cancelFileMove } = await import("./drive-moves");
+    const { linkDriveItem, attachLinkToPage } = await import("./drive-links");
+    w.d.add({ id: "doc2", bytes: Buffer.from("%PDF-1.4"), name: "Plan", mime: "application/vnd.google-apps.document" });
+    const { linkId } = await linkDriveItem(w.U, "doc2", w.deps);
+    await attachLinkToPage(linkId, w.page.id, w.U.workspaceId);
+    const doc = w.docOf(w.page.id);
+    const card = new Y.XmlElement("drive_file");
+    card.setAttribute("linkId", linkId);
+    const box = new Y.XmlElement("blockContainer");
+    box.setAttribute("id", "card1");
+    box.insert(0, [card]);
+    const group = new Y.XmlElement("blockGroup");
+    group.insert(0, [box]);
+    doc.getXmlFragment("document-store").insert(0, [group]);
+    const input = { linkId, pageId: w.page.id, blockId: "card1" };
+    const a = await copyFileToApp(w.U, input, w.deps);
+    await cancelFileMove(w.U, a.moveId, w.deps);
+    const b = await copyFileToApp(w.U, input, w.deps);
+    assert.equal(b.fileId, a.fileId);
+    await w.run(b.moveId);
+    assert.deepEqual(shape(doc).map((s) => s[1]), ["drive_file", "file"]);
+    assert.equal((await w.db.select().from(w.schema.files).where(eq(w.schema.files.workspaceId, w.U.workspaceId))).length, 1);
   } finally {
     await w.cleanup();
   }

@@ -63,7 +63,6 @@ export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
           <div contentEditable={false}>
             <MoveToDriveIfConnected
               fileId={ownFileId(url ?? "")!}
-              onDone={(v) => v.driveLinkId && props.editor.updateBlock(props.block, { type: "drive_file", props: { linkId: v.driveLinkId, name } } as never)} // the block id stays, so its comments stay
             />
           </div>
         ) : null}

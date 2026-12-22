@@ -28,12 +28,19 @@ export async function startMoveToDrive(input: { fileId: string; folder: { id: st
   });
 }
 /** A Drive file saved as a file row (`fileId`), or a Drive card on a page (`linkId` + `pageId`). Docs, Sheets and Slides take a `format`. */
-export async function startCopyToApp(input: { fileId?: string; linkId?: string; pageId?: string; format?: "pdf" | "office" }): Promise<DriveResult<{ moveId: string; fileId: string }>> {
+export async function startCopyToApp(input: { fileId?: string; linkId?: string; pageId?: string; blockId?: string; format?: "pdf" | "office" }): Promise<DriveResult<{ moveId: string; fileId: string }>> {
   return driveAction(async (u) => {
-    const i = z.object({ fileId: uuid.optional(), linkId: uuid.optional(), pageId: uuid.optional(), format: z.enum(["pdf", "office"]).optional() }).refine((x) => x.fileId || (x.linkId && x.pageId), "Choose a file.").parse(input);
+    const i = z.object({ fileId: uuid.optional(), linkId: uuid.optional(), pageId: uuid.optional(), blockId: z.string().max(100).optional(), format: z.enum(["pdf", "office"]).optional() }).refine((x) => x.fileId || (x.linkId && x.pageId), "Choose a file.").parse(input);
     if (i.fileId) await mayEdit(u, i.fileId);
     else await requirePage(u, i.pageId!, "edit");
     return copyFileToApp(u, i);
+  });
+}
+/** Where an uploaded file's bytes are, so the image block's menu can offer Move to Drive or Copy to app. */
+export async function fileStorage(fileId: string): Promise<DriveResult<{ storage: "app" | "drive"; size: number }>> {
+  return driveAction(async (u) => {
+    const f = await requireFile(u, uuid.parse(fileId));
+    return { storage: f.storage, size: f.size };
   });
 }
 export async function pollFileMove(moveId: string): Promise<DriveResult<FileMoveView>> {

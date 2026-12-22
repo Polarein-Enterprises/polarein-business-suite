@@ -1,11 +1,10 @@
 "use client";
 
 /*
- * 7.5 GW-13 UI: "Move to Drive" (app file or image block), "Copy to app" (Drive file card), and the progress toasts. The toasts
- * and the Move dialog live in <FileMoveHost/> in the app layout, so they stay across page changes; each toast polls pollFileMove
+ * 7.5 GW-13 UI: "Move to Drive" (app file or image block), "Copy to app" (Drive file card); the progress toasts. The toasts
+ * and both dialogs live in <FileMoveHost/> in the app layout, so they stay across page changes; each toast polls pollFileMove
  * every 2 s, shows the percentage with Cancel, and ends with "Moved to <folder>" / "Copied to the app" or the plain reason with
- * Try again. `onDone` gets the finished move so the caller can switch the block (to_drive: view.driveLinkId; to_app: view.fileId,
- * whose bytes are now at /api/files/<fileId>). Nothing here edits the page itself.
+ * Try again. Nothing here edits the page: the server switches the blocks when the job finishes, so it happens wherever you are.
  */
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -19,10 +18,11 @@ import { uploadDestinationOptions } from "@/server/drive-upload-actions";
 import { pollFileMove, startCopyToApp, startMoveToDrive, stopFileMove } from "@/server/file-move-actions";
 import type { FileMoveView } from "@/server/google/drive-moves";
 
-type Job = { moveId: string; label: string; onDone?: (v: FileMoveView) => void; onRetry: () => void };
-type MoveAsk = { fileId: string; pageId: string | null; onDone?: (v: FileMoveView) => void };
+type Job = { moveId: string; label: string; onRetry: () => void };
+type MoveAsk = { fileId: string; pageId: string | null };
+type CopyAsk = { fileId?: string; linkId?: string; pageId?: string; blockId?: string; size?: number | null; exportKind?: "doc" | "sheet" | "slides" };
 
-let store: { jobs: Job[]; ask: MoveAsk | null } = { jobs: [], ask: null };
+let store: { jobs: Job[]; ask: MoveAsk | null; copy: CopyAsk | null } = { jobs: [], ask: null, copy: null };
 const subscribers = new Set<() => void>();
 const set = (next: Partial<typeof store>) => ((store = { ...store, ...next }), subscribers.forEach((f) => f()));
 const subscribe = (f: () => void) => (subscribers.add(f), () => void subscribers.delete(f));
@@ -31,12 +31,16 @@ const addJob = (j: Job) => set({ jobs: [...store.jobs, j] });
 /** Opens the "Move to Drive" dialog for an app file. */
 export const openMoveToDrive = (ask: MoveAsk) => set({ ask });
 
+/** Opens the "Copy to app" dialog for a Drive card or a file saved in Drive. */
+export const openCopyToApp = (copy: CopyAsk) => set({ copy });
+
 /** Mounted once, in the app layout. */
 export function FileMoveHost() {
-  const { jobs, ask } = useSyncExternalStore(subscribe, () => store, () => store);
+  const { jobs, ask, copy } = useSyncExternalStore(subscribe, () => store, () => store);
   return (
     <>
       {ask ? <MoveDialog key={ask.fileId} ask={ask} onClose={() => set({ ask: null })} /> : null}
+      {copy ? <CopyDialog ask={copy} onClose={() => set({ copy: null })} /> : null}
       {jobs.length ? (
         <div className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2">
           {jobs.map((j) => (
@@ -49,11 +53,10 @@ export function FileMoveHost() {
 }
 
 function FileMoveToast({ job, onClose }: { job: Job; onClose: () => void }) {
-  const { moveId, label, onDone, onRetry } = job;
+  const { moveId, label, onRetry } = job;
   const t = useTranslations("drive.move");
   const [v, setV] = useState<FileMoveView | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const done = useRef(false);
   useEffect(() => {
     let alive = true;
     const t = setInterval(async () => {
@@ -61,15 +64,9 @@ function FileMoveToast({ job, onClose }: { job: Job; onClose: () => void }) {
       if (!alive) return;
       if (!r.ok) return void (setErr(r.error), clearInterval(t));
       setV(r.data);
-      if (r.data.status === "done" && !done.current) {
-        done.current = true;
+      if (r.data.status === "done") {
         clearInterval(t);
-        try {
-          onDone?.(r.data);
-        } catch {
-          /* the editor that asked is gone (page changed) */
-        }
-        setTimeout(onClose, 4000);
+        setTimeout(onClose, 4000); // the server has already switched the blocks (drive-blocks.ts)
       }
       if (r.data.status === "failed" || r.data.status === "cancelled") clearInterval(t);
     }, 2000);
@@ -123,7 +120,7 @@ function MoveDialog({ ask, onClose }: { ask: MoveAsk; onClose: () => void }) {
     setError(null);
     const r = await startMoveToDrive({ fileId: ask.fileId, folder: folder!, clientsConfirmed: confirmed });
     if (r.ok) {
-      addJob({ moveId: r.data.moveId, label: t("moving"), onDone: ask.onDone, onRetry: () => openMoveToDrive(ask) });
+      addJob({ moveId: r.data.moveId, label: t("moving"), onRetry: () => openMoveToDrive(ask) });
       return onClose();
     }
     setBusy(false);
@@ -166,54 +163,54 @@ export function MoveToDriveButton({ className, ...ask }: MoveAsk & { className?:
   return <Button size="sm" variant="ghost" className={className} onClick={() => openMoveToDrive(ask)}>{t("moveToDrive")}</Button>;
 }
 
-/**
- * "Copy to app": for a Drive file card (`linkId` + `pageId`) or a file saved in Drive (`fileId`). The dialog shows the size;
- * `exportKind` is set for Google Docs, Sheets and Slides, which adds the PDF / Office choice.
- */
-export function CopyToAppButton({ fileId, linkId, pageId, size, exportKind, onDone, className }: { fileId?: string; linkId?: string; pageId?: string; size?: number | null; exportKind?: "doc" | "sheet" | "slides"; onDone?: (v: FileMoveView) => void; className?: string }) {
+/** "Copy to app" on a Drive file card. */
+export function CopyToAppButton({ className, ...ask }: CopyAsk & { className?: string }) {
   const t = useTranslations("drive.move");
-  const [open, setOpen] = useState(false);
+  return <Button size="sm" variant="ghost" className={className} onClick={() => openCopyToApp(ask)}>{t("copyToApp")}</Button>;
+}
+
+/** The size, and for Google Docs, Sheets and Slides (`exportKind`) the PDF / Office choice. */
+function CopyDialog({ ask, onClose }: { ask: CopyAsk; onClose: () => void }) {
+  const t = useTranslations("drive.move");
   const [format, setFormat] = useState<"pdf" | "office">("pdf");
   const [error, setError] = useState<string | null>(null);
   const starting = useRef(false);
+  const { size, exportKind, fileId, linkId, pageId, blockId } = ask;
   const go = async () => {
     if (starting.current) return;
     starting.current = true;
     setError(null);
-    const r = await startCopyToApp({ fileId, linkId, pageId, format: exportKind ? format : undefined });
+    const r = await startCopyToApp({ fileId, linkId, pageId, blockId, format: exportKind ? format : undefined });
     starting.current = false;
-    if (!r.ok) return void (setError(r.error), setOpen(true));
-    setOpen(false);
-    addJob({ moveId: r.data.moveId, label: t("copying"), onDone, onRetry: () => setOpen(true) });
+    if (!r.ok) return setError(r.error);
+    addJob({ moveId: r.data.moveId, label: t("copying"), onRetry: () => openCopyToApp(ask) });
+    onClose();
   };
   const office = exportKind === "doc" ? "Word" : exportKind === "sheet" ? "Excel" : "PowerPoint";
   return (
-    <>
-      <Button size="sm" variant="ghost" className={className} onClick={() => (setError(null), setOpen(true))}>{t("copyToApp")}</Button>
-      <Dialog
-        open={open}
-        onOpenChange={setOpen}
-        title={t("copyToApp")}
-        footer={
-          <>
-            <Button variant="ghost" className={touch} onClick={() => setOpen(false)}>{t("cancel")}</Button>
-            <Button variant="primary" className={touch} onClick={() => void go()}>{t("copyToApp")}</Button>
-          </>
-        }
-      >
-        {size != null ? <p className="text-sm text-ink">{t("size", { size: bytes(size) })}</p> : null}
-        {exportKind ? (
-          <label className="flex items-center justify-between gap-3 text-sm text-ink">
-            {t("format")}
-            <select value={format} onChange={(e) => setFormat(e.target.value as "pdf" | "office")} className="h-9 rounded-sm border border-line bg-surface px-2 text-sm max-[767px]:h-11">
-              <option value="pdf">PDF</option>
-              <option value="office">{office}</option>
-            </select>
-          </label>
-        ) : null}
-        <p className="text-sm text-ink-2">{t("googleComments")}</p>
-        {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
-      </Dialog>
-    </>
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title={t("copyToApp")}
+      footer={
+        <>
+          <Button variant="ghost" className={touch} onClick={onClose}>{t("cancel")}</Button>
+          <Button variant="primary" className={touch} onClick={() => void go()}>{t("copyToApp")}</Button>
+        </>
+      }
+    >
+      {size != null ? <p className="text-sm text-ink">{t("size", { size: bytes(size) })}</p> : null}
+      {exportKind ? (
+        <label className="flex items-center justify-between gap-3 text-sm text-ink">
+          {t("format")}
+          <select value={format} onChange={(e) => setFormat(e.target.value as "pdf" | "office")} className="h-9 rounded-sm border border-line bg-surface px-2 text-sm max-[767px]:h-11">
+            <option value="pdf">PDF</option>
+            <option value="office">{office}</option>
+          </select>
+        </label>
+      ) : null}
+      <p className="text-sm text-ink-2">{t("googleComments")}</p>
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+    </Dialog>
   );
 }

@@ -29,8 +29,9 @@ import {
 import { useRouter } from "next/navigation";
 import type { UserLocale } from "@/lib/format";
 import { useTranslations } from "next-intl";
-import { forwardRef, useContext, useMemo, type ReactNode } from "react";
+import { forwardRef, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { HostPageContext } from "./components/ComponentBlock";
+import { fileStorage } from "@/server/file-move-actions";
 import { inlineTableToPage, pageToInlineTable } from "@/server/linked-view-actions";
 import { proofHref } from "@/lib/proof";
 import { formatKeys, isMac } from "@/lib/shortcuts";
@@ -38,7 +39,7 @@ import { Kbd } from "@/components/ui/Kbd";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { driveSaveOn, KIND_LABEL, openNewGoogleFile, warmDriveSave, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { openSend } from "@/components/share/SendDialog";
-import { openMoveToDrive } from "@/components/drive/FileMoveMenu";
+import { openCopyToApp, openMoveToDrive } from "@/components/drive/FileMoveMenu";
 import { useGoogleConnected } from "@/components/drive/google-connected";
 import { ownFileId } from "./blocks/fileBlock";
 import { CATALOGUE } from "@/lib/components";
@@ -660,7 +661,10 @@ function CommentItem() {
   );
 }
 
-/** "Move to Drive" for an uploaded image (GW-13). The block doesn't change: the file route serves it from Drive afterwards. */
+/**
+ * "Move to Drive" for an uploaded image, or "Copy to app" once its bytes are in Drive (GW-13). The block doesn't change either
+ * way: the file route serves it from wherever it is.
+ */
 function MoveImageItem() {
   const t = useTranslations("drive.move");
   const Components = useComponentsContext()!;
@@ -668,11 +672,16 @@ function MoveImageItem() {
   const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
   const pageId = useContext(HostPageContext);
   const connected = useGoogleConnected();
-  const fileId = block?.type === "image" ? ownFileId((block.props as { url?: string }).url ?? "") : null;
-  if (!fileId || !connected || !editor.isEditable) return null;
+  const fileId = block?.type === "image" && connected && editor.isEditable ? ownFileId((block.props as { url?: string }).url ?? "") : null;
+  const [where, setWhere] = useState<{ id: string; storage: "app" | "drive"; size: number } | null>(null);
+  useEffect(() => {
+    if (fileId) void fileStorage(fileId).then((r) => r.ok && setWhere({ id: fileId, ...r.data }));
+  }, [fileId]);
+  if (!fileId || where?.id !== fileId) return null;
+  const inDrive = where.storage === "drive";
   return (
-    <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => openMoveToDrive({ fileId, pageId })}>
-      {t("moveToDrive")}
+    <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => (inDrive ? openCopyToApp({ fileId, size: where.size }) : openMoveToDrive({ fileId, pageId }))}>
+      {inDrive ? t("copyToApp") : t("moveToDrive")}
     </Components.Generic.Menu.Item>
   );
 }

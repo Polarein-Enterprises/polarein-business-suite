@@ -284,6 +284,7 @@ export const ACTION_CASES: Record<string, Case> = {
   ...server("file-move-actions", {
     startMoveToDrive: c((o) => [{ fileId: o.image2, folder: { id: o.driveFolder, name: "f" }, clientsConfirmed: true }]),
     startCopyToApp: c((o) => [{ linkId: o.driveLink, pageId: o.page }]),
+    fileStorage: id("file"),
     pollFileMove: id("move"),
     stopFileMove: id("move"),
   }),
