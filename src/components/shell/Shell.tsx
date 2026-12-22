@@ -422,7 +422,7 @@ export function WorkspaceTree({ sidebar, workspaceId, recent, sections }: { side
       </SectionLabel>
     ) : null,
     teamspaces: (
-      <SectionLabel id="teamspaces" label="Teamspaces" actions={sidebar.guest ? null : <NewTeamspace cant={sidebar.cantCreateTeamspace} />}>
+      <SectionLabel id="teamspaces" label="Teamspaces" actions={sidebar.guest ? null : <><Tooltip content="Browse teamspaces"><Link href="/teamspaces" aria-label="Browse teamspaces" className="inline-grid size-6 place-items-center rounded-xs text-ink-3 hover:text-ink"><IconSearch size={14} /></Link></Tooltip><NewTeamspace cant={sidebar.cantCreateTeamspace} /></>}>
         <TeamspaceSections teamspaces={sidebar.teamspaces} scope={storageKey} sortable />
       </SectionLabel>
     ),

@@ -4,6 +4,8 @@
 import { useId, useMemo, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { addResource, removeResource, updateTeamspace } from "@/server/actions";
 import { setTaskTable } from "@/server/meeting-actions";
+import { setTeamspaceMemberLevel } from "@/server/teamspace-join-actions";
+import { LEVELS, LEVEL_LABEL } from "@/lib/access";
 import type { TeamspaceOverview } from "@/server/pages";
 import { ExpansionProvider, HomeSection, useTree } from "@/components/shell/PageTree";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -49,6 +51,8 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
   const [source, setSource] = useState(ts.progressTable ?? "");
   // Which table meeting action items land in: the saved choice, else automatic ("" = a table named Tasks, if any).
   const [taskSel, setTaskSel] = useState(taskTable?.source === "mapped" ? taskTable.id : "");
+  // 7.6 AC-3: the default access for members ("" = no cap, today's roles only).
+  const [memberLevel, setMemberLevel] = useState<string>(ts.memberLevel ?? "");
   // Progress is typed by hand only when it comes from neither a table nor Reckon.
   const derived = source ? "From the table" : ts.reckonProject ? "From Reckon" : null;
   const [error, setError] = useState<string>();
@@ -81,6 +85,10 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
         const t = await setTaskTable(ts.id, taskSel || null);
         if (!t.ok) return setError(t.error);
       }
+      if (canManage && memberLevel !== (ts.memberLevel ?? "")) {
+        const t = await setTeamspaceMemberLevel(ts.id, memberLevel || null);
+        if (!t.ok) return setError(t.error);
+      }
       setOpen(false);
     });
   };
@@ -92,6 +100,7 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
         setError(undefined);
         setSource(ts.progressTable ?? "");
         setTaskSel(taskTable?.source === "mapped" ? taskTable.id : "");
+        setMemberLevel(ts.memberLevel ?? "");
       }}
       trigger={<Button size="sm">Edit details</Button>}
       title="Edit details"
@@ -177,6 +186,20 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
           ))}
           {canManage ? null : <p className="text-sm text-ink-3">{OWNERS_ONLY}</p>}
         </fieldset>
+        {canManage ? (
+          <Field label="Default access for members">
+            {(p) => (
+              <select {...p} value={memberLevel} onChange={(e) => setMemberLevel(e.target.value)} className={selectClass}>
+                <option value="">Member role as set</option>
+                {LEVELS.filter((l) => l !== "full").map((l) => (
+                  <option key={l} value={l}>
+                    {LEVEL_LABEL[l]}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        ) : null}
         {error ? (
           <p role="alert" className="text-sm text-danger-ink">
             {error}

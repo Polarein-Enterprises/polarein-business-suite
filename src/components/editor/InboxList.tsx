@@ -17,6 +17,7 @@ import { timeAgo } from "@/lib/teamspace";
 import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-actions";
 import { acceptSuggestion, dismissSuggestion, respondRsvp } from "@/server/meeting-actions";
 import { resolveRequest } from "@/server/access-actions";
+import { resolveTeamspaceRequest } from "@/server/teamspace-join-actions";
 import type { Level } from "@/lib/access";
 import { Avatar } from "@/components/ui/Avatar";
 
@@ -217,6 +218,7 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
       {i.kind === "meeting" && i.detail?.invite && !i.archivedAt ? <InviteReply meetingId={i.pageId} /> : null}
       {i.kind === "meeting" && i.detail?.suggestion && !i.archivedAt ? <SuggestionReply itemId={i.detail.suggestion} /> : null}
       {i.kind === "access_request" && i.detail?.requestId && !i.archivedAt ? <AccessReply requestId={i.detail.requestId} /> : null}
+      {i.kind === "teamspace_request" && i.detail?.requestId && !i.archivedAt ? <TeamspaceReply requestId={i.detail.requestId} /> : null}
     </li>
   );
 }
@@ -266,6 +268,31 @@ function AccessReply({ requestId }: { requestId: string }) {
           <Button size="sm" variant="secondary" onClick={() => void go("comment", "Gave Commenter access.")}>Commenter</Button>
           <Button size="sm" variant="secondary" onClick={() => void go("edit", "Gave Editor access.")}>Editor</Button>
           <Button size="sm" variant="ghost" onClick={() => void go(null, "Denied.")}>Deny</Button>
+        </>
+      )}
+      {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
+    </div>
+  );
+}
+
+/** 7.6 AC-2: a teamspace owner lets the person in (Grant) or turns the request down (Dismiss). */
+function TeamspaceReply({ requestId }: { requestId: string }) {
+  const [state, setState] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const go = async (grant: boolean) => {
+    setError(null);
+    const r = await resolveTeamspaceRequest(requestId, grant);
+    if (r.ok) setState(grant ? "Granted." : "Dismissed.");
+    else setError(r.error);
+  };
+  return (
+    <div role="group" aria-label="Answer the teamspace request" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+      {state ? (
+        <span role="status" className="text-sm text-ink-3">{state}</span>
+      ) : (
+        <>
+          <Button size="sm" variant="secondary" className="pointer-coarse:h-11" onClick={() => void go(true)}>Grant</Button>
+          <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={() => void go(false)}>Dismiss</Button>
         </>
       )}
       {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
