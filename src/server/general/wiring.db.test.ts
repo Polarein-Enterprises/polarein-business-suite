@@ -5,10 +5,10 @@
  *   pnpm exec tsx --env-file=.env --test src/server/general/wiring.db.test.ts
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 import postgres from "postgres";
+import { copySchema } from "../test-support/copy-schema";
 
 const base = process.env.DATABASE_URL;
 const skip = !base;
@@ -30,7 +30,7 @@ before(async () => {
   admin = postgres(base, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${NAME} with (force)`);
   await admin.unsafe(`create database ${NAME}`);
-  execFileSync("sh", ["-c", 'pg_dump -s "$SRC" | psql -q -v ON_ERROR_STOP=1 "$DST"'], { env: { ...process.env, SRC: base, DST: url }, stdio: ["ignore", "ignore", "inherit"] });
+  copySchema(base, url);
   process.env.DATABASE_URL = url; // before anything loads src/server/db
   delete (globalThis as { sql?: unknown }).sql;
   process.env.APP_SECRET = "z".repeat(32);

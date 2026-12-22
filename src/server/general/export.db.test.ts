@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { gunzipSync } from "node:zlib";
+import { copySchema } from "../test-support/copy-schema";
 import postgres from "postgres";
 import { importWorkspace } from "../../../scripts/import-workspace";
 import { ORDER } from "../../../scripts/migrate-lib";
@@ -36,8 +37,7 @@ let tmp = "";
 const dir = (name: string) => path.join(tmp, name);
 const fresh = (db: string) => {
   execFileSync("psql", ["-q", "-d", urlOf("postgres"), "-c", `drop database if exists ${db} with (force)`, "-c", `create database ${db}`]);
-  const schema = execFileSync("pg_dump", ["--schema-only", "--no-owner", "--no-privileges", base!], { maxBuffer: 64 * 1024 ** 2 });
-  execFileSync("psql", ["-q", "-v", "ON_ERROR_STOP=1", "-d", urlOf(db)], { input: schema, stdio: ["pipe", "ignore", "pipe"] });
+  copySchema(base!, urlOf(db));
 };
 
 before(async () => {
