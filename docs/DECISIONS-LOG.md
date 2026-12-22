@@ -61,3 +61,6 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Claude connections** end 180 days after sign-in, as the PRD says.
 - **A switch to hide a language** is not built: there is only English.
 - **Audio of a meeting whose transcription failed for good** is kept until someone retries it or deletes the meeting. Owners and admins are reminded about it. Whether PBS should delete it by itself after some days is **for Aman to decide**.
+- **Replacing a page through the API** is refused, with the reason, when the page holds anything the API can't write back: bold text, links, mentions, comments, colours, tables, files. Adding to the end of such a page still works. The PRD doesn't cover this case; losing content silently was the alternative.
+- **Reading a page through the API** gives its text blocks, without file links or table ids.
+- **Inbox** has an "Unread only" switch, as the PRD says, next to the "Unread" tab that was already there. The overlap goes to the duplicate-button pass.
