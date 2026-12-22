@@ -8,6 +8,7 @@
  * Controlled like the other config editors: every change calls onChange with the config to store.
  * config.formula.error is set while the formula has errors, so the host can keep Save disabled.
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NumberFormat, PropConfig } from "@/lib/props/types";
 import { compile, evaluate, formulaConfig, FUNCS, isError, KEYWORDS, propType, render, toText, type FormulaProp, type FormulaRow, type FValue } from "@/lib/formula";
@@ -37,6 +38,9 @@ export type FormulaEditorProps = {
   onChange: (formula: Formula) => void;
 };
 
+/** Section and example names stay English as state and search values; these keys draw them. */
+const SECTION_KEY: Record<string, string> = { Fields: "fields", Math: "math", Statistics: "statistics", Date: "date", Text: "text", Logic: "logic", "Lists and relations": "lists", Status: "status", Finance: "finance", Examples: "examples" };
+const EXAMPLE_KEY: Record<string, string> = { Math: "math", "Days left": "daysLeft", "Join text": "joinText", "If / else": "ifElse", Pulled: "pulled" };
 type Entry = { key: string; section: string; group?: string; label: string; sub: string; type?: string; help?: string; insert: string; used?: boolean; replace?: boolean };
 type Item = { label: string; help: string; insert: string; kind: "property" | "function" };
 const MAX_ITEMS = 8;
@@ -66,16 +70,16 @@ const EXAMPLES: { label: string; text: string }[] = [
 ];
 
 /** What to suggest at the caret: inside prop("…") or {…} only properties; after a word, functions then properties. */
-function suggest(text: string, caret: number, props: FormulaProp[], related?: Record<string, FormulaProp[]>): { from: number; items: Item[] } | null {
+function suggest(text: string, caret: number, props: FormulaProp[], fieldHelp: (type: string) => string, related?: Record<string, FormulaProp[]>): { from: number; items: Item[] } | null {
   const before = text.slice(0, caret);
   const pulled = /\{([^{}]+)\}\.(\{?)([^{}]*)$/.exec(before); // {Relation}.{ opens that relation's columns
   if (pulled) {
     const rel = props.find((p) => p.type === "relation" && p.name === pulled[1]);
     const q = pulled[3].toLowerCase();
-    const items = (rel ? (related?.[rel.id] ?? []) : []).filter((p) => p.name.toLowerCase().includes(q)).map((p): Item => ({ label: p.name, help: `${p.type.replace("_", " ")} field`, insert: `${pulled[2] ? "" : "{"}${p.name}}`, kind: "property" }));
+    const items = (rel ? (related?.[rel.id] ?? []) : []).filter((p) => p.name.toLowerCase().includes(q)).map((p): Item => ({ label: p.name, help: fieldHelp(p.type.replace("_", " ")), insert: `${pulled[2] ? "" : "{"}${p.name}}`, kind: "property" }));
     if (items.length) return { from: caret - pulled[3].length, items: items.slice(0, MAX_ITEMS) };
   }
-  const propItem = (p: FormulaProp, insert: string): Item => ({ label: p.name, help: `${p.type.replace("_", " ")} field`, insert, kind: "property" });
+  const propItem = (p: FormulaProp, insert: string): Item => ({ label: p.name, help: fieldHelp(p.type.replace("_", " ")), insert, kind: "property" });
   const quoted = /prop\(\s*["“]([^"”]*)$/.exec(before);
   if (quoted) {
     const q = quoted[1].toLowerCase();
@@ -101,7 +105,8 @@ function suggest(text: string, caret: number, props: FormulaProp[], related?: Re
 
 /** A formula result as text for the preview: numbers in the chosen format, styled text with its styles. */
 function Result({ value, format }: { value: FValue; format?: NumberFormat }): ReactNode {
-  if (value === null) return <span className="text-ink-3">Empty</span>;
+  const t = useTranslations("database.formulaEditor");
+  if (value === null) return <span className="text-ink-3">{t("empty")}</span>;
   if (typeof value === "number") return formatNumber(value, format);
   if (typeof value === "object" && !Array.isArray(value) && value.type === "rich")
     return value.runs.map((r, i) => {
@@ -121,6 +126,7 @@ function Result({ value, format }: { value: FValue; format?: NumberFormat }): Re
 }
 
 export function FormulaEditor({ prop, props, rows = [], people = [], related, value, onChange }: FormulaEditorProps) {
+  const tr = useTranslations("database.formulaEditor");
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(() => (value?.ast ? render(value.ast, props, related) : (value?.text ?? "")));
@@ -140,7 +146,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
   // Hand the host the compiled config once, so a new formula starts with its error (Save disabled).
   useEffect(() => emit(text, format), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sugg = caret !== null && closedAt !== text ? suggest(text, caret, props, related) : null;
+  const sugg = caret !== null && closedAt !== text ? suggest(text, caret, props, (type) => tr("fieldHelp", { type }), related) : null;
   const peopleMap = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name, email: p.email }])), [people]);
   const row = rows.find((r) => r.id === rowId) ?? rows[0];
   const preview = useMemo(() => (compiled.ast && row ? evaluate(compiled.ast, { row, props, people: peopleMap }) : null), [compiled.ast, row, props, peopleMap]);
@@ -245,9 +251,9 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
       <div className="flex flex-col gap-1.5">
         <div className="flex items-baseline justify-between">
           <label htmlFor={`${id}-code`} className="text-sm text-ink-2">
-            Formula
+            {tr("formula")}
           </label>
-          {compiled.ast ? <span className="text-sm text-ink-3">Returns {compiled.type === "list" ? "a list" : compiled.type}</span> : null}
+          {compiled.ast ? <span className="text-sm text-ink-3">{tr("returns", { list: compiled.type === "list" ? "yes" : "no", type: String(compiled.type) })}</span> : null}
         </div>
         <div className="relative">
           <div aria-hidden className={cx(box, "pointer-events-none rounded-sm border-transparent bg-field text-ink")}>
@@ -286,7 +292,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
             className={cx(fieldClass, box, "absolute inset-0 resize-none overflow-hidden border-line-input bg-transparent! text-transparent caret-ink selection:bg-accent-soft focus-visible:bg-transparent!")}
           />
           {sugg ? (
-            <ul id={`${id}-list`} role="listbox" aria-label="Suggestions" className="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-md bg-overlay p-1 shadow-md">
+            <ul id={`${id}-list`} role="listbox" aria-label={tr("suggestions")} className="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-md bg-overlay p-1 shadow-md">
               {sugg.items.map((it, i) => (
                 <li
                   key={`${it.kind}-${it.label}`}
@@ -321,23 +327,23 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
 
       <div className="grid grid-cols-[120px_minmax(0,1fr)] items-center gap-3">
         <label htmlFor={`${id}-row`} className="text-sm text-ink-2">
-          Preview on row
+          {tr("previewRow")}
         </label>
         {rows.length ? (
           <select id={`${id}-row`} value={row?.id} onChange={(e) => setRowId(e.target.value)} className={cx(fieldClass, "h-8 border-line-input px-2 text-base")}>
             {rows.slice(0, 200).map((r) => (
               <option key={r.id} value={r.id}>
-                {r.title || "Untitled"}
+                {r.title || tr("untitled")}
               </option>
             ))}
           </select>
         ) : (
-          <span className="text-sm text-ink-3">Add a row to see a preview.</span>
+          <span className="text-sm text-ink-3">{tr("addRow")}</span>
         )}
       </div>
       {row && compiled.ast ? (
         <div className="grid grid-cols-[120px_minmax(0,1fr)] items-baseline gap-3">
-          <span className="text-sm text-ink-2">Result</span>
+          <span className="text-sm text-ink-2">{tr("result")}</span>
           <output aria-live="polite" className={cx("num min-w-0 break-words text-base", isError(shown) ? "text-danger-ink" : "text-ink")}>
             {isError(shown) ? shown.error : <Result value={shown as FValue} format={format} />}
           </output>
@@ -347,13 +353,13 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
       {equation ? (
         <div className="grid grid-cols-[120px_minmax(0,1fr)] items-center gap-3">
           <label htmlFor={`${id}-tex`} className="text-sm text-ink-2">
-            Equation
+            {tr("equation")}
           </label>
           <div className="flex min-w-0 items-center justify-between gap-3">
             <span className="min-w-0 overflow-x-auto text-base" dangerouslySetInnerHTML={{ __html: equation }} />
             <label className="flex shrink-0 items-center gap-2 text-sm text-ink-2">
               <input id={`${id}-tex`} type="checkbox" checked={latex} onChange={(e) => (setLatex(e.target.checked), emit(text, format, e.target.checked))} className="size-4 accent-(--accent)" />
-              Show in cells
+              {tr("showInCells")}
             </label>
           </div>
         </div>
@@ -366,8 +372,8 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
             type="search"
             value={q}
             onChange={(e) => (setQ(e.target.value), setPick(0))}
-            placeholder="Search fields and functions"
-            aria-label="Search fields and functions"
+            placeholder={tr("search")}
+            aria-label={tr("search")}
             aria-controls={`${id}-fields`}
             aria-activedescendant={listed[pickAt] ? `${id}-${listed[pickAt].key}` : undefined}
             onKeyDown={(e) => {
@@ -387,21 +393,21 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
           />
         </div>
         {needle ? null : (
-          <div role="tablist" aria-label="Fields and functions" className="flex flex-wrap gap-1">
+          <div role="tablist" aria-label={tr("tabs")} className="flex flex-wrap gap-1">
             {["Fields", ...GROUPS.map((g) => g.title), "Examples"].map((t) => (
               <button key={t} type="button" role="tab" aria-selected={group === t} onClick={() => (setGroup(t), setPick(0))} className={cx("h-7 rounded-sm px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink", group === t && "bg-hover text-ink")}>
-                {t}
+                {tr(`section.${SECTION_KEY[t]}`)}
               </button>
             ))}
           </div>
         )}
-        <ul id={`${id}-fields`} role="listbox" aria-label="Fields and functions" className="flex max-h-56 flex-col overflow-y-auto">
+        <ul id={`${id}-fields`} role="listbox" aria-label={tr("tabs")} className="flex max-h-56 flex-col overflow-y-auto">
           {listed.map((e, i) => {
             const Icon = e.type ? (TYPE_ICON[e.type as keyof typeof TYPE_ICON] ?? TYPE_ICON.text) : null;
             const head = (needle ? e.group ?? e.section : e.group) && (i === 0 || (listed[i - 1].group ?? (needle ? listed[i - 1].section : undefined)) !== (e.group ?? (needle ? e.section : undefined)));
             return (
               <li key={e.key} role="presentation">
-                {head ? <div className="px-2 pb-0.5 pt-2 text-xs text-ink-3">{needle ? (e.group ?? e.section) : e.group}</div> : null}
+                {head ? <div className="px-2 pb-0.5 pt-2 text-xs text-ink-3">{needle ? (e.group ?? tr(`section.${SECTION_KEY[e.section]}`)) : e.group}</div> : null}
                 <button
                   id={`${id}-${e.key}`}
                   type="button"
@@ -413,15 +419,15 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
                   className={cx("flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left hover:bg-hover", i === pickAt && "bg-hover")}
                 >
                   {Icon ? <Icon size={14} className="shrink-0 text-ink-4" /> : null}
-                  <code className={cx("shrink-0 truncate text-sm text-ink", Icon ? "max-w-40" : "w-24")}>{e.label}</code>
+                  <code className={cx("shrink-0 truncate text-sm text-ink", Icon ? "max-w-40" : "w-24")}>{e.section === "Examples" ? tr(`example.${EXAMPLE_KEY[e.label]}`) : e.label}</code>
                   <span className="min-w-0 flex-1 truncate text-sm text-ink-3">{e.help ?? ""}</span>
                   {e.sub ? <span className="shrink-0 text-xs text-ink-3">{e.sub}</span> : null}
-                  {e.used ? <IconCheck size={13} aria-label="Used in this formula" className="shrink-0 text-accent" /> : null}
+                  {e.used ? <IconCheck size={13} aria-label={tr("used")} className="shrink-0 text-accent" /> : null}
                 </button>
               </li>
             );
           })}
-          {listed.length ? null : <li className="px-2 py-2 text-sm text-ink-3">Nothing matches</li>}
+          {listed.length ? null : <li className="px-2 py-2 text-sm text-ink-3">{tr("nothing")}</li>}
         </ul>
       </div>
 

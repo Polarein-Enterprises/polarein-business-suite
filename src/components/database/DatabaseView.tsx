@@ -8,6 +8,7 @@
  * each goes through one server action, whose refresh brings the re-run view.
  * The table itself (columns, column menu, cells) is views/TableView.tsx; other view types plug into VIEW_COMPONENTS.
  */
+import { useTranslations } from "next-intl";
 import type { LinkLevel } from "@/lib/access";
 import { MeetingStrip, type StripRow } from "./MeetingStrip";
 import { DropdownMenu as DM, Popover as RP } from "radix-ui";
@@ -198,6 +199,8 @@ function DatabaseViewInner({
   exportOff?: boolean;
 }) {
   const router = useRouter();
+  const tr = useTranslations("database.page");
+  const vt = useTranslations("database.viewType");
   const toast = useUndo(6000);
   useTableStream(page.id, router.refresh); // 7.2.15: a change on any screen re-runs this view
   const pathname = usePathname();
@@ -357,14 +360,14 @@ function DatabaseViewInner({
         hoverActions={
           descVisible && descEmpty ? (
             <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={() => document.querySelector<HTMLElement>(".pbs-desc .bn-editor")?.focus()}>
-              Add description
+              {tr("addDescription")}
             </Button>
           ) : null
         }
         actions={
           <>
-            {locked ? <span className="mr-1 flex items-center gap-1 text-sm text-ink-3"><IconLock size={13} /> Locked</span> : null}
-            {lvlRo ? <span className="mr-1 text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span> : null}
+            {locked ? <span className="mr-1 flex items-center gap-1 text-sm text-ink-3"><IconLock size={13} /> {tr("locked")}</span> : null}
+            {lvlRo ? <span className="mr-1 text-sm text-ink-3">{level === "comment" ? tr("canComment") : tr("viewOnly")}</span> : null}
             {lvlRo ? null : <PageStats pageId={page.id} mountPanel className={crumbMeta} />}
             <PageModeToggle />
             <ShareButton pageId={page.id} />
@@ -384,7 +387,7 @@ function DatabaseViewInner({
           descEmpty === null ? "h-0 overflow-hidden" : descVisible && descEmpty && "[&:not(:focus-within)]:-mt-4 max-sm:[&:not(:focus-within)]:-mt-3 [&:not(:focus-within)]:h-0 [&:not(:focus-within)]:overflow-hidden",
         )}>
         <Editor pageId={page.id} userName={userName} level={level} readOnly={ro} commentsOnly={!descVisible} description onEditor={setDescEditor} />
-        {!ro && descEmpty ? <span aria-hidden className="pointer-events-none absolute top-[3px] left-0 text-ink-4" style={{ fontSize: "var(--editor-fs)", lineHeight: "var(--lh-editor, 1.625)" }}>Add a description…</span> : null}
+        {!ro && descEmpty ? <span aria-hidden className="pointer-events-none absolute top-[3px] left-0 text-ink-4" style={{ fontSize: "var(--editor-fs)", lineHeight: "var(--lh-editor, 1.625)" }}>{tr("descriptionPlaceholder")}</span> : null}
       </div>
       {note ? <p className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{note}</p> : null}
 
@@ -442,9 +445,9 @@ function DatabaseViewInner({
                 type="button"
                 onClick={() => setTemp(null)}
                 className="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm bg-warning-soft px-2 text-sm font-medium text-warning-ink transition-colors hover:brightness-95"
-                title="Clear temporary view filters and sorts"
+                title={tr("resetTitle")}
               >
-                Temporary · Reset
+                {tr("reset")}
               </button>
             ) : null}
             <SearchBox initial={search} onSearch={(s) => setParams((q) => (q.delete("more"), s ? q.set("q", s) : q.delete("q")))} />
@@ -496,7 +499,7 @@ function DatabaseViewInner({
             {lvlRo ? null : <span data-edit-only className="inline-flex"><NewRowButton databaseId={page.id} viewId={active.id} viewDefaultId={spec.defaultTemplateId ?? null} onNew={newRow} disabled={adding} canManageTemplates={!locked} /></span>}
           </span>
         </div>
-        {VIEW_COMPONENTS[spec.type] ? null : <p className="border-b border-line py-2 text-sm text-ink-3">{TYPE_NAME[spec.type]} views aren&apos;t built yet, so this view shows as a table.</p>}
+        {VIEW_COMPONENTS[spec.type] ? null : <p className="border-b border-line py-2 text-sm text-ink-3">{tr("notBuilt", { type: vt(spec.type) })}</p>}
 
         <View
           databaseId={page.id}
@@ -522,7 +525,7 @@ function DatabaseViewInner({
           toast={toast.show}
         />
         <p className="num pt-2 text-xs text-ink-3">
-          {state.data.total === state.data.all ? `${state.data.all} ${state.data.all === 1 ? "row" : "rows"}` : `${state.data.total} of ${state.data.all} rows`}
+          {state.data.total === state.data.all ? tr("rowsAll", { count: state.data.all }) : tr("rowsSome", { total: String(state.data.total), all: String(state.data.all) })}
         </p>
       </div>
       {ro ? null : <RowTemplatesDialog
@@ -536,9 +539,9 @@ function DatabaseViewInner({
         />}
       {justAdded && !ro ? (
         <div className="flex items-center gap-1 self-start rounded-md border border-line px-2 py-1 text-sm text-ink-3">
-          New row
+          {tr("newRow")}
           <RepeatMenu key={justAdded} rowId={justAdded} />
-          <IconButton size="sm" label="Dismiss" icon={<IconClose size={14} />} onClick={() => setJustAdded(null)} />
+          <IconButton size="sm" label={tr("dismiss")} icon={<IconClose size={14} />} onClick={() => setJustAdded(null)} />
         </div>
       ) : null}
       <UndoStatus status={toast.status} toast />
@@ -574,6 +577,8 @@ export function ViewTabs({
   /** Inline tables have no personal views. */
   allowPersonal?: boolean;
 }) {
+  const tr = useTranslations("database.page");
+  const vt = useTranslations("database.viewType");
   const [list, setList] = useState(views);
   const [renaming, setRenaming] = useState<string | null>(null);
   const menu = Boolean(onRename || onDuplicate || onDelete) && canEdit;
@@ -585,17 +590,17 @@ export function ViewTabs({
     <>
       {onRename ? (
         <DM.Item className={itemClass} onSelect={() => setRenaming(v.id)}>
-          Rename
+          {tr("rename")}
         </DM.Item>
       ) : null}
       {onDuplicate ? (
         <DM.Item className={itemClass} onSelect={() => v.id && onDuplicate(v.id)}>
-          Duplicate
+          {tr("duplicate")}
         </DM.Item>
       ) : null}
       {onDelete && list.length > 1 ? (
         <DM.Item className={cx(itemClass, "text-danger-ink")} onSelect={() => v.id && onDelete(v.id)}>
-          <IconTrash size={14} /> Delete
+          <IconTrash size={14} /> {tr("delete")}
         </DM.Item>
       ) : null}
     </>
@@ -604,7 +609,7 @@ export function ViewTabs({
   const { move } = useMotionTokens();
   return (
     // Where the strip scrolls sideways (phones, and beside the tools on one row) its cut end fades; no scrollbar under the tabs, and the mask leaves the picked tab's underline whole.
-    <div role="tablist" aria-label="Views" className="pbs-scroll-fade [mask-clip:no-clip] [scrollbar-width:none] flex min-w-0 flex-wrap items-center gap-1 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
+    <div role="tablist" aria-label={tr("views")} className="pbs-scroll-fade [mask-clip:no-clip] [scrollbar-width:none] flex min-w-0 flex-wrap items-center gap-1 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain">
       {list.map((v, i) => {
         const d = dragList(i, list.length, (from, to) => {
           const next = moveItem(list, from, to);
@@ -620,7 +625,7 @@ export function ViewTabs({
               <input
                 autoFocus
                 defaultValue={v.name}
-                aria-label="View name"
+                aria-label={tr("viewName")}
                 maxLength={100}
                 onClick={(e) => e.stopPropagation()}
                 onFocus={(e) => e.currentTarget.select()}
@@ -644,7 +649,7 @@ export function ViewTabs({
                 {v.name}
               </span>
             )}
-            {v.personal ? <IconLock size={12} className="text-ink-4" aria-label="Personal view" /> : null}
+            {v.personal ? <IconLock size={12} className="text-ink-4" aria-label={tr("personalView")} /> : null}
           </span>
         );
         return (
@@ -669,7 +674,7 @@ export function ViewTabs({
           {on && menu && v.id && !editing ? (
             <DM.Root modal={false}>
               <DM.Trigger asChild>
-                <button type="button" aria-label={`Actions for ${v.name}`} className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+                <button type="button" aria-label={tr("actionsFor", { name: v.name })} className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
                   <IconMore size={13} />
                 </button>
               </DM.Trigger>
@@ -689,24 +694,24 @@ export function ViewTabs({
       <RP.Root onOpenChange={(o) => o && setNewName("")}>
         <span data-edit-only className="inline-flex">
         <RP.Trigger asChild>
-          <IconButton label="Add a view" icon={<IconPlus size={14} />} size="sm" />
+          <IconButton label={tr("addView")} icon={<IconPlus size={14} />} size="sm" />
         </RP.Trigger>
         </span>
         <RP.Portal>
           <RP.Content align="start" sideOffset={4} collisionPadding={12} className={popClass}>
-            <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="View name" aria-label="View name" maxLength={100} autoFocus />
+            <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={tr("viewName")} aria-label={tr("viewName")} maxLength={100} autoFocus />
             <div className="grid grid-cols-2">
               {(Object.keys(TYPE_NAME) as ViewType[]).map((t) => (
                 <RP.Close key={t} asChild>
                   <button type="button" className={typeItem} onClick={() => onCreate(t, personal || !canEdit, newName.trim())}>
-                    <IconTable size={14} className="text-ink-4" /> {TYPE_NAME[t]}
+                    <IconTable size={14} className="text-ink-4" /> {vt(t)}
                   </button>
                 </RP.Close>
               ))}
             </div>
             {allowPersonal ? <label className="flex items-center gap-2 border-t border-line pt-2 text-sm text-ink-2">
               <input type="checkbox" checked={personal || !canEdit} disabled={!canEdit} onChange={(e) => setPersonal(e.target.checked)} className={checkClass} />
-              Personal view <span className="text-ink-3">(only you see it)</span>
+              {tr("personalView")} <span className="text-ink-3">{tr("onlyYou")}</span>
             </label> : null}
           </RP.Content>
         </RP.Portal>
@@ -717,18 +722,19 @@ export function ViewTabs({
 
 /** Search inside the table: updates the URL after a short pause, so the server re-runs the view. */
 function SearchBox({ initial, onSearch }: { initial: string; onSearch: (s: string) => void }) {
+  const t = useTranslations("database.page");
   const [value, setValue] = useState(initial);
   const [open, setOpen] = useState(Boolean(initial));
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  if (!open) return <IconButton label="Search this table" icon={<IconSearch size={15} />} size="sm" onClick={() => setOpen(true)} />;
+  if (!open) return <IconButton label={t("searchTable")} icon={<IconSearch size={15} />} size="sm" onClick={() => setOpen(true)} />;
   return (
     <Input
       type="search"
       autoFocus
       value={value}
-      placeholder="Search…"
-      aria-label="Search this table"
+      placeholder={t("search")}
+      aria-label={t("searchTable")}
       onChange={(e) => {
         const v = e.target.value;
         setValue(v);
@@ -788,6 +794,7 @@ function Header({
   hoverActions?: ReactNode;
 }) {
   const router = useRouter();
+  const tr = useTranslations("database.page");
   const [title, setTitle] = useState(page.title);
   useLiveTitle(page.id, setTitle); // renamed from the sidebar
   const [icon, setIcon] = useState(page.iconEmoji);
@@ -809,7 +816,7 @@ function Header({
     <>
       <div className="relative flex items-center gap-2 max-sm:-my-1">
         {/* Phones: one line that truncates, without the table's own title (it is right below), as on pages. */}
-        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm text-ink-2 min-[768px]:flex-wrap">
+        <nav aria-label={tr("breadcrumb")} className="flex min-w-0 items-center gap-1.5 text-sm text-ink-2 min-[768px]:flex-wrap">
           <Link href={home.href} className="inline-flex min-w-0 max-w-48 items-center gap-1 hover:text-ink">
             <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} />
             <span className="truncate">{home.name}</span>
@@ -819,14 +826,14 @@ function Header({
               {sep}
               <Link href={`/p/${c.id}`} className="inline-flex min-w-0 max-w-48 items-center gap-1 hover:text-ink">
                 {c.iconEmoji ? <span className="shrink-0 leading-none">{c.iconEmoji}</span> : null}
-                <span className="truncate">{c.title || "Untitled"}</span>
+                <span className="truncate">{c.title || tr("untitled")}</span>
               </Link>
             </Fragment>
           ))}
           <span className="contents max-[767px]:hidden">
             {sep}
             <span aria-current="page" className="max-w-48 truncate text-ink">
-              {title || "Untitled"}
+              {title || tr("untitled")}
             </span>
           </span>
         </nav>
@@ -834,7 +841,7 @@ function Header({
           {actions}
           <IconButton
             data-tour="page-star"
-            label={fav ? "Remove from Favorites" : "Add to Favorites"}
+            label={fav ? tr("removeFavorite") : tr("addFavorite")}
             icon={<FavStar on={fav} />}
             onClick={() => {
               setFav(!fav);
@@ -843,14 +850,14 @@ function Header({
           />
           <DM.Root modal={false}>
             <DM.Trigger asChild>
-              <IconButton label="More actions for this table" icon={<IconMore size={16} />} />
+              <IconButton label={tr("moreActions")} icon={<IconMore size={16} />} />
             </DM.Trigger>
             <DM.Portal>
               <DM.Content align="end" sideOffset={4} className={menuClass}>
                 {/* Settings ▸ Security can limit export to owners and admins; the route refuses too. */}
                 {exportOff ? (
                   <DM.Item className={itemClass} disabled>
-                    <IconUpload size={15} /> <span className="flex-1">Export</span> <span className="text-xs text-ink-3">Not available to you</span>
+                    <IconUpload size={15} /> <span className="flex-1">{tr("export")}</span> <span className="text-xs text-ink-3">{tr("notAvailable")}</span>
                   </DM.Item>
                 ) : null}
                 {/* 1D: CSV of the open view (?v=), raw values or as shown. */}
@@ -863,7 +870,7 @@ function Header({
                       window.location.assign(`/api/databases/${page.id}/export?${new URLSearchParams({ ...(view ? { view } : {}), values })}`);
                     }}
                   >
-                    <IconUpload size={15} /> {values === "raw" ? "Export CSV" : "Export CSV as shown"}
+                    <IconUpload size={15} /> {values === "raw" ? tr("exportCsv") : tr("exportCsvShown")}
                   </DM.Item>
                 ))}
                 {exportOff ? null : (
@@ -874,40 +881,40 @@ function Header({
                       window.location.assign(`/api/databases/${page.id}/export?${new URLSearchParams({ ...(view ? { view } : {}), format: "xlsx" })}`);
                     }}
                   >
-                    <IconUpload size={15} /> Export Excel (.xlsx)
+                    <IconUpload size={15} /> {tr("exportExcel")}
                   </DM.Item>
                 )}
                 {!readOnly ? (
                   <DM.Item className={itemClass} onSelect={() => setImporting(true)}>
-                    <IconTable size={15} /> Import CSV / Excel…
+                    <IconTable size={15} /> {tr("import")}
                   </DM.Item>
                 ) : null}
                 <DM.Item className={itemClass} onSelect={() => setSaving(true)}>
-                  <IconTable size={15} /> Save as template…
+                  <IconTable size={15} /> {tr("saveAsTemplate")}
                 </DM.Item>
                 {canShowOnCalendar && !readOnly ? (
                   <DM.Item className={itemClass} onSelect={() => setOnCalendar(true)}>
-                    <IconCalendar size={15} /> Show on calendar
+                    <IconCalendar size={15} /> {tr("showOnCalendar")}
                   </DM.Item>
                 ) : null}
                 {!readOnly ? (
                   <DM.Item className={itemClass} onSelect={() => setHistory(true)}>
-                    <IconClock size={15} /> Page history
+                    <IconClock size={15} /> {tr("history")}
                   </DM.Item>
                 ) : null}
                 {!readOnly ? (
                   <>
                     <DM.Item className={itemClass} onSelect={onToggleLock}>
-                      <IconLock size={15} /> {locked ? "Unlock database" : "Lock database"}
+                      <IconLock size={15} /> {locked ? tr("unlock") : tr("lock")}
                     </DM.Item>
                     {!locked && !hasSubItems ? (
                       <DM.Item className={itemClass} onSelect={onEnableSubItems}>
-                        <IconPlus size={15} /> Enable sub-items
+                        <IconPlus size={15} /> {tr("subItems")}
                       </DM.Item>
                     ) : null}
                     {!locked && !hasDeps ? (
                       <DM.Item className={itemClass} onSelect={onEnableDeps}>
-                        <IconPlus size={15} /> Enable dependencies
+                        <IconPlus size={15} /> {tr("dependencies")}
                       </DM.Item>
                     ) : null}
                   </>
@@ -922,7 +929,7 @@ function Header({
                     })
                   }
                 >
-                  <IconTrash size={15} /> Move to Trash
+                  <IconTrash size={15} /> {tr("trash")}
                 </DM.Item>
               </DM.Content>
             </DM.Portal>
@@ -938,7 +945,7 @@ function Header({
             {icon || readOnly ? null : (
               <RP.Trigger asChild>
                 <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!">
-                  Add icon
+                  {tr("addIcon")}
                 </Button>
               </RP.Trigger>
             )}
@@ -947,7 +954,7 @@ function Header({
           <div className="flex items-center gap-3">
           {icon ? (
             <RP.Trigger asChild>
-              <button type="button" aria-label="Change icon" className="flex h-[1lh] shrink-0 items-center text-page-title">
+              <button type="button" aria-label={tr("changeIcon")} className="flex h-[1lh] shrink-0 items-center text-page-title">
                 {icon}
               </button>
             </RP.Trigger>
@@ -961,9 +968,9 @@ function Header({
             clearTimeout(timer.current);
             timer.current = setTimeout(() => start(async () => void (await updatePageMeta(page.id, { title: v }))), 500);
           }}
-          placeholder="Untitled"
+          placeholder={tr("untitled")}
           autoFocus={!page.title}
-          aria-label="Table title"
+          aria-label={tr("tableTitle")}
           readOnly={readOnly}
           className="min-w-0 flex-1 bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
         />
@@ -979,7 +986,7 @@ function Header({
               </div>
               {icon ? (
                 <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={() => pickIcon(null)}>
-                  Remove icon
+                  {tr("removeIcon")}
                 </Button>
               ) : null}
             </RP.Content>
@@ -993,6 +1000,7 @@ function Header({
 }
 
 function SaveTemplate({ databaseId, defaultName, onClose }: { databaseId: string; defaultName: string; onClose: () => void }) {
+  const t = useTranslations("database.page");
   const [name, setName] = useState(defaultName);
   const [description, setDescription] = useState("");
   const [includeRows, setIncludeRows] = useState(false);
@@ -1008,29 +1016,29 @@ function SaveTemplate({ databaseId, defaultName, onClose }: { databaseId: string
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title="Save as template"
-      description="Anyone in the workspace can then make a table like this from the + menu, in any teamspace."
+      title={t("templateTitle")}
+      description={t("templateDescription")}
       footer={
         <>
           <DialogClose asChild>
-            <Button variant="ghost">Cancel</Button>
+            <Button variant="ghost">{t("cancel")}</Button>
           </DialogClose>
           <Button variant="primary" onClick={save} disabled={pending}>
-            Save template
+            {t("saveTemplate")}
           </Button>
         </>
       }
     >
       <form className="flex flex-col gap-4" onSubmit={(e) => (e.preventDefault(), save())}>
-        <Field label="Name" error={error}>
+        <Field label={t("name")} error={error}>
           {(p) => <Input {...p} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus />}
         </Field>
-        <Field label={<>Description <span className="text-xs font-normal text-ink-3">Optional</span></>}>
-          {(p) => <Input {...p} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} placeholder="One line on what it's for" />}
+        <Field label={<>{t("description")} <span className="text-xs font-normal text-ink-3">{t("optional")}</span></>}>
+          {(p) => <Input {...p} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} placeholder={t("descriptionExample")} />}
         </Field>
         <label className="flex h-7 items-center gap-2 text-base text-ink-2">
           <input type="checkbox" checked={includeRows} onChange={(e) => setIncludeRows(e.target.checked)} className="size-4 accent-(--accent)" />
-          Include rows <span className="text-sm text-ink-3">(titles and values, not page bodies)</span>
+          {t("includeRows")} <span className="text-sm text-ink-3">{t("includeRowsNote")}</span>
         </label>
         <button type="submit" hidden />
       </form>
