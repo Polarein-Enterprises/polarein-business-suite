@@ -1,0 +1,9 @@
+{
+  "version": "Version",
+  "people": "People",
+  "teamspaces": "Teamspaces",
+  "health": "Health",
+  "refresh": "Refresh",
+  "checking": "Checking…",
+  "checkedAt": "Checked {when}"
+}

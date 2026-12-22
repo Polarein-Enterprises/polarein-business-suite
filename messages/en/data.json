@@ -1,0 +1,34 @@
+{
+  "title": "Full export",
+  "export": "Export everything",
+  "empty": "No full export has been made yet.",
+  "loading": "Loading exports",
+  "loadFailed": "The exports couldn't be loaded.",
+  "retry": "Retry",
+  "actionFailed": "That didn't work. Try again.",
+  "announce": "Latest export: {status}",
+  "formerMember": "Former member",
+  "tryAgain": "Try again",
+  "download": "Download",
+  "onlyAsker": "Only the owner who asked can download this.",
+  "cancel": "Cancel",
+  "column": { "status": "Status", "size": "Size", "by": "Asked by", "asked": "Asked", "expires": "Expires" },
+  "state": {
+    "queued": "Waiting to start",
+    "running": "Being made",
+    "ready": "Ready",
+    "downloaded": "Downloaded",
+    "expired": "Expired",
+    "failed": "Failed"
+  },
+  "ask": {
+    "title": "Export everything?",
+    "warning": "The file holds everything in the organisation, private pages included. Every owner is told.",
+    "type": "Type <b>{name}</b> to confirm",
+    "confirm": "Start export"
+  },
+  "once": {
+    "title": "Download once?",
+    "warning": "This download works once, then the file is deleted from the server. It holds everything, private pages included, so keep it somewhere safe."
+  }
+}

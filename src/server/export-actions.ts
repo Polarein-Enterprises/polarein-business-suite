@@ -22,14 +22,15 @@ export async function requestWorkspaceExport(confirmName: string): Promise<OrgRe
   });
 }
 
-export type WorkspaceExport = { id: string; status: string; bytes: number | null; error: string | null; createdAt: string; expiresAt: string | null; mine: boolean };
+export type WorkspaceExport = { id: string; status: string; bytes: number | null; error: string | null; createdAt: string; expiresAt: string | null; mine: boolean; by: string | null };
 
 export async function listWorkspaceExports(): Promise<WorkspaceExport[]> {
   const user = await requireOwner();
-  const rows = await db.$client<{ id: string; status: string; bytes: string | null; error: string | null; created_at: string; expires_at: string | null; mine: boolean | null }[]>`
-    select id, status, bytes, error, created_at, expires_at, requested_by = ${user.id} as mine from workspace_exports
-    where workspace_id = ${user.workspaceId} order by created_at desc limit 10`;
-  return rows.map((r) => ({ id: r.id, status: r.status, bytes: r.bytes === null ? null : Number(r.bytes), error: r.error, createdAt: new Date(r.created_at).toISOString(), expiresAt: r.expires_at ? new Date(r.expires_at).toISOString() : null, mine: Boolean(r.mine) }));
+  const rows = await db.$client<{ id: string; status: string; bytes: string | null; error: string | null; created_at: string; expires_at: string | null; mine: boolean | null; by: string | null }[]>`
+    select e.id, e.status, e.bytes, e.error, e.created_at, e.expires_at, e.requested_by = ${user.id} as mine, u.name as by
+    from workspace_exports e left join users u on u.id = e.requested_by and u.workspace_id = e.workspace_id
+    where e.workspace_id = ${user.workspaceId} order by e.created_at desc limit 10`;
+  return rows.map((r) => ({ id: r.id, status: r.status, bytes: r.bytes === null ? null : Number(r.bytes), error: r.error, createdAt: new Date(r.created_at).toISOString(), expiresAt: r.expires_at ? new Date(r.expires_at).toISOString() : null, mine: Boolean(r.mine), by: r.by }));
 }
 
 export async function createExportDownload(exportId: string): Promise<{ ok: true; url: string; token: string } | { ok: false; error: string }> {
