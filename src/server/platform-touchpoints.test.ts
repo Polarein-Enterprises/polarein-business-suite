@@ -15,6 +15,9 @@ import { test } from "node:test";
 export const TOUCHPOINTS: Record<string, string> = {
   "src/server/session.ts": "phase 9a: one branch for the API actor override (getSignedInUser reads withActor first)",
   "src/components/shell/CommandPalette.tsx": "phase 4: body matches (searchQuick) below the unchanged title results, and Show all results to /search",
+  "src/lib/inbox.ts": "phase 6: inboxSentence words a 7.7 row from its stored event (sentence), and inTab adds the category tabs (categoryOf, inCategoryTab); old rows take the old paths",
+  "src/components/editor/InboxList.tsx": "phase 6: category tabs, folded and review rows (completeReview) beside the built tabs",
+  "src/app/(app)/inbox/page.tsx": "phase 6: reads listInbox, which returns listNotifications' rows plus category, count and review state",
   "src/server/relations.ts": "phase 9b: attachFormOrigins also labels rows an API token made (page_origins source 'api'), via getApiAttribution",
 };
 

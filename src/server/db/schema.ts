@@ -1380,7 +1380,7 @@ export const pageOrigins = pgTable(
   "page_origins",
   {
     pageId: uuid("page_id").primaryKey().references(() => pages.id, { onDelete: "cascade" }),
-    source: text("source").notNull().$type<"meeting" | "form">(),
+    source: text("source").notNull().$type<"meeting" | "form" | "api">(),
     sourceId: uuid("source_id").notNull(),
     sourceItemId: uuid("source_item_id"),
     createdOn: date("created_on", { mode: "string" }).notNull(),
