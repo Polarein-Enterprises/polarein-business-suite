@@ -537,6 +537,8 @@ export type CommentOp = z.input<typeof op>;
 export async function commentOp(pageId: string, input: CommentOp): Promise<Result<unknown>> {
   return run(async () => {
     const user = await getCurrentUser();
+    // 7.6 AC-11: clients comment only through clientCommentOp (client-comments.ts), which keeps internal threads out of reach.
+    if (isClient(user)) throw new AppError("FORBIDDEN", "You can view this page but not comment on it.");
     const a = await pageAccess(user, uuid.parse(pageId));
     if (!a?.level || !atLeast(a.level, "comment")) throw new AppError("FORBIDDEN", "You can view this page but not comment on it.");
     const v = op.parse(input);
