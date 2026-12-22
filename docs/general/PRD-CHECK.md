@@ -1,3 +1,77 @@
-# 7.8 General platform: PRD check
+# 7.8 General platform: PRD check (GP-1 to GP-16)
+
+Source: `docs/spec/7.8.md` (PRD, v2 box), `docs/spec/7.8-build-plan.md` (plan), `docs/spec/7.8-with-decisions.md` (decisions). Marks: **Done**, **Partly**, **Excluded**. Tests use fakes and the dev database; nothing is run on the live database, and no live Google, mail, push or AI service is called.
+
+Status 22 Dec 2026: phases 0 to 19 are committed on branch `7.8` (`origin/main..7.8`). Phase 1 regression pins are done. The commits below are the evidence for each mark. Marks come from the commit messages and the code paths named in them. The DB tests were not re-run for this document.
 
 - Phase 1 (regression pins): done. `general-regression.db.test.ts`, `format-golden.test.ts`, `general-touchpoints.test.ts`, `general-gate.test.ts`, `messages/inventory.json` (`scripts/i18n-inventory.ts`).
+
+## Requirements
+
+| ID | PRD item | Mark | Commit / evidence |
+|---|---|---|---|
+| GP-1 | Hosted version, many workspaces | Partly | `896e8f3` (isolation suite), `619ebbc` (other organisations' ids are not stored), `94ff10c`, `cde0afc`. Not built: row level security, `/w/{slug}` addresses, support access (plan Q1, Q2). |
+| GP-2 | Dedicated install, one-command install and update | Partly | `804c5ce` (install, update, polarein commands, setup link, emergency admin), `9880375` (migration runner, health route), `5b41927` (root-only backups), `b425dbf` (CHECK constraints for new installs), `abac516`, `f7e06a0`, `c256ef1`. Not proven on a real Ubuntu server (owner step). |
+| GP-3 | Setup: new workspace; setup check on dedicated | Partly | `e8f2ce8` (setup service, one-time code, first admin claim), `00546f7` (wizard screens), `e49ff94`, `84e2e6a`, `3faf099` (setup token lock). Google sign-in inside the wizard is not proven live. |
+| GP-4 | Export and delete a whole workspace | Done | `6089534` (streaming archive, manifest for every table), `26e59ef` (full export for owners, purge off by default), `2adcdde` (export panel), `939eb26` (an imported organisation is never due for purging). |
+| GP-5 | Move between hosted and dedicated (Wanted) | Partly | `e637109` (import of a workspace archive). It is a server command (`scripts/import-workspace.ts`) only. `deploy/polarein` has no import command. |
+| GP-6 | Invitations | Done | `3f18cb7` (records, expiry, resend), `3445cff` (invitations page and `/invite/[token]` landing), `07bd5a9`, `76815fd`. |
+| GP-7 | Bulk invites and expiry | Done | `3f18cb7` (paste, expiry, bulk), `d9d24ad` (invitation rules), `3faf099`. |
+| GP-8 | First sign-in and welcome | Done | `c1577ba` (welcome service), `22e1d35` (`/welcome`, tips), `0cbda51` (layout mounts the tour). |
+| GP-9 | Teamspace administration | Done | `145e9c5` (service, audited "Add me"), `5b183d0` (screen), `6da2a92` (answer on admin joins logged). |
+| GP-10 | Settings shell | Done | `84e2e6a` (settings menu, redirects), `1589344` (unique keys for Preferences), `58634ad` (About shows a failed check as failed). |
+| GP-11 | Personal settings | Done | `2adcdde` (data export panel, About), `7005212` (personal region settings), `172bdd0` (personal settings, one upload limit). |
+| GP-12 | Workspace settings, one catalogue | Done | `172bdd0` (settings, one upload limit, sign-in branding, Trash retention), `7005212` (workspace defaults), `d58543e` (public upload allowance), `f7e06a0` (proxy body limit). |
+| GP-13 | Time zone and formats | Done | `4867a2e` (one formatter `src/lib/format.ts`, new settings keys), `17646f7` (calendar clock follows the time format), `516fb9d`. |
+| GP-14 | Language files | Done | `0fe72de` and `eaee8bc` (language files, `i18n:check`, translator), `2bf0092` and `2c2a753` (provider, screens may import the formatter), `d1ea8a6` (`en-XA` outside production), `341de39` (Devanagari font stacks), `d0ac076` and `53d159b` (text check), phases 19a to 19h (`5c60690`, `f4a073c`, `b2236cf` and others). |
+| GP-15 | Hindi interface text (Later) | Excluded | Not built. The mechanism exists (GP-14); no `messages/hi/` folder is committed. |
+| GP-16 | Firm-specific wording (Later) | Excluded | Not built (PRD: design only). |
+
+## Deviations and choices
+
+Defaults from `docs/spec/7.8-build-plan.md` §9, one line each. Aman's answers are marked.
+
+- **Q1 RLS:** not built. Isolation tests on every route instead. RLS is a later module.
+- **Q2 `/w/{slug}`, data region, support access:** not built.
+- **Q3 organisation creation:** unchanged, anyone allowed today may still create one.
+- **Q4 export:** everything, owners only, all owners notified. It never goes to AI or an outside service.
+- **Q5 expired or cancelled invitations:** the account is deactivated, not deleted.
+- **Q6 people invited before 7.8:** never expire. Only new invitations expire.
+- **Q7 private teamspaces:** owners and admins keep today's access. "Add me" and the audit line are added.
+- **Q8 upload limit:** a setting, default 25 MB, at most 100 MB.
+- **Q9 settings:** today's lists are kept and new items are added, not regrouped.
+- **Q10 Trash retention:** choices 7, 30, 90 and 365 days, default Never.
+- **Q11 Google domain:** optional and empty. When set, it limits new member and admin invitations only, never existing sign-ins.
+- **Q12 purge of deleted workspaces:** off (`PBS_PURGE`) until Aman says yes.
+- **Q13 `next-intl`:** added (`ca8d097`). The licence check of its dependency tree was not confirmed here.
+- **Q14 language sweep:** done last, as separate commits. **Answered by Aman, 22 Dec: "Yes, do it last".**
+- **Q15 first-admin claim:** sign in with Google in the wizard, one branch in the callback. Not proven live.
+- **Q16 Ubuntu test server:** none was available. Install scripts were tried only in a throw-away project. The real run is an owner step.
+- **Q17 PBS Tasks rows:** no rows were touched. GP-1, GP-3 and GP-4 still have no row.
+- **Q18 live migration:** not run. Waits for Aman's yes after review.
+- **Server error sentences, audit CSV text, check "fix" lines, `.ics` files, formula help, template descriptions and the crash page** stay in English.
+- **Group headings, footer dates, timeline and workload headings** do not follow a chosen date format.
+- **English wording** was kept exactly, including older oddities such as "1 files" and "You are a editor.".
+- **Backups** moved from `data/backups` to `/var/lib/pbs-backups`, so that a compromised app cannot change what is restored.
+- **Public forms** stay at 25 MB whatever the organisation's upload limit is.
+- **Setup token:** it works even while wrong tries are locked out. Junk tries cannot lock out the installer.
+- **Invitation sign-in:** when settling an invitation fails twice, the sign-in is refused with "try again". The plan's risk 2 said a failure never blocks sign-in. Corrected in `docs/spec/7.8-build-plan.md` §7.
+- **Invitation mail:** 100 an hour per sender and 5 a day per address.
+
+## Known limits
+
+- An overdue invitation for someone who already has an account in another organisation on the same server is marked accepted. This can hint that the account exists.
+- About ten large stalled uploads can hold the public upload allowance for a while.
+- The owner's export notice reuses the notification kind `client_invited`.
+- Email-link sign-in from an invitation ends on Home, not on the welcome flow.
+- `deploy/polarein` has no import command. Import is `scripts/import-workspace.ts`, run on the server.
+- `PBS_PURGE` reaches the containers through `env_file: ../.env` in `deploy/compose.dedicated.yaml`. The Mac's `compose.yaml` was not checked for this.
+
+## Not proven
+
+- The install and update scripts on a real Ubuntu server, with a domain and certificate.
+- A real Google sign-in in the setup wizard.
+- Keyboard-only use of the new screens.
+- Live page editing with the language sweep in place.
+- Live audio and background jobs in the isolation suite.
+- The 93 isolation cases: some have no successful control, so a pass for them proves less than it should.
