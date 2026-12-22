@@ -364,3 +364,5 @@ Claude chose each default below without asking. Aman should confirm or change ea
 - **Passwords.** No credential values appear in this file. The API-key exchanges are summarised only as rules.
 
 **7.8 language files (Aman, 22 Dec 2026: "Yes, do it last").** GP-14 moves the text of the existing 7.1 to 7.7 screens into language files inside 7.8, as the last step, in separate commits, with identical English wording and no other change to those screens.
+
+**7.8 private teamspaces (Aman, 22 Dec 2026: "no").** Asked whether an admin adding themselves to a private teamspace the existing way (not through the new "Add me") should also be logged. Leave it as it is. The new "Add me" is always logged.
